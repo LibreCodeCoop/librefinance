@@ -143,6 +143,73 @@ try {
             && ($r['workspaces'][0]['ownerUid'] ?? null) === $bUid);
     $t->check('native admin B cannot enumerate A workspaces even as financial owner', $bUid,
         'GET', "$base/$ea/workspaces", null, 404);
+
+    // Second independent environment fixture: B's book has a different explicit
+    // financial owner (A's native admin), so each actor holds exactly one grant
+    // despite both group memberships and unrelated management roles.
+    $bookB = $t->check('native admin B creates a separately owned workspace in B', $bUid,
+        'POST', "$base/$eb/workspaces",
+        ['name' => 'Native admin synthetic book B', 'ownerUid' => $aUid,
+            'idempotencyKey' => 'native-subadmin-b-001', 'kind' => 'collective', 'currency' => 'BRL'], 201);
+    $spaceIdB = (int)$bookB['id'];
+    $ledgerB = "/spaces/$spaceIdB";
+    $t->record('two environments hold distinct workspaces', $spaceIdB !== $spaceId, 'distinct workspace IDs');
+    $chartB = $t->check('book B owner can read its own chart of accounts', $aUid,
+        'GET', "$ledgerB/accounts", null, 200);
+    $idsB = array_column($chartB['accounts'], 'id', 'code');
+    $entryB = [
+        'debitId' => $idsB['1000'], 'creditId' => $idsB['4000'], 'amountMinor' => 45600,
+        'date' => '2026-11-24', 'memo' => 'Synthetic second environment',
+        'externalKey' => 'native-readiness-posting-env-b',
+    ];
+    $postedB = $t->check('book B owner posts a distinct balanced synthetic journal', $aUid,
+        'POST', "$ledgerB/journals", $entryB, 201,
+        static fn(array $r): bool => ($r['replayed'] ?? null) === false && ($r['id'] ?? null) !== $posted['id']);
+    $journalsB = $t->check('book B owner reads only its own exact journal', $aUid,
+        'GET', "$ledgerB/journals", null, 200, static function (array $r) use ($idsB, $postedB): bool {
+            $journals = $r['journals'] ?? [];
+            $postings = array_column($journals[0]['postings'] ?? [], 'amountMinor', 'accountId');
+            return count($journals) === 1 && ($journals[0]['id'] ?? null) === $postedB['id']
+                && count($postings) === 2 && ($postings[$idsB['1000']] ?? null) === 45600
+                && ($postings[$idsB['4000']] ?? null) === -45600;
+        });
+    $journalsB = $normalizePostings($journalsB);
+    $balancesB = $t->check('book B owner reads exact distinct balances', $aUid,
+        'GET', "$ledgerB/accounts", null, 200, static function (array $r): bool {
+            $balances = array_column($r['accounts'] ?? [], 'balance_minor', 'code');
+            return ($balances['1000'] ?? null) === 45600 && ($balances['4000'] ?? null) === -45600;
+        });
+    // Administrative enumeration is denied in both directions.
+    $t->check('native admin A cannot enumerate B workspaces even as financial owner', $aUid,
+        'GET', "$base/$eb/workspaces", null, 404);
+    $t->check('native admin B enumerates only its own environment workspaces', $bUid,
+        'GET', "$base/$eb/workspaces", null, 200,
+        static fn(array $r): bool => array_column($r['workspaces'] ?? [], 'id') === [$spaceIdB]
+            && ($r['workspaces'][0]['ownerUid'] ?? null) === $aUid);
+    // Financial reads and writes are denied across environments in both directions.
+    $t->check('owner of A cannot read B journals despite shared group membership', $bUid,
+        'GET', "$ledgerB/journals", null, 404);
+    $t->check('owner of A cannot read B balances', $bUid, 'GET', "$ledgerB/accounts", null, 404);
+    $t->check('owner of B cannot read A journals despite shared group membership', $aUid,
+        'GET', "$ledger/journals", null, 404);
+    $t->check('owner of B cannot read A balances', $aUid, 'GET', "$ledger/accounts", null, 404);
+    $t->check('owner of A cannot post to B', $bUid,
+        'POST', "$ledgerB/journals", $entryB, 404);
+    $t->check('owner of B cannot post to A', $aUid,
+        'POST', "$ledger/journals", $entry, 404);
+    $t->check('owner of A cannot post a new journal to B', $bUid, 'POST', "$ledgerB/journals",
+        ['externalKey' => 'native-cross-env-denied-a'] + $entryB, 404);
+    $t->check('owner of B cannot post a new journal to A', $aUid, 'POST', "$ledger/journals",
+        ['externalKey' => 'native-cross-env-denied-b'] + $entry, 404);
+    // Denials performed no writes: authorized facts are unchanged.
+    $t->check('denied cross-environment attempts leave A journal and identity unchanged', $bUid,
+        'GET', "$ledger/journals", null, 200, static fn(array $r): bool => $normalizePostings($r) === $journals);
+    $t->check('denied cross-environment attempts leave A balances unchanged', $bUid,
+        'GET', "$ledger/accounts", null, 200, static fn(array $r): bool => $r === $balances);
+    $t->check('denied cross-environment attempts leave B journal and identity unchanged', $aUid,
+        'GET', "$ledgerB/journals", null, 200, static fn(array $r): bool => $normalizePostings($r) === $journalsB);
+    $t->check('denied cross-environment attempts leave B balances unchanged', $aUid,
+        'GET', "$ledgerB/accounts", null, 200, static fn(array $r): bool => $r === $balancesB);
     $auditBefore = $environments->groupAudit($gids[0]);
 
     $checkReadiness = static function (string $name, string $state) use ($t, $environments, $ga, $ea): void {
