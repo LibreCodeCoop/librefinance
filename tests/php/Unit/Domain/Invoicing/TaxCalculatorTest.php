@@ -198,6 +198,17 @@ final class TaxCalculatorTest extends TestCase {
         TaxCalculator::calculateComponents(1, TaxCalculator::MAX_MINOR, 0, [self::rule('vat', 10000)]);
     }
 
+    public function testComponentsAggregateTaxMayExceedBoundWhenWithholdingOffsets(): void {
+        $max = TaxCalculator::MAX_MINOR;
+        $result = TaxCalculator::calculateComponents(1, $max, 0, [
+            self::rule('vat', 10000), self::rule('vat', 10000),
+            self::rule('withholding', 10000), self::rule('withholding', 10000),
+        ]);
+        $this->assertSame($max * 2, $result['taxMinor']);
+        $this->assertSame($max * 2, $result['withheldMinor']);
+        $this->assertSame($max, $result['totalMinor']);
+    }
+
     #[DataProvider('invalidInvoiceTotalProvider')]
     public function testCalculateInvalidInvoiceTotal(int $quantity, int $unitPriceMinor, ?array $rule): void {
         $this->expectException(DomainException::class);

@@ -140,9 +140,6 @@ final class TaxCalculator {
                 $amount=self::divideRound($base*$rate,10000);
                 $tax+=$amount;
             }
-            if ($tax>self::MAX_MINOR || $withheld>self::MAX_MINOR) {
-                throw new DomainException('invalid_invoice_total');
-            }
             $components[]=['position'=>$position+1,'ruleId'=>isset($rule['id'])?(int)$rule['id']:null,
                 'code'=>isset($rule['code'])?(string)$rule['code']:null,'kind'=>$kind,
                 'rateBps'=>$rate,'inclusive'=>(bool)$rule['inclusive'],
