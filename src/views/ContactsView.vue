@@ -98,6 +98,7 @@ async function loadSearch(append = false) {
     searchResults.value = []
     searchNext.value = null
     searchProblem.value = ''
+    searchLoading.value = false
     return
   }
   searchLoading.value = true
@@ -127,7 +128,25 @@ function scheduleSearch() {
     window.history.replaceState(null,'',url.pathname+url.search)
   }, 280)
 }
-watch([searchTerm, activeId, active], () => loadSearch())
+function clearSearchResults() {
+  ++searchSequence
+  searchResults.value = []
+  searchNext.value = null
+  searchProblem.value = ''
+  searchLoading.value = false
+}
+// Do not send the old search term to a different workspace or catalog.
+watch([activeId, active], () => {
+  if (searchTimer) clearTimeout(searchTimer)
+  clearSearchResults()
+  search.value = ''
+  searchTerm.value = ''
+}, { flush: 'sync' })
+// A new query cannot retain selectable rows or a cursor from the old one.
+watch(searchTerm, () => {
+  clearSearchResults()
+  loadSearch()
+}, { flush: 'sync' })
 onMounted(() => { if (searchTerm.value) loadSearch() })
 onBeforeUnmount(() => { ++searchSequence; if (searchTimer) clearTimeout(searchTimer) })
 function newRecord() {

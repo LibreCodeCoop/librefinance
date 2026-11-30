@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { test, expect } from '@playwright/test'
-import { login, makeSpace, goToView } from './helpers.mjs'
+import { login, makeSpace, goToView, selectFinanceSpace } from './helpers.mjs'
 
 test('native contact profiles keep billing and shipping distinct and preserve legacy fields', async ({ page }) => {
   test.setTimeout(120_000)
@@ -80,4 +80,64 @@ test('native contact profiles keep billing and shipping distinct and preserve le
   const archived = (await request('GET', '/contacts', 200)).contacts.find(c => c.id === data.id)
   expect(archived.active).toBe(false)
   expect(archived.profile).toEqual(changed.profile)
+})
+
+test('pending contact searches do not expose selectable results from an older query or workspace', async ({ page }) => {
+  test.setTimeout(120_000)
+  await login(page)
+  const first = await makeSpace(page, 'organization')
+  const firstId = new URL(page.url()).searchParams.get('spaceId')
+  const name = 'Synthetic private contact ' + Date.now().toString(36)
+  const headers = { requesttoken: await page.evaluate(() => OC.requestToken) }
+  const response = await page.request.post('/index.php/apps/librefinance/api/spaces/' + firstId + '/contacts', {
+    headers, data: { name, kind: 'customer', profile: { phone: '+55 21 1234-5678' } },
+  })
+  expect(response.status()).toBe(201)
+  const second = await makeSpace(page, 'organization')
+  await selectFinanceSpace(page, first)
+  await goToView(page, 'Clientes e fornecedores')
+  const search = page.getByRole('searchbox', { name: 'Buscar contatos' })
+  const row = page.getByRole('row').filter({ hasText: name })
+  const initialResult = page.waitForResponse(response =>
+    new URL(response.url()).pathname.endsWith('/contacts')
+    && new URL(response.url()).searchParams.get('search') === name
+    && response.ok())
+  await search.fill(name)
+  await initialResult
+  await expect(row).toBeVisible()
+  // Hold a real authorized result for a different query. Until it arrives,
+  // previously returned rows must not be actionable.
+  const term = name.slice(0, -1)
+  const pattern = '**/api/spaces/' + firstId + '/contacts?*'
+  let started, release, finished
+  const requested = new Promise(resolve => { started = resolve })
+  const gate = new Promise(resolve => { release = resolve })
+  const completed = new Promise(resolve => { finished = resolve })
+  const handler = async route => {
+    if (new URL(route.request().url()).searchParams.get('search') !== term) return route.continue()
+    const result = await route.fetch()
+    started()
+    await gate
+    try {
+      await route.fulfill({ response: result })
+    } finally {
+      finished()
+    }
+  }
+  await page.route(pattern, handler)
+  try {
+    await search.fill(term)
+    await requested
+    await expect(row).toHaveCount(0)
+    await selectFinanceSpace(page, second)
+    await goToView(page, 'Clientes e fornecedores')
+    release()
+    await completed
+    await expect(search).toBeVisible()
+    await expect(row).toHaveCount(0)
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+  } finally {
+    release()
+    await page.unroute(pattern, handler)
+  }
 })
