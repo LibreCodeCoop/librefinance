@@ -315,14 +315,20 @@ $alias = array_replace($aliasOriginal, ['csv' => str_replace('alias-', 'ALIAS-',
 $aliasPreview = $t->checkModule('alternate spelling has a ready preview', $a, $app, 'POST', $previewPath,
     $alias, 200, static fn(array $v): bool => $v['ready'] === true
         && in_array($v['rows'][0]['classification'], ['new', 'replayed'], true));
-// The expectation comes from the installed unique key, never from the preview
-// under test. Nextcloud's ordinary schema is case-sensitive/binary (distinct);
-// a lab with a case-insensitive collation must declare it explicitly.
-$equality = getenv('LF_STATEMENT_ID_EQUALITY') ?: 'distinct';
-if (!in_array($equality, ['distinct', 'equivalent'], true)) {
-    throw new RuntimeException('LF_STATEMENT_ID_EQUALITY must be distinct or equivalent');
-}
-$expectedNew = $equality === 'distinct' ? 1 : 0;
+// The expectation comes from the installed database, never from the preview
+// under test: compare the stored original with the alias using the external_id
+// column's own collation (the same equality its unique key enforces). The
+// alias has not been imported yet, so any match is the seeded original.
+$dbEq = \OC::$server->get(\OCP\IDBConnection::class);
+$eqQuery = $dbEq->getQueryBuilder();
+$eqQuery->select($eqQuery->func()->count('*', 'matches'))
+    ->from('lfb_transactions')
+    ->where($eqQuery->expr()->eq('external_id', $eqQuery->createNamedParameter(
+        "ALIAS-$tag", \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_STR)));
+$eqResult = $eqQuery->executeQuery();
+$aliasMatches = (int)$eqResult->fetchOne();
+$eqResult->closeCursor();
+$expectedNew = $aliasMatches === 0 ? 1 : 0;
 $t->record('preview classification matches installed identifier equality',
     $aliasPreview['rows'][0]['classification'] === ($expectedNew === 1 ? 'new' : 'replayed'),
     'expected ' . ($expectedNew === 1 ? 'new' : 'replayed') . ' got ' . $aliasPreview['rows'][0]['classification']);
