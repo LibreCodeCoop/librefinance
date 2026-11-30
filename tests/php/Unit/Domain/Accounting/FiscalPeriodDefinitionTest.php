@@ -218,6 +218,8 @@ final class FiscalPeriodDefinitionTest extends TestCase {
             self::year(0, '2023-01-01', '2023-12-31'),
         ]));
         self::assertCode('invalid_identity', fn () => FiscalPeriodDefinition::validateYears(0, []));
+        self::assertCode('invalid_identity', fn () => FiscalPeriodDefinition::validateYears(1, ['2023-01-01']));
+        self::assertCode('invalid_identity', fn () => FiscalPeriodDefinition::validateYears(1, [null]));
         self::assertCode('invalid_date', fn () => FiscalPeriodDefinition::validateYears(1, [
             self::year(1, '2023-02-29', '2023-12-31'),
         ]));

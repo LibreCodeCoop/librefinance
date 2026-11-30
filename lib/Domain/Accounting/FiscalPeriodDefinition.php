@@ -127,6 +127,9 @@ final readonly class FiscalPeriodDefinition {
         }
         $ids = [];
         foreach ($years as $year) {
+            if (!is_array($year)) {
+                throw new DomainException('invalid_identity');
+            }
             if (!is_int($year['workspaceId'] ?? null) || !is_int($year['id'] ?? null)
                 || !is_string($year['startsOn'] ?? null) || !is_string($year['endsOn'] ?? null)) {
                 throw new DomainException('invalid_identity');
