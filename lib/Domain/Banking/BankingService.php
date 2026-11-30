@@ -127,32 +127,47 @@ final class BankingService {
     }
 
     /**
-     * Read at most the 500 parsed external IDs through the scoped unique
-     * index. A locking read on confirmation observes the current rows even
-     * under MariaDB repeatable-read; the account reservation serializes
-     * competing import writers. No unbounded statement scan.
+     * Match using the database's actual equality rule, including a legacy
+     * case-insensitive collation. Do not normalize opaque bank identifiers.
+     * Bounded batches keep both lookup work and the number of SQL parameters
+     * independent of the size of the existing statement.
      *
      * @return array<string,array<string,mixed>>
      */
     private function existingStatementRows(int $spaceId, int $bankAccountId, array $rows, bool $locked): array {
-        $q = $this->db->getQueryBuilder();
-        $q->select('id', 'external_id', 'amount_minor', 'booking_date', 'description')
-            ->from('lfb_transactions')
-            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
-            ->andWhere($q->expr()->eq('bank_account_id', $q->createNamedParameter($bankAccountId, IQueryBuilder::PARAM_INT)))
-            ->andWhere($q->expr()->in('external_id',
-                $q->createNamedParameter(array_column($rows, 'id'), IQueryBuilder::PARAM_STR_ARRAY)));
-        if ($locked && $this->db->getDatabaseProvider() !== IDBConnection::PLATFORM_SQLITE) {
-            $q->forUpdate();
-        }
         $existing = [];
-        foreach ($q->executeQuery()->fetchAllAssociative() as $row) {
-            $existing[$row['external_id']] = [
-                'id' => (int)$row['id'],
-                'amount_minor' => (int)$row['amount_minor'],
-                'booking_date' => (string)$row['booking_date'],
-                'description' => (string)$row['description'],
-            ];
+        foreach (array_chunk(array_column($rows, 'id'), 100) as $ids) {
+            $q = $this->db->getQueryBuilder();
+            $q->select('id', 'amount_minor', 'booking_date', 'description')
+                ->from('lfb_transactions')
+                ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('bank_account_id', $q->createNamedParameter($bankAccountId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->in('external_id', $q->createNamedParameter($ids, IQueryBuilder::PARAM_STR_ARRAY)));
+            // Use the column's own collation for each requested spelling.
+            // One stored row may match several requested IDs.
+            foreach ($ids as $index => $id) {
+                $parameter = $q->createNamedParameter($id);
+                $q->selectAlias($q->createFunction('CASE WHEN external_id = ' . $parameter
+                    . ' THEN 1 ELSE 0 END'), 'matches_' . $index);
+            }
+            // Confirmation must observe current rows under MariaDB
+            // repeatable-read while the account reservation serializes writers.
+            if ($locked && $this->db->getDatabaseProvider() !== IDBConnection::PLATFORM_SQLITE) {
+                $q->forUpdate();
+            }
+            foreach ($q->executeQuery()->fetchAllAssociative() as $row) {
+                $current = [
+                    'id' => (int)$row['id'],
+                    'amount_minor' => (int)$row['amount_minor'],
+                    'booking_date' => (string)$row['booking_date'],
+                    'description' => (string)$row['description'],
+                ];
+                foreach ($ids as $index => $id) {
+                    if ((int)$row['matches_' . $index] === 1) {
+                        $existing[$id] = $current;
+                    }
+                }
+            }
         }
         return $existing;
     }

@@ -295,4 +295,20 @@ $t->checkModule('racing preview writes exactly one pending transaction', $a, $ap
     static fn(array $v): bool => count($v['transactions']) === 1
         && $v['transactions'][0]['amount_minor'] === 123
         && $v['transactions'][0]['status'] === 'pending');
+// Nextcloud normally creates binary-collated identifiers. Also exercise
+// alternate spellings without assuming what the installed DB considers equal.
+$aliasOriginal = ['bankAccountId' => $bankId,
+    'csv' => "id,date,amount,description\nalias-$tag,2026-11-23,2.00,Opaque identifier\n"];
+$t->checkModule('seed original opaque identifier', $a, $app, 'POST', $base . '/imports', $aliasOriginal, 201,
+    static fn(array $v): bool => $v['imported'] === 1);
+$alias = array_replace($aliasOriginal, ['csv' => str_replace('alias-', 'ALIAS-', $aliasOriginal['csv'])]);
+$aliasPreview = $t->checkModule('alternate spelling has a ready preview', $a, $app, 'POST', $previewPath,
+    $alias, 200, static fn(array $v): bool => $v['ready'] === true
+        && in_array($v['rows'][0]['classification'], ['new', 'replayed'], true));
+$expectedNew = $aliasPreview['rows'][0]['classification'] === 'new' ? 1 : 0;
+$t->checkModule('confirmation agrees with database identifier equality', $a, $app, 'POST', $base . '/imports',
+    $alias + ['previewHash' => $aliasPreview['previewHash']], 201,
+    static fn(array $v): bool => $v['imported'] === $expectedNew && $v['skipped'] === 1 - $expectedNew);
+$t->checkModule('legacy import agrees with confirmed identifier equality', $a, $app, 'POST', $base . '/imports',
+    $alias, 201, static fn(array $v): bool => $v['imported'] === 0 && $v['skipped'] === 1);
 $t->finish();
