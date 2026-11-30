@@ -161,6 +161,12 @@ final class AccountHierarchy {
             }
         }
 
+        // Validate the merged result so retained ancestry (depth, space, class,
+        // cycles) is checked, not just the template in isolation.
+        if ($create !== []) {
+            self::validate(array_values(array_merge(array_values($existingByCode), $create)));
+        }
+
         return [
             'template_id' => $id,
             'version' => $version,

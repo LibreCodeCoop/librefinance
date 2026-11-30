@@ -120,6 +120,52 @@ final class AccountHierarchyTest extends TestCase {
         AccountHierarchy::previewTemplate(self::template(), [self::acc('4', 'expense')]);
     }
 
+    public function testRetainedAncestryDepthIsChecked(): void {
+        $existing = [];
+        for ($i = 1; $i <= 8; $i++) {
+            $existing[] = self::acc('G' . $i, 'asset', ['kind' => 'group', 'parent' => $i > 1 ? 'G' . ($i - 1) : null]);
+        }
+        $template = ['id' => 'synthetic.deep', 'version' => 1, 'accounts' => [
+            self::acc('G8', 'asset', ['kind' => 'group']),
+            self::acc('C', 'asset', ['parent' => 'G8']),
+        ]];
+        $this->expectExceptionMessage('hierarchy_too_deep');
+        AccountHierarchy::previewTemplate($template, $existing);
+    }
+
+    public function testRetainedAncestryAtMaxDepthIsAccepted(): void {
+        $existing = [];
+        for ($i = 1; $i <= 7; $i++) {
+            $existing[] = self::acc('G' . $i, 'asset', ['kind' => 'group', 'parent' => $i > 1 ? 'G' . ($i - 1) : null]);
+        }
+        $template = ['id' => 'synthetic.deep', 'version' => 1, 'accounts' => [
+            self::acc('G7', 'asset', ['kind' => 'group']),
+            self::acc('C', 'asset', ['parent' => 'G7']),
+        ]];
+        $preview = AccountHierarchy::previewTemplate($template, $existing);
+        $this->assertSame(['C'], array_column($preview['create'], 'code'));
+    }
+
+    public function testRetainedParentSpaceMismatchRejected(): void {
+        $existing = [self::acc('G', 'asset', ['kind' => 'group', 'space_id' => 1])];
+        $template = ['id' => 'synthetic.space', 'version' => 1, 'accounts' => [
+            self::acc('G', 'asset', ['kind' => 'group']),
+            self::acc('C', 'asset', ['parent' => 'G']),
+        ]];
+        $this->expectExceptionMessage('parent_space_mismatch');
+        AccountHierarchy::previewTemplate($template, $existing);
+    }
+
+    public function testRetainedParentMatchingSpaceAccepted(): void {
+        $existing = [self::acc('G', 'asset', ['kind' => 'group', 'space_id' => 1])];
+        $template = ['id' => 'synthetic.space', 'version' => 1, 'accounts' => [
+            self::acc('G', 'asset', ['kind' => 'group', 'space_id' => 1]),
+            self::acc('C', 'asset', ['parent' => 'G', 'space_id' => 1]),
+        ]];
+        $preview = AccountHierarchy::previewTemplate($template, $existing);
+        $this->assertSame(['C'], array_column($preview['create'], 'code'));
+    }
+
     public function testAmbiguousExistingCodesRejected(): void {
         $this->expectExceptionMessage('duplicate_account_code');
         AccountHierarchy::previewTemplate(self::template(), [self::acc('11'), self::acc('11')]);
