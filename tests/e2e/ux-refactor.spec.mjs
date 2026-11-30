@@ -613,7 +613,10 @@ test('shared select is labelled, keyboard operable, and focus returns after the 
   const labelText = (await label.innerText()).trim()
   expect(labelText.length).toBeGreaterThan(0)
   await expect(dialog.getByRole('combobox', { name: labelText }).first()).toBeVisible()
-  const field = dialog.locator('.lf-field').filter({ has: label })
+  // `has` is evaluated relative to each .lf-field, so the inner locator must not
+  // be anchored to the dialog.
+  const field = dialog.locator('.lf-field').filter({ has: page.locator('label[for="lf-contact-kind"]') })
+  await expect(field).toHaveCount(1)
   const selected = field.locator('.vs__selected')
   const normalise = text => text.replace(/\s+/g, ' ').trim()
   const initial = normalise(await selected.innerText())
