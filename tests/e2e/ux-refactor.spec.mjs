@@ -599,7 +599,7 @@ test('historic payable and receivable bookmarks resolve to current screens', asy
 
 test('shared select is labelled, keyboard operable, and focus returns after the dialog closes', async ({ page }) => {
   await login(page)
-  await makeSpace(page, 'personal')
+  await makeSpace(page)
   await goToView(page, 'Clientes e fornecedores')
   const opener = page.getByRole('button', { name: 'Novo contato' })
   await opener.focus()
@@ -689,7 +689,7 @@ test('chart of accounts class filter has a group name and is operable by keyboar
 
 test('worklists do not overflow the document at a narrow viewport', async ({ page }) => {
   await login(page)
-  const area = await makeSpace(page, 'personal')
+  const area = await makeSpace(page)
   // Populate a real worklist with a long, unbroken synthetic name so that an
   // empty state cannot satisfy the layout assertions trivially.
   const longName = 'Conta sintetica ' + 'ExtremamenteLonga'.repeat(5)
