@@ -121,8 +121,10 @@ contábeis na gestão. Estornos permanecem separados do original, com
 
 `GET /spaces/{spaceId}/general-ledger/export` usa os mesmos parâmetros,
 com `snapshot` obrigatório e capacidade `reports.export` em cada
-página. O cliente nativo começa sem cursor, segue todos os cursores,
-confere contagem, ordenação e saldos, e só então disponibiliza o CSV.
+página. Cada página de exportação contém até 250 registros para reduzir
+as leituras repetidas; a paginação interativa continua limitada a 50.
+O cliente nativo começa sem cursor, segue todos os cursores, confere
+contagem, ordenação e saldos, e só então disponibiliza o CSV.
 Não limita a exportação às linhas visíveis. A exportação reúne os
 fragmentos CSV na memória do navegador; não é streaming para disco.
 O CSV inclui linhas explícitas de abertura/fechamento e referências a

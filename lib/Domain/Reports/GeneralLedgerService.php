@@ -17,6 +17,9 @@ use OCP\IDBConnection;
 final class GeneralLedgerService {
     private const MODULE = 'librefinance_reports';
     private const PAGE_SIZE = 50;
+    // Keep the interactive page small; exports need fewer repeated scans
+    // but must still have a bounded response and reauthorize each request.
+    private const EXPORT_PAGE_SIZE = 250;
 
     public function __construct(private FinanceApi $finance, private IDBConnection $db) {}
 
@@ -39,7 +42,8 @@ final class GeneralLedgerService {
             self::date($afterDate);
         }
         $account = $this->account($spaceId, $accountId);
-        $summary = $this->summary($spaceId, $accountId, $from, $through, $account['currency']);
+        $state = $this->summary($spaceId, $accountId, $from, $through, $account['currency'], $afterDate, $afterId);
+        $summary = $state['summary'];
         $fingerprint = hash('sha256', json_encode([
             'version' => 1, 'spaceId' => $spaceId, 'account' => $account,
             'from' => $from, 'through' => $through, 'summary' => $summary,
@@ -50,7 +54,7 @@ final class GeneralLedgerService {
 
         // Start a later page at the exact prefix balance, not at the opening
         // balance and not at an untrusted running balance supplied by a client.
-        $running = $summary['opening'];
+        $running = $state['prefix'] ?? $summary['opening'];
         if ($afterId > 0) {
             $cursor = $this->postings($spaceId, $accountId, $through);
             $cursor->select('p.id')
@@ -59,24 +63,15 @@ final class GeneralLedgerService {
             if ($cursor->executeQuery()->fetchOne() === false) {
                 throw new DomainException('invalid_cursor');
             }
-            $prefix = $this->postings($spaceId, $accountId, $through);
-            $prefix->selectAlias($prefix->createFunction('SUM(p.amount_minor)'), 'balance')
-                ->andWhere($prefix->expr()->orX(
-                    $prefix->expr()->lt('j.effective_on', $prefix->createNamedParameter($afterDate)),
-                    $prefix->expr()->andX(
-                        $prefix->expr()->eq('j.effective_on', $prefix->createNamedParameter($afterDate)),
-                        $prefix->expr()->lte('p.id', $prefix->createNamedParameter($afterId, IQueryBuilder::PARAM_INT)),
-                    ),
-                ));
-            $running = self::integer($this->aggregate($prefix)['balance'] ?? 0);
         }
         $pageOpening = $running;
+        $pageSize = $export ? self::EXPORT_PAGE_SIZE : self::PAGE_SIZE;
         $q = $this->postings($spaceId, $accountId, $through);
         $q->select('p.id', 'p.journal_id', 'p.amount_minor', 'p.currency',
             'j.effective_on', 'j.memo', 'j.reversed_journal_id')
             ->andWhere($q->expr()->gte('j.effective_on', $q->createNamedParameter($from)))
             ->orderBy('j.effective_on', 'ASC')->addOrderBy('p.id', 'ASC')
-            ->setMaxResults(self::PAGE_SIZE + 1);
+            ->setMaxResults($pageSize + 1);
         if ($afterId > 0) {
             $q->andWhere($q->expr()->orX(
                 $q->expr()->gt('j.effective_on', $q->createNamedParameter($afterDate)),
@@ -87,9 +82,9 @@ final class GeneralLedgerService {
             ));
         }
         $raw = $q->executeQuery()->fetchAllAssociative();
-        $hasMore = count($raw) > self::PAGE_SIZE;
+        $hasMore = count($raw) > $pageSize;
         $rows = [];
-        foreach (array_slice($raw, 0, self::PAGE_SIZE) as $row) {
+        foreach (array_slice($raw, 0, $pageSize) as $row) {
             if ($row['currency'] !== $account['currency']) {
                 throw new DomainException('ledger_currency_mismatch');
             }
@@ -114,7 +109,7 @@ final class GeneralLedgerService {
         // Posted facts are immutable. Detect newly visible postings (including
         // backdated postings or late commits with older IDs) across the reads.
         // A report must be applied again rather than mixing ledger versions.
-        if ($summary !== $this->summary($spaceId, $accountId, $from, $through, $account['currency'])
+        if ($summary !== $this->summary($spaceId, $accountId, $from, $through, $account['currency'])['summary']
             || $account !== $this->account($spaceId, $accountId)
             || (!$hasMore && $running !== $summary['closing'])) {
             throw new DomainException('ledger_report_changed');
@@ -213,8 +208,9 @@ final class GeneralLedgerService {
             ->andWhere($q->expr()->lte('j.effective_on', $q->createNamedParameter($through)));
     }
 
-    /** @return array{opening:int,closing:int,periodCount:int,count:int,maxId:int} */
-    private function summary(int $spaceId, int $accountId, string $from, string $through, string $currency): array {
+    /** @return array{summary:array{opening:int,closing:int,periodCount:int,count:int,maxId:int},prefix:?int} */
+    private function summary(int $spaceId, int $accountId, string $from, string $through, string $currency,
+        string $afterDate = '', int $afterId = 0): array {
         $q = $this->postings($spaceId, $accountId, $through);
         $openingDate = $q->createNamedParameter($from);
         $periodDate = $q->createNamedParameter($from);
@@ -225,17 +221,30 @@ final class GeneralLedgerService {
             ->selectAlias($q->createFunction('SUM(p.amount_minor)'), 'closing')
             ->selectAlias($q->createFunction('SUM(CASE WHEN j.effective_on < ' . $openingDate . ' THEN p.amount_minor ELSE 0 END)'), 'opening')
             ->selectAlias($q->createFunction('SUM(CASE WHEN j.effective_on >= ' . $periodDate . ' THEN 1 ELSE 0 END)'), 'period_count');
+        // Fold the continuation prefix into the same aggregate scan. The
+        // snapshot itself excludes the cursor-dependent value.
+        if ($afterId > 0) {
+            $before = $q->createNamedParameter($afterDate);
+            $same = $q->createNamedParameter($afterDate);
+            $id = $q->createNamedParameter($afterId, IQueryBuilder::PARAM_INT);
+            $q->selectAlias($q->createFunction('SUM(CASE WHEN j.effective_on < ' . $before
+                . ' OR (j.effective_on = ' . $same . ' AND p.id <= ' . $id
+                . ') THEN p.amount_minor ELSE 0 END)'), 'prefix_balance');
+        }
         $summary = $this->aggregate($q);
         if ($summary['min_currency'] !== null && ($summary['min_currency'] !== $currency
             || $summary['max_currency'] !== $currency)) {
             throw new DomainException('ledger_currency_mismatch');
         }
         return [
-            'opening' => self::integer($summary['opening'] ?? 0),
-            'closing' => self::integer($summary['closing'] ?? 0),
-            'periodCount' => self::integer($summary['period_count'] ?? 0),
-            'count' => self::integer($summary['row_count']),
-            'maxId' => self::integer($summary['max_id'] ?? 0),
+            'summary' => [
+                'opening' => self::integer($summary['opening'] ?? 0),
+                'closing' => self::integer($summary['closing'] ?? 0),
+                'periodCount' => self::integer($summary['period_count'] ?? 0),
+                'count' => self::integer($summary['row_count']),
+                'maxId' => self::integer($summary['max_id'] ?? 0),
+            ],
+            'prefix' => $afterId > 0 ? self::integer($summary['prefix_balance'] ?? 0) : null,
         ];
     }
 

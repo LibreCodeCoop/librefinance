@@ -71,8 +71,9 @@ $t->record('all 53 posting IDs unique and ordered, exact balances reconcile',
     count(array_unique(array_column($all, 'postingId'))) === 53
     && array_reduce($all, static fn(int $sum, array $r): int => $sum + (int)$r['amountMinor'], 10000) === 11300,
     '53 rows, opening plus signed movements equals closing');
-$t->checkModule('export begins at first row despite browsing a later page', $a, $app, 'GET',
-    $exportPath . $snapshot, null, 200, static fn(array $v): bool => $v === $page);
+$t->checkModule('larger export batch includes the complete browsing snapshot', $a, $app, 'GET',
+    $exportPath . $snapshot, null, 200, static fn(array $v): bool =>
+        $v === array_replace($page, ['rows' => $all, 'nextCursor' => null]));
 $t->checkModule('export includes all remaining rows in the same snapshot', $a, $app, 'GET',
     $exportPath . $snapshot . $cursor, null, 200, static fn(array $v): bool => $v === $next);
 $t->checkModule('trial balance agrees with full ledger closing', $a, $app, 'GET',
@@ -124,4 +125,27 @@ $t->checkModule('backdated posting invalidates prior export', $a, $app, 'GET',
 $t->checkModule('fresh report includes backdated opening exactly', $a, $app, 'GET',
     $reportPath, null, 200, static fn(array $v): bool => $v['openingMinor'] === '10009'
         && $v['closingMinor'] === '11309' && $v['rowCount'] === 53);
+// Exercise the actual export page boundary, not only a 50-row browsing cursor.
+for ($i = 0; $i < 198; ++$i) {
+    $make('export-batch-' . $i, '2026-01-02', $cash, $income, 1);
+}
+$largeReport = $t->checkModule('interactive browsing stays bounded at 50 rows', $a, $app, 'GET',
+    $reportPath, null, 200, static fn(array $v): bool => $v['rowCount'] === 251
+        && count($v['rows']) === 50 && $v['nextCursor'] !== null);
+$largeSnapshot = '&snapshot=' . $largeReport['snapshot'];
+$exportFirst = $t->checkModule('export uses a bounded 250-row batch', $a, $app, 'GET',
+    $exportPath . $largeSnapshot, null, 200, static fn(array $v): bool =>
+        $v['rowCount'] === 251 && count($v['rows']) === 250
+        && $v['openingMinor'] === '10009' && $v['closingMinor'] === '11507'
+        && $v['nextCursor'] !== null);
+$exportNext = $t->checkModule('export continuation has exact prefix and final row', $a, $app, 'GET',
+    $exportPath . $largeSnapshot . '&' . http_build_query($exportFirst['nextCursor']), null, 200,
+    static fn(array $v): bool => count($v['rows']) === 1 && $v['nextCursor'] === null
+        && $v['pageOpeningMinor'] === $exportFirst['rows'][249]['runningMinor']
+        && $v['rows'][0]['runningMinor'] === '11507' && $v['closingMinor'] === '11507');
+$exportRows = array_merge($exportFirst['rows'], $exportNext['rows']);
+$t->record('all 251 exported posting IDs are unique and exact balances reconcile',
+    count(array_unique(array_column($exportRows, 'postingId'))) === 251
+    && array_reduce($exportRows, static fn(int $sum, array $r): int => $sum + (int)$r['amountMinor'], 10009) === 11507,
+    '251 rows across two export pages');
 $t->finish();

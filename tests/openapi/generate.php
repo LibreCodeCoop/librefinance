@@ -234,7 +234,7 @@ $descriptions = [
     'librefinance:inventory#preview' => 'Read-only coverage audit against an externally supplied untrusted source inventory. Count parity is never proof of financial or fiscal functional parity.',
     'librefinance:banking#import' => 'CSV import only; does not initiate bank API synchronization.',
     'librefinance:report#generalLedger' => 'Authorized posted account ledger, debit positive, inclusive period. Minor units are exact decimal strings. Scope-bound snapshot and date/posting cursor; 409 if relevant immutable facts change.',
-    'librefinance:report#generalLedgerExport' => 'Same complete paginated snapshot as general-ledger, independently requires reports.export. Start at the beginning and follow nextCursor; no truncated export.',
+    'librefinance:report#generalLedgerExport' => 'Same complete snapshot as general-ledger, in bounded pages of up to 250 rows; independently requires reports.export. Start at the beginning and follow nextCursor; no truncated export.',
     'librefinance:report#generalLedgerJournal' => 'Read-only, independently authorized posted journal and account sides in the selected workspace.',
     'librefinance:reconciliation#candidates' => 'Read-only advisory candidates for one pending bank evidence item, exact signed amount/account, inclusive zero-to-thirty-day window. Excludes bank claims and reversals; cursor continuation. Never matches automatically; confirmation revalidates existing authority.',
 ];
@@ -546,6 +546,9 @@ $spec = [
         ],
     ],
 ];
+// Same monetary and cursor contract; only the bounded export batch differs.
+$spec['components']['schemas']['GeneralLedgerExportPage'] = $spec['components']['schemas']['GeneralLedgerPage'];
+$spec['components']['schemas']['GeneralLedgerExportPage']['properties']['rows']['maxItems'] = 250;
 $responseSchemas = [
     'librefinance:space#index' => 'CurrencySpaceList',
     'librefinance:space#archived' => 'CurrencySpaceList',
@@ -558,7 +561,7 @@ $responseSchemas = [
     'librefinance:report#profitLoss' => 'ProfitLoss',
     'librefinance:report#cashFlow' => 'CashFlow',
     'librefinance:report#generalLedger' => 'GeneralLedgerPage',
-    'librefinance:report#generalLedgerExport' => 'GeneralLedgerPage',
+    'librefinance:report#generalLedgerExport' => 'GeneralLedgerExportPage',
     'librefinance:report#generalLedgerJournal' => 'GeneralLedgerJournal',
     'librefinance:reconciliation#candidates' => 'ReconciliationCandidatePage',
 ];
