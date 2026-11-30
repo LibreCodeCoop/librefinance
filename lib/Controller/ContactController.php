@@ -38,7 +38,7 @@ final class ContactController extends ApiController {
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'PUT', url: '/api/spaces/{spaceId}/contacts/{contactId}')]
     public function update(int $spaceId, int $contactId, string $name, string $kind,
-        ?string $email = null, ?string $taxId = null, bool $active = true, array $customFields = [], array $profile = []): JSONResponse {
+        ?string $email = null, ?string $taxId = null, ?bool $active = null, array $customFields = [], array $profile = []): JSONResponse {
         return $this->respond(fn(): array => $this->catalog->updateContact(
             $spaceId, $contactId, $name, $kind, $email, $taxId, $active, $customFields, $profile,
         ));

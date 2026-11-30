@@ -62,7 +62,7 @@ test('native contact profiles keep billing and shipping distinct and preserve le
   // A separate authorized API caller changes an unrelated optional field
   // after the dialog opens; submitting only the edited field preserves it.
   await request('PUT', '/contacts/' + data.id, 200, {
-    name, kind: data.kind, profile: { phone: '+55 21 9999-9999' },
+    name, kind: data.kind, active: false, profile: { phone: '+55 21 9999-9999' },
   })
   await editingBilling.getByRole('textbox', { name: 'Cidade', exact: true }).fill('São José')
   await edit.getByRole('button', { name: 'Salvar cadastro', exact: true }).click()
@@ -71,15 +71,18 @@ test('native contact profiles keep billing and shipping distinct and preserve le
   expect(changed.profile.phone).toBe('+55 21 9999-9999')
   expect(changed.profile.billingAddress.city).toBe('São José')
   expect(changed.profile.shippingAddress).toEqual(data.profile.shippingAddress)
+  expect(changed.active).toBe(false)
+  await expect(row).toContainText('Inativo')
+  // An explicit lifecycle change still works from the updated dialog.
   await row.getByRole('button', { name: 'Editar ' + name, exact: true }).click()
   await expect(edit).toBeVisible()
   await edit.getByText('Registro ativo', { exact: true }).click()
   await edit.getByRole('button', { name: 'Salvar cadastro', exact: true }).click()
   await expect(edit).toHaveCount(0)
-  await expect(row).toContainText('Inativo')
-  const archived = (await request('GET', '/contacts', 200)).contacts.find(c => c.id === data.id)
-  expect(archived.active).toBe(false)
-  expect(archived.profile).toEqual(changed.profile)
+  await expect(row.getByText('Ativo', { exact: true })).toBeVisible()
+  const restored = (await request('GET', '/contacts', 200)).contacts.find(c => c.id === data.id)
+  expect(restored.active).toBe(true)
+  expect(restored.profile).toEqual(changed.profile)
 })
 
 test('pending contact searches do not expose selectable results from an older query or workspace', async ({ page }) => {
@@ -172,4 +175,54 @@ test('denied contact refresh removes previously loaded profiles from the selecte
   }
   await refresh.click()
   await expect(row).toBeVisible()
+})
+
+
+test('contact save distinguishes record absence, manage denial and loss of read access', async ({ page }) => {
+  test.setTimeout(120_000)
+  await login(page)
+  await makeSpace(page, 'organization')
+  const spaceId = new URL(page.url()).searchParams.get('spaceId')
+  const base = '/index.php/apps/librefinance/api/spaces/' + spaceId + '/contacts'
+  const headers = { requesttoken: await page.evaluate(() => OC.requestToken) }
+  const name = 'Synthetic save denial ' + Date.now().toString(36)
+  const created = await page.request.post(base, {
+    headers, data: { name, kind: 'customer', profile: { phone: '+55 21 1111-2222' } },
+  })
+  expect(created.status()).toBe(201)
+  const id = (await created.json()).id
+  await page.reload()
+  await goToView(page, 'Clientes e fornecedores')
+  const row = page.getByRole('row').filter({ hasText: name })
+  await expect(row).toBeVisible()
+  const edit = page.getByRole('dialog', { name: 'Editar contato', exact: true })
+  const save = edit.getByRole('button', { name: 'Salvar cadastro', exact: true })
+  const endpoint = '**/api/spaces/' + spaceId + '/contacts/' + id
+  const catalog = '**/api/spaces/' + spaceId + '/contacts'
+  let status = 404
+  let code = 'contact_not_found'
+  let denyRead = false
+  await page.route(endpoint, route => route.fulfill({ status, json: { error: code } }))
+  await page.route(catalog, route => denyRead && route.request().method() === 'GET'
+    ? route.fulfill({ status: 404, json: { error: 'space_not_found' } }) : route.continue())
+  try {
+    await row.getByRole('button', { name: 'Editar ' + name, exact: true }).click()
+    await save.click()
+    await expect(edit.getByRole('alert')).toContainText('contact_not_found')
+    await expect(row).toBeVisible()
+    status = 403
+    code = 'permission_denied'
+    await save.click()
+    await expect(edit.getByRole('alert')).toContainText('permission_denied')
+    await expect(row).toBeVisible()
+    await expect(save).toBeEnabled()
+    denyRead = true
+    await save.click()
+    await expect(edit).toHaveCount(0)
+    await expect(row).toHaveCount(0)
+    await expect(page.getByRole('alert').filter({ hasText: 'permission_denied' })).toBeVisible()
+  } finally {
+    await page.unroute(endpoint)
+    await page.unroute(catalog)
+  }
 })

@@ -93,7 +93,7 @@ final class CatalogService {
 
     /** @return array<string,mixed> */
     public function updateContact(int $spaceId, int $contactId, string $name, string $kind, ?string $email, ?string $taxId,
-        bool $active, array $customFields = [], array $profile = []): array {
+        ?bool $active, array $customFields = [], array $profile = []): array {
         $this->access->requireFinancialCapability($spaceId, 'contacts.manage');
         $name = $this->requiredName($name);
         if (!in_array($kind, ['customer', 'vendor', 'both'], true)) {
@@ -111,7 +111,10 @@ final class CatalogService {
             $custom = $this->customFields->validateValues($spaceId, $customFields, false, $contactId, 'contact');
             $this->writer->update('lf_contacts', [
                 'name' => $name, 'kind' => $kind, 'email' => $email,
-                'tax_id' => $taxId, 'active' => $active ? 1 : 0,
+                'tax_id' => $taxId,
+                // Omission means no lifecycle change, even if another
+                // manager archived/restored the contact after it was loaded.
+                ...($active === null ? [] : ['active' => $active ? 1 : 0]),
                 ...$profileColumns,
             ], ['id' => $contactId, 'space_id' => $spaceId]);
             $this->customFields->saveValues($spaceId, $contactId, $custom, 'contact');
@@ -119,7 +122,7 @@ final class CatalogService {
             $saved = $this->find($spaceId, 'lf_contacts', $contactId);
             $this->db->commit();
             return ['id' => $contactId, 'name' => $name, 'kind' => $kind,
-                'email' => $email, 'tax_id' => $taxId, 'active' => $active,
+                'email' => $email, 'tax_id' => $taxId, 'active' => (bool)$saved['active'],
                 'profile' => ContactProfile::fromRow($saved ?? []),
                 'custom_fields' => $this->customFields->valuesForEntities($spaceId, 'contact', [$contactId])[$contactId] ?? []];
         } catch (\Throwable $e) {

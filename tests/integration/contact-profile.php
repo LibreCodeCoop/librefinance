@@ -72,6 +72,10 @@ $t->check('partial nested edit does not overwrite other fields', $a, 'PUT', $pat
     static fn(array $v): bool => $v['profile'] === $changed);
 $t->check('archive with unchanged historical party reference', $a, 'PUT', $path, [...$payload, 'active' => false], 200,
     static fn(array $v): bool => $v['active'] === false && $v['profile'] === $changed);
+$t->check('profile edit without active does not restore archived record', $a, 'PUT', $path,
+    [...$payload, 'profile' => ['phone' => null]], 200,
+    static fn(array $v): bool => $v['active'] === false && $v['profile'] === $changed);
+$t->record('archive state persists in list after profile edit', $read()['active'] === false, 'unchanged lifecycle');
 $t->record('issued evidence and financial facts unchanged', $issued === $t->requestModule($a, $app, 'GET', $invoicePath),
     'exact issued invoice response');
 $t->check('viewer access', $a, 'POST', $base . '/members', ['uid' => $b, 'role' => 'viewer'], 200);

@@ -38,6 +38,7 @@ const viewing = ref(false)
 let dialogGeneration = 0
 const emptyAddress = () => ({ line1:'', line2:'', city:'', region:'', postalCode:'', country:'' })
 const profileBaseline = ref(null)
+const contactActiveBaseline = ref(null)
 const editProfile = (profile = {}) => ({
   contactPerson:profile.contactPerson ?? '', phone:profile.phone ?? '', website:profile.website ?? '',
   billingAddress:{...emptyAddress(), ...profile.billingAddress},
@@ -156,6 +157,7 @@ function newRecord() {
   dialogGeneration++
   viewing.value = false
   profileBaseline.value = null
+  contactActiveBaseline.value = null
   editId.value = null
   editingItem.value = null
   form.value = { name:'',kind:active.value==='contacts'?'customer':'service',
@@ -167,6 +169,7 @@ function editContact(row) {
   dialogGeneration++
   viewing.value = !manager.value
   profileBaseline.value = editProfile(row.profile ?? {})
+  contactActiveBaseline.value = row.active
   editId.value = row.id
   editingItem.value = null
   form.value = { ...form.value,name:row.name,kind:row.kind,
@@ -198,6 +201,7 @@ watch(contactAccessEpoch, () => {
   if (dialog.value === 'contacts') closeDialog()
   editId.value = null
   profileBaseline.value = null
+  contactActiveBaseline.value = null
   form.value = { name:'', kind:'customer', email:'', taxId:'', active:true,
     sku:'', description:'', price:'', customFields:{}, profile:editProfile() }
 }, { flush: 'sync' })
@@ -214,7 +218,8 @@ async function save() {
     if (dialog.value === 'contacts') {
       const data = {name:form.value.name.trim(),kind:form.value.kind,
         email:form.value.email.trim()||null,taxId:form.value.taxId.trim()||null,
-        active:form.value.active,customFields:form.value.customFields,profile:changedProfile()}
+        customFields:form.value.customFields,profile:changedProfile()}
+      if (editId.value && form.value.active !== contactActiveBaseline.value) data.active = form.value.active
       await financeApi('librefinance',spaceId,
         '/contacts' + (editId.value ? '/' + editId.value : ''),
         editId.value ? 'PUT' : 'POST',data)
@@ -231,8 +236,32 @@ async function save() {
     if (token !== dialogGeneration || spaceId !== Number(activeId.value)) return
     if (searchTerm.value) await loadSearch()
     if (token === dialogGeneration) closeDialog()
-  } catch (e) { if (token === dialogGeneration) problem.value = financeError(e) }
-  finally { if (token === dialogGeneration) working.value = false }
+  } catch (e) {
+    if (token !== dialogGeneration) return
+    const message = financeError(e)
+    problem.value = message
+    if (dialog.value === 'contacts') {
+      const status = e.response?.status
+      const code = e.response?.data?.error
+      let lost = status === 401 || (status === 404 && code === 'space_not_found')
+      // A manage denial alone does not establish loss of read access.
+      // Check the actual read capability; a missing individual contact
+      // likewise does not invalidate an otherwise accessible catalog.
+      if (!lost && status === 403) {
+        try {
+          await financeApi('librefinance', spaceId, '/contacts')
+        } catch (readError) {
+          lost = isContactAccessDenied(readError)
+        }
+      }
+      if (lost && token === dialogGeneration && spaceId === Number(activeId.value)) {
+        invalidateContacts()
+        // Invalidation closes the dialog and discards its form. Keep the
+        // denial visible in the current workspace, not in a stale dialog.
+        w.error.value = message
+      }
+    }
+  } finally { if (token === dialogGeneration) working.value = false }
 }
 </script>
 <template>

@@ -73,6 +73,7 @@ repetir a mesma chamada de estorno.
 `POST /spaces/1/contacts`: `{"name":"Cliente sintético","kind":"customer","email":"user@example.invalid","taxId":"00.000.000/0000-00"}`
 Resposta 201: objeto de contato com id, nome, tipo, email, tax_id e ativo.
 `PUT /spaces/1/contacts/{contactId}`: exige nome, kind e admite email, taxId e active.
+Omitir active mantém o estado atual; false arquiva e true restaura explicitamente.
 Kind é customer, vendor ou both. Tax ID é um identificador cadastral, não uma verificação fiscal de CPF/CNPJ. IDs de outro espaço retornam 404.
 
 ## Catálogo de produtos e serviços
