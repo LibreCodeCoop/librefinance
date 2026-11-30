@@ -311,4 +311,26 @@ $t->checkModule('confirmation agrees with database identifier equality', $a, $ap
     static fn(array $v): bool => $v['imported'] === $expectedNew && $v['skipped'] === 1 - $expectedNew);
 $t->checkModule('legacy import agrees with confirmed identifier equality', $a, $app, 'POST', $base . '/imports',
     $alias, 201, static fn(array $v): bool => $v['imported'] === 0 && $v['skipped'] === 1);
+// Both aliases start absent and lie in different bounded lookup batches.
+$within = "id,date,amount,description\nwithin-$tag,2026-11-24,3.00,Opaque alias\n";
+for ($i = 0; $i < 100; ++$i) {
+    $within .= "filler-$tag-$i,2026-11-24,1.00,Independent row\n";
+}
+$within .= "WITHIN-$tag,2026-11-24,3.00,Opaque alias\n";
+$withinInput = ['bankAccountId' => $bankId, 'csv' => $within];
+$withinPreview = $t->checkModule('absent aliases across batches follow installed identifier equality', $a, $app, 'POST',
+    $previewPath, $withinInput, 200, static fn(array $v): bool => $v['ready']
+        && $v['counts'] === ['new' => 101 + $expectedNew, 'replayed' => 1 - $expectedNew, 'conflicting' => 0]
+        && $v['rows'][101]['classification'] === ($expectedNew ? 'new' : 'replayed'));
+$t->checkModule('cross-batch preview confirmation imports exactly its classified rows', $a, $app, 'POST',
+    $base . '/imports', $withinInput + ['previewHash' => $withinPreview['previewHash']], 201,
+    static fn(array $v): bool => $v['imported'] === 101 + $expectedNew && $v['skipped'] === 1 - $expectedNew);
+$t->checkModule('same cross-batch upload now replays all rows', $a, $app, 'POST', $base . '/imports', $withinInput, 201,
+    static fn(array $v): bool => $v['imported'] === 0 && $v['skipped'] === 102);
+$different = ['bankAccountId' => $bankId, 'csv' => "id,date,amount,description\n"
+    . "conflict-alias-$tag,2026-11-25,1.00,Same description\nCONFLICT-ALIAS-$tag,2026-11-25,2.00,Same description\n"];
+$t->checkModule('different evidence under equivalent absent IDs is diagnosed before confirmation', $a, $app, 'POST',
+    $previewPath, $different, 200, static fn(array $v): bool => $expectedNew
+        ? $v['ready'] && $v['counts']['new'] === 2
+        : !$v['ready'] && $v['previewHash'] === null && $v['rows'][1]['classification'] === 'conflicting');
 $t->finish();

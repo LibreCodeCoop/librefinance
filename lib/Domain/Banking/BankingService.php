@@ -23,6 +23,7 @@ final class BankingService {
         private IDBConnection $db,
         private IUserSession $session,
         private SaasPolicyRuntimeGate $policies,
+        private StatementIdentifierEquivalence $identifiers,
     ) {}
 
     /** @return array<string,mixed> */
@@ -177,11 +178,22 @@ final class BankingService {
         array $context, array $statement, string $fileHash, bool $locked = false): array {
         $rows = $statement['rows'];
         $existing = $this->existingStatementRows($spaceId, $bankAccountId, $rows, $locked);
+        $groups = $this->identifiers->representatives(array_column($rows, 'id'));
+        $newByGroup = [];
         $counts = ['new' => 0, 'replayed' => 0, 'conflicting' => 0];
         $diagnostics = [];
         $state = [];
         foreach ($rows as $index => $row) {
-            $current = $existing[$row['id']] ?? null;
+            $group = $groups[$index];
+            $current = $existing[$row['id']] ?? $newByGroup[$group] ?? null;
+            if ($current === null) {
+                // A later equivalent ID must replay or conflict with this
+                // prospective insert, including across lookup batch boundaries.
+                $newByGroup[$group] = [
+                    'id' => null, 'amount_minor' => $row['amount_minor'],
+                    'booking_date' => $row['date'], 'description' => $row['description'],
+                ];
+            }
             $classification = $current === null ? 'new' : (
                 $current['amount_minor'] === $row['amount_minor']
                 && $current['booking_date'] === $row['date']

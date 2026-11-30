@@ -311,6 +311,7 @@ echo "PASS: Native PHP authorization, ledger, group access and concurrency tests
 for domain_test in banking banking-candidates obligations invoicing payments reports-cash-flow reports-saved import; do
   assert_integration_complete "/var/www/html/custom_apps/librefinance/tests/integration/domains/$domain_test.php"
 done
+assert_integration_complete "/var/www/html/custom_apps/librefinance/tests/ci/check-statement-id-equivalence.php" -e LF_SYNTHETIC_STATEMENT_IDS=yes
 echo "PASS: Native banking, obligations, invoicing, reporting and core-import integration suites."
 assert_saas_policy_complete() {
   local output
