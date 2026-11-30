@@ -597,6 +597,143 @@ test('historic payable and receivable bookmarks resolve to current screens', asy
   }
 })
 
+test('shared select is labelled, keyboard operable, and focus returns after the dialog closes', async ({ page }) => {
+  await login(page)
+  await makeSpace(page, 'personal')
+  await goToView(page, 'Clientes e fornecedores')
+  const opener = page.getByRole('button', { name: 'Novo contato' })
+  await opener.focus()
+  await page.keyboard.press('Enter')
+  const dialog = page.getByRole('dialog', { name: 'Novo contato' })
+  await expect(dialog).toBeVisible()
+  const kind = dialog.locator('#lf-contact-kind')
+  // The visible label must be programmatically associated with the native input.
+  const label = dialog.locator('label[for="lf-contact-kind"]')
+  await expect(label).toBeVisible()
+  const labelText = (await label.innerText()).trim()
+  expect(labelText.length).toBeGreaterThan(0)
+  await expect(dialog.getByRole('combobox', { name: labelText }).first()).toBeVisible()
+  const field = dialog.locator('.lf-field').filter({ has: label })
+  const selected = field.locator('.vs__selected')
+  const normalise = text => text.replace(/\s+/g, ' ').trim()
+  const initial = normalise(await selected.innerText())
+  expect(initial.length).toBeGreaterThan(0)
+  // Negative control: no listbox is exposed while the select is closed.
+  await expect(page.getByRole('listbox')).toHaveCount(0)
+  // Escape inside an open listbox closes only the listbox, not the dialog,
+  // and does not change the value.
+  await kind.focus()
+  await page.keyboard.press('ArrowDown')
+  const listbox = page.locator('#' + await kind.getAttribute('aria-controls'))
+  await expect(listbox).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(listbox).toHaveCount(0)
+  await expect(dialog).toBeVisible()
+  expect(normalise(await selected.innerText())).toBe(initial)
+  // Keyboard-only selection: open, move the highlight, commit with Enter. The
+  // committed value must be the option that was highlighted, not merely a change.
+  await kind.focus()
+  await page.keyboard.press('ArrowDown')
+  await expect(listbox).toBeVisible()
+  await page.keyboard.press('ArrowDown')
+  const highlighted = listbox.locator('.vs__dropdown-option--highlight')
+  await expect(highlighted).toHaveCount(1)
+  const expected = normalise(await highlighted.innerText())
+  await page.keyboard.press('Enter')
+  await expect(listbox).toHaveCount(0)
+  await expect(dialog).toBeVisible()
+  expect(normalise(await selected.innerText())).toBe(expected)
+  // Escape closes the dialog and returns focus to the control that opened it.
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await expect(opener).toBeFocused()
+})
+
+test('chart of accounts class filter has a group name and is operable by keyboard', async ({ page }) => {
+  await login(page)
+  await makeSpace(page, 'personal')
+  await goToView(page, 'Plano de contas')
+  const rows = page.locator('.lf-data-table tbody tr')
+  await expect(rows).toHaveCount(4)
+  const trigger = page.locator('#lf-account-class-filter')
+  await expect(trigger).toBeVisible()
+  await expect(trigger).not.toHaveAttribute('aria-pressed', 'true')
+  await trigger.focus()
+  await page.keyboard.press('Enter')
+  const group = page.locator('.lf-agenda-filter-content[role="group"]')
+  await expect(group).toBeVisible()
+  // The filter group is named, and every choice exposes its pressed state.
+  const groupName = (await group.getAttribute('aria-label')) || ''
+  expect(groupName.trim().length).toBeGreaterThan(0)
+  await expect(page.getByRole('group', { name: groupName })).toBeVisible()
+  const choices = group.getByRole('button')
+  const count = await choices.count()
+  expect(count).toBeGreaterThan(1)
+  await expect(choices.first()).toHaveAttribute('aria-pressed', 'true')
+  // Tab reaches the next choice; Enter applies it without a pointer.
+  await page.keyboard.press('Tab')
+  const second = choices.nth(1)
+  await expect(second).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(second).toHaveAttribute('aria-pressed', 'true')
+  await expect(choices.first()).toHaveAttribute('aria-pressed', 'false')
+  await expect(trigger).toHaveAttribute('aria-pressed', 'true')
+  expect(await rows.count()).toBeLessThan(4)
+  // Escape closes the popover and keeps keyboard focus on the filter trigger.
+  await page.keyboard.press('Escape')
+  await expect(group).toHaveCount(0)
+  await expect(trigger).toBeFocused()
+  // The applied filter remains while the keyboard moves through the page.
+  await expect(trigger).toHaveAttribute('aria-pressed', 'true')
+})
+
+test('worklists do not overflow the document at a narrow viewport', async ({ page }) => {
+  await login(page)
+  const area = await makeSpace(page, 'personal')
+  // Populate a real worklist with a long, unbroken synthetic name so that an
+  // empty state cannot satisfy the layout assertions trivially.
+  const longName = 'Conta sintetica ' + 'ExtremamenteLonga'.repeat(5)
+  await goToView(page, 'Plano de contas')
+  await page.getByRole('button', { name: 'Criar conta' }).click()
+  const create = page.getByRole('dialog', { name: 'Criar conta financeira' })
+  await create.getByRole('textbox', { name: 'Nome da conta' }).fill(longName)
+  await create.getByRole('textbox', { name: 'Código contábil' }).fill('UX_NARROW_LONG')
+  await create.getByRole('button', { name: 'Salvar conta' }).click()
+  await expect(page.getByRole('row', { name: new RegExp(longName) })).toBeVisible()
+  await page.setViewportSize({ width: 320, height: 640 })
+  for (const view of ['Clientes e fornecedores', 'Plano de contas', 'Formas de pagamento']) {
+    await page.reload()
+    // The selected workspace must survive the reload before navigating.
+    await expect(page.locator('.lf-context-identity')).toContainText(area)
+    await expect(page.locator('[data-testid="librefinance-workspace"]')).toBeVisible()
+    const toggle = page.locator('button[aria-controls="app-navigation-vue"]')
+    await expect(toggle).toBeVisible()
+    if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click()
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    await goToView(page, view)
+    if (await toggle.getAttribute('aria-expanded') === 'true') await toggle.click()
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await expect(page.getByRole('heading', { name: view, level: 1 })).toBeVisible()
+    if (view === 'Plano de contas') {
+      await expect(page.getByRole('row', { name: new RegExp(longName) })).toBeVisible()
+    }
+    const overflow = await page.evaluate(() =>
+      document.documentElement.scrollWidth - document.documentElement.clientWidth)
+    expect(overflow).toBeLessThanOrEqual(0)
+    // Overflow hidden by an ancestor must not clip shared layout containers:
+    // outside the horizontal table scroller, nothing may extend past the viewport.
+    const clipped = await page.evaluate(() => {
+      const root = document.querySelector('[data-testid="librefinance-workspace"]')
+      const limit = document.documentElement.clientWidth + 1
+      return [...root.querySelectorAll('.lf-page-header, .lf-surface, .lf-filter-row, .lf-field, .lf-table-scroll')]
+        .filter(element => element.getClientRects().length > 0)
+        .filter(element => element.getBoundingClientRect().right > limit)
+        .map(element => element.className)
+    })
+    expect(clipped).toEqual([])
+  }
+})
+
 test('bank accounts are isolated across financial spaces and cannot leak by switching the sidebar', async ({ page }) => {
   await login(page)
   const first=await makeSpace(page,'personal')
