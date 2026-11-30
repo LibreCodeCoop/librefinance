@@ -73,6 +73,10 @@ final class TaxCalculator {
      *  5. total = base + taxes - withheld, must be within 0..MAX_MINOR.
      * Document-level discounts are expressed by the caller as a line
      * discount allocated explicitly; no implicit proration is performed.
+     * InvoiceService::create opts into this contract per line via
+     * taxRuleIds/discountMinor; lines using only taxRuleId stay on calculate().
+     * Open decisions (maintained docs are outside this change's write scope):
+     * document-level discount proration, compounding, rounding allocation.
      * Unresolved legal decisions (country-specific precedence, compounding,
      * rounding at document level) are deliberately rejected, not guessed.
      *
