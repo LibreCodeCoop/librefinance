@@ -175,6 +175,41 @@ a cleanup job.
 
 Existing `/api/spaces` identifiers, audit history, posted balances, URLs and optional module entry points remain compatibility requirements. Adoption is phased; there is no silent permission elevation or automatic legacy ledger splitting. The synthetic lab installs and tests SQLite, PostgreSQL and MariaDB, including dedicated historical Import preservation, while SaaS policies, group lifecycle and financial isolation are covered by real Nextcloud negative suites. **A green job validates only its exact tested SHA and scenarios**; it does not certify full historic SaaS migration, manual usability/accessibility, production operations or independent human review. See `docs/TESTING.md` and the final acceptance gate in #11. No production deployment is authorized by this contract.
 
+### Governance handoff v1 (partial, #154) — not an integrated qualification
+
+This section reconciles parent #11 against **source inspection only**. No
+test was executed to produce it, and the exact integrated revision and the
+required CI job results are **NOT RUN / not recorded** here: the pinned
+reference is main `39c0d43f22e42200d8e53d6ec6a9c84b25580992`, and a
+qualification must cite the SHA and job list of a real CI run. A closed child
+issue is not evidence. A missing optional app is not a passing test.
+
+Verified invariants (executable assertions exist; results not recorded here):
+
+| Invariant | Evidence (case file) |
+| --- | --- |
+| Group/instance administrators gain no financial rights from role alone (N01, N03); an instance admin cannot self-delegate or clear pending by re-enabling | `tests/integration/saas-native-subadmin.php` |
+| Two environments get distinct IDs; admin A cannot provision B and admin B cannot provision A (404); admin B cannot list environment A's workspaces (404) (partial N04) | `tests/integration/saas-native-subadmin.php` |
+| Current group membership is required on every request: stale subadmin/delegate assignments and removed owners are denied for reads and writes (N07, N08) | `tests/integration/saas-native-subadmin.php` |
+| Group removal then membership restoration recovers the same journal, balances and idempotent replay without reassignment (N14 membership part) | `tests/integration/saas-native-subadmin.php` (added in #154) |
+| Posted amounts stay exact (`amountMinor`) across pending readiness, revocation and recovery | `tests/integration/saas-native-subadmin.php` |
+
+Remaining evidence to be located or added and run (status **missing**, not
+claimed here): per-environment distinct owners, journals and balances (the
+cited case creates a workspace, journal and balances only in environment A);
+admin A listing or reading environment B; cross-environment financial
+read/write denial for a member of A against B's workspace (N04 proper);
+suspension (423) denial across reads, writes, imports, reports
+and the optional fiscal draft feature when installed; invitation expiry and
+revocation (see `saas-access.php`, `saas-lifecycle.php`, to be confirmed per
+case); stale selected-context denial (see
+`tests/e2e/saas-finance-request-context.spec.mjs`); group delete-and-recreate
+without identity hijack (`saas-group-delete.php`); fresh and historical
+upgrade preservation of IDs, grants, balances and review flags on SQLite,
+PostgreSQL and MariaDB (`tests/ci/upgrade-saas-*.php`); legacy ambiguity
+remaining review-only. Parent #11 stays open until each is verified on one
+revision with the required CI jobs.
+
 ### Explicit financial environment selection
 
 The authorized workspace list includes financialEnvironment (public ID and

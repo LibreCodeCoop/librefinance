@@ -260,6 +260,20 @@ try {
         static fn(array $r): bool => !in_array($spaceId, array_column($r['spaces'] ?? [], 'id'), true));
     $t->check('removed financial owner cannot read exchange-rate evidence', $bUid,
         'GET', "/spaces/$spaceId/exchange-rates", null, 404);
+    $t->check('removed financial owner cannot replay or post a journal', $bUid,
+        'POST', "$ledger/journals", $entry, 404);
+    $t->check('removed financial owner cannot read balances', $bUid,
+        'GET', "$ledger/accounts", null, 404);
+    // Recovery: restoring current membership revives the unchanged explicit
+    // grant, with no reassignment and with exact posted facts preserved.
+    $ga->addUser($b);
+    $t->check('restored group membership recovers the same journal exactly', $bUid,
+        'GET', "$ledger/journals", null, 200, static fn(array $r): bool => $normalizePostings($r) === $journals);
+    $t->check('restored group membership recovers the same exact balances', $bUid,
+        'GET', "$ledger/accounts", null, 200, static fn(array $r): bool => $r === $balances);
+    $t->check('restored financial owner replay does not duplicate the posting', $bUid,
+        'POST', "$ledger/journals", $entry, 201,
+        static fn(array $r): bool => ($r['replayed'] ?? null) === true && ($r['id'] ?? null) === $posted['id']);
     $t->check('native admin B is unaffected by A revocation', $bUid,
         'GET', "$base/$eb/workspaces", null, 200);
 } finally {
