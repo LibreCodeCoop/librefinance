@@ -382,11 +382,18 @@ final class BankingService {
             }
             $rows = [];
             $ids = [];
+            $start = ftell($stream);
             while (($record = fgetcsv($stream, 0, ',', '"', '\\')) !== false) {
+                $end = ftell($stream);
+                $raw = substr($csv, (int)$start, (int)$end - (int)$start);
+                $start = $end;
                 if ($record === [null]) {
                     continue;
                 }
                 try {
+                    if (self::unterminatedQuote($raw)) {
+                        throw new DomainException('invalid_csv_row');
+                    }
                     if (count($rows) >= 500 || count($record) !== 4) {
                         throw new DomainException('invalid_csv_row');
                     }
@@ -396,6 +403,7 @@ final class BankingService {
                     self::date($date);
                     if (!preg_match('/^[A-Za-z0-9_.:-]{1,128}$/', $id)
                         || $description === '' || mb_strlen($description) > 255
+                        || str_contains($description, "\0")
                         || isset($ids[$id])) {
                         throw new DomainException('invalid_csv_row');
                     }
@@ -410,6 +418,41 @@ final class BankingService {
         } finally {
             fclose($stream);
         }
+    }
+
+    /**
+     * True when a logical record (which may span physical lines) ends inside a
+     * quoted field. Doubled quotes and the "\" escape are honoured, so valid
+     * escaped quotes and multi-line quoted fields are accepted.
+     */
+    private static function unterminatedQuote(string $raw): bool {
+        $inQuote = false;
+        $fieldStart = true;
+        $length = strlen($raw);
+        for ($i = 0; $i < $length; ++$i) {
+            $char = $raw[$i];
+            if ($inQuote) {
+                if ($char === '\\' && $i + 1 < $length) {
+                    ++$i;
+                } elseif ($char === '"') {
+                    if ($i + 1 < $length && $raw[$i + 1] === '"') {
+                        ++$i;
+                    } else {
+                        $inQuote = false;
+                    }
+                }
+                continue;
+            }
+            if ($char === '"' && $fieldStart) {
+                $inQuote = true;
+                $fieldStart = false;
+            } elseif ($char === ',') {
+                $fieldStart = true;
+            } elseif ($char !== ' ' && $char !== "\t") {
+                $fieldStart = false;
+            }
+        }
+        return $inQuote;
     }
 
     private static function minor(string $amount): int {
