@@ -74,6 +74,15 @@ $t->checkModule('malformed file returns no fabricated counts and exact failing r
     200, static fn(array $v): bool => !$v['ready'] && $v['previewHash'] === null && $v['counts'] === null
         && $v['rows'] === [] && $v['fileError'] === [
             'classification' => 'malformed', 'code' => 'invalid_csv_amount', 'row' => 4]);
+$nulDate = array_replace($import, ['csv' => $csv . "bad-$tag,2026-11-20\0,1.00,Invalid date\n"]);
+$t->checkModule('NUL date returns malformed diagnostic at the logical row', $a, $app, 'POST',
+    $previewPath, $nulDate, 200, static fn(array $v): bool => !$v['ready'] && $v['previewHash'] === null
+        && $v['counts'] === null && $v['rows'] === [] && $v['fileError'] === [
+            'classification' => 'malformed', 'code' => 'invalid_date', 'row' => 4]);
+$t->checkModule('NUL date rejected by immediate import without partial writes', $a, $app, 'POST',
+    $base . '/imports', $nulDate, 422, static fn(array $v): bool => $v['error'] === 'invalid_date');
+$t->checkModule('invalid date leaves statement empty', $a, $app, 'GET', $base . '/transactions', null, 200,
+    static fn(array $v): bool => $v['transactions'] === []);
 $t->checkModule('unsupported statement format diagnosed without parsing', $a, $app, 'POST',
     $previewPath, array_replace($import, ['format' => 'qif']), 200,
     static fn(array $v): bool => !$v['ready'] && $v['fileError']['classification'] === 'unsupported');

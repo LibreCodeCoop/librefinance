@@ -232,10 +232,13 @@ final class BankingService {
         string $format = 'csv', string $ofx = '', ?string $previewHash = null): array {
         // Preserve the legacy immediate API while requiring a supplied
         // fingerprint to match the current authoritative preview.
-        $this->importContext($spaceId, $bankAccountId, $format);
+        $initialContext = $this->importContext($spaceId, $bankAccountId, $format);
         if ($previewHash !== null && !preg_match('/^[0-9a-f]{64}$/D', $previewHash)) {
             throw new DomainException('bank_import_preview_changed');
         }
+        // Pure file validation needs no write reservation. Recheck authority
+        // and currency under the reservation before inspecting or writing rows.
+        $statement = self::parseStatement($csv, $format, $ofx, $initialContext['currency']);
         $created = 0;
         $skipped = 0;
         $this->db->beginTransaction();
@@ -243,10 +246,9 @@ final class BankingService {
             $reserved = $this->finance->reserveBankAccountsForWrite($spaceId, self::MODULE, [$bankAccountId]);
             $context = $this->importContext($spaceId, $bankAccountId, $format);
             $currency = $context['currency'];
-            if ($reserved[$bankAccountId] !== $currency) {
+            if ($reserved[$bankAccountId] !== $currency || $initialContext['currency'] !== $currency) {
                 throw new DomainException('bank_import_preview_changed');
             }
-            $statement = self::parseStatement($csv, $format, $ofx, $currency);
             $review = $this->inspectStatement($spaceId, $bankAccountId, $format, $context, $statement,
                 hash('sha256', $format === 'ofx' ? $ofx : $csv), true);
             if ($previewHash !== null && (!$review['ready']
@@ -398,6 +400,9 @@ final class BankingService {
     }
 
     private static function date(string $value): void {
+        if (str_contains($value, "\0")) {
+            throw new DomainException('invalid_date');
+        }
         $parsed = \DateTimeImmutable::createFromFormat('!Y-m-d', $value);
         if ($parsed === false || $parsed->format('Y-m-d') !== $value) {
             throw new DomainException('invalid_date');
