@@ -14,7 +14,7 @@ import LfDateField from './LfDateField.vue'
 import LfSelect from './LfSelect.vue'
 import { financeApi, financeError } from '../services/api.js'
 import { formatLedgerDate } from '../date.js'
-import { createGeneralLedgerExport, formatGeneralLedgerAmount } from '../generalLedger.js'
+import { createGeneralLedgerExport, formatGeneralLedgerAmount, retryLedgerExportPage } from '../generalLedger.js'
 
 const w = inject('lfWorkspace')
 const today = new Date().toLocaleDateString('sv-SE')
@@ -76,10 +76,11 @@ function path(route, query, next = null) {
 }
 function message(e) {
   if (e.response?.data?.error === 'ledger_report_changed') return t('librefinance', 'The ledger changed. Apply the report again before continuing.')
+  if (e.response?.data?.error === 'ledger_report_busy') return t('librefinance', 'The ledger is busy. Try again in a moment.')
   return financeError(e)
 }
 function failure(e) {
-  clear()
+  if (e.response?.data?.error !== 'ledger_report_busy') clear()
   error.value = message(e)
 }
 async function apply() {
@@ -103,6 +104,7 @@ async function more() {
   const token = generation
   const target = Number(w.activeId.value)
   busy.value = true
+  error.value = ''
   try {
     const page = await financeApi('librefinance_reports', target, path('/general-ledger', report.value, cursor.value))
     if (token !== generation) return
@@ -122,8 +124,11 @@ async function exportCsv() {
     const csv = createGeneralLedgerExport(applied)
     let next = null
     do {
-      const page = await financeApi('librefinance_reports', target, path('/general-ledger/export', applied, next))
-      if (token !== generation || !exportAllowed.value) return
+      const url = path('/general-ledger/export', applied, next)
+      const page = await retryLedgerExportPage(
+        () => financeApi('librefinance_reports', target, url),
+        () => token === generation && exportAllowed.value)
+      if (!page || token !== generation || !exportAllowed.value) return
       csv.append(page)
       next = page.nextCursor
     } while (next !== null)

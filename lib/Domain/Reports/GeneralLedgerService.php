@@ -21,7 +21,8 @@ final class GeneralLedgerService {
     // but must still have a bounded response and reauthorize each request.
     private const EXPORT_PAGE_SIZE = 250;
 
-    public function __construct(private FinanceApi $finance, private IDBConnection $db) {}
+    public function __construct(private FinanceApi $finance, private IDBConnection $db,
+        private LedgerQueryBudget $budget) {}
 
     /** @return array<string,mixed> */
     public function page(int $spaceId, int $accountId, string $from, string $through,
@@ -42,6 +43,12 @@ final class GeneralLedgerService {
             self::date($afterDate);
         }
         $account = $this->account($spaceId, $accountId);
+        return $this->budget->run($spaceId, fn(): array =>
+            $this->readPage($spaceId, $accountId, $from, $through, $snapshot, $afterDate, $afterId, $export, $account));
+    }
+
+    private function readPage(int $spaceId, int $accountId, string $from, string $through,
+        string $snapshot, string $afterDate, int $afterId, bool $export, array $account): array {
         $state = $this->summary($spaceId, $accountId, $from, $through, $account['currency'], $afterDate, $afterId);
         $summary = $state['summary'];
         $fingerprint = hash('sha256', json_encode([

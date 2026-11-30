@@ -680,6 +680,12 @@ foreach ($apps as $app) {
                 '422' => ['description' => 'Invalid business inputs'],
             ],
         ];
+        if (in_array($key, ['librefinance:report#generalLedger', 'librefinance:report#generalLedgerExport'], true)) {
+            $operation['responses']['429'] = [
+                'description' => 'Workspace ledger query budget exhausted; retry without changing snapshot or cursor',
+                'headers' => ['Retry-After' => ['schema' => ['type' => 'integer', 'const' => 5]]],
+            ];
+        }
         if ($body !== null) {
             $fields = $parse($body);
             $operation['requestBody'] = [

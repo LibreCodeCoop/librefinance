@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createGeneralLedgerExport, formatGeneralLedgerAmount } from '../../src/generalLedger.js'
+import { createGeneralLedgerExport, formatGeneralLedgerAmount, retryLedgerExportPage } from '../../src/generalLedger.js'
 
 test('ledger formatting retains all digits without binary floating point', () => {
   assert.equal(formatGeneralLedgerAmount('9223372036854775807', 'BRL', 2, 'pt_BR'), 'R$\u00a092.233.720.368.547.758,07')
@@ -56,4 +56,36 @@ test('empty period exports matching opening and closing with no invented rows', 
   const csv = createGeneralLedgerExport(empty)
   csv.append(empty)
   assert.equal(csv.finish().length, 3)
+})
+
+
+test('busy export retries the same request without accepting a partial page', async () => {
+  const busy = { response: { status: 429, data: { error: 'ledger_report_busy' } } }
+  let requests = 0
+  const waits = []
+  const result = await retryLedgerExportPage(async () => {
+    if (++requests < 3) throw busy
+    return first
+  }, () => true, async ms => waits.push(ms))
+  assert.equal(result, first)
+  assert.deepEqual(waits, [5000, 5000])
+  assert.equal(requests, 3)
+})
+
+test('busy export retry stops on navigation and never retries access denial or a changed snapshot', async () => {
+  const busy = { response: { status: 429, data: { error: 'ledger_report_busy' } } }
+  let current = true
+  let requests = 0
+  assert.equal(await retryLedgerExportPage(async () => { ++requests; throw busy },
+    () => current, async () => { current = false }), null)
+  assert.equal(requests, 1)
+  for (const status of [403, 404, 409]) {
+    const error = { response: { status } }
+    await assert.rejects(retryLedgerExportPage(async () => { throw error },
+      () => true, async () => { assert.fail('unexpected retry') }), e => e === error)
+  }
+  requests = 0
+  await assert.rejects(retryLedgerExportPage(async () => { ++requests; throw busy },
+    () => true, async () => {}), e => e === busy)
+  assert.equal(requests, 13)
 })

@@ -1305,6 +1305,10 @@ msgstr "Personalizar campos de cadastros"
 msgid "Customize fields"
 msgstr "Personalizar campos"
 
+#: src/components/GeneralLedgerReport.vue
+msgid "The ledger is busy. Try again in a moment."
+msgstr "O razão está ocupado. Tente novamente em instantes."
+
 #: specialVueFakeDummyForL10nScript.js:1351
 msgid "The ledger changed. Apply the report again before continuing."
 msgstr ""

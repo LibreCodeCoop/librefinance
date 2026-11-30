@@ -74,6 +74,11 @@ final class ReportController extends Controller {
             return new JSONResponse($operation());
         } catch (DomainException $exception) {
             $code = $exception->getMessage();
+            if ($code === 'ledger_report_busy') {
+                $response = new JSONResponse(['error' => $code], 429);
+                $response->addHeader('Retry-After', '5');
+                return $response;
+            }
             return new JSONResponse(['error' => $code], match ($code) {
                 'module_not_found', 'space_not_found', 'bank_account_not_found',
                 'account_not_found', 'journal_not_found' => 404,

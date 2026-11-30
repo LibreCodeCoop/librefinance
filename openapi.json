@@ -2,7 +2,7 @@
     "openapi": "3.1.0",
     "info": {
         "title": "LibreFinance — native Nextcloud application APIs",
-        "version": "0.18.13",
+        "version": "0.18.14",
         "description": "Original AGPL application contracts. Structural response schemas are provisional and require full OCS/OpenAPI extractor adoption. Every route enforces Nextcloud identity and per-space roles. MCP is read-only; AI is consented."
     },
     "servers": [
@@ -6131,6 +6131,17 @@
                     },
                     "422": {
                         "description": "Invalid business inputs"
+                    },
+                    "429": {
+                        "description": "Workspace ledger query budget exhausted; retry without changing snapshot or cursor",
+                        "headers": {
+                            "Retry-After": {
+                                "schema": {
+                                    "type": "integer",
+                                    "const": 5
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -6234,6 +6245,17 @@
                     },
                     "422": {
                         "description": "Invalid business inputs"
+                    },
+                    "429": {
+                        "description": "Workspace ledger query budget exhausted; retry without changing snapshot or cursor",
+                        "headers": {
+                            "Retry-After": {
+                                "schema": {
+                                    "type": "integer",
+                                    "const": 5
+                                }
+                            }
+                        }
                     }
                 }
             }

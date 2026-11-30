@@ -94,3 +94,21 @@ export function createGeneralLedgerExport(report) {
     },
   }
 }
+
+
+// A busy workspace is retryable, unlike changed snapshots or denied access.
+// Keep the exact cursor and stop promptly when the owning view changes.
+export async function retryLedgerExportPage(request, isCurrent,
+  sleep = ms => new Promise(resolve => setTimeout(resolve, ms))) {
+  for (let attempt = 0; ; ++attempt) {
+    if (!isCurrent()) return null
+    try {
+      return await request()
+    } catch (error) {
+      if (error.response?.status !== 429 || error.response?.data?.error !== 'ledger_report_busy'
+        || attempt >= 12) throw error
+      if (!isCurrent()) return null
+      await sleep(5000)
+    }
+  }
+}

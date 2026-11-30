@@ -1241,6 +1241,10 @@ msgstr ""
 msgid "Customize fields"
 msgstr ""
 
+#: src/components/GeneralLedgerReport.vue
+msgid "The ledger is busy. Try again in a moment."
+msgstr ""
+
 #: specialVueFakeDummyForL10nScript.js:1351
 msgid "The ledger changed. Apply the report again before continuing."
 msgstr ""

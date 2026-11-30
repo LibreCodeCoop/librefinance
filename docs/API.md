@@ -132,7 +132,14 @@ lançamentos, inclusive estornos. Importe colunas de valores como texto
 em planilhas que arredondam inteiros extensos; descrições são escapadas
 e neutralizadas contra fórmulas. Para grandes volumes, use paginação
 da API e um consumidor incremental. Falha ou alteração durante a leitura
-não gera arquivo parcial.
+não gera arquivo parcial. Leitura e exportação compartilham um orçamento
+por gestão: duas consultas simultâneas, até 120 inícios por minuto
+(60 por slot). O servidor retorna 429 com `ledger_report_busy` e
+`Retry-After: 5` quando o orçamento está ocupado. Reenvie o mesmo
+snapshot e cursor; o cliente nativo repete a página de exportação com
+espera limitada e nunca baixa um arquivo incompleto. Reservas abandonadas
+expiram após 15 minutos; uma consulta que perdeu a reserva não devolve
+seu resultado. O orçamento não limita o número total de linhas.
 
 ## Sugestões de conciliação bancária
 

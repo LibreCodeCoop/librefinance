@@ -212,6 +212,7 @@ OC.L10N.register(
     "Customize journal entry fields" : "Personalizar campos de lançamentos",
     "Customize record fields" : "Personalizar campos de cadastros",
     "Customize fields" : "Personalizar campos",
+    "The ledger is busy. Try again in a moment." : "O razão está ocupado. Tente novamente em instantes.",
     "The ledger changed. Apply the report again before continuing." : "O razão foi alterado. Aplique o relatório novamente antes de continuar.",
     "General ledger" : "Razão contábil",
     "Account" : "Conta",
