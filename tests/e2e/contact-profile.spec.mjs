@@ -141,3 +141,35 @@ test('pending contact searches do not expose selectable results from an older qu
     await page.unroute(pattern, handler)
   }
 })
+
+test('denied contact refresh removes previously loaded profiles from the selected workspace', async ({ page }) => {
+  test.setTimeout(120_000)
+  await login(page)
+  await makeSpace(page, 'organization')
+  const spaceId = new URL(page.url()).searchParams.get('spaceId')
+  const name = 'Synthetic revoked contact ' + Date.now().toString(36)
+  const headers = { requesttoken: await page.evaluate(() => OC.requestToken) }
+  const response = await page.request.post('/index.php/apps/librefinance/api/spaces/' + spaceId + '/contacts', {
+    headers, data: { name, kind: 'customer', profile: { phone: '+55 21 1234-5678' } },
+  })
+  expect(response.status()).toBe(201)
+  await page.reload()
+  await goToView(page, 'Clientes e fornecedores')
+  const row = page.getByRole('row').filter({ hasText: name })
+  await expect(row).toBeVisible()
+  const refresh = page.getByRole('button', { name: 'Atualizar dados', exact: true })
+  const path = '**/api/spaces/' + spaceId + '/contacts'
+  // Simulate an explicit denial while other workspace endpoints still succeed.
+  await page.route(path, route => route.fulfill({ status: 403, json: { error: 'permission_denied' } }))
+  try {
+    await refresh.click()
+    await expect(page.getByRole('alert').filter({ hasText: 'Falha ao carregar: contacts' })).toBeVisible()
+    await expect(row).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'Editar ' + name })).toHaveCount(0)
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+  } finally {
+    await page.unroute(path)
+  }
+  await refresh.click()
+  await expect(row).toBeVisible()
+})

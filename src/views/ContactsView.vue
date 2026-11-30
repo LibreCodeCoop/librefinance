@@ -26,7 +26,7 @@ import { financeApi, financeError } from '../services/api.js'
 const props = defineProps({ section: { type: String, default: 'contacts' } })
 const w = inject('lfWorkspace')
 const { activeId, manager, busy, contacts, items, contactNextAfterId,
-  itemNextAfterId, money, refreshCurrent, loadMoreCatalog } = w
+  itemNextAfterId, money, refreshCurrent, loadMoreCatalog, contactAccessEpoch, invalidateContacts, isContactAccessDenied } = w
 const active = computed(() => props.section === 'items' ? 'items' : 'contacts')
 const personal = computed(() => w.space.value?.kind === 'personal')
 const pageTitle = computed(() => active.value === 'items' ? t('librefinance', 'Products and services')
@@ -113,7 +113,10 @@ async function loadSearch(append = false) {
     searchResults.value = append ? [...searchResults.value, ...result[entity]] : result[entity]
     searchNext.value = result.nextAfterId
   } catch (error) {
-    if (token === searchSequence) searchProblem.value = financeError(error)
+    if (token === searchSequence) {
+      if (active.value === 'contacts' && isContactAccessDenied(error)) invalidateContacts()
+      searchProblem.value = financeError(error)
+    }
   } finally {
     if (token === searchSequence) searchLoading.value = false
   }
@@ -189,6 +192,15 @@ function closeDialog() {
   working.value = false
   problem.value = ''
 }
+watch(contactAccessEpoch, () => {
+  if (active.value !== 'contacts') return
+  clearSearchResults()
+  if (dialog.value === 'contacts') closeDialog()
+  editId.value = null
+  profileBaseline.value = null
+  form.value = { name:'', kind:'customer', email:'', taxId:'', active:true,
+    sku:'', description:'', price:'', customFields:{}, profile:editProfile() }
+}, { flush: 'sync' })
 watch([activeId, active], closeDialog, { flush: 'sync' })
 watch(manager, allowed => { if (!allowed && dialog.value && !viewing.value) closeDialog() }, { flush: 'sync' })
 onBeforeUnmount(() => { ++dialogGeneration })
