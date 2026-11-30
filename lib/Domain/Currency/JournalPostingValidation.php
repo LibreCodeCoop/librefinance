@@ -123,7 +123,7 @@ final class JournalPostingValidation {
         if ($quote !== null && !$quote instanceof RateQuote) {
             throw new DomainException('invalid_rate_quote');
         }
-        $identityDefault = $accountCurrency === $fCurrency
+        $identityDefault = $kind === 'conversion' && $accountCurrency === $fCurrency
             && !isset($leg['originalCurrency']) && !isset($leg['originalScale']) && !isset($leg['originalMinor']);
         if ($identityDefault) {
             $oCurrency = $accountCurrency;
@@ -168,6 +168,10 @@ final class JournalPostingValidation {
         }
 
         if ($quote === null) {
+            if ($kind === 'allocation') {
+                // A carrying allocation need not perform a new conversion.
+                return $functional;
+            }
             throw new DomainException('missing_rate_quote');
         }
         if ($quote->spaceId !== $spaceId) {
