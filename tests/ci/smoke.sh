@@ -206,6 +206,8 @@ fi
 # schema/version migrations before browser access instead of exposing the
 # "App update required" maintenance screen during functional tests.
 compose exec -T --user www-data nextcloud php occ upgrade
+compose exec -T -e LF_SYNTHETIC_LEDGER_INDEX=yes nextcloud php \
+  /var/www/html/custom_apps/librefinance/tests/ci/check-ledger-index.php
 # Synthetic DB-only SaaS schema check; no existing ledgers are modified.
 compose exec -T -e LF_SYNTHETIC_SAAS_SCHEMA_CHECK=yes nextcloud php \
   /var/www/html/custom_apps/librefinance/tests/ci/check-saas-schema.php

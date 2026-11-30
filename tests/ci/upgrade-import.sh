@@ -136,6 +136,8 @@ if [ "$LF_UPGRADE_SCENARIO" = saas ]; then
   export LF_UPGRADE_CORE_SOURCE="$root"
   compose up -d --no-deps --force-recreate nextcloud
   compose exec -T --user www-data nextcloud php occ upgrade
+  compose exec -T -e LF_SYNTHETIC_LEDGER_INDEX=yes nextcloud php \
+    /var/www/html/custom_apps/librefinance/tests/ci/check-ledger-index.php
   after="$(snapshot_saas after)"
   if [ "$before" != "$after" ]; then
     echo 'FAIL: original accounting rows or permissions changed across the SaaS upgrade' >&2
@@ -198,6 +200,8 @@ echo 'PASS: seeded pre-migration Import schema, audit, source balance and refere
 export LF_UPGRADE_CORE_SOURCE="$root"
 compose up -d --no-deps --force-recreate nextcloud
 compose exec -T --user www-data nextcloud php occ upgrade
+compose exec -T -e LF_SYNTHETIC_LEDGER_INDEX=yes nextcloud php \
+  /var/www/html/custom_apps/librefinance/tests/ci/check-ledger-index.php
 
 if ! after="$(snapshot)"; then
   echo 'FAIL: unable to capture after-upgrade snapshot' >&2

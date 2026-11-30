@@ -30,7 +30,7 @@ Tabelas no banco do Nextcloud, com prefixo da instalação (por exemplo `oc_`); 
 | lf_saas_company_workspaces | space_id, company_id, linked_by, linked_at | Uma identidade jurídica por livro SaaS e um livro por identidade; criação atômica opcional com a gestão, sem separar cadastros históricos |
 | lf_accounts | space_id, code, class, currency, is_bank | Código único por espaço |
 | lf_journals | space_id, external_key, request_hash, effective_on, reversed_journal_id, category_id | Chave de idempotência única por espaço, referência opcional à categoria hierárquica persistida |
-| lf_postings | journal_id, account_id, space_id, amount_minor, currency | Lançamentos por partidas dobradas |
+| lf_postings | journal_id, account_id, space_id, amount_minor, currency | Lançamentos por partidas dobradas; índice composto (space_id, account_id, journal_id) atende leituras por conta e junções por lançamento |
 | lf_audit | space_id, actor_uid, action, entity, occurred_at | Rastro de alteração por espaço |
 | lf_contacts | space_id, kind, name, email, tax_id, active | Cliente/fornecedor por espaço; dados fiscais são apenas cadastrais |
 | lf_items | space_id, sku, kind, name, unit_price_minor, currency, active | Código de produto/serviço único dentro do espaço; preço em centavos |
