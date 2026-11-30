@@ -189,13 +189,17 @@ Verified invariants (executable assertions exist; results not recorded here):
 | Invariant | Evidence (case file) |
 | --- | --- |
 | Group/instance administrators gain no financial rights from role alone (N01, N03); an instance admin cannot self-delegate or clear pending by re-enabling | `tests/integration/saas-native-subadmin.php` |
-| Two environments keep distinct IDs, owners, journals and balances; admin of one cannot provision, list or read the other (N04) | `tests/integration/saas-native-subadmin.php` |
+| Two environments get distinct IDs; admin A cannot provision B and admin B cannot provision A (404); admin B cannot list environment A's workspaces (404) (partial N04) | `tests/integration/saas-native-subadmin.php` |
 | Current group membership is required on every request: stale subadmin/delegate assignments and removed owners are denied for reads and writes (N07, N08) | `tests/integration/saas-native-subadmin.php` |
 | Group removal then membership restoration recovers the same journal, balances and idempotent replay without reassignment (N14 membership part) | `tests/integration/saas-native-subadmin.php` (added in #154) |
 | Posted amounts stay exact (`amountMinor`) across pending readiness, revocation and recovery | `tests/integration/saas-native-subadmin.php` |
 
 Remaining evidence to be located or added and run (status **missing**, not
-claimed here): suspension (423) denial across reads, writes, imports, reports
+claimed here): per-environment distinct owners, journals and balances (the
+cited case creates a workspace, journal and balances only in environment A);
+admin A listing or reading environment B; cross-environment financial
+read/write denial for a member of A against B's workspace (N04 proper);
+suspension (423) denial across reads, writes, imports, reports
 and the optional fiscal draft feature when installed; invitation expiry and
 revocation (see `saas-access.php`, `saas-lifecycle.php`, to be confirmed per
 case); stale selected-context denial (see
