@@ -295,6 +295,16 @@ $t->checkModule('racing preview writes exactly one pending transaction', $a, $ap
     static fn(array $v): bool => count($v['transactions']) === 1
         && $v['transactions'][0]['amount_minor'] === 123
         && $v['transactions'][0]['status'] === 'pending');
+// fgetcsv skips vertical-tab/form-feed bytes before an opening quote; the
+// bounded scanner must agree so a quoted comma stays inside one field.
+$wsInput = ['bankAccountId' => $bankId, 'csv' => "id,date,amount,description\n"
+    . "ws-vt-$tag,2026-11-26,4.00,\x0b\"Quoted, comma\"\n"
+    . "ws-ff-$tag,2026-11-26,5.00,\x0c\"Second, comma\"\n"];
+$wsPreview = $t->checkModule('whitespace before quoted field previews', $a, $app, 'POST', $previewPath,
+    $wsInput, 200, static fn(array $v): bool => $v['ready'] === true && $v['counts']['new'] === 2);
+$t->checkModule('whitespace before quoted field imports', $a, $app, 'POST', $base . '/imports',
+    $wsInput + ['previewHash' => $wsPreview['previewHash']], 201,
+    static fn(array $v): bool => $v['imported'] === 2);
 // Nextcloud normally creates binary-collated identifiers. Also exercise
 // alternate spellings without assuming what the installed DB considers equal.
 $aliasOriginal = ['bankAccountId' => $bankId,
