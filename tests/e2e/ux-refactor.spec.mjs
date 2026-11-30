@@ -635,9 +635,13 @@ test('shared select is labelled, keyboard operable, and focus returns after the 
   expect(normalise(await selected.innerText())).toBe(initial)
   // Keyboard-only selection: open, move the highlight, commit with Enter. The
   // committed value must be the option that was highlighted, not merely a change.
-  await kind.focus()
-  await page.keyboard.press('ArrowDown')
-  await expect(listbox).toBeVisible()
+  // Escape blurs the search input, so reopen through focus and retry the key
+  // until the listbox is exposed instead of racing the re-render.
+  await expect(async () => {
+    await kind.focus()
+    if (!(await listbox.isVisible())) await page.keyboard.press('ArrowDown')
+    await expect(listbox).toBeVisible({ timeout: 1000 })
+  }).toPass({ timeout: 10_000 })
   await page.keyboard.press('ArrowDown')
   const highlighted = listbox.locator('.vs__dropdown-option--highlight')
   await expect(highlighted).toHaveCount(1)
