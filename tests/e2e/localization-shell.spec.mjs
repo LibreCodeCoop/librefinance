@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { test, expect } from '@playwright/test'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { login, makeSpace } from './helpers.mjs'
 
 test('native language selection localizes shell without changing workspace or route identities', async ({ page }) => {
@@ -625,4 +627,233 @@ test('field studio, legal identity and workspace labels localize without changin
   await expect(page.getByRole('heading', { name: 'Gestões financeiras', exact: true })).toBeVisible()
   await expect(page.locator('.lf-context-identity')).toContainText(name)
   expect(new URL(page.url()).searchParams.get('spaceId')).toBe(id)
+})
+
+// ---------------------------------------------------------------------------
+// Catalog consistency. These tests run in Node only: no browser and no login.
+// They read the versioned PO source, the generated POT template and the two
+// generated runtime catalogs, and never modify them.
+// ---------------------------------------------------------------------------
+const root = fileURLToPath(new URL('../../', import.meta.url))
+const read = path => readFileSync(root + path, 'utf8')
+const SEP = '\u0004'
+const PLURAL_FORMS = 'nplurals=2; plural=(n > 1);'
+
+function unquote(literal) {
+  return JSON.parse(literal)
+}
+
+/** Parse gettext PO/POT text into entries; the header (empty msgid) is returned apart. */
+function parsePo(text) {
+  const entries = []
+  let header = null
+  let current = null
+  let field = null
+  let flags = ''
+  const flush = () => {
+    if (!current) return
+    if (current.msgid === '' && current.msgctxt === undefined) header = current
+    else if (current.msgid !== undefined) entries.push(current)
+    current = null
+    field = null
+  }
+  for (const raw of text.split('\n')) {
+    const line = raw.trim()
+    if (line === '') { flush(); flags = ''; continue }
+    if (line.startsWith('#~')) continue
+    if (line.startsWith('#')) {
+      if (current && current.msgstr.length) { flush(); flags = '' }
+      if (line.startsWith('#,')) flags += line
+      continue
+    }
+    if (line.startsWith('"')) {
+      if (!current || !field) throw new Error('Unexpected string continuation: ' + line)
+      if (field.name === 'msgstr') current.msgstr[field.index] += unquote(line)
+      else current[field.name] += unquote(line)
+      continue
+    }
+    const match = /^(msgctxt|msgid_plural|msgid|msgstr)(?:\[(\d+)\])?\s+(".*")$/.exec(line)
+    if (!match) throw new Error('Unrecognized PO line: ' + line)
+    const [, keyword, index, literal] = match
+    if (current && current.msgstr.length && (keyword === 'msgctxt' || keyword === 'msgid')) {
+      flush()
+      flags = ''
+    }
+    if (!current) current = { msgstr: [], fuzzy: /\bfuzzy\b/.test(flags) }
+    if (keyword === 'msgstr') {
+      const position = Number(index || 0)
+      current.msgstr[position] = unquote(literal)
+      field = { name: 'msgstr', index: position }
+    } else {
+      current[keyword] = unquote(literal)
+      field = { name: keyword }
+    }
+  }
+  flush()
+  return { header, entries }
+}
+
+const keyOf = entry => (entry.msgctxt === undefined ? '' : entry.msgctxt + SEP) + entry.msgid
+const catalogKeyOf = entry => entry.msgid_plural === undefined
+  ? entry.msgid : entry.msgid + '_::_' + entry.msgid_plural
+
+function countKeys(entries) {
+  const seen = new Map()
+  for (const entry of entries) seen.set(keyOf(entry), (seen.get(keyOf(entry)) || 0) + 1)
+  return seen
+}
+
+function tokens(message) {
+  const named = message.match(/\{[A-Za-z_][A-Za-z0-9_]*\}/g) || []
+  const printf = message.match(/%(?:\d+\$)?[-+ #0]*\d*(?:\.\d+)?[sdiufFeEgGxXoc]|%n/g) || []
+  return [...named, ...printf].sort()
+}
+
+function isTranslated(entry) {
+  return !entry.fuzzy && entry.msgstr.length > 0 && entry.msgstr.every(form => form !== '')
+}
+
+function loadCatalogs() {
+  const po = parsePo(read('translationfiles/pt_BR/librefinance.po'))
+  const pot = parsePo(read('translationfiles/templates/librefinance.pot'))
+  const json = JSON.parse(read('l10n/pt_BR.json'))
+  const jsText = read('l10n/pt_BR.js')
+  const start = jsText.indexOf('{\n', jsText.indexOf('"librefinance"'))
+  const end = jsText.lastIndexOf('\n},')
+  const js = {
+    translations: JSON.parse(jsText.slice(start, end + 2)),
+    pluralForm: unquote(jsText.slice(jsText.indexOf('"nplurals', end), jsText.lastIndexOf('"') + 1)),
+  }
+  return { po, pot, json, js }
+}
+
+/** Collect literal first messages (and plural forms) from t()/n() calls, including multi-line calls. */
+function sourceMessages(path) {
+  const text = read(path)
+  const messages = []
+  const call = /\b(t|n)\(\s*'librefinance'\s*,\s*/g
+  let match
+  const literal = /^(?:'((?:[^'\\\n]|\\.)*)'|"((?:[^"\\\n]|\\.)*)"|`((?:[^`\\$]|\\.)*)`)/
+  const readConcat = start => {
+    let index = start
+    let value = ''
+    for (;;) {
+      const piece = literal.exec(text.slice(index))
+      if (!piece) return null
+      const body = piece[1] ?? piece[2] ?? piece[3]
+      value += body.replace(/\\(['"`\\])/g, '$1').replace(/\\n/g, '\n')
+      index += piece[0].length
+      const joiner = /^\s*\+\s*/.exec(text.slice(index))
+      if (!joiner) return { value, index }
+      index += joiner[0].length
+    }
+  }
+  while ((match = call.exec(text))) {
+    const first = readConcat(call.lastIndex)
+    if (!first) continue // dynamic message: not statically extractable
+    if (match[1] === 't') { messages.push({ msgid: first.value }); continue }
+    const comma = /^\s*,\s*/.exec(text.slice(first.index))
+    const second = comma ? readConcat(first.index + comma[0].length) : null
+    if (second) messages.push({ msgid: first.value, msgid_plural: second.value })
+  }
+  return messages
+}
+
+test('catalog: every POT message has exactly one PO entry and no key is duplicated', () => {
+  const { po, pot } = loadCatalogs()
+  for (const [name, entries] of [['PO', po.entries], ['POT', pot.entries]]) {
+    const duplicates = [...countKeys(entries)].filter(([, count]) => count > 1).map(([key]) => key)
+    expect(duplicates, name + ' duplicate msgctxt/msgid keys').toEqual([])
+  }
+  const poByKey = new Map(po.entries.map(entry => [keyOf(entry), entry]))
+  const missing = []
+  const pluralMismatch = []
+  for (const entry of pot.entries) {
+    if (entry.msgid === '') continue
+    const counterpart = poByKey.get(keyOf(entry))
+    if (!counterpart) { missing.push(keyOf(entry)); continue }
+    if (entry.msgid_plural !== counterpart.msgid_plural) pluralMismatch.push(keyOf(entry))
+  }
+  expect(missing, 'POT messages without a PO entry').toEqual([])
+  expect(pluralMismatch, 'msgid_plural differs between POT and PO').toEqual([])
+})
+
+test('catalog: named placeholders and printf tokens match in every translated form', () => {
+  const { po } = loadCatalogs()
+  const problems = []
+  for (const entry of po.entries) {
+    if (!isTranslated(entry)) continue
+    if (entry.msgid_plural !== undefined
+      && tokens(entry.msgid_plural).join() !== tokens(entry.msgid).join()) {
+      problems.push('source forms differ: ' + entry.msgid)
+    }
+    entry.msgstr.forEach((form, index) => {
+      if (tokens(form).join() !== tokens(entry.msgid).join()) {
+        problems.push('form ' + index + ' of "' + entry.msgid + '" has tokens ' + tokens(form).join())
+      }
+    })
+  }
+  expect(problems).toEqual([])
+})
+
+test('catalog: plural forms follow nplurals=2; plural=(n > 1)', () => {
+  const { po, json, js } = loadCatalogs()
+  expect(po.header.msgstr[0]).toContain('Plural-Forms: ' + PLURAL_FORMS)
+  expect(json.pluralForm).toBe(PLURAL_FORMS)
+  expect(js.pluralForm).toBe(PLURAL_FORMS)
+  const problems = []
+  for (const entry of po.entries) {
+    const expected = entry.msgid_plural === undefined ? 1 : 2
+    if (entry.msgstr.length !== expected) problems.push(entry.msgid + ' has ' + entry.msgstr.length + ' forms')
+    if (entry.msgstr.some(form => form === undefined)) problems.push(entry.msgid + ' has a missing form')
+    // A partly translated plural entry would silently show source text for one count.
+    const filled = entry.msgstr.filter(form => form !== '').length
+    if (filled !== 0 && filled !== entry.msgstr.length) problems.push(entry.msgid + ' is partly translated')
+  }
+  expect(problems).toEqual([])
+})
+
+test('catalog: translated PO entries equal the runtime JSON and JS catalogs', () => {
+  const { po, json, js } = loadCatalogs()
+  const expected = {}
+  for (const entry of po.entries) {
+    if (!isTranslated(entry)) continue
+    expected[catalogKeyOf(entry)] = entry.msgid_plural === undefined ? entry.msgstr[0] : entry.msgstr
+  }
+  expect(json.translations).toEqual(expected)
+  expect(js.translations).toEqual(expected)
+})
+
+test('catalog: Export CSV maps to Exportar CSV in PO, POT, JSON and JS catalogs', () => {
+  const { po, pot, json, js } = loadCatalogs()
+  const find = catalog => catalog.entries.filter(entry => entry.msgid === 'Export CSV')
+  expect(find(po)).toHaveLength(1)
+  expect(find(po)[0].msgstr).toEqual(['Exportar CSV'])
+  expect(find(pot)).toHaveLength(1)
+  expect(json.translations['Export CSV']).toBe('Exportar CSV')
+  expect(js.translations['Export CSV']).toBe('Exportar CSV')
+})
+
+test('catalog: every user-facing message in the report scope is translated', () => {
+  const { po } = loadCatalogs()
+  const byKey = new Map(po.entries.map(entry => [catalogKeyOf(entry), entry]))
+  const scope = ['src/views/ReportsView.vue', 'src/components/GeneralLedgerReport.vue']
+  const untranslated = []
+  let scanned = 0
+  for (const path of scope) {
+    for (const message of sourceMessages(path)) {
+      scanned++
+      const entry = byKey.get(catalogKeyOf(message))
+      if (!entry || !isTranslated(entry)) untranslated.push(path + ': ' + message.msgid)
+    }
+  }
+  expect(scanned).toBeGreaterThan(40)
+  // The failure message lists every untranslated report string.
+  expect(untranslated, 'Untranslated report messages').toEqual([])
+})
+
+test('catalog scan understands multi-line and plural calls', () => {
+  const scanned = sourceMessages('src/components/GeneralLedgerReport.vue').map(message => message.msgid)
+  expect(scanned).toContain('Export CSV')
+  expect(scanned).toContain('Showing {loaded} of {total} posted rows.')
 })
