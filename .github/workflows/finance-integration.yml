@@ -42,6 +42,10 @@ jobs:
       - name: Verify synthetic restricted-funding acceptance fixtures (not runtime)
         run: python3 tests/acceptance/restricted-funding/verify-fixtures.py
       - run: php tests/openapi/generate.php --check
+      - name: Install locked Nextcloud OpenAPI extractor
+        run: composer install --working-dir=vendor-bin/openapi-extractor --no-interaction --prefer-dist --no-progress
+      - name: Verify strict native OpenAPI pilot
+        run: composer openapi:pilot
       - run: npm run test:openapi
       - run: npm run build
       - name: Verify generated assets stay outside Git
