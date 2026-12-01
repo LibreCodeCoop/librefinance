@@ -374,11 +374,9 @@ final class LedgerService {
             // first (this serializes hierarchy changes), then the tree is read in
             // a later statement so it reflects everything committed before the lock.
             $this->parentMap($spaceId, true);
-            // The second locking scan starts after the first one's locks are held, so it
-            // also locks rows committed while the first scan waited (for example a group
-            // created under a concurrently locked parent). Any later child insert must
-            // then wait on this transaction's workspace locks before it can change the tree.
-            $map = $this->parentMap($spaceId, true);
+            // The plain read starts after the workspace locks are held, so its snapshot
+            // includes rows committed while the locking scan waited (READ COMMITTED).
+            $map = $this->parentMap($spaceId, false);
             if (!array_key_exists($accountId, $map)) {
                 throw new DomainException('account_not_found');
             }
