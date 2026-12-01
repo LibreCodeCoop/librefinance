@@ -37,37 +37,37 @@ msgstr ""
 
 #. TRANSLATORS src/views/SpacesView.vue:285
 #: specialVueFakeDummyForL10nScript.js:236
-#: specialVueFakeDummyForL10nScript.js:8744
-#: specialVueFakeDummyForL10nScript.js:9077
-#: specialVueFakeDummyForL10nScript.js:9272
+#: specialVueFakeDummyForL10nScript.js:8751
+#: specialVueFakeDummyForL10nScript.js:9084
+#: specialVueFakeDummyForL10nScript.js:9279
 msgid "Owner"
 msgstr ""
 
 #: specialVueFakeDummyForL10nScript.js:236
-#: specialVueFakeDummyForL10nScript.js:8745
-#: specialVueFakeDummyForL10nScript.js:8753
-#: specialVueFakeDummyForL10nScript.js:9078
+#: specialVueFakeDummyForL10nScript.js:8752
+#: specialVueFakeDummyForL10nScript.js:8760
+#: specialVueFakeDummyForL10nScript.js:9085
 msgid "Manager"
 msgstr ""
 
 #: specialVueFakeDummyForL10nScript.js:236
-#: specialVueFakeDummyForL10nScript.js:8746
-#: specialVueFakeDummyForL10nScript.js:8752
-#: specialVueFakeDummyForL10nScript.js:9079
+#: specialVueFakeDummyForL10nScript.js:8753
+#: specialVueFakeDummyForL10nScript.js:8759
+#: specialVueFakeDummyForL10nScript.js:9086
 msgid "Operator"
 msgstr ""
 
 #: specialVueFakeDummyForL10nScript.js:237
-#: specialVueFakeDummyForL10nScript.js:8747
-#: specialVueFakeDummyForL10nScript.js:8751
-#: specialVueFakeDummyForL10nScript.js:9080
+#: specialVueFakeDummyForL10nScript.js:8754
+#: specialVueFakeDummyForL10nScript.js:8758
+#: specialVueFakeDummyForL10nScript.js:9087
 msgid "Auditor"
 msgstr ""
 
 #: specialVueFakeDummyForL10nScript.js:237
-#: specialVueFakeDummyForL10nScript.js:8748
-#: specialVueFakeDummyForL10nScript.js:8751
-#: specialVueFakeDummyForL10nScript.js:9081
+#: specialVueFakeDummyForL10nScript.js:8755
+#: specialVueFakeDummyForL10nScript.js:8758
+#: specialVueFakeDummyForL10nScript.js:9088
 msgid "Viewer"
 msgstr ""
 
@@ -285,8 +285,8 @@ msgstr ""
 #. TRANSLATORS src/views/SettingsView.vue:250
 #: specialVueFakeDummyForL10nScript.js:491
 #: specialVueFakeDummyForL10nScript.js:753
-#: specialVueFakeDummyForL10nScript.js:8906
-#: specialVueFakeDummyForL10nScript.js:8924
+#: specialVueFakeDummyForL10nScript.js:8913
+#: specialVueFakeDummyForL10nScript.js:8931
 msgid "Group"
 msgstr ""
 
@@ -497,8 +497,8 @@ msgstr ""
 #. TRANSLATORS src/views/ContactsView.vue:408
 #. TRANSLATORS src/views/ImportView.vue:269
 #. TRANSLATORS src/views/InvoicesView.vue:491
-#. TRANSLATORS src/views/ItemsView.vue:272
-#. TRANSLATORS src/views/ItemsView.vue:321
+#. TRANSLATORS src/views/ItemsView.vue:279
+#. TRANSLATORS src/views/ItemsView.vue:328
 #. TRANSLATORS src/views/MovementsView.vue:762
 #. TRANSLATORS src/views/SettingsView.vue:261
 #: specialVueFakeDummyForL10nScript.js:749
@@ -511,10 +511,10 @@ msgstr ""
 #: specialVueFakeDummyForL10nScript.js:5928
 #: specialVueFakeDummyForL10nScript.js:6379
 #: specialVueFakeDummyForL10nScript.js:6409
-#: specialVueFakeDummyForL10nScript.js:6803
-#: specialVueFakeDummyForL10nScript.js:6837
-#: specialVueFakeDummyForL10nScript.js:7545
-#: specialVueFakeDummyForL10nScript.js:8912
+#: specialVueFakeDummyForL10nScript.js:6810
+#: specialVueFakeDummyForL10nScript.js:6844
+#: specialVueFakeDummyForL10nScript.js:7552
+#: specialVueFakeDummyForL10nScript.js:8919
 msgid "Type"
 msgstr ""
 
@@ -522,7 +522,7 @@ msgstr ""
 #. TRANSLATORS src/views/SettingsView.vue:401
 #: specialVueFakeDummyForL10nScript.js:757
 #: specialVueFakeDummyForL10nScript.js:777
-#: specialVueFakeDummyForL10nScript.js:9008
+#: specialVueFakeDummyForL10nScript.js:9015
 msgid "Nextcloud group"
 msgstr ""
 
@@ -554,7 +554,7 @@ msgstr ""
 #. TRANSLATORS src/admin/AdminPage.vue:356
 #. TRANSLATORS src/views/SpacesView.vue:318
 #: specialVueFakeDummyForL10nScript.js:771
-#: specialVueFakeDummyForL10nScript.js:9292
+#: specialVueFakeDummyForL10nScript.js:9299
 msgid "Restore"
 msgstr ""
 
@@ -616,14 +616,14 @@ msgstr ""
 #. TRANSLATORS src/views/AccountsView.vue:401
 #. TRANSLATORS src/views/ContactsView.vue:419
 #. TRANSLATORS src/views/ExchangeRatesView.vue:359
-#. TRANSLATORS src/views/ItemsView.vue:336
+#. TRANSLATORS src/views/ItemsView.vue:343
 #. TRANSLATORS src/views/MovementsView.vue:931
 #: specialVueFakeDummyForL10nScript.js:797
 #: specialVueFakeDummyForL10nScript.js:3277
 #: specialVueFakeDummyForL10nScript.js:4898
 #: specialVueFakeDummyForL10nScript.js:5659
-#: specialVueFakeDummyForL10nScript.js:6853
-#: specialVueFakeDummyForL10nScript.js:7641
+#: specialVueFakeDummyForL10nScript.js:6860
+#: specialVueFakeDummyForL10nScript.js:7648
 msgid "Close"
 msgstr ""
 
@@ -684,25 +684,25 @@ msgstr ""
 #: specialVueFakeDummyForL10nScript.js:6437
 #: specialVueFakeDummyForL10nScript.js:6471
 #: specialVueFakeDummyForL10nScript.js:6497
-#: specialVueFakeDummyForL10nScript.js:6853
-#: specialVueFakeDummyForL10nScript.js:7595
-#: specialVueFakeDummyForL10nScript.js:7619
-#: specialVueFakeDummyForL10nScript.js:7687
-#: specialVueFakeDummyForL10nScript.js:7705
-#: specialVueFakeDummyForL10nScript.js:7864
-#: specialVueFakeDummyForL10nScript.js:8263
-#: specialVueFakeDummyForL10nScript.js:8279
-#: specialVueFakeDummyForL10nScript.js:8643
-#: specialVueFakeDummyForL10nScript.js:8653
-#: specialVueFakeDummyForL10nScript.js:8661
-#: specialVueFakeDummyForL10nScript.js:8978
-#: specialVueFakeDummyForL10nScript.js:8986
-#: specialVueFakeDummyForL10nScript.js:9012
-#: specialVueFakeDummyForL10nScript.js:9020
-#: specialVueFakeDummyForL10nScript.js:9328
-#: specialVueFakeDummyForL10nScript.js:9342
-#: specialVueFakeDummyForL10nScript.js:9352
-#: specialVueFakeDummyForL10nScript.js:9577
+#: specialVueFakeDummyForL10nScript.js:6860
+#: specialVueFakeDummyForL10nScript.js:7602
+#: specialVueFakeDummyForL10nScript.js:7626
+#: specialVueFakeDummyForL10nScript.js:7694
+#: specialVueFakeDummyForL10nScript.js:7712
+#: specialVueFakeDummyForL10nScript.js:7871
+#: specialVueFakeDummyForL10nScript.js:8270
+#: specialVueFakeDummyForL10nScript.js:8286
+#: specialVueFakeDummyForL10nScript.js:8650
+#: specialVueFakeDummyForL10nScript.js:8660
+#: specialVueFakeDummyForL10nScript.js:8668
+#: specialVueFakeDummyForL10nScript.js:8985
+#: specialVueFakeDummyForL10nScript.js:8993
+#: specialVueFakeDummyForL10nScript.js:9019
+#: specialVueFakeDummyForL10nScript.js:9027
+#: specialVueFakeDummyForL10nScript.js:9335
+#: specialVueFakeDummyForL10nScript.js:9349
+#: specialVueFakeDummyForL10nScript.js:9359
+#: specialVueFakeDummyForL10nScript.js:9584
 msgid "Cancel"
 msgstr ""
 
@@ -803,7 +803,7 @@ msgstr ""
 #. TRANSLATORS src/components/CashPaymentDialog.vue:152
 #. TRANSLATORS src/views/ObligationsView.vue:523
 #: specialVueFakeDummyForL10nScript.js:962
-#: specialVueFakeDummyForL10nScript.js:8269
+#: specialVueFakeDummyForL10nScript.js:8276
 msgid "Outstanding: {amount}"
 msgstr ""
 
@@ -993,10 +993,10 @@ msgstr ""
 #: specialVueFakeDummyForL10nScript.js:3773
 #: specialVueFakeDummyForL10nScript.js:3819
 #: specialVueFakeDummyForL10nScript.js:4078
-#: specialVueFakeDummyForL10nScript.js:7541
-#: specialVueFakeDummyForL10nScript.js:7605
-#: specialVueFakeDummyForL10nScript.js:8275
-#: specialVueFakeDummyForL10nScript.js:9509
+#: specialVueFakeDummyForL10nScript.js:7548
+#: specialVueFakeDummyForL10nScript.js:7612
+#: specialVueFakeDummyForL10nScript.js:8282
+#: specialVueFakeDummyForL10nScript.js:9516
 msgid "Date"
 msgstr ""
 
@@ -1029,10 +1029,10 @@ msgstr ""
 msgid "Additional information about registered contacts"
 msgstr ""
 
-#. TRANSLATORS src/views/ItemsView.vue:245
+#. TRANSLATORS src/views/ItemsView.vue:252
 #: specialVueFakeDummyForL10nScript.js:1102
 #: specialVueFakeDummyForL10nScript.js:4550
-#: specialVueFakeDummyForL10nScript.js:6783 /app/src/navigation.js:27
+#: specialVueFakeDummyForL10nScript.js:6790 /app/src/navigation.js:27
 msgid "Products and services"
 msgstr ""
 
@@ -1103,19 +1103,19 @@ msgstr ""
 #. TRANSLATORS src/components/FieldStudioManager.vue:167
 #. TRANSLATORS src/views/ContactsView.vue:359
 #. TRANSLATORS src/views/ContactsView.vue:371
-#. TRANSLATORS src/views/ItemsView.vue:290
+#. TRANSLATORS src/views/ItemsView.vue:297
 #: specialVueFakeDummyForL10nScript.js:1227
 #: specialVueFakeDummyForL10nScript.js:2174
 #: specialVueFakeDummyForL10nScript.js:4856
 #: specialVueFakeDummyForL10nScript.js:4864
-#: specialVueFakeDummyForL10nScript.js:6817
+#: specialVueFakeDummyForL10nScript.js:6824
 msgid "Active"
 msgstr ""
 
 #: specialVueFakeDummyForL10nScript.js:1227
 #: specialVueFakeDummyForL10nScript.js:4856
 #: specialVueFakeDummyForL10nScript.js:4864
-#: specialVueFakeDummyForL10nScript.js:6817
+#: specialVueFakeDummyForL10nScript.js:6824
 msgid "Inactive"
 msgstr ""
 
@@ -1125,14 +1125,14 @@ msgstr ""
 #. TRANSLATORS src/views/CompaniesView.vue:213
 #. TRANSLATORS src/views/ContactsView.vue:361
 #. TRANSLATORS src/views/ContactsView.vue:372
-#. TRANSLATORS src/views/ItemsView.vue:294
+#. TRANSLATORS src/views/ItemsView.vue:301
 #: specialVueFakeDummyForL10nScript.js:1229
 #: specialVueFakeDummyForL10nScript.js:3209
 #: specialVueFakeDummyForL10nScript.js:4199
 #: specialVueFakeDummyForL10nScript.js:4434
 #: specialVueFakeDummyForL10nScript.js:4858
 #: specialVueFakeDummyForL10nScript.js:4866
-#: specialVueFakeDummyForL10nScript.js:6819
+#: specialVueFakeDummyForL10nScript.js:6826
 msgid "Edit {name}"
 msgstr ""
 
@@ -1142,9 +1142,9 @@ msgstr ""
 #. TRANSLATORS src/views/SettingsView.vue:315
 #: specialVueFakeDummyForL10nScript.js:1231
 #: specialVueFakeDummyForL10nScript.js:1947
-#: specialVueFakeDummyForL10nScript.js:8567
-#: specialVueFakeDummyForL10nScript.js:8950
-#: specialVueFakeDummyForL10nScript.js:8954
+#: specialVueFakeDummyForL10nScript.js:8574
+#: specialVueFakeDummyForL10nScript.js:8957
+#: specialVueFakeDummyForL10nScript.js:8961
 msgid "Edit"
 msgstr ""
 
@@ -1298,8 +1298,8 @@ msgstr ""
 #. TRANSLATORS src/views/MovementsView.vue:1003
 #. TRANSLATORS src/views/MovementsView.vue:1030
 #: specialVueFakeDummyForL10nScript.js:1289
-#: specialVueFakeDummyForL10nScript.js:7689
-#: specialVueFakeDummyForL10nScript.js:7707
+#: specialVueFakeDummyForL10nScript.js:7696
+#: specialVueFakeDummyForL10nScript.js:7714
 msgid "Saving…"
 msgstr ""
 
@@ -1342,7 +1342,7 @@ msgstr ""
 
 #. TRANSLATORS src/components/GeneralLedgerReport.vue:167
 #: specialVueFakeDummyForL10nScript.js:1483
-#: specialVueFakeDummyForL10nScript.js:8317
+#: specialVueFakeDummyForL10nScript.js:8324
 msgid "General ledger"
 msgstr ""
 
@@ -1357,17 +1357,17 @@ msgstr ""
 #: specialVueFakeDummyForL10nScript.js:3191
 #: specialVueFakeDummyForL10nScript.js:3755
 #: specialVueFakeDummyForL10nScript.js:5724
-#: specialVueFakeDummyForL10nScript.js:7547
-#: specialVueFakeDummyForL10nScript.js:7607
-#: specialVueFakeDummyForL10nScript.js:8577
-#: specialVueFakeDummyForL10nScript.js:8595
+#: specialVueFakeDummyForL10nScript.js:7554
+#: specialVueFakeDummyForL10nScript.js:7614
+#: specialVueFakeDummyForL10nScript.js:8584
+#: specialVueFakeDummyForL10nScript.js:8602
 msgid "Account"
 msgstr ""
 
 #. TRANSLATORS src/components/GeneralLedgerReport.vue:170
 #. TRANSLATORS src/views/TransactionsView.vue:222
 #: specialVueFakeDummyForL10nScript.js:1487
-#: specialVueFakeDummyForL10nScript.js:9549
+#: specialVueFakeDummyForL10nScript.js:9556
 msgid "Select an account"
 msgstr ""
 
@@ -1384,10 +1384,10 @@ msgstr ""
 #: specialVueFakeDummyForL10nScript.js:3731
 #: specialVueFakeDummyForL10nScript.js:6363
 #: specialVueFakeDummyForL10nScript.js:6373
-#: specialVueFakeDummyForL10nScript.js:7521
-#: specialVueFakeDummyForL10nScript.js:7527
-#: specialVueFakeDummyForL10nScript.js:8573
-#: specialVueFakeDummyForL10nScript.js:8631
+#: specialVueFakeDummyForL10nScript.js:7528
+#: specialVueFakeDummyForL10nScript.js:7534
+#: specialVueFakeDummyForL10nScript.js:8580
+#: specialVueFakeDummyForL10nScript.js:8638
 msgid "From"
 msgstr ""
 
@@ -1404,10 +1404,10 @@ msgstr ""
 #: specialVueFakeDummyForL10nScript.js:3733
 #: specialVueFakeDummyForL10nScript.js:6365
 #: specialVueFakeDummyForL10nScript.js:6375
-#: specialVueFakeDummyForL10nScript.js:7523
-#: specialVueFakeDummyForL10nScript.js:7529
-#: specialVueFakeDummyForL10nScript.js:8575
-#: specialVueFakeDummyForL10nScript.js:8633
+#: specialVueFakeDummyForL10nScript.js:7530
+#: specialVueFakeDummyForL10nScript.js:7536
+#: specialVueFakeDummyForL10nScript.js:8582
+#: specialVueFakeDummyForL10nScript.js:8640
 msgid "Through"
 msgstr ""
 
@@ -1419,8 +1419,8 @@ msgstr ""
 #: specialVueFakeDummyForL10nScript.js:1493
 #: specialVueFakeDummyForL10nScript.js:3727
 #: specialVueFakeDummyForL10nScript.js:6367
-#: specialVueFakeDummyForL10nScript.js:7525
-#: specialVueFakeDummyForL10nScript.js:8579
+#: specialVueFakeDummyForL10nScript.js:7532
+#: specialVueFakeDummyForL10nScript.js:8586
 msgid "Apply period"
 msgstr ""
 
@@ -1434,21 +1434,21 @@ msgstr ""
 #. TRANSLATORS src/components/GeneralLedgerReport.vue:177
 #. TRANSLATORS src/views/ReportsView.vue:326
 #: specialVueFakeDummyForL10nScript.js:1497
-#: specialVueFakeDummyForL10nScript.js:8583
+#: specialVueFakeDummyForL10nScript.js:8590
 msgid "Calculating report…"
 msgstr ""
 
 #. TRANSLATORS src/components/GeneralLedgerReport.vue:184
 #. TRANSLATORS src/views/ReportsView.vue:345
 #: specialVueFakeDummyForL10nScript.js:1499
-#: specialVueFakeDummyForL10nScript.js:8597
+#: specialVueFakeDummyForL10nScript.js:8604
 msgid "Opening balance"
 msgstr ""
 
 #. TRANSLATORS src/components/GeneralLedgerReport.vue:185
 #. TRANSLATORS src/views/ReportsView.vue:347
 #: specialVueFakeDummyForL10nScript.js:1501
-#: specialVueFakeDummyForL10nScript.js:8601
+#: specialVueFakeDummyForL10nScript.js:8608
 msgid "Closing balance"
 msgstr ""
 
@@ -1464,7 +1464,7 @@ msgstr ""
 
 #. TRANSLATORS src/views/ReportsView.vue:338
 #: specialVueFakeDummyForL10nScript.js:1505
-#: specialVueFakeDummyForL10nScript.js:8593
+#: specialVueFakeDummyForL10nScript.js:8600
 msgid "Export CSV"
 msgstr ""
 
@@ -1491,27 +1491,27 @@ msgstr ""
 #: specialVueFakeDummyForL10nScript.js:1513
 #: specialVueFakeDummyForL10nScript.js:3757
 #: specialVueFakeDummyForL10nScript.js:4082
-#: specialVueFakeDummyForL10nScript.js:7543
-#: specialVueFakeDummyForL10nScript.js:7667
-#: specialVueFakeDummyForL10nScript.js:7703
-#: specialVueFakeDummyForL10nScript.js:7834
-#: specialVueFakeDummyForL10nScript.js:8181
-#: specialVueFakeDummyForL10nScript.js:8249
-#: specialVueFakeDummyForL10nScript.js:9511
+#: specialVueFakeDummyForL10nScript.js:7550
+#: specialVueFakeDummyForL10nScript.js:7674
+#: specialVueFakeDummyForL10nScript.js:7710
+#: specialVueFakeDummyForL10nScript.js:7841
+#: specialVueFakeDummyForL10nScript.js:8188
+#: specialVueFakeDummyForL10nScript.js:8256
+#: specialVueFakeDummyForL10nScript.js:9518
 msgid "Description"
 msgstr ""
 
 #. TRANSLATORS src/components/GeneralLedgerReport.vue:198
 #. TRANSLATORS src/views/TransactionsView.vue:168
 #: specialVueFakeDummyForL10nScript.js:1515
-#: specialVueFakeDummyForL10nScript.js:9515
+#: specialVueFakeDummyForL10nScript.js:9522
 msgid "Debit"
 msgstr ""
 
 #. TRANSLATORS src/components/GeneralLedgerReport.vue:199
 #. TRANSLATORS src/views/TransactionsView.vue:169
 #: specialVueFakeDummyForL10nScript.js:1517
-#: specialVueFakeDummyForL10nScript.js:9517
+#: specialVueFakeDummyForL10nScript.js:9524
 msgid "Credit"
 msgstr ""
 
@@ -1529,7 +1529,7 @@ msgstr ""
 #. TRANSLATORS src/components/GeneralLedgerReport.vue:211
 #. TRANSLATORS src/views/ReportsView.vue:359
 #: specialVueFakeDummyForL10nScript.js:1523
-#: specialVueFakeDummyForL10nScript.js:8609
+#: specialVueFakeDummyForL10nScript.js:8616
 msgid "No movements in this period"
 msgstr ""
 
@@ -1544,7 +1544,7 @@ msgstr ""
 #: specialVueFakeDummyForL10nScript.js:2116
 #: specialVueFakeDummyForL10nScript.js:5645
 #: specialVueFakeDummyForL10nScript.js:6401
-#: specialVueFakeDummyForL10nScript.js:7846
+#: specialVueFakeDummyForL10nScript.js:7853
 msgid "Load more"
 msgstr ""
 
@@ -1641,13 +1641,13 @@ msgstr ""
 #. TRANSLATORS src/components/InvoiceDuplicateCandidates.vue:152
 #. TRANSLATORS src/views/ContactsView.vue:364
 #. TRANSLATORS src/views/InvoicesView.vue:466
-#. TRANSLATORS src/views/ItemsView.vue:297
-#. TRANSLATORS src/views/ItemsView.vue:314
+#. TRANSLATORS src/views/ItemsView.vue:304
+#. TRANSLATORS src/views/ItemsView.vue:321
 #: specialVueFakeDummyForL10nScript.js:1668
 #: specialVueFakeDummyForL10nScript.js:4860
 #: specialVueFakeDummyForL10nScript.js:6389
-#: specialVueFakeDummyForL10nScript.js:6821
-#: specialVueFakeDummyForL10nScript.js:6831
+#: specialVueFakeDummyForL10nScript.js:6828
+#: specialVueFakeDummyForL10nScript.js:6838
 msgid "Details"
 msgstr ""
 
@@ -1785,13 +1785,13 @@ msgstr ""
 #. TRANSLATORS src/components/PaymentMethodsManager.vue:125
 #. TRANSLATORS src/views/ContactsView.vue:398
 #. TRANSLATORS src/views/InvoicesView.vue:577
-#. TRANSLATORS src/views/ItemsView.vue:319
+#. TRANSLATORS src/views/ItemsView.vue:326
 #: specialVueFakeDummyForL10nScript.js:1935
 #: specialVueFakeDummyForL10nScript.js:4848
 #: specialVueFakeDummyForL10nScript.js:4880
 #: specialVueFakeDummyForL10nScript.js:6479
-#: specialVueFakeDummyForL10nScript.js:6801
-#: specialVueFakeDummyForL10nScript.js:6833
+#: specialVueFakeDummyForL10nScript.js:6808
+#: specialVueFakeDummyForL10nScript.js:6840
 msgid "Name"
 msgstr ""
 
@@ -1806,7 +1806,7 @@ msgstr ""
 #. TRANSLATORS src/views/ContactsView.vue:336
 #. TRANSLATORS src/views/InvoicesView.vue:425
 #. TRANSLATORS src/views/InvoicesView.vue:448
-#. TRANSLATORS src/views/ItemsView.vue:274
+#. TRANSLATORS src/views/ItemsView.vue:281
 #. TRANSLATORS src/views/MovementsView.vue:764
 #: specialVueFakeDummyForL10nScript.js:1937
 #: specialVueFakeDummyForL10nScript.js:3195
@@ -1817,8 +1817,8 @@ msgstr ""
 #: specialVueFakeDummyForL10nScript.js:4852
 #: specialVueFakeDummyForL10nScript.js:6361
 #: specialVueFakeDummyForL10nScript.js:6381
-#: specialVueFakeDummyForL10nScript.js:6807
-#: specialVueFakeDummyForL10nScript.js:7549
+#: specialVueFakeDummyForL10nScript.js:6814
+#: specialVueFakeDummyForL10nScript.js:7556
 msgid "Status"
 msgstr ""
 
@@ -1830,7 +1830,7 @@ msgstr ""
 #. TRANSLATORS src/views/ContactsView.vue:341
 #. TRANSLATORS src/views/ExchangeRatesView.vue:318
 #. TRANSLATORS src/views/InvoicesView.vue:456
-#. TRANSLATORS src/views/ItemsView.vue:283
+#. TRANSLATORS src/views/ItemsView.vue:290
 #. TRANSLATORS src/views/MovementsView.vue:766
 #. TRANSLATORS src/views/SettingsView.vue:264
 #: specialVueFakeDummyForL10nScript.js:1939
@@ -1842,11 +1842,11 @@ msgstr ""
 #: specialVueFakeDummyForL10nScript.js:4854
 #: specialVueFakeDummyForL10nScript.js:5635
 #: specialVueFakeDummyForL10nScript.js:6385
-#: specialVueFakeDummyForL10nScript.js:6813
-#: specialVueFakeDummyForL10nScript.js:7553
-#: specialVueFakeDummyForL10nScript.js:8191
-#: specialVueFakeDummyForL10nScript.js:8918
-#: specialVueFakeDummyForL10nScript.js:8948
+#: specialVueFakeDummyForL10nScript.js:6820
+#: specialVueFakeDummyForL10nScript.js:7560
+#: specialVueFakeDummyForL10nScript.js:8198
+#: specialVueFakeDummyForL10nScript.js:8925
+#: specialVueFakeDummyForL10nScript.js:8955
 msgid "Actions"
 msgstr ""
 
@@ -1873,10 +1873,10 @@ msgstr ""
 #. TRANSLATORS src/views/ReportsView.vue:312
 #. TRANSLATORS src/views/SettingsView.vue:316
 #: specialVueFakeDummyForL10nScript.js:1949
-#: specialVueFakeDummyForL10nScript.js:8571
-#: specialVueFakeDummyForL10nScript.js:8952
-#: specialVueFakeDummyForL10nScript.js:8960
-#: specialVueFakeDummyForL10nScript.js:8988
+#: specialVueFakeDummyForL10nScript.js:8578
+#: specialVueFakeDummyForL10nScript.js:8959
+#: specialVueFakeDummyForL10nScript.js:8967
+#: specialVueFakeDummyForL10nScript.js:8995
 msgid "Delete"
 msgstr ""
 
@@ -2049,17 +2049,17 @@ msgid "Select this journal"
 msgstr ""
 
 #: specialVueFakeDummyForL10nScript.js:2157
-#: specialVueFakeDummyForL10nScript.js:9074
+#: specialVueFakeDummyForL10nScript.js:9081
 msgid "Business or organization"
 msgstr ""
 
 #: specialVueFakeDummyForL10nScript.js:2158
-#: specialVueFakeDummyForL10nScript.js:9073
+#: specialVueFakeDummyForL10nScript.js:9080
 msgid "Group or collective"
 msgstr ""
 
 #: specialVueFakeDummyForL10nScript.js:2159
-#: specialVueFakeDummyForL10nScript.js:9072
+#: specialVueFakeDummyForL10nScript.js:9079
 msgid "Personal or household"
 msgstr ""
 
@@ -2220,8 +2220,8 @@ msgstr ""
 #. TRANSLATORS src/components/SaasEnvironmentsPanel.vue:333
 #. TRANSLATORS src/views/SpacesView.vue:356
 #: specialVueFakeDummyForL10nScript.js:2420
-#: specialVueFakeDummyForL10nScript.js:9316
-#: specialVueFakeDummyForL10nScript.js:9334
+#: specialVueFakeDummyForL10nScript.js:9323
+#: specialVueFakeDummyForL10nScript.js:9341
 msgid "Workspace name"
 msgstr ""
 
@@ -2306,7 +2306,7 @@ msgstr ""
 
 #. TRANSLATORS src/views/SpacesView.vue:372
 #: specialVueFakeDummyForL10nScript.js:2452
-#: specialVueFakeDummyForL10nScript.js:9330
+#: specialVueFakeDummyForL10nScript.js:9337
 msgid "Create independent workspace"
 msgstr ""
 
@@ -2438,7 +2438,7 @@ msgstr ""
 #. TRANSLATORS src/components/SaasInvitationsPanel.vue:192
 #. TRANSLATORS src/views/SettingsView.vue:269
 #: specialVueFakeDummyForL10nScript.js:2631
-#: specialVueFakeDummyForL10nScript.js:8922
+#: specialVueFakeDummyForL10nScript.js:8929
 msgid "Revoke access for {name}"
 msgstr ""
 
@@ -2479,7 +2479,7 @@ msgid "Allowed bank statement formats (CSV or OFX)"
 msgstr ""
 
 #: specialVueFakeDummyForL10nScript.js:2714
-#: specialVueFakeDummyForL10nScript.js:8708
+#: specialVueFakeDummyForL10nScript.js:8715
 msgid "Financial reports"
 msgstr ""
 
@@ -2513,8 +2513,8 @@ msgstr ""
 
 #. TRANSLATORS src/views/SettingsView.vue:248
 #: specialVueFakeDummyForL10nScript.js:2721
-#: specialVueFakeDummyForL10nScript.js:8904
-#: specialVueFakeDummyForL10nScript.js:8920
+#: specialVueFakeDummyForL10nScript.js:8911
+#: specialVueFakeDummyForL10nScript.js:8927
 msgid "User"
 msgstr ""
 
@@ -2797,25 +2797,25 @@ msgid "Failed to read the image."
 msgstr ""
 
 #: specialVueFakeDummyForL10nScript.js:3072
-#: specialVueFakeDummyForL10nScript.js:8362
+#: specialVueFakeDummyForL10nScript.js:8369
 msgid "All classes"
 msgstr ""
 
 #: specialVueFakeDummyForL10nScript.js:3073
 #: specialVueFakeDummyForL10nScript.js:3078
-#: specialVueFakeDummyForL10nScript.js:8352
+#: specialVueFakeDummyForL10nScript.js:8359
 msgid "Asset"
 msgstr ""
 
 #: specialVueFakeDummyForL10nScript.js:3073
 #: specialVueFakeDummyForL10nScript.js:3079
-#: specialVueFakeDummyForL10nScript.js:8352
+#: specialVueFakeDummyForL10nScript.js:8359
 msgid "Liability"
 msgstr ""
 
 #: specialVueFakeDummyForL10nScript.js:3074
 #: specialVueFakeDummyForL10nScript.js:3080
-#: specialVueFakeDummyForL10nScript.js:8352
+#: specialVueFakeDummyForL10nScript.js:8359
 msgid "Equity"
 msgstr ""
 
@@ -2826,8 +2826,8 @@ msgstr ""
 #: specialVueFakeDummyForL10nScript.js:3081
 #: specialVueFakeDummyForL10nScript.js:4193
 #: specialVueFakeDummyForL10nScript.js:4215
-#: specialVueFakeDummyForL10nScript.js:8353
-#: specialVueFakeDummyForL10nScript.js:9543
+#: specialVueFakeDummyForL10nScript.js:8360
+#: specialVueFakeDummyForL10nScript.js:9550
 msgid "Revenue"
 msgstr ""
 
@@ -2836,8 +2836,8 @@ msgstr ""
 #: specialVueFakeDummyForL10nScript.js:3082
 #: specialVueFakeDummyForL10nScript.js:4193
 #: specialVueFakeDummyForL10nScript.js:4215
-#: specialVueFakeDummyForL10nScript.js:8353
-#: specialVueFakeDummyForL10nScript.js:9539
+#: specialVueFakeDummyForL10nScript.js:8360
+#: specialVueFakeDummyForL10nScript.js:9546
 msgid "Expense"
 msgstr ""
 
@@ -2880,9 +2880,9 @@ msgstr ""
 #: specialVueFakeDummyForL10nScript.js:3701
 #: specialVueFakeDummyForL10nScript.js:4054
 #: specialVueFakeDummyForL10nScript.js:5322
-#: specialVueFakeDummyForL10nScript.js:7483
-#: specialVueFakeDummyForL10nScript.js:8143
-#: specialVueFakeDummyForL10nScript.js:9493
+#: specialVueFakeDummyForL10nScript.js:7490
+#: specialVueFakeDummyForL10nScript.js:8150
+#: specialVueFakeDummyForL10nScript.js:9500
 msgid "FINANCE"
 msgstr ""
 
@@ -2908,7 +2908,7 @@ msgstr ""
 #. TRANSLATORS src/views/AccountsView.vue:229
 #. TRANSLATORS src/views/MovementsView.vue:634
 #: specialVueFakeDummyForL10nScript.js:3163
-#: specialVueFakeDummyForL10nScript.js:7483 /app/src/navigation.js:13
+#: specialVueFakeDummyForL10nScript.js:7490 /app/src/navigation.js:13
 #: src/navigation.js:17 /app/src/navigation.js:18
 #: src/navigation.js:21
 msgid "Financial movements"
@@ -2916,7 +2916,7 @@ msgstr ""
 
 #. TRANSLATORS src/views/AccountsView.vue:232
 #: specialVueFakeDummyForL10nScript.js:3165
-#: specialVueFakeDummyForL10nScript.js:8696 /app/src/navigation.js:35
+#: specialVueFakeDummyForL10nScript.js:8703 /app/src/navigation.js:35
 msgid "Payment methods"
 msgstr ""
 
@@ -2996,14 +2996,14 @@ msgstr ""
 #. TRANSLATORS src/views/ContactsView.vue:345
 #. TRANSLATORS src/views/InvoicesView.vue:489
 #. TRANSLATORS src/views/InvoicesView.vue:576
-#. TRANSLATORS src/views/ItemsView.vue:271
+#. TRANSLATORS src/views/ItemsView.vue:278
 #: specialVueFakeDummyForL10nScript.js:3189
 #: specialVueFakeDummyForL10nScript.js:4185
 #: specialVueFakeDummyForL10nScript.js:4207
 #: specialVueFakeDummyForL10nScript.js:4848
 #: specialVueFakeDummyForL10nScript.js:6405
 #: specialVueFakeDummyForL10nScript.js:6477
-#: specialVueFakeDummyForL10nScript.js:6801
+#: specialVueFakeDummyForL10nScript.js:6808
 msgid "Code"
 msgstr ""
 
@@ -3011,7 +3011,7 @@ msgstr ""
 #. TRANSLATORS src/views/CategoriesView.vue:142
 #: specialVueFakeDummyForL10nScript.js:3193
 #: specialVueFakeDummyForL10nScript.js:4213
-#: specialVueFakeDummyForL10nScript.js:8357
+#: specialVueFakeDummyForL10nScript.js:8364
 msgid "Account nature"
 msgstr ""
 
@@ -3060,7 +3060,7 @@ msgstr ""
 
 #. TRANSLATORS src/views/ReportsView.vue:378
 #: specialVueFakeDummyForL10nScript.js:3213
-#: specialVueFakeDummyForL10nScript.js:8615
+#: specialVueFakeDummyForL10nScript.js:8622
 msgid "No account found"
 msgstr ""
 
@@ -3104,13 +3104,13 @@ msgstr ""
 
 #. TRANSLATORS src/views/AccountsView.vue:340
 #: specialVueFakeDummyForL10nScript.js:3229
-#: specialVueFakeDummyForL10nScript.js:8356
+#: specialVueFakeDummyForL10nScript.js:8363
 msgid "Account name"
 msgstr ""
 
 #. TRANSLATORS src/views/AccountsView.vue:342
 #: specialVueFakeDummyForL10nScript.js:3231
-#: specialVueFakeDummyForL10nScript.js:8355
+#: specialVueFakeDummyForL10nScript.js:8362
 msgid "Accounting code"
 msgstr ""
 
@@ -3315,7 +3315,7 @@ msgstr ""
 #. TRANSLATORS src/views/AiView.vue:45
 #. TRANSLATORS src/views/MovementsView.vue:915
 #: specialVueFakeDummyForL10nScript.js:3322
-#: specialVueFakeDummyForL10nScript.js:7635
+#: specialVueFakeDummyForL10nScript.js:7642
 msgid "Loading preview…"
 msgstr ""
 
@@ -3333,7 +3333,7 @@ msgstr ""
 #: specialVueFakeDummyForL10nScript.js:3326
 #: specialVueFakeDummyForL10nScript.js:4134
 #: specialVueFakeDummyForL10nScript.js:5012
-#: specialVueFakeDummyForL10nScript.js:8585
+#: specialVueFakeDummyForL10nScript.js:8592
 msgid "Income"
 msgstr ""
 
@@ -3342,7 +3342,7 @@ msgstr ""
 #: specialVueFakeDummyForL10nScript.js:3328
 #: specialVueFakeDummyForL10nScript.js:4135
 #: specialVueFakeDummyForL10nScript.js:5017
-#: specialVueFakeDummyForL10nScript.js:8587
+#: specialVueFakeDummyForL10nScript.js:8594
 msgid "Expenses"
 msgstr ""
 
@@ -3350,7 +3350,7 @@ msgstr ""
 #. TRANSLATORS src/views/ReportsView.vue:331
 #: specialVueFakeDummyForL10nScript.js:3330
 #: specialVueFakeDummyForL10nScript.js:5022
-#: specialVueFakeDummyForL10nScript.js:8589
+#: specialVueFakeDummyForL10nScript.js:8596
 msgid "Result"
 msgstr ""
 
@@ -3400,9 +3400,9 @@ msgstr ""
 
 #. TRANSLATORS src/views/MovementsView.vue:688
 #: specialVueFakeDummyForL10nScript.js:3452
-#: specialVueFakeDummyForL10nScript.js:7507
-#: specialVueFakeDummyForL10nScript.js:7511
-#: specialVueFakeDummyForL10nScript.js:8327
+#: specialVueFakeDummyForL10nScript.js:7514
+#: specialVueFakeDummyForL10nScript.js:7518
+#: specialVueFakeDummyForL10nScript.js:8334
 msgid "All accounts"
 msgstr ""
 
@@ -3436,17 +3436,17 @@ msgid "Some banking queries are unavailable. Loaded statements remain visible."
 msgstr ""
 
 #: specialVueFakeDummyForL10nScript.js:3608
-#: specialVueFakeDummyForL10nScript.js:7085
+#: specialVueFakeDummyForL10nScript.js:7092
 msgid "Select only one file."
 msgstr ""
 
 #: specialVueFakeDummyForL10nScript.js:3614
-#: specialVueFakeDummyForL10nScript.js:7091
+#: specialVueFakeDummyForL10nScript.js:7098
 msgid "Select a {format} file."
 msgstr ""
 
 #: specialVueFakeDummyForL10nScript.js:3619
-#: specialVueFakeDummyForL10nScript.js:7096
+#: specialVueFakeDummyForL10nScript.js:7103
 #: src/composables/useStatementImportPreview.js:11
 msgid "The file must not be empty or exceed 256 KiB."
 msgstr ""
@@ -3481,7 +3481,7 @@ msgstr ""
 #: specialVueFakeDummyForL10nScript.js:3705
 #: specialVueFakeDummyForL10nScript.js:3753
 #: specialVueFakeDummyForL10nScript.js:4066
-#: specialVueFakeDummyForL10nScript.js:7487
+#: specialVueFakeDummyForL10nScript.js:7494
 msgid "Import statement"
 msgstr ""
 
@@ -3515,7 +3515,7 @@ msgstr ""
 #. TRANSLATORS src/views/BankingView.vue:396
 #. TRANSLATORS src/views/MovementsView.vue:824
 #: specialVueFakeDummyForL10nScript.js:3715
-#: specialVueFakeDummyForL10nScript.js:7581
+#: specialVueFakeDummyForL10nScript.js:7588
 msgid "Account: {account}"
 msgstr ""
 
@@ -3528,7 +3528,7 @@ msgstr ""
 #. TRANSLATORS src/views/InvoicesView.vue:606
 #: specialVueFakeDummyForL10nScript.js:3719
 #: specialVueFakeDummyForL10nScript.js:6503
-#: specialVueFakeDummyForL10nScript.js:8025
+#: specialVueFakeDummyForL10nScript.js:8032
 msgid "Status: {status}"
 msgstr ""
 
@@ -3546,8 +3546,8 @@ msgstr ""
 #: specialVueFakeDummyForL10nScript.js:5611
 #: specialVueFakeDummyForL10nScript.js:6369
 #: specialVueFakeDummyForL10nScript.js:6397
-#: specialVueFakeDummyForL10nScript.js:7519
-#: specialVueFakeDummyForL10nScript.js:8175
+#: specialVueFakeDummyForL10nScript.js:7526
+#: specialVueFakeDummyForL10nScript.js:8182
 msgid "Clear filters"
 msgstr ""
 
@@ -3609,14 +3609,14 @@ msgstr ""
 #: specialVueFakeDummyForL10nScript.js:3757
 #: specialVueFakeDummyForL10nScript.js:3775
 #: specialVueFakeDummyForL10nScript.js:4084
-#: specialVueFakeDummyForL10nScript.js:7551
-#: specialVueFakeDummyForL10nScript.js:7609
-#: specialVueFakeDummyForL10nScript.js:7671
-#: specialVueFakeDummyForL10nScript.js:7699
-#: specialVueFakeDummyForL10nScript.js:7836
-#: specialVueFakeDummyForL10nScript.js:8253
-#: specialVueFakeDummyForL10nScript.js:9519
-#: specialVueFakeDummyForL10nScript.js:9557
+#: specialVueFakeDummyForL10nScript.js:7558
+#: specialVueFakeDummyForL10nScript.js:7616
+#: specialVueFakeDummyForL10nScript.js:7678
+#: specialVueFakeDummyForL10nScript.js:7706
+#: specialVueFakeDummyForL10nScript.js:7843
+#: specialVueFakeDummyForL10nScript.js:8260
+#: specialVueFakeDummyForL10nScript.js:9526
+#: specialVueFakeDummyForL10nScript.js:9564
 msgid "Amount"
 msgstr ""
 
@@ -3626,7 +3626,7 @@ msgstr ""
 #: specialVueFakeDummyForL10nScript.js:3759
 #: specialVueFakeDummyForL10nScript.js:5926
 #: specialVueFakeDummyForL10nScript.js:5932
-#: specialVueFakeDummyForL10nScript.js:7838
+#: specialVueFakeDummyForL10nScript.js:7845
 msgid "State"
 msgstr ""
 
@@ -3692,14 +3692,14 @@ msgstr ""
 #. TRANSLATORS src/views/BankingView.vue:516
 #. TRANSLATORS src/views/MovementsView.vue:807
 #: specialVueFakeDummyForL10nScript.js:3785
-#: specialVueFakeDummyForL10nScript.js:7571
+#: specialVueFakeDummyForL10nScript.js:7578
 msgid "Load more movements"
 msgstr ""
 
 #. TRANSLATORS src/views/BankingView.vue:519
 #. TRANSLATORS src/views/MovementsView.vue:639
 #: specialVueFakeDummyForL10nScript.js:3787
-#: specialVueFakeDummyForL10nScript.js:7489
+#: specialVueFakeDummyForL10nScript.js:7496
 msgid "Import bank statement"
 msgstr ""
 
@@ -3718,7 +3718,7 @@ msgstr ""
 #. TRANSLATORS src/views/BankingView.vue:529
 #. TRANSLATORS src/views/MovementsView.vue:827
 #: specialVueFakeDummyForL10nScript.js:3795
-#: specialVueFakeDummyForL10nScript.js:7583
+#: specialVueFakeDummyForL10nScript.js:7590
 msgid "Select {format} file"
 msgstr ""
 
@@ -3727,7 +3727,7 @@ msgstr ""
 #. TRANSLATORS src/views/MovementsView.vue:830
 #: specialVueFakeDummyForL10nScript.js:3797
 #: specialVueFakeDummyForL10nScript.js:5890
-#: specialVueFakeDummyForL10nScript.js:7585
+#: specialVueFakeDummyForL10nScript.js:7592
 msgid "No file selected"
 msgstr ""
 
@@ -3751,7 +3751,7 @@ msgstr ""
 #. TRANSLATORS src/views/BankingView.vue:541
 #. TRANSLATORS src/views/MovementsView.vue:835
 #: specialVueFakeDummyForL10nScript.js:3805
-#: specialVueFakeDummyForL10nScript.js:7589
+#: specialVueFakeDummyForL10nScript.js:7596
 msgid "Download CSV example"
 msgstr ""
 
@@ -3765,19 +3765,19 @@ msgstr ""
 #. TRANSLATORS src/views/BankingView.vue:551
 #. TRANSLATORS src/views/MovementsView.vue:847
 #: specialVueFakeDummyForL10nScript.js:3811
-#: specialVueFakeDummyForL10nScript.js:7597
+#: specialVueFakeDummyForL10nScript.js:7604
 msgid "Reviewing statement…"
 msgstr ""
 
 #: specialVueFakeDummyForL10nScript.js:3811
-#: specialVueFakeDummyForL10nScript.js:7597
+#: specialVueFakeDummyForL10nScript.js:7604
 msgid "Preview statement"
 msgstr ""
 
 #. TRANSLATORS src/views/BankingView.vue:555
 #. TRANSLATORS src/views/MovementsView.vue:851
 #: specialVueFakeDummyForL10nScript.js:3813
-#: specialVueFakeDummyForL10nScript.js:7599
+#: specialVueFakeDummyForL10nScript.js:7606
 msgid "Confirm import"
 msgstr ""
 
@@ -3802,7 +3802,7 @@ msgstr ""
 
 #. TRANSLATORS src/views/BankingView.vue:570
 #: specialVueFakeDummyForL10nScript.js:3823
-#: specialVueFakeDummyForL10nScript.js:7029
+#: specialVueFakeDummyForL10nScript.js:7036
 msgid "Movement"
 msgstr ""
 
@@ -3825,7 +3825,7 @@ msgstr ""
 #. TRANSLATORS src/views/BankingView.vue:580
 #. TRANSLATORS src/views/MovementsView.vue:881
 #: specialVueFakeDummyForL10nScript.js:3831
-#: specialVueFakeDummyForL10nScript.js:7613
+#: specialVueFakeDummyForL10nScript.js:7620
 msgid "Select by date and description"
 msgstr ""
 
@@ -3857,8 +3857,8 @@ msgstr ""
 #. TRANSLATORS src/views/ObligationsView.vue:282
 #: specialVueFakeDummyForL10nScript.js:3896
 #: specialVueFakeDummyForL10nScript.js:5054
-#: specialVueFakeDummyForL10nScript.js:8143
-#: specialVueFakeDummyForL10nScript.js:8706
+#: specialVueFakeDummyForL10nScript.js:8150
+#: specialVueFakeDummyForL10nScript.js:8713
 msgid "Payables and receivables"
 msgstr ""
 
@@ -3947,7 +3947,7 @@ msgstr ""
 
 #. TRANSLATORS src/views/CashflowView.vue:228
 #: specialVueFakeDummyForL10nScript.js:4058
-#: specialVueFakeDummyForL10nScript.js:8233
+#: specialVueFakeDummyForL10nScript.js:8240
 msgid "New bill or collection"
 msgstr ""
 
@@ -4070,7 +4070,7 @@ msgstr ""
 #. TRANSLATORS src/views/MovementsView.vue:990
 #: specialVueFakeDummyForL10nScript.js:4185
 #: specialVueFakeDummyForL10nScript.js:5726
-#: specialVueFakeDummyForL10nScript.js:7683
+#: specialVueFakeDummyForL10nScript.js:7690
 msgid "Category"
 msgstr ""
 
@@ -4141,8 +4141,8 @@ msgstr ""
 #. TRANSLATORS src/views/SpacesView.vue:363
 #: specialVueFakeDummyForL10nScript.js:4225
 #: specialVueFakeDummyForL10nScript.js:4239
-#: specialVueFakeDummyForL10nScript.js:9324
-#: specialVueFakeDummyForL10nScript.js:9340
+#: specialVueFakeDummyForL10nScript.js:9331
+#: specialVueFakeDummyForL10nScript.js:9347
 msgid "Select color"
 msgstr ""
 
@@ -4322,10 +4322,10 @@ msgstr ""
 
 #. TRANSLATORS src/views/CompaniesView.vue:228
 #. TRANSLATORS src/views/ContactsView.vue:384
-#. TRANSLATORS src/views/ItemsView.vue:307
+#. TRANSLATORS src/views/ItemsView.vue:314
 #: specialVueFakeDummyForL10nScript.js:4446
 #: specialVueFakeDummyForL10nScript.js:4872
-#: specialVueFakeDummyForL10nScript.js:6827
+#: specialVueFakeDummyForL10nScript.js:6834
 msgid "More results"
 msgstr ""
 
@@ -4534,25 +4534,25 @@ msgid "Customer and supplier"
 msgstr ""
 
 #. TRANSLATORS src/views/ContactsView.vue:369
-#. TRANSLATORS src/views/ItemsView.vue:287
+#. TRANSLATORS src/views/ItemsView.vue:294
 #: specialVueFakeDummyForL10nScript.js:4612
 #: specialVueFakeDummyForL10nScript.js:4862
 #: specialVueFakeDummyForL10nScript.js:6583
-#: specialVueFakeDummyForL10nScript.js:6815
+#: specialVueFakeDummyForL10nScript.js:6822
 msgid "Service"
 msgstr ""
 
 #: specialVueFakeDummyForL10nScript.js:4612
 #: specialVueFakeDummyForL10nScript.js:4862
 #: specialVueFakeDummyForL10nScript.js:6583
-#: specialVueFakeDummyForL10nScript.js:6815
+#: specialVueFakeDummyForL10nScript.js:6822
 msgid "Product"
 msgstr ""
 
 #. TRANSLATORS src/views/ContactsView.vue:302
-#. TRANSLATORS src/views/ItemsView.vue:246
+#. TRANSLATORS src/views/ItemsView.vue:253
 #: specialVueFakeDummyForL10nScript.js:4818
-#: specialVueFakeDummyForL10nScript.js:6785
+#: specialVueFakeDummyForL10nScript.js:6792
 msgid "RECORDS"
 msgstr ""
 
@@ -4569,16 +4569,16 @@ msgid "Organize your customers, suppliers and their contact details."
 msgstr ""
 
 #. TRANSLATORS src/views/ContactsView.vue:308
-#. TRANSLATORS src/views/ItemsView.vue:248
+#. TRANSLATORS src/views/ItemsView.vue:255
 #: specialVueFakeDummyForL10nScript.js:4824
-#: specialVueFakeDummyForL10nScript.js:6787
+#: specialVueFakeDummyForL10nScript.js:6794
 msgid "Optional items for detailing household purchases and services."
 msgstr ""
 
 #. TRANSLATORS src/views/ContactsView.vue:309
-#. TRANSLATORS src/views/ItemsView.vue:249
+#. TRANSLATORS src/views/ItemsView.vue:256
 #: specialVueFakeDummyForL10nScript.js:4826
-#: specialVueFakeDummyForL10nScript.js:6789
+#: specialVueFakeDummyForL10nScript.js:6796
 msgid "Manage the products and services used in sales and purchases."
 msgstr ""
 
@@ -4588,11 +4588,11 @@ msgstr ""
 msgid "New contact"
 msgstr ""
 
-#. TRANSLATORS src/views/ItemsView.vue:254
+#. TRANSLATORS src/views/ItemsView.vue:261
 #: specialVueFakeDummyForL10nScript.js:4828
 #: specialVueFakeDummyForL10nScript.js:4878
-#: specialVueFakeDummyForL10nScript.js:6791
-#: specialVueFakeDummyForL10nScript.js:6831
+#: specialVueFakeDummyForL10nScript.js:6798
+#: specialVueFakeDummyForL10nScript.js:6838
 msgid "New product or service"
 msgstr ""
 
@@ -4606,9 +4606,9 @@ msgid "People and organizations"
 msgstr ""
 
 #. TRANSLATORS src/views/ContactsView.vue:322
-#. TRANSLATORS src/views/ItemsView.vue:260
+#. TRANSLATORS src/views/ItemsView.vue:267
 #: specialVueFakeDummyForL10nScript.js:4832
-#: specialVueFakeDummyForL10nScript.js:6793
+#: specialVueFakeDummyForL10nScript.js:6800
 msgid "Item catalog"
 msgstr ""
 
@@ -4617,23 +4617,23 @@ msgstr ""
 msgid "Search contacts"
 msgstr ""
 
-#. TRANSLATORS src/views/ItemsView.vue:261
+#. TRANSLATORS src/views/ItemsView.vue:268
 #: specialVueFakeDummyForL10nScript.js:4834
-#: specialVueFakeDummyForL10nScript.js:6795
+#: specialVueFakeDummyForL10nScript.js:6802
 msgid "Search products and services"
 msgstr ""
 
 #. TRANSLATORS src/views/ContactsView.vue:325
-#. TRANSLATORS src/views/ItemsView.vue:262
+#. TRANSLATORS src/views/ItemsView.vue:269
 #: specialVueFakeDummyForL10nScript.js:4836
-#: specialVueFakeDummyForL10nScript.js:6797
+#: specialVueFakeDummyForL10nScript.js:6804
 msgid "Search all records"
 msgstr ""
 
 #. TRANSLATORS src/views/ContactsView.vue:329
-#. TRANSLATORS src/views/ItemsView.vue:266
+#. TRANSLATORS src/views/ItemsView.vue:273
 #: specialVueFakeDummyForL10nScript.js:4838
-#: specialVueFakeDummyForL10nScript.js:6799
+#: specialVueFakeDummyForL10nScript.js:6806
 msgid "Searching all records…"
 msgstr ""
 
@@ -4648,7 +4648,7 @@ msgid "Price"
 msgstr ""
 
 #: specialVueFakeDummyForL10nScript.js:4858
-#: specialVueFakeDummyForL10nScript.js:6819
+#: specialVueFakeDummyForL10nScript.js:6826
 msgid "View {name}"
 msgstr ""
 
@@ -4657,21 +4657,21 @@ msgstr ""
 msgid "No contact found"
 msgstr ""
 
-#. TRANSLATORS src/views/ItemsView.vue:303
+#. TRANSLATORS src/views/ItemsView.vue:310
 #: specialVueFakeDummyForL10nScript.js:4868
-#: specialVueFakeDummyForL10nScript.js:6823
+#: specialVueFakeDummyForL10nScript.js:6830
 msgid "No product or service found"
 msgstr ""
 
 #. TRANSLATORS src/views/ContactsView.vue:381
-#. TRANSLATORS src/views/ItemsView.vue:304
+#. TRANSLATORS src/views/ItemsView.vue:311
 #: specialVueFakeDummyForL10nScript.js:4870
-#: specialVueFakeDummyForL10nScript.js:6825
+#: specialVueFakeDummyForL10nScript.js:6832
 msgid "Change your search to see other results."
 msgstr ""
 
 #: specialVueFakeDummyForL10nScript.js:4870
-#: specialVueFakeDummyForL10nScript.js:6825
+#: specialVueFakeDummyForL10nScript.js:6832
 msgid "Records will appear here after they are created."
 msgstr ""
 
@@ -4681,9 +4681,9 @@ msgid "More contacts"
 msgstr ""
 
 #. TRANSLATORS src/views/ContactsView.vue:388
-#. TRANSLATORS src/views/ItemsView.vue:309
+#. TRANSLATORS src/views/ItemsView.vue:316
 #: specialVueFakeDummyForL10nScript.js:4876
-#: specialVueFakeDummyForL10nScript.js:6829
+#: specialVueFakeDummyForL10nScript.js:6836
 msgid "More products and services"
 msgstr ""
 
@@ -4693,7 +4693,7 @@ msgid "Contact details"
 msgstr ""
 
 #: specialVueFakeDummyForL10nScript.js:4878
-#: specialVueFakeDummyForL10nScript.js:6831
+#: specialVueFakeDummyForL10nScript.js:6838
 msgid "Edit product or service"
 msgstr ""
 
@@ -4717,41 +4717,41 @@ msgid "CPF/CNPJ or identification (optional)"
 msgstr ""
 
 #. TRANSLATORS src/views/ContactsView.vue:407
-#. TRANSLATORS src/views/ItemsView.vue:320
+#. TRANSLATORS src/views/ItemsView.vue:327
 #: specialVueFakeDummyForL10nScript.js:4888
-#: specialVueFakeDummyForL10nScript.js:6835
+#: specialVueFakeDummyForL10nScript.js:6842
 msgid "Code/SKU"
 msgstr ""
 
 #. TRANSLATORS src/views/ContactsView.vue:409
 #. TRANSLATORS src/views/InvoicesView.vue:552
-#. TRANSLATORS src/views/ItemsView.vue:273
-#. TRANSLATORS src/views/ItemsView.vue:324
+#. TRANSLATORS src/views/ItemsView.vue:280
+#. TRANSLATORS src/views/ItemsView.vue:331
 #: specialVueFakeDummyForL10nScript.js:4892
 #: specialVueFakeDummyForL10nScript.js:6463
-#: specialVueFakeDummyForL10nScript.js:6805
-#: specialVueFakeDummyForL10nScript.js:6843
+#: specialVueFakeDummyForL10nScript.js:6812
+#: specialVueFakeDummyForL10nScript.js:6850
 msgid "Unit price"
 msgstr ""
 
 #. TRANSLATORS src/views/ContactsView.vue:411
-#. TRANSLATORS src/views/ItemsView.vue:330
+#. TRANSLATORS src/views/ItemsView.vue:337
 #: specialVueFakeDummyForL10nScript.js:4894
-#: specialVueFakeDummyForL10nScript.js:6849
+#: specialVueFakeDummyForL10nScript.js:6856
 msgid "Additional description"
 msgstr ""
 
 #. TRANSLATORS src/views/ContactsView.vue:416
-#. TRANSLATORS src/views/ItemsView.vue:333
+#. TRANSLATORS src/views/ItemsView.vue:340
 #: specialVueFakeDummyForL10nScript.js:4896
-#: specialVueFakeDummyForL10nScript.js:6851
+#: specialVueFakeDummyForL10nScript.js:6858
 msgid "Active record"
 msgstr ""
 
 #. TRANSLATORS src/views/ContactsView.vue:421
-#. TRANSLATORS src/views/ItemsView.vue:338
+#. TRANSLATORS src/views/ItemsView.vue:345
 #: specialVueFakeDummyForL10nScript.js:4900
-#: specialVueFakeDummyForL10nScript.js:6855
+#: specialVueFakeDummyForL10nScript.js:6862
 msgid "Save record"
 msgstr ""
 
@@ -5115,9 +5115,9 @@ msgid ""
 msgstr ""
 
 #: specialVueFakeDummyForL10nScript.js:5295
-#: specialVueFakeDummyForL10nScript.js:6917
-#: specialVueFakeDummyForL10nScript.js:6921
-#: specialVueFakeDummyForL10nScript.js:8016
+#: specialVueFakeDummyForL10nScript.js:6924
+#: specialVueFakeDummyForL10nScript.js:6928
+#: specialVueFakeDummyForL10nScript.js:8023
 msgid "All"
 msgstr ""
 
@@ -5371,8 +5371,8 @@ msgstr ""
 #. TRANSLATORS src/views/ExchangeRatesView.vue:388
 #. TRANSLATORS src/views/SettingsView.vue:351
 #: specialVueFakeDummyForL10nScript.js:5683
-#: specialVueFakeDummyForL10nScript.js:7689
-#: specialVueFakeDummyForL10nScript.js:8980
+#: specialVueFakeDummyForL10nScript.js:7696
+#: specialVueFakeDummyForL10nScript.js:8987
 msgid "Save"
 msgstr ""
 
@@ -5613,7 +5613,7 @@ msgid "Transaction"
 msgstr ""
 
 #: specialVueFakeDummyForL10nScript.js:5934
-#: specialVueFakeDummyForL10nScript.js:7478
+#: specialVueFakeDummyForL10nScript.js:7485
 msgid "Transfer"
 msgstr ""
 
@@ -5663,8 +5663,8 @@ msgstr ""
 #. TRANSLATORS src/views/SettingsView.vue:305
 #: specialVueFakeDummyForL10nScript.js:5993
 #: specialVueFakeDummyForL10nScript.js:6009
-#: specialVueFakeDummyForL10nScript.js:7840
-#: specialVueFakeDummyForL10nScript.js:8940
+#: specialVueFakeDummyForL10nScript.js:7847
+#: specialVueFakeDummyForL10nScript.js:8947
 msgid "Draft"
 msgstr ""
 
@@ -5689,12 +5689,12 @@ msgstr ""
 #. TRANSLATORS src/views/ObligationsView.vue:436
 #: specialVueFakeDummyForL10nScript.js:5996
 #: specialVueFakeDummyForL10nScript.js:6012
-#: specialVueFakeDummyForL10nScript.js:8213
+#: specialVueFakeDummyForL10nScript.js:8220
 msgid "Settled by journal entry"
 msgstr ""
 
 #: specialVueFakeDummyForL10nScript.js:6011
-#: specialVueFakeDummyForL10nScript.js:8209
+#: specialVueFakeDummyForL10nScript.js:8216
 msgid "Partial"
 msgstr ""
 
@@ -5851,9 +5851,9 @@ msgstr ""
 #. TRANSLATORS src/views/ObligationsView.vue:387
 #: specialVueFakeDummyForL10nScript.js:6381
 #: specialVueFakeDummyForL10nScript.js:6455
-#: specialVueFakeDummyForL10nScript.js:7639
-#: specialVueFakeDummyForL10nScript.js:8185
-#: specialVueFakeDummyForL10nScript.js:8257
+#: specialVueFakeDummyForL10nScript.js:7646
+#: specialVueFakeDummyForL10nScript.js:8192
+#: specialVueFakeDummyForL10nScript.js:8264
 msgid "Due date"
 msgstr ""
 
@@ -6004,8 +6004,8 @@ msgstr ""
 #. TRANSLATORS src/views/MovementsView.vue:919
 #. TRANSLATORS src/views/ObligationsView.vue:506
 #: specialVueFakeDummyForL10nScript.js:6453
-#: specialVueFakeDummyForL10nScript.js:7637
-#: specialVueFakeDummyForL10nScript.js:8255
+#: specialVueFakeDummyForL10nScript.js:7644
+#: specialVueFakeDummyForL10nScript.js:8262
 msgid "Issue date"
 msgstr ""
 
@@ -6046,7 +6046,7 @@ msgstr ""
 #. TRANSLATORS src/views/InvoicesView.vue:569
 #. TRANSLATORS src/views/NfseView.vue:178
 #: specialVueFakeDummyForL10nScript.js:6473
-#: specialVueFakeDummyForL10nScript.js:7866
+#: specialVueFakeDummyForL10nScript.js:7873
 msgid "Save draft"
 msgstr ""
 
@@ -6140,7 +6140,7 @@ msgstr ""
 
 #. TRANSLATORS src/views/InvoicesView.vue:619
 #: specialVueFakeDummyForL10nScript.js:6515
-#: specialVueFakeDummyForL10nScript.js:8017
+#: specialVueFakeDummyForL10nScript.js:8024
 msgid "Outstanding"
 msgstr ""
 
@@ -6205,364 +6205,364 @@ msgstr ""
 msgid "Close details"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:6754
+#: specialVueFakeDummyForL10nScript.js:6759
 msgid "The unit must have at most 40 characters."
 msgstr ""
 
-#. TRANSLATORS src/views/ItemsView.vue:323
-#: specialVueFakeDummyForL10nScript.js:6803
-#: specialVueFakeDummyForL10nScript.js:6841
+#. TRANSLATORS src/views/ItemsView.vue:330
+#: specialVueFakeDummyForL10nScript.js:6810
+#: specialVueFakeDummyForL10nScript.js:6848
 msgid "Unit"
 msgstr ""
 
-#. TRANSLATORS src/views/ItemsView.vue:281
-#. TRANSLATORS src/views/ItemsView.vue:326
-#: specialVueFakeDummyForL10nScript.js:6809
-#: specialVueFakeDummyForL10nScript.js:6845
+#. TRANSLATORS src/views/ItemsView.vue:288
+#. TRANSLATORS src/views/ItemsView.vue:333
+#: specialVueFakeDummyForL10nScript.js:6816
+#: specialVueFakeDummyForL10nScript.js:6852
 msgid "Sale price"
 msgstr ""
 
-#. TRANSLATORS src/views/ItemsView.vue:282
-#. TRANSLATORS src/views/ItemsView.vue:328
-#: specialVueFakeDummyForL10nScript.js:6811
-#: specialVueFakeDummyForL10nScript.js:6847
+#. TRANSLATORS src/views/ItemsView.vue:289
+#. TRANSLATORS src/views/ItemsView.vue:335
+#: specialVueFakeDummyForL10nScript.js:6818
+#: specialVueFakeDummyForL10nScript.js:6854
 msgid "Purchase price"
 msgstr ""
 
-#. TRANSLATORS src/views/ItemsView.vue:322
-#: specialVueFakeDummyForL10nScript.js:6839
+#. TRANSLATORS src/views/ItemsView.vue:329
+#: specialVueFakeDummyForL10nScript.js:6846
 msgid "Unit code"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:6917
+#: specialVueFakeDummyForL10nScript.js:6924
 msgid "Inflows"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:6918
+#: specialVueFakeDummyForL10nScript.js:6925
 msgid "Outflows"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:6921
+#: specialVueFakeDummyForL10nScript.js:6928
 msgid "Posted movements"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:6922
+#: specialVueFakeDummyForL10nScript.js:6929
 msgid "Planned movements"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:6922
-#: specialVueFakeDummyForL10nScript.js:7476
+#: specialVueFakeDummyForL10nScript.js:6929
+#: specialVueFakeDummyForL10nScript.js:7483
 msgid "Pending review"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:7112
+#: specialVueFakeDummyForL10nScript.js:7119
 msgid ""
 "Imported movements: {imported}; already present: {skipped}. Review pending "
 "items in the list."
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:7140
+#: specialVueFakeDummyForL10nScript.js:7147
 msgid "Select the matching movement to review."
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:7155
+#: specialVueFakeDummyForL10nScript.js:7162
 msgid "Movement reviewed. No new payment was recorded."
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:7193
+#: specialVueFakeDummyForL10nScript.js:7200
 msgid "Use last day of month"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:7194
+#: specialVueFakeDummyForL10nScript.js:7201
 msgid "Reject unavailable day"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:7233
+#: specialVueFakeDummyForL10nScript.js:7240
 msgid ""
 "A day is unavailable in a selected month. Adjust the interval or end-of-"
 "month policy."
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:7235
+#: specialVueFakeDummyForL10nScript.js:7242
 msgid "This obligation is no longer eligible for recurrence preview."
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:7238
-#: specialVueFakeDummyForL10nScript.js:7253
+#: specialVueFakeDummyForL10nScript.js:7245
+#: specialVueFakeDummyForL10nScript.js:7260
 msgid "Invalid recurrence options or dates."
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:7240 /app/src/services/api.js:71
+#: specialVueFakeDummyForL10nScript.js:7247 /app/src/services/api.js:71
 msgid "Financial operation failed"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:7299
-#: specialVueFakeDummyForL10nScript.js:7374
+#: specialVueFakeDummyForL10nScript.js:7306
+#: specialVueFakeDummyForL10nScript.js:7381
 msgid "Movement recorded."
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:7344
+#: specialVueFakeDummyForL10nScript.js:7351
 msgid "Enter a description and an amount greater than zero."
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:7348
+#: specialVueFakeDummyForL10nScript.js:7355
 msgid "Select where the money was received or paid and the category."
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:7352
+#: specialVueFakeDummyForL10nScript.js:7359
 msgid "Scheduling is not available in this workspace."
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:7393
-#: specialVueFakeDummyForL10nScript.js:7417
+#: specialVueFakeDummyForL10nScript.js:7400
+#: specialVueFakeDummyForL10nScript.js:7424
 msgid "Transfer between my accounts"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:7410
+#: specialVueFakeDummyForL10nScript.js:7417
 msgid "Choose two different accounts and enter the amount."
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:7422
+#: specialVueFakeDummyForL10nScript.js:7429
 msgid ""
 "Transfer recorded between your accounts. No operation was sent to the bank."
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:7475
+#: specialVueFakeDummyForL10nScript.js:7482
 msgid "Planned movement"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:7475
+#: specialVueFakeDummyForL10nScript.js:7482
 msgid "Reversal"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:7475
+#: specialVueFakeDummyForL10nScript.js:7482
 msgid "Posted movement"
 msgstr ""
 
 #. TRANSLATORS src/views/MovementsView.vue:948
-#: specialVueFakeDummyForL10nScript.js:7479
-#: specialVueFakeDummyForL10nScript.js:7649
+#: specialVueFakeDummyForL10nScript.js:7486
+#: specialVueFakeDummyForL10nScript.js:7656
 msgid "Inflow"
 msgstr ""
 
 #. TRANSLATORS src/views/MovementsView.vue:953
-#: specialVueFakeDummyForL10nScript.js:7479
-#: specialVueFakeDummyForL10nScript.js:7653
+#: specialVueFakeDummyForL10nScript.js:7486
+#: specialVueFakeDummyForL10nScript.js:7660
 msgid "Outflow"
 msgstr ""
 
 #. TRANSLATORS src/views/MovementsView.vue:635
-#: specialVueFakeDummyForL10nScript.js:7485
+#: specialVueFakeDummyForL10nScript.js:7492
 msgid ""
 "All expected and completed inflows and outflows in one list. Bank entries "
 "requiring review are identified."
 msgstr ""
 
 #. TRANSLATORS src/views/MovementsView.vue:643
-#: specialVueFakeDummyForL10nScript.js:7491
+#: specialVueFakeDummyForL10nScript.js:7498
 msgid "CSV file"
 msgstr ""
 
 #. TRANSLATORS src/views/MovementsView.vue:647
-#: specialVueFakeDummyForL10nScript.js:7493
+#: specialVueFakeDummyForL10nScript.js:7500
 msgid "OFX file"
 msgstr ""
 
 #. TRANSLATORS src/views/MovementsView.vue:653
-#: specialVueFakeDummyForL10nScript.js:7495
+#: specialVueFakeDummyForL10nScript.js:7502
 msgid "More actions"
 msgstr ""
 
 #. TRANSLATORS src/views/MovementsView.vue:655
-#: specialVueFakeDummyForL10nScript.js:7497
+#: specialVueFakeDummyForL10nScript.js:7504
 msgid "Other financial actions"
 msgstr ""
 
 #. TRANSLATORS src/views/MovementsView.vue:657
 #. TRANSLATORS src/views/MovementsView.vue:1009
-#: specialVueFakeDummyForL10nScript.js:7499
-#: specialVueFakeDummyForL10nScript.js:7691
+#: specialVueFakeDummyForL10nScript.js:7506
+#: specialVueFakeDummyForL10nScript.js:7698
 msgid "Transfer between accounts"
 msgstr ""
 
 #. TRANSLATORS src/views/MovementsView.vue:663
-#: specialVueFakeDummyForL10nScript.js:7501
+#: specialVueFakeDummyForL10nScript.js:7508
 msgid "Record"
 msgstr ""
 
 #. TRANSLATORS src/views/MovementsView.vue:674
-#: specialVueFakeDummyForL10nScript.js:7503
+#: specialVueFakeDummyForL10nScript.js:7510
 msgid "Add bank or cash account"
 msgstr ""
 
 #. TRANSLATORS src/views/MovementsView.vue:680
-#: specialVueFakeDummyForL10nScript.js:7505
+#: specialVueFakeDummyForL10nScript.js:7512
 msgid "Search movements"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:7505
+#: specialVueFakeDummyForL10nScript.js:7512
 msgid "Search by description"
 msgstr ""
 
 #. TRANSLATORS src/views/MovementsView.vue:691
-#: specialVueFakeDummyForL10nScript.js:7509
+#: specialVueFakeDummyForL10nScript.js:7516
 msgid "Filter by account"
 msgstr ""
 
 #. TRANSLATORS src/views/MovementsView.vue:698
-#: specialVueFakeDummyForL10nScript.js:7513
+#: specialVueFakeDummyForL10nScript.js:7520
 msgid "Manage accounts"
 msgstr ""
 
 #. TRANSLATORS src/views/MovementsView.vue:710
-#: specialVueFakeDummyForL10nScript.js:7515
+#: specialVueFakeDummyForL10nScript.js:7522
 msgid "Filter inflows and outflows"
 msgstr ""
 
 #. TRANSLATORS src/views/MovementsView.vue:724
-#: specialVueFakeDummyForL10nScript.js:7517
+#: specialVueFakeDummyForL10nScript.js:7524
 msgid "Filter financial status"
 msgstr ""
 
 #. TRANSLATORS src/views/MovementsView.vue:745
-#: specialVueFakeDummyForL10nScript.js:7531
+#: specialVueFakeDummyForL10nScript.js:7538
 msgid "Recorded balance in {account}:"
 msgstr ""
 
 #. TRANSLATORS src/views/MovementsView.vue:750
-#: specialVueFakeDummyForL10nScript.js:7533
+#: specialVueFakeDummyForL10nScript.js:7540
 msgid "Loading movements…"
 msgstr ""
 
 #. TRANSLATORS src/views/MovementsView.vue:753
-#: specialVueFakeDummyForL10nScript.js:7535
+#: specialVueFakeDummyForL10nScript.js:7542
 msgid "No movements match these filters"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:7535
+#: specialVueFakeDummyForL10nScript.js:7542
 msgid "No movements recorded"
 msgstr ""
 
 #. TRANSLATORS src/views/MovementsView.vue:755
-#: specialVueFakeDummyForL10nScript.js:7537
+#: specialVueFakeDummyForL10nScript.js:7544
 msgid "Change the filters to view other movements."
 msgstr ""
 
 #. TRANSLATORS src/views/MovementsView.vue:756
-#: specialVueFakeDummyForL10nScript.js:7539
+#: specialVueFakeDummyForL10nScript.js:7546
 msgid "Record your first actual or planned movement."
 msgstr ""
 
 #. TRANSLATORS src/views/MovementsView.vue:773
-#: specialVueFakeDummyForL10nScript.js:7555
+#: specialVueFakeDummyForL10nScript.js:7562
 msgid "Statement not yet reviewed; does not change the balance."
 msgstr ""
 
 #. TRANSLATORS src/views/MovementsView.vue:775
-#: specialVueFakeDummyForL10nScript.js:7557
+#: specialVueFakeDummyForL10nScript.js:7564
 msgid "Linked to invoice"
 msgstr ""
 
 #. TRANSLATORS src/views/MovementsView.vue:777
-#: specialVueFakeDummyForL10nScript.js:7559
+#: specialVueFakeDummyForL10nScript.js:7566
 msgid "Between own accounts · neither income nor expense"
 msgstr ""
 
 #. TRANSLATORS src/views/MovementsView.vue:791
 #. TRANSLATORS src/views/ObligationsView.vue:443
-#: specialVueFakeDummyForL10nScript.js:7561
-#: specialVueFakeDummyForL10nScript.js:8217
+#: specialVueFakeDummyForL10nScript.js:7568
+#: specialVueFakeDummyForL10nScript.js:8224
 msgid "Receive"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:7561
-#: specialVueFakeDummyForL10nScript.js:8217
+#: specialVueFakeDummyForL10nScript.js:7568
+#: specialVueFakeDummyForL10nScript.js:8224
 msgid "Pay"
 msgstr ""
 
 #. TRANSLATORS src/views/MovementsView.vue:794
-#: specialVueFakeDummyForL10nScript.js:7563
-#: specialVueFakeDummyForL10nScript.js:7643
+#: specialVueFakeDummyForL10nScript.js:7570
+#: specialVueFakeDummyForL10nScript.js:7650
 msgid "Preview recurrence"
 msgstr ""
 
 #. TRANSLATORS src/views/MovementsView.vue:796
-#: specialVueFakeDummyForL10nScript.js:7565
+#: specialVueFakeDummyForL10nScript.js:7572
 msgid "Invoice"
 msgstr ""
 
 #. TRANSLATORS src/views/MovementsView.vue:799
-#: specialVueFakeDummyForL10nScript.js:7567
+#: specialVueFakeDummyForL10nScript.js:7574
 msgid "Review"
 msgstr ""
 
 #. TRANSLATORS src/views/MovementsView.vue:800
-#: specialVueFakeDummyForL10nScript.js:7569
+#: specialVueFakeDummyForL10nScript.js:7576
 msgid "Recorded movement"
 msgstr ""
 
 #. TRANSLATORS src/views/MovementsView.vue:811
-#: specialVueFakeDummyForL10nScript.js:7573
+#: specialVueFakeDummyForL10nScript.js:7580
 msgid "Refresh"
 msgstr ""
 
 #. TRANSLATORS src/views/MovementsView.vue:815
-#: specialVueFakeDummyForL10nScript.js:7575
+#: specialVueFakeDummyForL10nScript.js:7582
 msgid "Import {format} statement"
 msgstr ""
 
 #. TRANSLATORS src/views/MovementsView.vue:818
-#: specialVueFakeDummyForL10nScript.js:7577
+#: specialVueFakeDummyForL10nScript.js:7584
 msgid ""
 "Import the {format} bank statement. Movements will appear here as Pending "
 "review, without duplicating payments."
 msgstr ""
 
 #. TRANSLATORS src/views/MovementsView.vue:821
-#: specialVueFakeDummyForL10nScript.js:7579
+#: specialVueFakeDummyForL10nScript.js:7586
 msgid "Statement account"
 msgstr ""
 
 #. TRANSLATORS src/views/MovementsView.vue:833
-#: specialVueFakeDummyForL10nScript.js:7587
+#: specialVueFakeDummyForL10nScript.js:7594
 msgid ""
 "CSV: columns {columns}, with a decimal point and negative amounts for "
 "outflows."
 msgstr ""
 
 #. TRANSLATORS src/views/MovementsView.vue:838
-#: specialVueFakeDummyForL10nScript.js:7591
+#: specialVueFakeDummyForL10nScript.js:7598
 msgid ""
 "OFX: bank statement with FITID identifiers, date and amount. OFX 1.x and 2.x "
 "are accepted, one statement per file."
 msgstr ""
 
 #. TRANSLATORS src/views/MovementsView.vue:839
-#: specialVueFakeDummyForL10nScript.js:7593
+#: specialVueFakeDummyForL10nScript.js:7600
 msgid ""
 "The file is read only for import; it is not stored in Files. Limit: 256 KiB "
 "and 500 movements."
 msgstr ""
 
 #. TRANSLATORS src/views/MovementsView.vue:858
-#: specialVueFakeDummyForL10nScript.js:7601
+#: specialVueFakeDummyForL10nScript.js:7608
 msgid "Review movement"
 msgstr ""
 
 #. TRANSLATORS src/views/MovementsView.vue:861
-#: specialVueFakeDummyForL10nScript.js:7603
+#: specialVueFakeDummyForL10nScript.js:7610
 msgid ""
 "This amount came from the statement. Match it with money already recorded, "
 "without creating another payment or receipt."
 msgstr ""
 
 #. TRANSLATORS src/views/MovementsView.vue:880
-#: specialVueFakeDummyForL10nScript.js:7611
+#: specialVueFakeDummyForL10nScript.js:7618
 msgid "Matching movement"
 msgstr ""
 
 #. TRANSLATORS src/views/MovementsView.vue:883
-#: specialVueFakeDummyForL10nScript.js:7615
+#: specialVueFakeDummyForL10nScript.js:7622
 msgid ""
 "No matching movement was found among the loaded records. Check whether you "
 "already recorded this money; do not create another operation just to review "
@@ -6570,379 +6570,379 @@ msgid ""
 msgstr ""
 
 #. TRANSLATORS src/views/MovementsView.vue:886
-#: specialVueFakeDummyForL10nScript.js:7617
+#: specialVueFakeDummyForL10nScript.js:7624
 msgid "Search older movements"
 msgstr ""
 
 #. TRANSLATORS src/views/MovementsView.vue:892
-#: specialVueFakeDummyForL10nScript.js:7621
+#: specialVueFakeDummyForL10nScript.js:7628
 msgid "Reviewing…"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:7621
+#: specialVueFakeDummyForL10nScript.js:7628
 msgid "Confirm review"
 msgstr ""
 
 #. TRANSLATORS src/views/MovementsView.vue:899
-#: specialVueFakeDummyForL10nScript.js:7623
+#: specialVueFakeDummyForL10nScript.js:7630
 msgid "Recurrence preview"
 msgstr ""
 
 #. TRANSLATORS src/views/MovementsView.vue:903
-#: specialVueFakeDummyForL10nScript.js:7625
+#: specialVueFakeDummyForL10nScript.js:7632
 msgid "This is only a preview. No obligations or payments are created."
 msgstr ""
 
 #. TRANSLATORS src/views/MovementsView.vue:906
-#: specialVueFakeDummyForL10nScript.js:7627
+#: specialVueFakeDummyForL10nScript.js:7634
 msgid "Template amount"
 msgstr ""
 
 #. TRANSLATORS src/views/MovementsView.vue:909
-#: specialVueFakeDummyForL10nScript.js:7629
+#: specialVueFakeDummyForL10nScript.js:7636
 msgid "Occurrences"
 msgstr ""
 
 #. TRANSLATORS src/views/MovementsView.vue:911
-#: specialVueFakeDummyForL10nScript.js:7631
+#: specialVueFakeDummyForL10nScript.js:7638
 msgid "Interval (months)"
 msgstr ""
 
 #. TRANSLATORS src/views/MovementsView.vue:913
-#: specialVueFakeDummyForL10nScript.js:7633
+#: specialVueFakeDummyForL10nScript.js:7640
 msgid "End of month"
 msgstr ""
 
 #. TRANSLATORS src/views/MovementsView.vue:940
-#: specialVueFakeDummyForL10nScript.js:7645
+#: specialVueFakeDummyForL10nScript.js:7652
 msgid "Record movement"
 msgstr ""
 
 #. TRANSLATORS src/views/MovementsView.vue:944
-#: specialVueFakeDummyForL10nScript.js:7647
+#: specialVueFakeDummyForL10nScript.js:7654
 msgid "Will money come in or go out?"
 msgstr ""
 
 #. TRANSLATORS src/views/MovementsView.vue:949
-#: specialVueFakeDummyForL10nScript.js:7651
+#: specialVueFakeDummyForL10nScript.js:7658
 msgid "Money I receive"
 msgstr ""
 
 #. TRANSLATORS src/views/MovementsView.vue:954
-#: specialVueFakeDummyForL10nScript.js:7655
+#: specialVueFakeDummyForL10nScript.js:7662
 msgid "Money I pay"
 msgstr ""
 
 #. TRANSLATORS src/views/MovementsView.vue:959
 #. TRANSLATORS src/views/MovementsView.vue:1021
-#: specialVueFakeDummyForL10nScript.js:7657
-#: specialVueFakeDummyForL10nScript.js:7701
+#: specialVueFakeDummyForL10nScript.js:7664
+#: specialVueFakeDummyForL10nScript.js:7708
 msgid "When?"
 msgstr ""
 
 #. TRANSLATORS src/views/MovementsView.vue:963
-#: specialVueFakeDummyForL10nScript.js:7659
+#: specialVueFakeDummyForL10nScript.js:7666
 msgid "Already happened"
 msgstr ""
 
 #. TRANSLATORS src/views/MovementsView.vue:964
-#: specialVueFakeDummyForL10nScript.js:7661
+#: specialVueFakeDummyForL10nScript.js:7668
 msgid "I recorded the money"
 msgstr ""
 
 #. TRANSLATORS src/views/MovementsView.vue:968
-#: specialVueFakeDummyForL10nScript.js:7663
+#: specialVueFakeDummyForL10nScript.js:7670
 msgid "Will happen"
 msgstr ""
 
 #. TRANSLATORS src/views/MovementsView.vue:969
-#: specialVueFakeDummyForL10nScript.js:7665
+#: specialVueFakeDummyForL10nScript.js:7672
 msgid "I will pay or receive"
 msgstr ""
 
 #. TRANSLATORS src/views/MovementsView.vue:974
-#: specialVueFakeDummyForL10nScript.js:7669
+#: specialVueFakeDummyForL10nScript.js:7676
 msgid "E.g. electricity bill or customer payment"
 msgstr ""
 
 #. TRANSLATORS src/views/MovementsView.vue:978
-#: specialVueFakeDummyForL10nScript.js:7673
+#: specialVueFakeDummyForL10nScript.js:7680
 msgid "When is it due?"
 msgstr ""
 
 #. TRANSLATORS src/views/MovementsView.vue:980
-#: specialVueFakeDummyForL10nScript.js:7675
+#: specialVueFakeDummyForL10nScript.js:7682
 msgid "When did it happen?"
 msgstr ""
 
 #. TRANSLATORS src/views/MovementsView.vue:982
-#: specialVueFakeDummyForL10nScript.js:7677
+#: specialVueFakeDummyForL10nScript.js:7684
 msgid "Which account?"
 msgstr ""
 
 #. TRANSLATORS src/views/MovementsView.vue:984
-#: specialVueFakeDummyForL10nScript.js:7679
+#: specialVueFakeDummyForL10nScript.js:7686
 msgid ""
 "First register the bank or cash account where the money was received or paid."
 msgstr ""
 
 #. TRANSLATORS src/views/MovementsView.vue:986
-#: specialVueFakeDummyForL10nScript.js:7681
+#: specialVueFakeDummyForL10nScript.js:7688
 msgid "Add account"
 msgstr ""
 
 #. TRANSLATORS src/views/MovementsView.vue:992
-#: specialVueFakeDummyForL10nScript.js:7685
+#: specialVueFakeDummyForL10nScript.js:7692
 msgid ""
 "No income category is configured yet. Configure one in Manage to record this "
 "movement."
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:7685
+#: specialVueFakeDummyForL10nScript.js:7692
 msgid ""
 "No expense category is configured yet. Configure one in Manage to record "
 "this movement."
 msgstr ""
 
 #. TRANSLATORS src/views/MovementsView.vue:1013
-#: specialVueFakeDummyForL10nScript.js:7693
+#: specialVueFakeDummyForL10nScript.js:7700
 msgid ""
 "Record a transfer you made between your accounts. No money will be sent by "
 "the application."
 msgstr ""
 
 #. TRANSLATORS src/views/MovementsView.vue:1015
-#: specialVueFakeDummyForL10nScript.js:7695
+#: specialVueFakeDummyForL10nScript.js:7702
 msgid "From account"
 msgstr ""
 
 #. TRANSLATORS src/views/MovementsView.vue:1017
-#: specialVueFakeDummyForL10nScript.js:7697
+#: specialVueFakeDummyForL10nScript.js:7704
 msgid "To account"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:7707
+#: specialVueFakeDummyForL10nScript.js:7714
 msgid "Record transfer"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:7778
+#: specialVueFakeDummyForL10nScript.js:7785
 msgid "Select a service provider company with a registered CNPJ."
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:7797
+#: specialVueFakeDummyForL10nScript.js:7804
 msgid "Draft saved. No DPS was submitted and no fiscal invoice was issued."
 msgstr ""
 
 #. TRANSLATORS src/views/NfseView.vue:110
-#: specialVueFakeDummyForL10nScript.js:7812 /app/src/navigation.js:25
+#: specialVueFakeDummyForL10nScript.js:7819 /app/src/navigation.js:25
 msgid "Brazilian NFS-e"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:7812
+#: specialVueFakeDummyForL10nScript.js:7819
 msgid "FISCAL EXTENSION"
 msgstr ""
 
 #. TRANSLATORS src/views/NfseView.vue:111
-#: specialVueFakeDummyForL10nScript.js:7814
+#: specialVueFakeDummyForL10nScript.js:7821
 msgid "Preparation of service tax information. Issuance is not yet qualified."
 msgstr ""
 
 #. TRANSLATORS src/views/NfseView.vue:116
-#: specialVueFakeDummyForL10nScript.js:7816
+#: specialVueFakeDummyForL10nScript.js:7823
 msgid "New draft"
 msgstr ""
 
 #. TRANSLATORS src/views/NfseView.vue:121
-#: specialVueFakeDummyForL10nScript.js:7818
+#: specialVueFakeDummyForL10nScript.js:7825
 msgid ""
 "This application does NOT yet sign XML, submit DPS or issue NFS-e. No record "
 "here can be treated as an authorized fiscal invoice."
 msgstr ""
 
 #. TRANSLATORS src/views/NfseView.vue:124
-#: specialVueFakeDummyForL10nScript.js:7820
+#: specialVueFakeDummyForL10nScript.js:7827
 msgid ""
 "To create drafts, register a Brazilian company with a valid CNPJ in "
 "Companies."
 msgstr ""
 
 #. TRANSLATORS src/views/NfseView.vue:130
-#: specialVueFakeDummyForL10nScript.js:7822
+#: specialVueFakeDummyForL10nScript.js:7829
 msgid "Service drafts"
 msgstr ""
 
 #. TRANSLATORS src/views/NfseView.vue:131
-#: specialVueFakeDummyForL10nScript.js:7824
+#: specialVueFakeDummyForL10nScript.js:7831
 msgid "Documents not yet transmitted"
 msgstr ""
 
 #. TRANSLATORS src/views/NfseView.vue:135
 #. TRANSLATORS src/views/SettingsView.vue:262
-#: specialVueFakeDummyForL10nScript.js:7826
-#: specialVueFakeDummyForL10nScript.js:8914
+#: specialVueFakeDummyForL10nScript.js:7833
+#: specialVueFakeDummyForL10nScript.js:8921
 msgid "Identifier"
 msgstr ""
 
 #. TRANSLATORS src/views/NfseView.vue:136
-#: specialVueFakeDummyForL10nScript.js:7828
+#: specialVueFakeDummyForL10nScript.js:7835
 msgid "Service provider"
 msgstr ""
 
 #. TRANSLATORS src/views/NfseView.vue:137
 #. TRANSLATORS src/views/NfseView.vue:168
-#: specialVueFakeDummyForL10nScript.js:7830
-#: specialVueFakeDummyForL10nScript.js:7856
+#: specialVueFakeDummyForL10nScript.js:7837
+#: specialVueFakeDummyForL10nScript.js:7863
 msgid "Tax competence date"
 msgstr ""
 
 #. TRANSLATORS src/views/NfseView.vue:138
-#: specialVueFakeDummyForL10nScript.js:7832
+#: specialVueFakeDummyForL10nScript.js:7839
 msgid "Service code"
 msgstr ""
 
 #. TRANSLATORS src/views/NfseView.vue:153
-#: specialVueFakeDummyForL10nScript.js:7842
+#: specialVueFakeDummyForL10nScript.js:7849
 msgid "No service drafts"
 msgstr ""
 
 #. TRANSLATORS src/views/NfseView.vue:154
-#: specialVueFakeDummyForL10nScript.js:7844
+#: specialVueFakeDummyForL10nScript.js:7851
 msgid ""
 "Create a draft using the button above, without submitting a fiscal invoice."
 msgstr ""
 
 #. TRANSLATORS src/views/NfseView.vue:159
-#: specialVueFakeDummyForL10nScript.js:7848
+#: specialVueFakeDummyForL10nScript.js:7855
 msgid "Prepare service for NFS-e"
 msgstr ""
 
 #. TRANSLATORS src/views/NfseView.vue:162
-#: specialVueFakeDummyForL10nScript.js:7850
+#: specialVueFakeDummyForL10nScript.js:7857
 msgid "This action saves a draft without submission."
 msgstr ""
 
 #. TRANSLATORS src/views/NfseView.vue:164
-#: specialVueFakeDummyForL10nScript.js:7852
+#: specialVueFakeDummyForL10nScript.js:7859
 msgid "Service provider company"
 msgstr ""
 
 #. TRANSLATORS src/views/NfseView.vue:165
-#: specialVueFakeDummyForL10nScript.js:7854
+#: specialVueFakeDummyForL10nScript.js:7861
 msgid "IBGE municipality code"
 msgstr ""
 
 #. TRANSLATORS src/views/NfseView.vue:169
-#: specialVueFakeDummyForL10nScript.js:7858
+#: specialVueFakeDummyForL10nScript.js:7865
 msgid "Service tax code"
 msgstr ""
 
 #. TRANSLATORS src/views/NfseView.vue:171
-#: specialVueFakeDummyForL10nScript.js:7860
+#: specialVueFakeDummyForL10nScript.js:7867
 msgid "Service description"
 msgstr ""
 
 #. TRANSLATORS src/views/NfseView.vue:173
-#: specialVueFakeDummyForL10nScript.js:7862
+#: specialVueFakeDummyForL10nScript.js:7869
 msgid "Amount (BRL)"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:7914
+#: specialVueFakeDummyForL10nScript.js:7921
 msgid "No bills to pay"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:7915
+#: specialVueFakeDummyForL10nScript.js:7922
 msgid "No collections to receive"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:7916
+#: specialVueFakeDummyForL10nScript.js:7923
 msgid "Nothing to pay or receive"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:7918
+#: specialVueFakeDummyForL10nScript.js:7925
 msgid "All directions"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:7919
+#: specialVueFakeDummyForL10nScript.js:7926
 msgid "Receivables"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:7920
+#: specialVueFakeDummyForL10nScript.js:7927
 msgid "Payables"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:7950
+#: specialVueFakeDummyForL10nScript.js:7957
 msgid "All dates"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:7951
+#: specialVueFakeDummyForL10nScript.js:7958
 msgid "Overdue obligations"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:7952
+#: specialVueFakeDummyForL10nScript.js:7959
 msgid "Next 7 days"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:7965
+#: specialVueFakeDummyForL10nScript.js:7972
 msgid ""
 "Existing journal entry #{id} linked to the obligation without recording a "
 "new movement."
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:7970
+#: specialVueFakeDummyForL10nScript.js:7977
 msgid "Movement and obligation updated together. Journal entry #{id}."
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:8018
+#: specialVueFakeDummyForL10nScript.js:8025
 msgid "Partially settled obligations"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:8019
+#: specialVueFakeDummyForL10nScript.js:8026
 msgid "Settled obligations"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:8020
+#: specialVueFakeDummyForL10nScript.js:8027
 msgid "Cancelled obligations"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:8022
+#: specialVueFakeDummyForL10nScript.js:8029
 msgid "Direction: {direction}"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:8028
+#: specialVueFakeDummyForL10nScript.js:8035
 msgid "Due date: {range}"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:8032
+#: specialVueFakeDummyForL10nScript.js:8039
 msgid "No contact"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:8093
+#: specialVueFakeDummyForL10nScript.js:8100
 msgid "Obligation recorded."
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:8112
+#: specialVueFakeDummyForL10nScript.js:8119
 msgid "Administrative settlement recorded. No journal entry was posted."
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:8119
+#: specialVueFakeDummyForL10nScript.js:8126
 msgid "Obligation cancelled."
 msgstr ""
 
 #. TRANSLATORS src/views/ObligationsView.vue:283
-#: specialVueFakeDummyForL10nScript.js:8145
+#: specialVueFakeDummyForL10nScript.js:8152
 msgid ""
 "Track due dates and outstanding obligations. Confirmed invoices "
 "automatically create the linked obligation."
 msgstr ""
 
 #. TRANSLATORS src/views/ObligationsView.vue:287
-#: specialVueFakeDummyForL10nScript.js:8147
-#: specialVueFakeDummyForL10nScript.js:8177
+#: specialVueFakeDummyForL10nScript.js:8154
+#: specialVueFakeDummyForL10nScript.js:8184
 msgid "New obligation"
 msgstr ""
 
 #. TRANSLATORS src/views/ObligationsView.vue:292
-#: specialVueFakeDummyForL10nScript.js:8149
+#: specialVueFakeDummyForL10nScript.js:8156
 msgid ""
 "A confirmed sale or purchase already appears in this list. Do not register "
 "the same bill again. A settlement without a movement does not affect the "
@@ -6950,203 +6950,203 @@ msgid ""
 msgstr ""
 
 #. TRANSLATORS src/views/ObligationsView.vue:298
-#: specialVueFakeDummyForL10nScript.js:8151
+#: specialVueFakeDummyForL10nScript.js:8158
 msgid "Selected record: {description} · {amount} outstanding."
 msgstr ""
 
 #. TRANSLATORS src/views/ObligationsView.vue:302
-#: specialVueFakeDummyForL10nScript.js:8153
+#: specialVueFakeDummyForL10nScript.js:8160
 msgid "Expected payments"
 msgstr ""
 
 #. TRANSLATORS src/views/ObligationsView.vue:303
-#: specialVueFakeDummyForL10nScript.js:8155
+#: specialVueFakeDummyForL10nScript.js:8162
 msgid "Expected receipts"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:8155
+#: specialVueFakeDummyForL10nScript.js:8162
 msgid "Bills and collections"
 msgstr ""
 
 #. TRANSLATORS src/views/ObligationsView.vue:304
-#: specialVueFakeDummyForL10nScript.js:8157
+#: specialVueFakeDummyForL10nScript.js:8164
 msgid ""
 "Amounts you need to pay or receive. Bank statements are reviewed separately."
 msgstr ""
 
 #. TRANSLATORS src/views/ObligationsView.vue:308
-#: specialVueFakeDummyForL10nScript.js:8159
+#: specialVueFakeDummyForL10nScript.js:8166
 msgid "Search the schedule"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:8159
+#: specialVueFakeDummyForL10nScript.js:8166
 msgid "Description or reference"
 msgstr ""
 
 #. TRANSLATORS src/views/ObligationsView.vue:319
-#: specialVueFakeDummyForL10nScript.js:8161
+#: specialVueFakeDummyForL10nScript.js:8168
 msgid "Filter by direction"
 msgstr ""
 
 #. TRANSLATORS src/views/ObligationsView.vue:334
-#: specialVueFakeDummyForL10nScript.js:8163
+#: specialVueFakeDummyForL10nScript.js:8170
 msgid "Filter by status"
 msgstr ""
 
 #. TRANSLATORS src/views/ObligationsView.vue:349
-#: specialVueFakeDummyForL10nScript.js:8165
+#: specialVueFakeDummyForL10nScript.js:8172
 msgid "Filter by due date"
 msgstr ""
 
 #. TRANSLATORS src/views/ObligationsView.vue:359
-#: specialVueFakeDummyForL10nScript.js:8167
+#: specialVueFakeDummyForL10nScript.js:8174
 msgid "Loading financial obligations…"
 msgstr ""
 
 #. TRANSLATORS src/views/ObligationsView.vue:363
-#: specialVueFakeDummyForL10nScript.js:8169
+#: specialVueFakeDummyForL10nScript.js:8176
 msgid "No results match these filters"
 msgstr ""
 
 #. TRANSLATORS src/views/ObligationsView.vue:365
-#: specialVueFakeDummyForL10nScript.js:8171
+#: specialVueFakeDummyForL10nScript.js:8178
 msgid "Change the filters or search to see other records."
 msgstr ""
 
 #. TRANSLATORS src/views/ObligationsView.vue:366
-#: specialVueFakeDummyForL10nScript.js:8173
+#: specialVueFakeDummyForL10nScript.js:8180
 msgid ""
 "Register a bill or collection. Confirmed sales and purchases appear here "
 "automatically."
 msgstr ""
 
 #. TRANSLATORS src/views/ObligationsView.vue:378
-#: specialVueFakeDummyForL10nScript.js:8179
+#: specialVueFakeDummyForL10nScript.js:8186
 msgid "Reference"
 msgstr ""
 
 #. TRANSLATORS src/views/ObligationsView.vue:385
-#: specialVueFakeDummyForL10nScript.js:8183
+#: specialVueFakeDummyForL10nScript.js:8190
 msgid "Direction"
 msgstr ""
 
 #. TRANSLATORS src/views/ObligationsView.vue:391
-#: specialVueFakeDummyForL10nScript.js:8187
+#: specialVueFakeDummyForL10nScript.js:8194
 msgid "Expected amount"
 msgstr ""
 
 #. TRANSLATORS src/views/ObligationsView.vue:394
-#: specialVueFakeDummyForL10nScript.js:8189
+#: specialVueFakeDummyForL10nScript.js:8196
 msgid "Expected balance"
 msgstr ""
 
 #. TRANSLATORS src/views/ObligationsView.vue:403
-#: specialVueFakeDummyForL10nScript.js:8193
+#: specialVueFakeDummyForL10nScript.js:8200
 msgid "Expected inflow"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:8193
+#: specialVueFakeDummyForL10nScript.js:8200
 msgid "Expected outflow"
 msgstr ""
 
 #. TRANSLATORS src/views/ObligationsView.vue:407
-#: specialVueFakeDummyForL10nScript.js:8195
+#: specialVueFakeDummyForL10nScript.js:8202
 msgid "Invoice #{id}"
 msgstr ""
 
 #. TRANSLATORS src/views/ObligationsView.vue:409
-#: specialVueFakeDummyForL10nScript.js:8197
+#: specialVueFakeDummyForL10nScript.js:8204
 msgid "Open invoice"
 msgstr ""
 
 #. TRANSLATORS src/views/ObligationsView.vue:410
-#: specialVueFakeDummyForL10nScript.js:8199
+#: specialVueFakeDummyForL10nScript.js:8206
 msgid "Document access unavailable"
 msgstr ""
 
 #. TRANSLATORS src/views/ObligationsView.vue:412
-#: specialVueFakeDummyForL10nScript.js:8201
+#: specialVueFakeDummyForL10nScript.js:8208
 msgid "Bill or collection"
 msgstr ""
 
 #. TRANSLATORS src/views/ObligationsView.vue:424
-#: specialVueFakeDummyForL10nScript.js:8203
+#: specialVueFakeDummyForL10nScript.js:8210
 msgid "Posted: {amount}"
 msgstr ""
 
 #. TRANSLATORS src/views/ObligationsView.vue:427
-#: specialVueFakeDummyForL10nScript.js:8205
+#: specialVueFakeDummyForL10nScript.js:8212
 msgid "Settlement without movement: {amount}"
 msgstr ""
 
 #. TRANSLATORS src/views/ObligationsView.vue:431
-#: specialVueFakeDummyForL10nScript.js:8207
+#: specialVueFakeDummyForL10nScript.js:8214
 msgid "Overdue"
 msgstr ""
 
 #. TRANSLATORS src/views/ObligationsView.vue:432
-#: specialVueFakeDummyForL10nScript.js:8209
+#: specialVueFakeDummyForL10nScript.js:8216
 msgid "Open obligation"
 msgstr ""
 
 #. TRANSLATORS src/views/ObligationsView.vue:434
-#: specialVueFakeDummyForL10nScript.js:8211
+#: specialVueFakeDummyForL10nScript.js:8218
 msgid "Settled by movement and administrative settlement"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:8213
+#: specialVueFakeDummyForL10nScript.js:8220
 msgid "Settled administratively"
 msgstr ""
 
 #. TRANSLATORS src/views/ObligationsView.vue:437
-#: specialVueFakeDummyForL10nScript.js:8215
+#: specialVueFakeDummyForL10nScript.js:8222
 msgid "Cancelled obligation"
 msgstr ""
 
 #. TRANSLATORS src/views/ObligationsView.vue:445
-#: specialVueFakeDummyForL10nScript.js:8219
+#: specialVueFakeDummyForL10nScript.js:8226
 msgid "More actions for {description}"
 msgstr ""
 
 #. TRANSLATORS src/views/ObligationsView.vue:449
-#: specialVueFakeDummyForL10nScript.js:8221
+#: specialVueFakeDummyForL10nScript.js:8228
 msgid "Link existing journal entry"
 msgstr ""
 
 #. TRANSLATORS src/views/ObligationsView.vue:453
-#: specialVueFakeDummyForL10nScript.js:8223
+#: specialVueFakeDummyForL10nScript.js:8230
 msgid "Settlement without movement"
 msgstr ""
 
 #. TRANSLATORS src/views/ObligationsView.vue:458
 #. TRANSLATORS src/views/ObligationsView.vue:547
-#: specialVueFakeDummyForL10nScript.js:8225
-#: specialVueFakeDummyForL10nScript.js:8283
+#: specialVueFakeDummyForL10nScript.js:8232
+#: specialVueFakeDummyForL10nScript.js:8290
 msgid "Cancel obligation"
 msgstr ""
 
 #. TRANSLATORS src/views/ObligationsView.vue:462
-#: specialVueFakeDummyForL10nScript.js:8227
+#: specialVueFakeDummyForL10nScript.js:8234
 msgid "Settlement through the source document"
 msgstr ""
 
 #. TRANSLATORS src/views/ObligationsView.vue:469
-#: specialVueFakeDummyForL10nScript.js:8229
+#: specialVueFakeDummyForL10nScript.js:8236
 msgid "Load more obligations"
 msgstr ""
 
 #. TRANSLATORS src/views/ObligationsView.vue:473
-#: specialVueFakeDummyForL10nScript.js:8231
+#: specialVueFakeDummyForL10nScript.js:8238
 msgid "New collection"
 msgstr ""
 
 #. TRANSLATORS src/views/ObligationsView.vue:474
-#: specialVueFakeDummyForL10nScript.js:8233
+#: specialVueFakeDummyForL10nScript.js:8240
 msgid "New payable"
 msgstr ""
 
 #. TRANSLATORS src/views/ObligationsView.vue:478
-#: specialVueFakeDummyForL10nScript.js:8235
+#: specialVueFakeDummyForL10nScript.js:8242
 msgid ""
 "Use this form for bills or collections without a corresponding confirmed "
 "sale or purchase with details. Confirmed sales and purchases appear here "
@@ -7154,280 +7154,280 @@ msgid ""
 msgstr ""
 
 #. TRANSLATORS src/views/ObligationsView.vue:481
-#: specialVueFakeDummyForL10nScript.js:8237
+#: specialVueFakeDummyForL10nScript.js:8244
 msgid "What will happen?"
 msgstr ""
 
 #. TRANSLATORS src/views/ObligationsView.vue:486
-#: specialVueFakeDummyForL10nScript.js:8239
+#: specialVueFakeDummyForL10nScript.js:8246
 msgid "I will pay"
 msgstr ""
 
 #. TRANSLATORS src/views/ObligationsView.vue:487
-#: specialVueFakeDummyForL10nScript.js:8241
+#: specialVueFakeDummyForL10nScript.js:8248
 msgid "Money will go out"
 msgstr ""
 
 #. TRANSLATORS src/views/ObligationsView.vue:492
-#: specialVueFakeDummyForL10nScript.js:8243
+#: specialVueFakeDummyForL10nScript.js:8250
 msgid "I will receive"
 msgstr ""
 
 #. TRANSLATORS src/views/ObligationsView.vue:493
-#: specialVueFakeDummyForL10nScript.js:8245
+#: specialVueFakeDummyForL10nScript.js:8252
 msgid "Money will come in"
 msgstr ""
 
 #. TRANSLATORS src/views/ObligationsView.vue:498
-#: specialVueFakeDummyForL10nScript.js:8247
+#: specialVueFakeDummyForL10nScript.js:8254
 msgid "Simple collection"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:8247
+#: specialVueFakeDummyForL10nScript.js:8254
 msgid "Simple bill"
 msgstr ""
 
 #. TRANSLATORS src/views/ObligationsView.vue:501
-#: specialVueFakeDummyForL10nScript.js:8251
+#: specialVueFakeDummyForL10nScript.js:8258
 msgid "Reference (optional)"
 msgstr ""
 
 #. TRANSLATORS src/views/ObligationsView.vue:510
-#: specialVueFakeDummyForL10nScript.js:8259
+#: specialVueFakeDummyForL10nScript.js:8266
 msgid "Contact (optional)"
 msgstr ""
 
 #. TRANSLATORS src/views/ObligationsView.vue:512
-#: specialVueFakeDummyForL10nScript.js:8261
+#: specialVueFakeDummyForL10nScript.js:8268
 msgid "Load more contacts"
 msgstr ""
 
 #. TRANSLATORS src/views/ObligationsView.vue:515
-#: specialVueFakeDummyForL10nScript.js:8265
+#: specialVueFakeDummyForL10nScript.js:8272
 msgid "Save bill or collection"
 msgstr ""
 
 #. TRANSLATORS src/views/ObligationsView.vue:519
-#: specialVueFakeDummyForL10nScript.js:8267
+#: specialVueFakeDummyForL10nScript.js:8274
 msgid "Record administrative settlement (without bank movement)"
 msgstr ""
 
 #. TRANSLATORS src/views/ObligationsView.vue:525
-#: specialVueFakeDummyForL10nScript.js:8271
+#: specialVueFakeDummyForL10nScript.js:8278
 msgid ""
 "This settlement only updates the obligation. It does not record a bank "
 "inflow or outflow. Posting and reconciliation are separate steps."
 msgstr ""
 
 #. TRANSLATORS src/views/ObligationsView.vue:527
-#: specialVueFakeDummyForL10nScript.js:8273
+#: specialVueFakeDummyForL10nScript.js:8280
 msgid "Settlement amount"
 msgstr ""
 
 #. TRANSLATORS src/views/ObligationsView.vue:530
-#: specialVueFakeDummyForL10nScript.js:8277
+#: specialVueFakeDummyForL10nScript.js:8284
 msgid "Note"
 msgstr ""
 
 #. TRANSLATORS src/views/ObligationsView.vue:534
-#: specialVueFakeDummyForL10nScript.js:8281
+#: specialVueFakeDummyForL10nScript.js:8288
 msgid "Record settlement"
 msgstr ""
 
 #. TRANSLATORS src/views/ObligationsView.vue:550
-#: specialVueFakeDummyForL10nScript.js:8285
+#: specialVueFakeDummyForL10nScript.js:8292
 msgid "Cancel {description}? Its history will be preserved."
 msgstr ""
 
 #. TRANSLATORS src/views/ObligationsView.vue:552
-#: specialVueFakeDummyForL10nScript.js:8287
+#: specialVueFakeDummyForL10nScript.js:8294
 msgid "Keep obligation"
 msgstr ""
 
 #. TRANSLATORS src/views/ObligationsView.vue:553
-#: specialVueFakeDummyForL10nScript.js:8289
+#: specialVueFakeDummyForL10nScript.js:8296
 msgid "Confirm cancellation"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:8314
+#: specialVueFakeDummyForL10nScript.js:8321
 msgid "Profit and loss for the period"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:8314
+#: specialVueFakeDummyForL10nScript.js:8321
 msgid "Income, expenses and result by period"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:8315
+#: specialVueFakeDummyForL10nScript.js:8322
 msgid "Actual cash flow"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:8315
+#: specialVueFakeDummyForL10nScript.js:8322
 msgid "Cash inflows, outflows and ledger balance"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:8316
+#: specialVueFakeDummyForL10nScript.js:8323
 msgid "Trial balance"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:8316
+#: specialVueFakeDummyForL10nScript.js:8323
 msgid "Ledger balance by account and class"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:8317
+#: specialVueFakeDummyForL10nScript.js:8324
 msgid "Posted movements and running balance by account"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:8358
+#: specialVueFakeDummyForL10nScript.js:8365
 msgid "Ledger balance"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:8491
+#: specialVueFakeDummyForL10nScript.js:8498
 msgid "Enter a name for the report."
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:8511
+#: specialVueFakeDummyForL10nScript.js:8518
 msgid "Report updated."
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:8511
+#: specialVueFakeDummyForL10nScript.js:8518
 msgid "Report registered in this workspace."
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:8524
+#: specialVueFakeDummyForL10nScript.js:8531
 msgid "Report archived; no ledger entries were deleted."
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:8539
+#: specialVueFakeDummyForL10nScript.js:8546
 msgid "Configuration deleted. No ledger entries were changed."
 msgstr ""
 
 #. TRANSLATORS src/views/ReportsView.vue:263
-#: specialVueFakeDummyForL10nScript.js:8547 /app/src/navigation.js:14
+#: specialVueFakeDummyForL10nScript.js:8554 /app/src/navigation.js:14
 msgid "Reports"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:8547
+#: specialVueFakeDummyForL10nScript.js:8554
 msgid "FINANCIAL ANALYSIS"
 msgstr ""
 
 #. TRANSLATORS src/views/ReportsView.vue:264
-#: specialVueFakeDummyForL10nScript.js:8549
+#: specialVueFakeDummyForL10nScript.js:8556
 msgid ""
 "Choose a report, adjust its period and save configurations for future use."
 msgstr ""
 
 #. TRANSLATORS src/views/ReportsView.vue:268
-#: specialVueFakeDummyForL10nScript.js:8551
-#: specialVueFakeDummyForL10nScript.js:8623
+#: specialVueFakeDummyForL10nScript.js:8558
+#: specialVueFakeDummyForL10nScript.js:8630
 msgid "New report"
 msgstr ""
 
 #. TRANSLATORS src/views/ReportsView.vue:275
-#: specialVueFakeDummyForL10nScript.js:8553
+#: specialVueFakeDummyForL10nScript.js:8560
 msgid "Report catalog"
 msgstr ""
 
 #. TRANSLATORS src/views/ReportsView.vue:276
-#: specialVueFakeDummyForL10nScript.js:8555
+#: specialVueFakeDummyForL10nScript.js:8562
 msgid "Available templates"
 msgstr ""
 
 #. TRANSLATORS src/views/ReportsView.vue:277
-#: specialVueFakeDummyForL10nScript.js:8557
+#: specialVueFakeDummyForL10nScript.js:8564
 msgid "Reports based on posted accounting data."
 msgstr ""
 
 #. TRANSLATORS src/views/ReportsView.vue:286
-#: specialVueFakeDummyForL10nScript.js:8559
+#: specialVueFakeDummyForL10nScript.js:8566
 msgid "My reports"
 msgstr ""
 
 #. TRANSLATORS src/views/ReportsView.vue:287
-#: specialVueFakeDummyForL10nScript.js:8561
+#: specialVueFakeDummyForL10nScript.js:8568
 msgid "Add"
 msgstr ""
 
 #. TRANSLATORS src/views/ReportsView.vue:288
-#: specialVueFakeDummyForL10nScript.js:8563
+#: specialVueFakeDummyForL10nScript.js:8570
 msgid "No custom report has been registered."
 msgstr ""
 
 #. TRANSLATORS src/views/ReportsView.vue:299
-#: specialVueFakeDummyForL10nScript.js:8565
+#: specialVueFakeDummyForL10nScript.js:8572
 msgid "Load more templates"
 msgstr ""
 
 #. TRANSLATORS src/views/ReportsView.vue:309
 #. TRANSLATORS src/views/SpacesView.vue:298
-#: specialVueFakeDummyForL10nScript.js:8569
-#: specialVueFakeDummyForL10nScript.js:9278
+#: specialVueFakeDummyForL10nScript.js:8576
+#: specialVueFakeDummyForL10nScript.js:9285
 msgid "Archive"
 msgstr ""
 
 #. TRANSLATORS src/views/ReportsView.vue:320
 #. TRANSLATORS src/views/ReportsView.vue:399
-#: specialVueFakeDummyForL10nScript.js:8575
-#: specialVueFakeDummyForL10nScript.js:8611
-#: specialVueFakeDummyForL10nScript.js:8633
+#: specialVueFakeDummyForL10nScript.js:8582
+#: specialVueFakeDummyForL10nScript.js:8618
+#: specialVueFakeDummyForL10nScript.js:8640
 msgid "Reference date"
 msgstr ""
 
 #. TRANSLATORS src/views/ReportsView.vue:325
-#: specialVueFakeDummyForL10nScript.js:8581
+#: specialVueFakeDummyForL10nScript.js:8588
 msgid ""
 "Saved template with an initial period. You can view other dates without "
 "changing the template."
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:8581
+#: specialVueFakeDummyForL10nScript.js:8588
 msgid "Standard template available in all authorized workspaces."
 msgstr ""
 
 #. TRANSLATORS src/views/ReportsView.vue:333
-#: specialVueFakeDummyForL10nScript.js:8591
+#: specialVueFakeDummyForL10nScript.js:8598
 msgid ""
 "Actual result for the period. Excludes forecasts and pending bank statements."
 msgstr ""
 
 #. TRANSLATORS src/views/ReportsView.vue:346
-#: specialVueFakeDummyForL10nScript.js:8599
+#: specialVueFakeDummyForL10nScript.js:8606
 msgid "Change"
 msgstr ""
 
 #. TRANSLATORS src/views/ReportsView.vue:349
-#: specialVueFakeDummyForL10nScript.js:8603
+#: specialVueFakeDummyForL10nScript.js:8610
 msgid "Movements by month"
 msgstr ""
 
 #. TRANSLATORS src/views/ReportsView.vue:352
-#: specialVueFakeDummyForL10nScript.js:8605
+#: specialVueFakeDummyForL10nScript.js:8612
 msgid "Month"
 msgstr ""
 
 #. TRANSLATORS src/views/ReportsView.vue:353
-#: specialVueFakeDummyForL10nScript.js:8607
+#: specialVueFakeDummyForL10nScript.js:8614
 msgid "Net change"
 msgstr ""
 
 #. TRANSLATORS src/views/ReportsView.vue:363
-#: specialVueFakeDummyForL10nScript.js:8613
+#: specialVueFakeDummyForL10nScript.js:8620
 msgid ""
 "Filtered by class: {class}. The filter is applied on the server before "
 "pagination."
 msgstr ""
 
 #. TRANSLATORS src/views/ReportsView.vue:379
-#: specialVueFakeDummyForL10nScript.js:8617
+#: specialVueFakeDummyForL10nScript.js:8624
 msgid "More accounts"
 msgstr ""
 
 #. TRANSLATORS src/views/ReportsView.vue:383
-#: specialVueFakeDummyForL10nScript.js:8619
+#: specialVueFakeDummyForL10nScript.js:8626
 msgid "How are these numbers calculated?"
 msgstr ""
 
 #. TRANSLATORS src/views/ReportsView.vue:384
-#: specialVueFakeDummyForL10nScript.js:8621
+#: specialVueFakeDummyForL10nScript.js:8628
 msgid ""
 "Reports use only posted entries in the workspace. They exclude pending "
 "statements, projections and unposted tax data. New accounting models still "
@@ -7435,228 +7435,228 @@ msgid ""
 msgstr ""
 
 #. TRANSLATORS src/views/ReportsView.vue:389
-#: specialVueFakeDummyForL10nScript.js:8623
+#: specialVueFakeDummyForL10nScript.js:8630
 msgid "Edit report"
 msgstr ""
 
 #. TRANSLATORS src/views/ReportsView.vue:391
-#: specialVueFakeDummyForL10nScript.js:8625
+#: specialVueFakeDummyForL10nScript.js:8632
 msgid ""
 "Register a report configuration from an existing report. Creating entirely "
 "new accounting reports is a future capability."
 msgstr ""
 
 #. TRANSLATORS src/views/ReportsView.vue:393
-#: specialVueFakeDummyForL10nScript.js:8627
+#: specialVueFakeDummyForL10nScript.js:8634
 msgid "Report name"
 msgstr ""
 
 #. TRANSLATORS src/views/ReportsView.vue:394
-#: specialVueFakeDummyForL10nScript.js:8629
+#: specialVueFakeDummyForL10nScript.js:8636
 msgid "Base template"
 msgstr ""
 
 #. TRANSLATORS src/views/ReportsView.vue:402
-#: specialVueFakeDummyForL10nScript.js:8635
+#: specialVueFakeDummyForL10nScript.js:8642
 msgid "Customize the table"
 msgstr ""
 
 #. TRANSLATORS src/views/ReportsView.vue:403
-#: specialVueFakeDummyForL10nScript.js:8637
+#: specialVueFakeDummyForL10nScript.js:8644
 msgid ""
 "Choose columns, their order and the account class. Accounting calculations "
 "do not change."
 msgstr ""
 
 #. TRANSLATORS src/views/ReportsView.vue:411
-#: specialVueFakeDummyForL10nScript.js:8639
+#: specialVueFakeDummyForL10nScript.js:8646
 msgid "Show only accounts of class"
 msgstr ""
 
 #. TRANSLATORS src/views/ReportsView.vue:412
-#: specialVueFakeDummyForL10nScript.js:8641
+#: specialVueFakeDummyForL10nScript.js:8648
 msgid ""
 "This version configures the trial balance presentation and class filter; it "
 "does not create custom formulas or financial statements."
 msgstr ""
 
 #. TRANSLATORS src/views/ReportsView.vue:416
-#: specialVueFakeDummyForL10nScript.js:8645
+#: specialVueFakeDummyForL10nScript.js:8652
 msgid "Save report"
 msgstr ""
 
 #. TRANSLATORS src/views/ReportsView.vue:421
-#: specialVueFakeDummyForL10nScript.js:8647
+#: specialVueFakeDummyForL10nScript.js:8654
 msgid "Permanently delete report"
 msgstr ""
 
 #. TRANSLATORS src/views/ReportsView.vue:423
-#: specialVueFakeDummyForL10nScript.js:8649
+#: specialVueFakeDummyForL10nScript.js:8656
 msgid ""
 "This action permanently deletes the report configuration, even if it is "
 "archived. It does not remove accounting information."
 msgstr ""
 
 #. TRANSLATORS src/views/ReportsView.vue:424
-#: specialVueFakeDummyForL10nScript.js:8651
+#: specialVueFakeDummyForL10nScript.js:8658
 msgid "Delete {name}?"
 msgstr ""
 
 #. TRANSLATORS src/views/ReportsView.vue:428
-#: specialVueFakeDummyForL10nScript.js:8655
+#: specialVueFakeDummyForL10nScript.js:8662
 msgid "Delete configuration"
 msgstr ""
 
 #. TRANSLATORS src/views/ReportsView.vue:434
-#: specialVueFakeDummyForL10nScript.js:8657
+#: specialVueFakeDummyForL10nScript.js:8664
 msgid "Archive report"
 msgstr ""
 
 #. TRANSLATORS src/views/ReportsView.vue:436
-#: specialVueFakeDummyForL10nScript.js:8659
+#: specialVueFakeDummyForL10nScript.js:8666
 msgid ""
 "Archive {name}? The template will no longer appear in the catalog. Ledger "
 "entries and accounting data will remain intact."
 msgstr ""
 
 #. TRANSLATORS src/views/ReportsView.vue:439
-#: specialVueFakeDummyForL10nScript.js:8663
+#: specialVueFakeDummyForL10nScript.js:8670
 msgid "Archive template"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:8688 /app/src/navigation.js:32
+#: specialVueFakeDummyForL10nScript.js:8695 /app/src/navigation.js:32
 #: src/navigation.js:33
 msgid "Access and sharing"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:8689
+#: specialVueFakeDummyForL10nScript.js:8696
 msgid "Define who can view and operate this financial workspace."
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:8692 /app/src/navigation.js:34
+#: specialVueFakeDummyForL10nScript.js:8699 /app/src/navigation.js:34
 msgid "Custom fields"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:8693
+#: specialVueFakeDummyForL10nScript.js:8700
 msgid "Customize records according to the data used by the organization."
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:8697
+#: specialVueFakeDummyForL10nScript.js:8704
 msgid "Manage payment methods available for entries."
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:8700 /app/src/navigation.js:36
+#: specialVueFakeDummyForL10nScript.js:8707 /app/src/navigation.js:36
 msgid "Installed features"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:8701
+#: specialVueFakeDummyForL10nScript.js:8708
 msgid ""
 "Activate or deactivate the features available in this financial workspace."
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:8705
+#: specialVueFakeDummyForL10nScript.js:8712
 msgid "Banking and reconciliation"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:8705
+#: specialVueFakeDummyForL10nScript.js:8712
 msgid "Bank statements, transfers and reconciliation"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:8706
+#: specialVueFakeDummyForL10nScript.js:8713
 msgid "Bills, obligations, due dates and settlements"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:8707
+#: specialVueFakeDummyForL10nScript.js:8714
 msgid "Sales, purchases and taxes"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:8707
+#: specialVueFakeDummyForL10nScript.js:8714
 msgid "Commercial invoices and jurisdiction-specific tax rules"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:8708
+#: specialVueFakeDummyForL10nScript.js:8715
 msgid "Profit and loss, cash flow, trial balance and saved reports"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:8709
+#: specialVueFakeDummyForL10nScript.js:8716
 msgid "Data import and migration"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:8709
+#: specialVueFakeDummyForL10nScript.js:8716
 msgid "Approved imports, source identity mapping and reconciliation"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:8772
+#: specialVueFakeDummyForL10nScript.js:8779
 msgid "The dates overlap another fiscal year."
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:8773
+#: specialVueFakeDummyForL10nScript.js:8780
 msgid "The dates overlap another period."
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:8774
+#: specialVueFakeDummyForL10nScript.js:8781
 msgid "This key is already used in the workspace."
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:8775
+#: specialVueFakeDummyForL10nScript.js:8782
 msgid "A prepared year is read-only. Return it to draft to change it."
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:8776
+#: specialVueFakeDummyForL10nScript.js:8783
 msgid "The year is not prepared."
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:8777
+#: specialVueFakeDummyForL10nScript.js:8784
 msgid "Periods must cover the whole year without gaps or overlaps."
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:8778
+#: specialVueFakeDummyForL10nScript.js:8785
 msgid "The dates must stay inside the fiscal year."
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:8779
+#: specialVueFakeDummyForL10nScript.js:8786
 msgid "The year has reached the period limit."
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:8780
+#: specialVueFakeDummyForL10nScript.js:8787
 msgid "Use valid calendar dates."
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:8781
+#: specialVueFakeDummyForL10nScript.js:8788
 msgid "The end date must not be before the start date."
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:8782
+#: specialVueFakeDummyForL10nScript.js:8789
 msgid ""
 "Use lowercase letters, digits, dots, hyphens or underscores for the key."
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:8783
+#: specialVueFakeDummyForL10nScript.js:8790
 msgid "Enter a label of up to 120 characters."
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:8784
+#: specialVueFakeDummyForL10nScript.js:8791
 msgid ""
 "The definitions changed. The list was refreshed; review it and try again."
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:8890
+#: specialVueFakeDummyForL10nScript.js:8897
 msgid "Access grants changed. Check the refreshed list before revoking again."
 msgstr ""
 
 #. TRANSLATORS src/views/SettingsView.vue:240
-#: specialVueFakeDummyForL10nScript.js:8898
-#: specialVueFakeDummyForL10nScript.js:9236
+#: specialVueFakeDummyForL10nScript.js:8905
+#: specialVueFakeDummyForL10nScript.js:9243
 msgid "MANAGE"
 msgstr ""
 
 #. TRANSLATORS src/views/SettingsView.vue:243
-#: specialVueFakeDummyForL10nScript.js:8900
+#: specialVueFakeDummyForL10nScript.js:8907
 msgid "Workspace access"
 msgstr ""
 
 #. TRANSLATORS src/views/SettingsView.vue:244
-#: specialVueFakeDummyForL10nScript.js:8902
+#: specialVueFakeDummyForL10nScript.js:8909
 msgid ""
 "Permissions are checked by the server for each operation. Nextcloud accounts "
 "and groups are not customizable financial records: custom fields belong to "
@@ -7664,7 +7664,7 @@ msgid ""
 msgstr ""
 
 #. TRANSLATORS src/views/SettingsView.vue:254
-#: specialVueFakeDummyForL10nScript.js:8908
+#: specialVueFakeDummyForL10nScript.js:8915
 msgid ""
 "Only users with financial role management permission can grant or revoke "
 "individual access. Environment administrators do not automatically receive "
@@ -7672,7 +7672,7 @@ msgid ""
 msgstr ""
 
 #. TRANSLATORS src/views/SettingsView.vue:257
-#: specialVueFakeDummyForL10nScript.js:8910
+#: specialVueFakeDummyForL10nScript.js:8917
 msgid ""
 "This context is administered by Nextcloud group {name}. Delegated "
 "administrators can grant access only to users belonging to the authorized "
@@ -7680,32 +7680,32 @@ msgid ""
 msgstr ""
 
 #. TRANSLATORS src/views/SettingsView.vue:263
-#: specialVueFakeDummyForL10nScript.js:8916
+#: specialVueFakeDummyForL10nScript.js:8923
 msgid "Permission"
 msgstr ""
 
 #. TRANSLATORS src/views/SettingsView.vue:277
-#: specialVueFakeDummyForL10nScript.js:8926
+#: specialVueFakeDummyForL10nScript.js:8933
 msgid "Revoke access for group {name}"
 msgstr ""
 
 #. TRANSLATORS src/views/SettingsView.vue:285
-#: specialVueFakeDummyForL10nScript.js:8928
+#: specialVueFakeDummyForL10nScript.js:8935
 msgid "No other access grants"
 msgstr ""
 
 #. TRANSLATORS src/views/SettingsView.vue:286
-#: specialVueFakeDummyForL10nScript.js:8930
+#: specialVueFakeDummyForL10nScript.js:8937
 msgid "Invite people or groups when you need to collaborate."
 msgstr ""
 
 #. TRANSLATORS src/views/SettingsView.vue:289
-#: specialVueFakeDummyForL10nScript.js:8932
+#: specialVueFakeDummyForL10nScript.js:8939
 msgid "Fiscal periods"
 msgstr ""
 
 #. TRANSLATORS src/views/SettingsView.vue:290
-#: specialVueFakeDummyForL10nScript.js:8934
+#: specialVueFakeDummyForL10nScript.js:8941
 msgid ""
 "Versioned accounting period definitions with inclusive start and end dates. "
 "They are separate from bank review periods, due dates and agreement "
@@ -7714,221 +7714,221 @@ msgstr ""
 
 #. TRANSLATORS src/views/SettingsView.vue:293
 #. TRANSLATORS src/views/SettingsView.vue:341
-#: specialVueFakeDummyForL10nScript.js:8936
-#: specialVueFakeDummyForL10nScript.js:8968
+#: specialVueFakeDummyForL10nScript.js:8943
+#: specialVueFakeDummyForL10nScript.js:8975
 msgid "New fiscal year"
 msgstr ""
 
 #. TRANSLATORS src/views/SettingsView.vue:298
-#: specialVueFakeDummyForL10nScript.js:8938
+#: specialVueFakeDummyForL10nScript.js:8945
 msgid ""
 "Defining or preparing a period does not block posting. Closing locks are not "
 "active; existing entries and new entries work exactly as before."
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:8940
+#: specialVueFakeDummyForL10nScript.js:8947
 msgid "Prepared for closure"
 msgstr ""
 
 #. TRANSLATORS src/views/SettingsView.vue:306
-#: specialVueFakeDummyForL10nScript.js:8942
+#: specialVueFakeDummyForL10nScript.js:8949
 msgid "Periods cover the whole year"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:8942
+#: specialVueFakeDummyForL10nScript.js:8949
 msgid "Periods do not yet cover the whole year"
 msgstr ""
 
 #. TRANSLATORS src/views/SettingsView.vue:308
 #. TRANSLATORS src/views/SettingsView.vue:344
-#: specialVueFakeDummyForL10nScript.js:8944
-#: specialVueFakeDummyForL10nScript.js:8970
+#: specialVueFakeDummyForL10nScript.js:8951
+#: specialVueFakeDummyForL10nScript.js:8977
 msgid "Key"
 msgstr ""
 
 #. TRANSLATORS src/views/SettingsView.vue:346
-#: specialVueFakeDummyForL10nScript.js:8946
-#: specialVueFakeDummyForL10nScript.js:8974
+#: specialVueFakeDummyForL10nScript.js:8953
+#: specialVueFakeDummyForL10nScript.js:8981
 msgid "Starts on"
 msgstr ""
 
 #. TRANSLATORS src/views/SettingsView.vue:327
-#: specialVueFakeDummyForL10nScript.js:8956
-#: specialVueFakeDummyForL10nScript.js:8968
+#: specialVueFakeDummyForL10nScript.js:8963
+#: specialVueFakeDummyForL10nScript.js:8975
 msgid "Add period"
 msgstr ""
 
 #. TRANSLATORS src/views/SettingsView.vue:329
-#: specialVueFakeDummyForL10nScript.js:8958
+#: specialVueFakeDummyForL10nScript.js:8965
 msgid "Prepare for closure"
 msgstr ""
 
 #. TRANSLATORS src/views/SettingsView.vue:333
-#: specialVueFakeDummyForL10nScript.js:8962
+#: specialVueFakeDummyForL10nScript.js:8969
 msgid "Return to draft"
 msgstr ""
 
 #. TRANSLATORS src/views/SettingsView.vue:337
-#: specialVueFakeDummyForL10nScript.js:8964
+#: specialVueFakeDummyForL10nScript.js:8971
 msgid "No fiscal years defined"
 msgstr ""
 
 #. TRANSLATORS src/views/SettingsView.vue:338
-#: specialVueFakeDummyForL10nScript.js:8966
+#: specialVueFakeDummyForL10nScript.js:8973
 msgid "Create a fiscal year, then add contiguous periods inside it."
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:8968
+#: specialVueFakeDummyForL10nScript.js:8975
 msgid "Edit fiscal year"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:8968
+#: specialVueFakeDummyForL10nScript.js:8975
 msgid "Edit period"
 msgstr ""
 
 #. TRANSLATORS src/views/SettingsView.vue:345
-#: specialVueFakeDummyForL10nScript.js:8972
+#: specialVueFakeDummyForL10nScript.js:8979
 msgid "Label"
 msgstr ""
 
 #. TRANSLATORS src/views/SettingsView.vue:347
-#: specialVueFakeDummyForL10nScript.js:8976
+#: specialVueFakeDummyForL10nScript.js:8983
 msgid "Ends on"
 msgstr ""
 
 #. TRANSLATORS src/views/SettingsView.vue:355
-#: specialVueFakeDummyForL10nScript.js:8982
+#: specialVueFakeDummyForL10nScript.js:8989
 msgid "Delete definition"
 msgstr ""
 
 #. TRANSLATORS src/views/SettingsView.vue:358
-#: specialVueFakeDummyForL10nScript.js:8984
+#: specialVueFakeDummyForL10nScript.js:8991
 msgid "Delete the definition {name}? Posted entries are not affected."
 msgstr ""
 
 #. TRANSLATORS src/views/SettingsView.vue:375
-#: specialVueFakeDummyForL10nScript.js:8990
+#: specialVueFakeDummyForL10nScript.js:8997
 msgid "Available features"
 msgstr ""
 
 #. TRANSLATORS src/views/SettingsView.vue:376
-#: specialVueFakeDummyForL10nScript.js:8992
+#: specialVueFakeDummyForL10nScript.js:8999
 msgid "LibreFinance capabilities installed by the Nextcloud administrator."
 msgstr ""
 
 #. TRANSLATORS src/views/SettingsView.vue:378
-#: specialVueFakeDummyForL10nScript.js:8994
+#: specialVueFakeDummyForL10nScript.js:9001
 msgid ""
 "Activating a feature in this workspace does not install new code or grant "
 "additional permission. Regional apps such as NFS-e remain optional."
 msgstr ""
 
 #. TRANSLATORS src/views/SettingsView.vue:385
-#: specialVueFakeDummyForL10nScript.js:8996
+#: specialVueFakeDummyForL10nScript.js:9003
 msgid ""
 "Blocked by administrative policy. Local activation does not remove the "
 "restriction."
 msgstr ""
 
 #. TRANSLATORS src/views/SettingsView.vue:387
-#: specialVueFakeDummyForL10nScript.js:8998
+#: specialVueFakeDummyForL10nScript.js:9005
 msgid "Available in this workspace"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:8998
+#: specialVueFakeDummyForL10nScript.js:9005
 msgid "Deactivated in this workspace"
 msgstr ""
 
 #. TRANSLATORS src/views/SettingsView.vue:391
-#: specialVueFakeDummyForL10nScript.js:9000
+#: specialVueFakeDummyForL10nScript.js:9007
 msgid "Blocked by policy"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:9000
+#: specialVueFakeDummyForL10nScript.js:9007
 msgid "Deactivate"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:9000
+#: specialVueFakeDummyForL10nScript.js:9007
 msgid "Activate"
 msgstr ""
 
 #. TRANSLATORS src/views/SettingsView.vue:393
-#: specialVueFakeDummyForL10nScript.js:9002
+#: specialVueFakeDummyForL10nScript.js:9009
 msgid "No additional features available"
 msgstr ""
 
 #. TRANSLATORS src/views/SettingsView.vue:396
-#: specialVueFakeDummyForL10nScript.js:9004
+#: specialVueFakeDummyForL10nScript.js:9011
 msgid "Grant access to user"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:9004
+#: specialVueFakeDummyForL10nScript.js:9011
 msgid "Grant access to group"
 msgstr ""
 
 #. TRANSLATORS src/views/SettingsView.vue:400
-#: specialVueFakeDummyForL10nScript.js:9006
+#: specialVueFakeDummyForL10nScript.js:9013
 msgid "Nextcloud user"
 msgstr ""
 
 #. TRANSLATORS src/views/SettingsView.vue:403
-#: specialVueFakeDummyForL10nScript.js:9010
+#: specialVueFakeDummyForL10nScript.js:9017
 msgid "Workspace role"
 msgstr ""
 
 #. TRANSLATORS src/views/SettingsView.vue:406
-#: specialVueFakeDummyForL10nScript.js:9014
+#: specialVueFakeDummyForL10nScript.js:9021
 msgid "Grant access"
 msgstr ""
 
 #. TRANSLATORS src/views/SettingsView.vue:410
 #. TRANSLATORS src/views/SettingsView.vue:418
-#: specialVueFakeDummyForL10nScript.js:9016
-#: specialVueFakeDummyForL10nScript.js:9022
+#: specialVueFakeDummyForL10nScript.js:9023
+#: specialVueFakeDummyForL10nScript.js:9029
 msgid "Revoke access"
 msgstr ""
 
 #. TRANSLATORS src/views/SettingsView.vue:413
-#: specialVueFakeDummyForL10nScript.js:9018
+#: specialVueFakeDummyForL10nScript.js:9025
 msgid "Revoke access for {name} to this financial workspace?"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:9142
+#: specialVueFakeDummyForL10nScript.js:9149
 msgid "Workspace name updated."
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:9159
+#: specialVueFakeDummyForL10nScript.js:9166
 msgid "Workspace archived without deleting entries or documents."
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:9174
+#: specialVueFakeDummyForL10nScript.js:9181
 msgid "Workspace restored with its history."
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:9221
+#: specialVueFakeDummyForL10nScript.js:9228
 msgid "Independent workspace created."
 msgstr ""
 
 #. TRANSLATORS src/views/SpacesView.vue:220
-#: specialVueFakeDummyForL10nScript.js:9236 /app/src/navigation.js:20
+#: specialVueFakeDummyForL10nScript.js:9243 /app/src/navigation.js:20
 #: src/navigation.js:60
 msgid "Financial workspaces"
 msgstr ""
 
 #. TRANSLATORS src/views/SpacesView.vue:221
-#: specialVueFakeDummyForL10nScript.js:9238
+#: specialVueFakeDummyForL10nScript.js:9245
 msgid ""
 "Each financial area contains an independent ledger, cash and access rights. "
 "Registering companies within an area does not create separate accounting."
 msgstr ""
 
 #. TRANSLATORS src/views/SpacesView.vue:223
-#: specialVueFakeDummyForL10nScript.js:9240
+#: specialVueFakeDummyForL10nScript.js:9247
 msgid "New workspace"
 msgstr ""
 
 #. TRANSLATORS src/views/SpacesView.vue:229
-#: specialVueFakeDummyForL10nScript.js:9242
+#: specialVueFakeDummyForL10nScript.js:9249
 msgid ""
 "A financial workspace has its own cash and accounting ledger, with "
 "independent accounts, entries, documents and access rights. It is not a "
@@ -7936,7 +7936,7 @@ msgid ""
 msgstr ""
 
 #. TRANSLATORS src/views/SpacesView.vue:230
-#: specialVueFakeDummyForL10nScript.js:9244
+#: specialVueFakeDummyForL10nScript.js:9251
 msgid ""
 "To register or edit companies and branches within the current finances, use "
 "Organization details in Records, without creating another area. For separate "
@@ -7945,140 +7945,140 @@ msgid ""
 msgstr ""
 
 #. TRANSLATORS src/views/SpacesView.vue:232
-#: specialVueFakeDummyForL10nScript.js:9246
+#: specialVueFakeDummyForL10nScript.js:9253
 msgid "Register or edit companies"
 msgstr ""
 
 #. TRANSLATORS src/views/SpacesView.vue:239
-#: specialVueFakeDummyForL10nScript.js:9248
+#: specialVueFakeDummyForL10nScript.js:9255
 msgid "External financial sharing"
 msgstr ""
 
 #. TRANSLATORS src/views/SpacesView.vue:247
-#: specialVueFakeDummyForL10nScript.js:9250
+#: specialVueFakeDummyForL10nScript.js:9257
 msgid "Policies of the current workspace"
 msgstr ""
 
 #. TRANSLATORS src/views/SpacesView.vue:248
-#: specialVueFakeDummyForL10nScript.js:9252
+#: specialVueFakeDummyForL10nScript.js:9259
 msgid ""
 "Owners and financial managers can restrict features of their SaaS workspace "
 "without modifying other ledgers in the environment."
 msgstr ""
 
 #. TRANSLATORS src/views/SpacesView.vue:253
-#: specialVueFakeDummyForL10nScript.js:9254
+#: specialVueFakeDummyForL10nScript.js:9261
 msgid "Hide policies"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:9254
+#: specialVueFakeDummyForL10nScript.js:9261
 msgid "Configure policies"
 msgstr ""
 
 #. TRANSLATORS src/views/SpacesView.vue:262
-#: specialVueFakeDummyForL10nScript.js:9256
+#: specialVueFakeDummyForL10nScript.js:9263
 msgid "Individual dashboard preferences"
 msgstr ""
 
 #. TRANSLATORS src/views/SpacesView.vue:263
-#: specialVueFakeDummyForL10nScript.js:9258
+#: specialVueFakeDummyForL10nScript.js:9265
 msgid ""
 "These user restrictions are independent of other ledgers and never replace "
 "group financial permission."
 msgstr ""
 
 #. TRANSLATORS src/views/SpacesView.vue:268
-#: specialVueFakeDummyForL10nScript.js:9260
+#: specialVueFakeDummyForL10nScript.js:9267
 msgid "Filter financial workspaces"
 msgstr ""
 
 #. TRANSLATORS src/views/SpacesView.vue:269
-#: specialVueFakeDummyForL10nScript.js:9262
+#: specialVueFakeDummyForL10nScript.js:9269
 msgid "Area name or type"
 msgstr ""
 
 #. TRANSLATORS src/views/SpacesView.vue:273
-#: specialVueFakeDummyForL10nScript.js:9264
+#: specialVueFakeDummyForL10nScript.js:9271
 msgid "My workspaces"
 msgstr ""
 
 #. TRANSLATORS src/views/SpacesView.vue:274
-#: specialVueFakeDummyForL10nScript.js:9266
+#: specialVueFakeDummyForL10nScript.js:9273
 msgid ""
 "Open accesses the financial ledger. Renaming or archiving does not change "
 "entries."
 msgstr ""
 
 #. TRANSLATORS src/views/SpacesView.vue:276
-#: specialVueFakeDummyForL10nScript.js:9268
+#: specialVueFakeDummyForL10nScript.js:9275
 msgid "Workspaces I own"
 msgstr ""
 
 #. TRANSLATORS src/views/SpacesView.vue:279
-#: specialVueFakeDummyForL10nScript.js:9270
-#: specialVueFakeDummyForL10nScript.js:9298
+#: specialVueFakeDummyForL10nScript.js:9277
+#: specialVueFakeDummyForL10nScript.js:9305
 msgid "Actions for workspace {name}"
 msgstr ""
 
 #. TRANSLATORS src/views/SpacesView.vue:290
-#: specialVueFakeDummyForL10nScript.js:9274
-#: specialVueFakeDummyForL10nScript.js:9302
+#: specialVueFakeDummyForL10nScript.js:9281
+#: specialVueFakeDummyForL10nScript.js:9309
 msgid "Open"
 msgstr ""
 
 #. TRANSLATORS src/views/SpacesView.vue:294
-#: specialVueFakeDummyForL10nScript.js:9276
+#: specialVueFakeDummyForL10nScript.js:9283
 msgid "Edit name and color"
 msgstr ""
 
 #. TRANSLATORS src/views/SpacesView.vue:303
-#: specialVueFakeDummyForL10nScript.js:9280
+#: specialVueFakeDummyForL10nScript.js:9287
 msgid "No workspaces match this search"
 msgstr ""
 
 #. TRANSLATORS src/views/SpacesView.vue:304
-#: specialVueFakeDummyForL10nScript.js:9282
+#: specialVueFakeDummyForL10nScript.js:9289
 msgid "Create a workspace, remove the filter or restore an archived workspace."
 msgstr ""
 
 #. TRANSLATORS src/views/SpacesView.vue:307
-#: specialVueFakeDummyForL10nScript.js:9284
+#: specialVueFakeDummyForL10nScript.js:9291
 msgid "Archived workspaces"
 msgstr ""
 
 #. TRANSLATORS src/views/SpacesView.vue:308
-#: specialVueFakeDummyForL10nScript.js:9286
+#: specialVueFakeDummyForL10nScript.js:9293
 msgid "Archived financial workspaces"
 msgstr ""
 
 #. TRANSLATORS src/views/SpacesView.vue:310
-#: specialVueFakeDummyForL10nScript.js:9288
+#: specialVueFakeDummyForL10nScript.js:9295
 msgid "Actions for archived workspace {name}"
 msgstr ""
 
 #. TRANSLATORS src/views/SpacesView.vue:313
-#: specialVueFakeDummyForL10nScript.js:9290
+#: specialVueFakeDummyForL10nScript.js:9297
 msgid "Archived workspace"
 msgstr ""
 
 #. TRANSLATORS src/views/SpacesView.vue:325
-#: specialVueFakeDummyForL10nScript.js:9294
+#: specialVueFakeDummyForL10nScript.js:9301
 msgid "Shared with me"
 msgstr ""
 
 #. TRANSLATORS src/views/SpacesView.vue:326
-#: specialVueFakeDummyForL10nScript.js:9296
+#: specialVueFakeDummyForL10nScript.js:9303
 #: src/financialContexts.js:22
 msgid "Shared financial workspaces"
 msgstr ""
 
 #. TRANSLATORS src/views/SpacesView.vue:331
-#: specialVueFakeDummyForL10nScript.js:9300
+#: specialVueFakeDummyForL10nScript.js:9307
 msgid "Shared workspace"
 msgstr ""
 
 #. TRANSLATORS src/views/SpacesView.vue:341
-#: specialVueFakeDummyForL10nScript.js:9304
+#: specialVueFakeDummyForL10nScript.js:9311
 msgid ""
 "Permanent deletion of workspaces is unavailable in this version. Archiving "
 "is reversible and preserves records and audit history; safe deletion must "
@@ -8086,17 +8086,17 @@ msgid ""
 msgstr ""
 
 #. TRANSLATORS src/views/SpacesView.vue:343
-#: specialVueFakeDummyForL10nScript.js:9306
+#: specialVueFakeDummyForL10nScript.js:9313
 msgid "Create financial workspace"
 msgstr ""
 
 #. TRANSLATORS src/views/SpacesView.vue:348
-#: specialVueFakeDummyForL10nScript.js:9308
+#: specialVueFakeDummyForL10nScript.js:9315
 msgid "This option creates an independent financial workspace."
 msgstr ""
 
 #. TRANSLATORS src/views/SpacesView.vue:349
-#: specialVueFakeDummyForL10nScript.js:9310
+#: specialVueFakeDummyForL10nScript.js:9317
 msgid ""
 "Accounts, cash, obligations, balances and access rights will be separate. If "
 "you only need to register another company or branch within the same "
@@ -8104,35 +8104,35 @@ msgid ""
 msgstr ""
 
 #. TRANSLATORS src/views/SpacesView.vue:351
-#: specialVueFakeDummyForL10nScript.js:9312
+#: specialVueFakeDummyForL10nScript.js:9319
 msgid ""
 "Use a separate area only for truly independent finances, such as your "
 "household, another business or a group that does not share cash."
 msgstr ""
 
 #. TRANSLATORS src/views/SpacesView.vue:354
-#: specialVueFakeDummyForL10nScript.js:9314
+#: specialVueFakeDummyForL10nScript.js:9321
 msgid "I want to register a company within the current finances"
 msgstr ""
 
 #. TRANSLATORS src/views/SpacesView.vue:358
-#: specialVueFakeDummyForL10nScript.js:9318
+#: specialVueFakeDummyForL10nScript.js:9325
 msgid "Financial workspace type"
 msgstr ""
 
 #. TRANSLATORS src/views/SpacesView.vue:359
-#: specialVueFakeDummyForL10nScript.js:9320
-#: specialVueFakeDummyForL10nScript.js:9336
+#: specialVueFakeDummyForL10nScript.js:9327
+#: specialVueFakeDummyForL10nScript.js:9343
 msgid "Workspace identification color"
 msgstr ""
 
 #. TRANSLATORS src/views/SpacesView.vue:361
-#: specialVueFakeDummyForL10nScript.js:9322
+#: specialVueFakeDummyForL10nScript.js:9329
 msgid "Choose financial workspace color"
 msgstr ""
 
 #. TRANSLATORS src/views/SpacesView.vue:368
-#: specialVueFakeDummyForL10nScript.js:9326
+#: specialVueFakeDummyForL10nScript.js:9333
 msgid ""
 "Color, logo and visual identity belong to the company, not the workspace. "
 "Next, configure legal registration, visual identity, logo and additional "
@@ -8140,32 +8140,32 @@ msgid ""
 msgstr ""
 
 #. TRANSLATORS src/views/SpacesView.vue:377
-#: specialVueFakeDummyForL10nScript.js:9332
+#: specialVueFakeDummyForL10nScript.js:9339
 msgid "Edit financial workspace"
 msgstr ""
 
 #. TRANSLATORS src/views/SpacesView.vue:384
-#: specialVueFakeDummyForL10nScript.js:9338
+#: specialVueFakeDummyForL10nScript.js:9345
 msgid "Change financial workspace color"
 msgstr ""
 
 #. TRANSLATORS src/views/SpacesView.vue:394
-#: specialVueFakeDummyForL10nScript.js:9344
+#: specialVueFakeDummyForL10nScript.js:9351
 msgid "Save name"
 msgstr ""
 
 #. TRANSLATORS src/views/SpacesView.vue:399
-#: specialVueFakeDummyForL10nScript.js:9346
+#: specialVueFakeDummyForL10nScript.js:9353
 msgid "Archive financial workspace"
 msgstr ""
 
 #. TRANSLATORS src/views/SpacesView.vue:403
-#: specialVueFakeDummyForL10nScript.js:9348
+#: specialVueFakeDummyForL10nScript.js:9355
 msgid "Archive {name}?"
 msgstr ""
 
 #. TRANSLATORS src/views/SpacesView.vue:405
-#: specialVueFakeDummyForL10nScript.js:9350
+#: specialVueFakeDummyForL10nScript.js:9357
 msgid ""
 "The workspace will no longer appear in lists and access will be suspended. "
 "Accounts, documents, entries and audit history will be preserved. The owner "
@@ -8173,41 +8173,41 @@ msgid ""
 msgstr ""
 
 #. TRANSLATORS src/views/SpacesView.vue:410
-#: specialVueFakeDummyForL10nScript.js:9354
+#: specialVueFakeDummyForL10nScript.js:9361
 msgid "Archive workspace"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:9395
+#: specialVueFakeDummyForL10nScript.js:9402
 msgid "No category"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:9425
+#: specialVueFakeDummyForL10nScript.js:9432
 msgid "Not specified"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:9445
+#: specialVueFakeDummyForL10nScript.js:9452
 msgid ""
 "Outflow of {amount} from account {account}. Classification: {classification}."
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:9446
+#: specialVueFakeDummyForL10nScript.js:9453
 msgid ""
 "Inflow of {amount} into account {account}. Classification: {classification}."
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:9476
+#: specialVueFakeDummyForL10nScript.js:9483
 msgid ""
 "Enter the financial account, income or expense account, date and description "
 "before continuing."
 msgstr ""
 
 #. TRANSLATORS src/views/TransactionsView.vue:141
-#: specialVueFakeDummyForL10nScript.js:9493
+#: specialVueFakeDummyForL10nScript.js:9500
 msgid "Inflows and outflows"
 msgstr ""
 
 #. TRANSLATORS src/views/TransactionsView.vue:142
-#: specialVueFakeDummyForL10nScript.js:9495
+#: specialVueFakeDummyForL10nScript.js:9502
 msgid ""
 "Record money already moved without a registered pending bill. For an "
 "existing payable or receivable, use its Pay or Receive action; to review "
@@ -8216,33 +8216,33 @@ msgstr ""
 
 #. TRANSLATORS src/views/TransactionsView.vue:147
 #. TRANSLATORS src/views/TransactionsView.vue:196
-#: specialVueFakeDummyForL10nScript.js:9497
-#: specialVueFakeDummyForL10nScript.js:9531
+#: specialVueFakeDummyForL10nScript.js:9504
+#: specialVueFakeDummyForL10nScript.js:9538
 msgid "Record inflow or outflow"
 msgstr ""
 
 #. TRANSLATORS src/views/TransactionsView.vue:153
-#: specialVueFakeDummyForL10nScript.js:9499
+#: specialVueFakeDummyForL10nScript.js:9506
 msgid "Posted transactions"
 msgstr ""
 
 #. TRANSLATORS src/views/TransactionsView.vue:154
-#: specialVueFakeDummyForL10nScript.js:9501
+#: specialVueFakeDummyForL10nScript.js:9508
 msgid "Filter loaded journal entries"
 msgstr ""
 
 #. TRANSLATORS src/views/TransactionsView.vue:155
-#: specialVueFakeDummyForL10nScript.js:9503
+#: specialVueFakeDummyForL10nScript.js:9510
 msgid "Description or date"
 msgstr ""
 
 #. TRANSLATORS src/views/TransactionsView.vue:159
-#: specialVueFakeDummyForL10nScript.js:9505
+#: specialVueFakeDummyForL10nScript.js:9512
 msgid "How should journal entries be interpreted?"
 msgstr ""
 
 #. TRANSLATORS src/views/TransactionsView.vue:160
-#: specialVueFakeDummyForL10nScript.js:9507
+#: specialVueFakeDummyForL10nScript.js:9514
 msgid ""
 "Debit and credit are the two sides of an accounting entry. A posted entry "
 "cannot be edited: differences must be corrected with another entry. Search "
@@ -8251,50 +8251,50 @@ msgid ""
 msgstr ""
 
 #. TRANSLATORS src/views/TransactionsView.vue:167
-#: specialVueFakeDummyForL10nScript.js:9513
+#: specialVueFakeDummyForL10nScript.js:9520
 msgid "Classification"
 msgstr ""
 
 #. TRANSLATORS src/views/TransactionsView.vue:176
-#: specialVueFakeDummyForL10nScript.js:9521
+#: specialVueFakeDummyForL10nScript.js:9528
 msgid "Markdown notes attached"
 msgstr ""
 
 #. TRANSLATORS src/views/TransactionsView.vue:180
-#: specialVueFakeDummyForL10nScript.js:9523
+#: specialVueFakeDummyForL10nScript.js:9530
 msgid "Unclassified"
 msgstr ""
 
 #. TRANSLATORS src/views/TransactionsView.vue:189
-#: specialVueFakeDummyForL10nScript.js:9525
+#: specialVueFakeDummyForL10nScript.js:9532
 msgid "No journal entries found on this page"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:9525
+#: specialVueFakeDummyForL10nScript.js:9532
 msgid "No posted journal entries"
 msgstr ""
 
 #. TRANSLATORS src/views/TransactionsView.vue:190
-#: specialVueFakeDummyForL10nScript.js:9527
+#: specialVueFakeDummyForL10nScript.js:9534
 msgid "Use Record inflow or outflow, or load more history."
 msgstr ""
 
 #. TRANSLATORS src/views/TransactionsView.vue:192
-#: specialVueFakeDummyForL10nScript.js:9529
+#: specialVueFakeDummyForL10nScript.js:9536
 msgid "Load more journal entries"
 msgstr ""
 
 #. TRANSLATORS src/views/TransactionsView.vue:199
-#: specialVueFakeDummyForL10nScript.js:9533
+#: specialVueFakeDummyForL10nScript.js:9540
 msgid "Record a paid expense."
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:9533
+#: specialVueFakeDummyForL10nScript.js:9540
 msgid "Record received income."
 msgstr ""
 
 #. TRANSLATORS src/views/TransactionsView.vue:200
-#: specialVueFakeDummyForL10nScript.js:9535
+#: specialVueFakeDummyForL10nScript.js:9542
 msgid ""
 "The financial account ledger balance will be updated immediately. To pay or "
 "receive a registered bill, use its Pay or Receive action to avoid "
@@ -8302,99 +8302,99 @@ msgid ""
 msgstr ""
 
 #. TRANSLATORS src/views/TransactionsView.vue:203
-#: specialVueFakeDummyForL10nScript.js:9537
+#: specialVueFakeDummyForL10nScript.js:9544
 msgid "What happened?"
 msgstr ""
 
 #. TRANSLATORS src/views/TransactionsView.vue:209
-#: specialVueFakeDummyForL10nScript.js:9541
+#: specialVueFakeDummyForL10nScript.js:9548
 msgid "Money went out"
 msgstr ""
 
 #. TRANSLATORS src/views/TransactionsView.vue:215
-#: specialVueFakeDummyForL10nScript.js:9545
+#: specialVueFakeDummyForL10nScript.js:9552
 msgid "Money came in"
 msgstr ""
 
 #. TRANSLATORS src/views/TransactionsView.vue:221
-#: specialVueFakeDummyForL10nScript.js:9547
+#: specialVueFakeDummyForL10nScript.js:9554
 msgid "Where did the money come from?"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:9547
+#: specialVueFakeDummyForL10nScript.js:9554
 msgid "Where did the money go?"
 msgstr ""
 
 #. TRANSLATORS src/views/TransactionsView.vue:224
-#: specialVueFakeDummyForL10nScript.js:9551
+#: specialVueFakeDummyForL10nScript.js:9558
 msgid "Expense account"
 msgstr ""
 
-#: specialVueFakeDummyForL10nScript.js:9551
+#: specialVueFakeDummyForL10nScript.js:9558
 msgid "Revenue account"
 msgstr ""
 
 #. TRANSLATORS src/views/TransactionsView.vue:225
-#: specialVueFakeDummyForL10nScript.js:9553
+#: specialVueFakeDummyForL10nScript.js:9560
 msgid "Choose the accounting classification"
 msgstr ""
 
 #. TRANSLATORS src/views/TransactionsView.vue:227
-#: specialVueFakeDummyForL10nScript.js:9555
+#: specialVueFakeDummyForL10nScript.js:9562
 msgid "Category (optional)"
 msgstr ""
 
 #. TRANSLATORS src/views/TransactionsView.vue:232
-#: specialVueFakeDummyForL10nScript.js:9559
+#: specialVueFakeDummyForL10nScript.js:9566
 msgid "Payment method (optional)"
 msgstr ""
 
 #. TRANSLATORS src/views/TransactionsView.vue:233
-#: specialVueFakeDummyForL10nScript.js:9561
+#: specialVueFakeDummyForL10nScript.js:9568
 msgid "Transaction date"
 msgstr ""
 
 #. TRANSLATORS src/views/TransactionsView.vue:234
-#: specialVueFakeDummyForL10nScript.js:9563
+#: specialVueFakeDummyForL10nScript.js:9570
 msgid "Short description"
 msgstr ""
 
 #. TRANSLATORS src/views/TransactionsView.vue:235
-#: specialVueFakeDummyForL10nScript.js:9565
+#: specialVueFakeDummyForL10nScript.js:9572
 msgid "E.g. payment for office supplies"
 msgstr ""
 
 #. TRANSLATORS src/views/TransactionsView.vue:238
-#: specialVueFakeDummyForL10nScript.js:9567
+#: specialVueFakeDummyForL10nScript.js:9574
 msgid "Payment methods unavailable: {error}"
 msgstr ""
 
 #. TRANSLATORS src/views/TransactionsView.vue:240
-#: specialVueFakeDummyForL10nScript.js:9569
+#: specialVueFakeDummyForL10nScript.js:9576
 msgid "Detailed description"
 msgstr ""
 
 #. TRANSLATORS src/views/TransactionsView.vue:242
-#: specialVueFakeDummyForL10nScript.js:9571
+#: specialVueFakeDummyForL10nScript.js:9578
 msgid ""
 "The income or expense account determines how the transaction appears in "
 "reports. A category, if available, provides a more detailed classification."
 msgstr ""
 
 #. TRANSLATORS src/views/TransactionsView.vue:244
-#: specialVueFakeDummyForL10nScript.js:9573
+#: specialVueFakeDummyForL10nScript.js:9580
 msgid "Review before posting"
 msgstr ""
 
 #. TRANSLATORS src/views/TransactionsView.vue:246
-#: specialVueFakeDummyForL10nScript.js:9575
+#: specialVueFakeDummyForL10nScript.js:9582
 msgid ""
 "The entry is final. Correct errors with a new entry, never by changing the "
 "history."
 msgstr ""
 
 #. TRANSLATORS src/views/TransactionsView.vue:250
-#: specialVueFakeDummyForL10nScript.js:9579
+#: specialVueFakeDummyForL10nScript.js:9586
 msgid "Post transaction"
 msgstr ""
 

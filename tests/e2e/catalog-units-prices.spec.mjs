@@ -106,7 +106,10 @@ test('catalog items keep unit and sale/purchase prices independent of the legacy
   await expect(dialog.getByRole('textbox', { name: /Purchase price|Preço de compra/ })).toHaveValue('')
   await request('PUT', '/items/' + product.id, 200, productBody({ purchasePriceMinor: 321 }))
   await dialog.getByRole('textbox', { name: /Sale price|Preço de venda/ }).fill('18,5')
+  const concurrentPut = page.waitForRequest(r => r.method() === 'PUT' && r.url().endsWith('/items/' + product.id))
   await dialog.getByRole('button', { name: 'Salvar cadastro' }).click()
+  // The unchanged sale price must not be sent at all.
+  expect(Object.keys((await concurrentPut).postDataJSON())).not.toContain('salePriceMinor')
   await expect(dialog).toBeHidden()
   const concurrent = (await request('GET', '/items', 200)).items.find(i => i.id === product.id)
   expect(concurrent).toMatchObject({ sale_price_minor: 1850, purchase_price_minor: 321 })
@@ -139,11 +142,19 @@ test('catalog items keep unit and sale/purchase prices independent of the legacy
   const emoji40 = '😀'.repeat(40)
   await row('SRV-' + token).getByRole('button', { name: /Editar|Edit/ }).click()
   await labelField().fill(emoji40 + '😀')
+  const itemPuts = []
+  const trackPut = r => { if (r.method() === 'PUT' && /\/items\/\d+$/.test(r.url())) itemPuts.push(r) }
+  page.on('request', trackPut)
   await dialog.getByRole('button', { name: 'Salvar cadastro' }).click()
   await expect(dialog.getByRole('alert')).toBeVisible()
+  expect(itemPuts).toHaveLength(0)
   expect((await request('GET', '/items', 200)).items.find(i => i.id === service.id).unit_label).toBe('Hour')
   await labelField().fill(emoji40)
+  const okPut = page.waitForResponse(r => r.request().method() === 'PUT' && /\/items\/\d+$/.test(r.url()))
   await dialog.getByRole('button', { name: 'Salvar cadastro' }).click()
+  expect((await okPut).ok()).toBe(true)
+  page.off('request', trackPut)
+  expect(itemPuts).toHaveLength(1)
   await expect(dialog).toBeHidden()
   expect((await request('GET', '/items', 200)).items.find(i => i.id === service.id).unit_label).toBe(emoji40)
   await request('PUT', '/items/' + service.id, 200, { sku: 'SRV-' + token, name: 'Synthetic service',

@@ -8392,13 +8392,17 @@
                                         "type": [
                                             "integer",
                                             "null"
-                                        ]
+                                        ],
+                                        "minimum": 0,
+                                        "maximum": 9000000000000
                                     },
                                     "purchasePriceMinor": {
                                         "type": [
                                             "integer",
                                             "null"
-                                        ]
+                                        ],
+                                        "minimum": 0,
+                                        "maximum": 9000000000000
                                     }
                                 },
                                 "required": [
@@ -8516,13 +8520,17 @@
                                         "type": [
                                             "integer",
                                             "null"
-                                        ]
+                                        ],
+                                        "minimum": 0,
+                                        "maximum": 9000000000000
                                     },
                                     "purchasePriceMinor": {
                                         "type": [
                                             "integer",
                                             "null"
-                                        ]
+                                        ],
+                                        "minimum": 0,
+                                        "maximum": 9000000000000
                                     }
                                 },
                                 "required": [

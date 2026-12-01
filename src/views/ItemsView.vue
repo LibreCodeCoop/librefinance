@@ -108,6 +108,11 @@ watch(activeId, () => {
   clearSearchResults()
   search.value = ''
   searchTerm.value = ''
+  const url = new URL(window.location.href)
+  if (url.searchParams.has('search')) {
+    url.searchParams.delete('search')
+    window.history.replaceState(null, '', url.pathname + url.search)
+  }
 }, { flush: 'sync' })
 watch(searchTerm, () => { clearSearchResults(); loadSearch() }, { flush: 'sync' })
 onMounted(() => { if (searchTerm.value) loadSearch() })
@@ -229,9 +234,11 @@ async function save() {
     }
     await financeApi('librefinance', spaceId, '/items' + (editId.value ? '/' + editId.value : ''),
       editId.value ? 'PUT' : 'POST', data)
-    if (token !== dialogGeneration || spaceId !== Number(activeId.value)) return
+    // The save succeeded on the server: refresh the catalog even if the dialog was
+    // cancelled meanwhile, as long as the same workspace is still active.
+    if (spaceId !== Number(activeId.value)) return
     await refreshCurrent()
-    if (token !== dialogGeneration || spaceId !== Number(activeId.value)) return
+    if (spaceId !== Number(activeId.value)) return
     if (searchTerm.value) await loadSearch()
     if (token === dialogGeneration) closeDialog(true)
   } catch (e) {

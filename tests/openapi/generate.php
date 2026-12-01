@@ -287,6 +287,10 @@ $parse = static function (string $schema): array {
             'beforeId', 'afterId', 'taskId'], true)) {
             $value['minimum'] = $name === 'amountMinor' ? 0 : 1;
         }
+        if (in_array($name, ['salePriceMinor', 'purchasePriceMinor'], true)) {
+            $value['minimum'] = 0;
+            $value['maximum'] = 9000000000000;
+        }
         if ($name === 'previewHash') {
             $value['pattern'] = '^[0-9a-f]{64}$';
             $value['minLength'] = 64;
