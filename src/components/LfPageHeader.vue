@@ -10,7 +10,7 @@ defineProps({
 })
 </script>
 <template>
-  <header class="lf-page-header">
+  <header class="lf-page-header" role="region" :aria-label="title">
     <div>
       <p v-if="eyebrow" class="lf-eyebrow">{{ eyebrow }}</p>
       <h1>{{ title }}</h1>

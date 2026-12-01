@@ -28,6 +28,7 @@ function choose(item) {
     <NcSelect :input-id="id" :model-value="selected" :options="options"
       label="label" :searchable="options.length > 6"
       :clearable="false" :disabled="disabled" :placeholder="placeholder ?? t('librefinance', 'Select…')"
+      :aria-label="label"
       @update:model-value="choose" />
   </div>
 </template>
