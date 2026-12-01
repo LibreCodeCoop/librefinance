@@ -448,7 +448,7 @@ final class BankingService {
                 $fieldStart = false;
             } elseif ($char === ',') {
                 $fieldStart = true;
-            } elseif ($char !== ' ' && $char !== "\t" && $char !== "\v" && $char !== "\f") {
+            } elseif ($char !== ' ' && $char !== "\t" && $char !== "\n" && $char !== "\v" && $char !== "\f" && $char !== "\r") {
                 // fgetcsv skips isspace() bytes before an opening quote.
                 $fieldStart = false;
             }

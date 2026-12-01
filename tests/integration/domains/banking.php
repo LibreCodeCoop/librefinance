@@ -305,6 +305,14 @@ $wsPreview = $t->checkModule('whitespace before quoted field previews', $a, $app
 $t->checkModule('whitespace before quoted field imports', $a, $app, 'POST', $base . '/imports',
     $wsInput + ['previewHash' => $wsPreview['previewHash']], 201,
     static fn(array $v): bool => $v['imported'] === 2);
+// fgetcsv also skips CR/LF (isspace) before an opening quote.
+$crInput = ['bankAccountId' => $bankId, 'csv' => "id,date,amount,description\n"
+    . "ws-cr-$tag,2026-11-27,1.00,\r\"Fee, \"\n"];
+$crPreview = $t->checkModule('carriage return before quoted field previews', $a, $app, 'POST', $previewPath,
+    $crInput, 200, static fn(array $v): bool => $v['ready'] === true && $v['counts']['new'] === 1);
+$t->checkModule('carriage return before quoted field imports', $a, $app, 'POST', $base . '/imports',
+    $crInput + ['previewHash' => $crPreview['previewHash']], 201,
+    static fn(array $v): bool => $v['imported'] === 1);
 // Nextcloud normally creates binary-collated identifiers. Also exercise
 // alternate spellings without assuming what the installed DB considers equal.
 $aliasOriginal = ['bankAccountId' => $bankId,
