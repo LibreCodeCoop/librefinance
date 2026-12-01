@@ -237,7 +237,7 @@ async function save() {
     // The save succeeded on the server: refresh the catalog even if the dialog was
     // cancelled meanwhile, as long as the same workspace is still active.
     if (spaceId !== Number(activeId.value)) return
-    await refreshCurrent()
+    await refreshCurrent({ preserveView: true })
     if (spaceId !== Number(activeId.value)) return
     if (searchTerm.value) await loadSearch()
     if (token === dialogGeneration) closeDialog(true)

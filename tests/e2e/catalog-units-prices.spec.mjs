@@ -200,6 +200,34 @@ test('catalog items keep unit and sale/purchase prices independent of the legacy
   expect((await request('GET', '/items', 200)).items.find(i => i.id === codeOnly.id))
     .toMatchObject({ sale_price_minor: 100 })
 
+  // A save cancelled in the UI that later succeeds refreshes the list without unmounting the
+  // view, so a new draft opened meanwhile is preserved.
+  let releaseCancelled
+  const heldCancelled = new Promise(resolve => { releaseCancelled = resolve })
+  await page.route('**/items/' + codeOnly.id, async route => {
+    if (route.request().method() === 'PUT') await heldCancelled
+    await route.continue()
+  })
+  await row('COD-' + token).getByRole('button', { name: /Editar|Edit/ }).click()
+  await dialog.getByRole('textbox', { name: /Sale price|Preço de venda/ }).fill('2,00')
+  const cancelledPut = page.waitForRequest(r => r.method() === 'PUT' && r.url().endsWith('/items/' + codeOnly.id))
+  await dialog.getByRole('button', { name: 'Salvar cadastro' }).click()
+  await cancelledPut
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeHidden()
+  await page.getByRole('button', { name: /Novo produto ou serviço|New product or service/ }).click()
+  const draftName = dialog.getByRole('textbox', { name: /^(Name|Nome)/ }).first()
+  await draftName.fill('Synthetic draft survives')
+  releaseCancelled()
+  await expect.poll(async () => (await request('GET', '/items', 200)).items
+    .find(i => i.id === codeOnly.id).sale_price_minor).toBe(200)
+  await expect(row('COD-' + token).locator('[data-col="sale"]')).toContainText('2,00')
+  await expect(dialog).toBeVisible()
+  await expect(draftName).toHaveValue('Synthetic draft survives')
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeHidden()
+  await page.unroute('**/items/' + codeOnly.id)
+
   // Legacy item is unchanged by unrelated edits and by the migration (no inferred prices).
   const untouched = (await request('GET', '/items', 200)).items.find(i => i.id === legacy.id)
   expect(untouched).toMatchObject({ unit_price_minor: 700, sale_price_minor: null,
