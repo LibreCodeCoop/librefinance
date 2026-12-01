@@ -193,12 +193,10 @@ final class LedgerService {
         }
         $this->db->beginTransaction();
         try {
-            if ($active) {
-                // Lock order: hierarchy changes take every workspace row by ascending id
-                // before any single account row. An unlocked peek could miss a concurrent
-                // deactivation, so an active write always takes the workspace lock first.
-                $this->parentMap($spaceId, true);
-            }
+            // Lock order: every hierarchy-affecting path (update, delete, kind change,
+            // move, create) takes every workspace row by ascending id before any
+            // single account row, so child checks cannot invert the order.
+            $this->parentMap($spaceId, true);
             $q = $this->db->getQueryBuilder();
             $q->select('id', 'code', 'name', 'class', 'currency', 'is_bank', 'active', 'institution_name', 'institution_code',
             'branch_number', 'account_number', 'account_type', 'iban', 'swift_bic', 'logo_version', 'kind', 'parent_id')
@@ -273,6 +271,8 @@ final class LedgerService {
         $this->access->requireFinancialCapability($spaceId, 'accounts.manage');
         $this->db->beginTransaction();
         try {
+            // Common hierarchy lock first (same order as moves and child creation).
+            $this->parentMap($spaceId, true);
             $q = $this->db->getQueryBuilder();
             $q->update('lf_accounts')
                 ->set('active', $q->createNamedParameter(false, IQueryBuilder::PARAM_BOOL))
@@ -317,6 +317,8 @@ final class LedgerService {
         }
         $this->db->beginTransaction();
         try {
+            // Common hierarchy lock first (same order as moves and child creation).
+            $this->parentMap($spaceId, true);
             $this->accountGuard->reserve($spaceId, $accountId);
             $row = $this->accountRow($spaceId, $accountId);
             if ($row === null) {

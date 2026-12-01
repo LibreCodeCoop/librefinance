@@ -3117,7 +3117,7 @@
                     "librefinance"
                 ],
                 "summary": "account applyTemplate",
-                "description": "Requires accounts.manage and confirmed=true with the preview digest. Recomputed in the write transaction (422 preview_stale if the book changed). Only creates missing accounts and never touches postings. After a successful apply the same previewHash is stale (422 preview_stale); a no-op replay needs a fresh preview and its new digest. The planner may return 422 template_code_conflict before the digest is checked.",
+                "description": "Requires accounts.manage and confirmed=true with the preview digest. Recomputed in the write transaction (422 preview_stale if the book changed). Only creates missing accounts and never touches postings. An apply that creates accounts makes the same previewHash stale (422 preview_stale) because the book changed; a no-op apply creates nothing, so the digest stays valid while the book is unchanged. The planner may return 422 template_code_conflict before the digest is checked.",
                 "parameters": [
                     {
                         "name": "spaceId",

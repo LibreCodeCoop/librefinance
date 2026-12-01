@@ -33,8 +33,16 @@ final class AccountController extends ApiController {
      */
     #[\OCP\AppFramework\Http\Attribute\NoAdminRequired]
     #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/accounts')]
-    public function create(int $spaceId, string $code, string $name, string $class, bool $isBank = false, array $bankDetails = [], string $kind = 'leaf', ?int $parentId = null): JSONResponse {
-        return $this->respond(fn() => $this->ledger->createAccount($spaceId, $code, $name, $class, $isBank, true, $bankDetails, $kind, $parentId), 201);
+    public function create(int $spaceId, string $code, string $name, string $class, bool $isBank = false, array $bankDetails = [], string $kind = 'leaf', mixed $parentId = null): JSONResponse {
+        return $this->respond(fn() => $this->ledger->createAccount($spaceId, $code, $name, $class, $isBank, true, $bankDetails, $kind, self::parentId($parentId)), 201);
+    }
+
+    /** Untyped parameters avoid framework coercion of 1.9 or "2abc" into a valid id. */
+    private static function parentId(mixed $value): ?int {
+        if ($value === null || is_int($value)) {
+            return $value;
+        }
+        throw new \DomainException('invalid_parent');
     }
 
     #[\OCP\AppFramework\Http\Attribute\NoAdminRequired]
@@ -45,8 +53,8 @@ final class AccountController extends ApiController {
 
     #[\OCP\AppFramework\Http\Attribute\NoAdminRequired]
     #[FrontpageRoute(verb: 'PUT', url: '/api/spaces/{spaceId}/accounts/{accountId}/parent')]
-    public function move(int $spaceId, int $accountId, ?int $parentId = null): JSONResponse {
-        return $this->respond(fn() => $this->ledger->moveAccount($spaceId, $accountId, $parentId));
+    public function move(int $spaceId, int $accountId, mixed $parentId = null): JSONResponse {
+        return $this->respond(fn() => $this->ledger->moveAccount($spaceId, $accountId, self::parentId($parentId)));
     }
 
     #[\OCP\AppFramework\Http\Attribute\NoAdminRequired]
