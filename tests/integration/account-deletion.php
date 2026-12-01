@@ -86,6 +86,12 @@ $g2=$ledger->createAccount($sid,'G2_'.$tag,'Group two','expense',false,true,[],'
 $leaf=$ledger->createAccount($sid,'L1_'.$tag,'Leaf one','expense',false,true,[],'leaf',(int)$g2['id']);
 $t->record('hierarchy: group and nested leaf created',
     $g1['kind']==='group' && $g2['parent_id']===(int)$g1['id'] && $leaf['parent_id']===(int)$g2['id'],'created');
+$t->check('hierarchy: category cannot link to a group',$a,'POST',$base.'/categories',
+    ['code'=>'GRPCAT_'.$tag,'name'=>'Group category','kind'=>'expense','accountId'=>(int)$g1['id']],422,
+    static fn(array $v):bool=>($v['error']??null)==='category_account_incompatible');
+$t->check('hierarchy: category can link to an active expense leaf',$a,'POST',$base.'/categories',
+    ['code'=>'LEAFCAT_'.$tag,'name'=>'Leaf category','kind'=>'expense','accountId'=>(int)$leaf['id']],201,
+    static fn(array $v):bool=>($v['account_id']??null)===(int)$leaf['id']);
 $t->record('hierarchy: group cannot be a bank account',
     $denied(fn()=>$ledger->createAccount($sid,'GB_'.$tag,'Bad group','asset',true,true,[],'group'))==='invalid_group_account','denied');
 $t->record('hierarchy: leaf is not a valid parent',

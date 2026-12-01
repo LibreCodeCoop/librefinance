@@ -118,7 +118,7 @@ final class CategoryService {
                 } catch (DomainException $e) {
                     throw new DomainException('category_account_incompatible', previous: $e);
                 }
-                $this->requireAccount($spaceId, $accountId, $kind);
+                $this->requireAccount($spaceId, $accountId, $kind, true);
             }
             $q=$this->db->getQueryBuilder();
             $q->insert('lf_categories')->values([
@@ -180,13 +180,18 @@ final class CategoryService {
         return $color;
     }
 
-    private function requireAccount(int $spaceId, int $accountId, string $kind): void {
+    private function requireAccount(int $spaceId, int $accountId, string $kind, bool $reserved = false): void {
         $q=$this->db->getQueryBuilder();
-        $q->select('class','active')->from('lf_accounts')
+        $q->select('class','active','kind')->from('lf_accounts')
             ->where($q->expr()->eq('space_id',$q->createNamedParameter($spaceId,IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->eq('id',$q->createNamedParameter($accountId,IQueryBuilder::PARAM_INT)));
+        // Category creation has already reserved the account. Read its current
+        // kind under that lock, including on repeatable-read databases.
+        if ($reserved && $this->db->getDatabaseProvider() !== IDBConnection::PLATFORM_SQLITE) {
+            $q->forUpdate();
+        }
         $row=$q->executeQuery()->fetchAssociative();
-        if (!$row || !(bool)$row['active'] || $row['class']!==($kind==='income'?'revenue':'expense')) {
+        if (!$row || !(bool)$row['active'] || $row['kind']!=='leaf' || $row['class']!==($kind==='income'?'revenue':'expense')) {
             throw new DomainException('category_account_incompatible');
         }
     }
