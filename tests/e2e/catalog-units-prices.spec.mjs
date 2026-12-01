@@ -118,7 +118,7 @@ test('catalog items keep unit and sale/purchase prices independent of the legacy
     await expect(viewerRow.locator('[data-col="purchase"]')).toHaveText('—')
     await expect(viewer.getByRole('button', { name: /Novo produto ou serviço|New product or service/ })).toHaveCount(0)
     await expect(viewerRow.getByRole('button', { name: /Editar|Edit/ })).toHaveCount(0)
-    await viewerRow.getByRole('button', { name: /Ver |View |Detalhes|Details/ }).click()
+    await viewerRow.getByRole('button', { name: /Visualizar |Ver |View |Detalhes|Details/ }).click()
     await expect(viewer.getByRole('dialog').getByRole('button', { name: 'Salvar cadastro' })).toHaveCount(0)
     await viewer.keyboard.press('Escape')
 
