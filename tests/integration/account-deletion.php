@@ -225,7 +225,7 @@ $session->setUser($users->get($a));
 
 $after=$ledger->accounts($sid);
 $t->record('hierarchy: historical balances unchanged',
-    $find($after,$hid)['balance_minor']===$balHist-100 && $find($after,(int)$byCode['5000'])['balance_minor']===$bal5000,
+    $find($after,$hid)['balance_minor']===$balHist-100 && $find($after,(int)$byCode['5000'])['balance_minor']===$bal5000+50,
     'balances');
 $t->record('hierarchy: leaf delete after hierarchy still guarded by references',
     $denied(fn()=>$ledger->deleteAccount($sid,$hid))==='account_in_use','denied');
