@@ -362,6 +362,7 @@ const editError=ref('')
 const editStale=ref(false)
 const removeTarget=ref(null)
 const removeError=ref('')
+const removeStale=ref(false)
 const editPurchase=computed(()=>editTarget.value?.kind==='bill')
 // Lines using several tax components cannot round-trip through this form.
 const linesEditable=lines=>lines.length>0
@@ -398,15 +399,17 @@ async function reloadEdit() {
   if(!editTarget.value||busy.value)return
   const id=editTarget.value.id
   const session=editSession
+  const requestSpace=activeId.value
+  const inSpace=()=>String(requestSpace)===String(activeId.value)
   busy.value=true;editError.value=''
   try{
-    const response=await financeApi(current,activeId.value,'/invoices/'+id)
-    if(session!==editSession)return
+    const response=await financeApi(current,requestSpace,'/invoices/'+id)
+    if(session!==editSession||!inSpace())return
     if(response.invoice.status!=='draft'){
-      closeEdit();await load();error.value=draftErrorMessages().invoice_not_draft;return
+      closeEdit();await load();if(inSpace())error.value=draftErrorMessages().invoice_not_draft;return
     }
     if(!linesEditable(response.lines)){
-      closeEdit();await load();error.value=t('librefinance', 'This draft uses several tax components and cannot be edited here.');return
+      closeEdit();await load();if(inSpace())error.value=t('librefinance', 'This draft uses several tax components and cannot be edited here.');return
     }
     fillEdit(response.invoice,response.lines)
     editStale.value=false
@@ -415,7 +418,8 @@ async function reloadEdit() {
 }
 async function saveEdit() {
   if(busy.value||!editTarget.value)return
-  const form=editForm.value
+  // One immutable snapshot of everything submitted; later form edits cannot mix into this request.
+  const form=JSON.parse(JSON.stringify(editForm.value))
   if(form.lines.some(line=>!line.description.trim()
     || !Number.isSafeInteger(Number(line.quantity)) || Number(line.quantity)<1
     || Number(line.quantity)>100000)) {
@@ -425,6 +429,8 @@ async function saveEdit() {
   const id=editTarget.value.id
   const expectedVersion=editTarget.value.version
   const session=editSession
+  const requestSpace=activeId.value
+  const inSpace=()=>String(requestSpace)===String(activeId.value)
   busy.value=true;editError.value='';success.value='';error.value=''
   try{
     const lines=form.lines.map(line=>({
@@ -432,8 +438,12 @@ async function saveEdit() {
       unitPriceMinor:parseContextMoney(line.price,w.space.value,[],{allowZero:true}),
       taxRuleId:Number(line.taxRuleId)||null,
     }))
+    const submitted={
+      expectedVersion,contactId:Number(form.contactId),
+      issueOn:form.issueOn,dueOn:form.dueOn,country:form.country.trim(),
+      region:form.region.trim()||null,lines,
+    }
     // Submit only active fields; omitted (inactive) values stay stored untouched on the server.
-    const requestSpace=activeId.value
     const definitions=await financeApi(current,requestSpace,
       '/custom-fields/'+encodeURIComponent(editTarget.value.kind))
     // The workspace or edit session may have changed during the GET; never send the PUT then.
@@ -441,11 +451,9 @@ async function saveEdit() {
     const activeIds=new Set(definitions.fields.filter(field=>field.active).map(field=>String(field.id)))
     const customFields=Object.fromEntries(Object.entries(form.customFields||{})
       .filter(([key])=>activeIds.has(String(key))))
-    await financeApi(current,requestSpace,'/invoices/'+id,'PUT',{
-      expectedVersion,contactId:Number(form.contactId),
-      issueOn:form.issueOn,dueOn:form.dueOn,country:form.country.trim(),
-      region:form.region.trim()||null,lines,customFields,
-    })
+    await financeApi(current,requestSpace,'/invoices/'+id,'PUT',{...submitted,customFields})
+    // Completed in a workspace that is no longer active: publish nothing and do not refresh another list.
+    if(!inSpace())return
     const spaceId=Number(requestSpace)
     const same=session===editSession
     if(same)closeEdit()
@@ -454,11 +462,12 @@ async function saveEdit() {
     success.value=t('librefinance', 'Draft updated.')
     busy.value=false
     await load()
+    if(!inSpace())return
     // Reopen only if the workspace and the UI context are unchanged by the reload.
     if(same && spaceId===Number(activeId.value) && afterClose===editSession
       && detailMark===detailVersion && !editTarget.value && !removeTarget.value)await showInvoice(id)
   }catch(e){
-    if(session===editSession){
+    if(session===editSession&&inSpace()){
       editError.value=draftError(e)
       editStale.value=financeError(e)==='invoice_concurrent_change'
     }
@@ -471,20 +480,36 @@ function beginRemove() {
   closeDetails(false)
 }
 function closeRemove() {
-  removeTarget.value=null;removeError.value=''
+  removeTarget.value=null;removeError.value='';removeStale.value=false
 }
 async function confirmRemove() {
   if(busy.value||!removeTarget.value)return
-  busy.value=true;removeError.value='';success.value='';error.value=''
+  const target=removeTarget.value
+  const requestSpace=activeId.value
+  const inSpace=()=>String(requestSpace)===String(activeId.value)
+  busy.value=true;removeError.value='';removeStale.value=false;success.value='';error.value=''
   try{
-    await financeApi(current,activeId.value,
-      '/invoices/'+removeTarget.value.id+'?expectedVersion='+removeTarget.value.version,'DELETE')
+    await financeApi(current,requestSpace,
+      '/invoices/'+target.id+'?expectedVersion='+target.version,'DELETE')
+    if(!inSpace())return
     closeRemove()
     success.value=t('librefinance', 'Draft removed from the worklist.')
     busy.value=false
     await load()
-  }catch(e){removeError.value=draftError(e)}
+  }catch(e){
+    if(inSpace()&&removeTarget.value===target){
+      removeError.value=draftError(e)
+      removeStale.value=financeError(e)==='invoice_concurrent_change'
+    }
+  }
   finally{busy.value=false}
+}
+// Stale removal: drop the stale confirmation and show the latest details; removal needs a fresh confirmation.
+async function reloadRemoved() {
+  if(!removeTarget.value||busy.value)return
+  const id=removeTarget.value.id
+  closeRemove()
+  await showInvoice(id,true)
 }
 async function openFocusedInvoice() {
   const focus=focusedInvoice.value
@@ -724,6 +749,7 @@ function openLinkedObligation() {
         <NcButton v-if="editStale" variant="secondary" :disabled="busy" @click="reloadEdit">
           {{ t('librefinance', 'Reload latest version') }}
         </NcButton>
+        <fieldset :disabled="busy" style="border:0;margin:0;padding:0;min-width:0">
         <h3>{{editTarget.number}}</h3>
         <div class="lf-form-grid">
           <LfSelect id="lf-edit-contact" v-model="editForm.contactId" :options="contactsChoices"
@@ -750,6 +776,7 @@ function openLinkedObligation() {
         </NcButton>
         <CustomFieldsPanel :key="activeId+':'+editTarget.kind+':'+editTarget.id"
           v-model="editForm.customFields" :entity-kind="editTarget.kind" />
+        </fieldset>
         <div class="lf-form-actions">
           <NcButton variant="tertiary" @click="closeEdit">{{ t('librefinance', 'Cancel') }}</NcButton>
           <NcButton variant="primary" type="submit" :disabled="busy||editStale">{{ t('librefinance', 'Save changes') }}</NcButton>
@@ -763,7 +790,10 @@ function openLinkedObligation() {
         <p>{{ t('librefinance', 'Remove draft {number} from the worklist? The document is kept as an audited record, its number stays reserved, and it can no longer be confirmed.', { number: removeTarget.number }, { escape: false, sanitize: false }) }}</p>
         <div class="lf-form-actions">
           <NcButton variant="tertiary" @click="closeRemove">{{ t('librefinance', 'Keep draft') }}</NcButton>
-          <NcButton variant="error" :disabled="busy" @click="confirmRemove">{{ t('librefinance', 'Remove draft') }}</NcButton>
+          <NcButton v-if="removeStale" variant="secondary" :disabled="busy" @click="reloadRemoved">
+            {{ t('librefinance', 'Reload latest version') }}
+          </NcButton>
+          <NcButton variant="error" :disabled="busy||removeStale" @click="confirmRemove">{{ t('librefinance', 'Remove draft') }}</NcButton>
         </div>
       </div>
     </NcDialog>

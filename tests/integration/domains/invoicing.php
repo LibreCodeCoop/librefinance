@@ -628,7 +628,7 @@ $journalCount = static fn(): int => count($t->check('count journals', $a, 'GET',
     $base . '/journals', null, 200)['journals'] ?? []);
 $journalsBefore = $journalCount();
 $obligationsBeforeHttp = $obligationCount();
-$httpLines = [['description' => 'HTTP corrected', 'quantity' => 2, 'unitPriceMinor' => 5000,
+$httpLines = [['description' => 'HTTP corrected', 'quantity' => 2, 'unitPriceMinor' => 6000,
     'taxRuleId' => (int)$vat['id']]];
 $putBody = static fn(int $version, array $extra = []): array => array_replace([
     'expectedVersion' => $version, 'contactId' => $cId, 'issueOn' => $date,
@@ -638,7 +638,7 @@ $httpDraft = $t->checkModule('create draft for HTTP correction', $a, $app, 'POST
 $hid = (int)$httpDraft['id'];
 $t->checkModule('HTTP update recomputes total from validated lines', $a, $app, 'PUT',
     $base . '/invoices/' . $hid, $putBody(0), 200, static fn(array $v): bool =>
-        $v['totalMinor'] === 12000 && $v['subtotalMinor'] === 10000 && $v['taxMinor'] === 2000
+        $v['totalMinor'] === 14400 && $v['subtotalMinor'] === 12000 && $v['taxMinor'] === 2400
         && $v['version'] === 1 && $v['status'] === 'draft' && $v['id'] === $hid);
 $t->checkModule('HTTP stale revision returns conflict', $a, $app, 'PUT', $base . '/invoices/' . $hid,
     $putBody(0, ['dueOn' => '2026-12-23']), 409, static fn(array $v): bool =>
@@ -705,7 +705,7 @@ $t->record('issue versus edit has a serialized outcome without duplicate obligat
     $issueResult['code'] === 200 && in_array($editResult['code'], [200, 409], true)
         && $finalRace['invoice']['status'] === 'issued'
         && ($editResult['code'] === 200
-            ? $finalRace['invoice']['total_minor'] === 12000 && $finalRace['invoice']['version'] === 2
+            ? $finalRace['invoice']['total_minor'] === 14400 && $finalRace['invoice']['version'] === 2
             : $finalRace['invoice']['version'] === 1)
         && $linkedFor($re) === 1,
     'edit ' . $editResult['code'] . ' issue ' . $issueResult['code'], $finalRace);

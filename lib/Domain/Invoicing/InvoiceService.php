@@ -395,7 +395,11 @@ final class InvoiceService {
                 'version'=>$next,'currency'=>$currency,'country'=>$country,'region'=>$region,
                 'subtotalMinor'=>$totals['baseMinor'],'taxMinor'=>$totals['taxMinor'],
                 'withheldMinor'=>$totals['withheldMinor'],'totalMinor'=>$totals['totalMinor']];
-        }catch(\Throwable $e){$this->db->rollBack();throw $this->asConcurrent($e);}
+        }catch(\Throwable $e){
+            $concurrent=$this->asConcurrent($e);
+            if($this->db->inTransaction()){$this->db->rollBack();}
+            throw $concurrent;
+        }
     }
 
     /**
@@ -431,7 +435,11 @@ final class InvoiceService {
             $this->db->commit();
             return ['id'=>$invoiceId,'number'=>(string)$locked['number'],'status'=>self::REMOVED,
                 'version'=>$plan['nextVersion'],'disposition'=>$plan['disposition']];
-        }catch(\Throwable $e){$this->db->rollBack();throw $this->asConcurrent($e);}
+        }catch(\Throwable $e){
+            $concurrent=$this->asConcurrent($e);
+            if($this->db->inTransaction()){$this->db->rollBack();}
+            throw $concurrent;
+        }
     }
 
     /**
@@ -580,7 +588,11 @@ final class InvoiceService {
             $this->audit($spaceId,$invoiceId,'invoice.issued');
             $this->db->commit();
             return ['id'=>$invoiceId,'status'=>'issued','isFiscalDocument'=>false];
-        }catch(\Throwable $e){$this->db->rollBack();throw $this->asConcurrent($e);}
+        }catch(\Throwable $e){
+            $concurrent=$this->asConcurrent($e);
+            if($this->db->inTransaction()){$this->db->rollBack();}
+            throw $concurrent;
+        }
     }
 
     public function allocate(int $spaceId,int $invoiceId,int $bankAccountId,
