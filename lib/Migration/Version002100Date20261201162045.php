@@ -18,7 +18,7 @@ use OCP\Migration\SimpleMigrationStep;
  * allocation/posting column is introduced. Values are never deleted by the
  * application: archiving keeps them resolvable for referenced facts.
  */
-final class Version002000Date20261201145523 extends SimpleMigrationStep {
+final class Version002100Date20261201162045 extends SimpleMigrationStep {
     public function changeSchema(IOutput $output, Closure $schemaClosure, array $options): ?ISchemaWrapper {
         $schema = $schemaClosure();
         if (!$schema->hasTable('lf_dim_defs')) {
