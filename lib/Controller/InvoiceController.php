@@ -46,18 +46,38 @@ final class InvoiceController extends Controller {
     public function update(int $spaceId,int $invoiceId,int $expectedVersion,int $contactId,
         string $issueOn,string $dueOn,array $lines,string $country,?string $region=null,
         array $customFields=[]):JSONResponse {
-        return $this->respond(fn()=>$this->service->update($spaceId,$invoiceId,$expectedVersion,
-            $contactId,$issueOn,$dueOn,$lines,$country,$region,$customFields));
+        return $this->respond(function() use($spaceId,$invoiceId,$contactId,$issueOn,$dueOn,$lines,$country,$region,$customFields){
+            $expectedVersion=$this->rawExpectedVersion(false);
+            return $this->service->update($spaceId,$invoiceId,(int)$expectedVersion,
+                $contactId,$issueOn,$dueOn,$lines,$country,$region,$customFields);
+        });
     }
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'DELETE', url: '/api/spaces/{spaceId}/invoices/{invoiceId}')]
     public function remove(int $spaceId,int $invoiceId,int $expectedVersion):JSONResponse {
-        return $this->respond(fn()=>$this->service->remove($spaceId,$invoiceId,$expectedVersion));
+        return $this->respond(function() use($spaceId,$invoiceId){
+            return $this->service->remove($spaceId,$invoiceId,(int)$this->rawExpectedVersion(false));
+        });
     }
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/invoices/{invoiceId}/issue')]
     public function issue(int $spaceId,int $invoiceId,?int $expectedVersion=null):JSONResponse {
-        return $this->respond(fn()=>$this->service->issue($spaceId,$invoiceId,$expectedVersion));
+        return $this->respond(fn()=>$this->service->issue($spaceId,$invoiceId,$this->rawExpectedVersion(true)));
+    }
+    /**
+     * Nextcloud casts scalar int parameters with settype(), turning malformed
+     * input into 0. Validate the raw request value so only a decimal integer
+     * (0 included) is ever treated as a revision.
+     */
+    private function rawExpectedVersion(bool $optional):?int {
+        $raw=$this->request->getParam('expectedVersion');
+        if($raw===null){
+            if($optional){return null;}
+            throw new DomainException('invalid_expected_version');
+        }
+        if(is_int($raw)&&$raw>=0){return $raw;}
+        if(is_string($raw)&&preg_match('/^\d{1,18}$/',$raw)===1){return (int)$raw;}
+        throw new DomainException('invalid_expected_version');
     }
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/invoices/{invoiceId}/allocations')]

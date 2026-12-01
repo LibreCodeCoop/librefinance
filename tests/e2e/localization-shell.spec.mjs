@@ -1,6 +1,11 @@
 // SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { test, expect } from '@playwright/test'
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { spawnSync } from 'node:child_process'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { login, makeSpace } from './helpers.mjs'
 
 test('native language selection localizes shell without changing workspace or route identities', async ({ page }) => {
@@ -625,4 +630,410 @@ test('field studio, legal identity and workspace labels localize without changin
   await expect(page.getByRole('heading', { name: 'Gestões financeiras', exact: true })).toBeVisible()
   await expect(page.locator('.lf-context-identity')).toContainText(name)
   expect(new URL(page.url()).searchParams.get('spaceId')).toBe(id)
+})
+
+// ---------------------------------------------------------------------------
+// Catalog consistency. These tests run in Node only: no browser and no login.
+// They read the versioned PO source, the generated POT template and the two
+// generated runtime catalogs, and never modify them.
+// ---------------------------------------------------------------------------
+const root = fileURLToPath(new URL('../../', import.meta.url))
+const read = path => readFileSync(root + path, 'utf8')
+const SEP = '\u0004'
+const PLURAL_FORMS = 'nplurals=2; plural=(n > 1);'
+
+function unquote(literal) {
+  return JSON.parse(literal)
+}
+
+/** Parse gettext PO/POT text into entries; the header (empty msgid) is returned apart. */
+function parsePo(text) {
+  const entries = []
+  let header = null
+  let current = null
+  let field = null
+  let flags = ''
+  const flush = () => {
+    if (!current) return
+    if (current.msgid === '' && current.msgctxt === undefined) header = current
+    else if (current.msgid !== undefined) entries.push(current)
+    current = null
+    field = null
+  }
+  for (const raw of text.split('\n')) {
+    const line = raw.trim()
+    if (line === '') { flush(); flags = ''; continue }
+    if (line.startsWith('#~')) continue
+    if (line.startsWith('#')) {
+      if (current && current.msgstr.length) { flush(); flags = '' }
+      if (line.startsWith('#,')) flags += line
+      continue
+    }
+    if (line.startsWith('"')) {
+      if (!current || !field) throw new Error('Unexpected string continuation: ' + line)
+      if (field.name === 'msgstr') current.msgstr[field.index] += unquote(line)
+      else current[field.name] += unquote(line)
+      continue
+    }
+    const match = /^(msgctxt|msgid_plural|msgid|msgstr)(?:\[(\d+)\])?\s+(".*")$/.exec(line)
+    if (!match) throw new Error('Unrecognized PO line: ' + line)
+    const [, keyword, index, literal] = match
+    if (current && current.msgstr.length && (keyword === 'msgctxt' || keyword === 'msgid')) {
+      flush()
+      flags = ''
+    }
+    if (!current) current = { msgstr: [], fuzzy: /\bfuzzy\b/.test(flags) }
+    if (keyword === 'msgstr') {
+      const position = Number(index || 0)
+      current.msgstr[position] = unquote(literal)
+      field = { name: 'msgstr', index: position }
+    } else {
+      current[keyword] = unquote(literal)
+      field = { name: keyword }
+    }
+  }
+  flush()
+  return { header, entries }
+}
+
+const keyOf = entry => (entry.msgctxt === undefined ? '' : entry.msgctxt + SEP) + entry.msgid
+const catalogKeyOf = entry => entry.msgid_plural === undefined
+  ? entry.msgid : entry.msgid + '_::_' + entry.msgid_plural
+
+function countKeys(entries) {
+  const seen = new Map()
+  for (const entry of entries) seen.set(keyOf(entry), (seen.get(keyOf(entry)) || 0) + 1)
+  return seen
+}
+
+function tokens(message) {
+  const named = message.match(/\{[A-Za-z_][A-Za-z0-9_]*\}/g) || []
+  const printf = message.match(/%(?:\d+\$)?[-+ #0]*\d*(?:\.\d+)?[sdiufFeEgGxXoc]|%n/g) || []
+  return [...named, ...printf].sort()
+}
+
+function isTranslated(entry) {
+  return !entry.fuzzy && entry.msgstr.length > 0 && entry.msgstr.every(form => form !== '')
+}
+
+function loadCatalogs() {
+  const po = parsePo(read('translationfiles/pt_BR/librefinance.po'))
+  const pot = parsePo(read('translationfiles/templates/librefinance.pot'))
+  const json = JSON.parse(read('l10n/pt_BR.json'))
+  const jsText = read('l10n/pt_BR.js')
+  const start = jsText.indexOf('{\n', jsText.indexOf('"librefinance"'))
+  const end = jsText.lastIndexOf('\n},')
+  const js = {
+    translations: JSON.parse(jsText.slice(start, end + 2)),
+    pluralForm: unquote(jsText.slice(jsText.indexOf('"nplurals', end), jsText.lastIndexOf('"') + 1)),
+  }
+  return { po, pot, json, js }
+}
+
+/** Collect literal first messages (and plural forms) from t()/n() calls, including multi-line calls. */
+function sourceMessages(path) {
+  return scanMessages(read(path))
+}
+
+function scanMessages(text) {
+  const messages = []
+  const call = /\b(t|n)\s*\(\s*(?:'librefinance'|"librefinance")\s*,\s*/g
+  let match
+  const literal = /^(?:'((?:[^'\\\n]|\\.)*)'|"((?:[^"\\\n]|\\.)*)"|`((?:[^`\\$]|\\.)*)`)/
+  const readConcat = start => {
+    let index = start
+    let value = ''
+    for (;;) {
+      const piece = literal.exec(text.slice(index))
+      if (!piece) return null
+      const body = piece[1] ?? piece[2] ?? piece[3]
+      value += body.replace(/\\(['"`\\])/g, '$1').replace(/\\n/g, '\n')
+      index += piece[0].length
+      const joiner = /^\s*\+\s*/.exec(text.slice(index))
+      if (!joiner) return { value, index }
+      index += joiner[0].length
+    }
+  }
+  while ((match = call.exec(text))) {
+    const first = readConcat(call.lastIndex)
+    if (!first) continue // dynamic message: not statically extractable
+    if (match[1] === 't') { messages.push({ msgid: first.value }); continue }
+    const comma = /^\s*,\s*/.exec(text.slice(first.index))
+    const second = comma ? readConcat(first.index + comma[0].length) : null
+    if (second) messages.push({ msgid: first.value, msgid_plural: second.value })
+  }
+  return messages
+}
+
+test('catalog: every POT message has exactly one PO entry and no key is duplicated', () => {
+  const { po, pot } = loadCatalogs()
+  for (const [name, entries] of [['PO', po.entries], ['POT', pot.entries]]) {
+    const duplicates = [...countKeys(entries)].filter(([, count]) => count > 1).map(([key]) => key)
+    expect(duplicates, name + ' duplicate msgctxt/msgid keys').toEqual([])
+  }
+  const poByKey = new Map(po.entries.map(entry => [keyOf(entry), entry]))
+  const missing = []
+  const pluralMismatch = []
+  for (const entry of pot.entries) {
+    if (entry.msgid === '') continue
+    const counterpart = poByKey.get(keyOf(entry))
+    if (!counterpart) { missing.push(keyOf(entry)); continue }
+    if (entry.msgid_plural !== counterpart.msgid_plural) pluralMismatch.push(keyOf(entry))
+  }
+  expect(missing, 'POT messages without a PO entry').toEqual([])
+  expect(pluralMismatch, 'msgid_plural differs between POT and PO').toEqual([])
+})
+
+test('catalog: named placeholders and printf tokens match in every translated form', () => {
+  const { po } = loadCatalogs()
+  const problems = []
+  for (const entry of po.entries) {
+    if (!isTranslated(entry)) continue
+    if (entry.msgid_plural !== undefined
+      && tokens(entry.msgid_plural).join() !== tokens(entry.msgid).join()) {
+      problems.push('source forms differ: ' + entry.msgid)
+    }
+    entry.msgstr.forEach((form, index) => {
+      if (tokens(form).join() !== tokens(entry.msgid).join()) {
+        problems.push('form ' + index + ' of "' + entry.msgid + '" has tokens ' + tokens(form).join())
+      }
+    })
+  }
+  expect(problems).toEqual([])
+})
+
+test('catalog: plural forms follow nplurals=2; plural=(n > 1)', () => {
+  const { po, json, js } = loadCatalogs()
+  expect(po.header.msgstr[0]).toContain('Plural-Forms: ' + PLURAL_FORMS)
+  expect(json.pluralForm).toBe(PLURAL_FORMS)
+  expect(js.pluralForm).toBe(PLURAL_FORMS)
+  const problems = []
+  for (const entry of po.entries) {
+    const expected = entry.msgid_plural === undefined ? 1 : 2
+    if (entry.msgstr.length !== expected) problems.push(entry.msgid + ' has ' + entry.msgstr.length + ' forms')
+    for (let index = 0; index < expected; index++) {
+      if (!Object.hasOwn(entry.msgstr, index) || typeof entry.msgstr[index] !== 'string') {
+        problems.push(entry.msgid + ' has a missing form ' + index)
+      }
+    }
+    // A partly translated plural entry would silently show source text for one count.
+    const filled = entry.msgstr.filter(form => form !== '').length
+    if (filled !== 0 && filled !== entry.msgstr.length) problems.push(entry.msgid + ' is partly translated')
+  }
+  expect(problems).toEqual([])
+})
+
+test('catalog: translated PO entries equal the runtime JSON and JS catalogs', () => {
+  const { po, json, js } = loadCatalogs()
+  const expected = {}
+  for (const entry of po.entries) {
+    if (!isTranslated(entry)) continue
+    expected[catalogKeyOf(entry)] = entry.msgid_plural === undefined ? entry.msgstr[0] : entry.msgstr
+  }
+  expect(json.translations).toEqual(expected)
+  expect(js.translations).toEqual(expected)
+})
+
+test('catalog: Export CSV maps to Exportar CSV in PO, POT, JSON and JS catalogs', () => {
+  const { po, pot, json, js } = loadCatalogs()
+  const find = catalog => catalog.entries.filter(entry => entry.msgid === 'Export CSV')
+  expect(find(po)).toHaveLength(1)
+  expect(find(po)[0].msgstr).toEqual(['Exportar CSV'])
+  expect(find(pot)).toHaveLength(1)
+  expect(json.translations['Export CSV']).toBe('Exportar CSV')
+  expect(js.translations['Export CSV']).toBe('Exportar CSV')
+})
+
+test('catalog: every user-facing message in the report scope is translated', () => {
+  const { po } = loadCatalogs()
+  const byKey = new Map(po.entries.map(entry => [catalogKeyOf(entry), entry]))
+  const scope = ['src/views/ReportsView.vue', 'src/components/GeneralLedgerReport.vue']
+  const untranslated = []
+  let scanned = 0
+  for (const path of scope) {
+    for (const message of sourceMessages(path)) {
+      scanned++
+      const entry = byKey.get(catalogKeyOf(message))
+      if (!entry || !isTranslated(entry)) untranslated.push(path + ': ' + message.msgid)
+    }
+  }
+  expect(scanned).toBeGreaterThan(40)
+  // The failure message lists every untranslated report string.
+  expect(untranslated, 'Untranslated report messages').toEqual([])
+})
+
+test('catalog scan accepts both quote styles and whitespace before the parenthesis', () => {
+  const forms = [
+    "t('librefinance', 'Alpha')",
+    't("librefinance", "Alpha")',
+    "t ('librefinance', 'Alpha')",
+    'n\n("librefinance", \'Alpha\', "Alphas", count)',
+    "n ( 'librefinance' , 'Alpha' , 'Alphas' , count )",
+  ]
+  for (const form of forms) {
+    const messages = scanMessages(form)
+    expect(messages, form).toHaveLength(1)
+    expect(messages[0].msgid, form).toBe('Alpha')
+    if (form.startsWith('n')) expect(messages[0].msgid_plural, form).toBe('Alphas')
+  }
+})
+
+test('catalog scan understands multi-line and plural calls', () => {
+  const scanned = sourceMessages('src/components/GeneralLedgerReport.vue').map(message => message.msgid)
+  expect(scanned).toContain('Export CSV')
+  expect(scanned).toContain('Showing {loaded} of {total} posted rows.')
+})
+
+// ---------------------------------------------------------------------------
+// Native extraction workflow (opt-in). Runs the documented official
+// translationtool.phar pipeline on fresh copies of the tree. Set
+// LIBREFINANCE_TRANSLATIONTOOL_PHAR to the phar path to enable it; php,
+// msgmerge and msgfmt must be on PATH. See docs/LOCALIZATION.md.
+// ---------------------------------------------------------------------------
+// A nonempty value is resolved once against the launch directory, because the
+// PHP calls run with the copied tree as their working directory.
+const PHAR = process.env.LIBREFINANCE_TRANSLATIONTOOL_PHAR
+  ? resolve(process.cwd(), process.env.LIBREFINANCE_TRANSLATIONTOOL_PHAR)
+  : ''
+const GENERATED = [
+  'translationfiles/templates/librefinance.pot',
+  'translationfiles/pt_BR/librefinance.po',
+  'l10n/pt_BR.json',
+  'l10n/pt_BR.js',
+]
+// The header is assembled from parts so that REUSE does not parse these string
+// literals as license tags of this test file.
+const SPDX_TAG = 'SPDX' + '-License-Identifier:'
+const SPDX_HEADER = '# SPDX' + '-FileCopyrightText: 2026 LibreCode Coop and contributors\n'
+  + '# ' + SPDX_TAG + ' AGPL-3.0-or-later\n'
+const EXCLUDED_TOP = new Set(['.git', 'node_modules', 'vendor', 'test-results', 'playwright-report', 'js'])
+
+const COMMAND_TIMEOUT_MS = 200000
+
+function run(command, args, cwd, label, notes) {
+  // The timeout is shorter than the 600000 ms test timeout so a stalled command
+  // is killed and reported through result.error instead of blocking the worker.
+  const result = spawnSync(command, args, {
+    cwd,
+    encoding: 'utf8',
+    maxBuffer: 256 * 1024 * 1024,
+    timeout: COMMAND_TIMEOUT_MS,
+    killSignal: 'SIGKILL',
+  })
+  notes.push('$ ' + [command, ...args].join(' ') + '\n' + (result.stdout || '') + (result.stderr || ''))
+  if (result.error || result.status !== 0) {
+    throw new Error(label + ' failed: ' + (result.error?.message ?? 'exit ' + result.status)
+      + '\n' + (result.stdout || '') + (result.stderr || ''))
+  }
+}
+
+function sha256(path) {
+  return createHash('sha256').update(readFileSync(path)).digest('hex')
+}
+
+function normalizeCatalog(text, appDir, committedDate, isTemplate) {
+  let out = text.split(appDir + '/').join('')
+  out = out.replace(/^"POT-Creation-Date: .*\\n"$/m, '"POT-Creation-Date: ' + committedDate + '\\n"')
+  if (isTemplate && !out.startsWith('# SPDX-FileCopyrightText')) out = SPDX_HEADER + out
+  return out
+}
+
+/** Run the documented pipeline on a fresh copy and return its paths, notes and checksums. */
+function runPipeline(label, outputDir, outputRoot, notes = []) {
+  const base = resolve(outputDir, 'l10n-' + label)
+  rmSync(base, { recursive: true, force: true })
+  mkdirSync(base, { recursive: true })
+  const appDir = join(base, 'librefinance')
+  // Exclude the whole configured output root, not only this test's directory,
+  // so retained output of earlier tests never enters a project copy.
+  const skipped = resolve(outputRoot)
+  mkdirSync(appDir, { recursive: true })
+  // Copy only Git-tracked files that still exist in the working tree, so tracked
+  // edits are kept while untracked scratch files never influence the result.
+  // Files under the configured output root are skipped, since that directory may
+  // live inside the repository (Playwright's default test-results).
+  const listed = spawnSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 })
+  if (listed.error || listed.status !== 0) {
+    throw new Error('git ls-files failed: ' + (listed.error?.message ?? 'exit ' + listed.status) + '\n' + (listed.stderr || ''))
+  }
+  for (const relative of listed.stdout.split('\0')) {
+    if (relative === '' || EXCLUDED_TOP.has(relative.split('/')[0])) continue
+    const from = resolve(root, relative)
+    if (from === skipped || from.startsWith(skipped + '/')) continue
+    if (!existsSync(from)) continue
+    const to = join(appDir, relative)
+    mkdirSync(dirname(to), { recursive: true })
+    cpSync(from, to)
+  }
+  const potPath = join(appDir, GENERATED[0])
+  const poPath = join(appDir, GENERATED[1])
+  const committedPot = read(GENERATED[0])
+  const committedDate = /^"POT-Creation-Date: (.*)\\n"$/m.exec(committedPot)[1]
+
+  run('php', [PHAR, 'create-pot-files'], appDir, 'create-pot-files', notes)
+  const extractedText = readFileSync(potPath, 'utf8')
+  writeFileSync(potPath, normalizeCatalog(extractedText, appDir, committedDate, true))
+  run('msgmerge', ['--update', '--no-fuzzy-matching', '--backup=none', poPath, potPath], appDir, 'msgmerge', notes)
+  writeFileSync(poPath, normalizeCatalog(readFileSync(poPath, 'utf8'), appDir, committedDate, false))
+  run('msgfmt', ['--check', '-o', '/dev/null', poPath], appDir, 'msgfmt --check', notes)
+  run('php', [PHAR, 'convert-po-files'], appDir, 'convert-po-files', notes)
+
+  const checksums = Object.fromEntries(GENERATED.map(file => [file, sha256(join(appDir, file))]))
+  return { appDir, notes, checksums }
+}
+
+test.describe('native translation extraction workflow', () => {
+  test.skip(!PHAR || !existsSync(PHAR),
+    'Set LIBREFINANCE_TRANSLATIONTOOL_PHAR to the official translationtool.phar path to run native extraction.')
+  test.describe.configure({ mode: 'serial', timeout: 600000 })
+
+  let first = null
+
+  test('catalog: extraction, merge and conversion reproduce the committed catalogs', async ({}, testInfo) => {
+    const notes = []
+    try {
+      first = runPipeline('first', testInfo.outputDir, testInfo.project.outputDir ?? testInfo.outputDir, notes)
+    } finally {
+      await testInfo.attach('extraction-log', { body: notes.join('\n\n'), contentType: 'text/plain' })
+    }
+    const keyWithPlural = entry => keyOf(entry) + '\u0000' + (entry.msgid_plural ?? '')
+    const extracted = parsePo(readFileSync(join(first.appDir, GENERATED[0]), 'utf8'))
+    const committed = loadCatalogs()
+    const idSet = catalog => catalog.entries.filter(entry => entry.msgid !== '').map(keyWithPlural).sort()
+    expect(idSet(extracted), 'extracted msgid/msgid_plural/msgctxt set vs committed POT').toEqual(idSet(committed.pot))
+
+    // Merged translations must be unchanged, with Export CSV, placeholders and plurals kept.
+    const merged = parsePo(readFileSync(join(first.appDir, GENERATED[1]), 'utf8'))
+    const translations = catalog => Object.fromEntries(catalog.entries
+      .filter(isTranslated).map(entry => [keyWithPlural(entry), entry.msgstr]))
+    expect(translations(merged)).toEqual(translations(committed.po))
+    const exportCsv = merged.entries.filter(entry => entry.msgid === 'Export CSV')
+    expect(exportCsv).toHaveLength(1)
+    expect(exportCsv[0].msgstr).toEqual(['Exportar CSV'])
+    for (const entry of merged.entries.filter(isTranslated)) {
+      expect(entry.msgstr.length).toBe(entry.msgid_plural === undefined ? 1 : 2)
+      for (const form of entry.msgstr) expect(tokens(form).join()).toBe(tokens(entry.msgid).join())
+    }
+    expect(merged.header.msgstr[0]).toContain('Plural-Forms: ' + PLURAL_FORMS)
+
+    // Regenerated runtime catalogs equal the committed files.
+    expect(readFileSync(join(first.appDir, 'l10n/pt_BR.json'), 'utf8')).toBe(read('l10n/pt_BR.json'))
+    expect(readFileSync(join(first.appDir, 'l10n/pt_BR.js'), 'utf8')).toBe(read('l10n/pt_BR.js'))
+  })
+
+  test('catalog: regeneration from a second clean copy is deterministic', async ({}, testInfo) => {
+    const baselineNotes = []
+    const secondNotes = []
+    let baseline
+    let second
+    try {
+      const outputRoot = testInfo.project.outputDir ?? testInfo.outputDir
+      baseline = first ?? runPipeline('first', testInfo.outputDir, outputRoot, baselineNotes)
+      second = runPipeline('second', testInfo.outputDir, outputRoot, secondNotes)
+    } finally {
+      await testInfo.attach('extraction-log-second',
+        { body: [...baselineNotes, ...secondNotes].join('\n\n'), contentType: 'text/plain' })
+    }
+    expect(second.checksums).toEqual(baseline.checksums)
+  })
 })

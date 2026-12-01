@@ -410,9 +410,7 @@ final class InvoiceService {
                 'subtotalMinor'=>$totals['baseMinor'],'taxMinor'=>$totals['taxMinor'],
                 'withheldMinor'=>$totals['withheldMinor'],'totalMinor'=>$totals['totalMinor']];
         }catch(\Throwable $e){
-            $concurrent=$this->asConcurrent($e);
-            if($this->db->inTransaction()){$this->db->rollBack();}
-            throw $concurrent;
+            throw $this->abortTransaction($e);
         }
     }
 
@@ -450,9 +448,7 @@ final class InvoiceService {
             return ['id'=>$invoiceId,'number'=>(string)$locked['number'],'status'=>self::REMOVED,
                 'version'=>$plan['nextVersion'],'disposition'=>$plan['disposition']];
         }catch(\Throwable $e){
-            $concurrent=$this->asConcurrent($e);
-            if($this->db->inTransaction()){$this->db->rollBack();}
-            throw $concurrent;
+            throw $this->abortTransaction($e);
         }
     }
 
@@ -461,6 +457,28 @@ final class InvoiceService {
      * failure) against a competing issue/edit/removal means this writer lost
      * the race; report it as the same stale-revision outcome, not a server error.
      */
+    private function abortTransaction(\Throwable $e):\Throwable {
+        $concurrent=$this->asConcurrent($e);
+        if(!$this->db->inTransaction()){return $concurrent;}
+        try{
+            $this->db->rollBack();
+        }catch(\Throwable $rollback){
+            // A deadlock victim was already rolled back by the engine, so the
+            // failed cleanup must not replace the 409 outcome. Any other
+            // cleanup failure (including after a statement-level lock
+            // timeout, where the transaction is still active) propagates.
+            if(!$this->engineEndedTransaction($e)){throw $rollback;}
+        }
+        return $concurrent;
+    }
+
+    private function engineEndedTransaction(\Throwable $e):bool {
+        if(!($e instanceof \OCP\DB\Exception)){return false;}
+        $message=strtolower($e->getMessage());
+        return $e->getReason()===\OCP\DB\Exception::REASON_DEADLOCK
+            ||str_contains($message,'deadlock')||str_contains($message,'could not serialize');
+    }
+
     private function asConcurrent(\Throwable $e):\Throwable {
         if(!($e instanceof \OCP\DB\Exception)){return $e;}
         $reason=$e->getReason();
@@ -611,9 +629,7 @@ final class InvoiceService {
             $this->db->commit();
             return ['id'=>$invoiceId,'status'=>'issued','isFiscalDocument'=>false];
         }catch(\Throwable $e){
-            $concurrent=$this->asConcurrent($e);
-            if($this->db->inTransaction()){$this->db->rollBack();}
-            throw $concurrent;
+            throw $this->abortTransaction($e);
         }
     }
 

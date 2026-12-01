@@ -72,6 +72,12 @@ checkout and do not edit the generated catalogs by hand:
    and the generated JSON and JS files must have identical checksums, for
    example from `sha256sum`.
 
+Source references of the form `specialVueFakeDummyForL10nScript.js:N` in the
+template and the PO files are an artifact of the extractor. It converts the
+Vue templates into one temporary script and cites line numbers in that
+script, so `N` is not a line in a repository file. Use the `#. TRANSLATORS`
+comment, which names the real source file, to locate a message.
+
 Extraction can print unterminated-string warnings for source files. A warning
 does not prove that a message was lost, and it is not fixed by editing a
 catalog. For each warning, open the cited source line. Check that the
@@ -79,6 +85,63 @@ message is still extracted into the template, or fix the source expression in
 a separate, reviewed source change. Record any warning that remains in the
 review notes. Do not report a warning as resolved unless a new extraction no
 longer prints it.
+
+### Catalog validation
+
+`tests/e2e/localization-shell.spec.mjs` contains catalog-consistency tests
+that run in Node, without a browser or login. They parse
+`translationfiles/pt_BR/librefinance.po` (multi-line strings, `msgid_plural`
+and `msgstr[n]`), `translationfiles/templates/librefinance.pot`,
+`l10n/pt_BR.json` and `l10n/pt_BR.js`, and check that:
+
+- every nonempty template message has exactly one PO entry and no
+  `msgctxt`/`msgid` key is duplicated;
+- named placeholders such as `{name}` and printf tokens match between the
+  source message and every translated form, including each plural form;
+- plural entries have the two forms required by
+  `nplurals=2; plural=(n > 1)`, and the PO, JSON and JS catalogs declare it;
+- the translated PO entries equal the JSON and JS runtime catalogs;
+- `Export CSV` maps to `Exportar CSV` in all four catalogs;
+- every `t()` and `n()` message in `src/views/ReportsView.vue` and
+  `src/components/GeneralLedgerReport.vue`, including multi-line calls, has
+  a translation. The failure message lists the untranslated messages.
+
+Run it after the regeneration steps above, for example with
+`npx playwright test tests/e2e/localization-shell.spec.mjs -g catalog`. These
+tests do not replace the checksum comparison in step 5 of the reproducible
+generation procedure, which checks that the template and the catalogs are
+deterministic.
+
+### Native extraction test (opt-in)
+
+The same spec contains a group, `native translation extraction workflow`, that
+automates the procedure above. It is opt-in because `translationtool.phar` is an
+external tool that the repository does not ship. Set
+`LIBREFINANCE_TRANSLATIONTOOL_PHAR` to the phar path; `php`, `msgmerge` and
+`msgfmt` must be on `PATH`. When the variable is unset or the file is missing,
+the group is skipped with an explicit reason. Run it with:
+
+```sh
+LIBREFINANCE_TRANSLATIONTOOL_PHAR=/path/to/translationtool.phar \
+  npx playwright test tests/e2e/localization-shell.spec.mjs -g "native translation extraction"
+```
+
+The test copies the Git-tracked files (using `git ls-files`, keeping working-tree
+edits to them and omitting untracked files) into a fresh directory under the Playwright
+output directory (never `/tmp`), runs `create-pot-files`, normalizes the
+template (SPDX header, repository-relative references, committed
+`POT-Creation-Date`), then runs `msgmerge --update --no-fuzzy-matching`,
+`msgfmt --check` and `convert-po-files`. It asserts that the extracted nonempty
+`msgid`, `msgid_plural` and `msgctxt` set equals the committed template, that
+merged translations are unchanged (including `Export CSV`, named placeholders
+and plural forms), and that the regenerated `l10n/pt_BR.json` and
+`l10n/pt_BR.js` equal the committed files. A second test repeats the pipeline
+from another clean copy and asserts identical SHA-256 checksums for the
+template, PO, JSON and JS files, which replaces the manual step 5.
+
+The extraction output is attached to the test report. Review its warnings as
+described above. The Node catalog tests do not replace this test, and CI runs
+it only when maintainers provide the phar and the variable.
 
 This procedure covers catalog generation only. Browser verification remains a
 separate check in CI.

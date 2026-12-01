@@ -309,7 +309,7 @@ assert_integration_complete() {
 
 if [ "$(printenv LF_BROWSER_DEBUG_ONLY || echo 0)" != 1 ]; then
 # Run native PHP integration suites inside the same Nextcloud PHP runtime.
-for script in basic personal-finance agenda-search-sort spaces advanced governance catalog contact-profile categories companies custom-fields field-studio-v3 ux-enhancements company-logo bank-identity payment-methods currency-rate-history module-toggle-race; do
+for script in basic personal-finance agenda-search-sort spaces advanced governance catalog contact-profile categories companies custom-fields field-studio-v3 ux-enhancements company-logo bank-identity payment-methods currency-rate-history fiscal-periods module-toggle-race; do
   assert_integration_complete "/var/www/html/custom_apps/librefinance/tests/integration/$script.php"
 done
 echo "PASS: Native PHP authorization, ledger, group access and concurrency tests on Nextcloud Server master."
@@ -399,6 +399,7 @@ grep -Eq '^ALL CHECKS PASSED: [1-9][0-9]*$' <<< "$saas_delete_output" || {
 # Exercise the public Nextcloud ISubAdmin contract and current membership.
 if ! native_subadmin_output="$(compose exec -T \
   -e LF_SYNTHETIC_SAAS_NATIVE_SUBADMIN=yes \
+  -e LF_WITH_EXTENSIONS="$LF_WITH_EXTENSIONS" \
   -e LF_TEST_USER_PASS="$LF_TEST_USER_PASS" \
   -e LF_BASE_URL="http://127.0.0.1/index.php/apps/librefinance/api" nextcloud \
   php /var/www/html/custom_apps/librefinance/tests/integration/saas-native-subadmin.php 2>&1)"; then

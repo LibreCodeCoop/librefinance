@@ -675,9 +675,15 @@ $t->checkModule('tombstone keeps stable identity and number', $a, $app, 'GET', $
 $t->checkModule('removed draft leaves active worklist', $a, $app, 'GET', $base . '/invoices?status=draft',
     null, 200, static fn(array $v): bool => count(array_filter($v['invoices'],
         static fn(array $r): bool => (int)$r['id'] === $hid)) === 0);
+$t->checkModule('removed draft leaves unfiltered list', $a, $app, 'GET',
+    $base . '/invoices', null, 200, static fn(array $v): bool =>
+        count(array_filter($v['invoices'], static fn(array $r): bool => (int)$r['id'] === $hid)) === 0);
 $t->checkModule('removed draft leaves unfiltered and attention lists', $a, $app, 'GET',
     $base . '/invoices?status=attention', null, 200, static fn(array $v): bool =>
         count(array_filter($v['invoices'], static fn(array $r): bool => (int)$r['id'] === $hid)) === 0);
+$t->checkModule('malformed expectedVersion is rejected before removal', $a, $app, 'DELETE',
+    $base . '/invoices/' . $hid . '?expectedVersion=invalid', null, 422, static fn(array $v): bool =>
+        ($v['error'] ?? null) === 'invalid_expected_version');
 $t->checkModule('removed draft cannot be issued', $a, $app, 'POST', $base . '/invoices/' . $hid . '/issue',
     null, 409, static fn(array $v): bool => ($v['error'] ?? null) === 'invoice_not_draft');
 $t->checkModule('removed draft cannot be updated', $a, $app, 'PUT', $base . '/invoices/' . $hid,
@@ -693,6 +699,11 @@ $t->record('draft correction and removal leave ledger and obligations unchanged'
 $linkedFor = static fn(int $invoice): int => count(array_filter($t->checkModule('linked obligations', $a,
     'librefinance_obligations', 'GET', $base . '/obligations', null, 200)['obligations'] ?? [],
     static fn(array $row): bool => ($row['linkedInvoiceId'] ?? null) === $invoice));
+$linkedAmountsFor = static fn(int $invoice): array => array_values(array_map(
+    static fn(array $row): int => (int)$row['amount_minor'],
+    array_filter($t->checkModule('linked obligation amounts', $a,
+        'librefinance_obligations', 'GET', $base . '/obligations', null, 200)['obligations'] ?? [],
+        static fn(array $row): bool => ($row['linkedInvoiceId'] ?? null) === $invoice)));
 $raceEdit = $t->checkModule('create draft for issue/edit race', $a, $app, 'POST', $base . '/invoices',
     array_replace($invoicePayload, ['number' => 'RACE-E-' . $tag]), 201);
 $re = (int)$raceEdit['id'];
@@ -707,7 +718,8 @@ $t->record('issue versus edit has a serialized outcome without duplicate obligat
         && ($editResult['code'] === 200
             ? $finalRace['invoice']['total_minor'] === 14400 && $finalRace['invoice']['version'] === 2
             : $finalRace['invoice']['version'] === 1)
-        && $linkedFor($re) === 1)
+        && $linkedFor($re) === 1
+        && $linkedAmountsFor($re) === [$editResult['code'] === 200 ? 14400 : 12000])
     // Permitted outcome: the edit committed first and the stale issuance was rejected.
     || ($editResult['code'] === 200 && $issueResult['code'] === 409
         && $finalRace['invoice']['status'] === 'draft'

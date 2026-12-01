@@ -81,10 +81,23 @@ Kind é customer, vendor ou both. Tax ID é um identificador cadastral, não uma
 `GET /spaces/1/items?afterId=0` lista de forma paginada.
 `POST /spaces/1/items`:
 `{"sku":"SERV-001","name":"Serviço sintético","kind":"service","unitPriceMinor":25000,"description":"Descrição"}`
-Resposta 201: objeto de item com id, sku, name, kind, unit_price_minor, currency e active.
+Resposta 201: objeto de item com id, sku, name, kind, unit_price_minor, currency, active, unit_code, unit_label, sale_price_minor, purchase_price_minor e pricing_mapping (somente leitura, `catalog-item-pricing.v1`).
 `PUT /spaces/1/items/{itemId}`: atualização com sku, name, kind, unitPriceMinor, description e active.
 
-Preços são inteiros em centavos (BRL) no domínio atual, inclusive zero. Estoque, tabelas de preços, unidades de medida e descontos ainda não estão presentes. Os módulos opcionais de fatura comercial e regras genéricas de imposto estão disponíveis, mas não equivalem a controle fiscal certificado ou emissão de nota.
+Unidade e preços separados (mapeamento `catalog-item-pricing.v1`), todos opcionais em `POST` e `PUT`:
+`unitCode` (até 16 caracteres `A-Z 0-9 . _ -`, normalizado para maiúsculas), `unitLabel` (texto aparado de até 40 pontos de código Unicode, sem caracteres de controle),
+`salePriceMinor` e `purchasePriceMinor` (inteiros em centavos, 0 a 9000000000000, na moeda do espaço).
+`unitPriceMinor` continua sendo o preço legado e obrigatório; não é copiado para os preços de venda/compra.
+Semântica: `null` na resposta significa ausente (itens anteriores à migração permanecem com `null`); `0` é gratuito explícito.
+No `PUT`, para os quatro campos, chave omitida preserva o valor armazenado e `null` explícito limpa o valor.
+`unitCode` e `unitLabel` são definidos por strings (texto em branco limpa a unidade para `null`); um valor que não seja string
+(número, booleano, lista) ou fora das regras acima retorna 422 `invalid_unit_code` ou `invalid_unit_label`.
+`salePriceMinor` e `purchasePriceMinor` são definidos por inteiros; strings, decimais, negativos e valores acima do limite
+retornam 422 `invalid_sale_price` ou `invalid_purchase_price`.
+Editar o catálogo não altera linhas de documentos já emitidos, que guardam seus próprios valores. Leitura exige `items.read`;
+escrita exige `items.manage` (403 sem permissão). SKU duplicado retorna 409 `sku_conflict`.
+
+Preços são inteiros em centavos (BRL) no domínio atual, inclusive zero. Estoque, tabelas de preços e descontos ainda não estão presentes. Os módulos opcionais de fatura comercial e regras genéricas de imposto estão disponíveis, mas não equivalem a controle fiscal certificado ou emissão de nota.
 
 ## Extratos bancários
 `GET /spaces/{spaceId}/transactions?bankAccountId=1&status=pending&from=2026-11-01&through=2026-11-30` consulta movimentações importadas no espaço autorizado. As datas de lançamento do extrato (`booking_date`) são inclusivas e independentes: omita `from` ou `through` para deixar o respectivo limite aberto. Use datas ISO gregorianas (`YYYY-MM-DD`); datas inválidas ou intervalo invertido retornam 422.

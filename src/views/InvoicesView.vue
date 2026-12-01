@@ -55,7 +55,7 @@ function commercialStatus(status, kind = chosen.value?.kind || creationKind.valu
 }
 const canReadObligations=computed(()=>w.modulesLoadedFor.value===Number(w.activeId.value)
   &&w.modules.value.some(item=>item.id==='librefinance_obligations'&&item.enabled))
-const { activeId, contacts, accounts, journals, nextBeforeId, loadMore, money, writable, manager }=w
+const { activeId, contacts, contactNextAfterId, loadMoreCatalog, accounts, journals, nextBeforeId, loadMore, money, writable, manager }=w
 const current='librefinance_invoicing'
 const today=new Date().toLocaleDateString('sv-SE')
 const tab=computed(() => props.section === 'taxes' ? 'taxes' : 'invoices')
@@ -158,6 +158,12 @@ const bankChoices=computed(()=>accounts.value.filter(a=>a.is_bank&&a.active)
   .map(a=>({value:a.id,label:a.name})))
 const contactsChoices=computed(()=>contacts.value.filter(c=>c.active)
   .map(c=>({value:c.id,label:c.name})))
+// Keep the draft's current contact selectable even when it is beyond the loaded page.
+const editContactChoices=computed(()=>{
+  const id=Number(editForm.value?.contactId)||0
+  if(!id||contactsChoices.value.some(option=>Number(option.value)===id))return contactsChoices.value
+  return [...contactsChoices.value,{value:id,label:t('librefinance', 'Contact')+' #'+id}]
+})
 const taxChoices=computed(()=>[{value:0,label:t('librefinance', 'No tax')},
   ...taxes.value.map(t=>({value:t.id,label:t.label+' ('+percentDisplay(t.rate_bps)+')'}))])
 // Keep each draft line's current rule selectable even when it is beyond the loaded page.
@@ -785,8 +791,11 @@ function openLinkedObligation() {
         <fieldset :disabled="busy" style="border:0;margin:0;padding:0;min-width:0">
         <h3>{{editTarget.number}}</h3>
         <div class="lf-form-grid">
-          <LfSelect id="lf-edit-contact" v-model="editForm.contactId" :options="contactsChoices"
+          <LfSelect id="lf-edit-contact" v-model="editForm.contactId" :options="editContactChoices"
             :label="t('librefinance', 'Customer or supplier')" />
+          <NcButton v-if="contactNextAfterId" variant="tertiary" @click="loadMoreCatalog('contacts')">
+            {{ t('librefinance', 'Load more contacts') }}
+          </NcButton>
           <NcTextField v-model="editForm.country" :label="t('librefinance', 'Country (ISO 2, required)')" maxlength="2" required />
           <NcTextField v-model="editForm.region" :label="t('librefinance', 'Region (optional)')" maxlength="32" />
           <LfDateField id="lf-edit-date" v-model="editForm.issueOn" :label="t('librefinance', 'Issue date')" />
