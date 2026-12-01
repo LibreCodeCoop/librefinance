@@ -367,7 +367,15 @@ async function submit() {
   } catch (e) {
     problem.value = financeError(e)
     // A partial multi-step edit may already be stored; show the real state.
-    await refreshCurrent({ preserveView: true }).catch(() => {})
+    const refreshed = await refreshCurrent({ preserveView: true }).then(() => true, () => false)
+    // Reconcile the open editor with the stored state so a retry compares the
+    // requested parent/kind with what is really stored, not a stale baseline.
+    const current = refreshed && dialog.value && form.value.id
+      ? accounts.value.find(item => Number(item.id) === Number(form.value.id)) : null
+    if (current) {
+      form.value.originalParentId = current.parent_id ? String(current.parent_id) : '0'
+      form.value.originalGroup = isGroup(current)
+    }
   } finally { working.value = false }
 }
 </script>
