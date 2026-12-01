@@ -52,45 +52,54 @@ verifica segurança, parâmetros, consentimento IA e leitura MCP.
 
 ### Extrator nativo (piloto do histórico de taxas)
 
-O extrator oficial `nextcloud/openapi-extractor` ^1.9 (v1.9.1, PHP 8.3) está
-isolado em `vendor-bin/openapi-extractor` (composer.json e composer.lock
-próprios); não é dependência de runtime. O piloto cobre apenas as três
-operações de `RateHistoryController`, todas com
-`#[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]`, PHPDoc
-`JSONResponse<status, tipo, cabeçalhos>` e tipos compartilhados em
-`lib/ResponseDefinitions.php` (nome `LibreFinance<Domínio><Forma>`; o primeiro
-grupo adaptado é dono do tipo e os demais o importam com
-`@psalm-import-type`). Rotas, métodos, parâmetros, status e corpos JSON não
-mudam; não há conversão para OCS.
+O pacote oficial `nextcloud/openapi-extractor` está isolado em
+`vendor-bin/openapi-extractor`, com dependências travadas no composer.lock
+e sem dependência de runtime. Os controllers declaram os atributos
+`OpenAPI`, os parâmetros, os status e os tipos de resposta em PHPDoc;
+`lib/ResponseDefinitions.php` define os tipos compartilhados
+`LibreFinance<Domínio><Forma>`, importados por `@psalm-import-type`.
+O padrão é o mesmo do LibreSign: o comando oficial `generate-spec`
+é a fonte da especificação nativa.
 
-Comandos (a partir de uma projeção descartável com `appinfo/`, o controller
-do piloto e `lib/ResponseDefinitions.php`; nunca no diretório real do app):
+Para executar o piloto e os testes de contrato:
 
 ```sh
 composer install --working-dir=vendor-bin/openapi-extractor
-vendor-bin/openapi-extractor/vendor/bin/generate-spec <projeção> <saída>.json
+npm ci --include=dev
+composer openapi:pilot
 ```
 
-Sem `--allow-missing-docs` e sem `continue-on-error`. A saída deve conter
-`GET /api/spaces/{spaceId}/exchange-rates`,
-`GET /api/spaces/{spaceId}/exchange-rates/{rateId}/preview` e
-`POST /api/spaces/{spaceId}/exchange-rates`. A saída do piloto é só
-evidência: não substitui nem publica `openapi.json`.
+O extrator 1.9.1 não oferece filtro de controller. Por isso, somente
+durante a migração, o teste `tests/openapi/native-pilot.mjs` copia o
+controller de taxas, sua classe base, as definições de resposta e o
+manifesto para um diretório temporário descartável do sistema. Executa
+`generate-spec` diretamente, em modo estrito, sem modificar os
+controllers, sem ignorar documentação ausente e sem escrever no
+`openapi.json` público. A CI executa esse teste. O teste valida a
+especificação gerada, a identidade das três operações no inventário
+de rotas, os parâmetros, os status e os campos essenciais dos contratos.
 
-Transição e passagem para os demais grupos: o `openapi.json` completo e o
-gerador atual (`composer openapi:check`) e o CI continuam autoritativos. Cada
-grupo restante é adaptado em PR próprio, validado pela mesma projeção
-estrita e comparado com o `openapi.json` vigente (rotas, métodos, parâmetros,
-formatos e erros) e com o comportamento HTTP instalado. Pendentes: rotas de
-administração (`SCOPE_ADMINISTRATION`), rotas binárias/não JSON (logos,
-exportações) com tipos de resposta próprios, e exclusão explícita das páginas
-HTML (`SCOPE_IGNORE`). Somente quando todos os grupos passarem haverá um
-único corte determinístico: gerar a especificação nativa completa, comparar,
-substituir `openapi.json` e remover o gerador personalizado no mesmo PR, sem
-manter dois geradores permanentes.
+A suíte HTTP instalada `tests/integration/currency-rate-history.php`
+continua obrigatória para comprovar comportamento, autorização,
+validação e respostas reais. O piloto não prova paridade completa:
+o legado registra 201 para criação de taxa (o HTTP retorna 200), marca
+`sourceMinor` obrigatório (o PHP aceita ausência e o serviço rejeita com
+422) e omite 401. O extrator também gera a descrição de autenticação e
+o cabeçalho OCS-APIRequest conforme suas convenções; a equivalência
+desses metadados, nulabilidade, limites e demais restrições do contrato
+público deve ser verificada antes do corte final. Não alteramos URLs,
+envelopes, métodos nem autenticação para acomodar o extrator.
 
-Verificação HTTP em Nextcloud instalado do piloto ainda é obrigatória e não
-foi executada nesta alteração.
+Nas issues #184 a #187, adaptar os controllers e tipos de cada domínio
+e validar os grupos com o extrator oficial. Usar os escopos nativos,
+incluindo administração e exclusão explícita de páginas HTML, e os tipos
+de resposta binária quando aplicáveis. Não adicionar modos, parsers
+ou funções de geração ao script legado; apenas manter os dados mínimos
+de contrato das rotas durante a transição. Na issue #188, verificar a
+paridade de todas as rotas e respostas na revisão integrada, substituir
+o comando Composer e a CI por `generate-spec` sobre o aplicativo real,
+versionar a saída completa e remover o gerador e o teste de projeção
+transitórios. Não publicar uma especificação incompleta.
 
 ### Limites
 
@@ -99,9 +108,10 @@ foi executada nesta alteração.
 - Seis operações críticas têm respostas tipadas (lançamento, resultado,
   fluxo de caixa, prévia/solicitação de IA e MCP). As demais ainda utilizam
   o objeto genérico `JsonObject`. Faltam tipagem e exemplos completos de
-  cada saída, respostas OCS versionadas e a futura adoção do extrator
-  oficial do Nextcloud, incluindo validação automática de respostas HTTP
-  reais contra os respectivos esquemas.
+  cada saída, respostas OCS versionadas e a adoção do extrator oficial do
+  Nextcloud nos demais grupos (somente o histórico de taxas é piloto
+  nativo), incluindo validação automática de respostas HTTP reais contra
+  os respectivos esquemas.
 - Não há garantia de estabilidade da API antes de versão 1.0, nem uma
   implementação de todos os endpoints do ERP de origem.
 - O HTTP MCP é apenas o subconjunto stateless 2025-06-18 documentado

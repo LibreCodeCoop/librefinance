@@ -410,6 +410,18 @@ wrong-source snapshot returns the same 404 as a missing/foreign ID.
 Without these parameters the backward-compatible historical preview is
 unchanged. The selection result is not a posting authorization.
 
+#### Native OpenAPI pilot for these three operations
+
+The official Nextcloud extractor is exercised by `composer openapi:pilot`
+in CI; see [OPENAPI.md](OPENAPI.md#extrator-nativo-piloto-do-histórico-de-taxas).
+The strict pilot compares the generated operation inventory and checks key
+request and response contracts. The installed
+`tests/integration/currency-rate-history.php` suite independently verifies
+real HTTP behavior. Recording returns 200 for new and replayed quotes;
+the public legacy specification remains authoritative during the transition
+and has known discrepancies described in OPENAPI.md. Native generation
+does not change the API or replace the complete public specification yet.
+
 ## Proposed versioned monetary contract
 
 The [functional/original currency design](SCHEMA.md#proposed-functional-and-original-currency-ledger-contract-v2)
