@@ -162,7 +162,18 @@ operações são:
 Essas rotas usam `#[NoAdminRequired]` e verificam o administrador da
 instância no serviço (`GovernanceService`); delegados de grupo não podem
 chamá-las. O escopo muda apenas a documentação gerada: não remover
-`#[NoAdminRequired]` nem alterar a autorização. As demais rotas de
+`#[NoAdminRequired]` nem alterar a autorização.
+
+*Arquivos gerados por escopo.* Com mais de um escopo, o extrator grava o
+escopo padrão em `openapi.json` e cada escopo não padrão em arquivo próprio
+com sufixo (`openapi-<escopo>.json`, por exemplo
+`openapi-administration.json`), além de um arquivo agregado com todos os
+escopos (`openapi-full.json`, convenção do extrator oficial; confirmar os
+nomes exatos na versão travada no composer.lock). Portanto, versionar
+somente `openapi.json` omitiria as rotas de `GovernanceController`. A
+issue #188 deve versionar todos os arquivos gerados e garantir que a
+especificação completa (todas as rotas, inclusive `/api/admin/...`) esteja
+presente antes do corte; nenhuma publicação parcial. As demais rotas de
 `GovernanceController` (`GET /api/governance/capabilities` e
 `GET /api/spaces/{spaceId}/governance`) ficam no escopo padrão. Os 401/403/404/422
 reais de cada rota devem constar como status tipados.
@@ -180,9 +191,12 @@ mesma URL:
 | `BankAccountLogoController` | idem | GET (`image`) | idem ao logo da empresa |
 
 O GET retorna `Response` e é `#[NoCSRFRequired]`. Declarar o tipo binário
-(`@return DataDisplayResponse<Http::STATUS_OK, array{Content-Type: string,
-Cache-Control: string, X-Content-Type-Options: string}>`, com os tipos de
-conteúdo de imagem realmente aceitos pelo serviço) e documentar o erro
+(`@return DataDisplayResponse<Http::STATUS_OK, array{Content-Type:
+'image/png'|'image/jpeg'|'image/webp', Cache-Control: string,
+X-Content-Type-Options: string}>`). O extrator só lê tipos MIME de valores
+literais; `string` geraria `*/*`. Os literais são os três formatos aceitos
+pelos serviços de logo; conferir que o conteúdo gerado da resposta
+corresponde a eles. Documentar o erro
 JSON separadamente, em vez de usar `JsonObject`. Os formatos efetivos do
 retorno de `upload` e `remove` devem ser lidos nos serviços
 `CompanyLogoService` e `BankAccountLogoService` e cobertos pelos testes
