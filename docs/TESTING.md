@@ -173,6 +173,53 @@ pré-release exige uma avaliação separada de equivalência de esquema,
 instalação limpa e dos caminhos de atualização suportados. Em uma release
 pública, não reescrever migrations já distribuídas.
 
+### Runbook de qualificação de restauração (ensaio descartável)
+
+Escopo: ensaio repetível e independente de release, **somente com dados
+sintéticos e ambientes descartáveis**. Não é backup de produção, não cria
+infraestrutura de backup, não ativa produção e não certifica o produto.
+
+Estado atual, sem alegar o que não existe: `tests/ci/upgrade-import.sh` prova
+upgrade (SQLite, PostgreSQL e MariaDB via `LF_TEST_DATABASE`), mas **não
+executa backup nem restauração**. Sucesso de upgrade não é prova de
+recuperabilidade. Ainda não há automação de restauração em CI; o roteiro
+abaixo é manual e reutiliza as mesmas instalações isoladas.
+
+1. **Origem descartável.** Instale uma instância isolada (compose de
+   `tests/ci`, volumes únicos) e crie, pela API, ao menos dois livros com
+   lançamentos, obrigações, evidências de extrato, mapeamentos de importação
+   e concessões (incluindo uma revogada). Use apenas valores sintéticos
+   determinísticos.
+2. **Referência independente antes do backup.** Calcule fora da aplicação
+   (não a partir do resultado a verificar) IDs, referências, saldos em
+   centavos exatos por livro e hashes SHA-256 das evidências originais. Para
+   os registros históricos use o snapshot de linhas
+   `tests/ci/upgrade-snapshot.php` (saída ordenada e comparável byte a byte).
+3. **Backup.** Com escritas pausadas (modo de manutenção), copie juntos o
+   banco, o diretório de dados e `config/config.php` da instância
+   descartável, usando o procedimento suportado pelo motor (`pg_dump`,
+   `mysqldump` ou cópia do arquivo SQLite) e registre as revisões do
+   Nextcloud e do aplicativo.
+4. **Restauração separada.** Restaure em outra instância/volume, nunca sobre
+   a original, com as mesmas versões; execute `occ upgrade` somente se a
+   versão do código diferir. Não faça rollback destrutivo de registros não
+   relacionados.
+5. **Comparação.** Na instância restaurada confirme: o snapshot de linhas é
+   idêntico; contagens, saldos exatos e hashes das evidências coincidem com
+   a referência do passo 2; proprietários e concessões ativas/revogadas
+   continuam impostos pelo servidor (acesso negado a outro livro e a
+   concessões revogadas); a repetição de uma gravação com a mesma chave de
+   idempotência devolve o registro existente, sem duplicar lançamentos.
+6. **Evidência.** Guarde apenas a referência sintética, as saídas de
+   comparação e o motor/versões usados. Combinações não executadas devem
+   ser declaradas como não verificadas, não como suportadas.
+
+Lacunas conhecidas: automação do passo 3–5 em CI e fixtures sintéticas de
+lançamentos, obrigações e evidências de extrato no seed de upgrade
+dependem de alterar `tests/ci/upgrade-import.sh` e de novos arquivos de
+teste, fora do escopo desta alteração. Os critérios de aceite do issue #202
+sobre restauração real automatizada seguem, portanto, **pendentes**.
+
 ## Contratos OpenAPI
 
 ```sh
