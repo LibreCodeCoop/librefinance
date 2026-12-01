@@ -47,6 +47,42 @@ repository-relative. Translate each new source message in the PO catalog,
 review placeholders and plurals, and commit the generated runtime catalogs
 alongside their sources. Do not edit generated catalogs independently.
 
+### Reproducible generation
+
+Use `msgmerge --update --no-fuzzy-matching` so that a changed source message
+never inherits a fuzzy translation from a similar message; a new message stays
+untranslated until a person translates it. Run this procedure in a clean
+checkout and do not edit the generated catalogs by hand:
+
+1. Run `create-pot-files`, then normalize the template before comparing or
+   committing it. Restore the SPDX header that the tool does not keep. Replace
+   any temporary absolute source reference with the repository-relative path.
+   Set `POT-Creation-Date` to the value already committed, so the generation
+   timestamp does not create a diff. Change no `msgid`, `msgid_plural`,
+   `msgctxt` or `msgstr`.
+2. Run `msgmerge --update --no-fuzzy-matching` on each PO file and normalize it
+   the same way. Then run `msgfmt --check` on each PO file.
+3. Run `convert-po-files`. It rewrites `l10n/pt_BR.json` and `l10n/pt_BR.js`.
+4. Compare the set of nonempty `msgid` values in the template before and after
+   extraction. Compare the translated entries before and after the merge. Only
+   intentional source changes should add, remove or change entries. Keep every
+   existing translation, including `Export CSV`, with its named placeholders
+   and plural forms.
+5. Repeat steps 1 to 3 from a clean checkout. The normalized PO and POT files
+   and the generated JSON and JS files must have identical checksums, for
+   example from `sha256sum`.
+
+Extraction can print unterminated-string warnings for source files. A warning
+does not prove that a message was lost, and it is not fixed by editing a
+catalog. For each warning, open the cited source line. Check that the
+message is still extracted into the template, or fix the source expression in
+a separate, reviewed source change. Record any warning that remains in the
+review notes. Do not report a warning as resolved unless a new extraction no
+longer prints it.
+
+This procedure covers catalog generation only. Browser verification remains a
+separate check in CI.
+
 For browser verification, change the Nextcloud account language and check
 the same workspace and navigation route in both languages. The focused
 Playwright test in `tests/e2e/localization-shell.spec.mjs` checks native

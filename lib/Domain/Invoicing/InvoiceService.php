@@ -297,47 +297,9 @@ final class InvoiceService {
         $number=strtoupper(trim($number));
         if(!preg_match('~^[A-Z0-9_./:-]{2,80}$~',$number)){throw new DomainException('invalid_invoice_number');}
         if(!in_array($kind,['invoice','bill'],true)){throw new DomainException('invalid_invoice_kind');}
-        $country=strtoupper(trim($country));
-        $region=$region!==null && trim($region)!==''?strtoupper(trim($region)):null;
-        if(!preg_match('/^[A-Z]{2}$/',$country)
-            ||($region!==null && !preg_match('/^[A-Z0-9-]{1,32}$/',$region))){
-            throw new DomainException('invalid_invoice_jurisdiction');
-        }
-        self::date($issueOn);self::date($dueOn);
-        if($dueOn<$issueOn){throw new DomainException('invalid_invoice_period');}
-        if($contactId<=0){throw new DomainException('contact_required');}
-        $this->finance->requireActiveContact($spaceId,self::MODULE,$contactId);
-        if(count($lines)<1 || count($lines)>20){throw new DomainException('invalid_invoice_lines');}
-        $details=[];$totals=['baseMinor'=>0,'taxMinor'=>0,'withheldMinor'=>0,'totalMinor'=>0];
-        foreach($lines as $index=>$line){
-            if(!is_array($line)){throw new DomainException('invalid_invoice_lines');}
-            $description=trim((string)($line['description']??''));
-            $quantity=$line['quantity']??null;
-            $unitPrice=$line['unitPriceMinor']??null;
-            $taxId=$line['taxRuleId']??null;
-            if($description==='' || mb_strlen($description)>255
-                || !is_int($quantity) || !is_int($unitPrice)
-                || ($taxId!==null && (!is_int($taxId) || $taxId<=0))){
-                throw new DomainException('invalid_invoice_lines');
-            }
-            $rule=$taxId!==null?$this->taxes->ruleForDate($spaceId,$taxId,$issueOn,$country,$region):null;
-            $calculated=TaxCalculator::calculate($quantity,$unitPrice,$rule);
-            foreach($totals as $key=>$current){
-                $value=$current+$calculated[$key];
-                if($value>TaxCalculator::MAX_MINOR){throw new DomainException('invalid_invoice_total');}
-                $totals[$key]=$value;
-            }
-            $details[]=[
-                'line_no'=>$index+1,'description'=>$description,'quantity'=>$quantity,
-                'unit_price_minor'=>$unitPrice,'tax_rule_id'=>$taxId,
-                'tax_snapshot'=>$rule!==null?json_encode($rule,JSON_THROW_ON_ERROR):null,
-                'base_minor'=>$calculated['baseMinor'],'tax_minor'=>$calculated['taxMinor'],
-                'withheld_minor'=>$calculated['withheldMinor'],'total_minor'=>$calculated['totalMinor'],
-            ];
-        }
-        if($totals['totalMinor']<=0){throw new DomainException('invalid_invoice_total');}
-        $currency=$this->finance->currency($spaceId,self::MODULE);
-        $custom=$this->customFields->validateValues($spaceId,$customFields,true,0,$kind);
+        ['country'=>$country,'region'=>$region,'details'=>$details,'totals'=>$totals,
+            'currency'=>$currency,'custom'=>$custom]=$this->prepareDraft($spaceId,$kind,0,true,
+            $contactId,$issueOn,$dueOn,$lines,$country,$region,$customFields);
         $this->db->beginTransaction();
         try{
             $this->insert('lfi_invoices',[
@@ -368,6 +330,142 @@ final class InvoiceService {
             }
             throw $e;
         }
+    }
+
+    /**
+     * Revisioned correction of a draft. Validation is shared with create();
+     * the number, kind and document ID (source identity) never change.
+     *
+     * @param list<array<string,mixed>> $lines
+     */
+    public function update(int $spaceId,int $invoiceId,int $expectedVersion,int $contactId,
+        string $issueOn,string $dueOn,array $lines,string $country,?string $region=null,
+        array $customFields=[]):array {
+        $this->finance->requireModuleCapability($spaceId, self::MODULE, 'invoice.manage');
+        $current=$this->find($spaceId,$invoiceId);
+        if(!$current){throw new DomainException('invoice_not_found');}
+        InvoiceDraftRevision::assertEditable($current,$expectedVersion);
+        $kind=(string)$current['kind'];
+        ['country'=>$country,'region'=>$region,'details'=>$details,'totals'=>$totals,
+            'currency'=>$currency,'custom'=>$custom]=$this->prepareDraft($spaceId,$kind,$invoiceId,false,
+            $contactId,$issueOn,$dueOn,$lines,$country,$region,$customFields);
+        $this->db->beginTransaction();
+        try{
+            $locked=$this->find($spaceId,$invoiceId);
+            if(!$locked){throw new DomainException('invoice_not_found');}
+            $next=InvoiceDraftRevision::assertEditable($locked,$expectedVersion);
+            // Compare-and-swap shared with issue(): exactly one of an edit and
+            // an issue can move this draft version.
+            $q=$this->db->getQueryBuilder();
+            $affected=$q->update('lfi_invoices')
+                ->set('contact_id',$q->createNamedParameter($contactId,IQueryBuilder::PARAM_INT))
+                ->set('currency',$q->createNamedParameter($currency))
+                ->set('issue_on',$q->createNamedParameter($issueOn))
+                ->set('due_on',$q->createNamedParameter($dueOn))
+                ->set('country',$q->createNamedParameter($country))
+                ->set('region',$q->createNamedParameter($region,$region===null?IQueryBuilder::PARAM_NULL:IQueryBuilder::PARAM_STR))
+                ->set('subtotal_minor',$q->createNamedParameter($totals['baseMinor'],IQueryBuilder::PARAM_INT))
+                ->set('tax_minor',$q->createNamedParameter($totals['taxMinor'],IQueryBuilder::PARAM_INT))
+                ->set('withheld_minor',$q->createNamedParameter($totals['withheldMinor'],IQueryBuilder::PARAM_INT))
+                ->set('total_minor',$q->createNamedParameter($totals['totalMinor'],IQueryBuilder::PARAM_INT))
+                ->set('version',$q->createNamedParameter($next,IQueryBuilder::PARAM_INT))
+                ->where($q->expr()->eq('space_id',$q->createNamedParameter($spaceId,IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('id',$q->createNamedParameter($invoiceId,IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('status',$q->createNamedParameter(InvoiceDraftRevision::DRAFT_STATUS)))
+                ->andWhere($q->expr()->eq('version',$q->createNamedParameter($expectedVersion,IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->isNull('issued_at'))
+                ->executeStatement();
+            if($affected!==1){throw new DomainException('invoice_concurrent_change');}
+            $d=$this->db->getQueryBuilder();
+            $d->delete('lfi_invoice_lines')
+                ->where($d->expr()->eq('space_id',$d->createNamedParameter($spaceId,IQueryBuilder::PARAM_INT)))
+                ->andWhere($d->expr()->eq('invoice_id',$d->createNamedParameter($invoiceId,IQueryBuilder::PARAM_INT)))
+                ->executeStatement();
+            foreach($details as $line){
+                $this->insert('lfi_invoice_lines',['space_id'=>$spaceId,'invoice_id'=>$invoiceId]+$line);
+            }
+            $this->customFields->saveValues($spaceId,$invoiceId,$custom,$kind);
+            $this->audit($spaceId,$invoiceId,'invoice.draft_updated');
+            $this->db->commit();
+            return ['id'=>$invoiceId,'number'=>(string)$locked['number'],'status'=>'draft',
+                'version'=>$next,'currency'=>$currency,'country'=>$country,'region'=>$region,
+                'subtotalMinor'=>$totals['baseMinor'],'taxMinor'=>$totals['taxMinor'],
+                'withheldMinor'=>$totals['withheldMinor'],'totalMinor'=>$totals['totalMinor']];
+        }catch(\Throwable $e){$this->db->rollBack();throw $e;}
+    }
+
+    /**
+     * Shared draft validation for create() and update(); performs no writes.
+     *
+     * @param list<array<string,mixed>> $lines
+     * @return array<string,mixed>
+     */
+    private function prepareDraft(int $spaceId,string $kind,int $entityId,bool $isNew,
+        int $contactId,string $issueOn,string $dueOn,array $lines,string $country,
+        ?string $region,array $customFields):array {
+        $country=strtoupper(trim($country));
+        $region=$region!==null && trim($region)!==''?strtoupper(trim($region)):null;
+        if(!preg_match('/^[A-Z]{2}$/',$country)
+            ||($region!==null && !preg_match('/^[A-Z0-9-]{1,32}$/',$region))){
+            throw new DomainException('invalid_invoice_jurisdiction');
+        }
+        self::date($issueOn);self::date($dueOn);
+        if($dueOn<$issueOn){throw new DomainException('invalid_invoice_period');}
+        if($contactId<=0){throw new DomainException('contact_required');}
+        $this->finance->requireActiveContact($spaceId,self::MODULE,$contactId);
+        if(count($lines)<1 || count($lines)>20){throw new DomainException('invalid_invoice_lines');}
+        $details=[];$totals=['baseMinor'=>0,'taxMinor'=>0,'withheldMinor'=>0,'totalMinor'=>0];
+        foreach($lines as $index=>$line){
+            if(!is_array($line)){throw new DomainException('invalid_invoice_lines');}
+            $description=trim((string)($line['description']??''));
+            $quantity=$line['quantity']??null;
+            $unitPrice=$line['unitPriceMinor']??null;
+            $taxId=$line['taxRuleId']??null;
+            if($description==='' || mb_strlen($description)>255
+                || !is_int($quantity) || !is_int($unitPrice)
+                || ($taxId!==null && (!is_int($taxId) || $taxId<=0))){
+                throw new DomainException('invalid_invoice_lines');
+            }
+            $taxIds=$line['taxRuleIds']??null;
+            $discount=$line['discountMinor']??null;
+            if(($taxIds!==null || $discount!==null) && $taxId!==null){
+                throw new DomainException('unsupported_tax_combination');
+            }
+            if($taxIds!==null || $discount!==null){
+                // Opt-in v1 multi-component contract; legacy lines never reach it.
+                if(($taxIds!==null && !is_array($taxIds)) || ($discount!==null && !is_int($discount))){
+                    throw new DomainException('invalid_invoice_lines');
+                }
+                $rules=$this->taxes->rulesForDate($spaceId,$taxIds??[],$issueOn,$country,$region);
+                $calculated=TaxCalculator::calculateComponents($quantity,$unitPrice,$discount??0,$rules);
+                $rule=null;
+                $snapshot=json_encode(['contractVersion'=>$calculated['contractVersion'],
+                    'isFiscalDocument'=>false,'grossMinor'=>$calculated['grossMinor'],
+                    'discountMinor'=>$calculated['discountMinor'],
+                    'rules'=>$rules,'components'=>$calculated['components']],JSON_THROW_ON_ERROR);
+            } else {
+                $rule=$taxId!==null?$this->taxes->ruleForDate($spaceId,$taxId,$issueOn,$country,$region):null;
+                $calculated=TaxCalculator::calculate($quantity,$unitPrice,$rule);
+                $snapshot=$rule!==null?json_encode($rule,JSON_THROW_ON_ERROR):null;
+            }
+            foreach($totals as $key=>$current){
+                $value=$current+$calculated[$key];
+                if($value>TaxCalculator::MAX_MINOR){throw new DomainException('invalid_invoice_total');}
+                $totals[$key]=$value;
+            }
+            $details[]=[
+                'line_no'=>$index+1,'description'=>$description,'quantity'=>$quantity,
+                'unit_price_minor'=>$unitPrice,'tax_rule_id'=>$taxId,
+                'tax_snapshot'=>$snapshot,
+                'base_minor'=>$calculated['baseMinor'],'tax_minor'=>$calculated['taxMinor'],
+                'withheld_minor'=>$calculated['withheldMinor'],'total_minor'=>$calculated['totalMinor'],
+            ];
+        }
+        if($totals['totalMinor']<=0){throw new DomainException('invalid_invoice_total');}
+        $currency=$this->finance->currency($spaceId,self::MODULE);
+        $custom=$this->customFields->validateValues($spaceId,$customFields,$isNew,$entityId,$kind);
+        return ['country'=>$country,'region'=>$region,'details'=>$details,'totals'=>$totals,
+            'currency'=>$currency,'custom'=>$custom];
     }
 
     public function issue(int $spaceId,int $invoiceId):array {
