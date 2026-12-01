@@ -170,10 +170,19 @@ com sufixo (`openapi-<escopo>.json`, por exemplo
 `openapi-administration.json`), além de um arquivo agregado com todos os
 escopos (`openapi-full.json`, convenção do extrator oficial; confirmar os
 nomes exatos na versão travada no composer.lock). Portanto, versionar
-somente `openapi.json` omitiria as rotas de `GovernanceController`. A
-issue #188 deve versionar todos os arquivos gerados e garantir que a
-especificação completa (todas as rotas, inclusive `/api/admin/...`) esteja
-presente antes do corte; nenhuma publicação parcial. As demais rotas de
+somente `openapi.json` omitiria as rotas de `GovernanceController`.
+Versionar os três arquivos não altera o conteúdo de `openapi.json`: o
+OCS API Viewer lê `openapi.json` na raiz do aplicativo, então a
+especificação completa é `openapi-full.json` e o Viewer só a exibirá se
+receber esse agregado. A issue #188 deve (1) versionar todos os arquivos
+gerados; (2) definir explicitamente qual arquivo o Viewer carrega e como
+recebe o agregado (por exemplo, gerando o `openapi.json` publicado a
+partir do conteúdo de `openapi-full.json`, ou configurando o Viewer para
+`openapi-full.json`, conforme o suporte da versão do Viewer e do
+extrator travada); e (3) incluir uma verificação automática de que a
+entrada real do Viewer contém todas as rotas, inclusive `/api/admin/...`,
+comparando-a com o inventário de rotas. Nenhuma publicação parcial
+antes do corte. As demais rotas de
 `GovernanceController` (`GET /api/governance/capabilities` e
 `GET /api/spaces/{spaceId}/governance`) ficam no escopo padrão. Os 401/403/404/422
 reais de cada rota devem constar como status tipados.
