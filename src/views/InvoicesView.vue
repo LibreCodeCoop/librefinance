@@ -22,7 +22,7 @@ import LfDateField from '../components/LfDateField.vue'
 import CashPaymentDialog from '../components/CashPaymentDialog.vue'
 import InvoiceDuplicateCandidates from '../components/InvoiceDuplicateCandidates.vue'
 import { financeApi, financeError } from '../services/api.js'
-import { ledgerLocale } from '../money.js'
+import { ledgerLocale, parseContextMoney } from '../money.js'
 import { formatLedgerDate } from '../date.js'
 const taxRatePlaceholder = new Intl.NumberFormat(ledgerLocale(), { minimumFractionDigits: 2 }).format(0)
 const percentDisplay = value => new Intl.NumberFormat(ledgerLocale(), { style: 'percent', minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Number(value)/10000)
@@ -403,10 +403,10 @@ async function reloadEdit() {
     const response=await financeApi(current,activeId.value,'/invoices/'+id)
     if(session!==editSession)return
     if(response.invoice.status!=='draft'){
-      closeEdit();error.value=draftErrorMessages().invoice_not_draft;await load();return
+      closeEdit();await load();error.value=draftErrorMessages().invoice_not_draft;return
     }
     if(!linesEditable(response.lines)){
-      closeEdit();error.value=t('librefinance', 'This draft uses several tax components and cannot be edited here.');await load();return
+      closeEdit();await load();error.value=t('librefinance', 'This draft uses several tax components and cannot be edited here.');return
     }
     fillEdit(response.invoice,response.lines)
     editStale.value=false
@@ -429,7 +429,7 @@ async function saveEdit() {
   try{
     const lines=form.lines.map(line=>({
       description:line.description.trim(),quantity:Number(line.quantity),
-      unitPriceMinor:w.parseMoney(line.price),
+      unitPriceMinor:parseContextMoney(line.price,w.space.value,[],{allowZero:true}),
       taxRuleId:Number(line.taxRuleId)||null,
     }))
     await financeApi(current,activeId.value,'/invoices/'+id,'PUT',{
