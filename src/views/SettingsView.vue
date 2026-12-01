@@ -165,6 +165,8 @@ async function fiscalCall(path, method, body) {
   if (fiscalBusy.value) return false
   fiscalBusy.value = true
   fiscalProblem.value = ''
+  const initiatingForm = fiscalForm.value
+  const initiatingDelete = fiscalDelete.value
   try {
     await financeApi('librefinance', activeId.value, path, method, body)
     await loadFiscal()
@@ -173,8 +175,9 @@ async function fiscalCall(path, method, body) {
     const message = fiscalError(e)
     if (e.response?.data?.error === 'revision_conflict') {
       // Targets hold pre-refresh revisions; require reopening from the refreshed list.
-      fiscalForm.value = null
-      fiscalDelete.value = null
+      // Clear only the dialogs that initiated this request; keep replacements.
+      if (fiscalForm.value === initiatingForm) fiscalForm.value = null
+      if (fiscalDelete.value === initiatingDelete) fiscalDelete.value = null
       await loadFiscal()
     }
     fiscalProblem.value = message
