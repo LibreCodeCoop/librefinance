@@ -17,7 +17,7 @@ use OCP\Migration\SimpleMigrationStep;
  * (mapping catalog-item-pricing.v1). Existing rows keep NULL, meaning
  * "missing"; the legacy unit_price_minor is neither modified nor copied.
  */
-final class Version002000Date20261201145336 extends SimpleMigrationStep {
+final class Version002100Date20261201162218 extends SimpleMigrationStep {
     public function changeSchema(IOutput $output, Closure $schemaClosure, array $options): ?ISchemaWrapper {
         $schema = $schemaClosure();
         $table = $schema->getTable('lf_items');

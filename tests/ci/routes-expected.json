@@ -794,6 +794,56 @@
       "path": "/apps/librefinance/api/spaces/{spaceId}/exchange-rates/{rateId}/preview",
       "request": "GET",
       "route": "librefinance.ratehistory.preview"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/fiscal-years",
+      "request": "GET",
+      "route": "librefinance.fiscalperiod.index"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/fiscal-years",
+      "request": "POST",
+      "route": "librefinance.fiscalperiod.createyear"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/fiscal-years/{yearId}",
+      "request": "PUT",
+      "route": "librefinance.fiscalperiod.updateyear"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/fiscal-years/{yearId}",
+      "request": "DELETE",
+      "route": "librefinance.fiscalperiod.deleteyear"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/fiscal-years/{yearId}/prepare",
+      "request": "POST",
+      "route": "librefinance.fiscalperiod.prepareyear"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/fiscal-years/{yearId}/reopen",
+      "request": "POST",
+      "route": "librefinance.fiscalperiod.reopenyear"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/fiscal-years/{yearId}/periods",
+      "request": "POST",
+      "route": "librefinance.fiscalperiod.createperiod"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/fiscal-periods/lookup",
+      "request": "GET",
+      "route": "librefinance.fiscalperiod.lookup"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/fiscal-periods/{periodId}",
+      "request": "PUT",
+      "route": "librefinance.fiscalperiod.updateperiod"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/fiscal-periods/{periodId}",
+      "request": "DELETE",
+      "route": "librefinance.fiscalperiod.deleteperiod"
     }
   ],
   "librefinance_nfse": [
