@@ -461,18 +461,15 @@ unchanged. The selection result is not a posting authorization.
 
 #### Native OpenAPI pilot for these three operations
 
-The three exchange-rate operations are the pilot of the official Nextcloud
-extractor (see [OPENAPI.md](OPENAPI.md#extrator-nativo-piloto-do-histórico-de-taxas)).
-URLs, methods, parameters, JSON bodies and errors are unchanged. Recording
-returns 200 (not 201) for a new or replayed quote; the legacy generator's 201
-is a known transitional inaccuracy that the pilot check pins explicitly.
-Evidence steps:
-
-1. `php tests/openapi/generate.php --native-pilot` (strict native generation
-   and comparison with `openapi.json` and `tests/ci/routes-expected.json`).
-2. `tests/integration/currency-rate-history.php` on an installed Nextcloud
-   (actual HTTP behavior). It is run by the coordinator or CI; this document
-   does not record a result.
+The official Nextcloud extractor is exercised by `composer openapi:pilot`
+in CI; see [OPENAPI.md](OPENAPI.md#extrator-nativo-piloto-do-histórico-de-taxas).
+The strict pilot compares the generated operation inventory and checks key
+request and response contracts. The installed
+`tests/integration/currency-rate-history.php` suite independently verifies
+real HTTP behavior. Recording returns 200 for new and replayed quotes;
+the public legacy specification remains authoritative during the transition
+and has known discrepancies described in OPENAPI.md. Native generation
+does not change the API or replace the complete public specification yet.
 
 ## Proposed versioned monetary contract
 

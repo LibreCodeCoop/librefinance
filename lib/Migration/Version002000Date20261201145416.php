@@ -16,7 +16,7 @@ use OCP\Migration\SimpleMigrationStep;
  * Accounting period definitions only. This step never touches journals,
  * postings or any other historical financial table, and enforces no lock.
  */
-final class Version002000Date20261201143246 extends SimpleMigrationStep {
+final class Version002000Date20261201145416 extends SimpleMigrationStep {
     public function changeSchema(IOutput $output, Closure $schemaClosure, array $options): ?ISchemaWrapper {
         $schema = $schemaClosure();
         if (!$schema->hasTable('lf_fiscal_years')) {
