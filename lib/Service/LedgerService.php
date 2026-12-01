@@ -203,6 +203,9 @@ final class LedgerService {
                 ->from('lf_accounts')
                 ->where($q->expr()->eq('id', $q->createNamedParameter($accountId, IQueryBuilder::PARAM_INT)))
                 ->andWhere($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)));
+            if ($this->db->getDatabaseProvider() !== IDBConnection::PLATFORM_SQLITE) {
+                $q->forUpdate();
+            }
             $existing = $q->executeQuery()->fetchAssociative();
             if ($existing === false) { throw new DomainException('account_not_found'); }
             $details = self::normalizeBankDetails($bankDetails, (bool)$existing['is_bank']);
@@ -222,7 +225,7 @@ final class LedgerService {
             }
             if ($active && !(bool)$existing['active'] && $existing['parent_id'] !== null) {
                 // Reactivation must not leave an active child under an inactive group.
-                $this->lockParentGroup($spaceId, (int)$existing['parent_id'], (string)$existing['class']);
+                $this->lockParentGroup($spaceId, (int)$existing['parent_id'], (string)$existing['class'], 0);
             }
             $this->writer->update('lf_accounts', ['name' => $name, 'active' => $active ? 1 : 0, ...$details],
                 ['id' => $accountId, 'space_id' => $spaceId]);
@@ -562,7 +565,7 @@ final class LedgerService {
      */
     private function computeTemplatePreview(int $spaceId, array $template, bool $locking): array {
         $q = $this->db->getQueryBuilder();
-        $q->select('id', 'code', 'name', 'class', 'kind', 'is_bank', 'parent_id')->from('lf_accounts')
+        $q->select('id', 'code', 'name', 'class', 'kind', 'is_bank', 'parent_id', 'active')->from('lf_accounts')
             ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
             ->orderBy('id', 'ASC');
         if ($locking && $this->db->getDatabaseProvider() !== IDBConnection::PLATFORM_SQLITE) {
@@ -586,7 +589,31 @@ final class LedgerService {
             $ids[(string)$row['code']] = (int)$row['id'];
             $classes[(string)$row['code']] = (string)$row['class'];
         }
-        return ['preview' => AccountHierarchy::previewTemplate($template, $existing), 'ids' => $ids, 'classes' => $classes];
+        $preview = AccountHierarchy::previewTemplate($template, $existing);
+        // Bind the digest to the existing accounts a template touches, including
+        // their ancestry, so a moved or deactivated parent makes the preview stale.
+        $byId = [];
+        foreach ($rows as $row) {
+            $byId[(int)$row['id']] = $row;
+        }
+        $templateCodes = array_flip(array_column($template['accounts'], 'code'));
+        $snapshot = [];
+        foreach ($rows as $row) {
+            if (!isset($templateCodes[(string)$row['code']])) {
+                continue;
+            }
+            $cursor = $row;
+            $guard = 0;
+            while ($cursor !== null && $guard++ <= AccountHierarchy::MAX_DEPTH + 1) {
+                $snapshot[(int)$cursor['id']] = [(int)$cursor['id'], (string)$cursor['code'], (string)$cursor['class'],
+                    (string)$cursor['kind'], $cursor['parent_id'] === null ? null : (int)$cursor['parent_id'],
+                    (bool)$cursor['is_bank'], (bool)$cursor['active']];
+                $cursor = $cursor['parent_id'] === null ? null : ($byId[(int)$cursor['parent_id']] ?? null);
+            }
+        }
+        ksort($snapshot, SORT_NUMERIC);
+        $preview['digest'] = hash('sha256', $preview['digest'] . '|' . json_encode(array_values($snapshot), JSON_THROW_ON_ERROR));
+        return ['preview' => $preview, 'ids' => $ids, 'classes' => $classes];
     }
 
     /** @return array{id:int,class:string,kind:string,parent_id:?int,active:bool,is_bank:bool}|null */
@@ -626,7 +653,7 @@ final class LedgerService {
      * Lock an active parent in this workspace and require a same-class group.
      * A parent id from another workspace is indistinguishable from a missing one.
      */
-    private function lockParentGroup(int $spaceId, int $parentId, string $class): void {
+    private function lockParentGroup(int $spaceId, int $parentId, string $class, int $addedDepth = 1): void {
         try {
             $this->accountGuard->reserve($spaceId, $parentId);
         } catch (DomainException $e) {
@@ -640,6 +667,12 @@ final class LedgerService {
             throw new DomainException('invalid_parent');
         }
         $this->assertParentGroup($parent, $class);
+        if ($addedDepth > 0) {
+            $chain = $this->ancestorChain($this->parentMap($spaceId, false), $parentId, 0);
+            if (count($chain) + $addedDepth > AccountHierarchy::MAX_DEPTH) {
+                throw new DomainException('hierarchy_too_deep');
+            }
+        }
     }
 
     /** @return array<int,?int> account id => parent id for the whole workspace */

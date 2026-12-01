@@ -5,6 +5,7 @@
  */
 declare(strict_types=1);
 
+require_once dirname(__DIR__, 4) . '/lib/base.php';
 require_once __DIR__ . '/TestHarness.php';
 
 use LibreFinance\Tests\Integration\TestHarness;

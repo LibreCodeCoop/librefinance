@@ -237,6 +237,8 @@ const tplConfirm = ref(false)
 const tplBusy = ref(false)
 const tplError = ref('')
 const tplDone = ref(null)
+// Incremented per dialog session so late preview responses are discarded.
+let tplGeneration = 0
 const tplNames = {
   'starter-business': t('librefinance', 'Starter chart for a small organization'),
   'starter-household': t('librefinance', 'Starter chart for a household'),
@@ -245,6 +247,7 @@ const tplOptions = computed(() => tplList.value.map(item => ({ value: item.id, l
 watch(tplId, () => { tplPreview.value = null; tplConfirm.value = false; tplDone.value = null })
 async function openTemplates() {
   tplOpen.value = true
+  tplGeneration += 1
   tplList.value = []
   tplLoaded.value = false
   tplPreview.value = null
@@ -266,11 +269,17 @@ async function previewTemplate() {
   tplPreview.value = null
   tplConfirm.value = false
   tplDone.value = null
+  const requestedId = tplId.value
+  const generation = tplGeneration
   try {
-    tplPreview.value = await financeApi('librefinance', Number(activeId.value),
-      '/account-templates/' + encodeURIComponent(tplId.value) + '/preview', 'POST')
-  } catch (e) { tplError.value = financeError(e) }
-  finally { tplBusy.value = false }
+    const result = await financeApi('librefinance', Number(activeId.value),
+      '/account-templates/' + encodeURIComponent(requestedId) + '/preview', 'POST')
+    if (generation === tplGeneration && requestedId === tplId.value) tplPreview.value = result
+  } catch (e) {
+    if (generation === tplGeneration && requestedId === tplId.value) tplError.value = financeError(e)
+  } finally {
+    if (generation === tplGeneration) tplBusy.value = false
+  }
 }
 async function applyTemplate() {
   if (!tplPreview.value || !tplConfirm.value || tplBusy.value) return
@@ -282,7 +291,7 @@ async function applyTemplate() {
       { previewHash: tplPreview.value.digest, confirmed: true })
     tplPreview.value = null
     tplConfirm.value = false
-    await refreshCurrent()
+    await refreshCurrent({ preserveView: true })
   } catch (e) {
     // The book may have changed since the preview; require a fresh review.
     tplError.value = financeError(e)

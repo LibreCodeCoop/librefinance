@@ -3376,7 +3376,10 @@
                                         "type": "string"
                                     },
                                     "parentId": {
-                                        "type": "integer"
+                                        "type": [
+                                            "integer",
+                                            "null"
+                                        ]
                                     }
                                 },
                                 "required": [
@@ -3927,7 +3930,10 @@
                                 "type": "object",
                                 "properties": {
                                     "parentId": {
-                                        "type": "integer"
+                                        "type": [
+                                            "integer",
+                                            "null"
+                                        ]
                                     }
                                 },
                                 "required": [],

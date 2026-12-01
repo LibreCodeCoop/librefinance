@@ -2,6 +2,7 @@
 /** SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
  * SPDX-License-Identifier: AGPL-3.0-or-later */
 declare(strict_types=1);
+require_once dirname(__DIR__, 4) . '/lib/base.php';
 require_once __DIR__ . '/TestHarness.php';
 use LibreFinance\Tests\Integration\TestHarness;
 $t = new TestHarness();
@@ -123,8 +124,13 @@ $t->record('hierarchy: group with child cannot become leaf',
     $denied(fn()=>$ledger->setAccountKind($sid,(int)$g2['id'],'leaf'))==='account_has_children','denied');
 $t->record('hierarchy: referenced legacy account cannot become group',
     $denied(fn()=>$ledger->setAccountKind($sid,(int)$byCode['5000'],'group'))==='account_in_use','denied');
-$t->record('hierarchy: historical account cannot become group',
-    $denied(fn()=>$ledger->setAccountKind($sid,$hid,'group'))==='account_in_use','denied');
+$nbAcct=$ledger->createAccount($sid,'NB_'.$tag,'Non-bank history','asset',false);
+$nbId=(int)$nbAcct['id'];
+$ledger->createJournal($sid,(int)$byCode['5000'],$nbId,50,'2026-11-22','Non-bank history','nbh:'.$tag.':A');
+$t->record('hierarchy: historical non-bank account cannot become group',
+    $denied(fn()=>$ledger->setAccountKind($sid,$nbId,'group'))==='account_in_use','denied');
+$t->record('hierarchy: bank account cannot become group',
+    $denied(fn()=>$ledger->setAccountKind($sid,$hid,'group'))==='invalid_group_account','denied');
 $t->record('hierarchy: unused leaf converts to group and back',
     $ledger->setAccountKind($sid,$unusedLeafId=(int)$ledger->createAccount($sid,'CV_'.$tag,'Convertible','expense',false)['id'],'group')['kind']==='group'
     && $ledger->setAccountKind($sid,$unusedLeafId,'leaf')['kind']==='leaf','converted');

@@ -58,6 +58,19 @@ foreach ($tables as $table) {
                 unset($row[$column]);
             }
         }
+        if ($table === 'lf_accounts') {
+            // Additive hierarchy columns: every historical account must become a
+            // parentless postable leaf; the original columns stay compared unchanged.
+            if (getenv('LF_UPGRADE_PHASE') === 'after'
+                && (($row['kind'] ?? null) !== 'leaf' || !array_key_exists('parent_id', $row) || $row['parent_id'] !== null)) {
+                throw new RuntimeException('Historical account was not preserved as a parentless leaf');
+            }
+            if (getenv('LF_UPGRADE_PHASE') !== 'after'
+                && (array_key_exists('kind', $row) || array_key_exists('parent_id', $row))) {
+                throw new RuntimeException('Unexpected hierarchy columns in legacy fixture');
+            }
+            unset($row['kind'], $row['parent_id']);
+        }
         ksort($row,SORT_STRING);
         echo $table, '|', json_encode($row,JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES), PHP_EOL;
     }
