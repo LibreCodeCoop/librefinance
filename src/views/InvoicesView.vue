@@ -160,6 +160,16 @@ const contactsChoices=computed(()=>contacts.value.filter(c=>c.active)
   .map(c=>({value:c.id,label:c.name})))
 const taxChoices=computed(()=>[{value:0,label:t('librefinance', 'No tax')},
   ...taxes.value.map(t=>({value:t.id,label:t.label+' ('+percentDisplay(t.rate_bps)+')'}))])
+// Keep each draft line's current rule selectable even when it is beyond the loaded page.
+const editTaxChoices=computed(()=>{
+  const known=new Set(taxChoices.value.map(option=>Number(option.value)))
+  const missing=[]
+  for(const line of editForm.value?.lines||[]){
+    const id=Number(line.taxRuleId)||0
+    if(id&&!known.has(id)){known.add(id);missing.push({value:id,label:t('librefinance', 'Tax')+' #'+id})}
+  }
+  return [...taxChoices.value,...missing]
+})
 const ruleKinds=[
   {value:'vat',label:t('librefinance', 'VAT')},{value:'sales',label:t('librefinance', 'Sales tax')},
   {value:'withholding',label:t('librefinance', 'Withholding')},{value:'other',label:t('librefinance', 'Other tax')},
@@ -336,10 +346,22 @@ async function showInvoice(id, refresh=false) {
 async function issue() {
   if(detailLoading.value || !chosen.value)return
   const id=chosen.value.id
-  const done=await perform(async()=>financeApi(current,activeId.value,
-    '/invoices/'+id+'/issue','POST',{}),
-    t('librefinance', 'Document confirmed. Linked obligation created; no fiscal invoice was issued.'))
+  // Confirm exactly the revision that was displayed to the approver.
+  const expectedVersion=Number(chosen.value.version)
+  let stale=false
+  const done=await perform(async()=>{
+    try{
+      await financeApi(current,activeId.value,'/invoices/'+id+'/issue','POST',{expectedVersion})
+    }catch(e){
+      stale=financeError(e)==='invoice_concurrent_change'
+      throw e
+    }
+  },t('librefinance', 'Document confirmed. Linked obligation created; no fiscal invoice was issued.'))
   if(done && chosen.value?.id===id)await showInvoice(id, true)
+  else if(!done && stale && chosen.value?.id===id){
+    await showInvoice(id, true)
+    error.value=draftErrorMessages().invoice_concurrent_change
+  }
 }
 async function allocate() {
   if(detailLoading.value || !chosen.value)return
@@ -778,7 +800,10 @@ function openLinkedObligation() {
           <NcTextField v-model="line.price" :label="t('librefinance', 'Unit price')" inputmode="decimal"
             :placeholder="amountPlaceholder" required />
           <LfSelect :id="'lf-edit-tax-'+index" v-model="line.taxRuleId"
-            :label="t('librefinance', 'Tax')" :options="taxChoices" />
+            :label="t('librefinance', 'Tax')" :options="editTaxChoices" />
+          <NcButton v-if="taxNext" variant="tertiary" :disabled="busy" @click="more('tax')">
+            {{ t('librefinance', 'Load more rules') }}
+          </NcButton>
           <NcButton variant="tertiary" :disabled="editForm.lines.length===1"
             @click="editForm.lines.splice(index,1)">{{ t('librefinance', 'Remove line') }}</NcButton>
         </div>

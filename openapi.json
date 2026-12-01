@@ -8421,6 +8421,23 @@
                     "422": {
                         "description": "Invalid business inputs"
                     }
+                },
+                "requestBody": {
+                    "required": false,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "expectedVersion": {
+                                        "type": "integer"
+                                    }
+                                },
+                                "required": [],
+                                "additionalProperties": false
+                            }
+                        }
+                    }
                 }
             }
         },

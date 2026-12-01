@@ -252,8 +252,22 @@ final class InvoiceService {
 
     public function show(int $spaceId,int $invoiceId):array {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'invoice.read');
-        $invoice=$this->find($spaceId,$invoiceId);
-        if(!$invoice){throw new DomainException('invoice_not_found');}
+        // The header, lines and custom fields are separate reads. Re-read the
+        // header afterwards and retry, so a correction committed in between
+        // can never produce a payload mixing two revisions.
+        for($attempt=0;$attempt<3;$attempt++){
+            $invoice=$this->find($spaceId,$invoiceId);
+            if(!$invoice){throw new DomainException('invoice_not_found');}
+            $payload=$this->assembleDetail($spaceId,$invoiceId,$invoice);
+            $after=$this->find($spaceId,$invoiceId);
+            if($after&&(int)$after['version']===(int)$invoice['version']
+                &&$after['status']===$invoice['status']){return $payload;}
+        }
+        throw new DomainException('invoice_concurrent_change');
+    }
+
+    /** @param array<string,mixed> $invoice @return array<string,mixed> */
+    private function assembleDetail(int $spaceId,int $invoiceId,array $invoice):array {
         $q=$this->db->getQueryBuilder();
         $q->select('id','line_no','description','quantity','unit_price_minor',
             'tax_rule_id','tax_snapshot','base_minor','tax_minor','withheld_minor','total_minor')
@@ -573,13 +587,21 @@ final class InvoiceService {
             'currency'=>$currency,'custom'=>$custom];
     }
 
-    public function issue(int $spaceId,int $invoiceId):array {
+    /**
+     * When $expectedVersion is supplied the confirmation is bound to the
+     * revision the approver reviewed; a correction committed since then is
+     * rejected as a concurrent change. Omitting it keeps the legacy behavior.
+     */
+    public function issue(int $spaceId,int $invoiceId,?int $expectedVersion=null):array {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'invoice.issue');
         $this->db->beginTransaction();
         try{
             $inv=$this->find($spaceId,$invoiceId);
             if(!$inv){throw new DomainException('invoice_not_found');}
             if($inv['status']!=='draft'){throw new DomainException('invoice_not_draft');}
+            if($expectedVersion!==null&&$expectedVersion!==(int)$inv['version']){
+                throw new DomainException('invoice_concurrent_change');
+            }
             $changed=$this->changeStatus($spaceId,$invoiceId,(int)$inv['version'],'draft','issued');
             if(!$changed){throw new DomainException('invoice_concurrent_change');}
             // The commercial document and its payable/receivable become

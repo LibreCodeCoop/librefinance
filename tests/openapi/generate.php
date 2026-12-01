@@ -110,6 +110,7 @@ $writeForms = [
         'bankAccountId:i!,counterAccountId:i!,amountMinor:i!,paidOn:date!,operationKey:s!',
     'librefinance:paymentWorkflow#existing' =>
         'bankAccountId:i!,journalId:i!,amountMinor:i!,paidOn:date!,operationKey:s!',
+    'librefinance:invoice#issue' => 'expectedVersion:i',
     'librefinance:invoice#allocate' =>
         'journalId:i!,bankAccountId:i!,amountMinor:i!',
     'librefinance_nfse:draft#create' =>
@@ -136,7 +137,6 @@ $noBody = [
     'librefinance:savedReport#deletePermanently',
     'librefinance:journal#reverse',
     'librefinance:obligation#cancel',
-    'librefinance:invoice#issue',
 ];
 $query = [
     'librefinance:saasWorkspace#index' => 'afterId:i',
@@ -745,6 +745,7 @@ foreach ($apps as $app) {
                 'librefinance:module#toggle',
                 'librefinance:fiscalPeriod#prepareYear',
                 'librefinance:fiscalPeriod#reopenYear',
+                'librefinance:invoice#issue',
             ], true) => '200',
             $method === 'post' && $body !== null => '201',
             default => '200',
@@ -777,7 +778,7 @@ foreach ($apps as $app) {
         if ($body !== null) {
             $fields = $parse($body);
             $operation['requestBody'] = [
-                'required' => true,
+                'required' => $key !== 'librefinance:invoice#issue',
                 'content' => ['application/json' => [
                     'schema' => ['type' => 'object',
                         'properties' => $fields['properties'],

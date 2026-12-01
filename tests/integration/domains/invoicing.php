@@ -731,4 +731,21 @@ $t->record('issue versus delete has exactly one winner and no orphaned obligatio
             : $deleteResult['code'] === 409 && $finalDelete['invoice']['status'] === 'issued'
             && $linkedFor($rd) === 1),
     'delete ' . $deleteResult['code'] . ' issue ' . $issueResult2['code'], $finalDelete);
+// Confirmation bound to the reviewed revision: a correction committed after review blocks issuance.
+$bound = $t->checkModule('create draft for revision-bound issue', $a, $app, 'POST', $base . '/invoices',
+    array_replace($invoicePayload, ['number' => 'BOUND-' . $tag]), 201);
+$bid = (int)$bound['id'];
+$t->checkModule('correction commits after review', $a, $app, 'PUT', $base . '/invoices/' . $bid,
+    $putBody(0), 200, static fn(array $v): bool => $v['version'] === 1);
+$t->checkModule('issue with the reviewed stale revision conflicts', $a, $app, 'POST',
+    $base . '/invoices/' . $bid . '/issue', ['expectedVersion' => 0], 409,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'invoice_concurrent_change');
+$t->checkModule('stale-revision issue left draft untouched and unlinked', $a, $app, 'GET',
+    $base . '/invoices/' . $bid, null, 200, static fn(array $v): bool =>
+        $v['invoice']['status'] === 'draft' && $v['invoice']['version'] === 1
+        && $v['obligationId'] === null && $linkedFor($bid) === 0);
+$t->checkModule('issue with the current revision succeeds', $a, $app, 'POST',
+    $base . '/invoices/' . $bid . '/issue', ['expectedVersion' => 1], 200,
+    static fn(array $v): bool => $v['status'] === 'issued');
+$t->record('revision-bound issue creates exactly one obligation', $linkedFor($bid) === 1, 'linked');
 $t->finish();

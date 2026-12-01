@@ -56,8 +56,8 @@ final class InvoiceController extends Controller {
     }
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/invoices/{invoiceId}/issue')]
-    public function issue(int $spaceId,int $invoiceId):JSONResponse {
-        return $this->respond(fn()=>$this->service->issue($spaceId,$invoiceId));
+    public function issue(int $spaceId,int $invoiceId,?int $expectedVersion=null):JSONResponse {
+        return $this->respond(fn()=>$this->service->issue($spaceId,$invoiceId,$expectedVersion));
     }
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/invoices/{invoiceId}/allocations')]
