@@ -207,7 +207,10 @@ abaixo é manual e reutiliza as mesmas instalações isoladas.
    banco, o diretório de dados e `config/config.php` da instância
    descartável, usando o procedimento suportado pelo motor (`pg_dump`,
    `mysqldump` ou cópia do arquivo SQLite) e registre as revisões do
-   Nextcloud e do aplicativo.
+   Nextcloud e do aplicativo. Concluído o backup, execute
+   `occ maintenance:mode --off` na origem (a API dela precisa responder no
+   passo 5) e mantenha os dados sintéticos da origem inalterados até o fim da
+   comparação.
 4. **Restauração separada.** Restaure em outra instância/volume, nunca sobre
    a original, com as mesmas versões. Antes de qualquer `occ upgrade` ou outro
     comando `occ`, ajuste o `config/config.php` restaurado conforme abaixo e
