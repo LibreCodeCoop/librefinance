@@ -98,8 +98,10 @@ function dimParentLabel(value) {
   const parent = dimValues.value.find(v => v.id === value.parentId)
   return parent ? parent.label : '#' + value.parentId
 }
+let dimDefinitionRequest = 0
 async function loadDimensionDefinitions() {
   dimProblem.value = ''
+  const request = ++dimDefinitionRequest
   try {
     // Load every bounded page so any definition can be selected and has metadata.
     const all = []
@@ -111,6 +113,7 @@ async function loadDimensionDefinitions() {
       after = data.nextAfterId || null
       if (!after) break
     }
+    if (request !== dimDefinitionRequest) return
     dimDefinitions.value = all
     if (!dimDefinitions.value.some(d => d.id === dimSelected.value)) {
       dimSelected.value = dimDefinitions.value[0]?.id || ''
@@ -140,27 +143,37 @@ watch(() => activeId.value, async () => {
   await loadDimensionValues()
 }, { immediate: true })
 watch([dimSelected, dimIncludeArchived], () => loadDimensionValues())
+// Incremented whenever a dimension dialog is opened, so a finishing mutation
+// only closes the dialog that started it.
+let dimDialogGeneration = 0
 async function dimRun(work) {
   if (dimWorking.value) return
   dimWorking.value = true
   dimProblem.value = ''
-  try { await work(); dimDialog.value = '' } catch (e) { dimProblem.value = financeError(e) }
+  const generation = dimDialogGeneration
+  try {
+    await work()
+    if (generation === dimDialogGeneration) dimDialog.value = ''
+  } catch (e) { dimProblem.value = financeError(e) }
   finally { dimWorking.value = false }
 }
 function openDimensionDefinition() {
   dimDefinitionForm.value = { code: '', label: '' }
   dimProblem.value = ''
+  dimDialogGeneration++
   dimDialog.value = 'definition'
 }
 function openDimensionValue() {
   dimValueForm.value = { code: '', label: '', parentId: '', effectiveFrom: '', effectiveTo: '' }
   dimProblem.value = ''
+  dimDialogGeneration++
   dimDialog.value = 'value'
 }
 function openDimensionRelabel(value) {
   dimRelabelForm.value = { id: value.id, label: value.label, revision: value.revision,
     parentId: value.parentId || '' }
   dimProblem.value = ''
+  dimDialogGeneration++
   dimDialog.value = 'relabel'
 }
 const saveDimensionDefinition = () => dimRun(async () => {

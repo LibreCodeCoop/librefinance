@@ -193,7 +193,8 @@ final class DimensionService {
         bool $includeArchived = false): array {
         $this->access->requireFinancialCapability($spaceId, 'categories.read');
         if ($afterId < 0) { throw new DomainException('invalid_cursor'); }
-        $this->lockDefinition($spaceId, $definitionId, false);
+        $definitionStatus = $this->lockDefinition($spaceId, $definitionId, false);
+        $definitionActive = $definitionStatus !== DimensionHierarchy::STATUS_ARCHIVED;
         $tree = $this->loadTree($spaceId, $definitionId);
         $out = [];
         $more = false;
@@ -203,7 +204,7 @@ final class DimensionService {
                 continue;
             }
             if (count($out) === 50) { $more = true; break; }
-            $out[] = $value + ['selectable' => $tree->isSelectable($value['id'])];
+            $out[] = $value + ['selectable' => $definitionActive && $tree->isSelectable($value['id'])];
         }
         return ['values' => $out, 'nextAfterId' => $more ? (int)end($out)['id'] : null];
     }
@@ -240,7 +241,8 @@ final class DimensionService {
                 throw new DomainException('dimension_value_not_effective');
             }
         }
-        return $value + ['definitionId' => (string)$definitionId, 'selectable' => $tree->isSelectable($id)];
+        return $value + ['definitionId' => (string)$definitionId, 'selectable' => $definitionStatus !== DimensionHierarchy::STATUS_ARCHIVED
+            && $tree->isSelectable($id)];
     }
 
     private function mutateValue(int $spaceId, int $valueId, int $expectedRevision, string $action,
