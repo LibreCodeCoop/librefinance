@@ -726,7 +726,11 @@ foreach ($apps as $app) {
             ];
         }
         foreach ($parse($query[$key] ?? '')['properties'] as $variable => $type) {
-            if ($key === 'librefinance:fiscalPeriod#index' && $variable === 'afterId') {
+            if (in_array($key, [
+                'librefinance:fiscalPeriod#index',
+                'librefinance:dimension#index',
+                'librefinance:dimension#values',
+            ], true) && $variable === 'afterId') {
                 $type['minimum'] = 0; // Initial cursor is 0 (controller default).
             }
             $parameters[] = [
