@@ -59,7 +59,7 @@ final class RateHistoryController extends ApiController {
      *
      * @param int $spaceId Workspace identifier
      * @param int $rateId Stored exchange-rate identifier
-     * @param int|string|null $sourceMinor Source amount in minor units
+     * @param ?string $sourceMinor Source amount in minor units, as an exact decimal string
      * @param ?string $sourceCurrency Source currency code of an optional selection
      * @param ?string $targetCurrency Target currency code of an optional selection
      * @param ?string $asOf Inclusive effective date (YYYY-MM-DD) of an optional selection
