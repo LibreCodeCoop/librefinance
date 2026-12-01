@@ -285,26 +285,32 @@ async function applyTemplate() {
   if (!tplPreview.value || !tplConfirm.value || tplBusy.value) return
   tplBusy.value = true
   tplError.value = ''
+  const generation = tplGeneration
   try {
-    tplDone.value = await financeApi('librefinance', Number(activeId.value),
+    const done = await financeApi('librefinance', Number(activeId.value),
       '/account-templates/' + encodeURIComponent(tplId.value) + '/apply', 'POST',
       { previewHash: tplPreview.value.digest, confirmed: true })
-    tplPreview.value = null
-    tplConfirm.value = false
+    if (generation === tplGeneration) {
+      tplDone.value = done
+      tplPreview.value = null
+      tplConfirm.value = false
+    }
     await refreshCurrent({ preserveView: true })
   } catch (e) {
     // The book may have changed since the preview; require a fresh review.
-    tplError.value = financeError(e)
-    tplPreview.value = null
-    tplConfirm.value = false
-  } finally { tplBusy.value = false }
+    if (generation === tplGeneration) {
+      tplError.value = financeError(e)
+      tplPreview.value = null
+      tplConfirm.value = false
+    }
+  } finally { if (generation === tplGeneration) tplBusy.value = false }
 }
 function edit(account) {
   problem.value = ''
   logoData.value = ''
   logoProblem.value = ''
   form.value = { id: account.id, code: account.code, name: account.name,
-    class: account.class, isBank: account.is_bank, active: account.active,
+    class: account.class, isBank: account.is_bank, active: account.active, originalActive: account.active,
     group: isGroup(account), originalGroup: isGroup(account),
     parentId: account.parent_id ? String(account.parent_id) : '0',
     originalParentId: account.parent_id ? String(account.parent_id) : '0',
@@ -327,8 +333,11 @@ async function submit() {
     const details = usesBankDetails ? selected.bankDetails : {}
     let accountId = Number(selected.id)
     if (accountId) {
-      await financeApi('librefinance', Number(activeId.value), '/accounts/' + accountId, 'PUT',
+      const deactivating = !selected.active && selected.originalActive !== false
+      const saveAccount = () => financeApi('librefinance', Number(activeId.value), '/accounts/' + accountId, 'PUT',
         { name: selected.name.trim(), active: selected.active, bankDetails: details })
+      // Reactivate first; deactivate only after hierarchy changes (inactive accounts cannot be changed).
+      if (!deactivating) await saveAccount()
       // The server re-checks references, class, cycles and depth for each change.
       if (!props.bankOnly && group !== selected.originalGroup) {
         await financeApi('librefinance', Number(activeId.value), '/accounts/' + accountId + '/kind', 'PUT',
@@ -340,6 +349,7 @@ async function submit() {
           { parentId: selected.parentId === '0' ? null : Number(selected.parentId) })
         selected.originalParentId = selected.parentId
       }
+      if (deactivating) await saveAccount()
     } else {
       const created = await financeApi('librefinance', Number(activeId.value), '/accounts', 'POST', {
         code: selected.code.trim(), name: selected.name.trim(),

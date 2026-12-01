@@ -666,6 +666,9 @@ final class LedgerService {
      * A parent id from another workspace is indistinguishable from a missing one.
      */
     private function lockParentGroup(int $spaceId, int $parentId, string $class, int $addedDepth = 1): void {
+        // Same first lock as moveAccount (every workspace row by ascending id), so
+        // a child insert cannot interleave with a move whose depth check is pending.
+        $this->parentMap($spaceId, true);
         try {
             $this->accountGuard->reserve($spaceId, $parentId);
         } catch (DomainException $e) {
