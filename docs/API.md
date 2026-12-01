@@ -89,8 +89,11 @@ Unidade e preços separados (mapeamento `catalog-item-pricing.v1`), todos opcion
 `salePriceMinor` e `purchasePriceMinor` (inteiros em centavos, 0 a 9000000000000, na moeda do espaço).
 `unitPriceMinor` continua sendo o preço legado e obrigatório; não é copiado para os preços de venda/compra.
 Semântica: `null` na resposta significa ausente (itens anteriores à migração permanecem com `null`); `0` é gratuito explícito.
-No `PUT`, chave omitida preserva o valor armazenado, `null` explícito limpa e número define. Strings, decimais, negativos e
-valores acima do limite retornam 422 (`invalid_sale_price`, `invalid_purchase_price`, `invalid_unit_code`, `invalid_unit_label`).
+No `PUT`, para os quatro campos, chave omitida preserva o valor armazenado e `null` explícito limpa o valor.
+`unitCode` e `unitLabel` são definidos por strings (texto em branco limpa a unidade para `null`); um valor que não seja string
+(número, booleano, lista) ou fora das regras acima retorna 422 `invalid_unit_code` ou `invalid_unit_label`.
+`salePriceMinor` e `purchasePriceMinor` são definidos por inteiros; strings, decimais, negativos e valores acima do limite
+retornam 422 `invalid_sale_price` ou `invalid_purchase_price`.
 Editar o catálogo não altera linhas de documentos já emitidos, que guardam seus próprios valores. Leitura exige `items.read`;
 escrita exige `items.manage` (403 sem permissão). SKU duplicado retorna 409 `sku_conflict`.
 
