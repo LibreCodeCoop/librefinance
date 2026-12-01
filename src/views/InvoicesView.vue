@@ -433,17 +433,20 @@ async function saveEdit() {
       taxRuleId:Number(line.taxRuleId)||null,
     }))
     // Submit only active fields; omitted (inactive) values stay stored untouched on the server.
-    const definitions=await financeApi(current,activeId.value,
+    const requestSpace=activeId.value
+    const definitions=await financeApi(current,requestSpace,
       '/custom-fields/'+encodeURIComponent(editTarget.value.kind))
+    // The workspace or edit session may have changed during the GET; never send the PUT then.
+    if(session!==editSession||requestSpace!==activeId.value)return
     const activeIds=new Set(definitions.fields.filter(field=>field.active).map(field=>String(field.id)))
     const customFields=Object.fromEntries(Object.entries(form.customFields||{})
       .filter(([key])=>activeIds.has(String(key))))
-    await financeApi(current,activeId.value,'/invoices/'+id,'PUT',{
+    await financeApi(current,requestSpace,'/invoices/'+id,'PUT',{
       expectedVersion,contactId:Number(form.contactId),
       issueOn:form.issueOn,dueOn:form.dueOn,country:form.country.trim(),
       region:form.region.trim()||null,lines,customFields,
     })
-    const spaceId=Number(activeId.value)
+    const spaceId=Number(requestSpace)
     const same=session===editSession
     if(same)closeEdit()
     const afterClose=editSession
