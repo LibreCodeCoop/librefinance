@@ -628,6 +628,11 @@ test('shared select is labelled, keyboard operable, and focus returns after the 
   await kind.focus()
   await page.keyboard.press('ArrowDown')
   const listbox = page.locator('#' + await kind.getAttribute('aria-controls'))
+  // NcSelect transitions from its empty placeholder to the floating menu.
+  // Wait for the actual menu and the outgoing placeholder to settle before
+  // using a strict locator; still require a unique ID after the transition.
+  await expect(listbox.filter({ has: page.getByRole('option') })).toBeVisible()
+  await expect(listbox).toHaveCount(1)
   await expect(listbox).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(listbox).toHaveCount(0)
@@ -639,7 +644,8 @@ test('shared select is labelled, keyboard operable, and focus returns after the 
   // until the listbox is exposed instead of racing the re-render.
   await expect(async () => {
     await kind.focus()
-    if (!(await listbox.isVisible())) await page.keyboard.press('ArrowDown')
+    if (!(await listbox.filter({ has: page.getByRole('option') }).isVisible())) await page.keyboard.press('ArrowDown')
+    await expect(listbox).toHaveCount(1)
     await expect(listbox).toBeVisible({ timeout: 1000 })
   }).toPass({ timeout: 10_000 })
   await page.keyboard.press('ArrowDown')
