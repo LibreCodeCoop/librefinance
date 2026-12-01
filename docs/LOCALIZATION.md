@@ -126,7 +126,8 @@ LIBREFINANCE_TRANSLATIONTOOL_PHAR=/path/to/translationtool.phar \
   npx playwright test tests/e2e/localization-shell.spec.mjs -g "native translation extraction"
 ```
 
-The test copies the tracked tree into a fresh directory under the Playwright
+The test copies the Git-tracked files (using `git ls-files`, keeping working-tree
+edits to them and omitting untracked files) into a fresh directory under the Playwright
 output directory (never `/tmp`), runs `create-pot-files`, normalizes the
 template (SPDX header, repository-relative references, committed
 `POT-Creation-Date`), then runs `msgmerge --update --no-fuzzy-matching`,

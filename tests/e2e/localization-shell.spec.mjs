@@ -1,10 +1,10 @@
 // SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { test, expect } from '@playwright/test'
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { login, makeSpace } from './helpers.mjs'
 
@@ -948,24 +948,22 @@ function runPipeline(label, outputDir, outputRoot, notes = []) {
   // so retained output of earlier tests never enters a project copy.
   const skipped = resolve(outputRoot)
   mkdirSync(appDir, { recursive: true })
-  // Copy each included top-level entry separately: the output directory may live
-  // inside the repository (Playwright's default test-results), and cpSync rejects
-  // copying a directory into its own descendant.
-  // When the output directory is nested beneath an included directory (for example
-  // --output=artifacts/results), that directory is walked entry by entry so the
-  // parent's source files are kept while the generated subtree is never copied.
-  const copyEntry = (from, to) => {
-    if (from === skipped || from.startsWith(skipped + '/')) return
-    if (skipped.startsWith(from + '/')) {
-      mkdirSync(to, { recursive: true })
-      for (const child of readdirSync(from)) copyEntry(join(from, child), join(to, child))
-      return
-    }
-    cpSync(from, to, { recursive: true })
+  // Copy only Git-tracked files that still exist in the working tree, so tracked
+  // edits are kept while untracked scratch files never influence the result.
+  // Files under the configured output root are skipped, since that directory may
+  // live inside the repository (Playwright's default test-results).
+  const listed = spawnSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 })
+  if (listed.error || listed.status !== 0) {
+    throw new Error('git ls-files failed: ' + (listed.error?.message ?? 'exit ' + listed.status) + '\n' + (listed.stderr || ''))
   }
-  for (const name of readdirSync(root)) {
-    if (EXCLUDED_TOP.has(name)) continue
-    copyEntry(resolve(root, name), join(appDir, name))
+  for (const relative of listed.stdout.split('\0')) {
+    if (relative === '' || EXCLUDED_TOP.has(relative.split('/')[0])) continue
+    const from = resolve(root, relative)
+    if (from === skipped || from.startsWith(skipped + '/')) continue
+    if (!existsSync(from)) continue
+    const to = join(appDir, relative)
+    mkdirSync(dirname(to), { recursive: true })
+    cpSync(from, to)
   }
   const potPath = join(appDir, GENERATED[0])
   const poPath = join(appDir, GENERATED[1])
