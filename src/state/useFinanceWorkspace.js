@@ -16,6 +16,7 @@ const spacesStatus = ref('loading')
 const activeId = ref(0)
 const accounts = ref([])
 const contacts = ref([])
+const contactAccessEpoch = ref(0)
 const items = ref([])
 const companies = ref([])
 const companyNextAfterId = ref(null)
@@ -163,10 +164,20 @@ async function refreshSpaces() {
     activeId.value = authorizedInitialWorkspace(spaces.value)
   }
 }
+// Explicit authorization failures invalidate all locally delivered contact data.
+function invalidateContacts() {
+  contacts.value = []
+  contactNextAfterId.value = null
+  ++contactAccessEpoch.value
+}
+function isContactAccessDenied(error) {
+  return [401, 403, 404].includes(error.response?.status)
+}
 async function refreshCurrent(options = {}) {
   const selection = requestSelection.value
   const current = selection.spaceId
   const generation = ++loadSequence
+  const contactEpoch = contactAccessEpoch.value
   // A successful import must refresh shared finance data without unmounting
   // the import page or discarding its confirmation and coverage report.
   if (!options.preserveView) modulesLoadedFor.value = 0
@@ -200,7 +211,12 @@ async function refreshCurrent(options = {}) {
   const requests = paths.map((path) => (
     (path === 'members' || path === 'groups') && !manager.value
       ? Promise.resolve({ [path]: [] })
-      : call('GET', '/api/spaces/' + current + '/' + path)
+      : call('GET', '/api/spaces/' + current + '/' + path).catch(error => {
+        if (path === 'contacts' && isContactAccessDenied(error)
+          && generation === loadSequence && selection === requestSelection.value
+          && contactEpoch === contactAccessEpoch.value) invalidateContacts()
+        throw error
+      })
   ))
   const results = await Promise.allSettled(requests)
   if (generation !== loadSequence || selection !== requestSelection.value) return
@@ -236,7 +252,7 @@ async function refreshCurrent(options = {}) {
     canManageMembers.value = false
   }
   if (data.groups) groupGrants.value = data.groups.groups
-  if (data.contacts) {
+  if (data.contacts && contactEpoch === contactAccessEpoch.value) {
     contacts.value = data.contacts.contacts
     contactNextAfterId.value = data.contacts.nextAfterId
   }
@@ -454,12 +470,14 @@ async function loadMoreCatalog(which) {
   const selection = requestSelection.value
   const selected = selection.spaceId
   const gen = loadSequence
+  const contactEpoch = contactAccessEpoch.value
   const before = which === 'contacts' ? contactNextAfterId.value : itemNextAfterId.value
   if (!before || !selected) return
   try {
     const result = await call('GET', '/api/spaces/' + selected + '/' + which + '?afterId=' + before)
     if (gen !== loadSequence || selection !== requestSelection.value) return
     if (which === 'contacts') {
+      if (contactEpoch !== contactAccessEpoch.value || before !== contactNextAfterId.value) return
       contacts.value = [...contacts.value, ...result.contacts]
       contactNextAfterId.value = result.nextAfterId
     } else {
@@ -467,7 +485,10 @@ async function loadMoreCatalog(which) {
       itemNextAfterId.value = result.nextAfterId
     }
   } catch (e) {
-    if (gen === loadSequence && selection === requestSelection.value) error.value = unwrapError(e)
+    if (gen === loadSequence && selection === requestSelection.value) {
+      if (which === 'contacts' && contactEpoch === contactAccessEpoch.value && isContactAccessDenied(e)) invalidateContacts()
+      error.value = unwrapError(e)
+    }
   }
 }
 async function createCategory() {
@@ -686,6 +707,6 @@ async function loadInitialSpaces() {
 }
 onMounted(loadInitialSpaces)
   return {
-    spaces, spacesStatus, loadInitialSpaces, activeId, accounts, contacts, items, companies, companyNextAfterId, companyEditId, companyName, companyTradeName, companyTaxId, companyCountry, companyFields, companyCustomValues, companyMunicipal, companyState, companyProfile, companyActive, modules, modulesLoadedFor, categoryRecords, categoryNextAfterId, categoryCode, categoryName, categoryColor, categoryKind, categoryParentId, categoryAccountId, selectedModuleId, aiCapability, aiPreview, aiTask, aiConsent, aiBusy, aiError, aiThrough, aiFrom, contactNextAfterId, itemNextAfterId, activeTab, journals, members, membersGrantRevision, canManageMembers, groupGrants, nextBeforeId, error, message, busy, spaceName, kind, accountName, accountCode, contactName, contactKind, contactEmail, contactTaxId, itemSku, itemName, itemKind, itemPrice, itemDescription, shareUid, shareRole, groupGid, groupRole, direction, bankId, categoryId, transactionCategoryId, amount, memo, date, loadSequence, preferredSpaceHandled, space, selectedModule, writable, manager, banks, categories, money, amountInput, parseMoney, accountById, naturalBalance, accountNameById, unwrapError, call, refreshSpaces, refreshCurrent, doAction, resetCompanyForm, editCompany, saveCompany, loadMoreCompanies, createSpace, createAccount, createContact, createItem, loadMoreCatalog, createCategory, loadMoreCategories, resetAi, openAi, previewAi, requestAi, checkAiStatus, openModule, toggleModule, shareUser, shareGroup, removeAccess, createEntry, loadMore
+    spaces, spacesStatus, loadInitialSpaces, activeId, accounts, contacts, items, companies, companyNextAfterId, companyEditId, companyName, companyTradeName, companyTaxId, companyCountry, companyFields, companyCustomValues, companyMunicipal, companyState, companyProfile, companyActive, modules, modulesLoadedFor, categoryRecords, categoryNextAfterId, categoryCode, categoryName, categoryColor, categoryKind, categoryParentId, categoryAccountId, selectedModuleId, aiCapability, aiPreview, aiTask, aiConsent, aiBusy, aiError, aiThrough, aiFrom, contactNextAfterId, contactAccessEpoch, invalidateContacts, isContactAccessDenied, itemNextAfterId, activeTab, journals, members, membersGrantRevision, canManageMembers, groupGrants, nextBeforeId, error, message, busy, spaceName, kind, accountName, accountCode, contactName, contactKind, contactEmail, contactTaxId, itemSku, itemName, itemKind, itemPrice, itemDescription, shareUid, shareRole, groupGid, groupRole, direction, bankId, categoryId, transactionCategoryId, amount, memo, date, loadSequence, preferredSpaceHandled, space, selectedModule, writable, manager, banks, categories, money, amountInput, parseMoney, accountById, naturalBalance, accountNameById, unwrapError, call, refreshSpaces, refreshCurrent, doAction, resetCompanyForm, editCompany, saveCompany, loadMoreCompanies, createSpace, createAccount, createContact, createItem, loadMoreCatalog, createCategory, loadMoreCategories, resetAi, openAi, previewAi, requestAi, checkAiStatus, openModule, toggleModule, shareUser, shareGroup, removeAccess, createEntry, loadMore
   }
 }
