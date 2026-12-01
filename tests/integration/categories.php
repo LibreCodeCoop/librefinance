@@ -269,6 +269,7 @@ $t->check('http revoked viewer blocked',$b,'GET',$base.'/dimensions',null,404);
 $connection=\OC::$server->get(\OCP\IDBConnection::class);
 $migration=new \OCA\LibreFinance\Migration\Version002000Date20261201112401();
 $migrationOutput=new class implements \OCP\Migration\IOutput {
+    public function debug($message): void {}
     public function info($message): void {}
     public function warning($message): void {}
     public function startProgress($max = 0): void {}
