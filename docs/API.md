@@ -308,7 +308,7 @@ Scoped classifications (project, cost center, department, funding source, purpos
 | `PUT /spaces/{spaceId}/dimensions/{definitionId}/archive` `{archived,expectedRevision}` | Archive or restore a definition (never deleted; values stay resolvable). While archived, values cannot be added or changed and `forNewFact` validation returns `dimension_definition_archived` (409). The definition `revision` also advances on every value-tree write; stale revision 409 |
 | `GET /spaces/{spaceId}/dimensions/{definitionId}/values?afterId=&includeArchived=` | Bounded (50) keyset lookup; each value has `id`, `code`, `label`, `parentId`, `status`, `revision`, `effectiveFrom`, `effectiveTo`, `selectable` |
 | `POST /spaces/{spaceId}/dimensions/{definitionId}/values` `{code,label,parentId?,effectiveFrom?,effectiveTo?}` | Create value (201); cycle, archived/foreign parent 422, duplicate code 409 |
-| `PUT /spaces/{spaceId}/dimension-values/{valueId}` `{label,expectedRevision,parentId?}` | Relabel/reparent; omitted `parentId` makes the value a root; stale revision 409 |
+| `PUT /spaces/{spaceId}/dimension-values/{valueId}` `{label,expectedRevision,parentId?}` | Relabel/reparent; omitting `parentId` preserves the current parent, while an explicit `null` makes the value a root; stale revision 409 |
 | `PUT /spaces/{spaceId}/dimension-values/{valueId}/archive` `{archived,expectedRevision}` | Archive or restore |
 | `GET /spaces/{spaceId}/dimensions/{definitionId}/values/{valueId}?forNewFact=&onDate=` | Typed validation contract for postings, reports and migration |
 
