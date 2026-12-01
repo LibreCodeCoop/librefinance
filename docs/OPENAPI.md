@@ -93,13 +93,114 @@ envelopes, métodos nem autenticação para acomodar o extrator.
 Nas issues #184 a #187, adaptar os controllers e tipos de cada domínio
 e validar os grupos com o extrator oficial. Usar os escopos nativos,
 incluindo administração e exclusão explícita de páginas HTML, e os tipos
-de resposta binária quando aplicáveis. Não adicionar modos, parsers
+de resposta binária quando aplicáveis (detalhes na próxima seção). Não adicionar modos, parsers
 ou funções de geração ao script legado; apenas manter os dados mínimos
 de contrato das rotas durante a transição. Na issue #188, verificar a
 paridade de todas as rotas e respostas na revisão integrada, substituir
 o comando Composer e a CI por `generate-spec` sobre o aplicativo real,
 versionar a saída completa e remover o gerador e o teste de projeção
 transitórios. Não publicar uma especificação incompleta.
+
+#### Handoff concreto para as issues #184 a #187
+
+O código-fonte não registra qual issue cobre qual domínio; a divisão
+entre #184, #185, #186 e #187 deve ser confirmada nas próprias issues.
+O inventário abaixo, extraído dos atributos `#[FrontpageRoute]` atuais
+em `lib/Controller/`, é a lista completa a distribuir entre elas. O piloto
+(`RateHistoryController`) e o `FiscalPeriodController` já declaram
+`#[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]` em cada método; os demais
+controllers ainda não o declaram.
+
+Controllers de API a adaptar (escopo `OpenAPI::SCOPE_DEFAULT`, com status,
+cabeçalhos e tipos `LibreFinance<Domínio><Forma>` em
+`lib/ResponseDefinitions.php`):
+
+- Contabilidade e cadastros: `AccountController`, `CategoryController`,
+  `CompanyController`, `ContactController`, `CustomFieldController`,
+  `ItemController`, `PaymentMethodController`, `TaxController`,
+  `FiscalPeriodController`, `JournalController`, `MovementController`,
+  `TransferController`.
+- Faturamento, pagamentos e obrigações: `InvoiceController`,
+  `PaymentWorkflowController`, `ObligationController`,
+  `InventoryController`, `ReconciliationController`, `BankingController`,
+  `ImportController`.
+- Relatórios, busca e atividade: `ReportController`, `SavedReportController`,
+  `SearchController`, `ActivityController`, `DashboardLayoutController`,
+  `EnvironmentController`, `ModuleController`.
+- Espaços, SaaS, IA e MCP: `SpaceController`, `SaasWorkspaceController`,
+  `SaasPolicyController`, `SaasPolicyAuditController`,
+  `SaasExternalInvitationController`, `AiController`, `McpController`.
+- Administração: `GovernanceController` (ver abaixo).
+- Logos: `CompanyLogoController` e `BankAccountLogoController` (ver abaixo).
+
+`ApiController` é classe base e `RateHistoryController` já é o piloto; não
+precisam de nova migração de escopo. Antes de adaptar, conferir na lista
+de controllers do repositório se há controllers adicionados após esta
+revisão.
+
+**Escopo de administração.** Somente `GovernanceController` expõe rotas
+`/api/admin/...`. O escopo nativo do extrator para elas é
+`#[OpenAPI(scope: OpenAPI::SCOPE_ADMINISTRATION)]`, constante do atributo
+`OCP\AppFramework\Http\Attribute\OpenAPI` do Nextcloud (conferir o nome
+na versão do OCP instalada, pois o checkout não contém o stub). As
+operações são:
+
+| Método | URL |
+| --- | --- |
+| GET | `/api/admin/governance` |
+| PUT | `/api/admin/governance` |
+| GET | `/api/admin/groups` |
+| GET | `/api/admin/groups/{gid}/delegates` |
+| POST | `/api/admin/groups/{gid}/delegates` (201) |
+| DELETE | `/api/admin/groups/{gid}/delegates/{uid}` |
+| GET | `/api/admin/contexts` |
+| POST | `/api/admin/contexts` (201) |
+| POST | `/api/admin/contexts/{spaceId}/archive` |
+| POST | `/api/admin/contexts/{spaceId}/restore` |
+| PUT | `/api/admin/contexts/{spaceId}/group` |
+
+Essas rotas usam `#[NoAdminRequired]` e verificam o administrador da
+instância no serviço (`GovernanceService`); delegados de grupo não podem
+chamá-las. O escopo muda apenas a documentação gerada: não remover
+`#[NoAdminRequired]` nem alterar a autorização. As demais rotas de
+`GovernanceController` (`GET /api/governance/capabilities` e
+`GET /api/spaces/{spaceId}/governance`) ficam no escopo padrão. Os 401/403/404/422
+reais de cada rota devem constar como status tipados.
+
+**Rotas binárias e não JSON (logos).** Para cada recurso há três rotas na
+mesma URL:
+
+| Controller | URL | Método | Resposta planejada |
+| --- | --- | --- | --- |
+| `CompanyLogoController` | `/api/spaces/{spaceId}/companies/{companyId}/logo` | POST (`upload`, corpo `imageBase64`) | `JSONResponse` 200 com tipo compartilhado do logo; erros JSON |
+| `CompanyLogoController` | idem | DELETE (`delete`) | `JSONResponse` 200 com tipo compartilhado; erros JSON |
+| `CompanyLogoController` | idem | GET (`image`) | `DataDisplayResponse` 200 binário (`Content-Type` dinâmico da imagem) com cabeçalhos `Cache-Control: private, no-store` e `X-Content-Type-Options: nosniff`; erros 401, 403, 404 e 422 como `JSONResponse` `{error}` |
+| `BankAccountLogoController` | `/api/spaces/{spaceId}/accounts/{accountId}/logo` | POST (`upload`) | idem ao logo da empresa |
+| `BankAccountLogoController` | idem | DELETE (`delete`) | idem ao logo da empresa |
+| `BankAccountLogoController` | idem | GET (`image`) | idem ao logo da empresa |
+
+O GET retorna `Response` e é `#[NoCSRFRequired]`. Declarar o tipo binário
+(`@return DataDisplayResponse<Http::STATUS_OK, array{Content-Type: string,
+Cache-Control: string, X-Content-Type-Options: string}>`, com os tipos de
+conteúdo de imagem realmente aceitos pelo serviço) e documentar o erro
+JSON separadamente, em vez de usar `JsonObject`. Os formatos efetivos do
+retorno de `upload` e `remove` devem ser lidos nos serviços
+`CompanyLogoService` e `BankAccountLogoService` e cobertos pelos testes
+de integração antes de fixar o tipo compartilhado; nenhum corpo ou URL
+muda.
+
+**Páginas HTML excluídas.** `PageController::index`
+(`GET /`, `TemplateResponse` do template `index`) é a única rota HTML
+e não é API. Deve ser excluída explicitamente do OpenAPI, usando o
+escopo de exclusão nativo do atributo `OpenAPI` (`OpenAPI::SCOPE_IGNORE`
+na versão atual do OCP; confirmar o nome), e não pode aparecer no
+`openapi.json` nem receber tipo de resposta. Qualquer novo
+`TemplateResponse` ou rota de página recebe o mesmo tratamento.
+
+Cada grupo só é considerado pronto quando o teste estrito do extrator
+(sem ignorar documentação ausente), a suíte HTTP instalada do domínio e
+a comparação com o inventário de rotas passam. O corte final continua
+na issue #188.
 
 ### Limites
 
