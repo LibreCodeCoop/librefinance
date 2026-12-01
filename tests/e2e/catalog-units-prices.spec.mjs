@@ -133,6 +133,22 @@ test('catalog items keep unit and sale/purchase prices independent of the legacy
   const zeroLegacy = (await request('GET', '/items', 200)).items.find(i => i.id === service.id)
   expect(zeroLegacy).toMatchObject({ unit_price_minor: 0, sale_price_minor: 2500, purchase_price_minor: null })
 
+  // The form counts supplementary-plane characters as one code point (no native maxlength):
+  // 40 are saved, 41 are blocked client-side with an inline error.
+  const labelField = () => dialog.getByRole('textbox', { name: /^(Unit|Unidade)$/ })
+  const emoji40 = '😀'.repeat(40)
+  await row('SRV-' + token).getByRole('button', { name: /Editar|Edit/ }).click()
+  await labelField().fill(emoji40 + '😀')
+  await dialog.getByRole('button', { name: 'Salvar cadastro' }).click()
+  await expect(dialog.getByRole('alert')).toBeVisible()
+  expect((await request('GET', '/items', 200)).items.find(i => i.id === service.id).unit_label).toBe('Hour')
+  await labelField().fill(emoji40)
+  await dialog.getByRole('button', { name: 'Salvar cadastro' }).click()
+  await expect(dialog).toBeHidden()
+  expect((await request('GET', '/items', 200)).items.find(i => i.id === service.id).unit_label).toBe(emoji40)
+  await request('PUT', '/items/' + service.id, 200, { sku: 'SRV-' + token, name: 'Synthetic service',
+    kind: 'service', unitPriceMinor: 0, active: true, unitLabel: 'Hour' })
+
   // Unit label length counts Unicode code points: 40 accepted, 41 rejected.
   const unicode40 = 'ç'.repeat(40)
   const unicodeItem = await request('POST', '/items', 201, { sku: 'UNI-' + token, name: 'Unicode unit',

@@ -210,6 +210,11 @@ function pricingPayload() {
 }
 async function save() {
   if (viewing.value || !manager.value || working.value || !form.value.name.trim()) return
+  // The API limit counts Unicode code points, not UTF-16 units (no native maxlength).
+  if ([...phpTrim(form.value.unitLabel)].length > 40) {
+    problem.value = t('librefinance', 'The unit must have at most 40 characters.')
+    return
+  }
   const token = ++dialogGeneration
   const spaceId = Number(activeId.value)
   working.value = true
@@ -315,7 +320,7 @@ async function save() {
         <NcTextField v-model="form.sku" :label="t('librefinance', 'Code/SKU')" maxlength="48" required :disabled="viewing || working" />
         <LfSelect id="lf-item-kind" v-model="form.kind" :options="itemKinds" :label="t('librefinance', 'Type')" :disabled="viewing || working" />
         <NcTextField v-model="form.unitCode" :label="t('librefinance', 'Unit code')" maxlength="16" :disabled="viewing || working" />
-        <NcTextField v-model="form.unitLabel" :label="t('librefinance', 'Unit')" maxlength="40" :disabled="viewing || working" />
+        <NcTextField v-model="form.unitLabel" :label="t('librefinance', 'Unit')" :disabled="viewing || working" />
         <NcTextField v-model="form.price" :label="t('librefinance', 'Unit price')" :placeholder="w.amountInput(0, editingItem)"
           inputmode="decimal" required :disabled="viewing || working" />
         <NcTextField v-model="form.salePrice" :label="t('librefinance', 'Sale price')" :placeholder="w.amountInput(0, editingItem)"

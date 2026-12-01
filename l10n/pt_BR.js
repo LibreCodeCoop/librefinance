@@ -1117,6 +1117,7 @@ OC.L10N.register(
     "Open accounting journals" : "Abrir lançamentos contábeis",
     "Associate without duplicating movement" : "Associar sem duplicar movimento",
     "Close details" : "Fechar detalhes",
+    "The unit must have at most 40 characters." : "A unidade deve ter no máximo 40 caracteres.",
     "Unit" : "Unidade",
     "Sale price" : "Preço de venda",
     "Purchase price" : "Preço de compra",
