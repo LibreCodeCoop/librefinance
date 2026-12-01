@@ -659,8 +659,8 @@ $t->checkModule('HTTP issued invoice cannot be updated', $a, $app, 'PUT',
 $t->checkModule('HTTP issued invoice cannot be removed', $a, $app, 'DELETE',
     $base . '/invoices/' . $invoiceId . '?expectedVersion=1', null, 409, static fn(array $v): bool =>
         ($v['error'] ?? null) === 'invoice_not_draft');
-$t->checkModule('HTTP issued invoice remains issued', $a, $app, 'GET', $base . '/invoices/' . $invoiceId,
-    null, 200, static fn(array $v): bool => in_array($v['invoice']['status'], ['issued', 'paid'], true)
+$t->checkModule('HTTP paid invoice remains paid', $a, $app, 'GET', $base . '/invoices/' . $invoiceId,
+    null, 200, static fn(array $v): bool => $v['invoice']['status'] === 'paid'
         && (int)$v['invoice']['total_minor'] === 12000);
 $t->checkModule('HTTP stale removal conflicts', $a, $app, 'DELETE',
     $base . '/invoices/' . $hid . '?expectedVersion=0', null, 409, static fn(array $v): bool =>
