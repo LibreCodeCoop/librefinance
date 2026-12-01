@@ -24,6 +24,13 @@ if ($info === false || (string)$info->id !== 'librefinance'
     throw new RuntimeException('Invalid LibreFinance application manifest');
 }
 $appVersion = (string)$info->version;
+// Single source of truth for contact country codes: CompanyService::COUNTRIES (private; read from source, not copied).
+$companySource = file_get_contents($core . '/lib/Service/CompanyService.php');
+if ($companySource === false
+    || preg_match("/const COUNTRIES = '([A-Z ]+)';/", $companySource, $countryMatch) !== 1) {
+    throw new RuntimeException('CompanyService country allowlist not found');
+}
+$contactCountries = explode(' ', $countryMatch[1]);
 $appRoots = [
     'librefinance' => $core,
     'librefinance_nfse' => (string)(getenv('LF_OPENAPI_NFSE') ?: $project . '/librefinance_nfse'),
@@ -301,7 +308,7 @@ $spec = [
                     'city' => ['type' => ['string', 'null'], 'maxLength' => 120],
                     'region' => ['type' => ['string', 'null'], 'maxLength' => 120],
                     'postalCode' => ['type' => ['string', 'null'], 'maxLength' => 32],
-                    'country' => ['type' => ['string', 'null'], 'pattern' => '^[A-Z]{2}$'],
+                    'country' => ['type' => ['string', 'null'], 'enum' => [...$contactCountries, null]],
                 ],
             ],
             'ContactProfile' => [
@@ -311,7 +318,8 @@ $spec = [
                 'properties' => [
                     'contactPerson' => ['type' => ['string', 'null'], 'maxLength' => 160],
                     'phone' => ['type' => ['string', 'null'], 'maxLength' => 60],
-                    'website' => ['type' => ['string', 'null'], 'maxLength' => 255],
+                    'website' => ['type' => ['string', 'null'], 'maxLength' => 255, 'format' => 'uri',
+                        'pattern' => '^[Hh][Tt][Tt][Pp][Ss]?://'],
                     'billingAddress' => ['oneOf' => [['$ref' => '#/components/schemas/ContactAddress'], ['type' => 'null']]],
                     'shippingAddress' => ['oneOf' => [['$ref' => '#/components/schemas/ContactAddress'], ['type' => 'null']]],
                 ],
