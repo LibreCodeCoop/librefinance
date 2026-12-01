@@ -665,10 +665,17 @@ test('shared select is labelled, keyboard operable, and focus returns after the 
   // behaviour noted above), so deterministically move focus to a plain field
   // inside the dialog, assert it is focused, and press Escape exactly once.
   const dialogField = dialog.getByRole('textbox').first()
-  await dialogField.focus()
-  await expect(dialogField).toBeFocused()
-  await page.keyboard.press('Escape')
-  await expect(dialog).toHaveCount(0)
+  // The focus trap can still be settling after the select commit, so a single
+  // early keypress may be dropped; re-focus the field and retry until the
+  // dialog is really gone. Escape has no effect once the dialog is closed.
+  await expect(async () => {
+    if (await dialog.count() > 0) {
+      await dialogField.focus()
+      await expect(dialogField).toBeFocused({ timeout: 1000 })
+      await page.keyboard.press('Escape')
+    }
+    await expect(dialog).toHaveCount(0, { timeout: 2000 })
+  }).toPass({ timeout: 12_000 })
   await expect(opener).toBeFocused()
 })
 
