@@ -137,7 +137,31 @@ autorizado do grupo poderá ativar o ambiente. Ser membro do grupo não concede
 acesso aos dados financeiros, e a interface não deve sugerir que um ambiente
 foi ativado antes da confirmação do servidor.
 
-## Named financial capabilities
+## Integrated qualification handoff (contract v1, issue #154)
+
+Audited source revision: `c0798d76f48bd9e278741c53459c73fc5f1bc474`. This is a
+static source audit. It records which executable cases exist; it does **not**
+record that any of them ran. Closed child issues are not qualification: the
+parent closes only when every row below is verified by CI on the exact
+integrated revision.
+
+| Parent criterion | Executable evidence in the repository | Status |
+| --- | --- | --- |
+| Distinct environments and workspaces; admin without financial rights | `tests/integration/saas-native-subadmin.php` (two environments, distinct journals, exact balances, bidirectional denial, native admin has no ledger access), N01–N03 in `tests/integration/saas-access.php` | Present; CI result for this revision not recorded here |
+| Suspension, group removal/recovery, cross-workspace denial for reads, writes, reports and imports | `tests/integration/saas-native-subadmin.php` (cross-environment block: journal and balance reads, journal posts, trial balance, profit and loss, import preview and import apply denied with 404 in both directions; suspension and group removal: journal, balance, post, replay, report and import denial; recovery of journals and balances. The cross-environment report/import assertions and the group-removal report/import assertions are not part of the baseline `c0798d76f48bd9e278741c53459c73fc5f1bc474`; they are added by this change set and must be identified by its own PR head revision once recorded), `tests/integration/saas-group-delete.php` (not re-audited here) | Present; CI result not recorded |
+| Invitation expiry/revocation, stale revisions | `tests/integration/saas-access.php` (expired accepted grant denied without cleanup job, stale revocation/acceptance rejected) | Present; CI result not recorded |
+| Stale selected context | `tests/e2e/saas-finance-request-context.spec.mjs`, `tests/frontend/finance-request-context.test.mjs` | Present (browser/frontend); CI result not recorded |
+| Optional fiscal draft feature | Not asserted in the files audited for this handoff | **Blocked** — a missing optional app is not a pass; requires the app installed in CI |
+| Fresh and historical upgrade preserves IDs, ownership, grants, balances, review flags | `tests/ci/upgrade-saas-seed.php` and `tests/ci/upgrade-saas-snapshot.php` (row-for-row snapshot, no inferred SaaS ownership after upgrade, ambiguous book stays `pending_review`) | Legacy preservation (balances, journal identities, viewer access, pending bank review flag): present in `upgrade-saas-seed.php`. SaaS-state preservation (populated environments, workspaces, bindings, grants): **not covered**. `upgrade-saas-snapshot.php` only asserts those tables stay empty after upgrade, and no fixture populates SaaS state before upgrade. Per-database job results not recorded |
+| Versioned invariant handoff | This section | Published; remaining defects: none identified by static audit |
+
+Invariants for the currency, accounting and extension domains:
+
+1. Environment, group, delegation and workspace membership never imply a financial role; each financial operation checks the current workspace capability on the server.
+2. Current Nextcloud group membership is required for every protected internal request; surviving assignments, grants or subadmin rows do not authorize. The only exception is an accepted external invitation: the recipient may read exactly the invited workspace through the explicit external grant that `AccessService` selects, without group membership. That access is read-only, requires effective `externalSharing.enabled`, and is denied on revocation, expiry or policy restriction.
+3. Suspension and group removal conceal data (404) for reads, writes, replays, reports and imports; recovery restores the same identities, grants and exact minor-unit balances without reassignment.
+4. Legacy ambiguity is review-only: upgrades never create environments or workspace ownership and never split or reassign postings.
+
 
 Financial authority is checked at the operation, not inferred from whether
 a route, navigation item, or optional app is visible. Core services use
