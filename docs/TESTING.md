@@ -219,7 +219,12 @@ abaixo é manual e reutiliza as mesmas instalações isoladas.
    Execute `occ maintenance:mode --off` na instância restaurada antes das
    verificações, inclusive quando `occ upgrade` for dispensado. Não faça
    rollback destrutivo de registros não relacionados.
-5. **Comparação.** Na instância restaurada confirme: o snapshot de linhas é
+5. **Comparação.** Na instância restaurada confirme (o snapshot de
+   `upgrade-snapshot.php` cobre apenas registros de importação, auditoria,
+   origens de liquidez, contatos e a conta `UPG_BANK_A`; obrigações e
+   lançamentos, com seus valores em centavos exatos, devem ser comparados
+   entre a instância original e a restaurada pela API de cada uma, contra a
+   referência independente do passo 2): o snapshot de linhas é
    idêntico; contagens, saldos exatos e hashes das evidências coincidem com
    a referência do passo 2; proprietários e concessões ativas/revogadas
    continuam impostos pelo servidor (acesso negado a outro livro e a
