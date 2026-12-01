@@ -1256,6 +1256,34 @@ test('retrying a failed later catalog page keeps the loaded pages and the failed
   expect(catalogUrls).toEqual([null, '7', '7'])
 })
 
+test('a slow later catalog page announces loading and keeps the loaded rows', async ({ page }) => {
+  await login(page)
+  await makeSpace(page, 'personal')
+  let calls = 0
+  let release
+  const gate = new Promise(resolve => { release = resolve })
+  const report = (id, name) => ({ id, name, kind: 'profit_loss', from: '2026-01-01', through: '2026-01-31', columns: [] })
+  await page.route(/\/api\/spaces\/\d+\/profit-loss/, route => route.fulfill({ status: 500,
+    contentType: 'application/json', body: JSON.stringify({ error: rawLeak }) }))
+  await page.route(/\/api\/spaces\/\d+\/saved-reports/, async route => {
+    calls += 1
+    if (calls === 1) return route.fulfill({ json: { reports: [report(7, 'Modelo pagina um')], nextAfterId: 7 } })
+    await gate
+    return route.fulfill({ json: { reports: [report(8, 'Modelo pagina dois')], nextAfterId: null } })
+  })
+  await goToView(page, 'Relatórios')
+  const loading = page.getByRole('status').filter({ hasText: 'Carregando relatórios salvos…' })
+  // Control: after the first page succeeds no loading status remains.
+  await expect(page.getByRole('button', { name: /Modelo pagina um/ })).toBeVisible()
+  await expect(loading).toHaveCount(0)
+  await page.getByRole('button', { name: 'Carregar mais modelos' }).click()
+  await expect(loading).toBeVisible()
+  await expect(page.getByRole('button', { name: /Modelo pagina um/ })).toBeVisible()
+  release()
+  await expect(page.getByRole('button', { name: /Modelo pagina dois/ })).toBeVisible()
+  await expect(loading).toHaveCount(0)
+})
+
 test('recovering the catalog does not hide an independent calculation failure', async ({ page }) => {
   await login(page)
   await makeSpace(page, 'personal')

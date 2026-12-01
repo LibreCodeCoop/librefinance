@@ -49,6 +49,7 @@ const trial = ref([])
 const trialNext = ref(null)
 const busy = ref(false)
 const catalogBusy = ref(false)
+const catalogFetching = ref(false)
 const catalogFailed = ref(false)
 const catalogLoaded = ref(false)
 // Catalog failures are tracked apart from calculation failures so that one
@@ -173,6 +174,7 @@ async function loadMore() {
 async function loadSaved(afterId = null) {
   if (catalogBusy.value) return
   catalogBusy.value = true
+  catalogFetching.value = true
   try {
     const response = await financeApi('librefinance_reports', Number(activeId.value),
       '/saved-reports' + (afterId ? '?afterId=' + afterId : ''))
@@ -187,7 +189,7 @@ async function loadSaved(afterId = null) {
     catalogFailed.value = true
     catalogRetryAfter.value = afterId
     catalogError.value = financeError(e)
-  } finally { catalogBusy.value = false }
+  } finally { catalogBusy.value = false; catalogFetching.value = false }
 }
 function selectReport(key) {
   bankAccountId.value = 0
@@ -286,7 +288,7 @@ onBeforeUnmount(() => ++generation)
     <NcButton v-if="error && !result && !busy && currentKind !== 'general_ledger'"
       variant="secondary" @click="execute">{{ t('librefinance', 'Try again') }}</NcButton>
     <NcNoteCard v-if="catalogError" type="error" role="alert">{{ catalogError }}</NcNoteCard>
-    <NcButton v-if="catalogFailed && !catalogBusy" variant="secondary"
+    <NcButton v-if="catalogFailed" variant="secondary" :disabled="catalogBusy"
       @click="loadSaved(catalogRetryAfter)">{{ t('librefinance', 'Try loading saved reports again') }}</NcButton>
     <NcNoteCard v-if="notice" type="success" role="status">{{ notice }}</NcNoteCard>
     <div class="lf-report-layout">
@@ -303,7 +305,7 @@ onBeforeUnmount(() => ++generation)
         </div>
         <div class="lf-report-catalog-heading"><h3>{{ t('librefinance', 'My reports') }}</h3>
           <NcButton v-if="manager" variant="tertiary" @click="beginCreate">{{ t('librefinance', 'Add') }}</NcButton></div>
-        <p v-if="catalogBusy && !catalogLoaded" role="status" class="lf-muted">{{ t('librefinance', 'Loading saved reports…') }}</p>
+        <p v-if="catalogFetching" role="status" class="lf-muted">{{ t('librefinance', 'Loading saved reports…') }}</p>
         <p v-if="!catalog.length && catalogLoaded && !catalogFailed && !catalogBusy" class="lf-muted">{{ t('librefinance', 'No custom report has been registered.') }}</p>
         <div class="lf-report-choices">
           <button v-for="saved in catalog" :key="saved.id" type="button"
