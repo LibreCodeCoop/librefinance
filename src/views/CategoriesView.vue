@@ -80,6 +80,7 @@ const dimValues = ref([])
 const dimNextAfterId = ref(null)
 const dimIncludeArchived = ref(false)
 const dimProblem = ref('')
+const dimRefreshProblem = ref('')
 const dimWorking = ref(false)
 const dimDialog = ref('')
 const dimDefinitionForm = ref({ code: '', label: '' })
@@ -100,7 +101,6 @@ function dimParentLabel(value) {
 }
 let dimDefinitionRequest = 0
 async function loadDimensionDefinitions() {
-  dimProblem.value = ''
   const request = ++dimDefinitionRequest
   try {
     // Load every bounded page so any definition can be selected and has metadata.
@@ -118,11 +118,10 @@ async function loadDimensionDefinitions() {
     if (!dimDefinitions.value.some(d => d.id === dimSelected.value)) {
       dimSelected.value = dimDefinitions.value[0]?.id || ''
     }
-  } catch (e) { dimProblem.value = financeError(e) }
+  } catch (e) { dimRefreshProblem.value = financeError(e) }
 }
 let dimValueRequest = 0
 async function loadDimensionValues(more = false) {
-  dimProblem.value = ''
   const request = ++dimValueRequest
   if (!dimSelected.value) { dimValues.value = []; dimNextAfterId.value = null; return }
   if (!more) { dimValues.value = []; dimNextAfterId.value = null }
@@ -134,13 +133,19 @@ async function loadDimensionValues(more = false) {
     if (request !== dimValueRequest) return
     dimValues.value = more ? [...dimValues.value, ...(data.values || [])] : (data.values || [])
     dimNextAfterId.value = data.nextAfterId || null
-  } catch (e) { dimProblem.value = financeError(e) }
+  } catch (e) { dimRefreshProblem.value = financeError(e) }
+}
+// Reloads definitions and values only; never repeats a committed write. A refresh
+// failure stays visible (it is not cleared by later loads) until a reload succeeds.
+async function dimReload() {
+  dimRefreshProblem.value = ''
+  await loadDimensionDefinitions()
+  await loadDimensionValues()
 }
 watch(() => activeId.value, async () => {
   dimDefinitions.value = []; dimSelected.value = ''; dimValues.value = []
   if (!Number(activeId.value)) return
-  await loadDimensionDefinitions()
-  await loadDimensionValues()
+  await dimReload()
 }, { immediate: true })
 watch([dimSelected, dimIncludeArchived], () => loadDimensionValues())
 // Incremented whenever a dimension dialog is opened, so a finishing mutation
@@ -184,6 +189,7 @@ function openDimensionRelabel(value) {
 const saveDimensionDefinition = () => dimRun(async () => {
   const created = await financeApi('librefinance', Number(activeId.value), '/dimensions', 'POST',
     { code: dimDefinitionForm.value.code.trim(), label: dimDefinitionForm.value.label.trim() })
+  dimRefreshProblem.value = ''
   await loadDimensionDefinitions()
   dimSelected.value = created.id
 })
@@ -195,16 +201,14 @@ const saveDimensionValue = () => dimRun(async () => {
   if (form.effectiveTo) body.effectiveTo = form.effectiveTo
   await financeApi('librefinance', Number(activeId.value),
     '/dimensions/' + encodeURIComponent(dimValueTargetId || dimSelected.value) + '/values', 'POST', body)
-  await loadDimensionDefinitions()
-  await loadDimensionValues()
+  await dimReload()
 })
 const saveDimensionRelabel = () => dimRun(async () => {
   const form = dimRelabelForm.value
   const body = { label: form.label.trim(), expectedRevision: form.revision }
   if (form.parentId) body.parentId = Number(form.parentId)
   await financeApi('librefinance', Number(activeId.value), '/dimension-values/' + Number(form.id), 'PUT', body)
-  await loadDimensionDefinitions()
-  await loadDimensionValues()
+  await dimReload()
 })
 const toggleDefinitionArchive = () => dimRun(async () => {
   const definition = dimSelectedDefinition.value
@@ -212,15 +216,13 @@ const toggleDefinitionArchive = () => dimRun(async () => {
   await financeApi('librefinance', Number(activeId.value),
     '/dimensions/' + encodeURIComponent(definition.id) + '/archive', 'PUT',
     { archived: definition.status !== 'archived', expectedRevision: definition.revision })
-  await loadDimensionDefinitions()
-  await loadDimensionValues()
+  await dimReload()
 })
 const toggleDimensionArchive = value => dimRun(async () => {
   await financeApi('librefinance', Number(activeId.value),
     '/dimension-values/' + Number(value.id) + '/archive', 'PUT',
     { archived: value.status !== 'archived', expectedRevision: value.revision })
-  await loadDimensionDefinitions()
-  await loadDimensionValues()
+  await dimReload()
 })
 </script>
 <template>
@@ -301,6 +303,12 @@ const toggleDimensionArchive = value => dimRun(async () => {
         </template>
       </LfPageHeader>
       <NcNoteCard v-if="dimProblem && !dimDialog" type="error" role="alert">{{ dimProblem }}</NcNoteCard>
+      <NcNoteCard v-if="dimRefreshProblem" type="error" role="alert">
+        <p>{{ dimRefreshProblem }}</p>
+        <NcButton id="lf-dimension-reload" variant="secondary" :disabled="dimWorking" @click="dimReload">
+          {{ t('librefinance', 'Try again') }}
+        </NcButton>
+      </NcNoteCard>
       <div v-if="dimDefinitions.length" class="lf-list-filter-toolbar">
         <LfSelect id="lf-dimension-definition" v-model="dimSelected" :label="t('librefinance', 'Classification')"
           :options="dimDefinitionOptions" />
