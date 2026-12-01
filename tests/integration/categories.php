@@ -266,6 +266,9 @@ $t->check('http revoke dimension viewer',$a,'DELETE',$base.'/members/'.$b,null,2
 $t->check('http revoked viewer blocked',$b,'GET',$base.'/dimensions',null,404);
 
 // ---- Historical-schema regression (in-memory schema only; nothing is written to the database) ----
+// Any unexpected core/DB exception is surfaced as a named failure with its class and message,
+// instead of an opaque uncaught error; harness assertion failures are re-thrown unchanged.
+try {
 // Resolve the inner schema-capable connection through the public IDBConnection adapter.
 $connection=\OC::$server->get(\OCP\IDBConnection::class);
 if (method_exists($connection,'getInner')) { $connection=$connection->getInner(); }
@@ -299,4 +302,9 @@ $t->record('migration adds dimension tables without altering existing financial 
     $upgraded!==null&&$upgraded->hasTable('lf_dim_defs')&&$upgraded->hasTable('lf_dim_values')
     &&$columnsOf($upgraded,$financialTables)===$before
     &&!in_array('allocation',array_map('strtolower',$upgraded->getTable('lf_dim_values')->getColumnNames()),true),'upgraded');
+} catch (\Throwable $e) {
+    if (str_starts_with($e->getMessage(),'Test failed:')) { throw $e; }
+    $t->record('historical-schema regression ran without error',false,get_class($e),
+        ['message'=>$e->getMessage(),'at'=>basename($e->getFile()).':'.$e->getLine()]);
+}
 $t->finish();
