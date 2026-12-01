@@ -393,6 +393,15 @@ try {
         'POST', "$ledger/journals", $entry, 404);
     $t->check('removed financial owner cannot read balances', $bUid,
         'GET', "$ledger/accounts", null, 404);
+    $t->check('removed financial owner cannot read trial balance reports', $bUid,
+        'GET', $ledger . $reportQuery, null, 404);
+    $t->check('removed financial owner cannot read profit and loss reports', $bUid,
+        'GET', $ledger . $profitLossQuery, null, 404);
+    $t->check('removed financial owner cannot preview an import', $bUid,
+        'POST', "$ledger/preview", ['exportJson' => '{}'], 404);
+    $t->check('removed financial owner cannot apply an import', $bUid,
+        'POST', "$ledger/import",
+        ['exportJson' => '{}', 'previewHash' => str_repeat('0', 64), 'confirmed' => true], 404);
     // Recovery: restoring current membership revives the unchanged explicit
     // grant, with no reassignment and with exact posted facts preserved.
     $ga->addUser($b);
