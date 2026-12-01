@@ -171,7 +171,12 @@ async function fiscalCall(path, method, body) {
     return true
   } catch (e) {
     const message = fiscalError(e)
-    if (e.response?.data?.error === 'revision_conflict') await loadFiscal()
+    if (e.response?.data?.error === 'revision_conflict') {
+      // Targets hold pre-refresh revisions; require reopening from the refreshed list.
+      fiscalForm.value = null
+      fiscalDelete.value = null
+      await loadFiscal()
+    }
     fiscalProblem.value = message
     return false
   } finally {
@@ -195,7 +200,7 @@ async function saveFiscalForm() {
     ok = await fiscalCall('/fiscal-periods/' + f.item.id, 'PUT',
       { label: f.label, ...dates, expectedRevision: f.item.revision })
   }
-  if (ok) fiscalForm.value = null
+  if (ok && fiscalForm.value === f) fiscalForm.value = null
 }
 const prepareFiscalYear = (year) => fiscalCall('/fiscal-years/' + year.id + '/prepare', 'POST', { expectedRevision: year.revision })
 const reopenFiscalYear = (year) => fiscalCall('/fiscal-years/' + year.id + '/reopen', 'POST', { expectedRevision: year.revision })
@@ -203,7 +208,7 @@ async function confirmFiscalDelete() {
   const target = fiscalDelete.value
   if (!target) return
   const path = target.kind === 'year' ? '/fiscal-years/' + target.item.id : '/fiscal-periods/' + target.item.id
-  if (await fiscalCall(path + '?expectedRevision=' + target.item.revision, 'DELETE')) fiscalDelete.value = null
+  if (await fiscalCall(path + '?expectedRevision=' + target.item.revision, 'DELETE') && fiscalDelete.value === target) fiscalDelete.value = null
 }
 async function confirmRemoval() {
   if (!removeTarget.value || removing.value) return
