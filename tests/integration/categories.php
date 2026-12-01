@@ -266,7 +266,7 @@ $t->check('http revoke dimension viewer',$a,'DELETE',$base.'/members/'.$b,null,2
 $t->check('http revoked viewer blocked',$b,'GET',$base.'/dimensions',null,404);
 
 // ---- Historical-schema regression (in-memory schema only; nothing is written to the database) ----
-$connection=\OC::$server->get(\OCP\IDBConnection::class);
+$connection=\OC::$server->get(\OC\DB\Connection::class);
 $migration=new \OCA\LibreFinance\Migration\Version002000Date20261201112401();
 $migrationOutput=new class implements \OCP\Migration\IOutput {
     public function debug($message): void {}
