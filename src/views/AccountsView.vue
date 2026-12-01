@@ -367,7 +367,7 @@ async function submit() {
   } catch (e) {
     problem.value = financeError(e)
     // A partial multi-step edit may already be stored; show the real state.
-    await refreshCurrent().catch(() => {})
+    await refreshCurrent({ preserveView: true }).catch(() => {})
   } finally { working.value = false }
 }
 </script>

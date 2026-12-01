@@ -1087,6 +1087,11 @@ final class LedgerService {
         $q->select('id', 'active', 'currency', 'kind')->from('lf_accounts')
             ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->eq('id', $q->createNamedParameter($id, IQueryBuilder::PARAM_INT)));
+        // Locking read so a concurrent leaf-to-group conversion is never missed
+        // under REPEATABLE READ. SQLite does not support FOR UPDATE.
+        if ($this->db->getDatabaseProvider() !== IDBConnection::PLATFORM_SQLITE) {
+            $q->forUpdate();
+        }
         $result = $q->executeQuery()->fetchAssociative();
         return $result ?: null;
     }
