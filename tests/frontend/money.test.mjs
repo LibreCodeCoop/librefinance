@@ -173,3 +173,27 @@ test('unsupported metadata versions cannot authorize a guessed precision', async
   assert.throws(() => parseContextMoney('123', current, [unknown]), Error)
   assert.equal(formatContextMoney(123, current, unknown), t('librefinance', 'Unavailable'))
 })
+
+test('settlement and stale records keep the active workspace scale or are refused', async () => {
+  const { parseContextMoney, formatContextMoney, formatContextInput } = await import('../../src/money.js')
+  const brl = { currency: 'BRL', currencyPrecision: 2, currencyMetadataVersion: 1 }
+  const kwd = { currency: 'KWD', currencyPrecision: 3, currencyMetadataVersion: 1 }
+  const jpy = { currency: 'JPY', currencyPrecision: 0, currencyMetadataVersion: 1 }
+  // BRL entry stays exact whether decimal text uses a comma or a point.
+  assert.equal(parseContextMoney('12,34', brl, [{ ...brl }, null]), 1234)
+  assert.equal(parseContextMoney('12.34', brl, [{ currency: 'BRL' }]), 1234)
+  // A record carrying a stale currency or scale never settles in another workspace.
+  assert.throws(() => parseContextMoney('12,34', brl, [jpy]), Error)
+  assert.throws(() => parseContextMoney('1', jpy, [brl]), Error)
+  assert.throws(() => parseContextMoney('1', kwd, [{ currency: 'JPY' }]), Error)
+  assert.throws(() => parseContextMoney('1', jpy, [{ currency: 'BRL' }]), Error)
+  // Records without their own metadata inherit only the same currency's scale.
+  assert.equal(parseContextMoney('1,234', kwd, [{ currency: 'KWD' }, {}]), 1234)
+  // Editable text round-trips through parsing at each scale.
+  for (const [workspace, minor] of [[brl, 1234], [kwd, 1234], [jpy, 1234]]) {
+    assert.equal(parseContextMoney(formatContextInput(minor, workspace, undefined, 'pt_BR'), workspace), minor)
+    assert.equal(parseContextMoney(formatContextInput(minor, workspace, undefined, 'en_US'), workspace), minor)
+  }
+  assert.equal(formatContextMoney(-1234, jpy, { currency: 'JPY' }, 'en_US'), '-¥1,234')
+  assert.equal(formatContextMoney(-1234, jpy, { currency: 'KWD' }, 'en_US'), t('librefinance', 'Unavailable'))
+})

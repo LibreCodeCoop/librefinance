@@ -320,8 +320,28 @@ final class InvoiceService {
                 || ($taxId!==null && (!is_int($taxId) || $taxId<=0))){
                 throw new DomainException('invalid_invoice_lines');
             }
-            $rule=$taxId!==null?$this->taxes->ruleForDate($spaceId,$taxId,$issueOn,$country,$region):null;
-            $calculated=TaxCalculator::calculate($quantity,$unitPrice,$rule);
+            $taxIds=$line['taxRuleIds']??null;
+            $discount=$line['discountMinor']??null;
+            if(($taxIds!==null || $discount!==null) && $taxId!==null){
+                throw new DomainException('unsupported_tax_combination');
+            }
+            if($taxIds!==null || $discount!==null){
+                // Opt-in v1 multi-component contract; legacy lines never reach it.
+                if(($taxIds!==null && !is_array($taxIds)) || ($discount!==null && !is_int($discount))){
+                    throw new DomainException('invalid_invoice_lines');
+                }
+                $rules=$this->taxes->rulesForDate($spaceId,$taxIds??[],$issueOn,$country,$region);
+                $calculated=TaxCalculator::calculateComponents($quantity,$unitPrice,$discount??0,$rules);
+                $rule=null;
+                $snapshot=json_encode(['contractVersion'=>$calculated['contractVersion'],
+                    'isFiscalDocument'=>false,'grossMinor'=>$calculated['grossMinor'],
+                    'discountMinor'=>$calculated['discountMinor'],
+                    'rules'=>$rules,'components'=>$calculated['components']],JSON_THROW_ON_ERROR);
+            } else {
+                $rule=$taxId!==null?$this->taxes->ruleForDate($spaceId,$taxId,$issueOn,$country,$region):null;
+                $calculated=TaxCalculator::calculate($quantity,$unitPrice,$rule);
+                $snapshot=$rule!==null?json_encode($rule,JSON_THROW_ON_ERROR):null;
+            }
             foreach($totals as $key=>$current){
                 $value=$current+$calculated[$key];
                 if($value>TaxCalculator::MAX_MINOR){throw new DomainException('invalid_invoice_total');}
@@ -330,7 +350,7 @@ final class InvoiceService {
             $details[]=[
                 'line_no'=>$index+1,'description'=>$description,'quantity'=>$quantity,
                 'unit_price_minor'=>$unitPrice,'tax_rule_id'=>$taxId,
-                'tax_snapshot'=>$rule!==null?json_encode($rule,JSON_THROW_ON_ERROR):null,
+                'tax_snapshot'=>$snapshot,
                 'base_minor'=>$calculated['baseMinor'],'tax_minor'=>$calculated['taxMinor'],
                 'withheld_minor'=>$calculated['withheldMinor'],'total_minor'=>$calculated['totalMinor'],
             ];
