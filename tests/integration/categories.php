@@ -270,14 +270,8 @@ $t->check('http revoked viewer blocked',$b,'GET',$base.'/dimensions',null,404);
 $connection=\OC::$server->get(\OCP\IDBConnection::class);
 if (method_exists($connection,'getInner')) { $connection=$connection->getInner(); }
 $migration=new \OCA\LibreFinance\Migration\Version002000Date20261201112401();
-$migrationOutput=new class implements \OCP\Migration\IOutput {
-    public function debug($message): void {}
-    public function info($message): void {}
-    public function warning($message): void {}
-    public function startProgress($max = 0): void {}
-    public function advance($step = 1, $description = ''): void {}
-    public function finishProgress(): void {}
-};
+// Core's own IOutput implementation avoids drift when the interface gains methods.
+$migrationOutput=new \OC\Migration\SimpleOutput(\OC::$server->get(\Psr\Log\LoggerInterface::class),'librefinance');
 $liveSchema=new \OC\DB\SchemaWrapper($connection);
 // getTableNames() returns prefixed names while getTable()/hasTable() add the prefix again.
 $financialTables=array_values(array_filter($liveSchema->getTableNamesWithoutPrefix(),
