@@ -666,9 +666,14 @@ test('shared select is labelled, keyboard operable, and focus returns after the 
   // itself handles it; the dialog must still close and restore focus. After the
   // select has released the key, move focus to a plain field inside the dialog
   // so that Escape is delivered to the dialog rather than a blurred document.
-  await dialog.getByRole('textbox').first().focus()
   await expect(async () => {
-    if (await dialog.count()) await page.keyboard.press('Escape')
+    // Re-anchor focus inside the dialog on every attempt: a previous Escape may
+    // have blurred the active element, which would leave later presses with no
+    // dialog target to handle them.
+    if (await dialog.count()) {
+      await dialog.getByRole('textbox').first().focus()
+      await page.keyboard.press('Escape')
+    }
     await expect(dialog).toHaveCount(0, { timeout: 1000 })
   }).toPass({ timeout: 10_000 })
   await expect(opener).toBeFocused()
