@@ -7149,7 +7149,10 @@
                                         "type": "string"
                                     },
                                     "region": {
-                                        "type": "string"
+                                        "type": [
+                                            "string",
+                                            "null"
+                                        ]
                                     },
                                     "lines": {
                                         "type": "array",
@@ -7382,7 +7385,10 @@
                                         "type": "string"
                                     },
                                     "region": {
-                                        "type": "string"
+                                        "type": [
+                                            "string",
+                                            "null"
+                                        ]
                                     },
                                     "lines": {
                                         "type": "array",

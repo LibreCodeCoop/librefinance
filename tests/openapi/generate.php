@@ -95,9 +95,9 @@ $writeForms = [
     'librefinance:tax#create' =>
         'code:s!,label:s!,country:s!,region:s,kind:s!,rateBps:i!,inclusive:b!,validFrom:date!,validThrough:date,sourceRef:s!',
     'librefinance:invoice#create' =>
-        'number:s!,kind:s!,contactId:i!,issueOn:date!,dueOn:date!,country:s!,region:s,lines:array!,customFields:object',
+        'number:s!,kind:s!,contactId:i!,issueOn:date!,dueOn:date!,country:s!,region:sn,lines:array!,customFields:object',
     'librefinance:invoice#update' =>
-        'expectedVersion:i!,contactId:i!,issueOn:date!,dueOn:date!,country:s!,region:s,lines:array!,customFields:object',
+        'expectedVersion:i!,contactId:i!,issueOn:date!,dueOn:date!,country:s!,region:sn,lines:array!,customFields:object',
     'librefinance:paymentWorkflow#invoice' =>
         'bankAccountId:i!,counterAccountId:i!,amountMinor:i!,paidOn:date!,operationKey:s!',
     'librefinance:paymentWorkflow#obligation' =>
@@ -263,6 +263,7 @@ $parse = static function (string $schema): array {
         $kind = rtrim($kind, '!');
         $value = match ($kind) {
             's' => ['type' => 'string'],
+            'sn' => ['type' => ['string', 'null']],
             'i' => ['type' => 'integer'],
             'sid' => ['type' => ['string', 'integer']],
             'b' => ['type' => 'boolean'],
