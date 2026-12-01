@@ -635,7 +635,10 @@ test('shared select is labelled, keyboard operable, and focus returns after the 
   await expect(listbox).toHaveCount(1)
   await expect(listbox).toBeVisible()
   await page.keyboard.press('Escape')
-  await expect(listbox).toHaveCount(0)
+  // vue-select keeps a hidden <ul> with the same id while closed, so assert it
+  // is no longer exposed (hidden or detached) rather than absent from the DOM.
+  await expect(listbox).toBeHidden()
+  await expect(page.getByRole('listbox')).toHaveCount(0)
   await expect(dialog).toBeVisible()
   expect(normalise(await selected.innerText())).toBe(initial)
   // Keyboard-only selection: open, move the highlight, commit with Enter. The
@@ -653,7 +656,8 @@ test('shared select is labelled, keyboard operable, and focus returns after the 
   await expect(highlighted).toHaveCount(1)
   const expected = normalise(await highlighted.innerText())
   await page.keyboard.press('Enter')
-  await expect(listbox).toHaveCount(0)
+  await expect(listbox).toBeHidden()
+  await expect(page.getByRole('listbox')).toHaveCount(0)
   await expect(dialog).toBeVisible()
   expect(normalise(await selected.innerText())).toBe(expected)
   // Escape closes the dialog and returns focus to the control that opened it.
