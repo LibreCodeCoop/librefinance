@@ -193,13 +193,15 @@ Verified invariants (executable assertions exist; results not recorded here):
 | Current group membership is required on every request: stale subadmin/delegate assignments and removed owners are denied for reads and writes (N07, N08) | `tests/integration/saas-native-subadmin.php` |
 | Group removal then membership restoration recovers the same journal, balances and idempotent replay without reassignment (N14 membership part) | `tests/integration/saas-native-subadmin.php` (added in #154) |
 | Posted amounts stay exact (`amountMinor`) across pending readiness, revocation and recovery | `tests/integration/saas-native-subadmin.php` |
+| Second independent environment B with a different explicit financial owner and distinct exact journal (45600 vs 12300 minor units): each actor reads and posts only their granted book despite both group memberships and unrelated management roles; admin enumeration of the other environment's workspaces is denied in both directions (404); cross-environment financial reads and writes are denied (404) and the authorized journal identity and balances are re-read unchanged (N04) | `tests/integration/saas-native-subadmin.php` (cases "native admin B creates a separately owned workspace in B" through "denied cross-environment attempts leave B balances unchanged"; added by this continuation of #227) |
+
+The assertions above are newly **executable but NOT RUN**: remote CI for them is
+NOT RUN until observed on a real run of the exact revision.
 
 Remaining evidence to be located or added and run (status **missing**, not
-claimed here): per-environment distinct owners, journals and balances (the
-cited case creates a workspace, journal and balances only in environment A);
-admin A listing or reading environment B; cross-environment financial
-read/write denial for a member of A against B's workspace (N04 proper);
-suspension (423) denial across reads, writes, imports, reports
+claimed here): per-environment distinct owners, journals and balances and
+cross-environment denial now have executable assertions (see table; results
+NOT RUN until observed in CI); suspension (423) denial across reads, writes, imports, reports
 and the optional fiscal draft feature when installed; invitation expiry and
 revocation (see `saas-access.php`, `saas-lifecycle.php`, to be confirmed per
 case); stale selected-context denial (see
