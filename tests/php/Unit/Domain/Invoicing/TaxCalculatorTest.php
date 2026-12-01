@@ -130,6 +130,170 @@ final class TaxCalculatorTest extends TestCase {
         ];
     }
 
+    private static function rule(string $kind, int $rate, bool $inclusive = false): array {
+        return ['rate_bps' => $rate, 'kind' => $kind, 'inclusive' => $inclusive];
+    }
+
+    public function testComponentsMatchLegacySingleRule(): void {
+        $legacy = TaxCalculator::calculate(2, 10000, self::rule('vat', 2000));
+        $v1 = TaxCalculator::calculateComponents(2, 10000, 0, [self::rule('vat', 2000)]);
+        foreach (['baseMinor', 'taxMinor', 'withheldMinor', 'totalMinor'] as $k) {
+            self::assertSame($legacy[$k], $v1[$k]);
+        }
+        self::assertSame(TaxCalculator::CONTRACT_VERSION, $v1['contractVersion']);
+        self::assertFalse($v1['isFiscalDocument']);
+    }
+
+    public function testDiscountAdditiveTaxesAndWithholding(): void {
+        // gross 20000, discount 5000 -> base 15000; 2000 bps = 3000; 500 bps = 750;
+        // withholding 1000 bps = 1500; total = 15000 + 3750 - 1500 = 17250.
+        $r = TaxCalculator::calculateComponents(2, 10000, 5000, [
+            self::rule('vat', 2000), self::rule('other', 500), self::rule('withholding', 1000),
+        ]);
+        self::assertSame(20000, $r['grossMinor']);
+        self::assertSame(15000, $r['baseMinor']);
+        self::assertSame(3750, $r['taxMinor']);
+        self::assertSame(1500, $r['withheldMinor']);
+        self::assertSame(17250, $r['totalMinor']);
+        self::assertSame([3000, 750, 1500], array_column($r['components'], 'amountMinor'));
+    }
+
+    public function testZeroAndRoundingBoundary(): void {
+        $zero = TaxCalculator::calculateComponents(1, 100, 100, [self::rule('vat', 2000)]);
+        self::assertSame(0, $zero['totalMinor']);
+        // 125 * 2000 / 10000 = 25 exactly; 115 -> 23 (half-up); 1 @ 4999 -> 0.
+        self::assertSame(23, TaxCalculator::calculateComponents(1, 115, 0, [self::rule('vat', 2000)])['taxMinor']);
+        self::assertSame(0, TaxCalculator::calculateComponents(1, 1, 0, [self::rule('vat', 4999)])['taxMinor']);
+        self::assertSame(1, TaxCalculator::calculateComponents(1, 1, 0, [self::rule('vat', 5000)])['taxMinor']);
+    }
+
+    public function testInclusiveWithDiscount(): void {
+        // net 12000 inclusive 2000 bps -> tax 2000, base 10000.
+        $r = TaxCalculator::calculateComponents(1, 13000, 1000, [self::rule('vat', 2000, true)]);
+        self::assertSame([10000, 2000, 12000], [$r['baseMinor'], $r['taxMinor'], $r['totalMinor']]);
+    }
+
+    #[DataProvider('invalidComponentProvider')]
+    public function testComponentsRejected(int $discount, array $rules, string $error): void {
+        $this->expectException(DomainException::class);
+        $this->expectExceptionMessage($error);
+        TaxCalculator::calculateComponents(1, 1000, $discount, $rules);
+    }
+
+    public static function invalidComponentProvider(): array {
+        return [
+            'negative_discount' => [-1, [], 'invalid_discount'],
+            'discount_above_gross' => [1001, [], 'invalid_discount'],
+            'two_inclusive' => [0, [self::rule('vat', 1000, true), self::rule('other', 500, true)], 'unsupported_tax_combination'],
+            'mixed_inclusive_exclusive' => [0, [self::rule('vat', 1000, true), self::rule('other', 500)], 'unsupported_tax_combination'],
+            'too_many' => [0, array_fill(0, 11, self::rule('vat', 1)), 'unsupported_tax_combination'],
+            'inclusive_withholding' => [0, [self::rule('withholding', 100, true)], 'invalid_tax_rule'],
+            'withheld_exceeds_total' => [0, [self::rule('withholding', 60000), self::rule('withholding', 60000)], 'invalid_invoice_total'],
+        ];
+    }
+
+    public function testInclusiveTaxWithWithholdingUsesExtractedBase(): void {
+        // gross 12000, discount 0; inclusive 2000 bps: tax = 12000*2000/12000 = 2000, base 10000.
+        // withholding 1500 bps on base 10000 = 1500; total = 10000 + 2000 - 1500 = 10500.
+        $r = TaxCalculator::calculateComponents(1, 12000, 0, [
+            self::rule('vat', 2000, true), self::rule('withholding', 1500),
+        ]);
+        self::assertSame([10000, 2000, 1500, 10500],
+            [$r['baseMinor'], $r['taxMinor'], $r['withheldMinor'], $r['totalMinor']]);
+        self::assertSame([10000, 10000], array_column($r['components'], 'taxableBaseMinor'));
+        self::assertSame([2000, 1500], array_column($r['components'], 'amountMinor'));
+    }
+
+    public function testInclusiveRoundingHalfUp(): void {
+        // net 105 inclusive 500 bps: 105*500/10500 = 5 exactly; base 100.
+        // net 110 inclusive 500 bps: 55000/10500 = 5.238 -> 5; base 105.
+        // net 1 inclusive 5000 bps: 5000/15000 = 0.33 -> 0; base 1.
+        // net 3 inclusive 5000 bps: 15000/15000 = 1; base 2.
+        self::assertSame([100, 5], $this->baseTax(105, 500));
+        self::assertSame([105, 5], $this->baseTax(110, 500));
+        self::assertSame([1, 0], $this->baseTax(1, 5000));
+        self::assertSame([2, 1], $this->baseTax(3, 5000));
+    }
+
+    /** @return array{0:int,1:int} */
+    private function baseTax(int $price, int $rate): array {
+        $r = TaxCalculator::calculateComponents(1, $price, 0, [self::rule('vat', $rate, true)]);
+        return [$r['baseMinor'], $r['taxMinor']];
+    }
+
+    public function testWithholdingRoundsHalfUpPerComponent(): void {
+        // 1 @ 5000 bps = 0.5 -> 1 each; two components withhold 2, total 1 - 2 < 0 is rejected,
+        // so use base 3: 3*1500/10000 = 0.45 -> 0 ; 3*1667/10000 = 0.5001 -> 1.
+        $r = TaxCalculator::calculateComponents(1, 3, 0, [
+            self::rule('withholding', 1500), self::rule('withholding', 1667),
+        ]);
+        self::assertSame([0, 1], array_column($r['components'], 'amountMinor'));
+        self::assertSame(1, $r['withheldMinor']);
+        self::assertSame(2, $r['totalMinor']);
+    }
+
+    public function testComponentsPreserveRuleMetadataAndPositions(): void {
+        $a = self::rule('vat', 1000) + ['id' => 7, 'code' => 'SYN-A'];
+        $b = self::rule('other', 0) + ['id' => 9];
+        $r = TaxCalculator::calculateComponents(1, 1000, 0, [$a, $b]);
+        self::assertSame([1, 2], array_column($r['components'], 'position'));
+        self::assertSame([7, 9], array_column($r['components'], 'ruleId'));
+        self::assertSame(['SYN-A', null], array_column($r['components'], 'code'));
+        self::assertSame([100, 0], array_column($r['components'], 'amountMinor'));
+    }
+
+    public function testComponentsRejectInvalidLineAmount(): void {
+        $this->expectException(DomainException::class);
+        $this->expectExceptionMessage('invalid_line_amount');
+        TaxCalculator::calculateComponents(2, TaxCalculator::MAX_MINOR, 0, []);
+    }
+
+    /** @param array<mixed> $rules */
+    #[DataProvider('malformedRulesProvider')]
+    public function testComponentsRejectMalformedRules(array $rules, string $error): void {
+        $this->expectException(DomainException::class);
+        $this->expectExceptionMessage($error);
+        TaxCalculator::calculateComponents(1, 1000, 0, $rules);
+    }
+
+    public static function malformedRulesProvider(): array {
+        return [
+            'not_an_array_rule' => [['vat'], 'invalid_tax_rule'],
+            'missing_inclusive' => [[['rate_bps' => 100, 'kind' => 'vat']], 'invalid_tax_rule'],
+            'missing_rate' => [[['kind' => 'vat', 'inclusive' => false]], 'invalid_tax_rule'],
+            'fractional_rate' => [[['rate_bps' => 12.5, 'kind' => 'vat', 'inclusive' => false]], 'invalid_tax_rule'],
+            'non_numeric_rate' => [[['rate_bps' => 'abc', 'kind' => 'vat', 'inclusive' => false]], 'invalid_tax_rule'],
+            'array_kind' => [[['rate_bps' => 100, 'kind' => ['vat'], 'inclusive' => false]], 'invalid_tax_rule'],
+            'unknown_kind' => [[self::rule('unknown', 100)], 'invalid_tax_rule'],
+            'rate_too_high' => [[self::rule('vat', 100001)], 'invalid_tax_rule'],
+            'negative_rate' => [[self::rule('vat', -1)], 'invalid_tax_rule'],
+            'keyed_rules' => [['a' => self::rule('vat', 100)], 'unsupported_tax_combination'],
+        ];
+    }
+
+    public function testComponentsAcceptIntegerStringRate(): void {
+        $r = TaxCalculator::calculateComponents(1, 1000, 0,
+            [['rate_bps' => '2000', 'kind' => 'vat', 'inclusive' => false]]);
+        self::assertSame(200, $r['taxMinor']);
+    }
+
+    public function testComponentsOverflow(): void {
+        $this->expectException(DomainException::class);
+        $this->expectExceptionMessage('invalid_invoice_total');
+        TaxCalculator::calculateComponents(1, TaxCalculator::MAX_MINOR, 0, [self::rule('vat', 10000)]);
+    }
+
+    public function testComponentsAggregateTaxMayExceedBoundWhenWithholdingOffsets(): void {
+        $max = TaxCalculator::MAX_MINOR;
+        $result = TaxCalculator::calculateComponents(1, $max, 0, [
+            self::rule('vat', 10000), self::rule('vat', 10000),
+            self::rule('withholding', 10000), self::rule('withholding', 10000),
+        ]);
+        $this->assertSame($max * 2, $result['taxMinor']);
+        $this->assertSame($max * 2, $result['withheldMinor']);
+        $this->assertSame($max, $result['totalMinor']);
+    }
+
     #[DataProvider('invalidInvoiceTotalProvider')]
     public function testCalculateInvalidInvoiceTotal(int $quantity, int $unitPriceMinor, ?array $rule): void {
         $this->expectException(DomainException::class);

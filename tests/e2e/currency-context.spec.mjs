@@ -105,4 +105,16 @@ test('authorized currency metadata changes presentation and invalid input never 
   await page.unroute(accountRoute)
   await page.goto(routeFor(second, 'accounts'))
   await expect(cash).toContainText('R$ 12,34')
+
+  // Restored BRL context: locale decimal entry still yields exact minor units.
+  // The intercepted obligation route answers 422, so nothing is stored.
+  await goToView(page, 'Movimentações')
+  await page.getByRole('button', { name: 'Registrar', exact: true }).click()
+  await form.getByRole('button', { name: /Vai acontecer/ }).click()
+  await form.getByRole('textbox', { name: 'Descrição' }).fill('Synthetic BRL minor units')
+  await form.getByRole('textbox', { name: 'Valor' }).fill('12,34')
+  await form.getByRole('button', { name: 'Salvar', exact: true }).click()
+  await expect.poll(() => writes.length).toBe(1)
+  expect(writes[0].amountMinor).toBe(1234)
+  expect(writes[0].description).toBe('Synthetic BRL minor units')
 })

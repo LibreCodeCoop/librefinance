@@ -140,3 +140,38 @@ route ownership. Incompatible extensions cannot provide navigation URLs or
 gain authorization. Existing NFS-e draft registrations remain compatible.
 This is the module descriptor negotiation boundary, not a promise of
 compatibility for future public service or event versions.
+
+### Module states and conformance coverage
+
+A registered descriptor is usable only when all of the following hold, checked
+server-side by `ModuleService` on every request:
+
+| State | Behavior |
+| --- | --- |
+| Compatible and app enabled for the user | Discovered; still subject to role floor, per-space flag and policy. |
+| Disabled in the workspace | Listed with `enabled: false`; data requests return `module_disabled` (403). |
+| App unavailable (not installed or not enabled for the user) | Not discovered; `requireEnabled`, `requireEnabledForCapability` and `toggle` return `module_not_found`, even for a finance owner. |
+| Incompatible `contractVersion` | Not discovered; same `module_not_found` result. |
+| Built-in ID claimed by an extension | Ignored; the built-in role floor and version stay. |
+
+Tests added in `tests/integration/modules.php` (synthetic descriptors
+registered through the real OCP event dispatcher; the listener is deactivated
+afterwards and the session is restored) cover the unavailable-app, future-version
+and built-in-shadowing rows. The existing NFS-e cases cover the real enabled,
+disabled and policy-blocked paths. Unit tests for version rules live in
+`tests/php/Unit/PublicAPI/ModuleDescriptorTest.php`. These tests were added but
+not run by the author of this change; run the installed-Nextcloud integration
+suite and PHPUnit to verify them.
+
+Known limits: the integration fixture cannot register an *enabled* app with a
+future version without installing an app, so the incompatible case there also
+has an unavailable app; the version-only rule is covered by the unit test and
+by the `isCompatible()` filter in discovery.
+
+### Remaining optional-app qualification
+
+Not yet delivered: a reusable conformance harness for third-party bank,
+payment, fiscal and specialized apps; a real-browser (Playwright) navigation
+check of app-owned routes; a revocation-preserves-history assertion for an
+optional app; and a formal upgrade/compatibility handoff. Optional apps must
+use only documented core services and must not write core tables.

@@ -170,5 +170,62 @@ protecoes contra duplicidade, valores monetarios inteiros, auditoria
 e verificacoes de concorrencia. A experiencia de usuario nao requer
 nem substitui os detalhes contabeis de implementacao.
 
+## Para desenvolvedores: contrato de calculo comercial generico (v1)
+
+Versao: `librefinance.commercial-calculation.v1`. E um contrato comercial
+generico; nao e qualificacao fiscal, nao afirma aliquotas legais e nao emite
+NFS-e/NF-e (`isFiscalDocument` e sempre `false`).
+
+### Implementado
+
+`TaxCalculator::calculateComponents(quantity, unitPriceMinor, discountMinor,
+rules)`, funcao pura, com inteiros em unidades menores:
+
+1. `gross = quantity * unitPriceMinor`; o desconto de linha (0..gross) e
+   subtraido primeiro, resultando no valor liquido.
+2. Desconto de documento: o chamador aloca explicitamente em cada linha como
+   desconto de linha. Nao ha proporcao presumida.
+3. Componentes seguem a ordem informada (maximo 10) e sao independentes:
+   tributos aditivos, sem composicao; todos incidem sobre a mesma base.
+   A ordem define apenas a sequencia (`position`), nao o resultado.
+4. Tributo exclusivo: `round(base * rate / 10000)`. No maximo um tributo
+   inclusivo por linha, que nao pode ser misturado com exclusivos:
+   `tax = round(net * rate / (10000 + rate))`, `base = net - tax`.
+5. Retencao e sempre exclusiva, incide sobre a base tributavel (liquido menos
+   tributo inclusivo) e e subtraida do total.
+6. Arredondamento: divisao inteira half-up por componente, sem ponto
+   flutuante. Taxa em bps (0..100000); `rate_bps` fracionario ou nao
+   numerico e `kind` nao textual sao rejeitados (`invalid_tax_rule`).
+7. `total = base + tributos - retencoes`, entre 0 e `MAX_MINOR`
+   (9000000000000); fora disso, `invalid_invoice_total`.
+8. Erros: `invalid_line_amount`, `invalid_discount`, `invalid_tax_rule`,
+   `unsupported_tax_combination`, `invalid_invoice_total`.
+
+Compatibilidade: `calculate()` (regra unica opcional) permanece inalterada e
+e usada por linhas com `taxRuleId`. Linhas com `taxRuleIds` ou `discountMinor`
+usam o contrato v1; combinar com `taxRuleId` e rejeitado. O snapshot da linha
+guarda `contractVersion`, `grossMinor`, `discountMinor`, as regras resolvidas
+na data de emissao e cada componente (`position`, `ruleId`, `code`, `kind`,
+`rateBps`, `inclusive`, `taxableBaseMinor`, `amountMinor`). Snapshots emitidos
+nao sao recalculados.
+
+Exemplo sintetico: 2 x 10000, desconto 5000, VAT 2000 bps, outro 500 bps,
+retencao 1000 bps: base 15000; 3000 + 750; retencao 1500; total 17250.
+Inclusivo + retencao: 12000 com 2000 bps inclusivo e retencao 1500 bps:
+tributo 2000, base 10000, retencao 1500, total 10500.
+
+### Decisoes ainda nao resolvidas (rejeitadas, nao presumidas)
+
+- Proporcao automatica de desconto de documento entre linhas.
+- Composicao (tributo sobre tributo) e ordem legal de precedencia.
+- Varios tributos inclusivos ou mistura inclusivo/exclusivo.
+- Arredondamento no nivel do documento e alocacao de residuos.
+- Regras por pais/municipio e qualquer aliquota estatutaria.
+
+### Futuro (nao implementado)
+
+Editor nativo de documentos e alocacao contabil dos componentes usarao este
+contrato versionado; nenhum lancamento contabil fiscal e ativado por ele.
+
 A refatoracao nao introduz migracoes, nao modifica o plano de contas
 historico e nao habilita integracoes bancarias ou emissoes fiscais.

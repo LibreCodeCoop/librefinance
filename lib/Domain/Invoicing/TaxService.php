@@ -168,6 +168,29 @@ final class TaxService {
         return self::cast($rule);
     }
 
+    /**
+     * Ordered rule selection for the multi-component contract. Every rule is
+     * validated for space, effective date and jurisdiction; duplicates and
+     * oversized sets are rejected. Rates are only read, never inferred.
+     *
+     * @param list<int> $ruleIds
+     * @return list<array<string,mixed>>
+     */
+    public function rulesForDate(int $spaceId,array $ruleIds,string $date,
+        string $country,?string $region):array {
+        $this->finance->requireModuleCapability($spaceId, self::MODULE, 'invoice.read');
+        if(!array_is_list($ruleIds) || count($ruleIds)>TaxCalculator::MAX_COMPONENTS
+            || count($ruleIds)!==count(array_unique($ruleIds))){
+            throw new DomainException('unsupported_tax_combination');
+        }
+        $rules=[];
+        foreach($ruleIds as $id){
+            if(!is_int($id) || $id<=0){throw new DomainException('invalid_tax_rule');}
+            $rules[]=$this->ruleForDate($spaceId,$id,$date,$country,$region);
+        }
+        return $rules;
+    }
+
     private static function date(string $date):void {
         $v=\DateTimeImmutable::createFromFormat('!Y-m-d',$date);
         if (!$v || $v->format('Y-m-d')!==$date){throw new DomainException('invalid_date');}

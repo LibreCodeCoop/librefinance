@@ -164,6 +164,67 @@ if ($ownerUser === null) {
 \OC::$server->get(\OCP\IUserSession::class)->setUser($ownerUser);
 $moduleService->requireEnabled($id, 'librefinance_import', 'viewer');
 $t->record('owner retains access to manager-only module', true, 'authorized');
+
+// Conformance: synthetic descriptors registered through the real OCP event
+// dispatcher are refused when their app is unavailable or their contract is a
+// future version, even for the finance owner, and cannot shadow a built-in
+// domain's role floor. The listener is deactivated (and removed when the
+// dispatcher supports it) in all cases. No app is installed and no successful
+// runtime case is simulated; enabled-app success remains the real NFS-e cases.
+$unavailableId = 'librefinance_syntheticgone';
+$futureId = 'librefinance_syntheticfuture';
+$shadowEvents = [];
+$listenerActive = true;
+$dispatcher = \OC::$server->get(\OCP\EventDispatcher\IEventDispatcher::class);
+$syntheticListener = static function (\OCP\EventDispatcher\Event $event) use (&$listenerActive, $unavailableId, $futureId): void {
+    if (!$listenerActive || !($event instanceof \OCA\LibreFinance\PublicAPI\RegisterModulesEvent)) {
+        return;
+    }
+    $event->register(new \OCA\LibreFinance\PublicAPI\ModuleDescriptor(
+        $unavailableId, 'Synthetic unavailable', 'App is not installed', $unavailableId . '.page.index'));
+    $event->register(new \OCA\LibreFinance\PublicAPI\ModuleDescriptor(
+        $futureId, 'Synthetic future', 'Future contract', $futureId . '.page.index', 'viewer', 2));
+};
+$dispatcher->addListener(\OCA\LibreFinance\PublicAPI\RegisterModulesEvent::class, $syntheticListener);
+try {
+    $listed = $moduleService->listForSpace($id)['modules'];
+    $listedIds = array_column($listed, 'id');
+    $t->record('unavailable and incompatible descriptors are not discovered for owner',
+        !in_array($unavailableId, $listedIds, true) && !in_array($futureId, $listedIds, true),
+        implode(',', $listedIds));
+    foreach ([$unavailableId, $futureId] as $syntheticId) {
+        $expectDomain("owner direct gate refuses unregistered-for-use module $syntheticId",
+            static fn() => $moduleService->requireEnabled($id, $syntheticId, 'viewer'), 'module_not_found');
+        $expectDomain("owner capability gate refuses module $syntheticId",
+            static fn() => $moduleService->requireEnabledForCapability($id, $syntheticId, 'workspace.read'), 'module_not_found');
+        $expectDomain("owner cannot toggle module $syntheticId",
+            static fn() => $moduleService->toggle($id, $syntheticId, true), 'module_not_found');
+    }
+    // Built-in descriptors keep their own floor and version if an extension
+    // tries to register the same ID with a weaker floor and another contract.
+    $dispatcher->addListener(\OCA\LibreFinance\PublicAPI\RegisterModulesEvent::class,
+        static function (\OCP\EventDispatcher\Event $event) use (&$listenerActive): void {
+            if ($listenerActive && $event instanceof \OCA\LibreFinance\PublicAPI\RegisterModulesEvent) {
+                $event->register(new \OCA\LibreFinance\PublicAPI\ModuleDescriptor(
+                    'librefinance_import', 'Shadow import', 'Must be ignored',
+                    'librefinance_import.page.index', 'viewer', 2));
+            }
+        });
+    $shadowed = array_values(array_filter($moduleService->listForSpace($id)['modules'],
+        static fn(array $m): bool => $m['id'] === 'librefinance_import'));
+    $t->record('extension cannot weaken built-in role floor or contract version',
+        count($shadowed) === 1 && $shadowed[0]['requiredRole'] === 'manager'
+            && $shadowed[0]['contractVersion'] === 1,
+        json_encode($shadowed));
+} finally {
+    $listenerActive = false;
+    if (method_exists($dispatcher, 'removeListener')) {
+        $dispatcher->removeListener(\OCA\LibreFinance\PublicAPI\RegisterModulesEvent::class, $syntheticListener);
+    }
+    \OC::$server->get(\OCP\IUserSession::class)->setUser($ownerUser);
+}
+$t->record('synthetic discovery listener is inactive after conformance case',
+    !in_array($unavailableId, array_column($moduleService->listForSpace($id)['modules'], 'id'), true), 'inactive');
 // The public extension seam must enforce the protected domain even if a
 // different enabled module is supplied. No financial writes are needed.
 $api = \OC::$server->get(\OCA\LibreFinance\PublicAPI\FinanceApi::class);
