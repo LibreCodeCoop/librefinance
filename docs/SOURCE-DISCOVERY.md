@@ -88,6 +88,55 @@ balances with the destination inventory at the same cut-off. An incomplete
 manifest, even with zero observed rows, is not approval to proceed with a
 financial cutover. No live connector or cutover is enabled here.
 
+## Akaunting public export profile (partial, issue #193)
+
+`tests/import/fixtures/akaunting-profile-v1.php` is a deterministic synthetic
+two-company example with a capability/verification matrix. It reuses the
+neutral discovery vocabulary and the statuses of
+[MIGRATION-MAPPING-V1](MIGRATION-MAPPING-V1.md); it adds no second schema. It
+is not proof of import parity and contains no real records.
+
+Public evidence used:
+
+- [Exporting data](https://akaunting.com/hc/docs/import-export/exporting-data/)
+  identifies transactions, inventory items/groups, invoices and contacts as
+  manually exportable. It does not state column names, source version or IDs.
+- [Importing items](https://akaunting.com/hc/docs/import-export/importing-items/)
+  and [importing transactions](https://akaunting.com/hc/docs/import-export/importing-transactions/)
+  document input business fields (items: Name, Type, Description, Sale Price,
+  Purchase Price, Category name, Enabled, item tax name/rate; transactions:
+  Type, Transaction number, Paid at, Currency code, Currency rate, Account name,
+  Category name, Payment method). This shows supported business fields, **not**
+  the export layout.
+
+| Resource | Export named publicly | Layout verified | Mapping |
+| --- | --- | --- | --- |
+| transactions, items, invoices, contacts | yes | no | unresolved |
+| reports (optional) | no (availability varies) | no | unresolved |
+| optional modules / extensions | no | no | unresolved, preserve-only if observed |
+
+**Unresolved:** source release and export format (the fixture uses the
+placeholder `unresolved`), native stable IDs (fixture IDs are opaque and
+generated), exact field names, money scale and date formats, lifecycle states,
+relations, artifacts, and optional-resource availability per installation.
+Fixture field names are neutral LibreFinance names, not observed native columns.
+
+**Native operations required** (each enforced server-side by workspace
+capability in the destination, outside this stage): view; correct an authorized
+draft (items, contacts, invoices); allocate a payment and reconcile evidence
+(transactions); inspect/export a report once an observed format exists.
+**Explicit non-actions:** no issuance, payment execution, fiscal transmission or
+cancellation; no edits to posted, issued or fiscal historical amounts and
+dates; no inferred postings or automatic counterparty creation.
+
+The fixture carries independently calculated per-company control totals (exact
+minor units) that the test recomputes with decimal-string arithmetic. Discovery
+records carry only IDs, references and digests, so unknown source fields are
+rejected by the inventory and preserved only in the fixture content. Company
+totals and references never combine across companies. The extractor and
+destination owners must still verify version-specific behavior against an
+observed synthetic export before any mapping is marked supported.
+
 ## Portable financial content
 
 The separate [neutral financial interchange contract](ADR-0006-neutral-financial-interchange.md)
