@@ -661,21 +661,14 @@ test('shared select is labelled, keyboard operable, and focus returns after the 
   await expect(dialog).toBeVisible()
   expect(normalise(await selected.innerText())).toBe(expected)
   // Escape closes the dialog and returns focus to the control that opened it.
-  // The first Escape pressed in the committed select input only blurs it (the
-  // same vue-select behaviour noted above), so repeat the key until the dialog
-  // itself handles it; the dialog must still close and restore focus. After the
-  // select has released the key, move focus to a plain field inside the dialog
-  // so that Escape is delivered to the dialog rather than a blurred document.
-  await expect(async () => {
-    // Re-anchor focus inside the dialog on every attempt: a previous Escape may
-    // have blurred the active element, which would leave later presses with no
-    // dialog target to handle them.
-    if (await dialog.count()) {
-      await dialog.getByRole('textbox').first().focus()
-      await page.keyboard.press('Escape')
-    }
-    await expect(dialog).toHaveCount(0, { timeout: 1000 })
-  }).toPass({ timeout: 10_000 })
+  // Escape pressed in the committed select input only blurs it (vue-select
+  // behaviour noted above), so deterministically move focus to a plain field
+  // inside the dialog, assert it is focused, and press Escape exactly once.
+  const dialogField = dialog.getByRole('textbox').first()
+  await dialogField.focus()
+  await expect(dialogField).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
   await expect(opener).toBeFocused()
 })
 
