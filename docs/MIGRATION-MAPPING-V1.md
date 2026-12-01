@@ -30,6 +30,7 @@ diagnostic, not automatic creation of accounts, projects or counterparties.
 | Resource | Source record semantics | Required relationships and destination owner |
 | --- | --- | --- |
 | companies, contacts, items, categories, accounts, bank_accounts, taxes | Scoped catalog identities and original state | Accounting/catalog core; bank identity and local chart require independent validation |
+| items (`catalog-item-pricing.v1`) | Original SKU, kind, legacy `unit_price_minor`, optional `unit_code`/`unit_label` and separately defined `sale_price_minor`/`purchase_price_minor` (e.g. Akaunting sale/purchase price columns); archived items keep `active=false` | Catalog core; an absent sale or purchase price stays missing (`null`), `0` is an explicit free price, neither is inferred from the legacy price or from each other; amounts are exact minor-unit integers in the workspace currency; already issued document lines are never rewritten |
 | currencies, exchange rates | Original amount, currency, scale, date, rate source and immutable version | #44; preserve exact strings and rate metadata, no implicit conversion |
 | invoices, invoice_lines, bills, bill_lines | Original commercial document, taxes, discounts, state and lines | #46; parent document, party, items, tax rules; no issuance |
 | obligations, settlements, payments | Planned amount, due date, explicit historical paid amount, outstanding balance and original status | #46; `obligation`, `settlement`, `reverses` references, linked accounting records and original payment identity; never execute a payment |

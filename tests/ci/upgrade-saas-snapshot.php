@@ -30,6 +30,7 @@ $expectedCounts = [
     'lfob_settlements' => 1,
     'lfob_audit' => 2,
     'lfr_saved_reports' => 2,
+    'lf_items' => 2,
 ];
 $tables = [...$coreTables, ...array_keys($expectedCounts)];
 foreach ($tables as $table) {
@@ -54,6 +55,20 @@ foreach ($tables as $table) {
                 }
                 if (array_key_exists($column, $row) && $row[$column] !== null) {
                     throw new RuntimeException('Unexpected populated contact profile in legacy fixture');
+                }
+                unset($row[$column]);
+            }
+        }
+        if ($table === 'lf_items') {
+            // Additive nullable catalog columns: legacy rows must stay NULL (missing)
+            // and unit_price_minor must never be copied into sale/purchase price.
+            foreach (['unit_code', 'unit_label', 'sale_price_minor', 'purchase_price_minor'] as $column) {
+                if (getenv('LF_UPGRADE_PHASE') === 'after'
+                    && (!array_key_exists($column, $row) || $row[$column] !== null)) {
+                    throw new RuntimeException('Missing or invented historical catalog field: ' . $column);
+                }
+                if (array_key_exists($column, $row) && $row[$column] !== null) {
+                    throw new RuntimeException('Unexpected populated catalog field in legacy fixture');
                 }
                 unset($row[$column]);
             }

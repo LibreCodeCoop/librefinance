@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace OCA\LibreFinance\Service;
 
 use DomainException;
+use OCA\LibreFinance\Domain\Invoicing\CatalogItemPricing;
 use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\IDBConnection;
 
@@ -135,7 +136,8 @@ final class CatalogService {
     public function items(int $spaceId, int $afterId = 0, string $search = ''): array {
         $this->access->requireFinancialCapability($spaceId, 'items.read');
         $qb = $this->db->getQueryBuilder();
-        $qb->select('id', 'sku', 'name', 'kind', 'description', 'unit_price_minor', 'currency', 'active')
+        $qb->select('id', 'sku', 'name', 'kind', 'description', 'unit_price_minor', 'currency', 'active',
+            'unit_code', 'unit_label', 'sale_price_minor', 'purchase_price_minor')
             ->from('lf_items')
             ->where($qb->expr()->eq('space_id', $qb->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
             ->andWhere($qb->expr()->gt('id', $qb->createNamedParameter($afterId, IQueryBuilder::PARAM_INT)))
@@ -154,6 +156,8 @@ final class CatalogService {
             $row['id'] = (int)$row['id'];
             $row['active'] = (bool)$row['active'];
             $row['unit_price_minor'] = (int)$row['unit_price_minor'];
+            $row = [...$row, ...$this->pricingFromRow($row),
+                'pricing_mapping' => CatalogItemPricing::MAPPING_VERSION];
         }
         unset($row);
         $values = $this->customFields->valuesForEntities($spaceId, 'item', array_column($rows, 'id'));
@@ -166,6 +170,7 @@ final class CatalogService {
     public function createItem(
         int $spaceId, string $sku, string $name, string $kind,
         int $unitPriceMinor, ?string $description, array $customFields = [],
+        array $pricing = [],
     ): array {
         $this->access->requireFinancialCapability($spaceId, 'items.manage');
         $sku = $this->sku($sku);
@@ -173,6 +178,8 @@ final class CatalogService {
         $kind = $this->itemKind($kind);
         $this->unitPrice($unitPriceMinor);
         $description = $this->description($description);
+        $this->pricingKeys($pricing);
+        $extra = $this->normalizedPricing($kind, $unitPriceMinor, $pricing);
         $currency = $this->currency($spaceId);
         $custom = $this->customFields->validateValues($spaceId, $customFields, true, 0, 'item');
         $this->db->beginTransaction();
@@ -180,7 +187,7 @@ final class CatalogService {
             $this->writer->insert('lf_items', [
                 'space_id' => $spaceId, 'sku' => $sku, 'name' => $name, 'kind' => $kind,
                 'description' => $description, 'unit_price_minor' => $unitPriceMinor,
-                'currency' => $currency, 'active' => 1,
+                'currency' => $currency, 'active' => 1, ...$extra,
                 'created_by' => $this->access->uid(), 'created_at' => time(),
             ]);
             $id = (int)$this->db->lastInsertId('*PREFIX*lf_items');
@@ -189,7 +196,8 @@ final class CatalogService {
             $this->db->commit();
             return ['id' => $id, 'sku' => $sku, 'name' => $name, 'kind' => $kind,
                 'description' => $description, 'unit_price_minor' => $unitPriceMinor,
-                'currency' => $currency, 'active' => true,
+                'currency' => $currency, 'active' => true, ...$extra,
+                'pricing_mapping' => CatalogItemPricing::MAPPING_VERSION,
                 'custom_fields' => $this->customFields->valuesForEntities($spaceId, 'item', [$id])[$id] ?? []];
         } catch (\Throwable $e) {
             $this->db->rollBack();
@@ -204,7 +212,7 @@ final class CatalogService {
     public function updateItem(
         int $spaceId, int $itemId, string $sku, string $name, string $kind,
         int $unitPriceMinor, ?string $description, bool $active,
-        array $customFields = [],
+        array $customFields = [], array $pricing = [],
     ): array {
         $this->access->requireFinancialCapability($spaceId, 'items.manage');
         $sku = $this->sku($sku);
@@ -212,24 +220,29 @@ final class CatalogService {
         $kind = $this->itemKind($kind);
         $this->unitPrice($unitPriceMinor);
         $description = $this->description($description);
+        $this->pricingKeys($pricing);
         $this->db->beginTransaction();
         try {
             $existing = $this->find($spaceId, 'lf_items', $itemId);
             if ($existing === null) {
                 throw new DomainException('item_not_found');
             }
+            // Omitted keys keep stored values; explicit null clears; 0 is kept as free.
+            $extra = $this->normalizedPricing($kind, $unitPriceMinor,
+                [...$this->pricingFromRow($existing), ...$pricing]);
             $custom = $this->customFields->validateValues($spaceId, $customFields, false, $itemId, 'item');
             $this->writer->update('lf_items', [
                 'sku' => $sku, 'name' => $name, 'kind' => $kind,
                 'description' => $description, 'unit_price_minor' => $unitPriceMinor,
-                'active' => $active ? 1 : 0,
+                'active' => $active ? 1 : 0, ...$extra,
             ], ['id' => $itemId, 'space_id' => $spaceId]);
             $this->customFields->saveValues($spaceId, $itemId, $custom, 'item');
             $this->audit($spaceId, 'item.updated', 'item', $itemId);
             $this->db->commit();
             return ['id' => $itemId, 'sku' => $sku, 'name' => $name, 'kind' => $kind,
                 'description' => $description, 'unit_price_minor' => $unitPriceMinor,
-                'currency' => (string)$existing['currency'], 'active' => $active,
+                'currency' => (string)$existing['currency'], 'active' => $active, ...$extra,
+                'pricing_mapping' => CatalogItemPricing::MAPPING_VERSION,
                 'custom_fields' => $this->customFields->valuesForEntities($spaceId, 'item', [$itemId])[$itemId] ?? []];
         } catch (\Throwable $e) {
             $this->db->rollBack();
@@ -267,6 +280,42 @@ final class CatalogService {
         if ($price < 0 || $price > 9000000000000) {
             throw new DomainException('invalid_unit_price');
         }
+    }
+
+    private const PRICING_KEYS = ['unit_code', 'unit_label', 'sale_price_minor', 'purchase_price_minor'];
+
+    /** @param array<string,mixed> $pricing */
+    private function pricingKeys(array $pricing): void {
+        foreach (array_keys($pricing) as $key) {
+            if (!in_array($key, self::PRICING_KEYS, true)) {
+                throw new DomainException('invalid_item_pricing');
+            }
+        }
+    }
+
+    /**
+     * @param array<string,mixed> $pricing
+     * @return array<string,mixed> the four storage columns, validated
+     */
+    private function normalizedPricing(string $kind, int $unitPriceMinor, array $pricing): array {
+        $n = CatalogItemPricing::normalize([
+            'kind' => $kind, 'unit_price_minor' => $unitPriceMinor,
+            ...array_intersect_key($pricing, array_flip(self::PRICING_KEYS)),
+        ]);
+        return array_intersect_key($n, array_flip(self::PRICING_KEYS));
+    }
+
+    /**
+     * @param array<string,mixed> $row
+     * @return array<string,mixed> NULL stays NULL (missing); never inferred from the legacy price
+     */
+    private function pricingFromRow(array $row): array {
+        $out = [];
+        foreach (self::PRICING_KEYS as $key) {
+            $v = $row[$key] ?? null;
+            $out[$key] = $v === null ? null : (str_ends_with($key, '_minor') ? (int)$v : (string)$v);
+        }
+        return $out;
     }
 
     private function description(?string $text): ?string {
