@@ -803,32 +803,32 @@
     {
       "path": "/apps/librefinance/api/spaces/{spaceId}/fiscal-years",
       "request": "POST",
-      "route": "librefinance.fiscalperiod.createYear"
+      "route": "librefinance.fiscalperiod.createyear"
     },
     {
       "path": "/apps/librefinance/api/spaces/{spaceId}/fiscal-years/{yearId}",
       "request": "PUT",
-      "route": "librefinance.fiscalperiod.updateYear"
+      "route": "librefinance.fiscalperiod.updateyear"
     },
     {
       "path": "/apps/librefinance/api/spaces/{spaceId}/fiscal-years/{yearId}",
       "request": "DELETE",
-      "route": "librefinance.fiscalperiod.deleteYear"
+      "route": "librefinance.fiscalperiod.deleteyear"
     },
     {
       "path": "/apps/librefinance/api/spaces/{spaceId}/fiscal-years/{yearId}/prepare",
       "request": "POST",
-      "route": "librefinance.fiscalperiod.prepareYear"
+      "route": "librefinance.fiscalperiod.prepareyear"
     },
     {
       "path": "/apps/librefinance/api/spaces/{spaceId}/fiscal-years/{yearId}/reopen",
       "request": "POST",
-      "route": "librefinance.fiscalperiod.reopenYear"
+      "route": "librefinance.fiscalperiod.reopenyear"
     },
     {
       "path": "/apps/librefinance/api/spaces/{spaceId}/fiscal-years/{yearId}/periods",
       "request": "POST",
-      "route": "librefinance.fiscalperiod.createPeriod"
+      "route": "librefinance.fiscalperiod.createperiod"
     },
     {
       "path": "/apps/librefinance/api/spaces/{spaceId}/fiscal-periods/lookup",
@@ -838,12 +838,12 @@
     {
       "path": "/apps/librefinance/api/spaces/{spaceId}/fiscal-periods/{periodId}",
       "request": "PUT",
-      "route": "librefinance.fiscalperiod.updatePeriod"
+      "route": "librefinance.fiscalperiod.updateperiod"
     },
     {
       "path": "/apps/librefinance/api/spaces/{spaceId}/fiscal-periods/{periodId}",
       "request": "DELETE",
-      "route": "librefinance.fiscalperiod.deletePeriod"
+      "route": "librefinance.fiscalperiod.deleteperiod"
     }
   ],
   "librefinance_nfse": [
