@@ -135,12 +135,15 @@ e neutralizadas contra fórmulas. Para grandes volumes, use paginação
 da API e um consumidor incremental. Falha ou alteração durante a leitura
 não gera arquivo parcial. Leitura e exportação compartilham um orçamento
 por gestão: duas consultas simultâneas, até 120 inícios por minuto
-(60 por slot). O servidor retorna 429 com `ledger_report_busy` e
+(60 por slot), e quatro consultas simultâneas na instalação inteira. O servidor retorna 429 com `ledger_report_busy` e
 `Retry-After: 5` quando o orçamento está ocupado. Reenvie o mesmo
 snapshot e cursor; o cliente nativo repete a página de exportação com
-espera limitada e nunca baixa um arquivo incompleto. Reservas abandonadas
-expiram após 15 minutos; uma consulta que perdeu a reserva não devolve
-seu resultado. O orçamento não limita o número total de linhas.
+espera limitada e nunca baixa um arquivo incompleto. Os bloqueios não
+expiram enquanto a consulta está em execução; o encerramento da conexão
+(PostgreSQL/MariaDB) ou do processo (SQLite em host único) libera o slot,
+sem depender do relógio de cada nó. Os arquivos de bloqueio SQLite ficam
+no diretório de dados privado; não devem ser removidos enquanto houver
+processos ativos. O orçamento não limita o número total de linhas.
 
 ## Perfil cadastral de clientes e fornecedores (v1)
 
