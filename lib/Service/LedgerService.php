@@ -72,22 +72,18 @@ final class LedgerService {
     public function accounts(int $spaceId): array {
         $this->access->requireFinancialCapability($spaceId, 'accounts.read');
         $qb = $this->db->getQueryBuilder();
-        $qb->select('id', 'code', 'name', 'class', 'currency', 'is_bank', 'active', 'institution_name', 'institution_code',
-            'branch_number', 'account_number', 'account_type', 'iban', 'swift_bic', 'logo_version', 'kind', 'parent_id')
-            ->from('lf_accounts')
-            ->where($qb->expr()->eq('space_id', $qb->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
-            ->orderBy('code', 'ASC');
+        // One statement: account rows and per-account balances share a single
+        // snapshot, so a rollup never mixes two committed tree states.
+        $spaceParam = $qb->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT);
+        $qb->select('a.id', 'a.code', 'a.name', 'a.class', 'a.currency', 'a.is_bank', 'a.active', 'a.institution_name',
+            'a.institution_code', 'a.branch_number', 'a.account_number', 'a.account_type', 'a.iban', 'a.swift_bic',
+            'a.logo_version', 'a.kind', 'a.parent_id')
+            ->selectAlias($qb->createFunction('(SELECT COALESCE(SUM(p.amount_minor), 0) FROM *PREFIX*lf_postings p'
+                . ' WHERE p.account_id = a.id AND p.space_id = ' . $spaceParam . ')'), 'balance_minor')
+            ->from('lf_accounts', 'a')
+            ->where($qb->expr()->eq('a.space_id', $spaceParam))
+            ->orderBy('a.code', 'ASC');
         $accounts = $qb->executeQuery()->fetchAllAssociative();
-
-        $q = $this->db->getQueryBuilder();
-        $q->select('account_id')->selectAlias($q->createFunction('SUM(amount_minor)'), 'balance_minor')
-            ->from('lf_postings')
-            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
-            ->groupBy('account_id');
-        $balances = [];
-        foreach ($q->executeQuery()->fetchAllAssociative() as $row) {
-            $balances[(int)$row['account_id']] = (int)$row['balance_minor'];
-        }
         foreach ($accounts as &$account) {
             $account['id'] = (int)$account['id'];
             $account['is_bank'] = (bool)$account['is_bank'];
@@ -95,7 +91,7 @@ final class LedgerService {
             $account['kind'] = (string)($account['kind'] ?? '') === AccountHierarchy::KIND_GROUP
                 ? AccountHierarchy::KIND_GROUP : AccountHierarchy::KIND_LEAF;
             $account['parent_id'] = $account['parent_id'] === null ? null : (int)$account['parent_id'];
-            $account['balance_minor'] = $balances[$account['id']] ?? 0;
+            $account['balance_minor'] = (int)$account['balance_minor'];
             $account = [...$account, ...CurrencyMetadata::readMetadata((string)$account['currency'])];
         }
         unset($account);
@@ -361,9 +357,19 @@ final class LedgerService {
         }
         $this->db->beginTransaction();
         try {
+            // One lock order for every move: all workspace rows by ascending id
+            // first (this serializes hierarchy changes), then the tree is read in
+            // a later statement so it reflects everything committed before the lock.
+            $this->parentMap($spaceId, true);
+            $map = $this->parentMap($spaceId, false);
+            if (!array_key_exists($accountId, $map)) {
+                throw new DomainException('account_not_found');
+            }
             $locks = [$accountId => true];
+            $chain = [];
             if ($parentId !== null) {
-                foreach ($this->ancestorChain($this->parentMap($spaceId, false), $parentId, $accountId) as $id) {
+                $chain = $this->ancestorChain($map, $parentId, $accountId);
+                foreach ($chain as $id) {
                     $locks[$id] = true;
                 }
             }
@@ -372,19 +378,11 @@ final class LedgerService {
             foreach ($ids as $id) {
                 $this->accountGuard->reserve($spaceId, $id);
             }
-            // Re-read after locking; locking reads avoid a stale snapshot.
-            $map = $this->parentMap($spaceId, true);
             $row = $this->accountRow($spaceId, $accountId);
-            if ($row === null || !array_key_exists($accountId, $map)) {
+            if ($row === null) {
                 throw new DomainException('account_not_found');
             }
             if ($parentId !== null) {
-                $chain = $this->ancestorChain($map, $parentId, $accountId);
-                foreach ($chain as $id) {
-                    if (!isset($locks[$id])) {
-                        throw new DomainException('concurrent_change');
-                    }
-                }
                 $parent = $this->accountRow($spaceId, $parentId);
                 if ($parent === null) {
                     throw new DomainException('invalid_parent');
@@ -576,26 +574,20 @@ final class LedgerService {
         foreach ($rows as $row) {
             $codeById[(int)$row['id']] = (string)$row['code'];
         }
-        $existing = [];
         $ids = [];
         $classes = [];
-        foreach ($rows as $row) {
-            $parent = $row['parent_id'] === null ? null : ($codeById[(int)$row['parent_id']] ?? null);
-            $existing[] = ['code' => (string)$row['code'], 'name' => (string)$row['name'],
-                'class' => (string)$row['class'],
-                'kind' => (string)$row['kind'] === AccountHierarchy::KIND_GROUP
-                    ? AccountHierarchy::KIND_GROUP : AccountHierarchy::KIND_LEAF,
-                'is_bank' => (bool)$row['is_bank'], 'parent' => $parent];
-            $ids[(string)$row['code']] = (int)$row['id'];
-            $classes[(string)$row['code']] = (string)$row['class'];
-        }
-        $preview = AccountHierarchy::previewTemplate($template, $existing);
-        // Bind the digest to the existing accounts a template touches, including
-        // their ancestry, so a moved or deactivated parent makes the preview stale.
+        $activeByCode = [];
         $byId = [];
         foreach ($rows as $row) {
             $byId[(int)$row['id']] = $row;
+            $ids[(string)$row['code']] = (int)$row['id'];
+            $classes[(string)$row['code']] = (string)$row['class'];
+            $activeByCode[(string)$row['code']] = (bool)$row['active'];
         }
+        // Only the existing accounts a template touches, plus their ancestry,
+        // take part in planning; the size limit applies to the template, not to
+        // unrelated accounts. The digest is also bound to this snapshot so a moved
+        // or deactivated parent makes the preview stale.
         $templateCodes = array_flip(array_column($template['accounts'], 'code'));
         $snapshot = [];
         foreach ($rows as $row) {
@@ -605,14 +597,34 @@ final class LedgerService {
             $cursor = $row;
             $guard = 0;
             while ($cursor !== null && $guard++ <= AccountHierarchy::MAX_DEPTH + 1) {
-                $snapshot[(int)$cursor['id']] = [(int)$cursor['id'], (string)$cursor['code'], (string)$cursor['class'],
-                    (string)$cursor['kind'], $cursor['parent_id'] === null ? null : (int)$cursor['parent_id'],
-                    (bool)$cursor['is_bank'], (bool)$cursor['active']];
+                $snapshot[(int)$cursor['id']] = $cursor;
                 $cursor = $cursor['parent_id'] === null ? null : ($byId[(int)$cursor['parent_id']] ?? null);
             }
         }
         ksort($snapshot, SORT_NUMERIC);
-        $preview['digest'] = hash('sha256', $preview['digest'] . '|' . json_encode(array_values($snapshot), JSON_THROW_ON_ERROR));
+        $existing = [];
+        $digestRows = [];
+        foreach ($snapshot as $row) {
+            $parent = $row['parent_id'] === null ? null : ($codeById[(int)$row['parent_id']] ?? null);
+            $existing[] = ['code' => (string)$row['code'], 'name' => (string)$row['name'],
+                'class' => (string)$row['class'],
+                'kind' => (string)$row['kind'] === AccountHierarchy::KIND_GROUP
+                    ? AccountHierarchy::KIND_GROUP : AccountHierarchy::KIND_LEAF,
+                'is_bank' => (bool)$row['is_bank'], 'parent' => $parent];
+            $digestRows[] = [(int)$row['id'], (string)$row['code'], (string)$row['class'],
+                (string)$row['kind'], $row['parent_id'] === null ? null : (int)$row['parent_id'],
+                (bool)$row['is_bank'], (bool)$row['active']];
+        }
+        $preview = AccountHierarchy::previewTemplate($template, $existing);
+        // An inactive existing group must not receive new children.
+        foreach ($preview['create'] as $account) {
+            $parent = $account['parent'];
+            if ($parent !== null && isset($activeByCode[$parent]) && !$activeByCode[$parent]) {
+                throw new DomainException('invalid_parent');
+            }
+        }
+        $preview['digest'] = hash('sha256', $spaceId . '|' . $preview['digest'] . '|'
+            . json_encode($digestRows, JSON_THROW_ON_ERROR));
         return ['preview' => $preview, 'ids' => $ids, 'classes' => $classes];
     }
 
@@ -679,7 +691,8 @@ final class LedgerService {
     private function parentMap(int $spaceId, bool $locking): array {
         $q = $this->db->getQueryBuilder();
         $q->select('id', 'parent_id')->from('lf_accounts')
-            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)));
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->orderBy('id', 'ASC');
         if ($locking && $this->db->getDatabaseProvider() !== IDBConnection::PLATFORM_SQLITE) {
             $q->forUpdate();
         }

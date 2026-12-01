@@ -63,8 +63,10 @@ final class AccountController extends ApiController {
 
     #[\OCP\AppFramework\Http\Attribute\NoAdminRequired]
     #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/account-templates/{templateId}/apply')]
-    public function applyTemplate(int $spaceId, string $templateId, string $previewHash, bool $confirmed = false): JSONResponse {
-        return $this->respond(fn() => $this->ledger->applyAccountTemplate($spaceId, $templateId, $previewHash, $confirmed));
+    public function applyTemplate(int $spaceId, string $templateId, string $previewHash, mixed $confirmed = false): JSONResponse {
+        // Untyped on purpose: the framework would coerce "false"/"0"/"abc" to a bool
+        // before validation. Only the JSON literal true confirms.
+        return $this->respond(fn() => $this->ledger->applyAccountTemplate($spaceId, $templateId, $previewHash, $confirmed === true));
     }
 
     #[\OCP\AppFramework\Http\Attribute\NoAdminRequired]

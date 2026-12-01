@@ -155,7 +155,7 @@ const listed = computed(() => localSort.order(accounts.value.filter(a =>
   && (!search.value.trim() || (a.code + ' ' + a.name).toLocaleLowerCase(ledgerLocale())
     .includes(search.value.trim().toLocaleLowerCase(ledgerLocale())))), {
       balance: account => (['liability','equity','revenue'].includes(account.class)
-        ? -1 : 1) * Number(account.balance_minor),
+        ? -1 : 1) * Number(account.kind === 'group' ? (account.rollup_minor ?? 0) : account.balance_minor),
     }))
 // Hierarchy: only group rows are navigable; posting eligibility is explicit.
 const isGroup = account => account.kind === 'group'
