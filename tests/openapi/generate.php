@@ -24,6 +24,13 @@ if ($info === false || (string)$info->id !== 'librefinance'
     throw new RuntimeException('Invalid LibreFinance application manifest');
 }
 $appVersion = (string)$info->version;
+// Single source of truth for contact country codes: CompanyService::COUNTRIES (private; read from source, not copied).
+$companySource = file_get_contents($core . '/lib/Service/CompanyService.php');
+if ($companySource === false
+    || preg_match("/const COUNTRIES = '([A-Z ]+)';/", $companySource, $countryMatch) !== 1) {
+    throw new RuntimeException('CompanyService country allowlist not found');
+}
+$contactCountries = explode(' ', $countryMatch[1]);
 $appRoots = [
     'librefinance' => $core,
     'librefinance_nfse' => (string)(getenv('LF_OPENAPI_NFSE') ?: $project . '/librefinance_nfse'),
@@ -68,8 +75,8 @@ $writeForms = [
     'librefinance:customField#update' => 'label:s!,required:b,active:b,visible:b,apiVisible:b,help:s,sortOrder:i,columnSpan:i',
     'librefinance:savedReport#create' => 'name:s!,kind:s!,from:date,through:date!,columns:array,accountClass:s',
     'librefinance:savedReport#update' => 'name:s!,kind:s!,from:date,through:date!,columns:array,accountClass:s',
-    'librefinance:contact#create' => 'name:s!,kind:s!,email:s,taxId:s,customFields:object',
-    'librefinance:contact#update' => 'name:s,kind:s,email:s,taxId:s,active:b,customFields:object',
+    'librefinance:contact#create' => 'name:s!,kind:s!,email:s,taxId:s,customFields:object,profile:contactProfile',
+    'librefinance:contact#update' => 'name:s,kind:s,email:s,taxId:s,active:b,customFields:object,profile:contactProfile',
     'librefinance:item#create' => 'sku:s!,name:s!,kind:s!,unitPriceMinor:i!,description:s,customFields:object',
     'librefinance:item#update' => 'name:s,kind:s,sku:s,unitPriceMinor:i,description:s,active:b,customFields:object',
     'librefinance:dashboardLayout#save' => 'widgets:array!',
@@ -156,7 +163,7 @@ $query = [
     'librefinance:paymentMethod#index' => 'afterId:i',
     'librefinance:rateHistory#index' => 'afterId:i,sourceCurrency:s,targetCurrency:s,asOf:date,sourceType:s',
     'librefinance:rateHistory#preview' => 'sourceMinor:s!,sourceCurrency:s,targetCurrency:s,asOf:date,sourceType:s',
-    'librefinance:contact#index' => 'afterId:i',
+    'librefinance:contact#index' => 'afterId:i,search:s',
     'librefinance:item#index' => 'afterId:i',
     'librefinance:report#profitLoss' => 'from:date!,through:date!',
     'librefinance:report#trialBalance' => 'through:date!,afterId:i,accountClass:s',
@@ -252,6 +259,7 @@ $parse = static function (string $schema): array {
             'date' => ['type' => 'string', 'format' => 'date'],
             'array' => ['type' => 'array', 'items' => ['type' => 'object']],
             'object' => ['type' => 'object', 'additionalProperties' => true],
+            'contactProfile' => ['$ref' => '#/components/schemas/ContactProfile'],
             default => throw new RuntimeException('Unknown schema type ' . $kind),
         };
         if (in_array($name, ['spaceId', 'accountId', 'journalId', 'amountMinor',
@@ -293,6 +301,55 @@ $spec = [
             ],
         ],
         'schemas' => [
+            'ContactAddress' => [
+                'type' => 'object',
+                'additionalProperties' => false,
+                'properties' => [
+                    'line1' => ['type' => ['string', 'null'], 'maxLength' => 255],
+                    'line2' => ['type' => ['string', 'null'], 'maxLength' => 255],
+                    'city' => ['type' => ['string', 'null'], 'maxLength' => 120],
+                    'region' => ['type' => ['string', 'null'], 'maxLength' => 120],
+                    'postalCode' => ['type' => ['string', 'null'], 'maxLength' => 32],
+                    'country' => ['type' => ['string', 'null'], 'enum' => [...$contactCountries, null]],
+                ],
+            ],
+            'ContactProfile' => [
+                'type' => 'object',
+                'additionalProperties' => false,
+                'description' => 'Optional contact data; omitted fields are preserved on update, null clears a field, null address clears that address only.',
+                'properties' => [
+                    'contactPerson' => ['type' => ['string', 'null'], 'maxLength' => 160],
+                    'phone' => ['type' => ['string', 'null'], 'maxLength' => 60],
+                    'website' => ['type' => ['string', 'null'], 'maxLength' => 255, 'format' => 'uri',
+                        'pattern' => '^[Hh][Tt][Tt][Pp][Ss]?://'],
+                    'billingAddress' => ['oneOf' => [['$ref' => '#/components/schemas/ContactAddress'], ['type' => 'null']]],
+                    'shippingAddress' => ['oneOf' => [['$ref' => '#/components/schemas/ContactAddress'], ['type' => 'null']]],
+                ],
+            ],
+            'ContactRecord' => [
+                'type' => 'object',
+                'properties' => [
+                    'id' => ['type' => 'integer', 'minimum' => 1],
+                    'name' => ['type' => 'string'],
+                    'kind' => ['type' => 'string', 'enum' => ['customer', 'vendor', 'both']],
+                    'email' => ['type' => ['string', 'null']],
+                    'tax_id' => ['type' => ['string', 'null']],
+                    'active' => ['type' => 'boolean'],
+                    'created_at' => ['type' => ['integer', 'string']],
+                    'custom_fields' => ['type' => ['object', 'array']],
+                    'profile' => ['$ref' => '#/components/schemas/ContactProfile'],
+                ],
+                'required' => ['id', 'name', 'kind', 'email', 'tax_id', 'active', 'custom_fields', 'profile'],
+            ],
+            'ContactPage' => [
+                'type' => 'object',
+                'properties' => [
+                    'contacts' => ['type' => 'array', 'maxItems' => 50,
+                        'items' => ['$ref' => '#/components/schemas/ContactRecord']],
+                    'nextAfterId' => ['type' => ['integer', 'null'], 'minimum' => 1],
+                ],
+                'required' => ['contacts', 'nextAfterId'],
+            ],
             'Error' => ['type' => 'object',
                 'properties' => ['error' => ['type' => 'string']],
                 'required' => ['error']],
@@ -460,6 +517,9 @@ $spec = [
     ],
 ];
 $responseSchemas = [
+    'librefinance:contact#index' => 'ContactPage',
+    'librefinance:contact#create' => 'ContactRecord',
+    'librefinance:contact#update' => 'ContactRecord',
     'librefinance:space#index' => 'CurrencySpaceList',
     'librefinance:space#archived' => 'CurrencySpaceList',
     'librefinance:saasWorkspace#index' => 'CurrencyManagedWorkspaceList',

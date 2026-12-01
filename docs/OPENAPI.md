@@ -50,6 +50,48 @@ O gerador também rejeita novas rotas mutáveis não declaradas na tabela de
 contratos. O terceiro valida OpenAPI 3.1 via biblioteca Swagger Parser e
 verifica segurança, parâmetros, consentimento IA e leitura MCP.
 
+### Extrator nativo (piloto do histórico de taxas)
+
+O extrator oficial `nextcloud/openapi-extractor` ^1.9 (v1.9.1, PHP 8.3) está
+isolado em `vendor-bin/openapi-extractor` (composer.json e composer.lock
+próprios); não é dependência de runtime. O piloto cobre apenas as três
+operações de `RateHistoryController`, todas com
+`#[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]`, PHPDoc
+`JSONResponse<status, tipo, cabeçalhos>` e tipos compartilhados em
+`lib/ResponseDefinitions.php` (nome `LibreFinance<Domínio><Forma>`; o primeiro
+grupo adaptado é dono do tipo e os demais o importam com
+`@psalm-import-type`). Rotas, métodos, parâmetros, status e corpos JSON não
+mudam; não há conversão para OCS.
+
+Comandos (a partir de uma projeção descartável com `appinfo/`, o controller
+do piloto e `lib/ResponseDefinitions.php`; nunca no diretório real do app):
+
+```sh
+composer install --working-dir=vendor-bin/openapi-extractor
+vendor-bin/openapi-extractor/vendor/bin/generate-spec <projeção> <saída>.json
+```
+
+Sem `--allow-missing-docs` e sem `continue-on-error`. A saída deve conter
+`GET /api/spaces/{spaceId}/exchange-rates`,
+`GET /api/spaces/{spaceId}/exchange-rates/{rateId}/preview` e
+`POST /api/spaces/{spaceId}/exchange-rates`. A saída do piloto é só
+evidência: não substitui nem publica `openapi.json`.
+
+Transição e passagem para os demais grupos: o `openapi.json` completo e o
+gerador atual (`composer openapi:check`) e o CI continuam autoritativos. Cada
+grupo restante é adaptado em PR próprio, validado pela mesma projeção
+estrita e comparado com o `openapi.json` vigente (rotas, métodos, parâmetros,
+formatos e erros) e com o comportamento HTTP instalado. Pendentes: rotas de
+administração (`SCOPE_ADMINISTRATION`), rotas binárias/não JSON (logos,
+exportações) com tipos de resposta próprios, e exclusão explícita das páginas
+HTML (`SCOPE_IGNORE`). Somente quando todos os grupos passarem haverá um
+único corte determinístico: gerar a especificação nativa completa, comparar,
+substituir `openapi.json` e remover o gerador personalizado no mesmo PR, sem
+manter dois geradores permanentes.
+
+Verificação HTTP em Nextcloud instalado do piloto ainda é obrigatória e não
+foi executada nesta alteração.
+
 ### Limites
 
 - **Não é garantia de equivalência contábil ou fiscal.** A descrição de
