@@ -45,13 +45,25 @@ const error = ref('')
 const success = ref('')
 const everHadRows = ref(false)
 const accountFilter = ref(Number(bankContext.value) || 0)
-const directionFilter = ref('all')
-const statusFilter = ref('all')
-const searchDraft = ref('')
-const search = ref('')
-const draftFrom = ref('')
-const draftThrough = ref('')
-const period = ref({ from: '', through: '' })
+// Applied filters are restored only for the same workspace; the shell clears
+// them when the selected workspace changes.
+const restored = w.activityFilters?.value?.spaceId === Number(w.activeId.value)
+  ? w.activityFilters.value : null
+const directionFilter = ref(restored?.direction ?? 'all')
+const statusFilter = ref(restored?.state ?? 'all')
+const searchDraft = ref(restored?.search ?? '')
+const search = ref(restored?.search ?? '')
+const draftFrom = ref(restored?.from ?? '')
+const draftThrough = ref(restored?.through ?? '')
+const period = ref({ from: restored?.from ?? '', through: restored?.through ?? '' })
+watch([directionFilter, statusFilter, search, period], () => {
+  if (!w.activityFilters || !w.activeId.value) return
+  w.activityFilters.value = {
+    spaceId: Number(w.activeId.value), direction: directionFilter.value,
+    state: statusFilter.value, search: search.value,
+    from: period.value.from, through: period.value.through,
+  }
+})
 const hasPeriod = computed(() => Boolean(period.value.from || period.value.through))
 const invalidPeriod = computed(() => Boolean(draftFrom.value && draftThrough.value
   && draftFrom.value > draftThrough.value))
@@ -607,8 +619,19 @@ watch([w.activeId,w.modulesLoadedFor], () => {
   closeRecurrence()
   payment.value = null
   everHadRows.value = false
-  clearFilters()
 })
+// Only a workspace switch resets applied filters; module refreshes and
+// navigating away and back keep them.
+watch(w.activeId, () => clearFilters())
+// A remembered account from another workspace must never scope this list.
+// Preserve the ID while accounts are still loading; once loading completed,
+// clear it when absent, including when no active bank remains.
+watch([banks, w.modulesLoadedFor, w.activeId], ([list]) => {
+  if (!accountFilter.value) return
+  const accountsLoaded = w.modulesLoadedFor.value === Number(w.activeId.value)
+  if (!accountsLoaded) return
+  if (!list.some(a => Number(a.id) === Number(accountFilter.value))) setAccount(0)
+}, { immediate: true })
 watch(() => [Number(w.activeId.value), w.space.value?.saasManaged],
   loadAllowedBankFormats, { immediate: true })
 watch([w.activeId,w.modulesLoadedFor,accountFilter,directionFilter,statusFilter,search,period], load,
@@ -665,6 +688,9 @@ const currency = row => w.money(row.amountMinor, row)
       </template>
     </LfPageHeader>
     <NcNoteCard v-if="error" type="error" role="alert">{{error}}</NcNoteCard>
+    <NcButton v-if="error" variant="secondary" :disabled="loading" @click="load">
+      {{ t('librefinance', 'Try again') }}
+    </NcButton>
     <NcNoteCard v-if="paymentError" type="error" role="alert">{{paymentError}}</NcNoteCard>
     <NcNoteCard v-if="success" type="success" role="status">{{success}}</NcNoteCard>
 
@@ -741,7 +767,7 @@ const currency = row => w.money(row.amountMinor, row)
       <span v-if="period.from && period.through"> · </span>
       <span v-if="period.through">{{ t('librefinance', 'Through') }}: <time :datetime="period.through">{{ formatLedgerDate(period.through) }}</time></span>
     </p>
-    <p v-if="showFilters && selectedBank" class="lf-muted lf-activity-balance">
+    <p v-if="showFilters && selectedBank && !error" class="lf-muted lf-activity-balance">
       {{ t('librefinance', 'Recorded balance in {account}:', { account: selectedBank.name }, { escape: false, sanitize: false }) }}
       <strong>{{w.money(selectedBank.balance_minor, selectedBank)}}</strong>
     </p>
@@ -1037,3 +1063,14 @@ const currency = row => w.money(row.amountMinor, row)
       @update:open="!$event && (payment=null)" @paid="onPaid" />
   </div>
 </template>
+
+<style scoped>
+/* Nextcloud's -text tokens are the contrast-safe variants for text on the
+   page background in both light and dark themes. */
+#librefinance-app .lf-activity-table .lf-state-good {
+  color: var(--color-success-text, var(--color-success));
+}
+#librefinance-app .lf-activity-table .lf-state-warning {
+  color: var(--color-warning-text, var(--color-warning));
+}
+</style>

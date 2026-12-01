@@ -67,6 +67,36 @@ export async function financeApi(app, spaceId, route, method = 'GET', data) {
   const base = '/apps/' + owner + '/api/spaces/' + Number(spaceId) + route
   return requestFinancialWorkspace(spaceId, generateUrl(base), method, data)
 }
+
+/**
+ * Map a failed request to a localized, safe message. Response bodies, raw
+ * server strings and identifiers are never echoed: only the HTTP status and a
+ * closed set of actionable codes select a source string.
+ */
 export function financeError(error) {
-  return error.response?.data?.error || error.message || t('librefinance', 'Financial operation failed')
+  const status = Number(error?.response?.status)
+  const code = error?.response?.data?.error
+  if (code === 'revision_conflict') {
+    return t('librefinance', 'Permissions changed. Refresh the workspace before trying again.')
+  }
+  if (code === 'grant_revision_required') {
+    return t('librefinance', 'Load the current permissions before changing access.')
+  }
+  if ([401, 403, 404].includes(status)) {
+    return t('librefinance', 'This financial data is unavailable or you no longer have access to it.')
+  }
+  if (status >= 500 || (!status && (error?.request || ['ERR_NETWORK', 'ECONNABORTED', 'ETIMEDOUT'].includes(error?.code)))) {
+    return t('librefinance', 'The service is temporarily unavailable. Try again in a moment.')
+  }
+  // Trusted local validation carries a typed code, never a server string.
+  if (!status && error?.code === 'select_accounts_and_amount') {
+    return t('librefinance', 'Select the accounts and enter the amount.')
+  }
+  // Local amount parsing throws an already localized message with a typed code.
+  if (!status && error?.code === 'invalid_amount' && typeof error?.message === 'string' && error.message) {
+    return error.message
+  }
+  // The invalid-request guard is a local, already localized message.
+  if (!status && error?.message === invalidRequestMessage()) return error.message
+  return t('librefinance', 'Financial operation failed')
 }
