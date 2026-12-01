@@ -297,6 +297,112 @@ final class InvoiceService {
         $number=strtoupper(trim($number));
         if(!preg_match('~^[A-Z0-9_./:-]{2,80}$~',$number)){throw new DomainException('invalid_invoice_number');}
         if(!in_array($kind,['invoice','bill'],true)){throw new DomainException('invalid_invoice_kind');}
+        ['country'=>$country,'region'=>$region,'details'=>$details,'totals'=>$totals,
+            'currency'=>$currency,'custom'=>$custom]=$this->prepareDraft($spaceId,$kind,0,true,
+            $contactId,$issueOn,$dueOn,$lines,$country,$region,$customFields);
+        $this->db->beginTransaction();
+        try{
+            $this->insert('lfi_invoices',[
+                'space_id'=>$spaceId,'number'=>$number,'kind'=>$kind,'status'=>'draft',
+                'contact_id'=>$contactId,'currency'=>$currency,
+                'issue_on'=>$issueOn,'due_on'=>$dueOn,'country'=>$country,'region'=>$region,
+                'subtotal_minor'=>$totals['baseMinor'],'tax_minor'=>$totals['taxMinor'],
+                'withheld_minor'=>$totals['withheldMinor'],'total_minor'=>$totals['totalMinor'],
+                'paid_minor'=>0,'version'=>0,'created_by'=>$this->uid(),
+                'created_at'=>time(),'issued_at'=>null,
+            ]);
+            $id=(int)$this->db->lastInsertId('*PREFIX*lfi_invoices');
+            foreach($details as $line){
+                $this->insert('lfi_invoice_lines',['space_id'=>$spaceId,'invoice_id'=>$id]+$line);
+            }
+            $this->customFields->saveValues($spaceId,$id,$custom,$kind);
+            $this->audit($spaceId,$id,'invoice.created');
+            $this->db->commit();
+            return ['id'=>$id,'number'=>$number,'status'=>'draft','currency'=>$currency,
+                'country'=>$country,'region'=>$region,
+                'subtotalMinor'=>$totals['baseMinor'],'taxMinor'=>$totals['taxMinor'],
+                'withheldMinor'=>$totals['withheldMinor'],'totalMinor'=>$totals['totalMinor']];
+        } catch(\Throwable $e){
+            $this->db->rollBack();
+            if($e instanceof \OCP\DB\Exception &&
+                $e->getReason()===\OCP\DB\Exception::REASON_UNIQUE_CONSTRAINT_VIOLATION){
+                throw new DomainException('invoice_number_conflict',previous:$e);
+            }
+            throw $e;
+        }
+    }
+
+    /**
+     * Revisioned correction of a draft. Validation is shared with create();
+     * the number, kind and document ID (source identity) never change.
+     *
+     * @param list<array<string,mixed>> $lines
+     */
+    public function update(int $spaceId,int $invoiceId,int $expectedVersion,int $contactId,
+        string $issueOn,string $dueOn,array $lines,string $country,?string $region=null,
+        array $customFields=[]):array {
+        $this->finance->requireModuleCapability($spaceId, self::MODULE, 'invoice.manage');
+        $current=$this->find($spaceId,$invoiceId);
+        if(!$current){throw new DomainException('invoice_not_found');}
+        InvoiceDraftRevision::assertEditable($current,$expectedVersion);
+        $kind=(string)$current['kind'];
+        ['country'=>$country,'region'=>$region,'details'=>$details,'totals'=>$totals,
+            'currency'=>$currency,'custom'=>$custom]=$this->prepareDraft($spaceId,$kind,$invoiceId,false,
+            $contactId,$issueOn,$dueOn,$lines,$country,$region,$customFields);
+        $this->db->beginTransaction();
+        try{
+            $locked=$this->find($spaceId,$invoiceId);
+            if(!$locked){throw new DomainException('invoice_not_found');}
+            $next=InvoiceDraftRevision::assertEditable($locked,$expectedVersion);
+            // Compare-and-swap shared with issue(): exactly one of an edit and
+            // an issue can move this draft version.
+            $q=$this->db->getQueryBuilder();
+            $affected=$q->update('lfi_invoices')
+                ->set('contact_id',$q->createNamedParameter($contactId,IQueryBuilder::PARAM_INT))
+                ->set('currency',$q->createNamedParameter($currency))
+                ->set('issue_on',$q->createNamedParameter($issueOn))
+                ->set('due_on',$q->createNamedParameter($dueOn))
+                ->set('country',$q->createNamedParameter($country))
+                ->set('region',$q->createNamedParameter($region,$region===null?IQueryBuilder::PARAM_NULL:IQueryBuilder::PARAM_STR))
+                ->set('subtotal_minor',$q->createNamedParameter($totals['baseMinor'],IQueryBuilder::PARAM_INT))
+                ->set('tax_minor',$q->createNamedParameter($totals['taxMinor'],IQueryBuilder::PARAM_INT))
+                ->set('withheld_minor',$q->createNamedParameter($totals['withheldMinor'],IQueryBuilder::PARAM_INT))
+                ->set('total_minor',$q->createNamedParameter($totals['totalMinor'],IQueryBuilder::PARAM_INT))
+                ->set('version',$q->createNamedParameter($next,IQueryBuilder::PARAM_INT))
+                ->where($q->expr()->eq('space_id',$q->createNamedParameter($spaceId,IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('id',$q->createNamedParameter($invoiceId,IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('status',$q->createNamedParameter(InvoiceDraftRevision::DRAFT_STATUS)))
+                ->andWhere($q->expr()->eq('version',$q->createNamedParameter($expectedVersion,IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->isNull('issued_at'))
+                ->executeStatement();
+            if($affected!==1){throw new DomainException('invoice_concurrent_change');}
+            $d=$this->db->getQueryBuilder();
+            $d->delete('lfi_invoice_lines')
+                ->where($d->expr()->eq('space_id',$d->createNamedParameter($spaceId,IQueryBuilder::PARAM_INT)))
+                ->andWhere($d->expr()->eq('invoice_id',$d->createNamedParameter($invoiceId,IQueryBuilder::PARAM_INT)))
+                ->executeStatement();
+            foreach($details as $line){
+                $this->insert('lfi_invoice_lines',['space_id'=>$spaceId,'invoice_id'=>$invoiceId]+$line);
+            }
+            $this->customFields->saveValues($spaceId,$invoiceId,$custom,$kind);
+            $this->audit($spaceId,$invoiceId,'invoice.draft_updated');
+            $this->db->commit();
+            return ['id'=>$invoiceId,'number'=>(string)$locked['number'],'status'=>'draft',
+                'version'=>$next,'currency'=>$currency,'country'=>$country,'region'=>$region,
+                'subtotalMinor'=>$totals['baseMinor'],'taxMinor'=>$totals['taxMinor'],
+                'withheldMinor'=>$totals['withheldMinor'],'totalMinor'=>$totals['totalMinor']];
+        }catch(\Throwable $e){$this->db->rollBack();throw $e;}
+    }
+
+    /**
+     * Shared draft validation for create() and update(); performs no writes.
+     *
+     * @param list<array<string,mixed>> $lines
+     * @return array<string,mixed>
+     */
+    private function prepareDraft(int $spaceId,string $kind,int $entityId,bool $isNew,
+        int $contactId,string $issueOn,string $dueOn,array $lines,string $country,
+        ?string $region,array $customFields):array {
         $country=strtoupper(trim($country));
         $region=$region!==null && trim($region)!==''?strtoupper(trim($region)):null;
         if(!preg_match('/^[A-Z]{2}$/',$country)
@@ -357,37 +463,9 @@ final class InvoiceService {
         }
         if($totals['totalMinor']<=0){throw new DomainException('invalid_invoice_total');}
         $currency=$this->finance->currency($spaceId,self::MODULE);
-        $custom=$this->customFields->validateValues($spaceId,$customFields,true,0,$kind);
-        $this->db->beginTransaction();
-        try{
-            $this->insert('lfi_invoices',[
-                'space_id'=>$spaceId,'number'=>$number,'kind'=>$kind,'status'=>'draft',
-                'contact_id'=>$contactId,'currency'=>$currency,
-                'issue_on'=>$issueOn,'due_on'=>$dueOn,'country'=>$country,'region'=>$region,
-                'subtotal_minor'=>$totals['baseMinor'],'tax_minor'=>$totals['taxMinor'],
-                'withheld_minor'=>$totals['withheldMinor'],'total_minor'=>$totals['totalMinor'],
-                'paid_minor'=>0,'version'=>0,'created_by'=>$this->uid(),
-                'created_at'=>time(),'issued_at'=>null,
-            ]);
-            $id=(int)$this->db->lastInsertId('*PREFIX*lfi_invoices');
-            foreach($details as $line){
-                $this->insert('lfi_invoice_lines',['space_id'=>$spaceId,'invoice_id'=>$id]+$line);
-            }
-            $this->customFields->saveValues($spaceId,$id,$custom,$kind);
-            $this->audit($spaceId,$id,'invoice.created');
-            $this->db->commit();
-            return ['id'=>$id,'number'=>$number,'status'=>'draft','currency'=>$currency,
-                'country'=>$country,'region'=>$region,
-                'subtotalMinor'=>$totals['baseMinor'],'taxMinor'=>$totals['taxMinor'],
-                'withheldMinor'=>$totals['withheldMinor'],'totalMinor'=>$totals['totalMinor']];
-        } catch(\Throwable $e){
-            $this->db->rollBack();
-            if($e instanceof \OCP\DB\Exception &&
-                $e->getReason()===\OCP\DB\Exception::REASON_UNIQUE_CONSTRAINT_VIOLATION){
-                throw new DomainException('invoice_number_conflict',previous:$e);
-            }
-            throw $e;
-        }
+        $custom=$this->customFields->validateValues($spaceId,$customFields,$isNew,$entityId,$kind);
+        return ['country'=>$country,'region'=>$region,'details'=>$details,'totals'=>$totals,
+            'currency'=>$currency,'custom'=>$custom];
     }
 
     public function issue(int $spaceId,int $invoiceId):array {
