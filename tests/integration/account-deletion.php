@@ -211,8 +211,10 @@ $t->check('hierarchy http: cross-class parent rejected',$a,'PUT',$base.'/account
     static fn(array $v):bool=>($v['error']??null)==='parent_class_mismatch');
 $t->check('hierarchy http: viewer cannot change kind',$b,'PUT',$base.'/accounts/'.(int)$hg['id'].'/kind',['kind'=>'leaf'],403);
 $t->check('hierarchy http: viewer cannot move',$b,'PUT',$base.'/accounts/'.(int)$leaf['id'].'/parent',['parentId'=>null],403);
-$t->check('hierarchy http: referenced account cannot become group',$a,'PUT',$base.'/accounts/'.$hid.'/kind',['kind'=>'group'],409,
+$t->check('hierarchy http: referenced account cannot become group',$a,'PUT',$base.'/accounts/'.$nbId.'/kind',['kind'=>'group'],409,
     static fn(array $v):bool=>($v['error']??null)==='account_in_use');
+$t->check('hierarchy http: bank account cannot become group',$a,'PUT',$base.'/accounts/'.$hid.'/kind',['kind'=>'group'],422,
+    static fn(array $v):bool=>($v['error']??null)==='invalid_group_account');
 
 $session->setUser($users->get($b));
 $t->record('hierarchy: viewer cannot create group',
