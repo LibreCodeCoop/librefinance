@@ -9,6 +9,7 @@ namespace OCA\LibreFinance\Domain\Reports;
 
 use DomainException;
 use OCP\AppFramework\Utility\ITimeFactory;
+use OCP\DB\Exception as DatabaseException;
 use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\IConfig;
 use OCP\IDBConnection;
@@ -40,8 +41,8 @@ final class LedgerQueryBudget {
             return in_array($value, [true, 1, '1', 't', 'true'], true) ? static function (): void {} : null;
         }
         if ($provider === IDBConnection::PLATFORM_MYSQL) {
-            // GET_LOCK is session-scoped, so keep the primary transaction
-            // open until the report and explicit release have both finished.
+            // GET_LOCK is session-scoped and survives the counter commit.
+            // Both transactions use the same primary connection.
             $value = $this->db->executeQuery('SELECT GET_LOCK(?, 0)', [$name])->fetchOne();
             if ($value === null || $value === false) {
                 throw new \RuntimeException('ledger_lock_unavailable');
@@ -115,6 +116,46 @@ final class LedgerQueryBudget {
         return true;
     }
 
+    /** @param list<callable> $releases */
+    private function reserveGlobal(array &$releases): void {
+        for ($slot = 0; $slot < self::GLOBAL_SLOTS; ++$slot) {
+            $release = $this->tryLock('global:' . $slot);
+            if ($release !== null) {
+                $releases[] = $release;
+                return;
+            }
+        }
+        throw new DomainException('ledger_report_busy');
+    }
+
+    /** @param list<callable> $releases */
+    private function reserveAndCharge(int $spaceId, array &$releases): int {
+        $this->reserveGlobal($releases);
+        for ($slot = 0; $slot < self::SLOTS; ++$slot) {
+            $release = $this->tryLock('space:' . $spaceId . ':' . $slot);
+            if ($release === null) {
+                continue;
+            }
+            $releases[] = $release;
+            try {
+                if ($this->start($spaceId, $slot)) {
+                    return $slot;
+                }
+            } catch (DatabaseException $e) {
+                // A different SQLite writer can hold the database write lock
+                // even when both report admission locks are available.
+                $message = strtolower($e->getMessage());
+                if ($this->db->getDatabaseProvider() === IDBConnection::PLATFORM_SQLITE
+                    && (str_contains($message, 'database is locked')
+                        || str_contains($message, 'database is busy'))) {
+                    throw new DomainException('ledger_report_busy', previous: $e);
+                }
+                throw $e;
+            }
+        }
+        throw new DomainException('ledger_report_busy');
+    }
+
     /** @return array<string,mixed> */
     public function run(int $spaceId, callable $operation): array {
         if ($spaceId < 1 || $this->db->inTransaction()) {
@@ -124,54 +165,51 @@ final class LedgerQueryBudget {
         $transaction = $provider !== IDBConnection::PLATFORM_SQLITE;
         $releases = [];
         if ($transaction) {
-            // Pin Nextcloud's primary connection for both locks and all report
-            // reads. Nextcloud configures READ COMMITTED on this connection.
             $this->db->beginTransaction();
         }
         try {
-            $global = false;
-            for ($slot = 0; $slot < self::GLOBAL_SLOTS; ++$slot) {
-                $release = $this->tryLock('global:' . $slot);
-                if ($release !== null) {
+            $slot = $this->reserveAndCharge($spaceId, $releases);
+            if ($transaction) {
+                // Persist admission BEFORE any expensive work. Even a killed
+                // worker must consume its admission budget.
+                $this->db->commit();
+                if ($provider === IDBConnection::PLATFORM_POSTGRES) {
+                    // Transaction advisory locks were released at commit.
+                    // Reacquire before running ANY report query. Do not use
+                    // session locks, which can leak under transaction pooling.
+                    // A competing request can win this gap; the charged
+                    // reservation is deliberately not refunded. This can
+                    // reduce throughput but can never exceed either budget.
+                    $releases = [];
+                }
+                $this->db->beginTransaction();
+                if ($provider === IDBConnection::PLATFORM_POSTGRES) {
+                    $this->reserveGlobal($releases);
+                    $release = $this->tryLock('space:' . $spaceId . ':' . $slot);
+                    if ($release === null) {
+                        throw new DomainException('ledger_report_busy');
+                    }
                     $releases[] = $release;
-                    $global = true;
-                    break;
                 }
             }
-            if (!$global) {
-                throw new DomainException('ledger_report_busy');
-            }
-            for ($slot = 0; $slot < self::SLOTS; ++$slot) {
-                $release = $this->tryLock('space:' . $spaceId . ':' . $slot);
-                if ($release === null) {
-                    continue;
-                }
-                $releases[] = $release;
-                if ($this->start($spaceId, $slot)) {
-                    return $operation();
-                }
-            }
-            throw new DomainException('ledger_report_busy');
+            // Read-only callback; primary transaction pins the connection
+            // for all report reads and the MySQL explicit unlock.
+            return $operation();
         } finally {
-            // Commit only operational counters. The supplied operation is
-            // read-only. A database error may abort the transaction; in that
-            // case the connection is closed rather than retaining session locks.
             try {
-                if ($transaction) {
-                    // Keep the locks through commit: a new worker must see
-                    // the committed counter, not read the old start count.
-                    $this->db->commit();
-                }
-                if ($provider === IDBConnection::PLATFORM_MYSQL && $releases !== []) {
-                    // Named locks survive commit. Pin the same primary
-                    // session for release rather than routing to a replica.
+                if ($provider === IDBConnection::PLATFORM_MYSQL && $releases !== []
+                    && !$this->db->inTransaction()) {
+                    // Pin the primary even if the counter commit succeeded
+                    // but the report transaction could not be started.
                     $this->db->beginTransaction();
                 }
                 foreach (array_reverse($releases) as $release) {
                     $release();
                 }
-                if ($provider === IDBConnection::PLATFORM_MYSQL && $releases !== []) {
-                    $this->db->commit();
+                if ($transaction && $this->db->inTransaction()) {
+                    // Any uncommitted counter belongs to failed admission.
+                    // A successful admission already committed its counter.
+                    $this->db->rollBack();
                 }
             } catch (\Throwable $e) {
                 if ($transaction) {

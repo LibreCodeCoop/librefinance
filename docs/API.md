@@ -134,8 +134,13 @@ em planilhas que arredondam inteiros extensos; descrições são escapadas
 e neutralizadas contra fórmulas. Para grandes volumes, use paginação
 da API e um consumidor incremental. Falha ou alteração durante a leitura
 não gera arquivo parcial. Leitura e exportação compartilham um orçamento
-por gestão: duas consultas simultâneas, até 120 inícios por minuto
-(60 por slot), e quatro consultas simultâneas na instalação inteira. O servidor retorna 429 com `ledger_report_busy` e
+por gestão: duas consultas simultâneas, até 120 reservas de início por
+minuto (60 por slot), e quatro consultas simultâneas na instalação inteira.
+A reserva é contabilizada antes da consulta, inclusive se o processo for
+interrompido. No PostgreSQL, a confirmação da reserva é seguida de uma nova
+aquisição dos bloqueios transacionais; se houver concorrência nesse intervalo,
+a reserva permanece contabilizada, mas nenhuma consulta é iniciada.
+O servidor retorna 429 com `ledger_report_busy` e
 `Retry-After: 5` quando o orçamento está ocupado. Reenvie o mesmo
 snapshot e cursor; o cliente nativo repete a página de exportação com
 espera limitada e nunca baixa um arquivo incompleto. Os bloqueios não
@@ -143,7 +148,9 @@ expiram enquanto a consulta está em execução; o encerramento da conexão
 (PostgreSQL/MariaDB) ou do processo (SQLite em host único) libera o slot,
 sem depender do relógio de cada nó. Os arquivos de bloqueio SQLite ficam
 no diretório de dados privado; não devem ser removidos enquanto houver
-processos ativos. O orçamento não limita o número total de linhas.
+processos ativos. A saturação global pode causar 429 em outras gestões:
+o limite não garante capacidade reservada por gestão nem um prazo máximo
+de consulta. O orçamento não limita o número total de linhas.
 
 ## Perfil cadastral de clientes e fornecedores (v1)
 
