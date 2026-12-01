@@ -58,7 +58,10 @@ $writeForms = [
     'librefinance:governance#grantDelegate' => 'uid:s!',
     'librefinance:space#share' => 'uid:s!,role:s!,expectedRevision:i',
     'librefinance:space#shareGroup' => 'gid:s!,role:s!',
-    'librefinance:account#create' => 'code:s!,name:s!,class:s!,isBank:b,bankDetails:object',
+    'librefinance:account#create' => 'code:s!,name:s!,class:s!,isBank:b,bankDetails:object,kind:s,parentId:i',
+    'librefinance:account#setKind' => 'kind:s!',
+    'librefinance:account#move' => 'parentId:i',
+    'librefinance:account#applyTemplate' => 'previewHash:s!,confirmed:b!',
     'librefinance:companyLogo#upload' => 'imageBase64:s!',
     'librefinance:bankAccountLogo#upload' => 'imageBase64:s!',
     'librefinance:rateHistory#record' => 'sourceCurrency:s!,targetCurrency:s!,rate:s!,effectiveOn:date!,sourceType:s!,sourceRef:s!',
@@ -122,6 +125,7 @@ $noBody = [
     'librefinance:space#restore',
     'librefinance:dashboardLayout#reset',
     'librefinance:account#delete',
+    'librefinance:account#previewTemplate',
     'librefinance:companyLogo#delete',
     'librefinance:bankAccountLogo#delete',
     'librefinance:paymentMethod#delete',
@@ -232,6 +236,11 @@ $descriptions = [
     'librefinance:space#archive' => 'Owner-only reversible archival. Preserves all accounting records and suspends other access.',
     'librefinance:space#restore' => 'Owner-only restore of an archived finance space and its historical records.',
     'librefinance:space#archived' => 'Only workspaces owned by the authenticated caller that are archived.',
+    'librefinance:account#setKind' => 'Requires accounts.manage. Converts only an unreferenced active leaf to a non-postable group, or an empty group back to a leaf; any journal, bank, category or import reference blocks leaf-to-group (409 account_in_use).',
+    'librefinance:account#move' => 'Requires accounts.manage. Moves an account under an active same-workspace, same-class group, or to the root with parentId null. Rejects cycles, leaf parents, other workspaces and excessive depth; never changes postings.',
+    'librefinance:account#templates' => 'Requires accounts.read. Built-in synthetic starting charts; no statutory or source-specific meaning.',
+    'librefinance:account#previewTemplate' => 'Requires accounts.manage. Read-only preview of the accounts a template would create and the codes already present; returns a digest for explicit confirmation. Identical existing codes are unchanged; conflicting class/kind/bank semantics reject with 422 template_code_conflict.',
+    'librefinance:account#applyTemplate' => 'Requires accounts.manage and confirmed=true with the preview digest. Recomputed in the write transaction (422 preview_stale if the book changed). Only creates missing accounts; replay creates nothing and never touches postings.',
     'librefinance:paymentWorkflow#invoice' => 'One atomic, idempotent cash journal and allocation to a confirmed invoice, with explicit cash-basis revenue/expense classification. No remote bank transfer.',
     'librefinance:paymentWorkflow#obligation' => 'One atomic, idempotent cash journal and settlement to a standalone obligation. The posted journal is claimed and cannot be silently reversed.',
     'librefinance:paymentWorkflow#existing' => 'Claims and links a pre-existing posted bank journal to a standalone obligation, without creating a second cash journal. Effective dates must match.',
@@ -687,7 +696,7 @@ foreach ($apps as $app) {
         $parameters = [];
         preg_match_all('/\\{([a-zA-Z][a-zA-Z0-9]*)\\}/', $url, $matches);
         foreach ($matches[1] as $variable) {
-            $isText = in_array($variable, ['uid', 'gid', 'moduleId', 'sourceId', 'environmentId'], true);
+            $isText = in_array($variable, ['uid', 'gid', 'moduleId', 'sourceId', 'environmentId', 'templateId'], true);
             $parameters[] = [
                 'name' => $variable, 'in' => 'path', 'required' => true,
                 'schema' => $isText ? ['type' => 'string']
@@ -720,6 +729,7 @@ foreach ($apps as $app) {
                 'librefinance:banking#previewImport',
                 'librefinance:banking#match',
                 'librefinance:module#toggle',
+                'librefinance:account#applyTemplate',
             ], true) => '200',
             $method === 'post' && $body !== null => '201',
             default => '200',

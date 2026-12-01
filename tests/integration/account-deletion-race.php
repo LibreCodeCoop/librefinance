@@ -61,4 +61,27 @@ for ($i = 1; $i <= 6; ++$i) {
         'bank rows=' . $count);
 }
 
+// Hierarchy references use the same transaction/reference guard as bank imports.
+\OC_App::loadApp('librefinance');
+$users = \OC::$server->get(\OCP\IUserManager::class);
+\OC::$server->get(\OCP\IUserSession::class)->setUser($users->get($user));
+$ledger = \OC::$server->get(\OCA\LibreFinance\Service\LedgerService::class);
+$sid = (int)$space['id'];
+$group = $ledger->createAccount($sid, 'RG_' . strtoupper($tag), 'Race group', 'expense', false, true, [], 'group');
+$child = $ledger->createAccount($sid, 'RC_' . strtoupper($tag), 'Race child', 'expense', false, true, [], 'leaf', (int)$group['id']);
+$t->check('race: group with child cannot be deleted', $user, 'DELETE',
+    $base . '/accounts/' . (int)$group['id'], null, 409,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'account_in_use');
+$t->check('race: unused child can be deleted', $user, 'DELETE',
+    $base . '/accounts/' . (int)$child['id'], null, 200);
+$t->check('race: emptied group can be deleted', $user, 'DELETE',
+    $base . '/accounts/' . (int)$group['id'], null, 200);
+try {
+    $ledger->createAccount($sid, 'RX_' . strtoupper($tag), 'Orphan', 'expense', false, true, [], 'leaf', (int)$group['id']);
+    $rejected = false;
+} catch (\DomainException $e) {
+    $rejected = $e->getMessage() === 'invalid_parent';
+}
+$t->record('race: deleted group cannot receive a child', $rejected, $rejected ? 'invalid_parent' : 'accepted');
+
 $t->finish();

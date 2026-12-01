@@ -58,5 +58,200 @@ $t->check('viewer denied DELETE',$b,'DELETE',$base.'/accounts/'.$bid,null,403);
 $t->check('owner retains account after rejected DELETE',$a,'GET',$base.'/accounts',null,200,
     static fn(array $v):bool=>count(array_filter($v['accounts'],
       static fn(array $x):bool=>$x['id']===$bid && $x['active']))===1);
+// Service-level hierarchy assertions (no HTTP endpoint exists for this stage).
+\OC_App::loadApp('librefinance');
+$users=\OC::$server->get(\OCP\IUserManager::class);
+$session=\OC::$server->get(\OCP\IUserSession::class);
+$ledger=\OC::$server->get(\OCA\LibreFinance\Service\LedgerService::class);
+$sid=(int)$space['id'];
+$denied=static function(callable $fn):string{
+    try { $fn(); return 'no_exception'; } catch (\DomainException $e) { return $e->getMessage(); }
+};
+$find=static function(array $accounts,int $id):?array{
+    foreach($accounts as $x){ if((int)$x['id']===$id){ return $x; } }
+    return null;
+};
+$session->setUser($users->get($a));
+$before=$ledger->accounts($sid);
+$legacy=$find($before,(int)$byCode['5000']);
+$t->record('hierarchy: existing flat account is a parentless leaf',
+    $legacy!==null && $legacy['kind']==='leaf' && $legacy['parent_id']===null,
+    json_encode([$legacy['kind']??null,$legacy['parent_id']??null]));
+$balHist=$find($before,$hid)['balance_minor'];
+$bal5000=$find($before,(int)$byCode['5000'])['balance_minor'];
+
+$g1=$ledger->createAccount($sid,'G1_'.$tag,'Group one','expense',false,true,[],'group');
+$g2=$ledger->createAccount($sid,'G2_'.$tag,'Group two','expense',false,true,[],'group',(int)$g1['id']);
+$leaf=$ledger->createAccount($sid,'L1_'.$tag,'Leaf one','expense',false,true,[],'leaf',(int)$g2['id']);
+$t->record('hierarchy: group and nested leaf created',
+    $g1['kind']==='group' && $g2['parent_id']===(int)$g1['id'] && $leaf['parent_id']===(int)$g2['id'],'created');
+$t->record('hierarchy: group cannot be a bank account',
+    $denied(fn()=>$ledger->createAccount($sid,'GB_'.$tag,'Bad group','asset',true,true,[],'group'))==='invalid_group_account','denied');
+$t->record('hierarchy: leaf is not a valid parent',
+    $denied(fn()=>$ledger->createAccount($sid,'LP_'.$tag,'Under leaf','expense',false,true,[],'leaf',(int)$leaf['id']))==='parent_not_group','denied');
+$t->record('hierarchy: parent class mismatch is rejected',
+    $denied(fn()=>$ledger->createAccount($sid,'CM_'.$tag,'Wrong class','asset',false,true,[],'leaf',(int)$g1['id']))==='parent_class_mismatch','denied');
+$t->record('hierarchy: group denies posting',
+    $denied(fn()=>$ledger->createJournal($sid,(int)$g1['id'],(int)$byCode['5000'],100,'2026-11-22','Group posting','grp:'.$tag.':A'))==='account_not_postable','denied');
+$t->record('hierarchy: leaf under group still posts',
+    isset($ledger->createJournal($sid,(int)$leaf['id'],$hid,100,'2026-11-22','Leaf posting','grp:'.$tag.':B')['id']),'posted');
+
+$foreignSpace=$t->check('hierarchy: create foreign workspace',$a,'POST','/spaces',
+    ['name'=>'Foreign hierarchy '.$tag,'kind'=>'organization','currency'=>'BRL'],201);
+$fid=(int)$foreignSpace['id'];
+$foreignGroup=$ledger->createAccount($fid,'FG_'.$tag,'Foreign group','expense',false,true,[],'group');
+$t->record('hierarchy: foreign-workspace parent is rejected',
+    $denied(fn()=>$ledger->createAccount($sid,'FP_'.$tag,'Foreign child','expense',false,true,[],'leaf',(int)$foreignGroup['id']))==='invalid_parent','denied');
+$t->record('hierarchy: foreign-workspace move is rejected',
+    $denied(fn()=>$ledger->moveAccount($sid,(int)$leaf['id'],(int)$foreignGroup['id']))==='invalid_parent','denied');
+
+$t->record('hierarchy: self parent is rejected',
+    $denied(fn()=>$ledger->moveAccount($sid,(int)$g1['id'],(int)$g1['id']))==='hierarchy_cycle','denied');
+$t->record('hierarchy: descendant parent cycle is rejected',
+    $denied(fn()=>$ledger->moveAccount($sid,(int)$g1['id'],(int)$g2['id']))==='hierarchy_cycle','denied');
+$t->record('hierarchy: valid move to root and back',
+    $ledger->moveAccount($sid,(int)$leaf['id'],null)['parent_id']===null
+    && $ledger->moveAccount($sid,(int)$leaf['id'],(int)$g2['id'])['parent_id']===(int)$g2['id'],'moved');
+
+$t->record('hierarchy: group with active child cannot be inactivated',
+    $denied(fn()=>$ledger->updateAccount($sid,(int)$g2['id'],'Group two',false))==='account_has_children','denied');
+$t->check('hierarchy: group with child reports child_accounts',$a,'GET',$base.'/accounts/'.(int)$g2['id'].'/deletion',null,200,
+    static fn(array $v):bool=>in_array('child_accounts',$v['reasons'],true));
+$t->check('hierarchy: group with child cannot be deleted',$a,'DELETE',$base.'/accounts/'.(int)$g2['id'],null,409,
+    static fn(array $v):bool=>($v['error']??null)==='account_in_use');
+$t->record('hierarchy: group with child cannot become leaf',
+    $denied(fn()=>$ledger->setAccountKind($sid,(int)$g2['id'],'leaf'))==='account_has_children','denied');
+$t->record('hierarchy: referenced legacy account cannot become group',
+    $denied(fn()=>$ledger->setAccountKind($sid,(int)$byCode['5000'],'group'))==='account_in_use','denied');
+$t->record('hierarchy: historical account cannot become group',
+    $denied(fn()=>$ledger->setAccountKind($sid,$hid,'group'))==='account_in_use','denied');
+$t->record('hierarchy: unused leaf converts to group and back',
+    $ledger->setAccountKind($sid,$unusedLeafId=(int)$ledger->createAccount($sid,'CV_'.$tag,'Convertible','expense',false)['id'],'group')['kind']==='group'
+    && $ledger->setAccountKind($sid,$unusedLeafId,'leaf')['kind']==='leaf','converted');
+
+// Rollups count each posting once per ancestor, never parent plus children.
+$rolled=$ledger->accounts($sid);
+$rg1=$find($rolled,(int)$g1['id']); $rg2=$find($rolled,(int)$g2['id']); $rleaf=$find($rolled,(int)$leaf['id']);
+$t->record('hierarchy: group rollup equals leaf once and groups carry no own balance',
+    $rleaf['balance_minor']===100 && $rleaf['rollup_minor']===100
+    && $rg2['balance_minor']===0 && $rg2['rollup_minor']===100
+    && $rg1['balance_minor']===0 && $rg1['rollup_minor']===100,
+    json_encode([$rleaf['rollup_minor'],$rg2['rollup_minor'],$rg1['rollup_minor']]));
+$t->record('hierarchy: flat legacy account rollup equals its own balance',
+    $find($rolled,(int)$byCode['5000'])['rollup_minor']===$find($rolled,(int)$byCode['5000'])['balance_minor'],'legacy');
+
+// Template preview, explicit confirmation, replay and unchanged history.
+$balancesBefore=array_column($rolled,'balance_minor','id');
+$t->check('template: catalog readable',$a,'GET',$base.'/account-templates',null,200,
+    static fn(array $v):bool=>in_array('starter-business',array_column($v['templates'],'id'),true));
+$t->check('template: unknown id is rejected',$a,'POST',$base.'/account-templates/nope/preview',null,422,
+    static fn(array $v):bool=>($v['error']??null)==='template_not_found');
+$prev=$t->check('template: preview writes nothing',$a,'POST',$base.'/account-templates/starter-business/preview',null,200,
+    static fn(array $v):bool=>count($v['create'])===14 && $v['unchanged']===[] && $v['requires_confirmation']===true
+        && preg_match('/^[0-9a-f]{64}$/',$v['digest'])===1);
+$t->check('template: preview did not create accounts',$a,'GET',$base.'/accounts',null,200,
+    static fn(array $v):bool=>count(array_filter($v['accounts'],static fn(array $x):bool=>str_starts_with($x['code'],'TPL-')))===0);
+$t->check('template: apply without confirmation is rejected',$a,'POST',$base.'/account-templates/starter-business/apply',
+    ['previewHash'=>$prev['digest'],'confirmed'=>false],422,static fn(array $v):bool=>($v['error']??null)==='confirmation_required');
+$t->check('template: wrong digest is rejected',$a,'POST',$base.'/account-templates/starter-business/apply',
+    ['previewHash'=>str_repeat('0',64),'confirmed'=>true],422,static fn(array $v):bool=>($v['error']??null)==='preview_stale');
+$t->check('template: viewer cannot preview',$b,'POST',$base.'/account-templates/starter-business/preview',null,403);
+$t->check('template: viewer cannot apply',$b,'POST',$base.'/account-templates/starter-business/apply',
+    ['previewHash'=>$prev['digest'],'confirmed'=>true],403);
+$t->check('template: stranger sees no workspace',$b,'GET','/spaces/'.$fid.'/account-templates',null,404);
+$applied=$t->check('template: confirmed apply creates accounts',$a,'POST',$base.'/account-templates/starter-business/apply',
+    ['previewHash'=>$prev['digest'],'confirmed'=>true],200,static fn(array $v):bool=>count($v['created'])===14);
+$t->check('template: replay with stale digest creates nothing',$a,'POST',$base.'/account-templates/starter-business/apply',
+    ['previewHash'=>$prev['digest'],'confirmed'=>true],422,static fn(array $v):bool=>($v['error']??null)==='preview_stale');
+$prev2=$t->check('template: replay preview is empty',$a,'POST',$base.'/account-templates/starter-business/preview',null,200,
+    static fn(array $v):bool=>$v['create']===[] && count($v['unchanged'])===14);
+$t->check('template: replay apply is a no-op',$a,'POST',$base.'/account-templates/starter-business/apply',
+    ['previewHash'=>$prev2['digest'],'confirmed'=>true],200,static fn(array $v):bool=>$v['created']===[]);
+$tplAccounts=array_values(array_filter($ledger->accounts($sid),static fn(array $x):bool=>str_starts_with($x['code'],'TPL-')));
+$tplCodes=array_column($tplAccounts,'code');
+$tplById=array_column($tplAccounts,null,'code');
+$t->record('template: replay left unique codes and hierarchy',
+    count($tplCodes)===14 && count(array_unique($tplCodes))===14
+    && $tplById['TPL-ASSETS']['kind']==='group' && $tplById['TPL-CASH']['kind']==='leaf'
+    && $tplById['TPL-CASH']['parent_id']===(int)$tplById['TPL-ASSETS']['id'],'unique');
+$balancesAfter=array_column(array_filter($ledger->accounts($sid),
+    static fn(array $x):bool=>isset($balancesBefore[$x['id']])),'balance_minor','id');
+ksort($balancesAfter); $sortedBefore=$balancesBefore; ksort($sortedBefore);
+$t->record('template: pre-existing balances unchanged by apply and replay',$balancesAfter===$sortedBefore,'balances');
+$offset=$ledger->createAccount($sid,'TO_'.$tag,'Template offset','asset',false);
+$t->record('template: group from template denies posting',
+    $denied(fn()=>$ledger->createJournal($sid,(int)$tplById['TPL-EXPENSES']['id'],(int)$offset['id'],100,'2026-11-23','Template group','tpl:'.$tag.':A'))==='account_not_postable','denied');
+$t->record('template: template leaf posts and rolls up once',
+    isset($ledger->createJournal($sid,(int)$tplById['TPL-RENT']['id'],(int)$offset['id'],250,'2026-11-23','Template leaf','tpl:'.$tag.':B')['id'])
+    && $find($ledger->accounts($sid),(int)$tplById['TPL-EXPENSES']['id'])['rollup_minor']===250,'rollup');
+$t->check('template: conflicting existing code rejects the template',$a,'POST',$base.'/accounts',
+    ['code'=>'HH-ASSETS','name'=>'Flat account','class'=>'asset','isBank'=>false],201);
+$t->check('template: conflicting preview is rejected without partial data',$a,'POST',$base.'/account-templates/starter-household/preview',null,422,
+    static fn(array $v):bool=>($v['error']??null)==='template_code_conflict');
+$t->check('template: conflicting apply creates nothing',$a,'POST',$base.'/account-templates/starter-household/apply',
+    ['previewHash'=>str_repeat('a',64),'confirmed'=>true],422);
+$t->check('template: no household account leaked from rejected template',$a,'GET',$base.'/accounts',null,200,
+    static fn(array $v):bool=>count(array_filter($v['accounts'],static fn(array $x):bool=>str_starts_with($x['code'],'HH-')))===1);
+
+// HTTP hierarchy routes use the same server-side rules.
+$hg=$t->check('hierarchy http: create group with kind',$a,'POST',$base.'/accounts',
+    ['code'=>'HG_'.$tag,'name'=>'HTTP group','class'=>'revenue','kind'=>'group'],201,static fn(array $v):bool=>$v['kind']==='group');
+$t->check('hierarchy http: child under group',$a,'POST',$base.'/accounts',
+    ['code'=>'HC_'.$tag,'name'=>'HTTP child','class'=>'revenue','parentId'=>(int)$hg['id']],201,
+    static fn(array $v):bool=>$v['parent_id']===(int)$hg['id']);
+$t->check('hierarchy http: cycle rejected',$a,'PUT',$base.'/accounts/'.(int)$g1['id'].'/parent',['parentId'=>(int)$g2['id']],422,
+    static fn(array $v):bool=>($v['error']??null)==='hierarchy_cycle');
+$t->check('hierarchy http: cross-class parent rejected',$a,'PUT',$base.'/accounts/'.(int)$leaf['id'].'/parent',['parentId'=>(int)$hg['id']],422,
+    static fn(array $v):bool=>($v['error']??null)==='parent_class_mismatch');
+$t->check('hierarchy http: viewer cannot change kind',$b,'PUT',$base.'/accounts/'.(int)$hg['id'].'/kind',['kind'=>'leaf'],403);
+$t->check('hierarchy http: viewer cannot move',$b,'PUT',$base.'/accounts/'.(int)$leaf['id'].'/parent',['parentId'=>null],403);
+$t->check('hierarchy http: referenced account cannot become group',$a,'PUT',$base.'/accounts/'.$hid.'/kind',['kind'=>'group'],409,
+    static fn(array $v):bool=>($v['error']??null)==='account_in_use');
+
+$session->setUser($users->get($b));
+$t->record('hierarchy: viewer cannot create group',
+    $denied(fn()=>$ledger->createAccount($sid,'VG_'.$tag,'Viewer group','expense',false,true,[],'group'))!=='no_exception','denied');
+$t->record('hierarchy: viewer cannot move account',
+    $denied(fn()=>$ledger->moveAccount($sid,(int)$leaf['id'],null))!=='no_exception','denied');
+$t->record('hierarchy: viewer cannot change kind',
+    $denied(fn()=>$ledger->setAccountKind($sid,$unusedLeafId,'group'))!=='no_exception','denied');
+$session->setUser($users->get($a));
+
+$after=$ledger->accounts($sid);
+$t->record('hierarchy: historical balances unchanged',
+    $find($after,$hid)['balance_minor']===$balHist-100 && $find($after,(int)$byCode['5000'])['balance_minor']===$bal5000,
+    'balances');
+$t->record('hierarchy: leaf delete after hierarchy still guarded by references',
+    $denied(fn()=>$ledger->deleteAccount($sid,$hid))==='account_in_use','denied');
+
+// Historical-schema regression: the additive migration applied to a pre-hierarchy
+// lf_accounts definition adds only kind (default leaf) and a nullable parent, and
+// is idempotent. Runs on an in-memory schema object; no real table is altered.
+try {
+    $conn=\OC::$server->get(\OC\DB\Connection::class);
+    $prefix=$conn->getPrefix();
+    $legacySchema=new \Doctrine\DBAL\Schema\Schema();
+    $legacyTable=$legacySchema->createTable($prefix.'lf_accounts');
+    $legacyTable->addColumn('id','bigint',['autoincrement'=>true]);
+    $legacyTable->addColumn('space_id','bigint',['notnull'=>true]);
+    $legacyTable->addColumn('code','string',['length'=>32]);
+    $legacyTable->setPrimaryKey(['id']);
+    $wrapper=new \OC\DB\SchemaWrapper($conn,$legacySchema);
+    $step=new \OCA\LibreFinance\Migration\Version002000Date20261201112401();
+    $out=new \OC\Migration\SimpleOutput(\OC::$server->get(\Psr\Log\LoggerInterface::class),'librefinance');
+    $first=$step->changeSchema($out,static fn()=>$wrapper,[]);
+    $col=$legacyTable->getColumn('kind');
+    $par=$legacyTable->getColumn('parent_id');
+    $t->record('migration: historical schema gains leaf-default kind and nullable parent',
+        $first!==null && $col->getDefault()==='leaf' && $col->getNotnull() && !$par->getNotnull()
+        && $legacyTable->hasIndex('lf_a_sp_parent'),'schema');
+    $t->record('migration: replay is a no-op',$step->changeSchema($out,static fn()=>$wrapper,[])===null,'idempotent');
+} catch (\Throwable $e) {
+    $t->record('migration: historical schema regression',false,get_class($e).': '.$e->getMessage());
+}
+$legacyRows=array_filter($ledger->accounts($sid),static fn(array $x):bool=>in_array($x['code'],['5000','1000'],true));
+$t->record('migration: legacy rows remain postable parentless leaves',
+    $legacyRows!==[] && count(array_filter($legacyRows,static fn(array $x):bool=>$x['kind']==='leaf' && $x['parent_id']===null))===count($legacyRows),'legacy');
+
 $t->check('revoke viewer',$a,'DELETE',$base.'/members/'.$b,null,200);
 $t->finish();

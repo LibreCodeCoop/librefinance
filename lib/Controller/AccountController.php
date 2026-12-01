@@ -33,8 +33,38 @@ final class AccountController extends ApiController {
      */
     #[\OCP\AppFramework\Http\Attribute\NoAdminRequired]
     #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/accounts')]
-    public function create(int $spaceId, string $code, string $name, string $class, bool $isBank = false, array $bankDetails = []): JSONResponse {
-        return $this->respond(fn() => $this->ledger->createAccount($spaceId, $code, $name, $class, $isBank, true, $bankDetails), 201);
+    public function create(int $spaceId, string $code, string $name, string $class, bool $isBank = false, array $bankDetails = [], string $kind = 'leaf', ?int $parentId = null): JSONResponse {
+        return $this->respond(fn() => $this->ledger->createAccount($spaceId, $code, $name, $class, $isBank, true, $bankDetails, $kind, $parentId), 201);
+    }
+
+    #[\OCP\AppFramework\Http\Attribute\NoAdminRequired]
+    #[FrontpageRoute(verb: 'PUT', url: '/api/spaces/{spaceId}/accounts/{accountId}/kind')]
+    public function setKind(int $spaceId, int $accountId, string $kind): JSONResponse {
+        return $this->respond(fn() => $this->ledger->setAccountKind($spaceId, $accountId, $kind));
+    }
+
+    #[\OCP\AppFramework\Http\Attribute\NoAdminRequired]
+    #[FrontpageRoute(verb: 'PUT', url: '/api/spaces/{spaceId}/accounts/{accountId}/parent')]
+    public function move(int $spaceId, int $accountId, ?int $parentId = null): JSONResponse {
+        return $this->respond(fn() => $this->ledger->moveAccount($spaceId, $accountId, $parentId));
+    }
+
+    #[\OCP\AppFramework\Http\Attribute\NoAdminRequired]
+    #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/account-templates')]
+    public function templates(int $spaceId): JSONResponse {
+        return $this->respond(fn() => ['templates' => $this->ledger->accountTemplates($spaceId)]);
+    }
+
+    #[\OCP\AppFramework\Http\Attribute\NoAdminRequired]
+    #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/account-templates/{templateId}/preview')]
+    public function previewTemplate(int $spaceId, string $templateId): JSONResponse {
+        return $this->respond(fn() => $this->ledger->previewAccountTemplate($spaceId, $templateId));
+    }
+
+    #[\OCP\AppFramework\Http\Attribute\NoAdminRequired]
+    #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/account-templates/{templateId}/apply')]
+    public function applyTemplate(int $spaceId, string $templateId, string $previewHash, bool $confirmed = false): JSONResponse {
+        return $this->respond(fn() => $this->ledger->applyAccountTemplate($spaceId, $templateId, $previewHash, $confirmed));
     }
 
     #[\OCP\AppFramework\Http\Attribute\NoAdminRequired]

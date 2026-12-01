@@ -41,6 +41,16 @@ Resposta 201: conta criada com saldo inicial zero; moeda herdada do espaço.
 
 Classes: asset, liability, equity, revenue, expense. Código é único por espaço.
 
+### Hierarquia de contas e modelos
+Toda conta tem `kind` (`leaf` = lançável, padrão; `group` = agrupador sem lançamentos) e `parent_id` (`null` na raiz). Contas planas existentes continuam folhas lançáveis sem pai; nenhuma é convertida implicitamente. `GET /spaces/{id}/accounts` inclui `kind`, `parent_id` e `rollup_minor`: para folhas é o próprio saldo; para grupos é a soma exata (inteiros em unidades menores) das folhas descendentes, sem contar pai e filhos duas vezes.
+
+- `POST /spaces/1/accounts` aceita também `kind` (`leaf`|`group`) e `parentId`. O pai deve ser um grupo ativo do mesmo espaço e da mesma classe; grupos não podem ser contas bancárias.
+- `PUT /spaces/1/accounts/{accountId}/kind` `{"kind":"group"}`: só uma folha ativa sem nenhuma referência (lançamento, banco, categoria, importação) vira grupo (409 `account_in_use`); um grupo só volta a folha sem filhos (`account_has_children`).
+- `PUT /spaces/1/accounts/{accountId}/parent` `{"parentId":7}` ou `{"parentId":null}` (raiz). Rejeita ciclo (`hierarchy_cycle`), pai folha (`parent_not_group`), classe diferente (`parent_class_mismatch`), pai de outro espaço ou inativo (`invalid_parent`) e profundidade acima de 8 (`hierarchy_too_deep`).
+- Lançamentos em grupos são rejeitados (`account_not_postable`). Um grupo com filhos não pode ser inativado nem excluído; as proteções de referência existentes continuam valendo.
+- `GET /spaces/1/account-templates` (leitura de contas) lista modelos sintéticos embutidos. `POST /spaces/1/account-templates/{templateId}/preview` (gestão de contas) não grava e devolve `create`, `unchanged` e `digest`. `POST /spaces/1/account-templates/{templateId}/apply` `{"previewHash":"<digest>","confirmed":true}` recalcula a prévia na transação (422 `preview_stale` se o livro mudou; 422 `confirmation_required` sem confirmação) e cria somente contas ausentes. Repetir não cria nada; um código existente com classe/tipo/banco diferentes rejeita o modelo (422 `template_code_conflict`). Nenhum lançamento ou saldo é alterado.
+- Erros de validação novos usam HTTP 422 com `{"error":"<código>"}`; leitura exige `accounts.read` e escrita `accounts.manage`, verificadas no servidor.
+
 ## Lançamento
 `POST /spaces/1/journals`:
 ```json

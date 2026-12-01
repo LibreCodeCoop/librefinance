@@ -1,7 +1,7 @@
 <!-- SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
 SPDX-License-Identifier: AGPL-3.0-or-later -->
 <script setup>
-import { computed, inject, ref } from 'vue'
+import { computed, inject, ref, watch } from 'vue'
 import { t } from '@nextcloud/l10n'
 import { ledgerLocale } from '../money.js'
 import { generateUrl } from '@nextcloud/router'
@@ -13,7 +13,8 @@ import NcCheckboxRadioSwitch from '@nextcloud/vue/components/NcCheckboxRadioSwit
 import NcEmptyContent from '@nextcloud/vue/components/NcEmptyContent'
 import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
 import NcIconSvgWrapper from '@nextcloud/vue/components/NcIconSvgWrapper'
-import { mdiPlus, mdiPencilOutline, mdiDeleteOutline, mdiFilterVariant, mdiBankOutline, mdiCash } from '@mdi/js'
+import { mdiPlus, mdiPencilOutline, mdiDeleteOutline, mdiFilterVariant, mdiBankOutline, mdiCash,
+  mdiFolderOutline, mdiChevronRight, mdiChevronDown, mdiFileTreeOutline } from '@mdi/js'
 import LfSelect from '../components/LfSelect.vue'
 import LfPageHeader from '../components/LfPageHeader.vue'
 import LfSortableHeader from '../components/LfSortableHeader.vue'
@@ -21,7 +22,7 @@ import { useLoadedSort } from '../composables/useLoadedSort.js'
 import { financeApi, financeError } from '../services/api.js'
 const props = defineProps({ bankOnly: { type: Boolean, default: false } })
 const w = inject('lfWorkspace')
-const { activeId, accounts, naturalBalance, manager, refreshCurrent } = w
+const { activeId, accounts, naturalBalance, money, manager, refreshCurrent } = w
 const navigate = inject('lfNavigate')
 function openPaymentSettings() {
   navigate('paymentMethods')
@@ -88,7 +89,8 @@ const bankFields = [
   ['swiftBic', t('librefinance', 'SWIFT/BIC'), 11],
 ]
 const form = ref({ id: 0, code: '', name: '', class: 'asset',
-  isBank: true, active: true, bankDetails: blankDetails(), logo_version: null })
+  isBank: true, active: true, bankDetails: blankDetails(), logo_version: null,
+  group: false, parentId: '0', originalGroup: false, originalParentId: '0' })
 const logoData = ref('')
 const logoProblem = ref('')
 const logoBusy = ref(false)
@@ -155,6 +157,65 @@ const listed = computed(() => localSort.order(accounts.value.filter(a =>
       balance: account => (['liability','equity','revenue'].includes(account.class)
         ? -1 : 1) * Number(account.balance_minor),
     }))
+// Hierarchy: only group rows are navigable; posting eligibility is explicit.
+const isGroup = account => account.kind === 'group'
+const collapsed = ref([])
+const treeMode = computed(() => !props.bankOnly && filter.value === 'all' && !search.value.trim())
+const rows = computed(() => {
+  const items = listed.value
+  if (!treeMode.value) return items.map(account => ({ account, depth: 0 }))
+  const present = new Set(items.map(account => account.id))
+  const children = new Map()
+  const roots = []
+  for (const account of items) {
+    if (account.parent_id && present.has(account.parent_id)) {
+      if (!children.has(account.parent_id)) children.set(account.parent_id, [])
+      children.get(account.parent_id).push(account)
+    } else roots.push(account)
+  }
+  const out = []
+  const seen = new Set()
+  const walk = (account, depth) => {
+    if (seen.has(account.id)) return
+    seen.add(account.id)
+    out.push({ account, depth })
+    if (!collapsed.value.includes(account.id)) {
+      for (const child of children.get(account.id) ?? []) walk(child, depth + 1)
+    }
+  }
+  roots.forEach(account => walk(account, 0))
+  return out
+})
+function toggleBranch(account) {
+  collapsed.value = collapsed.value.includes(account.id)
+    ? collapsed.value.filter(id => id !== account.id)
+    : [...collapsed.value, account.id]
+}
+const hasChildren = account => accounts.value.some(item => item.parent_id === account.id)
+function groupBalance(account) {
+  const sign = ['liability', 'equity', 'revenue'].includes(account.class) ? -1 : 1
+  return money(sign * Number(account.rollup_minor ?? 0), account)
+}
+function descendantIds(id) {
+  const ids = new Set([id])
+  let grew = true
+  while (grew) {
+    grew = false
+    for (const item of accounts.value) {
+      if (item.parent_id && ids.has(item.parent_id) && !ids.has(item.id)) { ids.add(item.id); grew = true }
+    }
+  }
+  return ids
+}
+const parentOptions = computed(() => {
+  const blocked = form.value.id ? descendantIds(form.value.id) : new Set()
+  return [{ value: '0', label: t('librefinance', 'None') },
+    ...accounts.value
+      .filter(a => isGroup(a) && a.active && a.class === form.value.class && !blocked.has(a.id))
+      .map(a => ({ value: String(a.id), label: a.code + ' · ' + a.name }))]
+})
+// A parent must share the account class; never keep a stale selection.
+watch(() => form.value.class, () => { if (!form.value.id) form.value.parentId = '0' })
 function create() {
   problem.value = ''
   logoData.value = ''
@@ -162,8 +223,72 @@ function create() {
   form.value = {
     id: 0, bankDetails: blankDetails(), logo_version: null, code: props.bankOnly ? 'BANK-' + crypto.randomUUID().replaceAll('-', '').slice(0, 20).toUpperCase() : '',
     name: '', class: 'asset', isBank: true, active: true,
+    group: false, parentId: '0', originalGroup: false, originalParentId: '0',
   }
   dialog.value = true
+}
+// Templates: preview first, then explicit confirmation of the exact preview.
+const tplOpen = ref(false)
+const tplList = ref([])
+const tplLoaded = ref(false)
+const tplId = ref('')
+const tplPreview = ref(null)
+const tplConfirm = ref(false)
+const tplBusy = ref(false)
+const tplError = ref('')
+const tplDone = ref(null)
+const tplNames = {
+  'starter-business': t('librefinance', 'Starter chart for a small organization'),
+  'starter-household': t('librefinance', 'Starter chart for a household'),
+}
+const tplOptions = computed(() => tplList.value.map(item => ({ value: item.id, label: tplNames[item.id] || item.id })))
+watch(tplId, () => { tplPreview.value = null; tplConfirm.value = false; tplDone.value = null })
+async function openTemplates() {
+  tplOpen.value = true
+  tplList.value = []
+  tplLoaded.value = false
+  tplPreview.value = null
+  tplConfirm.value = false
+  tplDone.value = null
+  tplError.value = ''
+  tplBusy.value = true
+  try {
+    const result = await financeApi('librefinance', Number(activeId.value), '/account-templates', 'GET')
+    tplList.value = result.templates ?? []
+    tplId.value = tplList.value[0]?.id ?? ''
+  } catch (e) { tplError.value = financeError(e) }
+  finally { tplBusy.value = false; tplLoaded.value = true }
+}
+async function previewTemplate() {
+  if (!tplId.value || tplBusy.value) return
+  tplBusy.value = true
+  tplError.value = ''
+  tplPreview.value = null
+  tplConfirm.value = false
+  tplDone.value = null
+  try {
+    tplPreview.value = await financeApi('librefinance', Number(activeId.value),
+      '/account-templates/' + encodeURIComponent(tplId.value) + '/preview', 'POST')
+  } catch (e) { tplError.value = financeError(e) }
+  finally { tplBusy.value = false }
+}
+async function applyTemplate() {
+  if (!tplPreview.value || !tplConfirm.value || tplBusy.value) return
+  tplBusy.value = true
+  tplError.value = ''
+  try {
+    tplDone.value = await financeApi('librefinance', Number(activeId.value),
+      '/account-templates/' + encodeURIComponent(tplId.value) + '/apply', 'POST',
+      { previewHash: tplPreview.value.digest, confirmed: true })
+    tplPreview.value = null
+    tplConfirm.value = false
+    await refreshCurrent()
+  } catch (e) {
+    // The book may have changed since the preview; require a fresh review.
+    tplError.value = financeError(e)
+    tplPreview.value = null
+    tplConfirm.value = false
+  } finally { tplBusy.value = false }
 }
 function edit(account) {
   problem.value = ''
@@ -171,6 +296,9 @@ function edit(account) {
   logoProblem.value = ''
   form.value = { id: account.id, code: account.code, name: account.name,
     class: account.class, isBank: account.is_bank, active: account.active,
+    group: isGroup(account), originalGroup: isGroup(account),
+    parentId: account.parent_id ? String(account.parent_id) : '0',
+    originalParentId: account.parent_id ? String(account.parent_id) : '0',
     logo_version: account.logo_version,
     bankDetails: Object.fromEntries(Object.keys(blankDetails()).map(key => {
       const snake = key.replace(/[A-Z]/g, letter=>'_'+letter.toLowerCase())
@@ -185,17 +313,31 @@ async function submit() {
   try {
     const selected = form.value
 
-    const usesBankDetails = props.bankOnly || (selected.class === 'asset' && selected.isBank)
+    const group = !props.bankOnly && selected.group
+    const usesBankDetails = !group && (props.bankOnly || (selected.class === 'asset' && selected.isBank))
     const details = usesBankDetails ? selected.bankDetails : {}
     let accountId = Number(selected.id)
     if (accountId) {
       await financeApi('librefinance', Number(activeId.value), '/accounts/' + accountId, 'PUT',
         { name: selected.name.trim(), active: selected.active, bankDetails: details })
+      // The server re-checks references, class, cycles and depth for each change.
+      if (!props.bankOnly && group !== selected.originalGroup) {
+        await financeApi('librefinance', Number(activeId.value), '/accounts/' + accountId + '/kind', 'PUT',
+          { kind: group ? 'group' : 'leaf' })
+        selected.originalGroup = group
+      }
+      if (!props.bankOnly && selected.parentId !== selected.originalParentId) {
+        await financeApi('librefinance', Number(activeId.value), '/accounts/' + accountId + '/parent', 'PUT',
+          { parentId: selected.parentId === '0' ? null : Number(selected.parentId) })
+        selected.originalParentId = selected.parentId
+      }
     } else {
       const created = await financeApi('librefinance', Number(activeId.value), '/accounts', 'POST', {
         code: selected.code.trim(), name: selected.name.trim(),
         class: props.bankOnly ? 'asset' : selected.class,
         isBank: usesBankDetails, bankDetails: details,
+        ...(group ? { kind: 'group' } : {}),
+        ...(!props.bankOnly && selected.parentId !== '0' ? { parentId: Number(selected.parentId) } : {}),
       })
       accountId = Number(created.id)
       selected.id = accountId
@@ -213,8 +355,11 @@ async function submit() {
     await refreshCurrent()
     logoData.value = ''
     dialog.value = false
-  } catch (e) { problem.value = financeError(e) }
-  finally { working.value = false }
+  } catch (e) {
+    problem.value = financeError(e)
+    // A partial multi-step edit may already be stored; show the real state.
+    await refreshCurrent().catch(() => {})
+  } finally { working.value = false }
 }
 </script>
 <template>
@@ -230,6 +375,11 @@ async function submit() {
         </NcButton>
         <NcButton v-else variant="secondary" @click="openPaymentSettings">
           {{ t('librefinance', 'Payment methods') }}
+        </NcButton>
+        <NcButton v-if="manager && !props.bankOnly" variant="secondary" data-testid="account-templates-open"
+          @click="openTemplates">
+          <template #icon><NcIconSvgWrapper :path="mdiFileTreeOutline" :size="20" /></template>
+          {{ t('librefinance', 'Account templates') }}
         </NcButton>
         <NcButton v-if="manager" variant="primary" @click="create">
           <template #icon><NcIconSvgWrapper :path="mdiPlus" :size="20" /></template>
@@ -281,16 +431,32 @@ async function submit() {
               scope="loaded" @sort="localSort.sort" />
           </th>
           <th v-if="manager">{{ t('librefinance', 'Actions') }}</th></tr></thead>
-        <tbody><tr v-for="account in listed" :key="account.id">
+        <tbody><tr v-for="{ account, depth } in rows" :key="account.id"
+          :data-testid="'account-row-' + account.code" :data-kind="account.kind || 'leaf'"
+          :data-depth="depth">
           <td v-if="!props.bankOnly" class="lf-code">{{ account.code }}</td>
           <td>
-            <div class="lf-bank-account-identity">
+            <div class="lf-bank-account-identity" :style="treeMode ? { paddingInlineStart: (depth * 20) + 'px' } : null">
+              <NcButton v-if="treeMode && isGroup(account) && hasChildren(account)" variant="tertiary"
+                data-testid="account-branch-toggle"
+                :aria-expanded="String(!collapsed.includes(account.id))"
+                :aria-label="collapsed.includes(account.id)
+                  ? t('librefinance', 'Expand {name}', { name: account.name }, { escape: false, sanitize: false })
+                  : t('librefinance', 'Collapse {name}', { name: account.name }, { escape: false, sanitize: false })"
+                @click="toggleBranch(account)">
+                <template #icon><NcIconSvgWrapper :path="collapsed.includes(account.id) ? mdiChevronRight : mdiChevronDown" :size="20" /></template>
+              </NcButton>
+              <NcIconSvgWrapper v-else-if="isGroup(account)" :path="mdiFolderOutline" :size="24" />
+              <NcIconSvgWrapper v-if="isGroup(account) && treeMode && hasChildren(account)" :path="mdiFolderOutline" :size="24" />
               <img v-if="account.is_bank && account.logo_version"
                 :src="bankLogoUrl(account)" :alt="t('librefinance', 'Logo of {name}', { name: account.institution_name || account.name }, { escape: false, sanitize: false })"
                 class="lf-bank-account-logo" />
               <NcIconSvgWrapper v-else-if="account.is_bank"
                 :path="account.institution_name ? mdiBankOutline : mdiCash" :size="24" />
               <div><strong>{{ account.name }}</strong>
+                <small v-if="!props.bankOnly" class="lf-muted" data-testid="account-kind">
+                  {{ isGroup(account) ? t('librefinance', 'Group (not postable)') : t('librefinance', 'Postable account') }}
+                </small>
                 <small v-if="account.is_bank" class="lf-muted">
                   {{ account.institution_name || t('librefinance', 'Bank or cash') }}
                   <template v-if="account.branch_number"> · {{ t('librefinance', 'Branch {branch}', { branch: account.branch_number }, { escape: false, sanitize: false }) }}</template>
@@ -301,7 +467,10 @@ async function submit() {
           <td v-if="!props.bankOnly">{{ filters.find(f=>f.value===account.class)?.label || account.class }}</td>
           <td><span :class="account.active ? 'lf-state lf-state-good' : 'lf-state'">
             {{ account.active ? t('librefinance', 'Enabled account') : t('librefinance', 'Disabled account') }}</span></td>
-          <td class="lf-numeric"><strong>{{ naturalBalance(account) }}</strong></td>
+          <td class="lf-numeric" :data-testid="'account-balance-' + account.code">
+            <strong>{{ isGroup(account) ? groupBalance(account) : naturalBalance(account) }}</strong>
+            <small v-if="isGroup(account)" class="lf-muted"> {{ t('librefinance', 'Total of accounts inside') }}</small>
+          </td>
           <td v-if="manager">
             <div class="lf-row-actions">
               <NcButton variant="tertiary" :aria-label="t('librefinance', 'Edit {name}', { name: account.name }, { escape: false, sanitize: false })"
@@ -344,11 +513,17 @@ async function submit() {
         <LfSelect v-if="!props.bankOnly" id="lf-account-class"
           v-model="form.class" :label="t('librefinance', 'Accounting nature')"
           :disabled="Boolean(form.id)" :options="filters.slice(1)" />
-        <NcCheckboxRadioSwitch v-if="!props.bankOnly && form.class === 'asset' && !form.id"
+        <NcCheckboxRadioSwitch v-if="!props.bankOnly" v-model="form.group" type="checkbox"
+          data-testid="account-group-switch" :disabled="Boolean(form.id && form.isBank)">
+          {{ t('librefinance', 'This is a group that organizes other accounts and cannot receive journal entries') }}
+        </NcCheckboxRadioSwitch>
+        <LfSelect v-if="!props.bankOnly" id="lf-account-parent" v-model="form.parentId"
+          :label="t('librefinance', 'Group')" :options="parentOptions" />
+        <NcCheckboxRadioSwitch v-if="!props.bankOnly && form.class === 'asset' && !form.id && !form.group"
           v-model="form.isBank" type="checkbox">
           {{ t('librefinance', 'This account represents money held in a bank or in cash') }}
         </NcCheckboxRadioSwitch>
-        <fieldset v-if="props.bankOnly || (form.class==='asset' && form.isBank)" class="lf-bank-account-fields">
+        <fieldset v-if="!form.group && (props.bankOnly || (form.class==='asset' && form.isBank))" class="lf-bank-account-fields">
           <legend>{{ t('librefinance', 'Bank details (optional)') }}</legend>
           <p class="lf-muted">{{ t('librefinance', 'Enter the information provided by the institution. Do not enter passwords, tokens, credentials or card numbers. These details do not connect your bank.') }}</p>
           <NcTextField v-for="[key, label, max] in bankFields" :key="key"
@@ -405,6 +580,45 @@ async function submit() {
             @click="deleteAccount">{{ t('librefinance', 'Delete account permanently') }}</NcButton>
           <NcButton v-if="deleteError" variant="secondary" :disabled="deleteBusy"
             @click="confirmDelete(deleteTarget)">{{ t('librefinance', 'Check again') }}</NcButton>
+        </div>
+      </div>
+    </NcDialog>
+    <NcDialog size="normal" content-classes="lf-finance-dialog-content" :open="tplOpen"
+      :name="t('librefinance', 'Account templates')" @update:open="tplOpen=$event">
+      <div class="lf-dialog-form" data-testid="account-templates-dialog">
+        <NcNoteCard type="info">
+          {{ t('librefinance', 'A template only adds accounts that are missing. Existing accounts, journal entries and balances are never changed. Templates are generic starting points, not a legal chart of accounts.') }}
+        </NcNoteCard>
+        <NcNoteCard v-if="tplError" type="error" role="alert">{{ tplError }}</NcNoteCard>
+        <p v-if="tplBusy" role="status">{{ t('librefinance', 'Loading…') }}</p>
+        <NcEmptyContent v-else-if="tplLoaded && !tplList.length && !tplError"
+          :name="t('librefinance', 'No account templates are available.')" />
+        <template v-else-if="tplList.length">
+          <LfSelect id="lf-account-template" v-model="tplId" :label="t('librefinance', 'Template')" :options="tplOptions" />
+          <NcButton variant="secondary" data-testid="account-template-preview" :disabled="tplBusy || !tplId"
+            @click="previewTemplate">{{ t('librefinance', 'Preview') }}</NcButton>
+          <div v-if="tplPreview" data-testid="account-template-preview-result">
+            <p>{{ t('librefinance', '{create} accounts will be created; {unchanged} already exist and will not change.', { create: tplPreview.create.length, unchanged: tplPreview.unchanged.length }, { escape: false, sanitize: false }) }}</p>
+            <ul class="lf-template-preview">
+              <li v-for="item in tplPreview.create" :key="item.code">
+                <strong>{{ item.code }}</strong> {{ item.name }}
+                <small class="lf-muted">{{ item.kind === 'group' ? t('librefinance', 'Group (not postable)') : t('librefinance', 'Postable account') }}</small>
+              </li>
+            </ul>
+            <NcCheckboxRadioSwitch v-model="tplConfirm" type="checkbox" data-testid="account-template-confirm">
+              {{ t('librefinance', 'I reviewed this preview and confirm creating these accounts') }}
+            </NcCheckboxRadioSwitch>
+          </div>
+          <NcNoteCard v-if="tplDone" type="success" data-testid="account-template-done">
+            {{ t('librefinance', '{created} accounts created.', { created: tplDone.created.length }, { escape: false, sanitize: false }) }}
+          </NcNoteCard>
+        </template>
+        <div class="lf-form-actions">
+          <NcButton variant="tertiary" data-testid="account-templates-close" @click="tplOpen=false">{{ t('librefinance', 'Close') }}</NcButton>
+          <NcButton variant="primary" data-testid="account-template-apply"
+            :disabled="tplBusy || !tplPreview || !tplConfirm" @click="applyTemplate">
+            {{ t('librefinance', 'Apply template') }}
+          </NcButton>
         </div>
       </div>
     </NcDialog>

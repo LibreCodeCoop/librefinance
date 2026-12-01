@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace OCA\LibreFinance\Service;
 
 use DomainException;
+use OCA\LibreFinance\Domain\Accounting\AccountHierarchy;
 use OCA\LibreFinance\Domain\Currency\CurrencyMetadata;
 use OCP\DB\Exception as DatabaseException;
 use OCP\DB\QueryBuilder\IQueryBuilder;
@@ -72,7 +73,7 @@ final class LedgerService {
         $this->access->requireFinancialCapability($spaceId, 'accounts.read');
         $qb = $this->db->getQueryBuilder();
         $qb->select('id', 'code', 'name', 'class', 'currency', 'is_bank', 'active', 'institution_name', 'institution_code',
-            'branch_number', 'account_number', 'account_type', 'iban', 'swift_bic', 'logo_version')
+            'branch_number', 'account_number', 'account_type', 'iban', 'swift_bic', 'logo_version', 'kind', 'parent_id')
             ->from('lf_accounts')
             ->where($qb->expr()->eq('space_id', $qb->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
             ->orderBy('code', 'ASC');
@@ -91,16 +92,62 @@ final class LedgerService {
             $account['id'] = (int)$account['id'];
             $account['is_bank'] = (bool)$account['is_bank'];
             $account['active'] = (bool)$account['active'];
+            $account['kind'] = (string)($account['kind'] ?? '') === AccountHierarchy::KIND_GROUP
+                ? AccountHierarchy::KIND_GROUP : AccountHierarchy::KIND_LEAF;
+            $account['parent_id'] = $account['parent_id'] === null ? null : (int)$account['parent_id'];
             $account['balance_minor'] = $balances[$account['id']] ?? 0;
             $account = [...$account, ...CurrencyMetadata::readMetadata((string)$account['currency'])];
+        }
+        unset($account);
+        // Group rollups: only postable leaves contribute, each once per ancestor,
+        // so a parent and its children are never double counted. Exact integers.
+        $parentOf = [];
+        foreach ($accounts as $account) {
+            $parentOf[$account['id']] = $account['parent_id'];
+        }
+        $rollups = [];
+        foreach ($accounts as $account) {
+            $rollups[$account['id']] = $account['kind'] === AccountHierarchy::KIND_LEAF ? $account['balance_minor'] : 0;
+        }
+        foreach ($accounts as $account) {
+            if ($account['kind'] !== AccountHierarchy::KIND_LEAF || $account['balance_minor'] === 0) {
+                continue;
+            }
+            $seen = [$account['id'] => true];
+            $cursor = $account['parent_id'];
+            while ($cursor !== null && array_key_exists($cursor, $parentOf)) {
+                if (isset($seen[$cursor])) {
+                    break;
+                }
+                $seen[$cursor] = true;
+                $sum = $rollups[$cursor] + $account['balance_minor'];
+                if (!is_int($sum)) {
+                    throw new DomainException('balance_overflow');
+                }
+                $rollups[$cursor] = $sum;
+                $cursor = $parentOf[$cursor];
+            }
+        }
+        foreach ($accounts as &$account) {
+            $account['rollup_minor'] = $rollups[$account['id']];
         }
         unset($account);
         return $accounts;
     }
 
     /** @return array<string, mixed> */
-    public function createAccount(int $spaceId, string $code, string $name, string $class, bool $isBank, bool $active = true, array $bankDetails = []): array {
+    public function createAccount(int $spaceId, string $code, string $name, string $class, bool $isBank, bool $active = true, array $bankDetails = [],
+        string $kind = AccountHierarchy::KIND_LEAF, ?int $parentId = null): array {
         $this->access->requireFinancialCapability($spaceId, 'accounts.manage');
+        if (!in_array($kind, [AccountHierarchy::KIND_LEAF, AccountHierarchy::KIND_GROUP], true)) {
+            throw new DomainException('invalid_account_kind');
+        }
+        if ($kind === AccountHierarchy::KIND_GROUP && $isBank) {
+            throw new DomainException('invalid_group_account');
+        }
+        if ($parentId !== null && $parentId < 1) {
+            throw new DomainException('invalid_parent');
+        }
         $code = strtoupper(trim($code));
         $name = trim($name);
         if (!preg_match('/^[A-Z0-9_-]{1,32}$/', $code) || $name === '' || mb_strlen($name) > 150) {
@@ -116,16 +163,21 @@ final class LedgerService {
         $currency = $this->spaceCurrency($spaceId);
         $this->db->beginTransaction();
         try {
+            if ($parentId !== null) {
+                $this->lockParentGroup($spaceId, $parentId, $class);
+            }
             $this->writer->insert('lf_accounts', [
                 'space_id' => $spaceId, 'code' => $code, 'name' => $name, 'class' => $class,
                 'currency' => $currency, 'is_bank' => $isBank ? 1 : 0, 'active' => $active ? 1 : 0,
+                'kind' => $kind, 'parent_id' => $parentId,
                 ...$details,
             ]);
             $id = $this->db->lastInsertId('*PREFIX*lf_accounts');
             $this->audit($spaceId, 'account.created', 'account', $id);
             $this->db->commit();
             return ['id' => $id, 'code' => $code, 'name' => $name, 'class' => $class,
-                'currency' => $currency, 'is_bank' => $isBank, 'active' => $active, 'balance_minor' => 0, ...$details];
+                'currency' => $currency, 'is_bank' => $isBank, 'active' => $active, 'balance_minor' => 0,
+                'kind' => $kind, 'parent_id' => $parentId, ...$details];
         } catch (\Throwable $e) {
             $this->db->rollBack();
             throw $e;
@@ -147,7 +199,7 @@ final class LedgerService {
         try {
             $q = $this->db->getQueryBuilder();
             $q->select('id', 'code', 'name', 'class', 'currency', 'is_bank', 'active', 'institution_name', 'institution_code',
-            'branch_number', 'account_number', 'account_type', 'iban', 'swift_bic', 'logo_version')
+            'branch_number', 'account_number', 'account_type', 'iban', 'swift_bic', 'logo_version', 'kind', 'parent_id')
                 ->from('lf_accounts')
                 ->where($q->expr()->eq('id', $q->createNamedParameter($accountId, IQueryBuilder::PARAM_INT)))
                 ->andWhere($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)));
@@ -156,6 +208,9 @@ final class LedgerService {
             $details = self::normalizeBankDetails($bankDetails, (bool)$existing['is_bank']);
             if (!$active && (bool)$existing['active']) {
                 $this->accountGuard->reserve($spaceId, $accountId);
+                if ($this->hasChildAccounts($spaceId, $accountId, true)) {
+                    throw new DomainException('account_has_children');
+                }
                 $balance = $this->db->getQueryBuilder();
                 $balance->selectAlias($balance->createFunction('SUM(amount_minor)'), 'amount')
                     ->from('lf_postings')
@@ -165,13 +220,19 @@ final class LedgerService {
                     throw new DomainException('account_has_balance');
                 }
             }
+            if ($active && !(bool)$existing['active'] && $existing['parent_id'] !== null) {
+                // Reactivation must not leave an active child under an inactive group.
+                $this->lockParentGroup($spaceId, (int)$existing['parent_id'], (string)$existing['class']);
+            }
             $this->writer->update('lf_accounts', ['name' => $name, 'active' => $active ? 1 : 0, ...$details],
                 ['id' => $accountId, 'space_id' => $spaceId]);
             $this->audit($spaceId, 'account.updated', 'account', $accountId);
             $this->db->commit();
             return ['id' => $accountId, 'code' => (string)$existing['code'], 'name' => $name,
                 'class' => (string)$existing['class'], 'currency' => (string)$existing['currency'],
-                'is_bank' => (bool)$existing['is_bank'], 'active' => $active, ...$details];
+                'is_bank' => (bool)$existing['is_bank'], 'active' => $active,
+                'kind' => (string)($existing['kind'] ?? AccountHierarchy::KIND_LEAF),
+                'parent_id' => $existing['parent_id'] === null ? null : (int)$existing['parent_id'], ...$details];
         } catch (\Throwable $e) {
             $this->db->rollBack();
             throw $e;
@@ -235,6 +296,419 @@ final class LedgerService {
         }
     }
 
+    /**
+     * Convert an unreferenced active leaf to a non-postable group or an
+     * empty group back to a leaf. Existing postable accounts are never
+     * converted implicitly: any journal, bank, category or other reference
+     * blocks leaf-to-group. The account row is locked by the reference guard
+     * in the same transaction that creates postings or child accounts.
+     *
+     * @return array{id:int,kind:string}
+     */
+    public function setAccountKind(int $spaceId, int $accountId, string $kind): array {
+        $this->access->requireFinancialCapability($spaceId, 'accounts.manage');
+        if (!in_array($kind, [AccountHierarchy::KIND_LEAF, AccountHierarchy::KIND_GROUP], true)) {
+            throw new DomainException('invalid_account_kind');
+        }
+        $this->db->beginTransaction();
+        try {
+            $this->accountGuard->reserve($spaceId, $accountId);
+            $row = $this->accountRow($spaceId, $accountId);
+            if ($row === null) {
+                throw new DomainException('account_not_found');
+            }
+            if ($row['kind'] !== $kind) {
+                if ($kind === AccountHierarchy::KIND_GROUP) {
+                    if ($row['is_bank']) {
+                        throw new DomainException('invalid_group_account');
+                    }
+                    if ($this->accountDeletionBlockers($spaceId, $accountId) !== []) {
+                        throw new DomainException('account_in_use');
+                    }
+                } elseif ($this->hasChildAccounts($spaceId, $accountId, false)) {
+                    throw new DomainException('account_has_children');
+                }
+                $this->writer->update('lf_accounts', ['kind' => $kind],
+                    ['id' => $accountId, 'space_id' => $spaceId]);
+                $this->audit($spaceId, 'account.kind_changed', 'account', $accountId);
+            }
+            $this->db->commit();
+            return ['id' => $accountId, 'kind' => $kind];
+        } catch (\Throwable $e) {
+            $this->db->rollBack();
+            throw $e;
+        }
+    }
+
+    /**
+     * Move an active account under an active same-workspace, same-class group
+     * (or to the root with null). Rejects self-parenting, cycles and excessive
+     * depth. The moved account and every ancestor of the target are locked in
+     * ascending id order with the reference guard before the tree is re-read.
+     *
+     * @return array{id:int,parent_id:?int}
+     */
+    public function moveAccount(int $spaceId, int $accountId, ?int $parentId): array {
+        $this->access->requireFinancialCapability($spaceId, 'accounts.manage');
+        if ($parentId !== null && $parentId < 1) {
+            throw new DomainException('invalid_parent');
+        }
+        if ($parentId === $accountId) {
+            throw new DomainException('hierarchy_cycle');
+        }
+        $this->db->beginTransaction();
+        try {
+            $locks = [$accountId => true];
+            if ($parentId !== null) {
+                foreach ($this->ancestorChain($this->parentMap($spaceId, false), $parentId, $accountId) as $id) {
+                    $locks[$id] = true;
+                }
+            }
+            $ids = array_keys($locks);
+            sort($ids, SORT_NUMERIC);
+            foreach ($ids as $id) {
+                $this->accountGuard->reserve($spaceId, $id);
+            }
+            // Re-read after locking; locking reads avoid a stale snapshot.
+            $map = $this->parentMap($spaceId, true);
+            $row = $this->accountRow($spaceId, $accountId);
+            if ($row === null || !array_key_exists($accountId, $map)) {
+                throw new DomainException('account_not_found');
+            }
+            if ($parentId !== null) {
+                $chain = $this->ancestorChain($map, $parentId, $accountId);
+                foreach ($chain as $id) {
+                    if (!isset($locks[$id])) {
+                        throw new DomainException('concurrent_change');
+                    }
+                }
+                $parent = $this->accountRow($spaceId, $parentId);
+                if ($parent === null) {
+                    throw new DomainException('invalid_parent');
+                }
+                $this->assertParentGroup($parent, $row['class']);
+                $children = [];
+                foreach ($map as $id => $parentOf) {
+                    if ($parentOf !== null) {
+                        $children[$parentOf][] = $id;
+                    }
+                }
+                if (count($chain) + $this->subtreeHeight($children, $accountId) > AccountHierarchy::MAX_DEPTH) {
+                    throw new DomainException('hierarchy_too_deep');
+                }
+            }
+            if ($row['parent_id'] !== $parentId) {
+                $this->writer->update('lf_accounts', ['parent_id' => $parentId],
+                    ['id' => $accountId, 'space_id' => $spaceId]);
+                $this->audit($spaceId, 'account.moved', 'account', $accountId);
+            }
+            $this->db->commit();
+            return ['id' => $accountId, 'parent_id' => $parentId];
+        } catch (\Throwable $e) {
+            $this->db->rollBack();
+            throw $e;
+        }
+    }
+
+    /**
+     * Built-in, synthetic starting charts. They carry no statutory meaning and
+     * use prefixed codes so a replay or a pre-existing flat chart never collides
+     * silently: a code that already exists is reused only when identical in
+     * class, kind and bank semantics, otherwise the whole template is rejected.
+     *
+     * @return list<array<string,mixed>>
+     */
+    private static function accountTemplateCatalog(): array {
+        $g = static fn (string $code, string $name, string $class): array =>
+            ['code' => $code, 'name' => $name, 'class' => $class, 'kind' => 'group', 'parent' => null];
+        $l = static fn (string $code, string $name, string $class, string $parent): array =>
+            ['code' => $code, 'name' => $name, 'class' => $class, 'kind' => 'leaf', 'parent' => $parent];
+        return [
+            ['id' => 'starter-business', 'version' => 1, 'accounts' => [
+                $g('TPL-ASSETS', 'Assets', 'asset'),
+                $l('TPL-CASH', 'Cash on hand', 'asset', 'TPL-ASSETS'),
+                $l('TPL-RECEIVABLES', 'Receivables', 'asset', 'TPL-ASSETS'),
+                $g('TPL-LIABILITIES', 'Liabilities', 'liability'),
+                $l('TPL-PAYABLES', 'Payables', 'liability', 'TPL-LIABILITIES'),
+                $g('TPL-EQUITY', 'Equity', 'equity'),
+                $l('TPL-CAPITAL', 'Owner capital', 'equity', 'TPL-EQUITY'),
+                $g('TPL-REVENUE', 'Revenue', 'revenue'),
+                $l('TPL-SALES', 'Sales', 'revenue', 'TPL-REVENUE'),
+                $l('TPL-SERVICES', 'Services', 'revenue', 'TPL-REVENUE'),
+                $g('TPL-EXPENSES', 'Expenses', 'expense'),
+                $l('TPL-RENT', 'Rent', 'expense', 'TPL-EXPENSES'),
+                $l('TPL-UTILITIES', 'Utilities', 'expense', 'TPL-EXPENSES'),
+                $l('TPL-SUPPLIES', 'Supplies', 'expense', 'TPL-EXPENSES'),
+            ]],
+            ['id' => 'starter-household', 'version' => 1, 'accounts' => [
+                $g('HH-ASSETS', 'Household assets', 'asset'),
+                $l('HH-WALLET', 'Wallet', 'asset', 'HH-ASSETS'),
+                $g('HH-INCOME', 'Household income', 'revenue'),
+                $l('HH-SALARY', 'Salary', 'revenue', 'HH-INCOME'),
+                $g('HH-EXPENSES', 'Household expenses', 'expense'),
+                $l('HH-FOOD', 'Food', 'expense', 'HH-EXPENSES'),
+                $l('HH-HOUSING', 'Housing', 'expense', 'HH-EXPENSES'),
+            ]],
+        ];
+    }
+
+    /** @return array<string,mixed> */
+    private static function accountTemplate(string $templateId): array {
+        foreach (self::accountTemplateCatalog() as $template) {
+            if ($template['id'] === $templateId) {
+                return $template;
+            }
+        }
+        throw new DomainException('template_not_found');
+    }
+
+    /** @return list<array{id:string,version:int,accountCount:int,groupCount:int}> */
+    public function accountTemplates(int $spaceId): array {
+        $this->access->requireFinancialCapability($spaceId, 'accounts.read');
+        $result = [];
+        foreach (self::accountTemplateCatalog() as $template) {
+            $groups = count(array_filter($template['accounts'], static fn (array $a): bool => $a['kind'] === 'group'));
+            $result[] = ['id' => $template['id'], 'version' => $template['version'],
+                'accountCount' => count($template['accounts']), 'groupCount' => $groups];
+        }
+        return $result;
+    }
+
+    /**
+     * Read-only preview. Returns the accounts that would be created, the codes
+     * already present with identical semantics, and a digest that must be sent
+     * back with an explicit confirmation to apply.
+     *
+     * @return array<string,mixed>
+     */
+    public function previewAccountTemplate(int $spaceId, string $templateId): array {
+        $this->access->requireFinancialCapability($spaceId, 'accounts.manage');
+        $template = self::accountTemplate($templateId);
+        return $this->computeTemplatePreview($spaceId, $template, false)['preview'];
+    }
+
+    /**
+     * Apply a previewed template after explicit confirmation. The preview is
+     * recomputed inside the transaction; a changed book yields preview_stale
+     * and nothing is written. Existing accounts, postings and balances are
+     * never modified, and repeating the call creates nothing.
+     *
+     * @return array<string,mixed>
+     */
+    public function applyAccountTemplate(int $spaceId, string $templateId, string $previewHash, bool $confirmed): array {
+        $this->access->requireFinancialCapability($spaceId, 'accounts.manage');
+        if (!$confirmed) {
+            throw new DomainException('confirmation_required');
+        }
+        if (!preg_match('/^[0-9a-f]{64}$/D', $previewHash)) {
+            throw new DomainException('invalid_preview_hash');
+        }
+        $template = self::accountTemplate($templateId);
+        $currency = $this->spaceCurrency($spaceId);
+        $this->db->beginTransaction();
+        try {
+            $computed = $this->computeTemplatePreview($spaceId, $template, true);
+            $preview = $computed['preview'];
+            if (!hash_equals($preview['digest'], $previewHash)) {
+                throw new DomainException('preview_stale');
+            }
+            $ids = $computed['ids'];
+            $codes = $computed['classes'];
+            $newCodes = array_flip(array_column($preview['create'], 'code'));
+            // Lock every pre-existing parent group that receives a new child.
+            $locks = [];
+            foreach ($preview['create'] as $account) {
+                $parent = $account['parent'];
+                if ($parent !== null && !isset($newCodes[$parent])) {
+                    $locks[$ids[$parent]] = $codes[$parent];
+                }
+            }
+            ksort($locks, SORT_NUMERIC);
+            foreach ($locks as $parentId => $class) {
+                $this->lockParentGroup($spaceId, $parentId, $class);
+            }
+            $created = [];
+            foreach ($preview['create'] as $account) {
+                $parentId = $account['parent'] === null ? null : $ids[$account['parent']];
+                try {
+                    $this->writer->insert('lf_accounts', [
+                        'space_id' => $spaceId, 'code' => $account['code'], 'name' => $account['name'],
+                        'class' => $account['class'], 'currency' => $currency, 'is_bank' => 0, 'active' => 1,
+                        'kind' => $account['kind'], 'parent_id' => $parentId,
+                    ]);
+                } catch (DatabaseException $e) {
+                    if ($e->getReason() === DatabaseException::REASON_UNIQUE_CONSTRAINT_VIOLATION) {
+                        throw new DomainException('concurrent_change', previous: $e);
+                    }
+                    throw $e;
+                }
+                $id = (int)$this->db->lastInsertId('*PREFIX*lf_accounts');
+                $ids[$account['code']] = $id;
+                $this->audit($spaceId, 'account.created', 'account', $id);
+                $created[] = $account['code'];
+            }
+            $this->db->commit();
+            return ['templateId' => $preview['template_id'], 'version' => $preview['version'],
+                'created' => $created, 'unchanged' => $preview['unchanged']];
+        } catch (\Throwable $e) {
+            $this->db->rollBack();
+            throw $e;
+        }
+    }
+
+    /**
+     * @param array<string,mixed> $template
+     * @return array{preview:array<string,mixed>,ids:array<string,int>,classes:array<string,string>}
+     */
+    private function computeTemplatePreview(int $spaceId, array $template, bool $locking): array {
+        $q = $this->db->getQueryBuilder();
+        $q->select('id', 'code', 'name', 'class', 'kind', 'is_bank', 'parent_id')->from('lf_accounts')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->orderBy('id', 'ASC');
+        if ($locking && $this->db->getDatabaseProvider() !== IDBConnection::PLATFORM_SQLITE) {
+            $q->forUpdate();
+        }
+        $rows = $q->executeQuery()->fetchAllAssociative();
+        $codeById = [];
+        foreach ($rows as $row) {
+            $codeById[(int)$row['id']] = (string)$row['code'];
+        }
+        $existing = [];
+        $ids = [];
+        $classes = [];
+        foreach ($rows as $row) {
+            $parent = $row['parent_id'] === null ? null : ($codeById[(int)$row['parent_id']] ?? null);
+            $existing[] = ['code' => (string)$row['code'], 'name' => (string)$row['name'],
+                'class' => (string)$row['class'],
+                'kind' => (string)$row['kind'] === AccountHierarchy::KIND_GROUP
+                    ? AccountHierarchy::KIND_GROUP : AccountHierarchy::KIND_LEAF,
+                'is_bank' => (bool)$row['is_bank'], 'parent' => $parent];
+            $ids[(string)$row['code']] = (int)$row['id'];
+            $classes[(string)$row['code']] = (string)$row['class'];
+        }
+        return ['preview' => AccountHierarchy::previewTemplate($template, $existing), 'ids' => $ids, 'classes' => $classes];
+    }
+
+    /** @return array{id:int,class:string,kind:string,parent_id:?int,active:bool,is_bank:bool}|null */
+    private function accountRow(int $spaceId, int $id): ?array {
+        $q = $this->db->getQueryBuilder();
+        $q->select('id', 'class', 'kind', 'parent_id', 'active', 'is_bank')->from('lf_accounts')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('id', $q->createNamedParameter($id, IQueryBuilder::PARAM_INT)));
+        if ($this->db->getDatabaseProvider() !== IDBConnection::PLATFORM_SQLITE) {
+            $q->forUpdate();
+        }
+        $r = $q->executeQuery()->fetchAssociative();
+        if ($r === false) {
+            return null;
+        }
+        return ['id' => (int)$r['id'], 'class' => (string)$r['class'],
+            'kind' => (string)$r['kind'] === AccountHierarchy::KIND_GROUP
+                ? AccountHierarchy::KIND_GROUP : AccountHierarchy::KIND_LEAF,
+            'parent_id' => $r['parent_id'] === null ? null : (int)$r['parent_id'],
+            'active' => (bool)$r['active'], 'is_bank' => (bool)$r['is_bank']];
+    }
+
+    /** @param array{class:string,kind:string,active:bool} $parent */
+    private function assertParentGroup(array $parent, string $class): void {
+        if (!$parent['active']) {
+            throw new DomainException('invalid_parent');
+        }
+        if ($parent['kind'] !== AccountHierarchy::KIND_GROUP) {
+            throw new DomainException('parent_not_group');
+        }
+        if ($parent['class'] !== $class) {
+            throw new DomainException('parent_class_mismatch');
+        }
+    }
+
+    /**
+     * Lock an active parent in this workspace and require a same-class group.
+     * A parent id from another workspace is indistinguishable from a missing one.
+     */
+    private function lockParentGroup(int $spaceId, int $parentId, string $class): void {
+        try {
+            $this->accountGuard->reserve($spaceId, $parentId);
+        } catch (DomainException $e) {
+            if ($e->getMessage() === 'account_not_found') {
+                throw new DomainException('invalid_parent', previous: $e);
+            }
+            throw $e;
+        }
+        $parent = $this->accountRow($spaceId, $parentId);
+        if ($parent === null) {
+            throw new DomainException('invalid_parent');
+        }
+        $this->assertParentGroup($parent, $class);
+    }
+
+    /** @return array<int,?int> account id => parent id for the whole workspace */
+    private function parentMap(int $spaceId, bool $locking): array {
+        $q = $this->db->getQueryBuilder();
+        $q->select('id', 'parent_id')->from('lf_accounts')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)));
+        if ($locking && $this->db->getDatabaseProvider() !== IDBConnection::PLATFORM_SQLITE) {
+            $q->forUpdate();
+        }
+        $map = [];
+        foreach ($q->executeQuery()->fetchAllAssociative() as $r) {
+            $map[(int)$r['id']] = $r['parent_id'] === null ? null : (int)$r['parent_id'];
+        }
+        return $map;
+    }
+
+    /**
+     * Ids from $start up to the root, inclusive. Throws when $forbidden is on
+     * the path (the move would create a cycle) or the stored chain loops.
+     *
+     * @param array<int,?int> $map
+     * @return list<int>
+     */
+    private function ancestorChain(array $map, int $start, int $forbidden): array {
+        $chain = [];
+        $seen = [];
+        $cursor = $start;
+        while ($cursor !== null) {
+            if ($cursor === $forbidden || isset($seen[$cursor])) {
+                throw new DomainException('hierarchy_cycle');
+            }
+            if (!array_key_exists($cursor, $map)) {
+                throw new DomainException('invalid_parent');
+            }
+            $seen[$cursor] = true;
+            $chain[] = $cursor;
+            $cursor = $map[$cursor];
+        }
+        return $chain;
+    }
+
+    /** @param array<int,list<int>> $children */
+    private function subtreeHeight(array $children, int $id, int $guard = 0): int {
+        if ($guard > AccountHierarchy::MAX_DEPTH + 1) {
+            throw new DomainException('hierarchy_too_deep');
+        }
+        $max = 0;
+        foreach ($children[$id] ?? [] as $child) {
+            $max = max($max, $this->subtreeHeight($children, $child, $guard + 1));
+        }
+        return $max + 1;
+    }
+
+    private function hasChildAccounts(int $spaceId, int $accountId, bool $activeOnly): bool {
+        $q = $this->db->getQueryBuilder();
+        $q->select('id')->from('lf_accounts')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('parent_id', $q->createNamedParameter($accountId, IQueryBuilder::PARAM_INT)))
+            ->setMaxResults(1);
+        if ($activeOnly) {
+            $q->andWhere($q->expr()->eq('active', $q->createNamedParameter(true, IQueryBuilder::PARAM_BOOL)));
+        }
+        if ($this->db->inTransaction() && $this->db->getDatabaseProvider() !== IDBConnection::PLATFORM_SQLITE) {
+            $q->forUpdate();
+        }
+        return $q->executeQuery()->fetchOne() !== false;
+    }
+
     /** A fixed whitelist of native account references; missing optional tables are ignored. */
     private function accountDeletionBlockers(int $spaceId, int $accountId): array {
         $logo = $this->db->getQueryBuilder();
@@ -257,6 +731,9 @@ final class LedgerService {
         ];
         $blocked = $hasLogo !== false && $hasLogo !== null
             ? ['bank_logo' => true] : [];
+        if ($this->hasChildAccounts($spaceId, $accountId, false)) {
+            $blocked['child_accounts'] = true;
+        }
         foreach ($references as $table => $columns) {
             if (!$this->db->tableExists($table)) {
                 continue;
@@ -366,6 +843,11 @@ final class LedgerService {
             if (!$debit || !$credit || !$debit['active'] || !$credit['active'] ||
                 $debit['currency'] !== $currency || $credit['currency'] !== $currency) {
                 throw new DomainException('account_not_found');
+            }
+            // Groups are structural only and never receive postings.
+            if (($debit['kind'] ?? AccountHierarchy::KIND_LEAF) !== AccountHierarchy::KIND_LEAF
+                || ($credit['kind'] ?? AccountHierarchy::KIND_LEAF) !== AccountHierarchy::KIND_LEAF) {
+                throw new DomainException('account_not_postable');
             }
 
             $this->writer->insert('lf_journals', [
@@ -569,7 +1051,7 @@ final class LedgerService {
     /** @return array<string,mixed>|null */
     private function findAccount(int $spaceId, int $id): ?array {
         $q = $this->db->getQueryBuilder();
-        $q->select('id', 'active', 'currency')->from('lf_accounts')
+        $q->select('id', 'active', 'currency', 'kind')->from('lf_accounts')
             ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->eq('id', $q->createNamedParameter($id, IQueryBuilder::PARAM_INT)));
         $result = $q->executeQuery()->fetchAssociative();
