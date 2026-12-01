@@ -277,8 +277,9 @@ $migrationOutput=new class implements \OCP\Migration\IOutput {
     public function finishProgress(): void {}
 };
 $liveSchema=new \OC\DB\SchemaWrapper($connection);
-$financialTables=array_values(array_filter($liveSchema->getTableNames(),
-    static fn(string $n):bool=>str_contains($n,'lf_')&&!str_contains($n,'lf_dim_')));
+// getTableNames() returns prefixed names while getTable()/hasTable() add the prefix again.
+$financialTables=array_values(array_filter($liveSchema->getTableNamesWithoutPrefix(),
+    static fn(string $n):bool=>str_starts_with($n,'lf_')&&!str_starts_with($n,'lf_dim_')));
 $columnsOf=static function (\OCP\DB\ISchemaWrapper $s,array $tables): array {
     $out=[];
     foreach ($tables as $n) { $out[$n]=array_map('strval',$s->getTable($n)->getColumnNames()); sort($out[$n]); }
