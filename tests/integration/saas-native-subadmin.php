@@ -295,12 +295,18 @@ try {
     if ($withNfse) {
         $draftA = $draftPayload('nfse:native:A', $cnpjA, $companyA);
         $draftB = $draftPayload('nfse:native:B', $cnpjB, $companyB);
-        $t->checkModule('owner of A stages a fiscal draft', $bUid, $nfse, 'POST', $draftsA, $draftA, 201,
+        $createdDraftA = $t->checkModule('owner of A stages a fiscal draft', $bUid, $nfse, 'POST', $draftsA, $draftA, 201,
             static fn(array $r): bool => ($r['status'] ?? null) === 'draft');
-        $t->checkModule('owner of B stages a fiscal draft', $aUid, $nfse, 'POST', $draftsB, $draftB, 201,
+        $createdDraftB = $t->checkModule('owner of B stages a fiscal draft', $aUid, $nfse, 'POST', $draftsB, $draftB, 201,
             static fn(array $r): bool => ($r['status'] ?? null) === 'draft');
+        $matchesDraft = static fn(array $r, array $created, int $companyId): bool =>
+            count($r['drafts'] ?? []) === 1
+            && ($r['drafts'][0]['id'] ?? null) === $created['id']
+            && ($r['drafts'][0]['company_id'] ?? null) === $companyId;
         $draftListA = $t->checkModule('owner of A lists exactly its draft', $bUid, $nfse, 'GET', $draftsA,
-            null, 200, static fn(array $r): bool => count($r['drafts'] ?? []) === 1);
+            null, 200, static fn(array $r): bool => $matchesDraft($r, $createdDraftA, (int)$companyA['id']));
+        $t->checkModule('owner of B lists exactly its draft', $aUid, $nfse, 'GET', $draftsB,
+            null, 200, static fn(array $r): bool => $matchesDraft($r, $createdDraftB, (int)$companyB['id']));
         $t->checkModule('owner of A cannot read B drafts', $bUid, $nfse, 'GET', $draftsB, null, 404);
     } else {
         echo 'SKIP (NOT RUN) optional fiscal draft cases: LF_WITH_EXTENSIONS is not 1' . PHP_EOL;
@@ -352,7 +358,8 @@ try {
         $t->checkModule('suspended environment denies fiscal draft creation', $bUid, $nfse,
             'POST', $draftsA, $draftPayload('nfse:native:suspended', $cnpjA, $companyA), 404);
         $t->checkModule('environment B fiscal drafts stay functional while A is suspended', $aUid, $nfse,
-            'GET', $draftsB, null, 200, static fn(array $r): bool => count($r['drafts'] ?? []) === 1);
+            'GET', $draftsB, null, 200,
+            static fn(array $r): bool => $matchesDraft($r, $createdDraftB, (int)$companyB['id']));
         $t->checkModule('environment B draft replay stays idempotent while A is suspended', $aUid, $nfse,
             'POST', $draftsB, $draftB, 200, static fn(array $r): bool => ($r['replayed'] ?? null) === true);
     }
