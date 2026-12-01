@@ -101,6 +101,14 @@ test('catalog items keep unit and sale/purchase prices independent of the legacy
   // Existing document lines are unaffected by catalog edits.
   expect(await request('GET', '/invoices', 200)).toEqual(invoicesBefore)
 
+  // A search term with consecutive periods is encoded as %2E, so the client route guard
+  // (which rejects a literal "..") does not turn it into an invalid-request error.
+  const dotted = page.waitForRequest(r => r.url().includes('/items?') && r.url().includes('search=a%2E%2Eb'))
+  await page.goto('/index.php/apps/librefinance/?spaceId=' + spaceId + '&search=a..b')
+  await goToView(page, 'Produtos e serviços')
+  await dotted
+  await expect(page.getByText(/invalid.request|requisição inválida/i)).toHaveCount(0)
+
   // Permission denial: a viewer reads independent prices but cannot mutate, in UI and HTTP.
   await request('POST', '/members', 200, { uid: 'lfmaintestB', role: 'viewer' })
   const context = await browser.newContext({ baseURL: new URL(page.url()).origin })

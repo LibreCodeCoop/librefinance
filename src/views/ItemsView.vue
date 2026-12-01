@@ -73,7 +73,7 @@ async function loadSearch(append = false) {
     const afterId = append ? searchNext.value : null
     const params = new URLSearchParams({ search: term })
     if (afterId) params.set('afterId', String(Number(afterId)))
-    const url = '/items?' + params.toString().replace(/[!'()*]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase())
+    const url = '/items?' + params.toString().replace(/[!'().*]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase())
     const result = await financeApi('librefinance', Number(activeId.value), url)
     if (token !== searchSequence) return
     searchResults.value = append ? [...searchResults.value, ...result.items] : result.items
