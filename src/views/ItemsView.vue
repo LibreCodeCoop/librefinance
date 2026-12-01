@@ -19,6 +19,7 @@ import { useLoadedSort } from '../composables/useLoadedSort.js'
 import CustomFieldsPanel from '../components/CustomFieldsPanel.vue'
 import FieldStudioShortcut from '../components/FieldStudioShortcut.vue'
 import { financeApi, financeError } from '../services/api.js'
+import { parseContextMoney } from '../money.js'
 
 // Products and services catalog. Unit and the sale/purchase prices are
 // independent of the legacy unit price: an empty field means "missing"
@@ -168,24 +169,30 @@ watch(activeId, () => closeDialog(), { flush: 'sync' })
 watch(manager, allowed => { if (!allowed && dialog.value && !viewing.value) closeDialog() }, { flush: 'sync' })
 
 // Empty text => null (missing); "0" => 0 (free). Never copied from another field.
-const parsePrice = (text) => (text.trim() === '' ? null : w.parseMoney(text, editingItem.value))
+const parsePrice = (text) => (text.trim() === ''
+  ? null
+  : parseContextMoney(text, w.space.value, [editingItem.value], { allowZero: true }))
 // On edit only changed pricing fields are sent, so a concurrent edit of a
 // different field is not overwritten with a stale value (omitted keeps stored).
 function pricingPayload() {
   const f = form.value
   const all = {
-    unitCode: f.unitCode.trim() || null, unitLabel: f.unitLabel.trim() || null,
-    salePriceMinor: parsePrice(f.salePrice), purchasePriceMinor: parsePrice(f.purchasePrice),
+    unitCode: () => f.unitCode.trim() || null, unitLabel: () => f.unitLabel.trim() || null,
+    salePriceMinor: () => parsePrice(f.salePrice), purchasePriceMinor: () => parsePrice(f.purchasePrice),
   }
+  const out = {}
   if (!editId.value) {
-    return Object.fromEntries(Object.entries(all).filter(([, v]) => v !== null))
+    for (const [key, read] of Object.entries(all)) {
+      const value = read()
+      if (value !== null) out[key] = value
+    }
+    return out
   }
   const b = baseline.value
-  const out = {}
-  if (f.unitCode !== b.unitCode) out.unitCode = all.unitCode
-  if (f.unitLabel !== b.unitLabel) out.unitLabel = all.unitLabel
-  if (f.salePrice !== b.salePrice) out.salePriceMinor = all.salePriceMinor
-  if (f.purchasePrice !== b.purchasePrice) out.purchasePriceMinor = all.purchasePriceMinor
+  if (f.unitCode !== b.unitCode) out.unitCode = all.unitCode()
+  if (f.unitLabel !== b.unitLabel) out.unitLabel = all.unitLabel()
+  if (f.salePrice !== b.salePrice) out.salePriceMinor = all.salePriceMinor()
+  if (f.purchasePrice !== b.purchasePrice) out.purchasePriceMinor = all.purchasePriceMinor()
   return out
 }
 async function save() {
