@@ -395,7 +395,7 @@ final class InvoiceService {
                 'version'=>$next,'currency'=>$currency,'country'=>$country,'region'=>$region,
                 'subtotalMinor'=>$totals['baseMinor'],'taxMinor'=>$totals['taxMinor'],
                 'withheldMinor'=>$totals['withheldMinor'],'totalMinor'=>$totals['totalMinor']];
-        }catch(\Throwable $e){$this->db->rollBack();throw $e;}
+        }catch(\Throwable $e){$this->db->rollBack();throw $this->asConcurrent($e);}
     }
 
     /**
@@ -431,7 +431,25 @@ final class InvoiceService {
             $this->db->commit();
             return ['id'=>$invoiceId,'number'=>(string)$locked['number'],'status'=>self::REMOVED,
                 'version'=>$plan['nextVersion'],'disposition'=>$plan['disposition']];
-        }catch(\Throwable $e){$this->db->rollBack();throw $e;}
+        }catch(\Throwable $e){$this->db->rollBack();throw $this->asConcurrent($e);}
+    }
+
+    /**
+     * A database-level lock conflict (deadlock, lock timeout, serialization
+     * failure) against a competing issue/edit/removal means this writer lost
+     * the race; report it as the same stale-revision outcome, not a server error.
+     */
+    private function asConcurrent(\Throwable $e):\Throwable {
+        if(!($e instanceof \OCP\DB\Exception)){return $e;}
+        $reason=$e->getReason();
+        $message=strtolower($e->getMessage());
+        if($reason===\OCP\DB\Exception::REASON_DEADLOCK
+            ||$reason===\OCP\DB\Exception::REASON_LOCK_WAIT_TIMEOUT
+            ||str_contains($message,'deadlock')||str_contains($message,'database is locked')
+            ||str_contains($message,'could not serialize')||str_contains($message,'lock wait timeout')){
+            return new DomainException('invoice_concurrent_change',previous:$e);
+        }
+        return $e;
     }
 
     /** @return array<string,int> */
@@ -562,7 +580,7 @@ final class InvoiceService {
             $this->audit($spaceId,$invoiceId,'invoice.issued');
             $this->db->commit();
             return ['id'=>$invoiceId,'status'=>'issued','isFiscalDocument'=>false];
-        }catch(\Throwable $e){$this->db->rollBack();throw $e;}
+        }catch(\Throwable $e){$this->db->rollBack();throw $this->asConcurrent($e);}
     }
 
     public function allocate(int $spaceId,int $invoiceId,int $bankAccountId,
