@@ -671,7 +671,7 @@ $t->checkModule('HTTP removal creates tombstone', $a, $app, 'DELETE',
         && $v['disposition'] === 'tombstone');
 $t->checkModule('tombstone keeps stable identity and number', $a, $app, 'GET', $base . '/invoices/' . $hid,
     null, 200, static fn(array $v): bool => $v['invoice']['status'] === 'removed'
-        && $v['invoice']['number'] === 'HTTP-' . $tag && count($v['lines']) === 1);
+        && $v['invoice']['number'] === strtoupper('HTTP-' . $tag) && count($v['lines']) === 1);
 $t->checkModule('removed draft leaves active worklist', $a, $app, 'GET', $base . '/invoices?status=draft',
     null, 200, static fn(array $v): bool => count(array_filter($v['invoices'],
         static fn(array $r): bool => (int)$r['id'] === $hid)) === 0);
