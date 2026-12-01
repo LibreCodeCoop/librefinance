@@ -50,6 +50,7 @@ test('native draft correction, stale recovery, confirmed removal and issued deni
   await expect(edit.getByRole('alert')).toContainText('foi alterado desde que você o abriu')
   await edit.getByRole('button', { name: 'Recarregar a versão mais recente' }).click()
   await expect(edit.getByRole('alert')).toHaveCount(0)
+  await expect(edit.getByRole('button', { name: 'Salvar alterações' })).toBeEnabled()
   await edit.getByRole('textbox', { name: 'Preço unitário' }).fill('150,00')
   await edit.getByRole('button', { name: 'Salvar alterações' }).click()
   await expect(page.getByRole('status').filter({ hasText: 'Rascunho atualizado.' })).toBeVisible()

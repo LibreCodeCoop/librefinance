@@ -364,8 +364,11 @@ const removeTarget=ref(null)
 const removeError=ref('')
 const editPurchase=computed(()=>editTarget.value?.kind==='bill')
 // Lines using several tax components cannot round-trip through this form.
-const chosenEditable=computed(()=>chosenLines.value.length>0
-  &&chosenLines.value.every(line=>!(line.tax_snapshot&&Array.isArray(line.tax_snapshot.components))))
+const linesEditable=lines=>lines.length>0
+  &&lines.every(line=>!(line.tax_snapshot&&Array.isArray(line.tax_snapshot.components)))
+const chosenEditable=computed(()=>linesEditable(chosenLines.value))
+// Incremented whenever an edit session starts or ends so late responses can be discarded.
+let editSession=0
 function fillEdit(invoice,lines) {
   editTarget.value={id:invoice.id,kind:invoice.kind,number:invoice.number,version:Number(invoice.version)}
   editForm.value={
@@ -378,11 +381,13 @@ function fillEdit(invoice,lines) {
 }
 function beginEdit() {
   if(busy.value||detailLoading.value||!chosen.value||chosen.value.status!=='draft'||!chosenEditable.value)return
+  editSession++
   fillEdit(chosen.value,chosenLines.value)
   editError.value='';editStale.value=false
   closeDetails(false)
 }
 function closeEdit() {
+  editSession++
   editTarget.value=null;editForm.value=null;editError.value='';editStale.value=false
 }
 function addEditLine() {
@@ -392,15 +397,20 @@ function addEditLine() {
 async function reloadEdit() {
   if(!editTarget.value||busy.value)return
   const id=editTarget.value.id
+  const session=editSession
   busy.value=true;editError.value=''
   try{
     const response=await financeApi(current,activeId.value,'/invoices/'+id)
+    if(session!==editSession)return
     if(response.invoice.status!=='draft'){
       closeEdit();error.value=draftErrorMessages().invoice_not_draft;await load();return
     }
+    if(!linesEditable(response.lines)){
+      closeEdit();error.value=t('librefinance', 'This draft uses several tax components and cannot be edited here.');await load();return
+    }
     fillEdit(response.invoice,response.lines)
     editStale.value=false
-  }catch(e){editError.value=draftError(e)}
+  }catch(e){if(session===editSession)editError.value=draftError(e)}
   finally{busy.value=false}
 }
 async function saveEdit() {
@@ -412,6 +422,9 @@ async function saveEdit() {
     editError.value=t('librefinance', 'Review line descriptions and quantities.')
     return
   }
+  const id=editTarget.value.id
+  const expectedVersion=editTarget.value.version
+  const session=editSession
   busy.value=true;editError.value='';success.value='';error.value=''
   try{
     const lines=form.lines.map(line=>({
@@ -419,20 +432,22 @@ async function saveEdit() {
       unitPriceMinor:w.parseMoney(line.price),
       taxRuleId:Number(line.taxRuleId)||null,
     }))
-    await financeApi(current,activeId.value,'/invoices/'+editTarget.value.id,'PUT',{
-      expectedVersion:editTarget.value.version,contactId:Number(form.contactId),
+    await financeApi(current,activeId.value,'/invoices/'+id,'PUT',{
+      expectedVersion,contactId:Number(form.contactId),
       issueOn:form.issueOn,dueOn:form.dueOn,country:form.country.trim(),
       region:form.region.trim()||null,lines,customFields:form.customFields,
     })
-    const id=editTarget.value.id
-    closeEdit()
+    const same=session===editSession
+    if(same)closeEdit()
     success.value=t('librefinance', 'Draft updated.')
     busy.value=false
     await load()
-    await showInvoice(id)
+    if(same)await showInvoice(id)
   }catch(e){
-    editError.value=draftError(e)
-    editStale.value=financeError(e)==='invoice_concurrent_change'
+    if(session===editSession){
+      editError.value=draftError(e)
+      editStale.value=financeError(e)==='invoice_concurrent_change'
+    }
   }finally{busy.value=false}
 }
 function beginRemove() {
