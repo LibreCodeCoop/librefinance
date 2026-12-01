@@ -128,11 +128,13 @@ final class DimensionService {
 
     /** Relabel and/or reparent a value; stable ID and code never change. */
     public function reviseValue(int $spaceId, int $valueId, string $label, ?int $parentId,
-        int $expectedRevision): array {
+        int $expectedRevision, bool $keepParent = false): array {
         $this->access->requireFinancialCapability($spaceId, 'categories.manage');
         return $this->mutateValue($spaceId, $valueId, $expectedRevision, 'dimension.value.revised',
-            static function (DimensionHierarchy $tree, string $id) use ($label, $parentId): DimensionHierarchy {
-                $parent = $parentId === null ? null : (string)$parentId;
+            static function (DimensionHierarchy $tree, string $id) use ($label, $parentId, $keepParent): DimensionHierarchy {
+                // An omitted parentId keeps the current parent; only an explicit null moves to the top level.
+                $parent = $keepParent ? $tree->get($id)['parentId']
+                    : ($parentId === null ? null : (string)$parentId);
                 if ($parent !== null && $tree->has($parent) && $tree->get($id)['parentId'] !== $parent
                     && !$tree->isSelectable($parent)) {
                     throw new DomainException('dimension_parent_archived');

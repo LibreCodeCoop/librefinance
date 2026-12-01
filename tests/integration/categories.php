@@ -145,6 +145,15 @@ $expect('stale revision rejected',
 $t->record('stale write did not change the label',
     $dim->resolveDimensionValue($id,$defId,(int)$kid['id'])['label']==='Renamed child','unchanged');
 
+// Omitting parentId (keepParent) must keep the current parent; it must not detach the value.
+$keepChild=$dim->createDimensionValue($id,$defId,'KEEP_'.$tag,'Keep child',(int)$root['id']);
+$kept=$dim->reviseDimensionValue($id,(int)$keepChild['id'],'Keep child renamed',null,1,true);
+$t->record('relabel without parentId keeps the current parent',
+    $kept['parentId']===$root['id'] && $kept['revision']===2,'kept');
+$top=$dim->reviseDimensionValue($id,(int)$keepChild['id'],'Keep child renamed',null,2);
+$t->record('explicit null parent moves the value to the top level',
+    $top['parentId']===null && $top['revision']===3,'top-level');
+
 $archived=$dim->setDimensionValueArchived($id,(int)$kid['id'],true,2);
 $t->record('archive bumps revision and keeps value',$archived['status']==='archived' && $archived['revision']===3,'archived');
 $expect('archived value rejected for new facts',

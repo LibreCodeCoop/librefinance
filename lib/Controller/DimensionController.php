@@ -79,8 +79,10 @@ final class DimensionController extends ApiController {
     #[FrontpageRoute(verb: 'PUT', url: '/api/spaces/{spaceId}/dimension-values/{valueId}')]
     public function revise(int $spaceId, int $valueId, string $label, int $expectedRevision,
         ?int $parentId = null): JSONResponse {
+        // `?int $parentId = null` cannot tell an omitted field from an explicit null; omission keeps the parent.
+        $keepParent = !array_key_exists('parentId', $this->request->getParams());
         return $this->run(fn() => $this->service->reviseValue($spaceId, $valueId, $label, $parentId,
-            $expectedRevision));
+            $expectedRevision, $keepParent));
     }
 
     #[NoAdminRequired]

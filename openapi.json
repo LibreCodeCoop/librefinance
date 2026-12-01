@@ -5773,7 +5773,7 @@
                     "librefinance"
                 ],
                 "summary": "dimension revise",
-                "description": "Requires categories.manage. Revision-guarded relabel and/or reparent; the stable ID and code never change and no value can be deleted. Stale revision returns 409.",
+                "description": "Requires categories.manage. Revision-guarded relabel and/or reparent; the stable ID and code never change and no value can be deleted. Omitting parentId keeps the current parent; moving a value to the top level requires an explicit null parentId in the JSON body. Stale revision returns 409.",
                 "parameters": [
                     {
                         "name": "spaceId",
