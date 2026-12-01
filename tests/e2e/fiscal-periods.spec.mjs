@@ -81,7 +81,7 @@ test('administrator defines and prepares synthetic fiscal periods without affect
 
   await year.getByRole('button', { name: 'Return to draft', exact: true }).click()
   await expect(year).toContainText('Draft')
-  await year.getByRole('button', { name: 'Delete', exact: true }).click()
+  await year.locator('[data-testid="fiscal-year-delete"]').click()
   const confirm = page.getByRole('dialog', { name: 'Delete definition' })
   await confirm.getByRole('button', { name: 'Delete', exact: true }).click()
   await expect(panel.getByText('No fiscal years defined', { exact: true })).toBeVisible()

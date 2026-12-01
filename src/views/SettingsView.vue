@@ -319,7 +319,7 @@ async function confirmRemoval() {
             <NcButton variant="secondary" @click="openFiscalForm('period','create',year)">{{ t('librefinance', 'Add period') }}</NcButton>
             <NcButton variant="primary" :disabled="fiscalBusy || !year.contiguous" data-testid="fiscal-year-prepare"
               @click="prepareFiscalYear(year)">{{ t('librefinance', 'Prepare for closure') }}</NcButton>
-            <NcButton variant="tertiary" @click="fiscalDelete={kind:'year',item:year}">{{ t('librefinance', 'Delete') }}</NcButton>
+            <NcButton variant="tertiary" data-testid="fiscal-year-delete" @click="fiscalDelete={kind:'year',item:year}">{{ t('librefinance', 'Delete') }}</NcButton>
           </template>
           <NcButton v-else variant="secondary" :disabled="fiscalBusy" @click="reopenFiscalYear(year)">
             {{ t('librefinance', 'Return to draft') }}
