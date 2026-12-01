@@ -206,6 +206,8 @@ fi
 # schema/version migrations before browser access instead of exposing the
 # "App update required" maintenance screen during functional tests.
 compose exec -T --user www-data nextcloud php occ upgrade
+compose exec -T -e LF_SYNTHETIC_LEDGER_INDEX=yes nextcloud php \
+  /var/www/html/custom_apps/librefinance/tests/ci/check-ledger-index.php
 # Synthetic DB-only SaaS schema check; no existing ledgers are modified.
 compose exec -T -e LF_SYNTHETIC_SAAS_SCHEMA_CHECK=yes nextcloud php \
   /var/www/html/custom_apps/librefinance/tests/ci/check-saas-schema.php
@@ -247,7 +249,10 @@ else
     }
   ' | tr -d '\r')"
 fi
-test "$count" -eq 29
+if [ "$count" -ne 30 ]; then
+  echo "FAIL: Expected 30 core tables including the ledger query budget; found $count" >&2
+  exit 1
+fi
 
 # Imported provenance tables use the lfm_ physical prefix, not lf_.
 # Verify the three durable origin tables independently in every engine.
@@ -272,7 +277,7 @@ echo "PASS: Three core-owned source identity/audit/balance-snapshot import table
 
 http_status="$(compose exec -T nextcloud curl -sS --max-time 12 -o /dev/null -w '%{http_code}' http://127.0.0.1/status.php)"
 test "$http_status" = 200
-echo "PASS: Nextcloud Server master install, LibreFinance activation, twenty-nine core tables and HTTP 200."
+echo "PASS: Nextcloud Server master install, LibreFinance activation, thirty core tables and HTTP 200."
 
 # Real two-user authorization, accounting and concurrency checks on this exact master checkout.
 for test_user in lfmaintestA lfmaintestB; do
@@ -308,10 +313,11 @@ for script in basic personal-finance agenda-search-sort spaces advanced governan
   assert_integration_complete "/var/www/html/custom_apps/librefinance/tests/integration/$script.php"
 done
 echo "PASS: Native PHP authorization, ledger, group access and concurrency tests on Nextcloud Server master."
-for domain_test in banking banking-candidates obligations invoicing payments reports-cash-flow reports-saved import; do
+for domain_test in banking banking-candidates obligations invoicing payments reports-cash-flow reports-general-ledger reports-saved import; do
   assert_integration_complete "/var/www/html/custom_apps/librefinance/tests/integration/domains/$domain_test.php"
 done
 assert_integration_complete "/var/www/html/custom_apps/librefinance/tests/ci/check-statement-id-equivalence.php" -e LF_SYNTHETIC_STATEMENT_IDS=yes
+assert_integration_complete "/var/www/html/custom_apps/librefinance/tests/ci/check-ledger-budget.php" --user www-data -e LF_SYNTHETIC_LEDGER_BUDGET=yes
 echo "PASS: Native banking, obligations, invoicing, reporting and core-import integration suites."
 assert_saas_policy_complete() {
   local output

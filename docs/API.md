@@ -137,6 +137,68 @@ idempotência existentes sem exigir etapa anterior. A interface nativa
 exige confirmação após a prévia. Alterar arquivo, conta, formato ou
 gestão invalida a prévia visível.
 
+## Razão contábil por conta
+
+`GET /spaces/{spaceId}/general-ledger?accountId=1&from=2026-01-01&through=2026-12-31`
+consulta lançamentos efetivados da conta autorizada, inclusive inativa, por
+data efetiva inclusiva e ID do registro contábil. A base
+`posted_debit_positive` representa a escrituração atual: débito positivo,
+crédito negativo. Não converte regime de caixa para competência e não
+inclui compromissos, projeções ou extratos pendentes. O contrato atual é BRL
+com duas casas decimais; moedas divergentes são recusadas, sem conversão
+implícita. As políticas e a capacidade `reports.read` são verificadas pelo servidor.
+
+O objeto retorna conta, moeda, precisão, período, `openingMinor`,
+`closingMinor`, `pageOpeningMinor`, `rowCount`, `snapshot`, `rows` e
+`nextCursor`. Valores monetários são **strings decimais inteiras** em
+unidades mínimas, sem arredondamento; débitos/créditos são magnitudes não
+negativas, `amountMinor` tem sinal e `runningMinor` é o saldo acumulado.
+Saldo inicial soma registros anteriores a `from`; saldo final inclui
+todos até `through`. A página contém até 50 registros, ordenados por
+data efetiva e ID de registro; o saldo não depende do tamanho da página.
+Para continuar, reenvie os mesmos filtros, `snapshot` e `afterDate`/
+`afterId` de `nextCursor`. Um estado alterado retorna 409
+(`ledger_report_changed`); reaplique o relatório. Não é um snapshot
+histórico retido no servidor. Valores fora da faixa inteira de 64 bits
+são recusados em vez de aproximados.
+
+`GET /spaces/{spaceId}/general-ledger/journals/{journalId}` revalida
+as permissões de leitura e retorna o lançamento efetivado e seus lados
+contábeis na gestão. Estornos permanecem separados do original, com
+`reversedJournalId`; nenhum lançamento é removido ou duplicado.
+
+`GET /spaces/{spaceId}/general-ledger/export` usa os mesmos parâmetros,
+com `snapshot` obrigatório e capacidade `reports.export` em cada
+página. Cada página de exportação contém até 250 registros para reduzir
+as leituras repetidas; a paginação interativa continua limitada a 50.
+O cliente nativo começa sem cursor, segue todos os cursores, confere
+contagem, ordenação e saldos, e só então disponibiliza o CSV.
+Não limita a exportação às linhas visíveis. A exportação reúne os
+fragmentos CSV na memória do navegador; não é streaming para disco.
+O CSV inclui linhas explícitas de abertura/fechamento e referências a
+lançamentos, inclusive estornos. Importe colunas de valores como texto
+em planilhas que arredondam inteiros extensos; descrições são escapadas
+e neutralizadas contra fórmulas. Para grandes volumes, use paginação
+da API e um consumidor incremental. Falha ou alteração durante a leitura
+não gera arquivo parcial. Leitura e exportação compartilham um orçamento
+por gestão: duas consultas simultâneas, até 120 reservas de início por
+minuto (60 por slot), e quatro consultas simultâneas na instalação inteira.
+A reserva é contabilizada antes da consulta, inclusive se o processo for
+interrompido. No PostgreSQL, a confirmação da reserva é seguida de uma nova
+aquisição dos bloqueios transacionais; se houver concorrência nesse intervalo,
+a reserva permanece contabilizada, mas nenhuma consulta é iniciada.
+O servidor retorna 429 com `ledger_report_busy` e
+`Retry-After: 5` quando o orçamento está ocupado. Reenvie o mesmo
+snapshot e cursor; o cliente nativo repete a página de exportação com
+espera limitada e nunca baixa um arquivo incompleto. Os bloqueios não
+expiram enquanto a consulta está em execução; o encerramento da conexão
+(PostgreSQL/MariaDB) ou do processo (SQLite em host único) libera o slot,
+sem depender do relógio de cada nó. Os arquivos de bloqueio SQLite ficam
+no diretório de dados privado; não devem ser removidos enquanto houver
+processos ativos. A saturação global pode causar 429 em outras gestões:
+o limite não garante capacidade reservada por gestão nem um prazo máximo
+de consulta. O orçamento não limita o número total de linhas.
+
 ## Perfil cadastral de clientes e fornecedores (v1)
 
 As rotas existentes GET/POST /spaces/{spaceId}/contacts e PUT
