@@ -152,13 +152,13 @@ integrated revision.
 | Invitation expiry/revocation, stale revisions | `tests/integration/saas-access.php` (expired accepted grant denied without cleanup job, stale revocation/acceptance rejected) | Present; CI result not recorded |
 | Stale selected context | `tests/e2e/saas-finance-request-context.spec.mjs`, `tests/frontend/finance-request-context.test.mjs` | Present (browser/frontend); CI result not recorded |
 | Optional fiscal draft feature | Not asserted in the files audited for this handoff | **Blocked** — a missing optional app is not a pass; requires the app installed in CI |
-| Fresh and historical upgrade preserves IDs, ownership, grants, balances, review flags | `tests/ci/upgrade-saas-seed.php` and `tests/ci/upgrade-saas-snapshot.php` (row-for-row snapshot, no inferred SaaS ownership after upgrade, ambiguous book stays `pending_review`) | Present; per-database job results not recorded |
+| Fresh and historical upgrade preserves IDs, ownership, grants, balances, review flags | `tests/ci/upgrade-saas-seed.php` and `tests/ci/upgrade-saas-snapshot.php` (row-for-row snapshot, no inferred SaaS ownership after upgrade, ambiguous book stays `pending_review`) | Legacy preservation (balances, journal identities, viewer access, pending bank review flag): present in `upgrade-saas-seed.php`. SaaS-state preservation (populated environments, workspaces, bindings, grants): **not covered**. `upgrade-saas-snapshot.php` only asserts those tables stay empty after upgrade, and no fixture populates SaaS state before upgrade. Per-database job results not recorded |
 | Versioned invariant handoff | This section | Published; remaining defects: none identified by static audit |
 
 Invariants for the currency, accounting and extension domains:
 
 1. Environment, group, delegation and workspace membership never imply a financial role; each financial operation checks the current workspace capability on the server.
-2. Current Nextcloud group membership is required for every protected request; surviving assignments, grants or subadmin rows do not authorize.
+2. Current Nextcloud group membership is required for every protected internal request; surviving assignments, grants or subadmin rows do not authorize. The only exception is an accepted external invitation: the recipient may read exactly the invited workspace through the explicit external grant that `AccessService` selects, without group membership. That access is read-only, requires effective `externalSharing.enabled`, and is denied on revocation, expiry or policy restriction.
 3. Suspension and group removal conceal data (404) for reads, writes, replays, reports and imports; recovery restores the same identities, grants and exact minor-unit balances without reassignment.
 4. Legacy ambiguity is review-only: upgrades never create environments or workspace ownership and never split or reassign postings.
 
