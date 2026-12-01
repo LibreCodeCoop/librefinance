@@ -140,8 +140,8 @@ final class BankingController extends Controller {
      * 401: Authentication required
      * 403: Capability bank.import_statement denied, imports disabled or format not allowed
      * 404: Workspace, module or bank account not found
-     * 409: Conflicting rows, changed preview or account reference busy
-     * 422: Invalid statement or preview hash
+     * 409: Conflicting rows, invalid or changed preview hash, or account reference busy
+     * 422: Invalid statement
      */
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[NoAdminRequired]

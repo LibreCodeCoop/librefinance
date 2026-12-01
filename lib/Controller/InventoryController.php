@@ -39,7 +39,7 @@ final class InventoryController extends Controller {
      *
      * 200: Per-resource count comparison; no data is stored
      * 401: Authentication required
-     * 403: Capability imports.read denied or module disabled
+     * 403: Capability imports.read or bank.manage denied, or the imports module is disabled (a disabled or missing banking module only omits bank resources)
      * 404: Workspace or module not found
      * 422: Invalid inventory manifest
      */
