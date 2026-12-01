@@ -12,11 +12,23 @@ use DomainException;
 use OCA\LibreFinance\Domain\Banking\BankingService;
 use OCA\LibreFinance\PublicAPI\BankTransferApi;
 use OCA\LibreFinance\Domain\Banking\Providers\BankProviderRegistry;
+use OCA\LibreFinance\ResponseDefinitions;
 use OCP\AppFramework\Controller;
+use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
+use OCP\AppFramework\Http\Attribute\OpenAPI;
 use OCP\AppFramework\Http\JSONResponse;
 use OCP\IRequest;
 
+/**
+ * @psalm-import-type LibreFinanceError from ResponseDefinitions
+ * @psalm-import-type LibreFinanceBankProviderList from ResponseDefinitions
+ * @psalm-import-type LibreFinanceBankTransactionList from ResponseDefinitions
+ * @psalm-import-type LibreFinanceBankTransferList from ResponseDefinitions
+ * @psalm-import-type LibreFinanceBankImportPreview from ResponseDefinitions
+ * @psalm-import-type LibreFinanceBankImportResult from ResponseDefinitions
+ * @psalm-import-type LibreFinanceBankMatch from ResponseDefinitions
+ */
 final class BankingController extends Controller {
     public function __construct(string $appName, IRequest $request, private BankingService $service,
         private BankProviderRegistry $providers,
@@ -24,12 +36,43 @@ final class BankingController extends Controller {
         parent::__construct($appName, $request);
     }
 
+    /**
+     * List the bank import providers of a workspace
+     *
+     * @param int $spaceId Workspace identifier
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceBankProviderList, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Manual CSV provider and any enabled automatic providers
+     * 401: Authentication required
+     * 403: Capability bank.read denied or module disabled
+     * 404: Workspace or module not found
+     * 422: Invalid request
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/providers')]
     public function providers(int $spaceId): JSONResponse {
         return $this->respond(fn() => $this->providers->list($spaceId));
     }
 
+    /**
+     * List imported bank transactions, 50 per page
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $bankAccountId Optional bank account filter (0 means all)
+     * @param string $status Status filter: all, pending or matched
+     * @param int $afterId Cursor: only transactions with a greater identifier
+     * @param string $from Optional inclusive booking date (YYYY-MM-DD), empty for no bound
+     * @param string $through Optional inclusive booking date (YYYY-MM-DD), empty for no bound
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceBankTransactionList, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Page of transactions
+     * 401: Authentication required
+     * 403: Capability bank.read denied or module disabled
+     * 404: Workspace or module not found
+     * 422: Invalid cursor, status, date or period
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/transactions')]
     public function index(int $spaceId, int $bankAccountId = 0, string $status = 'all',
@@ -37,12 +80,43 @@ final class BankingController extends Controller {
         return $this->respond(fn() => $this->service->list($spaceId, $bankAccountId, $status, $afterId, $from, $through));
     }
 
+    /**
+     * List recorded bank transfers, 50 per page (read-only, nothing is posted)
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $afterId Cursor: only transfers with a greater identifier
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceBankTransferList, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Page of transfers
+     * 401: Authentication required
+     * 403: Capability bank.read denied or module disabled
+     * 404: Workspace or module not found
+     * 422: Invalid cursor
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/transfers')]
     public function transfers(int $spaceId, int $afterId = 0): JSONResponse {
         return $this->respond(fn() => $this->transfers->listForSpace($spaceId, $afterId));
     }
 
+    /**
+     * Preview a CSV or OFX bank statement import (nothing is stored or posted)
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $bankAccountId Bank account receiving the statement
+     * @param string $csv CSV statement text (format csv)
+     * @param string $format Statement format: csv or ofx
+     * @param string $ofx OFX statement text (format ofx)
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceBankImportPreview, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Preview; a malformed or unsupported file is reported in fileError with ready=false
+     * 401: Authentication required
+     * 403: Capability bank.import_statement denied, imports disabled or format not allowed
+     * 404: Workspace, module or bank account not found
+     * 422: Invalid request
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/imports/preview')]
     public function previewImport(int $spaceId, int $bankAccountId, string $csv = '',
@@ -51,6 +125,25 @@ final class BankingController extends Controller {
             fn() => $this->service->previewImport($spaceId, $bankAccountId, $csv, $format, $ofx));
     }
 
+    /**
+     * Import a CSV or OFX bank statement as pending transactions
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $bankAccountId Bank account receiving the statement
+     * @param string $csv CSV statement text (format csv)
+     * @param string $format Statement format: csv or ofx
+     * @param string $ofx OFX statement text (format ofx)
+     * @param ?string $previewHash Optional SHA-256 fingerprint of the reviewed preview
+     * @return JSONResponse<Http::STATUS_CREATED, LibreFinanceBankImportResult, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 201: Counts of created and replayed (skipped) rows
+     * 401: Authentication required
+     * 403: Capability bank.import_statement denied, imports disabled or format not allowed
+     * 404: Workspace, module or bank account not found
+     * 409: Conflicting rows, changed preview or account reference busy
+     * 422: Invalid statement or preview hash
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/imports')]
     public function import(int $spaceId, int $bankAccountId, string $csv = '',
@@ -59,6 +152,22 @@ final class BankingController extends Controller {
             fn() => $this->service->import($spaceId, $bankAccountId, $csv, $format, $ofx, $previewHash), 201);
     }
 
+    /**
+     * Match a pending bank transaction to a posted journal
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $transactionId Bank transaction identifier
+     * @param int $journalId Posted journal containing the bank posting
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceBankMatch, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Transaction matched
+     * 401: Authentication required
+     * 403: Capability bank.reconcile denied or module disabled
+     * 404: Workspace, transaction or journal posting not found
+     * 409: Transaction or journal already matched or claimed
+     * 422: Invalid request
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/transactions/{transactionId}/match')]
     public function match(int $spaceId, int $transactionId, int $journalId): JSONResponse {

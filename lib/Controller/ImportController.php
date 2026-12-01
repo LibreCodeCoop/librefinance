@@ -10,18 +10,43 @@ use OCP\AppFramework\Http\Attribute\FrontpageRoute;
 
 use DomainException;
 use OCA\LibreFinance\Service\ImportService;
+use OCA\LibreFinance\ResponseDefinitions;
 use OCP\AppFramework\Controller;
+use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
+use OCP\AppFramework\Http\Attribute\OpenAPI;
 use OCP\AppFramework\Http\JSONResponse;
 use OCP\IRequest;
 
+/**
+ * @psalm-import-type LibreFinanceError from ResponseDefinitions
+ * @psalm-import-type LibreFinanceImportApplied from ResponseDefinitions
+ * @psalm-import-type LibreFinanceImportCoverage from ResponseDefinitions
+ * @psalm-import-type LibreFinanceImportPreview from ResponseDefinitions
+ * @psalm-import-type LibreFinanceImportSourceAccountList from ResponseDefinitions
+ */
 final class ImportController extends Controller {
     public function __construct(string $appName, IRequest $request,
         private ImportService $service) {
         parent::__construct($appName, $request);
     }
 
-    /** Read-only source bank-account snapshots, numbers masked and no postings. */
+    /**
+     * List read-only source bank-account snapshots (numbers masked, no postings)
+     *
+     * @param int $spaceId Workspace identifier
+     * @param string $sourceCompanyId Identifier of the source company
+     * @param string $sourceSystem Identifier of the source system
+     * @param int $afterId Cursor: only mappings with a greater identifier
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceImportSourceAccountList, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Page of up to 50 source account snapshots
+     * 401: Authentication required
+     * 403: Capability imports.read denied or module disabled
+     * 404: Workspace or module not found
+     * 422: Invalid source or cursor
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/source-accounts')]
     public function accounts(int $spaceId, string $sourceCompanyId,
@@ -31,7 +56,21 @@ final class ImportController extends Controller {
                 $sourceSystem, $afterId));
     }
 
-    /** Read-only counts of durable source mappings, never source completeness. */
+    /**
+     * Count durable source mappings (read-only, never proves source completeness)
+     *
+     * @param int $spaceId Workspace identifier
+     * @param string $sourceCompanyId Identifier of the source company
+     * @param string $sourceSystem Identifier of the source system
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceImportCoverage, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Mapping counts per record kind
+     * 401: Authentication required
+     * 403: Capability imports.read denied or module disabled
+     * 404: Workspace or module not found
+     * 422: Invalid source
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/coverage')]
     public function coverage(int $spaceId, string $sourceCompanyId,
@@ -40,7 +79,20 @@ final class ImportController extends Controller {
             $this->service->coverage($spaceId, $sourceCompanyId, $sourceSystem));
     }
 
-    /** Dry run: never mutate the database or retain uploaded data. */
+    /**
+     * Dry-run a source export import (never mutates the database or retains data)
+     *
+     * @param int $spaceId Workspace identifier
+     * @param string $exportJson Source export document as JSON text
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceImportPreview, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Classification of every record and the preview hash
+     * 401: Authentication required
+     * 403: Capability imports.read denied or module disabled
+     * 404: Workspace or module not found
+     * 422: Invalid export document
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/preview')]
     public function preview(int $spaceId, string $exportJson): JSONResponse {
@@ -51,7 +103,23 @@ final class ImportController extends Controller {
         });
     }
 
-    /** Requires a matching preview hash and deliberate confirmation. */
+    /**
+     * Apply a source export import (requires a matching preview hash and confirmation)
+     *
+     * @param int $spaceId Workspace identifier
+     * @param string $exportJson Source export document as JSON text
+     * @param string $previewHash SHA-256 hash returned by the preview
+     * @param bool $confirmed Deliberate confirmation, must be true
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceImportApplied, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Counts of created and skipped records
+     * 401: Authentication required
+     * 403: Capability imports.apply denied or module disabled
+     * 404: Workspace or module not found
+     * 409: Import conflict, changed preview or concurrent change
+     * 422: Missing confirmation or invalid export document
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/import')]
     public function apply(int $spaceId, string $exportJson,
