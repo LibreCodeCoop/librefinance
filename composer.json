@@ -32,7 +32,8 @@
     "lint": "find appinfo lib -type f -name '*.php' -print0 | xargs -0 -n 1 php -l",
     "test:unit": "vendor/bin/phpunit --configuration phpunit.xml --testsuite unit --no-coverage",
     "openapi": "@php tests/openapi/generate.php",
-    "openapi:check": "@php tests/openapi/generate.php --check"
+    "openapi:check": "@php tests/openapi/generate.php --check",
+    "openapi:pilot": "node tests/openapi/native-pilot.mjs"
   },
   "extra": {
     "bamarni-bin": {
