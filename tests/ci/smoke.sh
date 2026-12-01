@@ -399,6 +399,7 @@ grep -Eq '^ALL CHECKS PASSED: [1-9][0-9]*$' <<< "$saas_delete_output" || {
 # Exercise the public Nextcloud ISubAdmin contract and current membership.
 if ! native_subadmin_output="$(compose exec -T \
   -e LF_SYNTHETIC_SAAS_NATIVE_SUBADMIN=yes \
+  -e LF_WITH_EXTENSIONS="$LF_WITH_EXTENSIONS" \
   -e LF_TEST_USER_PASS="$LF_TEST_USER_PASS" \
   -e LF_BASE_URL="http://127.0.0.1/index.php/apps/librefinance/api" nextcloud \
   php /var/www/html/custom_apps/librefinance/tests/integration/saas-native-subadmin.php 2>&1)"; then

@@ -225,6 +225,93 @@ try {
     $t->check('denied cross-environment attempts leave B balances unchanged', $aUid,
         'GET', "$ledgerB/accounts", null, 200, static fn(array $r): bool => $r === $balancesB);
 
+    // Legal identities and effective restrictions stay distinct per environment.
+    $syntheticCnpj = static function (string $base): string {
+        foreach ([[5,4,3,2,9,8,7,6,5,4,3,2],[6,5,4,3,2,9,8,7,6,5,4,3,2]] as $weights) {
+            $sum = 0;
+            foreach ($weights as $i => $weight) {
+                $sum += (int)$base[$i] * $weight;
+            }
+            $remainder = $sum % 11;
+            $base .= (string)($remainder < 2 ? 0 : 11 - $remainder);
+        }
+        return $base;
+    };
+    $cnpjA = $syntheticCnpj('999999990001');
+    $cnpjB = $syntheticCnpj('999999990002');
+    $companyA = $t->check('book A owner creates its legal company', $bUid, 'POST', "$ledger/companies",
+        ['legalName' => 'Synthetic Native Company A', 'country' => 'BR', 'taxId' => $cnpjA], 201);
+    $companyB = $t->check('book B owner creates its own legal company', $aUid, 'POST', "$ledgerB/companies",
+        ['legalName' => 'Synthetic Native Company B', 'country' => 'BR', 'taxId' => $cnpjB], 201);
+    $t->record('two environments hold distinct legal company identities',
+        (int)$companyA['id'] > 0 && (int)$companyB['id'] > 0 && $companyA['id'] !== $companyB['id'],
+        'distinct company IDs');
+    $t->check('environment A lists only its own legal company', $bUid, 'GET', "$ledger/companies", null, 200,
+        static fn(array $r): bool => count($r['companies'] ?? []) === 1
+            && (int)($r['companies'][0]['id'] ?? 0) === (int)$companyA['id']
+            && ($r['companies'][0]['legal_name'] ?? '') === 'Synthetic Native Company A');
+    $t->check('environment B lists only its own legal company', $aUid, 'GET', "$ledgerB/companies", null, 200,
+        static fn(array $r): bool => count($r['companies'] ?? []) === 1
+            && (int)($r['companies'][0]['id'] ?? 0) === (int)$companyB['id']
+            && ($r['companies'][0]['legal_name'] ?? '') === 'Synthetic Native Company B');
+    $t->check('owner of A cannot read B companies', $bUid, 'GET', "$ledgerB/companies", null, 404);
+    $t->check('owner of B cannot read A companies', $aUid, 'GET', "$ledger/companies", null, 404);
+    $t->check('owner of A cannot create a company in B', $bUid, 'POST', "$ledgerB/companies",
+        ['legalName' => 'Synthetic Cross Denied', 'country' => 'BR'], 404);
+    $t->check('owner of B cannot create a company in A', $aUid, 'POST', "$ledger/companies",
+        ['legalName' => 'Synthetic Cross Denied', 'country' => 'BR'], 404);
+    $importEnabled = static function (bool $expected): callable {
+        return static fn(array $r): bool => count(array_filter($r['modules'] ?? [],
+            static fn(array $m): bool => ($m['id'] ?? '') === 'librefinance_import'
+                && ($m['enabled'] ?? null) === $expected)) === 1;
+    };
+    $importPolicyA = "/saas/v1/environments/$ea/policies/imports.enabled";
+    $t->check('native admin A restricts imports only in environment A', $aUid, 'PUT', $importPolicyA,
+        ['valueJson' => 'false', 'expectedRevision' => 0], 200,
+        static fn(array $r): bool => ($r['effectiveValue'] ?? null) === false
+            && ($r['sourceScope'] ?? null) === 'environment');
+    $t->check('effective restriction applies to book A', $bUid, 'GET', "$ledger/modules", null, 200,
+        $importEnabled(false));
+    $t->check('same restriction is absent in independent environment B', $aUid, 'GET', "$ledgerB/modules", null, 200,
+        $importEnabled(true));
+    $t->check('native admin A clears the environment A restriction', $aUid, 'DELETE',
+        $importPolicyA . '?expectedRevision=1', null, 200,
+        static fn(array $r): bool => ($r['effectiveValue'] ?? null) === true);
+    $t->check('book A restriction state is restored', $bUid, 'GET', "$ledger/modules", null, 200,
+        $importEnabled(true));
+
+    // Optional fiscal drafts: executed only when the optional app is installed.
+    // A skipped run is NOT a pass; the cases below are recorded as not run.
+    $withNfse = getenv('LF_WITH_EXTENSIONS') === '1';
+    $nfse = 'librefinance_nfse';
+    $draftsA = "$ledger/drafts";
+    $draftsB = "$ledgerB/drafts";
+    $draftPayload = static fn(string $key, string $cnpj, array $company): array => [
+        'operationKey' => $key, 'issuerCnpj' => $cnpj, 'municipalityCode' => '3304557',
+        'competence' => '2026-11-20', 'serviceCode' => '01.01',
+        'description' => 'Synthetic native fiscal staging only', 'amountMinor' => 1234,
+        'companyId' => (int)$company['id']];
+    $draftListA = [];
+    if ($withNfse) {
+        $draftA = $draftPayload('nfse:native:A', $cnpjA, $companyA);
+        $draftB = $draftPayload('nfse:native:B', $cnpjB, $companyB);
+        $createdDraftA = $t->checkModule('owner of A stages a fiscal draft', $bUid, $nfse, 'POST', $draftsA, $draftA, 201,
+            static fn(array $r): bool => ($r['status'] ?? null) === 'draft');
+        $createdDraftB = $t->checkModule('owner of B stages a fiscal draft', $aUid, $nfse, 'POST', $draftsB, $draftB, 201,
+            static fn(array $r): bool => ($r['status'] ?? null) === 'draft');
+        $matchesDraft = static fn(array $r, array $created, int $companyId): bool =>
+            count($r['drafts'] ?? []) === 1
+            && ($r['drafts'][0]['id'] ?? null) === $created['id']
+            && ($r['drafts'][0]['company_id'] ?? null) === $companyId;
+        $draftListA = $t->checkModule('owner of A lists exactly its draft', $bUid, $nfse, 'GET', $draftsA,
+            null, 200, static fn(array $r): bool => $matchesDraft($r, $createdDraftA, (int)$companyA['id']));
+        $t->checkModule('owner of B lists exactly its draft', $aUid, $nfse, 'GET', $draftsB,
+            null, 200, static fn(array $r): bool => $matchesDraft($r, $createdDraftB, (int)$companyB['id']));
+        $t->checkModule('owner of A cannot read B drafts', $bUid, $nfse, 'GET', $draftsB, null, 404);
+    } else {
+        echo 'SKIP (NOT RUN) optional fiscal draft cases: LF_WITH_EXTENSIONS is not 1' . PHP_EOL;
+    }
+
     // Suspension and audited recovery of environment A only. The instance admin
     // operations use the same EnvironmentService methods behind the documented
     // admin enablement and recover routes (the harness only authenticates the two
@@ -265,6 +352,17 @@ try {
         static fn(array $r): bool => ($r['replayed'] ?? null) === true && ($r['id'] ?? null) === $postedB['id']);
     $t->check('environment B native admin remains fully functional', $bUid,
         'GET', "$base/$eb/workspaces", null, 200);
+    if ($withNfse) {
+        $t->checkModule('suspended environment conceals fiscal draft list', $bUid, $nfse,
+            'GET', $draftsA, null, 404);
+        $t->checkModule('suspended environment denies fiscal draft creation', $bUid, $nfse,
+            'POST', $draftsA, $draftPayload('nfse:native:suspended', $cnpjA, $companyA), 404);
+        $t->checkModule('environment B fiscal drafts stay functional while A is suspended', $aUid, $nfse,
+            'GET', $draftsB, null, 200,
+            static fn(array $r): bool => $matchesDraft($r, $createdDraftB, (int)$companyB['id']));
+        $t->checkModule('environment B draft replay stays idempotent while A is suspended', $aUid, $nfse,
+            'POST', $draftsB, $draftB, 200, static fn(array $r): bool => ($r['replayed'] ?? null) === true);
+    }
     $recovered = $environments->recoverGroup($gids[0], 'group_admin_restored');
     $t->record('audited recovery preserves the immutable environment ID',
         ($recovered['id'] ?? null) === $ea && ($recovered['state'] ?? null) === 'enabled_pending_admin',
@@ -282,6 +380,10 @@ try {
         static fn(array $r): bool => ($r['replayed'] ?? null) === true && ($r['id'] ?? null) === $posted['id']);
     $t->check('recovery restores report access for the financial owner', $bUid,
         'GET', $ledger . $reportQuery, null, 200);
+    if ($withNfse) {
+        $t->checkModule('recovery restores the same fiscal draft', $bUid, $nfse, 'GET', $draftsA, null, 200,
+            static fn(array $r): bool => $r === $draftListA);
+    }
     $t->check('native admin still has no ledger access after recovery', $aUid,
         'GET', "$ledger/journals", null, 404);
     $t->check('recovered A journals remain unchanged after replay', $bUid,
@@ -416,6 +518,12 @@ try {
     $t->check('removed financial owner cannot apply an import', $bUid,
         'POST', "$ledger/import",
         ['exportJson' => '{}', 'previewHash' => str_repeat('0', 64), 'confirmed' => true], 404);
+    if ($withNfse) {
+        $t->checkModule('removed financial owner cannot list fiscal drafts', $bUid, $nfse,
+            'GET', $draftsA, null, 404);
+        $t->checkModule('removed financial owner cannot create a fiscal draft', $bUid, $nfse,
+            'POST', $draftsA, $draftPayload('nfse:native:removed', $cnpjA, $companyA), 404);
+    }
     // Recovery: restoring current membership revives the unchanged explicit
     // grant, with no reassignment and with exact posted facts preserved.
     $ga->addUser($b);
@@ -426,6 +534,10 @@ try {
     $t->check('restored financial owner replay does not duplicate the posting', $bUid,
         'POST', "$ledger/journals", $entry, 201,
         static fn(array $r): bool => ($r['replayed'] ?? null) === true && ($r['id'] ?? null) === $posted['id']);
+    if ($withNfse) {
+        $t->checkModule('restored group membership recovers the same fiscal draft', $bUid, $nfse,
+            'GET', $draftsA, null, 200, static fn(array $r): bool => $r === $draftListA);
+    }
     $t->check('native admin B is unaffected by A revocation', $bUid,
         'GET', "$base/$eb/workspaces", null, 200);
 } finally {
