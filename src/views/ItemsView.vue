@@ -70,7 +70,9 @@ async function loadSearch(append = false) {
   searchProblem.value = ''
   try {
     const afterId = append ? searchNext.value : null
-    const url = '/items?search=' + encodeURIComponent(term) + (afterId ? '&afterId=' + Number(afterId) : '')
+    const params = new URLSearchParams({ search: term })
+    if (afterId) params.set('afterId', String(Number(afterId)))
+    const url = '/items?' + params.toString().replace(/[!'()*]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase())
     const result = await financeApi('librefinance', Number(activeId.value), url)
     if (token !== searchSequence) return
     searchResults.value = append ? [...searchResults.value, ...result.items] : result.items
@@ -261,8 +263,8 @@ async function save() {
             <td>{{ unitText(i) }}</td>
             <td class="lf-numeric">{{ money(i.unit_price_minor, i) }}</td>
             <td>{{ i.active?t('librefinance', 'Active'):t('librefinance', 'Inactive') }}</td>
-            <td class="lf-numeric" data-col="sale">{{ priceCell(i.sale_price_minor, i) }}</td>
-            <td class="lf-numeric" data-col="purchase">{{ priceCell(i.purchase_price_minor, i) }}</td>
+            <td data-col="sale" style="text-align: end">{{ priceCell(i.sale_price_minor, i) }}</td>
+            <td data-col="purchase" style="text-align: end">{{ priceCell(i.purchase_price_minor, i) }}</td>
             <td><NcButton variant="tertiary"
               :aria-label="manager ? t('librefinance', 'Edit {name}', { name: i.name }, { escape: false, sanitize: false }) : t('librefinance', 'View {name}', { name: i.name }, { escape: false, sanitize: false })"
               @click="openItem(i, $event)">

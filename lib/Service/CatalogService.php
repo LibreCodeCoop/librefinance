@@ -223,7 +223,7 @@ final class CatalogService {
         $this->pricingKeys($pricing);
         $this->db->beginTransaction();
         try {
-            $existing = $this->find($spaceId, 'lf_items', $itemId);
+            $existing = $this->find($spaceId, 'lf_items', $itemId, true);
             if ($existing === null) {
                 throw new DomainException('item_not_found');
             }
@@ -350,11 +350,15 @@ final class CatalogService {
     }
 
     /** @return array<string,mixed>|null */
-    private function find(int $spaceId, string $table, int $id): ?array {
+    private function find(int $spaceId, string $table, int $id, bool $lock = false): ?array {
         $qb = $this->db->getQueryBuilder();
         $qb->select('*')->from($table)
             ->where($qb->expr()->eq('space_id', $qb->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
             ->andWhere($qb->expr()->eq('id', $qb->createNamedParameter($id, IQueryBuilder::PARAM_INT)));
+        // SQLite takes its write lock on write; FOR UPDATE is unsupported there.
+        if ($lock && $this->db->getDatabaseProvider() !== IDBConnection::PLATFORM_SQLITE) {
+            $qb->forUpdate();
+        }
         return $qb->executeQuery()->fetchAssociative() ?: null;
     }
 

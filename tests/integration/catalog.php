@@ -107,7 +107,7 @@ $t->check('HTTP update omitting pricing keys preserves them', $a, 'PUT', $base .
 $t->check('HTTP explicit null clears one price, zero stays free', $a, 'PUT', $base . '/items/' . $httpId,
     ['sku' => 'HTTP-' . $token, 'name' => 'HTTP priced', 'kind' => 'product', 'unitPriceMinor' => 1200,
      'active' => false, 'salePriceMinor' => null], 200,
-    static fn(array $v): bool => ($v['sale_price_minor'] ?? 'x') === null && ($v['purchase_price_minor'] ?? null) === 0
+    static fn(array $v): bool => array_key_exists('sale_price_minor', $v) && $v['sale_price_minor'] === null && ($v['purchase_price_minor'] ?? null) === 0
         && ($v['active'] ?? null) === false);
 $t->check('HTTP list exposes read-only pricing mapping metadata', $a, 'GET', $base . '/items', null, 200,
     static fn(array $v): bool => count($v['items'] ?? []) >= 2

@@ -77,8 +77,8 @@ $writeForms = [
     'librefinance:savedReport#update' => 'name:s!,kind:s!,from:date,through:date!,columns:array,accountClass:s',
     'librefinance:contact#create' => 'name:s!,kind:s!,email:s,taxId:s,customFields:object,profile:contactProfile',
     'librefinance:contact#update' => 'name:s,kind:s,email:s,taxId:s,active:b,customFields:object,profile:contactProfile',
-    'librefinance:item#create' => 'sku:s!,name:s!,kind:s!,unitPriceMinor:i!,description:s,customFields:object,unitCode:s,unitLabel:s,salePriceMinor:i,purchasePriceMinor:i',
-    'librefinance:item#update' => 'name:s,kind:s,sku:s,unitPriceMinor:i,description:s,active:b,customFields:object,unitCode:s,unitLabel:s,salePriceMinor:i,purchasePriceMinor:i',
+    'librefinance:item#create' => 'sku:s!,name:s!,kind:s!,unitPriceMinor:i!,description:s,customFields:object,unitCode:ns,unitLabel:ns,salePriceMinor:ni,purchasePriceMinor:ni',
+    'librefinance:item#update' => 'name:s,kind:s,sku:s,unitPriceMinor:i,description:s,active:b,customFields:object,unitCode:ns,unitLabel:ns,salePriceMinor:ni,purchasePriceMinor:ni',
     'librefinance:dashboardLayout#save' => 'widgets:array!',
     'librefinance:module#toggle' => 'enabled:b!',
     'librefinance:journal#create' =>
@@ -259,6 +259,8 @@ $parse = static function (string $schema): array {
         $value = match ($kind) {
             's' => ['type' => 'string'],
             'i' => ['type' => 'integer'],
+            'ns' => ['type' => ['string', 'null']],
+            'ni' => ['type' => ['integer', 'null']],
             'sid' => ['type' => ['string', 'integer']],
             'b' => ['type' => 'boolean'],
             'date' => ['type' => 'string', 'format' => 'date'],

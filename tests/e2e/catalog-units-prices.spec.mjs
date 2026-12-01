@@ -80,7 +80,7 @@ test('catalog items keep unit and sale/purchase prices independent of the legacy
   if (process.env.LF_CATALOG_CAPTURE === '1') {
     await dialog.screenshot({ path: 'test-results/catalog-units-prices-edit.png' })
   }
-  await dialog.getByRole('button', { name: 'Salvar registro' }).click()
+  await dialog.getByRole('button', { name: 'Salvar cadastro' }).click()
   await expect(dialog).toBeHidden()
   const listed = (await request('GET', '/items', 200)).items.find(i => i.id === product.id)
   expect(listed).toMatchObject({ sale_price_minor: 1850, purchase_price_minor: 0, unit_price_minor: 1000, unit_code: 'UN' })
@@ -88,7 +88,7 @@ test('catalog items keep unit and sale/purchase prices independent of the legacy
   // Clearing a field sends null (missing), distinct from 0 (free).
   await row('PRD-' + token).getByRole('button', { name: /Editar|Edit/ }).click()
   await dialog.getByRole('textbox', { name: /Purchase price|Preço de compra/ }).fill('')
-  await dialog.getByRole('button', { name: 'Salvar registro' }).click()
+  await dialog.getByRole('button', { name: 'Salvar cadastro' }).click()
   await expect(dialog).toBeHidden()
   const cleared = (await request('GET', '/items', 200)).items.find(i => i.id === product.id)
   expect(cleared).toMatchObject({ sale_price_minor: 1850, purchase_price_minor: null })
@@ -119,7 +119,7 @@ test('catalog items keep unit and sale/purchase prices independent of the legacy
     await expect(viewer.getByRole('button', { name: /Novo produto ou serviço|New product or service/ })).toHaveCount(0)
     await expect(viewerRow.getByRole('button', { name: /Editar|Edit/ })).toHaveCount(0)
     await viewerRow.getByRole('button', { name: /Detalhes|Details/ }).click()
-    await expect(viewer.getByRole('dialog').getByRole('button', { name: 'Salvar registro' })).toHaveCount(0)
+    await expect(viewer.getByRole('dialog').getByRole('button', { name: 'Salvar cadastro' })).toHaveCount(0)
     await viewer.keyboard.press('Escape')
 
     const viewerHeaders = { requesttoken: await viewer.evaluate(() => OC.requestToken) }
