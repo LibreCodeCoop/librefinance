@@ -1,0 +1,5 @@
+{"require":{"php":"^8.3"},"config":{"allow-plugins":false,"sort-packages":true,"platform":{"php":"8.3.0"}},"minimum-stability":"stable","prefer-stable":true,
+    "require-dev": {
+        "nextcloud/openapi-extractor": "^1.9"
+    }
+}
