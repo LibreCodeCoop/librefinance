@@ -210,6 +210,68 @@ try {
         'GET', "$ledgerB/journals", null, 200, static fn(array $r): bool => $normalizePostings($r) === $journalsB);
     $t->check('denied cross-environment attempts leave B balances unchanged', $aUid,
         'GET', "$ledgerB/accounts", null, 200, static fn(array $r): bool => $r === $balancesB);
+
+    // Suspension and audited recovery of environment A only. The instance admin
+    // operations use the same EnvironmentService methods behind the documented
+    // admin enablement and recover routes (the harness only authenticates the two
+    // synthetic users over HTTP); every financial request below is real HTTP.
+    $reportQuery = '/trial-balance?through=2026-12-31';
+    $profitLossQuery = '/profit-loss?from=2026-11-01&through=2026-11-30';
+    $suspended = $environments->suspendGroup($gids[0]);
+    $t->record('instance admin suspends only environment A', ($suspended['id'] ?? null) === $ea
+        && ($suspended['state'] ?? null) === 'suspended', 'suspended with original UUID', $suspended);
+    $t->check('suspended environment conceals its journals from the financial owner', $bUid,
+        'GET', "$ledger/journals", null, 404);
+    $t->check('suspended environment conceals balances from the financial owner', $bUid,
+        'GET', "$ledger/accounts", null, 404);
+    $t->check('suspended environment denies a new journal to the financial owner', $bUid,
+        'POST', "$ledger/journals", ['externalKey' => 'native-suspended-new-posting'] + $entry, 404);
+    $t->check('suspended environment denies replay of an existing posting', $bUid,
+        'POST', "$ledger/journals", $entry, 404);
+    $t->check('suspended environment denies trial balance reports', $bUid,
+        'GET', $ledger . $reportQuery, null, 404);
+    $t->check('suspended environment denies profit and loss reports', $bUid,
+        'GET', $ledger . $profitLossQuery, null, 404);
+    $t->check('suspended environment denies import preview', $bUid,
+        'POST', "$ledger/preview", ['exportJson' => '{}'], 404);
+    $t->check('suspended environment denies import apply', $bUid,
+        'POST', "$ledger/import",
+        ['exportJson' => '{}', 'previewHash' => str_repeat('0', 64), 'confirmed' => true], 404);
+    $t->check('suspended environment cannot be provisioned by its native admin', $aUid,
+        'POST', "$base/$ea/provision", null, 423);
+    $t->check('suspended A leaves environment B journal, identity and replay intact', $aUid,
+        'GET', "$ledgerB/journals", null, 200,
+        static fn(array $r): bool => $normalizePostings($r) === $journalsB);
+    $t->check('suspended A leaves environment B balances exact', $aUid,
+        'GET', "$ledgerB/accounts", null, 200, static fn(array $r): bool => $r === $balancesB);
+    $t->check('environment B owner can still read reports', $aUid,
+        'GET', $ledgerB . $reportQuery, null, 200);
+    $t->check('environment B owner replays its posting without duplication', $aUid,
+        'POST', "$ledgerB/journals", $entryB, 201,
+        static fn(array $r): bool => ($r['replayed'] ?? null) === true && ($r['id'] ?? null) === $postedB['id']);
+    $t->check('environment B native admin remains fully functional', $bUid,
+        'GET', "$base/$eb/workspaces", null, 200);
+    $recovered = $environments->recoverGroup($gids[0], 'group_admin_restored');
+    $t->record('audited recovery preserves the immutable environment ID',
+        ($recovered['id'] ?? null) === $ea && ($recovered['state'] ?? null) === 'enabled_pending_admin',
+        'pending administrator activation', $recovered);
+    $t->check('native admin reactivates the recovered environment', $aUid,
+        'POST', "$base/$ea/provision", null, 200,
+        static fn(array $r): bool => ($r['environment']['id'] ?? null) === $ea
+            && ($r['environment']['state'] ?? null) === 'active');
+    $t->check('recovery restores the exact A journal and identity', $bUid,
+        'GET', "$ledger/journals", null, 200, static fn(array $r): bool => $normalizePostings($r) === $journals);
+    $t->check('recovery restores exact A balances without denied writes', $bUid,
+        'GET', "$ledger/accounts", null, 200, static fn(array $r): bool => $r === $balances);
+    $t->check('recovery replays the original posting idempotently', $bUid,
+        'POST', "$ledger/journals", $entry, 201,
+        static fn(array $r): bool => ($r['replayed'] ?? null) === true && ($r['id'] ?? null) === $posted['id']);
+    $t->check('recovery restores report access for the financial owner', $bUid,
+        'GET', $ledger . $reportQuery, null, 200);
+    $t->check('native admin still has no ledger access after recovery', $aUid,
+        'GET', "$ledger/journals", null, 404);
+    $t->check('recovered A journals remain unchanged after replay', $bUid,
+        'GET', "$ledger/journals", null, 200, static fn(array $r): bool => $normalizePostings($r) === $journals);
     $auditBefore = $environments->groupAudit($gids[0]);
 
     $checkReadiness = static function (string $name, string $state) use ($t, $environments, $ga, $ea): void {
