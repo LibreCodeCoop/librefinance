@@ -281,7 +281,7 @@ $financialTables=array_values(array_filter($liveSchema->getTableNamesWithoutPref
     static fn(string $n):bool=>str_starts_with($n,'lf_')&&!str_starts_with($n,'lf_dim_')));
 $columnsOf=static function (\OCP\DB\ISchemaWrapper $s,array $tables): array {
     $out=[];
-    foreach ($tables as $n) { $out[$n]=array_map('strval',$s->getTable($n)->getColumnNames()); sort($out[$n]); }
+    foreach ($tables as $n) { $out[$n]=array_map('strval',array_keys($s->getTable($n)->getColumns())); sort($out[$n]); }
     return $out;
 };
 $before=$columnsOf($liveSchema,$financialTables);
@@ -301,7 +301,7 @@ $upgraded=$migration->changeSchema($migrationOutput,static fn()=>$historical,[])
 $t->record('migration adds dimension tables without altering existing financial tables',
     $upgraded!==null&&$upgraded->hasTable('lf_dim_defs')&&$upgraded->hasTable('lf_dim_values')
     &&$columnsOf($upgraded,$financialTables)===$before
-    &&!in_array('allocation',array_map('strtolower',$upgraded->getTable('lf_dim_values')->getColumnNames()),true),'upgraded');
+    &&!in_array('allocation',array_map('strtolower',array_map('strval',array_keys($upgraded->getTable('lf_dim_values')->getColumns()))),true),'upgraded');
 } catch (\Throwable $e) {
     if (str_starts_with($e->getMessage(),'Test failed:')) { throw $e; }
     $t->record('historical-schema regression ran without error',false,get_class($e),
