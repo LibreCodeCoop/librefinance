@@ -201,3 +201,20 @@ jobs:
           labels: |
             dependencies
             3. to review
+
+      - name: Ensure blocked synchronization PR is a draft
+        if: ${{ !cancelled() && steps.sync-signer.outcome == 'success' && steps.sync.outputs.blocked == 'true' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.auth-token.outputs.token }}
+          BRANCH: automated/noid/${{ matrix.branches }}-update-workflows
+        run: |
+          set -euo pipefail
+          # create-pull-request only applies `draft` when it pushes or creates the PR;
+          # an unchanged branch would leave a previously ready PR mergeable.
+          pr_number="$(gh pr list --repo "${GITHUB_REPOSITORY}" --head "${BRANCH}" --state open --json number --jq '.[0].number // empty')"
+          [[ -n "${pr_number}" ]] || exit 0
+          is_draft="$(gh pr view "${pr_number}" --repo "${GITHUB_REPOSITORY}" --json isDraft --jq '.isDraft')"
+          if [[ "${is_draft}" != "true" ]]; then
+            gh pr ready "${pr_number}" --repo "${GITHUB_REPOSITORY}" --undo
+          fi
