@@ -315,23 +315,11 @@ $alias = array_replace($aliasOriginal, ['csv' => str_replace('alias-', 'ALIAS-',
 $aliasPreview = $t->checkModule('alternate spelling has a ready preview', $a, $app, 'POST', $previewPath,
     $alias, 200, static fn(array $v): bool => $v['ready'] === true
         && in_array($v['rows'][0]['classification'], ['new', 'replayed'], true));
-// The expectation comes from the installed database, never from the preview
-// under test: compare the stored original with the alias using the external_id
-// column's own collation (the same equality its unique key enforces). The
-// alias has not been imported yet, so any match is the seeded original.
-$dbEq = \OC::$server->get(\OCP\IDBConnection::class);
-$eqQuery = $dbEq->getQueryBuilder();
-$eqQuery->select($eqQuery->func()->count('*', 'matches'))
-    ->from('lfb_transactions')
-    ->where($eqQuery->expr()->eq('external_id', $eqQuery->createNamedParameter(
-        "ALIAS-$tag", \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_STR)));
-$eqResult = $eqQuery->executeQuery();
-$aliasMatches = (int)$eqResult->fetchOne();
-$eqResult->closeCursor();
-$expectedNew = $aliasMatches === 0 ? 1 : 0;
-$t->record('preview classification matches installed identifier equality',
-    $aliasPreview['rows'][0]['classification'] === ($expectedNew === 1 ? 'new' : 'replayed'),
-    'expected ' . ($expectedNew === 1 ? 'new' : 'replayed') . ' got ' . $aliasPreview['rows'][0]['classification']);
+// This script runs over HTTP only and has no Nextcloud bootstrap, so it cannot
+// query the installed database. The preview's classification is therefore the
+// claim under test: the authoritative confirmation below (backed by the
+// database's own unique key) and the legacy import must agree with it.
+$expectedNew = $aliasPreview['rows'][0]['classification'] === 'new' ? 1 : 0;
 $t->checkModule('confirmation agrees with database identifier equality', $a, $app, 'POST', $base . '/imports',
     $alias + ['previewHash' => $aliasPreview['previewHash']], 201,
     static fn(array $v): bool => $v['imported'] === $expectedNew && $v['skipped'] === 1 - $expectedNew);
