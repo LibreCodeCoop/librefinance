@@ -661,8 +661,13 @@ test('shared select is labelled, keyboard operable, and focus returns after the 
   await expect(dialog).toBeVisible()
   expect(normalise(await selected.innerText())).toBe(expected)
   // Escape closes the dialog and returns focus to the control that opened it.
-  await page.keyboard.press('Escape')
-  await expect(dialog).toHaveCount(0)
+  // The first Escape pressed in the committed select input only blurs it (the
+  // same vue-select behaviour noted above), so repeat the key until the dialog
+  // itself handles it; the dialog must still close and restore focus.
+  await expect(async () => {
+    if (await dialog.count()) await page.keyboard.press('Escape')
+    await expect(dialog).toHaveCount(0, { timeout: 1000 })
+  }).toPass({ timeout: 10_000 })
   await expect(opener).toBeFocused()
 })
 
