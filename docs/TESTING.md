@@ -239,11 +239,29 @@ abaixo é manual e reutiliza as mesmas instalações isoladas.
    comparação e o motor/versões usados. Combinações não executadas devem
    ser declaradas como não verificadas, não como suportadas.
 
-Lacunas conhecidas: automação do passo 3–5 em CI e fixtures sintéticas de
-lançamentos, obrigações e evidências de extrato no seed de upgrade
-dependem de alterar `tests/ci/upgrade-import.sh` e de novos arquivos de
-teste, fora do escopo desta alteração. Os critérios de aceite do issue #202
-sobre restauração real automatizada seguem, portanto, **pendentes**.
+Fixture sintética já existente para os registros financeiros: o cenário
+`LF_UPGRADE_SCENARIO=saas` de `tests/ci/upgrade-import.sh` usa
+`tests/ci/upgrade-saas-seed.php` (dois livros independentes, lançamentos com
+chaves de idempotência `upgrade-saas-receipt`/`upgrade-saas-expense`, um
+estorno, linhas de extrato casadas e pendentes, fatura com obrigação vinculada
+e liquidada, concessões individual e de grupo e logotipo com SHA-256
+conhecido) e `tests/ci/upgrade-saas-snapshot.php`, que emite, ordenadas e
+comparáveis byte a byte, todas as linhas de livros, contas, lançamentos,
+lançamentos contábeis, concessões, auditoria, extratos, faturas, obrigações e
+liquidações. Para o ensaio, use esse snapshot (com `LF_SYNTHETIC_SAAS_UPGRADE=yes`
+e `LF_UPGRADE_PHASE=before`) como saída de referência do passo 2 e repita-o na
+instância restaurada. Ele cobre todos os livros do banco, não um livro por
+vez; as colunas de perfil de contato aditivas são tratadas no próprio script.
+Os valores esperados (por exemplo 12345 e 345 centavos) vêm do seed e devem
+ser recalculados de forma independente, não lidos do resultado a verificar.
+
+Lacunas conhecidas, **ainda pendentes**: não há automação de CI para os
+passos 3–5 (backup, restauração em instância separada e comparação pós-
+restauração), e `upgrade-import.sh` não foi alterado para executá-los. Nenhum
+ensaio de restauração foi executado por esta alteração, e nenhuma combinação
+de motor de banco (SQLite, PostgreSQL, MariaDB) está declarada como
+verificada para restauração; cada uma deve ser registrada no passo 6 somente
+depois de executada.
 
 ## Contratos OpenAPI
 
