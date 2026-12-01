@@ -316,10 +316,18 @@ $aliasPreview = $t->checkModule('alternate spelling has a ready preview', $a, $a
     $alias, 200, static fn(array $v): bool => $v['ready'] === true
         && in_array($v['rows'][0]['classification'], ['new', 'replayed'], true));
 // This script runs over HTTP only and has no Nextcloud bootstrap, so it cannot
-// query the installed database. The preview's classification is therefore the
-// claim under test: the authoritative confirmation below (backed by the
-// database's own unique key) and the legacy import must agree with it.
-$expectedNew = $aliasPreview['rows'][0]['classification'] === 'new' ? 1 : 0;
+// query the installed database. The expectation is therefore declared
+// independently of the preview: CI states the installed identifier equality
+// (LF_STATEMENT_ID_EQUALITY=binary|case-insensitive; default binary, which is
+// what Nextcloud creates). The preview, confirmation and legacy import must
+// all agree with that declaration, so a wrong "replayed" classification fails.
+$declaredEquality = getenv('LF_STATEMENT_ID_EQUALITY') ?: 'binary';
+$t->record('declared identifier equality is a known setting',
+    in_array($declaredEquality, ['binary', 'case-insensitive'], true), $declaredEquality);
+$expectedNew = $declaredEquality === 'case-insensitive' ? 0 : 1;
+$t->record('preview classification matches declared identifier equality',
+    $aliasPreview['rows'][0]['classification'] === ($expectedNew ? 'new' : 'replayed'),
+    'classification ' . $aliasPreview['rows'][0]['classification']);
 $t->checkModule('confirmation agrees with database identifier equality', $a, $app, 'POST', $base . '/imports',
     $alias + ['previewHash' => $aliasPreview['previewHash']], 201,
     static fn(array $v): bool => $v['imported'] === $expectedNew && $v['skipped'] === 1 - $expectedNew);
