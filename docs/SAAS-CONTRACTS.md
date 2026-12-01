@@ -218,7 +218,8 @@ independently observed; no job was skipped or absent in that report.
 | Chromium browser shards 1/3, 2/3, 3/3 | success (reported); shard 2/3 listed `saas-finance-request-context.spec.mjs`, spec-level result not shown |
 | Frontend unit tests (`finance-request-context.test.mjs`) | unrecorded |
 
-Still unevidenced: the spec-level result of
+Still unevidenced: the individual server-side stale-context assertion results
+(`saas-access.php:1323-1328` and the N05 cases), the spec-level result of
 `saas-finance-request-context.spec.mjs` and the frontend unit test execution
 (client-side stale context), independent review, REUSE/SPDX and signed DCO.
 **The parent closes only when all its criteria and the required
@@ -296,9 +297,10 @@ results for the exact integrated revision. Optional fiscal draft cases in
 `LF_WITH_EXTENSIONS=1` and the optional app installed; the `integrated` job is
 wired to provide both. A skipped case is never recorded as passed.
 
-Still unevidenced before parent #11 can close: client-side stale context
-(spec-level result and frontend unit test execution), independent review,
-REUSE/SPDX and signed DCO.
+Still unevidenced before parent #11 can close: the individual server-side
+stale-context assertion results (`saas-access.php:1323-1328` and the N05
+cases), client-side stale context (spec-level result and frontend unit test
+execution), independent review, REUSE/SPDX and signed DCO.
 
 ### Explicit financial environment selection
 
