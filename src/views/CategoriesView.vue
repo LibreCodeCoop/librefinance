@@ -158,18 +158,23 @@ async function dimRun(work) {
   finally { dimWorking.value = false }
 }
 function openDimensionDefinition() {
+  if (dimWorking.value) return
   dimDefinitionForm.value = { code: '', label: '' }
   dimProblem.value = ''
   dimDialogGeneration++
   dimDialog.value = 'definition'
 }
+let dimValueTargetId = ''
 function openDimensionValue() {
+  if (dimWorking.value) return
+  dimValueTargetId = dimSelected.value
   dimValueForm.value = { code: '', label: '', parentId: '', effectiveFrom: '', effectiveTo: '' }
   dimProblem.value = ''
   dimDialogGeneration++
   dimDialog.value = 'value'
 }
 function openDimensionRelabel(value) {
+  if (dimWorking.value) return
   dimRelabelForm.value = { id: value.id, label: value.label, revision: value.revision,
     parentId: value.parentId || '' }
   dimProblem.value = ''
@@ -189,7 +194,7 @@ const saveDimensionValue = () => dimRun(async () => {
   if (form.effectiveFrom) body.effectiveFrom = form.effectiveFrom
   if (form.effectiveTo) body.effectiveTo = form.effectiveTo
   await financeApi('librefinance', Number(activeId.value),
-    '/dimensions/' + encodeURIComponent(dimSelected.value) + '/values', 'POST', body)
+    '/dimensions/' + encodeURIComponent(dimValueTargetId || dimSelected.value) + '/values', 'POST', body)
   await loadDimensionDefinitions()
   await loadDimensionValues()
 })
