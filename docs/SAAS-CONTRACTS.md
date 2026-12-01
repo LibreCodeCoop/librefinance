@@ -230,6 +230,22 @@ assertions added above are **executable but NOT RUN** in this handoff; they
 count as evidence only after a real CI run of the exact integrated revision.
 The same applies to the earlier assertions in this table.
 
+Static re-audit against main `ff0cac83fd5aacdf1be6612caad539292d2dab2b`
+(integrated PRs #227, #235 and #239; #239 head
+`d661570b662712875f1a30f2b13fb29c3aa5ca2a`, merge
+`15fa0f03abd11a7e787d2a4253da53633cb04393`). This was source inspection only;
+no test or CI job was run for it, so every row above and below remains **NOT
+RUN** for that revision. Findings: the cross-environment, suspension, group
+removal and recovery assertions listed above are present in
+`tests/integration/saas-native-subadmin.php`, and multiple workspaces inside
+one environment are exercised by `tests/integration/saas-access.php` (A1/A2),
+so no duplicate assertion was added. The upgrade fixtures cannot populate
+SaaS environments, workspaces, bindings or grants before upgrade, because those
+tables do not exist in the historical schema; the post-upgrade check only
+asserts they stay empty. Preservation of populated SaaS state across a schema
+upgrade therefore remains **missing**, as does any recorded per-database
+result.
+
 Still **missing** and not claimed: optional fiscal draft suspension coverage
 requires the optional app to be installed (`saas-access.php` covers it only when
 present; a missing optional app is not a passing test); fresh and historical
