@@ -709,6 +709,9 @@ foreach ($apps as $app) {
             ];
         }
         foreach ($parse($query[$key] ?? '')['properties'] as $variable => $type) {
+            if ($key === 'librefinance:fiscalPeriod#index' && $variable === 'afterId') {
+                $type['minimum'] = 0; // Initial cursor is 0 (controller default).
+            }
             $parameters[] = [
                 'name' => $variable, 'in' => 'query',
                 'required' => in_array($variable, $parse($query[$key])['required'], true),
