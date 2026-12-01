@@ -189,7 +189,9 @@ abaixo é manual e reutiliza as mesmas instalações isoladas.
    `tests/ci`, volumes únicos) e crie, pela API, ao menos dois livros com
    lançamentos, obrigações, evidências de extrato, mapeamentos de importação
    e concessões (incluindo uma revogada). Use apenas valores sintéticos
-   determinísticos.
+   determinísticos. O snapshot histórico do passo 2 só cobre a conta com
+   código `UPG_BANK_A`: use esse código na conta histórica a comparar; contas
+   com outros códigos devem ser comparadas pela referência independente.
 2. **Referência independente antes do backup.** Calcule fora da aplicação
    (não a partir do resultado a verificar) IDs, referências, saldos em
    centavos exatos por livro e hashes SHA-256 das evidências originais. Para
@@ -202,8 +204,13 @@ abaixo é manual e reutiliza as mesmas instalações isoladas.
    Nextcloud e do aplicativo.
 4. **Restauração separada.** Restaure em outra instância/volume, nunca sobre
    a original, com as mesmas versões; execute `occ upgrade` somente se a
-   versão do código diferir. Não faça rollback destrutivo de registros não
-   relacionados.
+   versão do código diferir. No `config/config.php` restaurado, aponte
+   `dbhost`, `dbname` e `datadirectory` para o banco e o volume restaurados e
+   confirme com `occ config:list system` antes do passo 5 (senão a
+   comparação lê a origem e a gravação de idempotência pode alterá-la).
+   Execute `occ maintenance:mode --off` na instância restaurada antes das
+   verificações, inclusive quando `occ upgrade` for dispensado. Não faça
+   rollback destrutivo de registros não relacionados.
 5. **Comparação.** Na instância restaurada confirme: o snapshot de linhas é
    idêntico; contagens, saldos exatos e hashes das evidências coincidem com
    a referência do passo 2; proprietários e concessões ativas/revogadas
