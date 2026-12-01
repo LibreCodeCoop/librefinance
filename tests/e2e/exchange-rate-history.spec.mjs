@@ -212,4 +212,29 @@ test('dated currency selection previews an explicit immutable quote without post
   expect(await request('GET', '/journals', 200)).toEqual(before.journals)
   expect(await request('GET', '/accounts', 200)).toEqual(before.accounts)
   expect(await request('GET', '/exchange-rates', 200)).toEqual(before.rates)
+
+  // A stale selection whose quote is absent must fail closed, not preview.
+  const absentId = Math.max(first.id, second.id, later.id, imported.id, wrongPair.id,
+    ...before.rates.rates.map(rate => rate.id)) + 1_000_000
+  expect(await request('GET', '/exchange-rates/' + absentId + '/preview?sourceMinor=1', 404))
+    .toEqual({ error: 'exchange_rate_not_found' })
+  await page.goto(route)
+  await row(first).getByRole('button', { name: 'Preview conversion', exact: true }).click()
+  await amount.fill('1')
+  await page.route('**/exchange-rates/' + first.id + '/preview?*', r =>
+    r.continue({ url: r.request().url().replace('/exchange-rates/' + first.id + '/', '/exchange-rates/' + absentId + '/') }))
+  try {
+    const missing = page.waitForResponse(r => r.url().includes('/exchange-rates/' + absentId + '/preview'))
+    await calculate.click()
+    expect((await missing).status()).toBe(404)
+    await expect(preview).toBeHidden()
+    await expect(preview.getByTestId('lf-fx-preview-result')).toHaveCount(0)
+    await expect(page.locator('[data-rate-id]')).toHaveCount(0)
+    await expect(page.getByRole('alert')).toBeVisible()
+    await expect(page.getByText('No matching exchange rates', { exact: true })).toHaveCount(0)
+  } finally {
+    await page.unroute('**/exchange-rates/' + first.id + '/preview?*')
+  }
+  expect(await request('GET', '/journals', 200)).toEqual(before.journals)
+  expect(await request('GET', '/accounts', 200)).toEqual(before.accounts)
 })

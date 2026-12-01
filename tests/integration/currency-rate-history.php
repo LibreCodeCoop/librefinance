@@ -158,6 +158,24 @@ $future = $t->check('record future dated evidence independently of selection', $
     array_replace($payload, ['effectiveOn' => '2026-11-25', 'sourceRef' => 'future-' . $tag]), 200);
 $wrongPair = $t->check('record different pair evidence', $a, 'POST', $path,
     array_replace($payload, ['targetCurrency' => 'USD', 'sourceRef' => 'other-pair-' . $tag]), 200);
+
+// Absence is derived from this fixture: well above every quote ID it created.
+$knownIds = array_merge($expected, [$id, (int)$future['rate']['id'], (int)$wrongPair['rate']['id']]);
+$absentId = max($knownIds) + 1000000;
+$absentPreview = $path . '/' . $absentId . '/preview';
+$notFound = static fn(array $r): bool => $r === ['error' => 'exchange_rate_not_found'];
+$t->check('absent quote ID in authorized workspace is not found', $a, 'GET',
+    $absentPreview . '?sourceMinor=1000', null, 404, $notFound);
+$t->check('absent quote ID is not found for dated selection', $a, 'GET',
+    $absentPreview . '?sourceMinor=1000&' . $query, null, 404, $notFound);
+$t->check('future quote is not valid for earlier selected date', $a, 'GET',
+    $path . '/' . (int)$future['rate']['id'] . '/preview?sourceMinor=1000&' . $query, null, 404, $notFound);
+$t->check('wrong-pair quote is not valid for selected pair', $a, 'GET',
+    $path . '/' . (int)$wrongPair['rate']['id'] . '/preview?sourceMinor=1000&' . $query, null, 404, $notFound);
+$t->check('absent quote preview never changes journals', $a, 'GET', $root . '/journals', null, 200,
+    static fn(array $r): bool => $r === $beforeSelection);
+$t->check('absent quote preview never changes accounting balances', $a, 'GET', $root . '/accounts', null, 200,
+    static fn(array $r): bool => $r === $chart);
 $imported = $t->check('record older imported evidence', $a, 'POST', $path,
     array_replace($payload, ['effectiveOn' => '2026-11-23', 'sourceType' => 'imported',
         'sourceRef' => 'imported-' . $tag]), 200);
