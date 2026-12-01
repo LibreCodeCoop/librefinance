@@ -101,6 +101,118 @@ async function share() {
   else await shareGroup()
   if (!w.error.value) shareDialog.value=''
 }
+// Accounting period definitions (administrators only). They never lock or block posting.
+const fiscalYears = ref([])
+const fiscalLoaded = ref(false)
+const fiscalProblem = ref('')
+const fiscalBusy = ref(false)
+const fiscalForm = ref(null)
+const fiscalDelete = ref(null)
+let fiscalRequest = 0
+const fiscalMessages = {
+  fiscal_year_overlap: () => t('librefinance', 'The dates overlap another fiscal year.'),
+  fiscal_period_overlap: () => t('librefinance', 'The dates overlap another period.'),
+  fiscal_key_conflict: () => t('librefinance', 'This key is already used in the workspace.'),
+  fiscal_year_not_draft: () => t('librefinance', 'A prepared year is read-only. Return it to draft to change it.'),
+  fiscal_year_not_prepared: () => t('librefinance', 'The year is not prepared.'),
+  fiscal_year_not_contiguous: () => t('librefinance', 'Periods must cover the whole year without gaps or overlaps.'),
+  fiscal_period_outside_year: () => t('librefinance', 'The dates must stay inside the fiscal year.'),
+  fiscal_period_limit: () => t('librefinance', 'The year has reached the period limit.'),
+  invalid_fiscal_date: () => t('librefinance', 'Use valid calendar dates.'),
+  invalid_fiscal_range: () => t('librefinance', 'The end date must not be before the start date.'),
+  invalid_fiscal_key: () => t('librefinance', 'Use lowercase letters, digits, dots, hyphens or underscores for the key.'),
+  invalid_fiscal_label: () => t('librefinance', 'Enter a label of up to 120 characters.'),
+  revision_conflict: () => t('librefinance', 'The definitions changed. The list was refreshed; review it and try again.'),
+}
+const fiscalError = (e) => {
+  const code = e.response?.data?.error
+  return (fiscalMessages[code]?.() ?? financeError(e))
+}
+async function loadFiscal() {
+  const token = ++fiscalRequest
+  fiscalYears.value = []
+  fiscalLoaded.value = false
+  fiscalProblem.value = ''
+  if (!activeId.value || !manager.value) return
+  const target = Number(activeId.value)
+  try {
+    const years = []
+    let after = 0
+    do {
+      const page = await financeApi('librefinance', target, '/fiscal-years?afterId=' + after)
+      if (token !== fiscalRequest || target !== Number(activeId.value)) return
+      years.push(...page.years)
+      after = page.nextAfterId
+    } while (after !== null && years.length < 500)
+    fiscalYears.value = years
+    fiscalLoaded.value = true
+  } catch (e) {
+    if (token === fiscalRequest) fiscalProblem.value = fiscalError(e)
+  }
+}
+onMounted(loadFiscal)
+watch([activeId, manager], loadFiscal)
+onBeforeUnmount(() => { fiscalRequest++ })
+function openFiscalForm(kind, mode, year, item) {
+  fiscalProblem.value = ''
+  fiscalForm.value = {
+    kind, mode, year, item,
+    key: item?.key ?? '', label: item?.label ?? '',
+    startsOn: item?.startsOn ?? '', endsOn: item?.endsOn ?? '',
+  }
+}
+async function fiscalCall(path, method, body) {
+  if (fiscalBusy.value) return false
+  fiscalBusy.value = true
+  fiscalProblem.value = ''
+  const initiatingForm = fiscalForm.value
+  const initiatingDelete = fiscalDelete.value
+  try {
+    await financeApi('librefinance', activeId.value, path, method, body)
+    await loadFiscal()
+    return true
+  } catch (e) {
+    const message = fiscalError(e)
+    if (e.response?.data?.error === 'revision_conflict') {
+      // Targets hold pre-refresh revisions; require reopening from the refreshed list.
+      // Clear only the dialogs that initiated this request; keep replacements.
+      if (fiscalForm.value === initiatingForm) fiscalForm.value = null
+      if (fiscalDelete.value === initiatingDelete) fiscalDelete.value = null
+      await loadFiscal()
+    }
+    fiscalProblem.value = message
+    return false
+  } finally {
+    fiscalBusy.value = false
+  }
+}
+async function saveFiscalForm() {
+  const f = fiscalForm.value
+  if (!f) return
+  const dates = { startsOn: f.startsOn, endsOn: f.endsOn }
+  let ok
+  if (f.kind === 'year' && f.mode === 'create') {
+    ok = await fiscalCall('/fiscal-years', 'POST', { key: f.key.trim(), label: f.label, ...dates })
+  } else if (f.kind === 'year') {
+    ok = await fiscalCall('/fiscal-years/' + f.item.id, 'PUT',
+      { label: f.label, ...dates, expectedRevision: f.item.revision })
+  } else if (f.mode === 'create') {
+    ok = await fiscalCall('/fiscal-years/' + f.year.id + '/periods', 'POST',
+      { key: f.key.trim(), label: f.label, ...dates, expectedRevision: f.year.revision })
+  } else {
+    ok = await fiscalCall('/fiscal-periods/' + f.item.id, 'PUT',
+      { label: f.label, ...dates, expectedRevision: f.item.revision })
+  }
+  if (ok && fiscalForm.value === f) fiscalForm.value = null
+}
+const prepareFiscalYear = (year) => fiscalCall('/fiscal-years/' + year.id + '/prepare', 'POST', { expectedRevision: year.revision })
+const reopenFiscalYear = (year) => fiscalCall('/fiscal-years/' + year.id + '/reopen', 'POST', { expectedRevision: year.revision })
+async function confirmFiscalDelete() {
+  const target = fiscalDelete.value
+  if (!target) return
+  const path = target.kind === 'year' ? '/fiscal-years/' + target.item.id : '/fiscal-periods/' + target.item.id
+  if (await fiscalCall(path + '?expectedRevision=' + target.item.revision, 'DELETE') && fiscalDelete.value === target) fiscalDelete.value = null
+}
 async function confirmRemoval() {
   if (!removeTarget.value || removing.value) return
   removing.value=true
@@ -173,6 +285,86 @@ async function confirmRemoval() {
       <NcEmptyContent v-else :name="t('librefinance', 'No other access grants')"
         :description="t('librefinance', 'Invite people or groups when you need to collaborate.')" />
     </section>
+    <section v-if="section==='access' && manager" class="lf-surface" data-testid="fiscal-periods">
+      <div class="lf-section-heading"><div><h2>{{ t('librefinance', 'Fiscal periods') }}</h2>
+        <p>{{ t('librefinance', 'Versioned accounting period definitions with inclusive start and end dates. They are separate from bank review periods, due dates and agreement eligibility.') }}</p></div>
+        <div class="lf-header-actions">
+          <NcButton variant="secondary" data-testid="fiscal-year-create" @click="openFiscalForm('year','create')">
+            {{ t('librefinance', 'New fiscal year') }}
+          </NcButton>
+        </div>
+      </div>
+      <NcNoteCard type="info" data-testid="fiscal-notice">
+        {{ t('librefinance', 'Defining or preparing a period does not block posting. Closing locks are not active; existing entries and new entries work exactly as before.') }}
+      </NcNoteCard>
+      <NcNoteCard v-if="fiscalProblem && !fiscalForm && !fiscalDelete" type="error" role="alert">{{ fiscalProblem }}</NcNoteCard>
+      <div v-for="year in fiscalYears" :key="year.id" class="lf-settings-module" :data-fiscal-year="year.key">
+        <div class="lf-module-descriptor">
+          <div><strong>{{ year.label }}</strong>
+            <small>{{ year.startsOn }} – {{ year.endsOn }}</small>
+            <small>{{ year.status === 'draft' ? t('librefinance', 'Draft') : t('librefinance', 'Prepared for closure') }}
+              · {{ year.contiguous ? t('librefinance', 'Periods cover the whole year') : t('librefinance', 'Periods do not yet cover the whole year') }}</small>
+            <table v-if="year.periods.length" class="lf-data-table">
+              <thead><tr><th>{{ t('librefinance', 'Key') }}</th><th>{{ t('librefinance', 'Label') }}</th>
+                <th>{{ t('librefinance', 'Starts on') }}</th><th>{{ t('librefinance', 'Ends on') }}</th>
+                <th>{{ t('librefinance', 'Actions') }}</th></tr></thead>
+              <tbody>
+                <tr v-for="period in year.periods" :key="period.id" :data-fiscal-period="period.key">
+                  <td>{{ period.key }}</td><td>{{ period.label }}</td><td>{{ period.startsOn }}</td><td>{{ period.endsOn }}</td>
+                  <td v-if="year.status === 'draft'">
+                    <NcButton variant="tertiary" @click="openFiscalForm('period','edit',year,period)">{{ t('librefinance', 'Edit') }}</NcButton>
+                    <NcButton variant="tertiary" @click="fiscalDelete={kind:'period',item:period}">{{ t('librefinance', 'Delete') }}</NcButton>
+                  </td>
+                  <td v-else></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+        <div class="lf-header-actions">
+          <template v-if="year.status === 'draft'">
+            <NcButton variant="tertiary" @click="openFiscalForm('year','edit',year,year)">{{ t('librefinance', 'Edit') }}</NcButton>
+            <NcButton variant="secondary" @click="openFiscalForm('period','create',year)">{{ t('librefinance', 'Add period') }}</NcButton>
+            <NcButton variant="primary" :disabled="fiscalBusy || !year.contiguous" data-testid="fiscal-year-prepare"
+              @click="prepareFiscalYear(year)">{{ t('librefinance', 'Prepare for closure') }}</NcButton>
+            <NcButton variant="tertiary" data-testid="fiscal-year-delete" @click="fiscalDelete={kind:'year',item:year}">{{ t('librefinance', 'Delete') }}</NcButton>
+          </template>
+          <NcButton v-else variant="secondary" :disabled="fiscalBusy" @click="reopenFiscalYear(year)">
+            {{ t('librefinance', 'Return to draft') }}
+          </NcButton>
+        </div>
+      </div>
+      <NcEmptyContent v-if="fiscalLoaded && !fiscalYears.length" :name="t('librefinance', 'No fiscal years defined')"
+        :description="t('librefinance', 'Create a fiscal year, then add contiguous periods inside it.')" />
+    </section>
+    <NcDialog content-classes="lf-finance-dialog-content" :open="Boolean(fiscalForm)"
+      :name="fiscalForm?.kind === 'year' ? (fiscalForm.mode === 'create' ? t('librefinance', 'New fiscal year') : t('librefinance', 'Edit fiscal year')) : (fiscalForm?.mode === 'create' ? t('librefinance', 'Add period') : t('librefinance', 'Edit period'))"
+      @update:open="fiscalForm = $event ? fiscalForm : null">
+      <form v-if="fiscalForm" class="lf-dialog-form" @submit.prevent="saveFiscalForm">
+        <NcTextField v-if="fiscalForm.mode === 'create'" v-model="fiscalForm.key" :label="t('librefinance', 'Key')" required />
+        <NcTextField v-model="fiscalForm.label" :label="t('librefinance', 'Label')" required />
+        <NcTextField v-model="fiscalForm.startsOn" type="date" :label="t('librefinance', 'Starts on')" required />
+        <NcTextField v-model="fiscalForm.endsOn" type="date" :label="t('librefinance', 'Ends on')" required />
+        <NcNoteCard v-if="fiscalProblem" type="error" role="alert">{{ fiscalProblem }}</NcNoteCard>
+        <div class="lf-form-actions">
+          <NcButton variant="tertiary" @click="fiscalForm = null">{{ t('librefinance', 'Cancel') }}</NcButton>
+          <NcButton variant="primary" type="submit" :disabled="fiscalBusy">{{ t('librefinance', 'Save') }}</NcButton>
+        </div>
+      </form>
+    </NcDialog>
+    <NcDialog content-classes="lf-finance-dialog-content" :open="Boolean(fiscalDelete)" :name="t('librefinance', 'Delete definition')"
+      @update:open="fiscalDelete = $event ? fiscalDelete : null">
+      <div v-if="fiscalDelete" class="lf-dialog-form">
+        <p>{{ t('librefinance', 'Delete the definition {name}? Posted entries are not affected.', { name: fiscalDelete.item.label }, { escape: false, sanitize: false }) }}</p>
+        <NcNoteCard v-if="fiscalProblem" type="error" role="alert">{{ fiscalProblem }}</NcNoteCard>
+        <div class="lf-form-actions">
+          <NcButton variant="tertiary" @click="fiscalDelete = null">{{ t('librefinance', 'Cancel') }}</NcButton>
+          <NcButton variant="error" :disabled="fiscalBusy" data-testid="fiscal-delete-confirm" @click="confirmFiscalDelete">
+            {{ t('librefinance', 'Delete') }}
+          </NcButton>
+        </div>
+      </div>
+    </NcDialog>
     <section v-if="section==='fields'" class="lf-surface">
       <FieldStudioManager />
     </section>
