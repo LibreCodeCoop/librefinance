@@ -101,21 +101,34 @@ function dimParentLabel(value) {
 async function loadDimensionDefinitions() {
   dimProblem.value = ''
   try {
-    const data = await financeApi('librefinance', Number(activeId.value), '/dimensions')
-    dimDefinitions.value = data.definitions || []
+    // Load every bounded page so any definition can be selected and has metadata.
+    const all = []
+    let after = null
+    for (let page = 0; page < 100; page++) {
+      const data = await financeApi('librefinance', Number(activeId.value),
+        '/dimensions' + (after ? '?afterId=' + Number(after) : ''))
+      all.push(...(data.definitions || []))
+      after = data.nextAfterId || null
+      if (!after) break
+    }
+    dimDefinitions.value = all
     if (!dimDefinitions.value.some(d => d.id === dimSelected.value)) {
       dimSelected.value = dimDefinitions.value[0]?.id || ''
     }
   } catch (e) { dimProblem.value = financeError(e) }
 }
+let dimValueRequest = 0
 async function loadDimensionValues(more = false) {
   dimProblem.value = ''
+  const request = ++dimValueRequest
   if (!dimSelected.value) { dimValues.value = []; dimNextAfterId.value = null; return }
+  if (!more) { dimValues.value = []; dimNextAfterId.value = null }
   try {
     const query = '?includeArchived=' + (dimIncludeArchived.value ? 1 : 0)
       + (more && dimNextAfterId.value ? '&afterId=' + Number(dimNextAfterId.value) : '')
     const data = await financeApi('librefinance', Number(activeId.value),
       '/dimensions/' + encodeURIComponent(dimSelected.value) + '/values' + query)
+    if (request !== dimValueRequest) return
     dimValues.value = more ? [...dimValues.value, ...(data.values || [])] : (data.values || [])
     dimNextAfterId.value = data.nextAfterId || null
   } catch (e) { dimProblem.value = financeError(e) }
@@ -164,6 +177,7 @@ const saveDimensionValue = () => dimRun(async () => {
   if (form.effectiveTo) body.effectiveTo = form.effectiveTo
   await financeApi('librefinance', Number(activeId.value),
     '/dimensions/' + encodeURIComponent(dimSelected.value) + '/values', 'POST', body)
+  await loadDimensionDefinitions()
   await loadDimensionValues()
 })
 const saveDimensionRelabel = () => dimRun(async () => {
@@ -171,6 +185,7 @@ const saveDimensionRelabel = () => dimRun(async () => {
   const body = { label: form.label.trim(), expectedRevision: form.revision }
   if (form.parentId) body.parentId = Number(form.parentId)
   await financeApi('librefinance', Number(activeId.value), '/dimension-values/' + Number(form.id), 'PUT', body)
+  await loadDimensionDefinitions()
   await loadDimensionValues()
 })
 const toggleDefinitionArchive = () => dimRun(async () => {
@@ -186,6 +201,7 @@ const toggleDimensionArchive = value => dimRun(async () => {
   await financeApi('librefinance', Number(activeId.value),
     '/dimension-values/' + Number(value.id) + '/archive', 'PUT',
     { archived: value.status !== 'archived', expectedRevision: value.revision })
+  await loadDimensionDefinitions()
   await loadDimensionValues()
 })
 </script>
