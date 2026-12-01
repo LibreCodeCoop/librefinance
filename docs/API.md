@@ -85,7 +85,7 @@ Resposta 201: objeto de item com id, sku, name, kind, unit_price_minor, currency
 `PUT /spaces/1/items/{itemId}`: atualização com sku, name, kind, unitPriceMinor, description e active.
 
 Unidade e preços separados (mapeamento `catalog-item-pricing.v1`), todos opcionais em `POST` e `PUT`:
-`unitCode` (até 16 caracteres `A-Z 0-9 . _ -`, normalizado para maiúsculas), `unitLabel` (até 40 caracteres, sem controles),
+`unitCode` (até 16 caracteres `A-Z 0-9 . _ -`, normalizado para maiúsculas), `unitLabel` (texto aparado de até 40 pontos de código Unicode, sem caracteres de controle),
 `salePriceMinor` e `purchasePriceMinor` (inteiros em centavos, 0 a 9000000000000, na moeda do espaço).
 `unitPriceMinor` continua sendo o preço legado e obrigatório; não é copiado para os preços de venda/compra.
 Semântica: `null` na resposta significa ausente (itens anteriores à migração permanecem com `null`); `0` é gratuito explícito.

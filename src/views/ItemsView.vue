@@ -56,7 +56,9 @@ const searchProblem = ref('')
 let searchSequence = 0
 let searchTimer = null
 const localSort = useLoadedSort('')
-const shownItems = computed(() => localSort.order(searchTerm.value ? searchResults.value : items.value))
+// Sort Unit by what the table displays (label, else code); missing sorts last.
+const sortAccessors = { unit_label: row => row.unit_label || row.unit_code || null }
+const shownItems = computed(() => localSort.order(searchTerm.value ? searchResults.value : items.value, sortAccessors))
 async function loadSearch(append = false) {
   const term = searchTerm.value.trim().slice(0, 120)
   const token = ++searchSequence
@@ -141,8 +143,9 @@ function openItem(row, event) {
     unitCode: row.unit_code || '', unitLabel: row.unit_label || '',
     salePrice: priceText(row.sale_price_minor, row), purchasePrice: priceText(row.purchase_price_minor, row),
   }
-  baseline.value = { unitCode: form.value.unitCode, unitLabel: form.value.unitLabel,
-    salePrice: form.value.salePrice, purchasePrice: form.value.purchasePrice }
+  // Original stored values (exact minor units, null = missing) for change detection.
+  baseline.value = { unitCode: row.unit_code ?? null, unitLabel: row.unit_label ?? null,
+    salePriceMinor: row.sale_price_minor ?? null, purchasePriceMinor: row.purchase_price_minor ?? null }
   problem.value = ''
   dialog.value = true
 }
@@ -189,10 +192,16 @@ function pricingPayload() {
     return out
   }
   const b = baseline.value
-  if (f.unitCode !== b.unitCode) out.unitCode = all.unitCode()
-  if (f.unitLabel !== b.unitLabel) out.unitLabel = all.unitLabel()
-  if (f.salePrice !== b.salePrice) out.salePriceMinor = all.salePriceMinor()
-  if (f.purchasePrice !== b.purchasePrice) out.purchasePriceMinor = all.purchasePriceMinor()
+  // Compare parsed numbers to stored minor units, so equivalent text ("15,0" vs
+  // "15,00") is unchanged while null (missing) and 0 (free) stay distinct.
+  for (const [key, read, stored] of [
+    ['unitCode', all.unitCode, b.unitCode], ['unitLabel', all.unitLabel, b.unitLabel],
+    ['salePriceMinor', all.salePriceMinor, b.salePriceMinor],
+    ['purchasePriceMinor', all.purchasePriceMinor, b.purchasePriceMinor],
+  ]) {
+    const value = read()
+    if (value !== stored) out[key] = value
+  }
   return out
 }
 async function save() {
@@ -205,7 +214,7 @@ async function save() {
     const data = {
       sku: form.value.sku.trim(), name: form.value.name.trim(), kind: form.value.kind,
       description: form.value.description.trim() || null,
-      unitPriceMinor: w.parseMoney(form.value.price, editingItem.value),
+      unitPriceMinor: parseContextMoney(form.value.price, w.space.value, [editingItem.value], { allowZero: true }),
       active: form.value.active, customFields: form.value.customFields,
       ...pricingPayload(),
     }
@@ -298,20 +307,20 @@ async function save() {
       @update:open="!$event && closeDialog(true)">
       <form class="lf-dialog-form" @submit.prevent="save" @keydown.esc.stop="handleDialogEscape">
         <NcNoteCard v-if="problem" type="error" role="alert">{{ problem }}</NcNoteCard>
-        <NcTextField v-model="form.name" :label="t('librefinance', 'Name')" required maxlength="160" :disabled="viewing" />
-        <NcTextField v-model="form.sku" :label="t('librefinance', 'Code/SKU')" maxlength="48" required :disabled="viewing" />
-        <LfSelect id="lf-item-kind" v-model="form.kind" :options="itemKinds" :label="t('librefinance', 'Type')" :disabled="viewing" />
-        <NcTextField v-model="form.unitCode" :label="t('librefinance', 'Unit code')" maxlength="16" :disabled="viewing" />
-        <NcTextField v-model="form.unitLabel" :label="t('librefinance', 'Unit')" maxlength="40" :disabled="viewing" />
+        <NcTextField v-model="form.name" :label="t('librefinance', 'Name')" required maxlength="160" :disabled="viewing || working" />
+        <NcTextField v-model="form.sku" :label="t('librefinance', 'Code/SKU')" maxlength="48" required :disabled="viewing || working" />
+        <LfSelect id="lf-item-kind" v-model="form.kind" :options="itemKinds" :label="t('librefinance', 'Type')" :disabled="viewing || working" />
+        <NcTextField v-model="form.unitCode" :label="t('librefinance', 'Unit code')" maxlength="16" :disabled="viewing || working" />
+        <NcTextField v-model="form.unitLabel" :label="t('librefinance', 'Unit')" maxlength="40" :disabled="viewing || working" />
         <NcTextField v-model="form.price" :label="t('librefinance', 'Unit price')" :placeholder="w.amountInput(0, editingItem)"
-          inputmode="decimal" required :disabled="viewing" />
+          inputmode="decimal" required :disabled="viewing || working" />
         <NcTextField v-model="form.salePrice" :label="t('librefinance', 'Sale price')" :placeholder="w.amountInput(0, editingItem)"
-          inputmode="decimal" :disabled="viewing" />
+          inputmode="decimal" :disabled="viewing || working" />
         <NcTextField v-model="form.purchasePrice" :label="t('librefinance', 'Purchase price')" :placeholder="w.amountInput(0, editingItem)"
-          inputmode="decimal" :disabled="viewing" />
-        <NcTextArea v-model="form.description" :label="t('librefinance', 'Additional description')" :disabled="viewing" />
+          inputmode="decimal" :disabled="viewing || working" />
+        <NcTextArea v-model="form.description" :label="t('librefinance', 'Additional description')" :disabled="viewing || working" />
         <CustomFieldsPanel v-if="!viewing" :key="activeId + ':items'" v-model="form.customFields" entity-kind="item" />
-        <NcCheckboxRadioSwitch v-if="editId" v-model="form.active" type="checkbox" :disabled="viewing">
+        <NcCheckboxRadioSwitch v-if="editId" v-model="form.active" type="checkbox" :disabled="viewing || working">
           {{ t('librefinance', 'Active record') }}
         </NcCheckboxRadioSwitch>
         <div class="lf-form-actions">

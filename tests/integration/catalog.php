@@ -173,6 +173,17 @@ $expectCatalog('oversized purchase price rejected', static fn() => $catalog->cre
     'product', 1, null, [], ['purchase_price_minor' => 9000000000001]), 'invalid_purchase_price');
 $expectCatalog('invalid unit code rejected', static fn() => $catalog->createItem($id, 'BADC' . $token, 'x',
     'product', 1, null, [], ['unit_code' => 'bad code!']), 'invalid_unit_code');
+// Unit label length counts Unicode code points, not bytes (40 multibyte characters are valid).
+$unicode40 = str_repeat("\u{00E7}", 40);
+$unicodeItem = $catalog->createItem($id, 'UNI-' . $token, 'Unicode unit', 'product', 0, null, [],
+    ['unit_label' => '  ' . $unicode40 . '  ']);
+$t->record('40 multibyte code points accepted and trimmed; legacy zero price stored',
+    $unicodeItem['unit_label'] === $unicode40 && $unicodeItem['unit_price_minor'] === 0
+    && $unicodeItem['sale_price_minor'] === null, 'unicode');
+$expectCatalog('41 multibyte code points rejected', static fn() => $catalog->createItem($id, 'UNJ' . $token, 'x',
+    'product', 1, null, [], ['unit_label' => $unicode40 . "\u{00E7}"]), 'invalid_unit_label');
+$expectCatalog('control character in unit label rejected', static fn() => $catalog->createItem($id, 'UNK' . $token, 'x',
+    'product', 1, null, [], ['unit_label' => "a\nb"]), 'invalid_unit_label');
 $expectCatalog('unknown pricing key rejected', static fn() => $catalog->createItem($id, 'BADD' . $token, 'x',
     'product', 1, null, [], ['currency' => 'USD']), 'invalid_item_pricing');
 $expectCatalog('duplicate SKU rejected through service', static fn() => $catalog->createItem($id,

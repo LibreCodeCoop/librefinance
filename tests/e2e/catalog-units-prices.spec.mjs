@@ -51,13 +51,15 @@ test('catalog items keep unit and sale/purchase prices independent of the legacy
     unitPriceMinor: 1, unitCode: 'bad code!' })).error).toBe('invalid_unit_code')
 
   // An issued-style document keeps its own line values when the catalog changes.
-  const contact = await request('POST', '/contacts', 201, { name: 'Synthetic supplier', kind: 'vendor' })
+  const contact = await request('POST', '/contacts', 201, { name: 'Synthetic supplier', kind: 'both' })
   const invoice = await request('POST', '/invoices', 201, { number: 'CAT-' + token, kind: 'bill',
-    contactId: contact.id, issueOn: '2026-11-20', dueOn: '2026-12-20', country: 'BR',
+    contactId: contact.id, issueOn: '2028-03-20', dueOn: '2028-12-31', country: 'BR',
     lines: [{ description: 'Synthetic product', quantity: 1, unitPriceMinor: 1500 }] })
-  const invoicesBefore = await request('GET', '/invoices', 200)
   expect(invoice.id).toBeTruthy()
+  await request('POST', '/invoices/' + invoice.id + '/issue', 200, {})
+  const invoicesBefore = await request('GET', '/invoices', 200)
   const invoiceBefore = await request('GET', '/invoices/' + invoice.id, 200)
+  expect(invoiceBefore.status).toBe('issued')
   expect(invoiceBefore.lines.length).toBeGreaterThan(0)
   expect(invoiceBefore.lines[0]).toMatchObject({ unit_price_minor: 1500 })
 
@@ -95,6 +97,68 @@ test('catalog items keep unit and sale/purchase prices independent of the legacy
   await expect(dialog).toBeHidden()
   const cleared = (await request('GET', '/items', 200)).items.find(i => i.id === product.id)
   expect(cleared).toMatchObject({ sale_price_minor: 1850, purchase_price_minor: null })
+
+  // Equivalent textual price ("18,5" == 1850) is not a change: a concurrent purchase-price
+  // edit made after the dialog opened is preserved, not overwritten with a stale value.
+  const productBody = extra => ({ sku: 'PRD-' + token, name: 'Synthetic product', kind: 'product',
+    unitPriceMinor: 1000, active: true, ...extra })
+  await row('PRD-' + token).getByRole('button', { name: /Editar|Edit/ }).click()
+  await expect(dialog.getByRole('textbox', { name: /Purchase price|Preço de compra/ })).toHaveValue('')
+  await request('PUT', '/items/' + product.id, 200, productBody({ purchasePriceMinor: 321 }))
+  await dialog.getByRole('textbox', { name: /Sale price|Preço de venda/ }).fill('18,5')
+  await dialog.getByRole('button', { name: 'Salvar cadastro' }).click()
+  await expect(dialog).toBeHidden()
+  const concurrent = (await request('GET', '/items', 200)).items.find(i => i.id === product.id)
+  expect(concurrent).toMatchObject({ sale_price_minor: 1850, purchase_price_minor: 321 })
+  await request('PUT', '/items/' + product.id, 200, productBody({ purchasePriceMinor: null }))
+
+  // Legacy unit price accepts an explicit zero; sale price is untouched.
+  await row('SRV-' + token).getByRole('button', { name: /Editar|Edit/ }).click()
+  await dialog.getByRole('textbox', { name: /Unit price|Preço unitário/ }).fill('0,00')
+  await dialog.getByRole('button', { name: 'Salvar cadastro' }).click()
+  await expect(dialog).toBeHidden()
+  const zeroLegacy = (await request('GET', '/items', 200)).items.find(i => i.id === service.id)
+  expect(zeroLegacy).toMatchObject({ unit_price_minor: 0, sale_price_minor: 2500, purchase_price_minor: null })
+
+  // Unit label length counts Unicode code points: 40 accepted, 41 rejected.
+  const unicode40 = 'ç'.repeat(40)
+  const unicodeItem = await request('POST', '/items', 201, { sku: 'UNI-' + token, name: 'Unicode unit',
+    kind: 'product', unitPriceMinor: 1, unitLabel: unicode40 })
+  expect(unicodeItem.unit_label).toBe(unicode40)
+  expect((await request('POST', '/items', 422, { sku: 'UNJ-' + token, name: 'Unicode unit',
+    kind: 'product', unitPriceMinor: 1, unitLabel: unicode40 + 'ç' })).error).toBe('invalid_unit_label')
+
+  // Unit sorts by the displayed label, falling back to the code; missing units sort last.
+  const codeOnly = await request('POST', '/items', 201, { sku: 'COD-' + token, name: 'Code only item',
+    kind: 'product', unitPriceMinor: 1, unitCode: 'AA' })
+  expect(codeOnly.unit_label).toBeNull()
+  await page.reload()
+  await goToView(page, 'Produtos e serviços')
+  await page.getByRole('columnheader', { name: /^(Unit|Unidade)$/ }).getByRole('button').click()
+  const order = await page.locator('[data-item-sku]').evaluateAll(rows => rows.map(r => r.getAttribute('data-item-sku')))
+  // Displayed units: code "AA", label "çççç…", "Hour", "Unit".
+  expect(order.slice(0, 4)).toEqual(['COD-' + token, 'UNI-' + token, 'SRV-' + token, 'PRD-' + token])
+  expect(order.slice(4).sort()).toEqual(['ARC-' + token, 'LEG-' + token].sort())
+
+  // While a save is pending, every editable price field is disabled.
+  let release
+  const held = new Promise(resolve => { release = resolve })
+  await page.route('**/items/' + codeOnly.id, async route => {
+    if (route.request().method() === 'PUT') await held
+    await route.continue()
+  })
+  await row('COD-' + token).getByRole('button', { name: /Editar|Edit/ }).click()
+  await dialog.getByRole('textbox', { name: /Sale price|Preço de venda/ }).fill('1,00')
+  await dialog.getByRole('button', { name: 'Salvar cadastro' }).click()
+  for (const name of [/Unit price|Preço unitário/, /Sale price|Preço de venda/, /Purchase price|Preço de compra/]) {
+    await expect(dialog.getByRole('textbox', { name })).toBeDisabled()
+  }
+  await expect(dialog.getByRole('button', { name: 'Salvar cadastro' })).toBeDisabled()
+  release()
+  await expect(dialog).toBeHidden()
+  await page.unroute('**/items/' + codeOnly.id)
+  expect((await request('GET', '/items', 200)).items.find(i => i.id === codeOnly.id))
+    .toMatchObject({ sale_price_minor: 100 })
 
   // Legacy item is unchanged by unrelated edits and by the migration (no inferred prices).
   const untouched = (await request('GET', '/items', 200)).items.find(i => i.id === legacy.id)
