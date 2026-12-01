@@ -885,8 +885,12 @@ async function textContrast(page, selector, scheme) {
   }, [selector, scheme])
 }
 
-async function openSyntheticMovements(page, handler, { expandNavigation = false } = {}) {
+async function openSyntheticMovements(page, handler, { expandNavigation = false, viewport = null } = {}) {
   await login(page)
+  // Create the workspace at the default width: an expanded narrow-width
+  // navigation overlay would otherwise cover the workspace creation controls.
+  await makeSpace(page, 'personal')
+  if (viewport) await page.setViewportSize(viewport)
   if (expandNavigation) {
     // At narrow widths the top-level navigation starts collapsed.
     const toggle = page.locator('button[aria-controls="app-navigation-vue"]')
@@ -894,7 +898,6 @@ async function openSyntheticMovements(page, handler, { expandNavigation = false 
     if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click()
     await expect(toggle).toHaveAttribute('aria-expanded', 'true')
   }
-  await makeSpace(page, 'personal')
   await page.route(activityRoute, handler)
   await goToView(page, 'Movimentações')
   await expect(page.getByRole('heading', { name: 'Movimentações', exact: true })).toBeVisible()
@@ -935,7 +938,7 @@ test('a denied refresh clears rows and is not presented as a verified empty stat
     : route.fulfill({ json: { items: [syntheticRow()], nextCursor: null } }))
   await expect(page.getByRole('row', { name: /Recebimento sintetico/ })).toBeVisible()
   denied = true
-  await page.getByRole('button', { name: 'Atualizar' }).click()
+  await page.getByRole('button', { name: 'Atualizar', exact: true }).click()
   await expect(page.getByRole('alert').filter({ hasText: 'indisponíveis ou você não tem mais acesso' })).toBeVisible()
   await expect(page.getByRole('row', { name: /Recebimento sintetico/ })).toHaveCount(0)
   await expect(page.locator('.lf-activity-table')).toHaveCount(0)
@@ -977,12 +980,11 @@ test('a verified empty list is an empty state, not an error', async ({ page }) =
 for (const scheme of ['light', 'dark']) {
   test(`status badge and amounts keep readable contrast in ${scheme} mode at 390px`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: scheme })
-    await page.setViewportSize({ width: 390, height: 844 })
     await openSyntheticMovements(page, route => route.fulfill({ json: { items: [
       syntheticRow(),
       syntheticRow({ sourceId: 9002, kind: 'out', state: 'pending', source: 'statement',
         description: 'Pagamento sintetico', amountMinor: 2590 }),
-    ], nextCursor: null } }), { expandNavigation: true })
+    ], nextCursor: null } }), { expandNavigation: true, viewport: { width: 390, height: 844 } })
     await expect(page.locator('.lf-activity-table .lf-state-good')).toBeVisible()
     const selectors = ['.lf-activity-table .lf-state-good', '.lf-activity-table .lf-state-warning',
       '.lf-activity-table .lf-amount-in', '.lf-activity-table .lf-amount-out']

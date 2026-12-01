@@ -6609,7 +6609,7 @@ msgstr "Esta obrigação não está mais disponível para prévia de recorrênci
 msgid "Invalid recurrence options or dates."
 msgstr "Opções ou datas de recorrência inválidas."
 
-#: specialVueFakeDummyForL10nScript.js:7259 /app/src/services/api.js:101
+#: specialVueFakeDummyForL10nScript.js:7259 /app/src/services/api.js:109
 msgid "Financial operation failed"
 msgstr "Falha na operação financeira"
 
@@ -8909,11 +8909,11 @@ msgstr "Versão da prévia do extrato não suportada."
 msgid "Personal and legacy workspaces"
 msgstr "Gestões pessoais e legadas"
 
-#: src/money.js:9
+#: src/money.js:9 /app/src/services/api.js:105
 msgid "Amount outside the permitted limits."
 msgstr "Valor fora dos limites admitidos."
 
-#: src/money.js:27
+#: src/money.js:27 /app/src/services/api.js:104
 msgid "Enter a valid amount with up to two decimal places."
 msgstr "Informe um valor válido com até duas casas decimais."
 

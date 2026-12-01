@@ -98,5 +98,13 @@ export function financeError(error) {
   }
   // The invalid-request guard is a local, already localized message.
   if (!status && error?.message === invalidRequestMessage()) return error.message
+  // Local money parsing (src/money.js) throws these exact localized messages
+  // without a code. Only an error with no HTTP response can carry them.
+  if (!status && !error?.response && [
+    t('librefinance', 'Enter a valid amount with up to two decimal places.'),
+    t('librefinance', 'Amount outside the permitted limits.'),
+  ].includes(error?.message)) {
+    return error.message
+  }
   return t('librefinance', 'Financial operation failed')
 }
