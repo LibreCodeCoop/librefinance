@@ -180,7 +180,8 @@ const parsePrice = (text) => (text.trim() === ''
 function pricingPayload() {
   const f = form.value
   const all = {
-    unitCode: () => f.unitCode.trim() || null, unitLabel: () => f.unitLabel.trim() || null,
+    // ASCII-only uppercase, matching the server's strtoupper(trim()) normalization.
+    unitCode: () => f.unitCode.trim().replace(/[a-z]/g, c => c.toUpperCase()) || null, unitLabel: () => f.unitLabel.trim() || null,
     salePriceMinor: () => parsePrice(f.salePrice), purchasePriceMinor: () => parsePrice(f.purchasePrice),
   }
   const out = {}

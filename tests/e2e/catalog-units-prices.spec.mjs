@@ -112,6 +112,19 @@ test('catalog items keep unit and sale/purchase prices independent of the legacy
   expect(concurrent).toMatchObject({ sale_price_minor: 1850, purchase_price_minor: 321 })
   await request('PUT', '/items/' + product.id, 200, productBody({ purchasePriceMinor: null }))
 
+  // Unit code is compared after ASCII uppercase normalization: "un" == stored "UN" is not a
+  // change, so a concurrent code change to "KG" is preserved; a genuine change is sent.
+  const codeField = () => dialog.getByRole('textbox', { name: /Unit code|Código da unidade/ })
+  await row('PRD-' + token).getByRole('button', { name: /Editar|Edit/ }).click()
+  await expect(codeField()).toHaveValue('UN')
+  await request('PUT', '/items/' + product.id, 200, productBody({ unitCode: 'KG' }))
+  await codeField().fill(' un ')
+  await dialog.getByRole('textbox', { name: /Sale price|Preço de venda/ }).fill('18,50')
+  await dialog.getByRole('button', { name: 'Salvar cadastro' }).click()
+  await expect(dialog).toBeHidden()
+  expect((await request('GET', '/items', 200)).items.find(i => i.id === product.id)).toMatchObject({ unit_code: 'KG' })
+  await request('PUT', '/items/' + product.id, 200, productBody({ unitCode: 'UN' }))
+
   // Legacy unit price accepts an explicit zero; sale price is untouched.
   await row('SRV-' + token).getByRole('button', { name: /Editar|Edit/ }).click()
   await dialog.getByRole('textbox', { name: /Unit price|Preço unitário/ }).fill('0,00')
