@@ -94,7 +94,10 @@ historic financial tables. Upgrade core while keeping the former Import app disa
 and the installed route contract with the snapshot. The core retains historic
 table names and does not infer or recreate old invoice payment relationships.
 If an upgrade check fails, restore the matched database and original app
-versions, not a partial schema. An issued invoice without a verified
+versions, not a partial schema. The disposable restoration rehearsal is
+described in [testing](TESTING.md); it is a manual qualification runbook, not
+an automated check, a production backup procedure or a certification.
+An issued invoice without a verified
 obligation link must be reconciled before payment allocation.
 
 For schema ownership and testing details, see [schema](SCHEMA.md) and

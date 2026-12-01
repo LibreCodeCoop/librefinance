@@ -73,6 +73,7 @@ repetir a mesma chamada de estorno.
 `POST /spaces/1/contacts`: `{"name":"Cliente sintético","kind":"customer","email":"user@example.invalid","taxId":"00.000.000/0000-00"}`
 Resposta 201: objeto de contato com id, nome, tipo, email, tax_id e ativo.
 `PUT /spaces/1/contacts/{contactId}`: exige nome, kind e admite email, taxId e active.
+Omitir active mantém o estado atual; false arquiva e true restaura explicitamente.
 Kind é customer, vendor ou both. Tax ID é um identificador cadastral, não uma verificação fiscal de CPF/CNPJ. IDs de outro espaço retornam 404.
 
 ## Catálogo de produtos e serviços
@@ -140,6 +141,28 @@ snapshot e cursor; o cliente nativo repete a página de exportação com
 espera limitada e nunca baixa um arquivo incompleto. Reservas abandonadas
 expiram após 15 minutos; uma consulta que perdeu a reserva não devolve
 seu resultado. O orçamento não limita o número total de linhas.
+
+## Perfil cadastral de clientes e fornecedores (v1)
+
+As rotas existentes GET/POST /spaces/{spaceId}/contacts e PUT
+/spaces/{spaceId}/contacts/{contactId} mantêm os campos anteriores e
+passam a retornar profile e a aceitar esse objeto opcional nas escritas, com os campos
+contactPerson (160 caracteres), phone (60), website (255, HTTP/HTTPS),
+billingAddress e shippingAddress. Cada endereço tem line1 e line2
+(255 cada), city e region (120 cada), postalCode (32) e country
+(código ISO 3166-1 alpha-2 em maiúsculas da lista já usada pelo sistema).
+O endereço de cobrança não é copiado para o endereço de entrega.
+A resposta sempre contém o objeto profile, com os objetos billingAddress
+e shippingAddress. Seus campos escalares são string ou null; em contatos
+antigos, os campos escalares ainda não preenchidos são null.
+Na atualização, omitir profile ou um campo preserva o valor anterior;
+null ou string vazia limpa um campo, null no endereço limpa somente
+aquele endereço. Campos desconhecidos, tipo incorreto, caracteres de
+controle e país não reconhecido retornam invalid_contact_profile (422).
+Nenhuma jurisdição, identificação fiscal ou relação de identidade é
+inferida dos endereços. Mesmo nome pode identificar registros distintos.
+A referência estável continua sendo contactId; o arquivamento mantém
+dados e vínculos. Faturas emitidas e lançamentos não são modificados.
 
 ## Sugestões de conciliação bancária
 
