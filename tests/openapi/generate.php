@@ -62,6 +62,12 @@ $writeForms = [
     'librefinance:companyLogo#upload' => 'imageBase64:s!',
     'librefinance:bankAccountLogo#upload' => 'imageBase64:s!',
     'librefinance:rateHistory#record' => 'sourceCurrency:s!,targetCurrency:s!,rate:s!,effectiveOn:date!,sourceType:s!,sourceRef:s!',
+    'librefinance:fiscalPeriod#createYear' => 'key:s!,label:s!,startsOn:date!,endsOn:date!',
+    'librefinance:fiscalPeriod#updateYear' => 'label:s!,startsOn:date!,endsOn:date!,expectedRevision:i!',
+    'librefinance:fiscalPeriod#prepareYear' => 'expectedRevision:i!',
+    'librefinance:fiscalPeriod#reopenYear' => 'expectedRevision:i!',
+    'librefinance:fiscalPeriod#createPeriod' => 'key:s!,label:s!,startsOn:date!,endsOn:date!,expectedRevision:i!',
+    'librefinance:fiscalPeriod#updatePeriod' => 'label:s!,startsOn:date!,endsOn:date!,expectedRevision:i!',
     'librefinance:paymentMethod#create' => 'name:s!,kind:s!,bankAccountId:i',
     'librefinance:paymentMethod#update' => 'name:s!,bankAccountId:i,active:b',
     'librefinance:account#update' => 'name:s!,active:b,bankDetails:object',
@@ -163,6 +169,10 @@ $query = [
     'librefinance:category#index' => 'afterId:i',
     'librefinance:company#index' => 'afterId:i',
     'librefinance:paymentMethod#index' => 'afterId:i',
+    'librefinance:fiscalPeriod#index' => 'afterId:i',
+    'librefinance:fiscalPeriod#lookup' => 'date:date!',
+    'librefinance:fiscalPeriod#deleteYear' => 'expectedRevision:i!',
+    'librefinance:fiscalPeriod#deletePeriod' => 'expectedRevision:i!',
     'librefinance:rateHistory#index' => 'afterId:i,sourceCurrency:s,targetCurrency:s,asOf:date,sourceType:s',
     'librefinance:rateHistory#preview' => 'sourceMinor:s!,sourceCurrency:s,targetCurrency:s,asOf:date,sourceType:s',
     'librefinance:contact#index' => 'afterId:i,search:s',
@@ -187,6 +197,10 @@ $query = [
 $descriptions = [
     'librefinance:rateHistory#index' => 'Read-only scoped rate history. For dated selection supply sourceCurrency, targetCurrency and asOf together; optional sourceType. Returns all eligible immutable candidates in ID cursor order, never chooses a rate.',
     'librefinance:rateHistory#preview' => 'Read-only conversion using one explicit workspace rate snapshot and stored precisions; optional sourceCurrency, targetCurrency, asOf and sourceType apply the same eligibility predicate as history. A nonqualifying snapshot returns 404; no posting.',
+    'librefinance:fiscalPeriod#index' => 'Capability workspace.configure. Cursor-paginated accounting period DEFINITIONS (inclusive Y-m-d bounds). Defining a period does not block posting.',
+    'librefinance:fiscalPeriod#lookup' => 'Capability workspace.configure. Resolve the year and period definition covering an inclusive date; null when none. Informational only; no posting lock exists.',
+    'librefinance:fiscalPeriod#prepareYear' => 'Capability workspace.configure. Revision-guarded draft to ready_for_closure for a fully contiguous year. Non-locking; posting is unchanged.',
+    'librefinance:fiscalPeriod#reopenYear' => 'Capability workspace.configure. Revision-guarded ready_for_closure back to draft.',
     'librefinance:environment#index' => 'Authenticated group member may discover eligible environments only, without finance data.',
     'librefinance:environment#enable' => 'Instance admin only. Enable or suspend an individual Nextcloud group without granting ledger rights.',
     'librefinance:environment#adminGroups' => 'Instance admin only. Paginated Nextcloud groups with SaaS readiness, without financial metadata.',
@@ -701,6 +715,9 @@ foreach ($apps as $app) {
             ];
         }
         foreach ($parse($query[$key] ?? '')['properties'] as $variable => $type) {
+            if ($key === 'librefinance:fiscalPeriod#index' && $variable === 'afterId') {
+                $type['minimum'] = 0; // Initial cursor is 0 (controller default).
+            }
             $parameters[] = [
                 'name' => $variable, 'in' => 'query',
                 'required' => in_array($variable, $parse($query[$key])['required'], true),
@@ -726,6 +743,8 @@ foreach ($apps as $app) {
                 'librefinance:banking#previewImport',
                 'librefinance:banking#match',
                 'librefinance:module#toggle',
+                'librefinance:fiscalPeriod#prepareYear',
+                'librefinance:fiscalPeriod#reopenYear',
             ], true) => '200',
             $method === 'post' && $body !== null => '201',
             default => '200',
