@@ -385,7 +385,8 @@ final class BankingService {
                 throw new DomainException('invalid_csv_header');
             }
             $header[0] = preg_replace('/^\xEF\xBB\xBF/', '', $header[0] ?? '');
-            if ($header !== ['id', 'date', 'amount', 'description']) {
+            $rawHeader = preg_replace('/^\xEF\xBB\xBF/', '', substr($csv, 0, (int)ftell($stream)));
+            if ($header !== ['id', 'date', 'amount', 'description'] || self::malformedQuotedField($rawHeader)) {
                 throw new DomainException('invalid_csv_header');
             }
             $rows = [];
@@ -399,7 +400,7 @@ final class BankingService {
                     continue;
                 }
                 try {
-                    if (self::unterminatedQuote($raw)) {
+                    if (self::malformedQuotedField($raw)) {
                         throw new DomainException('invalid_csv_row');
                     }
                     if (count($rows) >= 500 || count($record) !== 4) {
@@ -429,12 +430,13 @@ final class BankingService {
     }
 
     /**
-     * True when a logical record (which may span physical lines) ends inside a
-     * quoted field. Doubled quotes and the "\" escape are honoured, so valid
-     * escaped quotes and multi-line quoted fields are accepted.
+     * Reject unterminated quoted fields and non-whitespace after a closing
+     * quote. Preserve the doubled quotes, escapes and multiline fields
+     * supported by fgetcsv.
      */
-    private static function unterminatedQuote(string $raw): bool {
+    private static function malformedQuotedField(string $raw): bool {
         $inQuote = false;
+        $afterQuote = false;
         $fieldStart = true;
         $length = strlen($raw);
         for ($i = 0; $i < $length; ++$i) {
@@ -447,7 +449,18 @@ final class BankingService {
                         ++$i;
                     } else {
                         $inQuote = false;
+                        $afterQuote = true;
                     }
+                }
+                continue;
+            }
+            $whitespace = str_contains(" \t\n\v\f\r", $char);
+            if ($afterQuote) {
+                if ($char === ',') {
+                    $afterQuote = false;
+                    $fieldStart = true;
+                } elseif (!$whitespace) {
+                    return true;
                 }
                 continue;
             }
@@ -456,7 +469,7 @@ final class BankingService {
                 $fieldStart = false;
             } elseif ($char === ',') {
                 $fieldStart = true;
-            } elseif ($char !== ' ' && $char !== "\t" && $char !== "\n" && $char !== "\v" && $char !== "\f" && $char !== "\r") {
+            } elseif (!$whitespace) {
                 // fgetcsv skips isspace() bytes before an opening quote.
                 $fieldStart = false;
             }

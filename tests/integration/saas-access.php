@@ -498,7 +498,8 @@ try {
     $policyPreview = $t->check('CSV preview before parent policy change', $a,
         'POST', '/spaces/' . $spaceA . '/imports/preview',
         ['bankAccountId' => $bankAccountA1, 'format' => 'csv', 'csv' => $csvPolicyProof], 200,
-        static fn(array $r): bool => $r['ready'] && $r['counts']['replayed'] === 1);
+        static fn(array $r): bool => $r['ready'] === true && $r['counts']['replayed'] === 1
+            && is_string($r['previewHash'] ?? null) && preg_match('/^[0-9a-f]{64}$/D', $r['previewHash']) === 1);
     $t->check('environment manager narrows import formats to OFX', $b,
         'PUT', $bankFormatEnvironmentA,
         ['valueJson' => '["ofx"]', 'expectedRevision' => 0], 200,

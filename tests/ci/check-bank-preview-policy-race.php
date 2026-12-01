@@ -97,10 +97,11 @@ if (!in_array('csv', $original['effectiveValue'], true)) {
     throw new RuntimeException('Synthetic lab must initially allow CSV');
 }
 $preview = $t->check('preview while CSV policy allows import', $actor, 'POST', $base . '/imports/preview',
-    $payload, 200, static fn(array $r): bool => $r['ready'] && $r['counts']['new'] === 1);
+    $payload, 200, static fn(array $r): bool => $r['ready'] === true && $r['counts']['new'] === 1
+        && is_string($r['previewHash'] ?? null) && preg_match('/^[0-9a-f]{64}$/D', $r['previewHash']) === 1);
 $process = null;
 $pipes = [];
-$changed = null;
+$updateAttempted = false;
 try {
     $db->beginTransaction();
     \OC::$server->get(AccountReferenceGuard::class)->reserve($spaceId, $account, true);
@@ -133,9 +134,11 @@ try {
         }
     } while (!$waiting && microtime(true) < $deadline);
     $t->record('confirmation is blocked at account reservation', $waiting, 'database process barrier');
+    $updateAttempted = true;
     $changed = instancePolicy('PUT', ['valueJson' => '["ofx"]', 'expectedRevision' => $original['revision']]);
     $t->record('tightened policy committed while confirmation waited',
-        $changed['effectiveValue'] === ['ofx'], 'admin policy revision');
+        $changed['effectiveValue'] === ['ofx'] && $changed['revision'] === $original['revision'] + 1
+            && $changed['inherited'] === false, 'admin policy revision');
     $db->commit();
     $result = fgets($pipes[1]);
     $t->record('guarded confirmation rechecks current policy after account lock',
@@ -153,17 +156,25 @@ try {
         }
         proc_close($process);
     }
-    if ($changed !== null) {
-        if ($original['inherited']) {
-            instancePolicy('DELETE', null, $changed['revision']);
-        } else {
-            instancePolicy('PUT', ['valueJson' => json_encode($original['effectiveValue'], JSON_THROW_ON_ERROR),
-                'expectedRevision' => $changed['revision']]);
+    if ($updateAttempted) {
+        // A timed-out PUT can have committed. Read the actual state even
+        // when the response was lost; use optimistic revision checks so
+        // cleanup never overwrites a subsequent administrator update.
+        $current = instancePolicy('GET');
+        if ($current['revision'] === $original['revision'] + 1
+            && $current['effectiveValue'] === ['ofx'] && $current['inherited'] === false) {
+            if ($original['inherited']) {
+                instancePolicy('DELETE', null, $current['revision']);
+            } else {
+                instancePolicy('PUT', ['valueJson' => json_encode($original['effectiveValue'], JSON_THROW_ON_ERROR),
+                    'expectedRevision' => $current['revision']]);
+            }
         }
     }
 }
 $fresh = $t->check('fresh preview after policy restoration', $actor, 'POST', $base . '/imports/preview',
-    $payload, 200, static fn(array $r): bool => $r['ready']);
+    $payload, 200, static fn(array $r): bool => $r['ready'] === true
+        && is_string($r['previewHash'] ?? null) && preg_match('/^[0-9a-f]{64}$/D', $r['previewHash']) === 1);
 $t->check('authorized fresh confirmation succeeds', $actor, 'POST', $base . '/imports',
     $payload + ['previewHash' => $fresh['previewHash']], 201,
     static fn(array $r): bool => $r['imported'] === 1);

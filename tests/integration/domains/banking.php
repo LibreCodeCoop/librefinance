@@ -74,6 +74,25 @@ $t->checkModule('malformed file returns no fabricated counts and exact failing r
     200, static fn(array $v): bool => !$v['ready'] && $v['previewHash'] === null && $v['counts'] === null
         && $v['rows'] === [] && $v['fileError'] === [
             'classification' => 'malformed', 'code' => 'invalid_csv_amount', 'row' => 4]);
+// PHP's permissive CSV reader can concatenate text following a closing
+// quote. Reject that evidence instead of silently rewriting its description.
+$malformedQuote = array_replace($import, ['csv' => $csv . "bad-quote-$tag,2026-11-20,1.00,\"Fee\"refund\n"]);
+$t->checkModule('text after a closing quote is a malformed logical row', $a, $app, 'POST',
+    $previewPath, $malformedQuote, 200,
+    static fn(array $v): bool => !$v['ready'] && $v['previewHash'] === null && $v['counts'] === null
+        && $v['rows'] === [] && $v['fileError'] === [
+            'classification' => 'malformed', 'code' => 'invalid_csv_row', 'row' => 4]);
+$t->checkModule('text after a closing quote cannot be directly imported', $a, $app, 'POST',
+    $base . '/imports', $malformedQuote, 422, static fn(array $v): bool => $v['error'] === 'invalid_csv_row');
+$malformedHeader = array_replace($import, ['csv' => str_replace('amount,description', 'amount,"descrip"tion', $csv)]);
+$t->checkModule('malformed quoted header cannot be normalized into a valid header', $a, $app, 'POST',
+    $previewPath, $malformedHeader, 200, static fn(array $v): bool => !$v['ready'] && $v['previewHash'] === null
+        && $v['fileError']['code'] === 'invalid_csv_header');
+$validQuotes = array_replace($import, ['csv' => "id,date,amount,description\r\n"
+    . "quoted-$tag,2026-11-20,1.00,\"Fee \"\"quoted\"\"\nnext\" \t\r\n"]);
+$t->checkModule('doubled quotes, multiline text and trailing whitespace are preserved', $a, $app, 'POST',
+    $previewPath, $validQuotes, 200, static fn(array $v): bool => $v['ready'] === true
+        && $v['counts']['new'] === 1 && $v['rows'][0]['description'] === "Fee \"quoted\"\nnext");
 $nulDate = array_replace($import, ['csv' => $csv . "bad-$tag,2026-11-20\0,1.00,Invalid date\n"]);
 $t->checkModule('NUL date returns malformed diagnostic at the logical row', $a, $app, 'POST',
     $previewPath, $nulDate, 200, static fn(array $v): bool => !$v['ready'] && $v['previewHash'] === null
@@ -280,7 +299,9 @@ $t->checkModule('period filter does not reveal another workspace', $b, $app,
 // Two confirmations of the very same new evidence must not silently
 // reinterpret the second confirmation as a replay of a different state.
 $race = ['bankAccountId' => $bankId, 'csv' => "id,date,amount,description\nrace-$tag,2026-11-22,1.23,Synthetic concurrent preview\n"];
-$racePreview = $t->checkModule('preview racing confirmations', $a, $app, 'POST', $previewPath, $race, 200);
+$racePreview = $t->checkModule('preview racing confirmations', $a, $app, 'POST', $previewPath, $race, 200,
+    static fn(array $v): bool => $v['ready'] === true && $v['counts']['new'] === 1
+        && is_string($v['previewHash'] ?? null) && preg_match('/^[0-9a-f]{64}$/D', $v['previewHash']) === 1);
 $race['previewHash'] = $racePreview['previewHash'];
 [$raceA, $raceB] = $t->parallel(
     ['user' => $a, 'method' => 'POST', 'path' => $base . '/imports', 'data' => $race, 'module' => $app],
@@ -290,6 +311,15 @@ $raceCodes = [$raceA['code'], $raceB['code']];
 sort($raceCodes);
 $t->record('only one confirmation succeeds for a new-row preview', $raceCodes === [201, 409],
     'codes ' . implode(',', $raceCodes));
+$loser = $raceA['code'] === 409 ? $raceA : $raceB;
+if (($loser['body']['error'] ?? null) === 'account_reference_busy') {
+    // Both parallel requests have now completed. If reservation was busy,
+    // prove the old fingerprint is rejected after the winner committed.
+    $loser = $t->requestModule($a, $app, 'POST', $base . '/imports', $race);
+}
+$t->record('losing confirmation rejects the original stale fingerprint',
+    $loser['code'] === 409 && ($loser['body']['error'] ?? null) === 'bank_import_preview_changed',
+    'HTTP ' . $loser['code'], $loser['body']);
 $t->checkModule('racing preview writes exactly one pending transaction', $a, $app, 'GET',
     $base . '/transactions?from=2026-11-22&through=2026-11-22', null, 200,
     static fn(array $v): bool => count($v['transactions']) === 1
