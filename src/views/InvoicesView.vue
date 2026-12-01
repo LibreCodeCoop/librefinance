@@ -370,6 +370,8 @@ const linesEditable=lines=>lines.length>0
 const chosenEditable=computed(()=>linesEditable(chosenLines.value))
 // Incremented whenever an edit session starts or ends so late responses can be discarded.
 let editSession=0
+// Identifies the latest draft operation so a stale one never releases `busy` for a newer one.
+let busyOwner=0
 function fillEdit(invoice,lines) {
   editTarget.value={id:invoice.id,kind:invoice.kind,number:invoice.number,version:Number(invoice.version)}
   editForm.value={
@@ -401,6 +403,7 @@ async function reloadEdit() {
   const session=editSession
   const requestSpace=activeId.value
   const inSpace=()=>String(requestSpace)===String(activeId.value)
+  const owner=++busyOwner
   busy.value=true;editError.value=''
   try{
     const response=await financeApi(current,requestSpace,'/invoices/'+id)
@@ -414,7 +417,7 @@ async function reloadEdit() {
     fillEdit(response.invoice,response.lines)
     editStale.value=false
   }catch(e){if(session===editSession)editError.value=draftError(e)}
-  finally{busy.value=false}
+  finally{if(owner===busyOwner)busy.value=false}
 }
 async function saveEdit() {
   if(busy.value||!editTarget.value)return
@@ -431,6 +434,7 @@ async function saveEdit() {
   const session=editSession
   const requestSpace=activeId.value
   const inSpace=()=>String(requestSpace)===String(activeId.value)
+  const owner=++busyOwner
   busy.value=true;editError.value='';success.value='';error.value=''
   try{
     const lines=form.lines.map(line=>({
@@ -460,7 +464,7 @@ async function saveEdit() {
     const afterClose=editSession
     const detailMark=detailVersion
     success.value=t('librefinance', 'Draft updated.')
-    busy.value=false
+    if(owner===busyOwner)busy.value=false
     await load()
     if(!inSpace())return
     // Reopen only if the workspace and the UI context are unchanged by the reload.
@@ -471,7 +475,7 @@ async function saveEdit() {
       editError.value=draftError(e)
       editStale.value=financeError(e)==='invoice_concurrent_change'
     }
-  }finally{busy.value=false}
+  }finally{if(owner===busyOwner)busy.value=false}
 }
 function beginRemove() {
   if(busy.value||detailLoading.value||!chosen.value||chosen.value.status!=='draft')return
@@ -487,14 +491,15 @@ async function confirmRemove() {
   const target=removeTarget.value
   const requestSpace=activeId.value
   const inSpace=()=>String(requestSpace)===String(activeId.value)
+  const owner=++busyOwner
   busy.value=true;removeError.value='';removeStale.value=false;success.value='';error.value=''
   try{
     await financeApi(current,requestSpace,
       '/invoices/'+target.id+'?expectedVersion='+target.version,'DELETE')
     if(!inSpace())return
-    closeRemove()
+    if(removeTarget.value===target)closeRemove()
     success.value=t('librefinance', 'Draft removed from the worklist.')
-    busy.value=false
+    if(owner===busyOwner)busy.value=false
     await load()
   }catch(e){
     if(inSpace()&&removeTarget.value===target){
@@ -502,7 +507,7 @@ async function confirmRemove() {
       removeStale.value=financeError(e)==='invoice_concurrent_change'
     }
   }
-  finally{busy.value=false}
+  finally{if(owner===busyOwner)busy.value=false}
 }
 // Stale removal: drop the stale confirmation and show the latest details; removal needs a fresh confirmation.
 async function reloadRemoved() {
