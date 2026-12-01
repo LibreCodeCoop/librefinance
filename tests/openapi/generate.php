@@ -89,7 +89,8 @@ $writeForms = [
         'kind:s!,description:s!,amountMinor:i!,issuedOn:date!,dueOn:date!,reference:s,contactId:i',
     'librefinance:obligation#settle' =>
         'amountMinor:i!,paidOn:date!,operationKey:s!,note:s',
-    'librefinance:banking#import' => 'bankAccountId:i!,format:s,csv:s,ofx:s',
+    'librefinance:banking#import' => 'bankAccountId:i!,format:s,csv:s,ofx:s,previewHash:s',
+    'librefinance:banking#previewImport' => 'bankAccountId:i!,format:s,csv:s,ofx:s',
     'librefinance:banking#match' => 'journalId:i!',
     'librefinance:tax#create' =>
         'code:s!,label:s!,country:s!,region:s,kind:s!,rateBps:i!,inclusive:b!,validFrom:date!,validThrough:date,sourceRef:s!',
@@ -239,7 +240,8 @@ $descriptions = [
     'librefinance:movement#apply' => 'Explicitly approved historical bank movement import. Creates pending bank statements only, never ledger postings or transfers.',
     'librefinance:transfer#apply' => 'Stages linked source bank transfers without duplicating statement lines or ledger postings. Source transfer legs remain unmatched.',
     'librefinance:inventory#preview' => 'Read-only coverage audit against an externally supplied untrusted source inventory. Count parity is never proof of financial or fiscal functional parity.',
-    'librefinance:banking#import' => 'CSV import only; does not initiate bank API synchronization.',
+    'librefinance:banking#import' => 'CSV/OFX pending evidence import. Optional previewHash binds the authorized normalized input and current replay/conflict state; legacy callers may omit it. No bank synchronization or journal posting.',
+    'librefinance:banking#previewImport' => 'Read-only CSV/OFX review with the same parser, account, policy and currency checks as import. Returns new/replayed/conflicting rows and a fingerprint only when ready; strict parser failures return a file diagnostic without partial rows.',
     'librefinance:report#generalLedger' => 'Authorized posted account ledger, debit positive, inclusive period. Minor units are exact decimal strings. Scope-bound snapshot and date/posting cursor; 409 if relevant immutable facts change.',
     'librefinance:report#generalLedgerExport' => 'Same complete snapshot as general-ledger, in bounded pages of up to 250 rows; independently requires reports.export. Start at the beginning and follow nextCursor; no truncated export.',
     'librefinance:report#generalLedgerJournal' => 'Read-only, independently authorized posted journal and account sides in the selected workspace.',
@@ -715,6 +717,7 @@ foreach ($apps as $app) {
                 'librefinance:transfer#preview',
                 'librefinance:transfer#apply',
                 'librefinance:inventory#preview',
+                'librefinance:banking#previewImport',
                 'librefinance:banking#match',
                 'librefinance:module#toggle',
             ], true) => '200',
