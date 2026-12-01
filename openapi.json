@@ -5837,7 +5837,10 @@
                                         "type": "integer"
                                     },
                                     "parentId": {
-                                        "type": "integer"
+                                        "type": [
+                                            "integer",
+                                            "null"
+                                        ]
                                     }
                                 },
                                 "required": [

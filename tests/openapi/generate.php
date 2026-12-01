@@ -75,7 +75,7 @@ $writeForms = [
     'librefinance:category#update' => 'name:s!,color:s!,active:b',
     'librefinance:dimension#create' => 'code:s!,label:s!',
     'librefinance:dimension#createValue' => 'code:s!,label:s!,parentId:i,effectiveFrom:date,effectiveTo:date',
-    'librefinance:dimension#revise' => 'label:s!,expectedRevision:i!,parentId:i',
+    'librefinance:dimension#revise' => 'label:s!,expectedRevision:i!,parentId:in',
     'librefinance:dimension#archive' => 'archived:b!,expectedRevision:i!',
     'librefinance:dimension#archiveDefinition' => 'archived:b!,expectedRevision:i!',
      'librefinance:company#create' => 'legalName:s!,country:s!,taxId:s,tradeName:s,municipalRegistration:s,stateRegistration:s,customFields:object,profile:object',
@@ -289,6 +289,7 @@ $parse = static function (string $schema): array {
         $value = match ($kind) {
             's' => ['type' => 'string'],
             'i' => ['type' => 'integer'],
+            'in' => ['type' => ['integer', 'null']],
             'sid' => ['type' => ['string', 'integer']],
             'b' => ['type' => 'boolean'],
             'date' => ['type' => 'string', 'format' => 'date'],
