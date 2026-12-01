@@ -437,12 +437,17 @@ async function saveEdit() {
       issueOn:form.issueOn,dueOn:form.dueOn,country:form.country.trim(),
       region:form.region.trim()||null,lines,customFields:form.customFields,
     })
+    const spaceId=Number(activeId.value)
     const same=session===editSession
     if(same)closeEdit()
+    const afterClose=editSession
+    const detailMark=detailVersion
     success.value=t('librefinance', 'Draft updated.')
     busy.value=false
     await load()
-    if(same)await showInvoice(id)
+    // Reopen only if the workspace and the UI context are unchanged by the reload.
+    if(same && spaceId===Number(activeId.value) && afterClose===editSession
+      && detailMark===detailVersion && !editTarget.value && !removeTarget.value)await showInvoice(id)
   }catch(e){
     if(session===editSession){
       editError.value=draftError(e)
