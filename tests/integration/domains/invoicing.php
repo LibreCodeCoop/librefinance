@@ -517,4 +517,46 @@ $t->checkModule('duplicate lookup returns remaining candidate exactly once', $a,
         && $v['nextAfterId'] === null);
 $t->record('duplicate review changes no documents, journals, accounts or obligations',
     $readState() === $beforeReview, 'before/after authorized reads');
+// Versioned multi-component draft contract (synthetic, hand-calculated):
+// gross 10000 - discount 1000 = base 9000; VAT 20% = 1800; withholding 5% = 450;
+// total = 9000 + 1800 - 450 = 10350.
+$whtGb = $t->checkModule('create GB withholding rule for components', $a, $app, 'POST', $base . '/tax-rules',
+    array_replace($baseTax, ['code' => 'WHTGB_' . $tag, 'kind' => 'withholding', 'rateBps' => 500]), 201);
+$componentLine = static fn(array $extra): array => array_replace($invoicePayload, [
+    'number' => 'CMP-' . bin2hex(random_bytes(4)),
+    'lines' => [['description' => 'Synthetic components', 'quantity' => 1,
+        'unitPriceMinor' => 10000] + $extra],
+]);
+$componentInvoice = $t->checkModule('multi-component draft keeps exact amounts', $a, $app, 'POST',
+    $base . '/invoices', $componentLine(['discountMinor' => 1000,
+        'taxRuleIds' => [(int)$vat['id'], (int)$whtGb['id']]]), 201,
+    static fn(array $v): bool => $v['subtotalMinor'] === 9000 && $v['taxMinor'] === 1800
+        && $v['withheldMinor'] === 450 && $v['totalMinor'] === 10350);
+$t->checkModule('multi-component snapshot preserves each component', $a, $app, 'GET',
+    $base . '/invoices/' . (int)$componentInvoice['id'], null, 200,
+    static function (array $v): bool {
+        $line = $v['lines'][0];
+        $s = $line['tax_snapshot'];
+        return $line['tax_rule_id'] === null && $line['base_minor'] === 9000
+            && $line['tax_minor'] === 1800 && $line['withheld_minor'] === 450
+            && $line['total_minor'] === 10350
+            && $s['contractVersion'] === 'librefinance.commercial-calculation.v1'
+            && $s['isFiscalDocument'] === false && $s['discountMinor'] === 1000
+            && count($s['components']) === 2 && $s['components'][0]['amountMinor'] === 1800
+            && $s['components'][1]['amountMinor'] === 450
+            && $s['components'][1]['kind'] === 'withholding';
+    });
+$t->checkModule('component rule outside jurisdiction rejected', $a, $app, 'POST',
+    $base . '/invoices', $componentLine(['taxRuleIds' => [(int)$withholding['id']]]), 422);
+$t->checkModule('component rule outside effective date rejected', $a, $app, 'POST',
+    $base . '/invoices', $componentLine(['taxRuleIds' => [(int)$vat['id'] + 1]]), 422);
+$t->checkModule('duplicate component rules rejected', $a, $app, 'POST',
+    $base . '/invoices', $componentLine(['taxRuleIds' => [(int)$vat['id'], (int)$vat['id']]]), 422);
+$t->checkModule('discount above gross rejected', $a, $app, 'POST',
+    $base . '/invoices', $componentLine(['discountMinor' => 10001, 'taxRuleIds' => [(int)$vat['id']]]), 422);
+$t->checkModule('legacy and component rule fields cannot mix', $a, $app, 'POST',
+    $base . '/invoices', $componentLine(['taxRuleId' => (int)$vat['id'],
+        'taxRuleIds' => [(int)$vat['id']]]), 422);
+$t->checkModule('other space cannot create component draft', $b, $app, 'POST',
+    $base . '/invoices', $componentLine(['taxRuleIds' => [(int)$vat['id']]]), 404);
 $t->finish();
