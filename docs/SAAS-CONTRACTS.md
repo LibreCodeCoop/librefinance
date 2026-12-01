@@ -195,8 +195,23 @@ Verified invariants (executable assertions exist; results not recorded here):
 | Posted amounts stay exact (`amountMinor`) across pending readiness, revocation and recovery | `tests/integration/saas-native-subadmin.php` |
 | Second independent environment B with a different explicit financial owner and distinct exact journal (45600 vs 12300 minor units): each actor reads and posts only their granted book despite both group memberships and unrelated management roles; admin enumeration of the other environment's workspaces is denied in both directions (404); cross-environment financial reads and writes are denied (404) and the authorized journal identity and balances are re-read unchanged (N04) | `tests/integration/saas-native-subadmin.php` (cases "native admin B creates a separately owned workspace in B" through "denied cross-environment attempts leave B balances unchanged"; added by this continuation of #227) |
 
-The assertions above are newly **executable but NOT RUN**: remote CI for them is
-NOT RUN until observed on a real run of the exact revision.
+| Suspension and audited recovery of environment A only: the financial owner of A is denied (404, concealed) journal reads, balances, a new journal, replay, trial-balance and profit-and-loss reports, import preview and import apply; the native admin gets 423 `environment_suspended` on provisioning; environment B journal, balances, reports and idempotent replay stay exact and functional; after `recoverGroup` (`group_admin_restored`) and native-admin reactivation the same environment UUID returns, and the exact A journal, balances and idempotent replay (`replayed: true`, same journal ID) are unchanged. Suspension and recovery are invoked through `EnvironmentService::suspendGroup`/`recoverGroup`, the services behind the admin enablement and `/recover` routes, because the harness authenticates only the two synthetic users over HTTP; the HTTP admin routes are covered in `saas-lifecycle.php` and `saas-access.php` | `tests/integration/saas-native-subadmin.php` (cases "instance admin suspends only environment A" through "recovered A journals remain unchanged after replay"; continuation of #154) |
+
+Observed integrated CI (reported, not re-run here): PR #235 (head
+`39be3cf95473358817659bb32b4ddb72d139e9f2`, merge
+`fee9f9dcfc1d75236f9e1ce17ae438b92ea8eada`) and PR #227 (head
+`619e2ae2fa33a2e0d94349e4d0f451d26dbcea31`, merge
+`aad83b75817527b2e9b7a63012303206bba30db1`). The suspension/recovery
+assertions added above are **executable but NOT RUN** in this handoff; they
+count as evidence only after a real CI run of the exact integrated revision.
+The same applies to the earlier assertions in this table.
+
+Still **missing** and not claimed: optional fiscal draft suspension coverage
+requires the optional app to be installed (`saas-access.php` covers it only when
+present; a missing optional app is not a passing test); fresh and historical
+schema upgrade preservation on SQLite, PostgreSQL and MariaDB needs observed
+`tests/ci/upgrade-saas-*.php` results; invitation expiry/revocation and stale
+selected-context confirmation per case.
 
 Remaining evidence to be located or added and run (status **missing**, not
 claimed here): per-environment distinct owners, journals and balances and
