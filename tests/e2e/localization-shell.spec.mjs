@@ -729,9 +729,12 @@ function loadCatalogs() {
 
 /** Collect literal first messages (and plural forms) from t()/n() calls, including multi-line calls. */
 function sourceMessages(path) {
-  const text = read(path)
+  return scanMessages(read(path))
+}
+
+function scanMessages(text) {
   const messages = []
-  const call = /\b(t|n)\(\s*'librefinance'\s*,\s*/g
+  const call = /\b(t|n)\s*\(\s*(?:'librefinance'|"librefinance")\s*,\s*/g
   let match
   const literal = /^(?:'((?:[^'\\\n]|\\.)*)'|"((?:[^"\\\n]|\\.)*)"|`((?:[^`\\$]|\\.)*)`)/
   const readConcat = start => {
@@ -805,7 +808,11 @@ test('catalog: plural forms follow nplurals=2; plural=(n > 1)', () => {
   for (const entry of po.entries) {
     const expected = entry.msgid_plural === undefined ? 1 : 2
     if (entry.msgstr.length !== expected) problems.push(entry.msgid + ' has ' + entry.msgstr.length + ' forms')
-    if (entry.msgstr.some(form => form === undefined)) problems.push(entry.msgid + ' has a missing form')
+    for (let index = 0; index < expected; index++) {
+      if (!Object.hasOwn(entry.msgstr, index) || typeof entry.msgstr[index] !== 'string') {
+        problems.push(entry.msgid + ' has a missing form ' + index)
+      }
+    }
     // A partly translated plural entry would silently show source text for one count.
     const filled = entry.msgstr.filter(form => form !== '').length
     if (filled !== 0 && filled !== entry.msgstr.length) problems.push(entry.msgid + ' is partly translated')
@@ -850,6 +857,22 @@ test('catalog: every user-facing message in the report scope is translated', () 
   expect(scanned).toBeGreaterThan(40)
   // The failure message lists every untranslated report string.
   expect(untranslated, 'Untranslated report messages').toEqual([])
+})
+
+test('catalog scan accepts both quote styles and whitespace before the parenthesis', () => {
+  const forms = [
+    "t('librefinance', 'Alpha')",
+    't("librefinance", "Alpha")',
+    "t ('librefinance', 'Alpha')",
+    'n\n("librefinance", \'Alpha\', "Alphas", count)',
+    "n ( 'librefinance' , 'Alpha' , 'Alphas' , count )",
+  ]
+  for (const form of forms) {
+    const messages = scanMessages(form)
+    expect(messages, form).toHaveLength(1)
+    expect(messages[0].msgid, form).toBe('Alpha')
+    if (form.startsWith('n')) expect(messages[0].msgid_plural, form).toBe('Alphas')
+  }
 })
 
 test('catalog scan understands multi-line and plural calls', () => {
