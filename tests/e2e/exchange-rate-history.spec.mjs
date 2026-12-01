@@ -219,6 +219,12 @@ test('dated currency selection previews an explicit immutable quote without post
   expect(await request('GET', '/exchange-rates/' + absentId + '/preview?sourceMinor=1', 404))
     .toEqual({ error: 'exchange_rate_not_found' })
   await page.goto(route)
+  // Preview actions exist only for an explicitly applied pair/date selection.
+  await expect(filter).toBeVisible()
+  await choose('#lf-fx-filter-source', 'JPY')
+  await choose('#lf-fx-filter-target', 'KWD')
+  await filter.locator('#lf-fx-filter-date').fill('2026-11-24')
+  await apply.click()
   await row(first).getByRole('button', { name: 'Preview conversion', exact: true }).click()
   await amount.fill('1')
   await page.route('**/exchange-rates/' + first.id + '/preview?*', r =>
