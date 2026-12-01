@@ -42,6 +42,19 @@ final class InvoiceController extends Controller {
             $contactId,$issueOn,$dueOn,$lines,$country,$region,$customFields),201);
     }
     #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'PUT', url: '/api/spaces/{spaceId}/invoices/{invoiceId}')]
+    public function update(int $spaceId,int $invoiceId,int $expectedVersion,int $contactId,
+        string $issueOn,string $dueOn,array $lines,string $country,?string $region=null,
+        array $customFields=[]):JSONResponse {
+        return $this->respond(fn()=>$this->service->update($spaceId,$invoiceId,$expectedVersion,
+            $contactId,$issueOn,$dueOn,$lines,$country,$region,$customFields));
+    }
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'DELETE', url: '/api/spaces/{spaceId}/invoices/{invoiceId}')]
+    public function remove(int $spaceId,int $invoiceId,int $expectedVersion):JSONResponse {
+        return $this->respond(fn()=>$this->service->remove($spaceId,$invoiceId,$expectedVersion));
+    }
+    #[NoAdminRequired]
     #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/invoices/{invoiceId}/issue')]
     public function issue(int $spaceId,int $invoiceId):JSONResponse {
         return $this->respond(fn()=>$this->service->issue($spaceId,$invoiceId));
@@ -67,7 +80,8 @@ final class InvoiceController extends Controller {
                 'account_reference_busy',
                 'journal_already_claimed','journal_not_available',
                 'invoice_obligation_unlinked', 'invoice_obligation_mismatch',
-                'invoice_already_linked' => 409,
+                'invoice_already_linked','invoice_has_dependents',
+                'invoice_dependency_unknown' => 409,
                 'authentication_required'=>401,
                 default=>422,
             });

@@ -50,6 +50,7 @@ function commercialStatus(status, kind = chosen.value?.kind || creationKind.valu
     issued: purchase?t('librefinance', 'Confirmed purchase'):t('librefinance', 'Confirmed sale'),
     partially_paid: purchase?t('librefinance', 'Partial payment'):t('librefinance', 'Partial receipt'),
     paid: t('librefinance', 'Settled by journal entry'),
+    removed: t('librefinance', 'Removed'),
   })[status] || status
 }
 const canReadObligations=computed(()=>w.modulesLoadedFor.value===Number(w.activeId.value)
@@ -112,6 +113,7 @@ async function onCashPaid(result) {
   if(target)await showInvoice(target.id)
 }
 const chosenObligationId=ref(null)
+const chosenLines=ref([])
 const allocated=ref(false)
 const form=ref({
   number:'',kind:creationKind.value,contactId:0,country:'',region:'',
@@ -159,6 +161,7 @@ function closeDetails(open) {
   detailLoading.value=false
   chosen.value=null
   chosenObligationId.value=null
+  chosenLines.value=[]
   allocated.value=false
 }
 function rateBps(value) {
@@ -305,6 +308,7 @@ async function showInvoice(id, refresh=false) {
     if(token===generation && request===detailVersion && spaceId===Number(activeId.value)){
       chosen.value=response.invoice
       chosenObligationId.value=response.obligationId
+      chosenLines.value=response.lines||[]
       allocation.value={bankAccountId:0,journalId:0,
         amount:w.amountInput(Number(response.invoice.total_minor)
           -Number(response.invoice.paid_minor), response.invoice)}
@@ -341,6 +345,118 @@ async function allocate() {
     }),t('librefinance', 'Existing journal entry associated; no transfer created.'))
   if(done && chosen.value?.id===id){allocated.value=false;await showInvoice(id, true)}
 }
+// Draft correction and removal. The server remains authoritative for status,
+// revision and permissions; the client only carries the revision it displayed.
+const draftErrorMessages = () => ({
+  invoice_concurrent_change: t('librefinance', 'This draft changed since you opened it. Reload the latest version and review your changes.'),
+  invoice_not_draft: t('librefinance', 'Only drafts can be edited or removed.'),
+  invoice_has_dependents: t('librefinance', 'This document has linked records and cannot be removed.'),
+})
+function draftError(e) {
+  const code = financeError(e)
+  return draftErrorMessages()[code] || code
+}
+const editTarget=ref(null)
+const editForm=ref(null)
+const editError=ref('')
+const editStale=ref(false)
+const removeTarget=ref(null)
+const removeError=ref('')
+const editPurchase=computed(()=>editTarget.value?.kind==='bill')
+// Lines using several tax components cannot round-trip through this form.
+const chosenEditable=computed(()=>chosenLines.value.length>0
+  &&chosenLines.value.every(line=>!(line.tax_snapshot&&Array.isArray(line.tax_snapshot.components))))
+function fillEdit(invoice,lines) {
+  editTarget.value={id:invoice.id,kind:invoice.kind,number:invoice.number,version:Number(invoice.version)}
+  editForm.value={
+    contactId:Number(invoice.contact_id)||0,country:invoice.country||'',region:invoice.region||'',
+    issueOn:invoice.issue_on,dueOn:invoice.due_on,
+    lines:lines.map(line=>({description:line.description,quantity:line.quantity,
+      price:w.amountInput(Number(line.unit_price_minor),invoice),taxRuleId:line.tax_rule_id||0})),
+    customFields:invoice.custom_fields||{},
+  }
+}
+function beginEdit() {
+  if(busy.value||detailLoading.value||!chosen.value||chosen.value.status!=='draft'||!chosenEditable.value)return
+  fillEdit(chosen.value,chosenLines.value)
+  editError.value='';editStale.value=false
+  closeDetails(false)
+}
+function closeEdit() {
+  editTarget.value=null;editForm.value=null;editError.value='';editStale.value=false
+}
+function addEditLine() {
+  if(editForm.value.lines.length>=20){editError.value=t('librefinance', 'Maximum of 20 invoice lines');return}
+  editForm.value.lines.push({description:'',quantity:1,price:'',taxRuleId:0})
+}
+async function reloadEdit() {
+  if(!editTarget.value||busy.value)return
+  const id=editTarget.value.id
+  busy.value=true;editError.value=''
+  try{
+    const response=await financeApi(current,activeId.value,'/invoices/'+id)
+    if(response.invoice.status!=='draft'){
+      closeEdit();error.value=draftErrorMessages().invoice_not_draft;await load();return
+    }
+    fillEdit(response.invoice,response.lines)
+    editStale.value=false
+  }catch(e){editError.value=draftError(e)}
+  finally{busy.value=false}
+}
+async function saveEdit() {
+  if(busy.value||!editTarget.value)return
+  const form=editForm.value
+  if(form.lines.some(line=>!line.description.trim()
+    || !Number.isSafeInteger(Number(line.quantity)) || Number(line.quantity)<1
+    || Number(line.quantity)>100000)) {
+    editError.value=t('librefinance', 'Review line descriptions and quantities.')
+    return
+  }
+  busy.value=true;editError.value='';success.value='';error.value=''
+  try{
+    const lines=form.lines.map(line=>({
+      description:line.description.trim(),quantity:Number(line.quantity),
+      unitPriceMinor:w.parseMoney(line.price),
+      taxRuleId:Number(line.taxRuleId)||null,
+    }))
+    await financeApi(current,activeId.value,'/invoices/'+editTarget.value.id,'PUT',{
+      expectedVersion:editTarget.value.version,contactId:Number(form.contactId),
+      issueOn:form.issueOn,dueOn:form.dueOn,country:form.country.trim(),
+      region:form.region.trim()||null,lines,customFields:form.customFields,
+    })
+    const id=editTarget.value.id
+    closeEdit()
+    success.value=t('librefinance', 'Draft updated.')
+    busy.value=false
+    await load()
+    await showInvoice(id)
+  }catch(e){
+    editError.value=draftError(e)
+    editStale.value=financeError(e)==='invoice_concurrent_change'
+  }finally{busy.value=false}
+}
+function beginRemove() {
+  if(busy.value||detailLoading.value||!chosen.value||chosen.value.status!=='draft')return
+  removeTarget.value={id:chosen.value.id,number:chosen.value.number,version:Number(chosen.value.version)}
+  removeError.value=''
+  closeDetails(false)
+}
+function closeRemove() {
+  removeTarget.value=null;removeError.value=''
+}
+async function confirmRemove() {
+  if(busy.value||!removeTarget.value)return
+  busy.value=true;removeError.value='';success.value='';error.value=''
+  try{
+    await financeApi(current,activeId.value,
+      '/invoices/'+removeTarget.value.id+'?expectedVersion='+removeTarget.value.version,'DELETE')
+    closeRemove()
+    success.value=t('librefinance', 'Draft removed from the worklist.')
+    busy.value=false
+    await load()
+  }catch(e){removeError.value=draftError(e)}
+  finally{busy.value=false}
+}
 async function openFocusedInvoice() {
   const focus=focusedInvoice.value
   if(!focus||Number(focus.spaceId)!==Number(activeId.value)
@@ -350,6 +466,8 @@ async function openFocusedInvoice() {
 }
 watch(newInvoice, () => { duplicateDateValid.value = true })
 watch(activeId, () => {
+  closeEdit()
+  closeRemove()
   // A previous workspace's documents must not expose filters in a new empty space.
   hasListedInvoices.value=false
   hasOtherDocs.value=false
@@ -570,6 +688,56 @@ function openLinkedObligation() {
         </div>
       </form>
     </NcDialog>
+    <NcDialog v-if="editTarget&&editForm" size="large" content-classes="lf-finance-dialog-content"
+      :open="true" :name="t('librefinance', 'Edit draft')" @update:open="!$event&&closeEdit()">
+      <form class="lf-dialog-form" @submit.prevent="saveEdit">
+        <NcNoteCard v-if="editError" type="error" role="alert">{{editError}}</NcNoteCard>
+        <NcButton v-if="editStale" variant="secondary" :disabled="busy" @click="reloadEdit">
+          {{ t('librefinance', 'Reload latest version') }}
+        </NcButton>
+        <h3>{{editTarget.number}}</h3>
+        <div class="lf-form-grid">
+          <LfSelect id="lf-edit-contact" v-model="editForm.contactId" :options="contactsChoices"
+            :label="t('librefinance', 'Customer or supplier')" />
+          <NcTextField v-model="editForm.country" :label="t('librefinance', 'Country (ISO 2, required)')" maxlength="2" required />
+          <NcTextField v-model="editForm.region" :label="t('librefinance', 'Region (optional)')" maxlength="32" />
+          <LfDateField id="lf-edit-date" v-model="editForm.issueOn" :label="t('librefinance', 'Issue date')" />
+          <LfDateField id="lf-edit-due" v-model="editForm.dueOn" :label="t('librefinance', 'Due date')" />
+        </div>
+        <h3>{{ editPurchase ? t('librefinance', 'Purchase items') : t('librefinance', 'Sale items') }}</h3>
+        <div v-for="(line,index) in editForm.lines" :key="index" class="lf-invoice-line">
+          <NcTextField v-model="line.description" :label="t('librefinance', 'Line {index} description', { index: index + 1 }, { escape: false, sanitize: false })"
+            maxlength="255" required />
+          <NcTextField v-model="line.quantity" :label="t('librefinance', 'Quantity')" type="number" required />
+          <NcTextField v-model="line.price" :label="t('librefinance', 'Unit price')" inputmode="decimal"
+            :placeholder="amountPlaceholder" required />
+          <LfSelect :id="'lf-edit-tax-'+index" v-model="line.taxRuleId"
+            :label="t('librefinance', 'Tax')" :options="taxChoices" />
+          <NcButton variant="tertiary" :disabled="editForm.lines.length===1"
+            @click="editForm.lines.splice(index,1)">{{ t('librefinance', 'Remove line') }}</NcButton>
+        </div>
+        <NcButton variant="secondary" :disabled="editForm.lines.length>=20" @click="addEditLine">
+          {{ t('librefinance', 'Add line') }}
+        </NcButton>
+        <CustomFieldsPanel :key="activeId+':'+editTarget.kind+':'+editTarget.id"
+          v-model="editForm.customFields" :entity-kind="editTarget.kind" />
+        <div class="lf-form-actions">
+          <NcButton variant="tertiary" @click="closeEdit">{{ t('librefinance', 'Cancel') }}</NcButton>
+          <NcButton variant="primary" type="submit" :disabled="busy||editStale">{{ t('librefinance', 'Save changes') }}</NcButton>
+        </div>
+      </form>
+    </NcDialog>
+    <NcDialog v-if="removeTarget" size="normal" content-classes="lf-finance-dialog-content"
+      :open="true" :name="t('librefinance', 'Remove draft')" @update:open="!$event&&closeRemove()">
+      <div class="lf-dialog-form">
+        <NcNoteCard v-if="removeError" type="error" role="alert">{{removeError}}</NcNoteCard>
+        <p>{{ t('librefinance', 'Remove draft {number} from the worklist? The document is kept as an audited record, its number stays reserved, and it can no longer be confirmed.', { number: removeTarget.number }, { escape: false, sanitize: false }) }}</p>
+        <div class="lf-form-actions">
+          <NcButton variant="tertiary" @click="closeRemove">{{ t('librefinance', 'Keep draft') }}</NcButton>
+          <NcButton variant="error" :disabled="busy" @click="confirmRemove">{{ t('librefinance', 'Remove draft') }}</NcButton>
+        </div>
+      </div>
+    </NcDialog>
     <NcDialog size="normal" content-classes="lf-finance-dialog-content" :open="newRule" :name="t('librefinance', 'New tax rule')"
       @update:open="newRule=$event">
       <form class="lf-dialog-form" @submit.prevent="createRule">
@@ -622,6 +790,17 @@ function openLinkedObligation() {
         <InvoiceDuplicateCandidates :invoice-id="Number(chosen.id)" @inspect="showInvoice($event)" />
         <NcButton v-if="manager&&chosen.status==='draft'" variant="primary"
           :disabled="busy || detailLoading" @click="issue">{{isPurchase?t('librefinance', 'Confirm purchase'):t('librefinance', 'Confirm sale')}}</NcButton>
+        <template v-if="writable&&chosen.status==='draft'">
+          <NcNoteCard v-if="!chosenEditable" type="info">
+            {{ t('librefinance', 'This draft uses several tax components and cannot be edited here.') }}
+          </NcNoteCard>
+          <NcButton v-else variant="secondary" :disabled="busy || detailLoading" @click="beginEdit">
+            {{ t('librefinance', 'Edit draft') }}
+          </NcButton>
+          <NcButton variant="error" :disabled="busy || detailLoading" @click="beginRemove">
+            {{ t('librefinance', 'Remove draft') }}
+          </NcButton>
+        </template>
         <template v-if="writable&&chosenObligationId&&['issued','partially_paid'].includes(chosen.status)">
           <NcNoteCard v-if="Number(chosen.tax_minor)||Number(chosen.withheld_minor)"
             type="warning">

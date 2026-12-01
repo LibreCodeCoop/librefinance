@@ -256,6 +256,15 @@ disponível e a ausência de sugestões não autoriza criar um novo lançamento.
 
 `GET /spaces/{spaceId}/invoices` aceita `issueFrom` e `issueThrough` como limites inclusivos opcionais em datas ISO gregorianas (`YYYY-MM-DD`). O filtro restringe a data de emissão (`issue_on`) antes da paginação e é combinado com kind, status e cursor. Datas inválidas ou intervalo invertido retornam o erro `invalid_invoice_period` (422).
 
+#### Draft correction and removal
+
+Both operations require the `invoice.manage` capability in the workspace, only apply to documents in `draft` status, and carry the revision the client displayed (`expectedVersion`, the `version` returned by `GET /spaces/{spaceId}/invoices/{invoiceId}`).
+
+- `PUT /spaces/{spaceId}/invoices/{invoiceId}` accepts `expectedVersion`, `contactId`, `issueOn`, `dueOn`, `country`, optional `region`, `lines` and optional `customFields`, validated exactly as on creation (party, dates, currency, lines, tax snapshots). The totals are recomputed from the validated lines. The number, kind and ID never change. The response contains the new `version`. A stale revision returns `invoice_concurrent_change` (409) and invalid data returns 422, both before any write. An audit entry `invoice.draft_updated` is recorded.
+- `DELETE /spaces/{spaceId}/invoices/{invoiceId}?expectedVersion=N` removes the draft from the active worklist. Nothing is physically deleted: the row becomes an audited tombstone (`status` `removed`, audit `invoice.draft_removed`) that keeps its ID, number (which stays reserved), lines and history, and is still readable by ID. Removed documents are excluded from `GET /spaces/{spaceId}/invoices` (including `status=draft` and `status=attention`) and can no longer be edited, issued or removed. Obligation, allocation, journal-claim or settlement evidence blocks removal with `invoice_has_dependents` (409).
+- Issued, partially paid, paid or removed documents are refused with `invoice_not_draft` (409); an unknown actor or workspace follows the usual authorization errors.
+- An issue and an edit or removal of the same draft are serialized by one compare-and-swap on status and version: exactly one can leave the observed revision, so no obligation is duplicated or orphaned and the ledger is not written before issuance.
+
 #### Commercial duplicate candidates (read-only)
 
 `GET /spaces/{spaceId}/invoice-duplicate-candidates` accepts either the

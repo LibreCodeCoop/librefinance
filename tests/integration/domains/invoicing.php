@@ -623,4 +623,105 @@ try {
 } finally {
     $sessionService->setUser($previousUser);
 }
+// HTTP draft correction and removal (real routes, controller mapping and server authorization).
+$journalCount = static fn(): int => count($t->check('count journals', $a, 'GET',
+    $base . '/journals', null, 200)['journals'] ?? []);
+$journalsBefore = $journalCount();
+$obligationsBeforeHttp = $obligationCount();
+$httpLines = [['description' => 'HTTP corrected', 'quantity' => 2, 'unitPriceMinor' => 5000,
+    'taxRuleId' => (int)$vat['id']]];
+$putBody = static fn(int $version, array $extra = []): array => array_replace([
+    'expectedVersion' => $version, 'contactId' => $cId, 'issueOn' => $date,
+    'dueOn' => '2026-12-22', 'country' => 'GB', 'lines' => $httpLines], $extra);
+$httpDraft = $t->checkModule('create draft for HTTP correction', $a, $app, 'POST', $base . '/invoices',
+    array_replace($invoicePayload, ['number' => 'HTTP-' . $tag]), 201);
+$hid = (int)$httpDraft['id'];
+$t->checkModule('HTTP update recomputes total from validated lines', $a, $app, 'PUT',
+    $base . '/invoices/' . $hid, $putBody(0), 200, static fn(array $v): bool =>
+        $v['totalMinor'] === 12000 && $v['subtotalMinor'] === 10000 && $v['taxMinor'] === 2000
+        && $v['version'] === 1 && $v['status'] === 'draft' && $v['id'] === $hid);
+$t->checkModule('HTTP stale revision returns conflict', $a, $app, 'PUT', $base . '/invoices/' . $hid,
+    $putBody(0, ['dueOn' => '2026-12-23']), 409, static fn(array $v): bool =>
+        ($v['error'] ?? null) === 'invoice_concurrent_change');
+$t->checkModule('HTTP stale revision wrote nothing', $a, $app, 'GET', $base . '/invoices/' . $hid,
+    null, 200, static fn(array $v): bool => $v['invoice']['due_on'] === '2026-12-22'
+        && $v['invoice']['version'] === 1);
+$t->checkModule('HTTP invalid line rejected before write', $a, $app, 'PUT', $base . '/invoices/' . $hid,
+    $putBody(1, ['lines' => [['description' => '', 'quantity' => 1, 'unitPriceMinor' => 1]]]), 422,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'invalid_invoice_lines');
+$t->checkModule('HTTP unauthorized actor cannot update', $b, $app, 'PUT', $base . '/invoices/' . $hid,
+    $putBody(1), 404);
+$t->checkModule('HTTP unauthorized actor cannot remove', $b, $app, 'DELETE',
+    $base . '/invoices/' . $hid . '?expectedVersion=1', null, 404);
+$t->checkModule('HTTP issued invoice cannot be updated', $a, $app, 'PUT',
+    $base . '/invoices/' . $invoiceId, $putBody(1), 409, static fn(array $v): bool =>
+        ($v['error'] ?? null) === 'invoice_not_draft');
+$t->checkModule('HTTP issued invoice cannot be removed', $a, $app, 'DELETE',
+    $base . '/invoices/' . $invoiceId . '?expectedVersion=1', null, 409, static fn(array $v): bool =>
+        ($v['error'] ?? null) === 'invoice_not_draft');
+$t->checkModule('HTTP issued invoice remains issued', $a, $app, 'GET', $base . '/invoices/' . $invoiceId,
+    null, 200, static fn(array $v): bool => $v['invoice']['status'] === 'issued');
+$t->checkModule('HTTP stale removal conflicts', $a, $app, 'DELETE',
+    $base . '/invoices/' . $hid . '?expectedVersion=0', null, 409, static fn(array $v): bool =>
+        ($v['error'] ?? null) === 'invoice_concurrent_change');
+$t->checkModule('HTTP removal creates tombstone', $a, $app, 'DELETE',
+    $base . '/invoices/' . $hid . '?expectedVersion=1', null, 200, static fn(array $v): bool =>
+        $v['status'] === 'removed' && $v['id'] === $hid && $v['version'] === 2
+        && $v['disposition'] === 'tombstone');
+$t->checkModule('tombstone keeps stable identity and number', $a, $app, 'GET', $base . '/invoices/' . $hid,
+    null, 200, static fn(array $v): bool => $v['invoice']['status'] === 'removed'
+        && $v['invoice']['number'] === 'HTTP-' . $tag && count($v['lines']) === 1);
+$t->checkModule('removed draft leaves active worklist', $a, $app, 'GET', $base . '/invoices?status=draft',
+    null, 200, static fn(array $v): bool => count(array_filter($v['invoices'],
+        static fn(array $r): bool => (int)$r['id'] === $hid)) === 0);
+$t->checkModule('removed draft leaves unfiltered and attention lists', $a, $app, 'GET',
+    $base . '/invoices?status=attention', null, 200, static fn(array $v): bool =>
+        count(array_filter($v['invoices'], static fn(array $r): bool => (int)$r['id'] === $hid)) === 0);
+$t->checkModule('removed draft cannot be issued', $a, $app, 'POST', $base . '/invoices/' . $hid . '/issue',
+    null, 409, static fn(array $v): bool => ($v['error'] ?? null) === 'invoice_not_draft');
+$t->checkModule('removed draft cannot be updated', $a, $app, 'PUT', $base . '/invoices/' . $hid,
+    $putBody(2), 409, static fn(array $v): bool => ($v['error'] ?? null) === 'invoice_not_draft');
+$t->checkModule('removed draft cannot be removed again', $a, $app, 'DELETE',
+    $base . '/invoices/' . $hid . '?expectedVersion=2', null, 409);
+$t->checkModule('removed number remains reserved', $a, $app, 'POST', $base . '/invoices',
+    array_replace($invoicePayload, ['number' => 'HTTP-' . $tag]), 409);
+$t->record('draft correction and removal leave ledger and obligations unchanged',
+    $journalCount() === $journalsBefore && $obligationCount() === $obligationsBeforeHttp,
+    'unchanged');
+// Issue-versus-edit and issue-versus-delete races: serialized outcomes, never a duplicate or orphan.
+$linkedFor = static fn(int $invoice): int => count(array_filter($t->checkModule('linked obligations', $a,
+    'librefinance_obligations', 'GET', $base . '/obligations', null, 200)['obligations'] ?? [],
+    static fn(array $row): bool => ($row['linkedInvoiceId'] ?? null) === $invoice));
+$raceEdit = $t->checkModule('create draft for issue/edit race', $a, $app, 'POST', $base . '/invoices',
+    array_replace($invoicePayload, ['number' => 'RACE-E-' . $tag]), 201);
+$re = (int)$raceEdit['id'];
+[$editResult, $issueResult] = $t->parallel(
+    ['user' => $a, 'method' => 'PUT', 'path' => $base . '/invoices/' . $re, 'data' => $putBody(0), 'module' => $app],
+    ['user' => $a, 'method' => 'POST', 'path' => $base . '/invoices/' . $re . '/issue', 'data' => null, 'module' => $app],
+);
+$finalRace = $t->checkModule('race document readable', $a, $app, 'GET', $base . '/invoices/' . $re, null, 200);
+$t->record('issue versus edit has a serialized outcome without duplicate obligation',
+    $issueResult['code'] === 200 && in_array($editResult['code'], [200, 409], true)
+        && $finalRace['invoice']['status'] === 'issued'
+        && ($editResult['code'] === 200
+            ? $finalRace['invoice']['total_minor'] === 12000 && $finalRace['invoice']['version'] === 2
+            : $finalRace['invoice']['version'] === 1)
+        && $linkedFor($re) === 1,
+    'edit ' . $editResult['code'] . ' issue ' . $issueResult['code'], $finalRace);
+$raceDelete = $t->checkModule('create draft for issue/delete race', $a, $app, 'POST', $base . '/invoices',
+    array_replace($invoicePayload, ['number' => 'RACE-D-' . $tag]), 201);
+$rd = (int)$raceDelete['id'];
+[$deleteResult, $issueResult2] = $t->parallel(
+    ['user' => $a, 'method' => 'DELETE', 'path' => $base . '/invoices/' . $rd . '?expectedVersion=0', 'data' => null, 'module' => $app],
+    ['user' => $a, 'method' => 'POST', 'path' => $base . '/invoices/' . $rd . '/issue', 'data' => null, 'module' => $app],
+);
+$finalDelete = $t->checkModule('delete race document readable', $a, $app, 'GET', $base . '/invoices/' . $rd, null, 200);
+$deleteWon = $deleteResult['code'] === 200;
+$t->record('issue versus delete has exactly one winner and no orphaned obligation',
+    ($deleteWon xor $issueResult2['code'] === 200)
+        && ($deleteWon ? $issueResult2['code'] === 409 && $finalDelete['invoice']['status'] === 'removed'
+            && $linkedFor($rd) === 0
+            : $deleteResult['code'] === 409 && $finalDelete['invoice']['status'] === 'issued'
+            && $linkedFor($rd) === 1),
+    'delete ' . $deleteResult['code'] . ' issue ' . $issueResult2['code'], $finalDelete);
 $t->finish();

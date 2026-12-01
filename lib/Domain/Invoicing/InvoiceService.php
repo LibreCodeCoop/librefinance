@@ -16,6 +16,8 @@ use OCP\IUserSession;
 
 final class InvoiceService {
     private const MODULE='librefinance_invoicing';
+    /** Audited draft tombstone; excluded from the default worklist. */
+    private const REMOVED='removed';
 
     public function __construct(
         private FinanceApi $finance,
@@ -61,6 +63,8 @@ final class InvoiceService {
             ->from('lfi_invoices','i')
             ->where($q->expr()->eq('i.space_id',$q->createNamedParameter($spaceId,IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->gt('i.id',$q->createNamedParameter($afterId,IQueryBuilder::PARAM_INT)));
+        // Removed draft tombstones are never part of the active worklist.
+        $q->andWhere($q->expr()->neq('i.status',$q->createNamedParameter(self::REMOVED)));
         // Filter before pagination, never after a page is loaded in Vue.
         if($kind!==''){
             $q->andWhere($q->expr()->eq('i.kind',$q->createNamedParameter($kind)));
@@ -392,6 +396,81 @@ final class InvoiceService {
                 'subtotalMinor'=>$totals['baseMinor'],'taxMinor'=>$totals['taxMinor'],
                 'withheldMinor'=>$totals['withheldMinor'],'totalMinor'=>$totals['totalMinor']];
         }catch(\Throwable $e){$this->db->rollBack();throw $e;}
+    }
+
+    /**
+     * Revisioned removal of a draft from the active worklist. The row is never
+     * physically deleted: it becomes an audited tombstone (status 'removed')
+     * that keeps its ID, number and lines, so source identity stays stable and
+     * the unique document number stays reserved. Issued documents are refused.
+     */
+    public function remove(int $spaceId,int $invoiceId,int $expectedVersion):array {
+        $this->finance->requireModuleCapability($spaceId, self::MODULE, 'invoice.manage');
+        $this->uid();
+        $this->db->beginTransaction();
+        try{
+            $locked=$this->find($spaceId,$invoiceId);
+            if(!$locked){throw new DomainException('invoice_not_found');}
+            $referenced=$this->count('lfi_audit',$spaceId,$invoiceId)>0;
+            $plan=InvoiceDraftRevision::assertRemovable($locked,$expectedVersion,
+                $this->dependencyEvidence($spaceId,$invoiceId),$referenced);
+            // Same compare-and-swap as issue(): exactly one of a removal and
+            // an issue can leave the draft state, so nothing is posted twice.
+            $q=$this->db->getQueryBuilder();
+            $affected=$q->update('lfi_invoices')
+                ->set('status',$q->createNamedParameter(self::REMOVED))
+                ->set('version',$q->createNamedParameter($plan['nextVersion'],IQueryBuilder::PARAM_INT))
+                ->where($q->expr()->eq('space_id',$q->createNamedParameter($spaceId,IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('id',$q->createNamedParameter($invoiceId,IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('status',$q->createNamedParameter(InvoiceDraftRevision::DRAFT_STATUS)))
+                ->andWhere($q->expr()->eq('version',$q->createNamedParameter($expectedVersion,IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->isNull('issued_at'))
+                ->executeStatement();
+            if($affected!==1){throw new DomainException('invoice_concurrent_change');}
+            $this->audit($spaceId,$invoiceId,'invoice.draft_removed');
+            $this->db->commit();
+            return ['id'=>$invoiceId,'number'=>(string)$locked['number'],'status'=>self::REMOVED,
+                'version'=>$plan['nextVersion'],'disposition'=>$plan['disposition']];
+        }catch(\Throwable $e){$this->db->rollBack();throw $e;}
+    }
+
+    /** @return array<string,int> */
+    private function dependencyEvidence(int $spaceId,int $invoiceId):array {
+        $q=$this->db->getQueryBuilder();
+        $q->select('obligation_id')->from('lf_invoice_obligation_links')
+            ->where($q->expr()->eq('space_id',$q->createNamedParameter($spaceId,IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('invoice_id',$q->createNamedParameter($invoiceId,IQueryBuilder::PARAM_INT)));
+        $obligationIds=array_map('intval',$q->executeQuery()->fetchFirstColumn());
+        $settlements=0;
+        if($obligationIds!==[]){
+            $s=$this->db->getQueryBuilder();
+            $s->select($s->func()->count('*'))->from('lfob_settlements')
+                ->where($s->expr()->eq('space_id',$s->createNamedParameter($spaceId,IQueryBuilder::PARAM_INT)))
+                ->andWhere($s->expr()->in('obligation_id',$s->createNamedParameter($obligationIds,IQueryBuilder::PARAM_INT_ARRAY)));
+            $settlements=(int)$s->executeQuery()->fetchOne();
+        }
+        $c=$this->db->getQueryBuilder();
+        $c->select($c->func()->count('*'))->from('lf_journal_claims')
+            ->where($c->expr()->eq('space_id',$c->createNamedParameter($spaceId,IQueryBuilder::PARAM_INT)))
+            ->andWhere($c->expr()->eq('module_id',$c->createNamedParameter(self::MODULE)))
+            ->andWhere($c->expr()->eq('reference',$c->createNamedParameter('invoice:'.$invoiceId)));
+        return [
+            'obligations'=>count($obligationIds),
+            'allocations'=>$this->count('lfi_allocations',$spaceId,$invoiceId),
+            'journals'=>(int)$c->executeQuery()->fetchOne(),
+            // Invoices are operational (isFiscalDocument=false); no fiscal
+            // document store exists, so there is no evidence to count.
+            'fiscal_documents'=>0,
+            'settlements'=>$settlements,
+        ];
+    }
+
+    private function count(string $table,int $spaceId,int $invoiceId):int {
+        $q=$this->db->getQueryBuilder();
+        $q->select($q->func()->count('*'))->from($table)
+            ->where($q->expr()->eq('space_id',$q->createNamedParameter($spaceId,IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('invoice_id',$q->createNamedParameter($invoiceId,IQueryBuilder::PARAM_INT)));
+        return (int)$q->executeQuery()->fetchOne();
     }
 
     /**
