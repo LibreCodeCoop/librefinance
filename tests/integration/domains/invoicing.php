@@ -702,12 +702,18 @@ $re = (int)$raceEdit['id'];
 );
 $finalRace = $t->checkModule('race document readable', $a, $app, 'GET', $base . '/invoices/' . $re, null, 200);
 $t->record('issue versus edit has a serialized outcome without duplicate obligation',
-    $issueResult['code'] === 200 && in_array($editResult['code'], [200, 409], true)
+    ($issueResult['code'] === 200 && in_array($editResult['code'], [200, 409], true)
         && $finalRace['invoice']['status'] === 'issued'
         && ($editResult['code'] === 200
             ? $finalRace['invoice']['total_minor'] === 14400 && $finalRace['invoice']['version'] === 2
             : $finalRace['invoice']['version'] === 1)
-        && $linkedFor($re) === 1,
+        && $linkedFor($re) === 1)
+    // Permitted outcome: the edit committed first and the stale issuance was rejected.
+    || ($editResult['code'] === 200 && $issueResult['code'] === 409
+        && $finalRace['invoice']['status'] === 'draft'
+        && $finalRace['invoice']['version'] === 1
+        && $finalRace['invoice']['total_minor'] === 14400
+        && $linkedFor($re) === 0),
     'edit ' . $editResult['code'] . ' issue ' . $issueResult['code'], $finalRace);
 $raceDelete = $t->checkModule('create draft for issue/delete race', $a, $app, 'POST', $base . '/invoices',
     array_replace($invoicePayload, ['number' => 'RACE-D-' . $tag]), 201);
