@@ -57,6 +57,9 @@ test('catalog items keep unit and sale/purchase prices independent of the legacy
     lines: [{ description: 'Synthetic product', quantity: 1, unitPriceMinor: 1500 }] })
   const invoicesBefore = await request('GET', '/invoices', 200)
   expect(invoice.id).toBeTruthy()
+  const invoiceBefore = await request('GET', '/invoices/' + invoice.id, 200)
+  expect(invoiceBefore.lines.length).toBeGreaterThan(0)
+  expect(invoiceBefore.lines[0]).toMatchObject({ unit_price_minor: 1500 })
 
   await page.reload()
   await goToView(page, 'Produtos e serviços')
@@ -100,6 +103,7 @@ test('catalog items keep unit and sale/purchase prices independent of the legacy
 
   // Existing document lines are unaffected by catalog edits.
   expect(await request('GET', '/invoices', 200)).toEqual(invoicesBefore)
+  expect((await request('GET', '/invoices/' + invoice.id, 200)).lines).toEqual(invoiceBefore.lines)
 
   // A search term with consecutive periods is encoded as %2E, so the client route guard
   // (which rejects a literal "..") does not turn it into an invalid-request error.
