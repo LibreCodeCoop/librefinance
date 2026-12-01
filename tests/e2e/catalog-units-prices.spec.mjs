@@ -147,7 +147,7 @@ test('catalog items keep unit and sale/purchase prices independent of the legacy
   expect(codeOnly.unit_label).toBeNull()
   await page.reload()
   await goToView(page, 'Produtos e serviços')
-  await page.getByRole('columnheader', { name: /^(Unit|Unidade)$/ }).getByRole('button').click()
+  await page.getByRole('columnheader', { name: /(Sort loaded records by|Ordenar registros carregados por) (Unit|Unidade)$/ }).getByRole('button').click()
   const order = await page.locator('[data-item-sku]').evaluateAll(rows => rows.map(r => r.getAttribute('data-item-sku')))
   // Displayed units: code "AA", label "çççç…", "Hour", "Unit".
   expect(order.slice(0, 4)).toEqual(['COD-' + token, 'UNI-' + token, 'SRV-' + token, 'PRD-' + token])
