@@ -171,6 +171,7 @@ function handleDialogEscape(event) {
 watch(activeId, () => closeDialog(), { flush: 'sync' })
 watch(manager, allowed => { if (!allowed && dialog.value && !viewing.value) closeDialog() }, { flush: 'sync' })
 
+const phpTrim = (s) => s.replace(/^[ \t\n\r\0\x0B]+|[ \t\n\r\0\x0B]+$/g, '')
 // Empty text => null (missing); "0" => 0 (free). Never copied from another field.
 const parsePrice = (text) => (text.trim() === ''
   ? null
@@ -181,7 +182,9 @@ function pricingPayload() {
   const f = form.value
   const all = {
     // ASCII-only uppercase, matching the server's strtoupper(trim()) normalization.
-    unitCode: () => f.unitCode.trim().replace(/[a-z]/g, c => c.toUpperCase()) || null, unitLabel: () => f.unitLabel.trim() || null,
+    // phpTrim strips only the characters PHP trim() does, so NBSP is preserved like on the server.
+    unitCode: () => phpTrim(f.unitCode).replace(/[a-z]/g, c => c.toUpperCase()) || null,
+    unitLabel: () => phpTrim(f.unitLabel) || null,
     salePriceMinor: () => parsePrice(f.salePrice), purchasePriceMinor: () => parsePrice(f.purchasePrice),
   }
   const out = {}
