@@ -63,13 +63,36 @@ grupo adaptado é dono do tipo e os demais o importam com
 `@psalm-import-type`). Rotas, métodos, parâmetros, status e corpos JSON não
 mudam; não há conversão para OCS.
 
-Comandos (a partir de uma projeção descartável com `appinfo/`, o controller
-do piloto e `lib/ResponseDefinitions.php`; nunca no diretório real do app):
+Comandos:
 
 ```sh
 composer install --working-dir=vendor-bin/openapi-extractor
+php tests/openapi/generate.php --native-pilot
+```
+
+O modo `--native-pilot` é **transitório** e será removido no corte final; não
+é um segundo gerador permanente nem um passo de CI/alias do composer (esses
+arquivos estão fora deste escopo). Ele cria uma projeção descartável em
+`LF_PILOT_TMP` (padrão `~/projects/.tmp/agent-tmp`, senão o diretório
+temporário do sistema) com `appinfo/`, `RateHistoryController.php`,
+`ApiController.php` (apenas classe base) e `lib/ResponseDefinitions.php`;
+executa `vendor-bin/openapi-extractor/vendor/bin/generate-spec` e falha em
+qualquer saída não zero; compara as três operações com `openapi.json`
+(caminhos, métodos, parâmetros, campos obrigatórios, status, formas e erros),
+com os metadados `FrontpageRoute` e com as entradas
+`librefinance.ratehistory.*` de `tests/ci/routes-expected.json`; remove a
+projeção e nunca escreve `openapi.json`. Equivalente manual:
+
+```sh
 vendor-bin/openapi-extractor/vendor/bin/generate-spec <projeção> <saída>.json
 ```
+
+Divergências legadas conhecidas, fixadas explicitamente (ambos os lados são
+verificados e qualquer outra diferença falha): o gerador atual documenta
+`POST` como 201, mas o controller e `tests/integration/currency-rate-history.php`
+usam 200; `sourceMinor` é obrigatório no legado (o serviço responde 422 se
+ausente), mas opcional na assinatura PHP; o legado omite 401. Os corpos legados
+são o objeto genérico provisório, e o nativo deve ser um objeto tipado.
 
 Sem `--allow-missing-docs` e sem `continue-on-error`. A saída deve conter
 `GET /api/spaces/{spaceId}/exchange-rates`,
@@ -89,8 +112,17 @@ HTML (`SCOPE_IGNORE`). Somente quando todos os grupos passarem haverá um
 substituir `openapi.json` e remover o gerador personalizado no mesmo PR, sem
 manter dois geradores permanentes.
 
-Verificação HTTP em Nextcloud instalado do piloto ainda é obrigatória e não
-foi executada nesta alteração.
+Evidência HTTP em Nextcloud instalado: o caso existente
+`tests/integration/currency-rate-history.php` é o passo obrigatório e é
+executado pelo coordenador ou pelo CI. Nenhum resultado de execução (nem do
+modo `--native-pilot`, nem da integração) está registrado neste documento.
+
+Entrega aos demais grupos: (1) rotas de administração, com
+`#[OpenAPI(scope: OpenAPI::SCOPE_ADMINISTRATION)]`; (2) rotas binárias e não
+JSON (logos, exportações), com tipos de resposta próprios em
+`lib/ResponseDefinitions.php`; (3) páginas HTML excluídas com
+`#[OpenAPI(scope: OpenAPI::SCOPE_IGNORE)]`. Cada grupo repete a projeção
+estrita e a comparação antes do corte final.
 
 ### Limites
 
@@ -99,9 +131,10 @@ foi executada nesta alteração.
 - Seis operações críticas têm respostas tipadas (lançamento, resultado,
   fluxo de caixa, prévia/solicitação de IA e MCP). As demais ainda utilizam
   o objeto genérico `JsonObject`. Faltam tipagem e exemplos completos de
-  cada saída, respostas OCS versionadas e a futura adoção do extrator
-  oficial do Nextcloud, incluindo validação automática de respostas HTTP
-  reais contra os respectivos esquemas.
+  cada saída, respostas OCS versionadas e a adoção do extrator oficial do
+  Nextcloud nos demais grupos (somente o histórico de taxas é piloto
+  nativo), incluindo validação automática de respostas HTTP reais contra
+  os respectivos esquemas.
 - Não há garantia de estabilidade da API antes de versão 1.0, nem uma
   implementação de todos os endpoints do ERP de origem.
 - O HTTP MCP é apenas o subconjunto stateless 2025-06-18 documentado
