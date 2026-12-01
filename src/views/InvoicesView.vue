@@ -432,10 +432,16 @@ async function saveEdit() {
       unitPriceMinor:parseContextMoney(line.price,w.space.value,[],{allowZero:true}),
       taxRuleId:Number(line.taxRuleId)||null,
     }))
+    // Submit only active fields; omitted (inactive) values stay stored untouched on the server.
+    const definitions=await financeApi(current,activeId.value,
+      '/custom-fields/'+encodeURIComponent(editTarget.value.kind))
+    const activeIds=new Set(definitions.fields.filter(field=>field.active).map(field=>String(field.id)))
+    const customFields=Object.fromEntries(Object.entries(form.customFields||{})
+      .filter(([key])=>activeIds.has(String(key))))
     await financeApi(current,activeId.value,'/invoices/'+id,'PUT',{
       expectedVersion,contactId:Number(form.contactId),
       issueOn:form.issueOn,dueOn:form.dueOn,country:form.country.trim(),
-      region:form.region.trim()||null,lines,customFields:form.customFields,
+      region:form.region.trim()||null,lines,customFields,
     })
     const spaceId=Number(activeId.value)
     const same=session===editSession
