@@ -178,8 +178,17 @@ async function loadSaved(afterId = null) {
   try {
     const response = await financeApi('librefinance_reports', Number(activeId.value),
       '/saved-reports' + (afterId ? '?afterId=' + afterId : ''))
-    if (afterId) catalog.value = [...catalog.value, ...response.reports]
-    else catalog.value = response.reports
+    if (afterId) {
+      const known = new Set(catalog.value.map(row => row.id))
+      catalog.value = [...catalog.value, ...response.reports.filter(row => !known.has(row.id))]
+    } else {
+      // Keep the selected saved report when page one does not contain it, so the
+      // selection never points to a report missing from the catalog.
+      const kept = selected.value.startsWith('saved:')
+        ? catalog.value.find(row => row.id === Number(selected.value.slice(6))) : null
+      catalog.value = kept && !response.reports.some(row => row.id === kept.id)
+        ? [...response.reports, kept] : response.reports
+    }
     catalogNext.value = response.nextAfterId
     catalogFailed.value = false
     catalogLoaded.value = true

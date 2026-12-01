@@ -68,8 +68,6 @@ export async function financeApi(app, spaceId, route, method = 'GET', data) {
   return requestFinancialWorkspace(spaceId, generateUrl(base), method, data)
 }
 
-const actionableCodes = new Set(['contact_not_found', 'permission_denied'])
-
 /**
  * Map a failed request to a localized, safe message. Response bodies, raw
  * server strings and identifiers are never echoed: only the HTTP status and a
@@ -87,7 +85,12 @@ export function financeError(error) {
   // Closed vocabulary of fixed server codes that identify the failed action.
   // Membership is an exact match, so a body that merely contains one of them
   // (or any identifier) never reaches the screen.
-  if (actionableCodes.has(code)) return code
+  if (code === 'permission_denied') {
+    return t('librefinance', 'You do not have permission to perform this action.')
+  }
+  if (code === 'contact_not_found') {
+    return t('librefinance', 'Contact not found.')
+  }
   if ([401, 403, 404].includes(status)) {
     return t('librefinance', 'This financial data is unavailable or you no longer have access to it.')
   }

@@ -230,8 +230,9 @@ synthetic: they render mocked activity rows and contain no real records.
   to source strings: 401/403/404 become an unavailable/denied message,
   network and 5xx a retry message, anything else "Financial operation
   failed". Response bodies, raw server strings and identifiers are never
-  shown. In Movements a failed or denied load clears rows and totals and
-  shows a retry action. In the Reports saved-report catalog, rows loaded
+  shown. In Movements a failed or denied first-page load clears rows and
+  totals and shows a retry action; a failed "Load more movements" request
+  keeps the rows already loaded next to the error. In the Reports saved-report catalog, rows loaded
   earlier stay visible next to the error and retry action. Neither is ever
   presented as an empty list.
 - Applied Movements filters (search, direction, state, period; the account
