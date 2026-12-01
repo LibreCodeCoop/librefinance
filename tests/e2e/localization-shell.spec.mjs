@@ -1,7 +1,10 @@
 // SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { test, expect } from '@playwright/test'
-import { readFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { spawnSync } from 'node:child_process'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { login, makeSpace } from './helpers.mjs'
 
@@ -879,4 +882,158 @@ test('catalog scan understands multi-line and plural calls', () => {
   const scanned = sourceMessages('src/components/GeneralLedgerReport.vue').map(message => message.msgid)
   expect(scanned).toContain('Export CSV')
   expect(scanned).toContain('Showing {loaded} of {total} posted rows.')
+})
+
+// ---------------------------------------------------------------------------
+// Native extraction workflow (opt-in). Runs the documented official
+// translationtool.phar pipeline on fresh copies of the tree. Set
+// LIBREFINANCE_TRANSLATIONTOOL_PHAR to the phar path to enable it; php,
+// msgmerge and msgfmt must be on PATH. See docs/LOCALIZATION.md.
+// ---------------------------------------------------------------------------
+// A nonempty value is resolved once against the launch directory, because the
+// PHP calls run with the copied tree as their working directory.
+const PHAR = process.env.LIBREFINANCE_TRANSLATIONTOOL_PHAR
+  ? resolve(process.cwd(), process.env.LIBREFINANCE_TRANSLATIONTOOL_PHAR)
+  : ''
+const GENERATED = [
+  'translationfiles/templates/librefinance.pot',
+  'translationfiles/pt_BR/librefinance.po',
+  'l10n/pt_BR.json',
+  'l10n/pt_BR.js',
+]
+// The header is assembled from parts so that REUSE does not parse these string
+// literals as license tags of this test file.
+const SPDX_TAG = 'SPDX' + '-License-Identifier:'
+const SPDX_HEADER = '# SPDX' + '-FileCopyrightText: 2026 LibreCode Coop and contributors\n'
+  + '# ' + SPDX_TAG + ' AGPL-3.0-or-later\n'
+const EXCLUDED_TOP = new Set(['.git', 'node_modules', 'vendor', 'test-results', 'playwright-report', 'js'])
+
+const COMMAND_TIMEOUT_MS = 200000
+
+function run(command, args, cwd, label, notes) {
+  // The timeout is shorter than the 600000 ms test timeout so a stalled command
+  // is killed and reported through result.error instead of blocking the worker.
+  const result = spawnSync(command, args, {
+    cwd,
+    encoding: 'utf8',
+    maxBuffer: 256 * 1024 * 1024,
+    timeout: COMMAND_TIMEOUT_MS,
+    killSignal: 'SIGKILL',
+  })
+  notes.push('$ ' + [command, ...args].join(' ') + '\n' + (result.stdout || '') + (result.stderr || ''))
+  if (result.error || result.status !== 0) {
+    throw new Error(label + ' failed: ' + (result.error?.message ?? 'exit ' + result.status)
+      + '\n' + (result.stdout || '') + (result.stderr || ''))
+  }
+}
+
+function sha256(path) {
+  return createHash('sha256').update(readFileSync(path)).digest('hex')
+}
+
+function normalizeCatalog(text, appDir, committedDate, isTemplate) {
+  let out = text.split(appDir + '/').join('')
+  out = out.replace(/^"POT-Creation-Date: .*\\n"$/m, '"POT-Creation-Date: ' + committedDate + '\\n"')
+  if (isTemplate && !out.startsWith('# SPDX-FileCopyrightText')) out = SPDX_HEADER + out
+  return out
+}
+
+/** Run the documented pipeline on a fresh copy and return its paths, notes and checksums. */
+function runPipeline(label, outputDir, outputRoot, notes = []) {
+  const base = resolve(outputDir, 'l10n-' + label)
+  rmSync(base, { recursive: true, force: true })
+  mkdirSync(base, { recursive: true })
+  const appDir = join(base, 'librefinance')
+  // Exclude the whole configured output root, not only this test's directory,
+  // so retained output of earlier tests never enters a project copy.
+  const skipped = resolve(outputRoot)
+  mkdirSync(appDir, { recursive: true })
+  // Copy only Git-tracked files that still exist in the working tree, so tracked
+  // edits are kept while untracked scratch files never influence the result.
+  // Files under the configured output root are skipped, since that directory may
+  // live inside the repository (Playwright's default test-results).
+  const listed = spawnSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 })
+  if (listed.error || listed.status !== 0) {
+    throw new Error('git ls-files failed: ' + (listed.error?.message ?? 'exit ' + listed.status) + '\n' + (listed.stderr || ''))
+  }
+  for (const relative of listed.stdout.split('\0')) {
+    if (relative === '' || EXCLUDED_TOP.has(relative.split('/')[0])) continue
+    const from = resolve(root, relative)
+    if (from === skipped || from.startsWith(skipped + '/')) continue
+    if (!existsSync(from)) continue
+    const to = join(appDir, relative)
+    mkdirSync(dirname(to), { recursive: true })
+    cpSync(from, to)
+  }
+  const potPath = join(appDir, GENERATED[0])
+  const poPath = join(appDir, GENERATED[1])
+  const committedPot = read(GENERATED[0])
+  const committedDate = /^"POT-Creation-Date: (.*)\\n"$/m.exec(committedPot)[1]
+
+  run('php', [PHAR, 'create-pot-files'], appDir, 'create-pot-files', notes)
+  const extractedText = readFileSync(potPath, 'utf8')
+  writeFileSync(potPath, normalizeCatalog(extractedText, appDir, committedDate, true))
+  run('msgmerge', ['--update', '--no-fuzzy-matching', '--backup=none', poPath, potPath], appDir, 'msgmerge', notes)
+  writeFileSync(poPath, normalizeCatalog(readFileSync(poPath, 'utf8'), appDir, committedDate, false))
+  run('msgfmt', ['--check', '-o', '/dev/null', poPath], appDir, 'msgfmt --check', notes)
+  run('php', [PHAR, 'convert-po-files'], appDir, 'convert-po-files', notes)
+
+  const checksums = Object.fromEntries(GENERATED.map(file => [file, sha256(join(appDir, file))]))
+  return { appDir, notes, checksums }
+}
+
+test.describe('native translation extraction workflow', () => {
+  test.skip(!PHAR || !existsSync(PHAR),
+    'Set LIBREFINANCE_TRANSLATIONTOOL_PHAR to the official translationtool.phar path to run native extraction.')
+  test.describe.configure({ mode: 'serial', timeout: 600000 })
+
+  let first = null
+
+  test('catalog: extraction, merge and conversion reproduce the committed catalogs', async ({}, testInfo) => {
+    const notes = []
+    try {
+      first = runPipeline('first', testInfo.outputDir, testInfo.project.outputDir ?? testInfo.outputDir, notes)
+    } finally {
+      await testInfo.attach('extraction-log', { body: notes.join('\n\n'), contentType: 'text/plain' })
+    }
+    const keyWithPlural = entry => keyOf(entry) + '\u0000' + (entry.msgid_plural ?? '')
+    const extracted = parsePo(readFileSync(join(first.appDir, GENERATED[0]), 'utf8'))
+    const committed = loadCatalogs()
+    const idSet = catalog => catalog.entries.filter(entry => entry.msgid !== '').map(keyWithPlural).sort()
+    expect(idSet(extracted), 'extracted msgid/msgid_plural/msgctxt set vs committed POT').toEqual(idSet(committed.pot))
+
+    // Merged translations must be unchanged, with Export CSV, placeholders and plurals kept.
+    const merged = parsePo(readFileSync(join(first.appDir, GENERATED[1]), 'utf8'))
+    const translations = catalog => Object.fromEntries(catalog.entries
+      .filter(isTranslated).map(entry => [keyWithPlural(entry), entry.msgstr]))
+    expect(translations(merged)).toEqual(translations(committed.po))
+    const exportCsv = merged.entries.filter(entry => entry.msgid === 'Export CSV')
+    expect(exportCsv).toHaveLength(1)
+    expect(exportCsv[0].msgstr).toEqual(['Exportar CSV'])
+    for (const entry of merged.entries.filter(isTranslated)) {
+      expect(entry.msgstr.length).toBe(entry.msgid_plural === undefined ? 1 : 2)
+      for (const form of entry.msgstr) expect(tokens(form).join()).toBe(tokens(entry.msgid).join())
+    }
+    expect(merged.header.msgstr[0]).toContain('Plural-Forms: ' + PLURAL_FORMS)
+
+    // Regenerated runtime catalogs equal the committed files.
+    expect(readFileSync(join(first.appDir, 'l10n/pt_BR.json'), 'utf8')).toBe(read('l10n/pt_BR.json'))
+    expect(readFileSync(join(first.appDir, 'l10n/pt_BR.js'), 'utf8')).toBe(read('l10n/pt_BR.js'))
+  })
+
+  test('catalog: regeneration from a second clean copy is deterministic', async ({}, testInfo) => {
+    const baselineNotes = []
+    const secondNotes = []
+    let baseline
+    let second
+    try {
+      const outputRoot = testInfo.project.outputDir ?? testInfo.outputDir
+      baseline = first ?? runPipeline('first', testInfo.outputDir, outputRoot, baselineNotes)
+      second = runPipeline('second', testInfo.outputDir, outputRoot, secondNotes)
+    } finally {
+      await testInfo.attach('extraction-log-second',
+        { body: [...baselineNotes, ...secondNotes].join('\n\n'), contentType: 'text/plain' })
+    }
+    expect(second.checksums).toEqual(baseline.checksums)
+  })
 })
