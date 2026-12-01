@@ -178,7 +178,7 @@ assertion; **blocked** = requires an environment that is not guaranteed.
 | 3b | Group removal and recovery: reads, writes, reports, imports | `saas-native-subadmin.php`: "removed financial owner ..." and "restored group membership ..." cases; `saas-group-delete.php` for delete and recreate | verified; execution unrecorded |
 | 3c | Cross-workspace denial: reads, writes, reports, imports | `saas-native-subadmin.php` cross-environment block (404, both directions) | verified; execution unrecorded |
 | 3d | Invitation expiry and revocation | `saas-access.php` (expired accepted grant denied without cleanup job; revocation and stale revision rejected) | present; execution unrecorded |
-| 3e | Stale selected context | Server side, `saas-access.php`: N05 context cases ("N05 dual-grant actor cannot read/write B in A context", "dual-grant actor can read B in B context") cover a mismatched selection for an authorized workspace; "stale A context: ..." cases (added by #154, after "A2 revocation preserves B viewer access in A1") cover a revoked grant under the selected context A: revoked A2 read and write 404, still authorized A1 200, A2 journal unchanged for its owner. N07/N08 cover revocation without a selected context. The server-side assertions (`saas-access.php:1323-1328` plus the N05 cases) are the only server-side assertions for stale context; they are verified in source, and no per-job result is recorded for this revision, so enforcement is not shown as executed. The `integrated` job sets `LF_RUN_PLAYWRIGHT=0`, the browser job's Playwright list did not include `tests/e2e/saas-finance-request-context.spec.mjs`, and `tests/frontend/finance-request-context.test.mjs` has no recorded execution. Client-side stale context is therefore **not proven** | server side verified in source; client side not proven |
+| 3e | Stale selected context | Server side, `saas-access.php`: N05 context cases ("N05 dual-grant actor cannot read/write B in A context", "dual-grant actor can read B in B context") cover a mismatched selection for an authorized workspace; "stale A context: ..." cases (added by #154, after "A2 revocation preserves B viewer access in A1") cover a revoked grant under the selected context A: revoked A2 read and write 404, still authorized A1 200, A2 journal unchanged for its owner. N07/N08 cover revocation without a selected context. The server-side assertions (`saas-access.php:1323-1328` plus the N05 cases) are the only server-side assertions for stale context; they are verified in source. The `integrated` job success is reported for run `46729366728` (see the job table), but the individual assertion result is not established by that report, so job-level success is not treated as proof that each stale-context assertion ran and passed. The `integrated` job sets `LF_RUN_PLAYWRIGHT=0`. Per the review-supplied log excerpt for run `46729366728` (not observed by the author), `tests/e2e/saas-finance-request-context.spec.mjs` executed in Chromium browser shard 2/3; the excerpt does not show that spec's individual result, and `tests/frontend/finance-request-context.test.mjs` has no recorded execution. Until the spec-level result is recorded, client-side stale context is **not proven** | server side verified in source; client-side not proven |
 | 3f | Optional fiscal draft: ownership, policy | `saas-access.php` (when `LF_WITH_EXTENSIONS=1`) | wired in required CI; pass is confirmed only by the run `46729366728` job result. `.github/workflows/finance-integration.yml` (lines 98-128) checks out the pinned `librefinance-nfse` app and sets `LF_NFSE_SOURCE`; `tests/ci/smoke.sh` (lines 40-45) sets `LF_WITH_EXTENSIONS=1` whenever `LF_NFSE_SOURCE` is set. A skip is never a pass |
 | 3g | Optional fiscal draft under suspension and group removal | `saas-native-subadmin.php`, gated on `LF_WITH_EXTENSIONS=1`: list and create 404 for suspended A and removed owner, B drafts functional, recovery restores the same draft list | wired in required CI through the same `LF_NFSE_SOURCE` / `LF_WITH_EXTENSIONS=1` path as 3f; pass is confirmed only by the run `46729366728` job result. A skip is never a pass |
 | 4 | Fresh and historical upgrade preserves IDs, ownership, grants, balances, review flags | Historical (pinned pre-SaaS source `192bfb0b`): `tests/ci/upgrade-saas-seed.php` seeds balances (post lines ~71-75, 137) and `tests/ci/upgrade-saas-snapshot.php` compares every historical row of the core tables (lines 14, 35-63: IDs, grants in `lf_members`/`lf_group_grants`, accounts, journals, postings, companies), requires populated expected counts (lines 17-33) and, after upgrade, requires empty SaaS tables (lines 69-74). Fresh: `check-saas-*-schema.php` | verified in source for the supported historical path, pre-SaaS source `192bfb0b`, which the upgrade-import job runs for pgsql, sqlite and mariadb with `LF_UPGRADE_SCENARIO=saas`; the snapshot asserts populated expected counts and row-for-row equality (lines 14-67) and empty SaaS ownership tables after upgrade (lines 69-74). No populated post-SaaS source exists and no migration is allocated. Job results as listed below |
@@ -201,21 +201,26 @@ viewer access in A1", and the pagination and "tenant B enumeration never sees
 A paginated books" cases; `saas-native-subadmin.php` for two environments.
 
 Per-job results. CI run `46729366728` is the coordinator-supplied integrated
-run for this revision; it was not observed by the author. No per-job result has
-been supplied, so none is recorded as passed.
+run for this revision; it was not observed by the author. The review evidence
+for this run reports a `success` conclusion with all 12 jobs `success`,
+including the `LibreFinance integrated CI` aggregate job, which declares
+`needs` on `contracts`, `integrated`, `browser`, `core-only` and
+`upgrade-import`. That is review-supplied data, recorded as reported and not
+independently observed; no job was skipped or absent in that report.
 
 | Job | Status |
 | --- | --- |
-| SQLite fresh / historical | unrecorded |
-| PostgreSQL fresh / historical | unrecorded |
-| MariaDB fresh / historical | unrecorded |
-| Installed-Nextcloud integration suite (`integrated`, `LF_RUN_PLAYWRIGHT=0`) | unrecorded |
-| Playwright | unrecorded; the list did not include `saas-finance-request-context.spec.mjs` |
-| Frontend tests | unrecorded |
-| Optional fiscal draft (`LF_NFSE_SOURCE`, `LF_WITH_EXTENSIONS=1`) | wired in the `integrated` job; result unrecorded |
+| `LibreFinance integrated CI` (aggregate) | success (reported) |
+| `contracts` | success (reported, via aggregate `needs`) |
+| `core-only` | success (reported, via aggregate `needs`) |
+| `upgrade-import` (SQLite, PostgreSQL, MariaDB; `LF_UPGRADE_SCENARIO=saas`) | success (reported, via aggregate `needs`) |
+| `integrated`: installed Nextcloud + NFS-e draft app cases (`LF_NFSE_SOURCE`, `LF_WITH_EXTENSIONS=1`) | success (reported) |
+| Chromium browser shards 1/3, 2/3, 3/3 | success (reported); shard 2/3 listed `saas-finance-request-context.spec.mjs`, spec-level result not shown |
+| Frontend unit tests (`finance-request-context.test.mjs`) | unrecorded |
 
-Still unevidenced: the required CI job results listed above (all unrecorded),
-client-side stale context, independent review, REUSE/SPDX and signed DCO.
+Still unevidenced: the spec-level result of
+`saas-finance-request-context.spec.mjs` and the frontend unit test execution
+(client-side stale context), independent review, REUSE/SPDX and signed DCO.
 **The parent closes only when all its criteria and the required
 integrated CI are confirmed on this exact revision,
 `646dd9dfbc6068f47ff39eac74a1cf79c10db3f2`.**
@@ -291,9 +296,9 @@ results for the exact integrated revision. Optional fiscal draft cases in
 `LF_WITH_EXTENSIONS=1` and the optional app installed; the `integrated` job is
 wired to provide both. A skipped case is never recorded as passed.
 
-Still unevidenced before parent #11 can close: the required CI job results
-(all unrecorded for this revision), client-side stale context, independent
-review, REUSE/SPDX and signed DCO.
+Still unevidenced before parent #11 can close: client-side stale context
+(spec-level result and frontend unit test execution), independent review,
+REUSE/SPDX and signed DCO.
 
 ### Explicit financial environment selection
 
