@@ -54,13 +54,13 @@ test('organizational dimensions: create, look up, relabel and archive synthetic 
   await dialog.getByRole('textbox', { name: 'Code', exact: true }).fill('root_' + tag)
   await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill('Duplicate')
   await dialog.getByRole('button', { name: 'Save', exact: true }).click()
-  await expect(dialog.getByRole('alert')).toContainText('dimension_duplicate_code')
+  await expect(dialog.getByRole('alert')).toContainText('This code is already in use')
   await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
 
   // Relabel keeps the stable ID and code.
   await table.getByRole('row').filter({ hasText: 'CHILD_' + tag })
     .getByRole('button', { name: 'Edit Synthetic initiative' }).click()
-  dialog = page.getByRole('dialog', { name: 'Edit category' })
+  dialog = page.getByRole('dialog', { name: 'Edit record' })
   await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill('Renamed initiative')
   const revised = page.waitForResponse(r => r.url().includes('/dimension-values/') && r.request().method() === 'PUT')
   await dialog.getByRole('button', { name: 'Save changes', exact: true }).click()

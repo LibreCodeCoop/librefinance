@@ -74,8 +74,8 @@ $writeForms = [
     'librefinance:category#create' => 'code:s!,name:s!,kind:s!,parentId:i,accountId:i,color:s',
     'librefinance:category#update' => 'name:s!,color:s!,active:b',
     'librefinance:dimension#create' => 'code:s!,label:s!',
-    'librefinance:dimension#createValue' => 'code:s!,label:s!,parentId:i,effectiveFrom:date,effectiveTo:date',
-    'librefinance:dimension#revise' => 'label:s!,expectedRevision:i!,parentId:in',
+    'librefinance:dimension#createValue' => 'code:s!,label:s!,parentId:nullableId,effectiveFrom:date,effectiveTo:date',
+    'librefinance:dimension#revise' => 'label:s!,expectedRevision:i!,parentId:nullableId',
     'librefinance:dimension#archive' => 'archived:b!,expectedRevision:i!',
     'librefinance:dimension#archiveDefinition' => 'archived:b!,expectedRevision:i!',
      'librefinance:company#create' => 'legalName:s!,country:s!,taxId:s,tradeName:s,municipalRegistration:s,stateRegistration:s,customFields:object,profile:object',
@@ -289,8 +289,8 @@ $parse = static function (string $schema): array {
         $value = match ($kind) {
             's' => ['type' => 'string'],
             'i' => ['type' => 'integer'],
-            'in' => ['type' => ['integer', 'null']],
             'sid' => ['type' => ['string', 'integer']],
+            'nullableId' => ['type' => ['integer', 'null'], 'minimum' => 1],
             'b' => ['type' => 'boolean'],
             'date' => ['type' => 'string', 'format' => 'date'],
             'array' => ['type' => 'array', 'items' => ['type' => 'object']],
@@ -385,6 +385,24 @@ $spec = [
                     'nextAfterId' => ['type' => ['integer', 'null'], 'minimum' => 1],
                 ],
                 'required' => ['contacts', 'nextAfterId'],
+            ],
+            'DimensionDefinitionPage' => [
+                'type' => 'object',
+                'properties' => [
+                    'definitions' => ['type' => 'array', 'maxItems' => 50, 'items' => ['type' => 'object']],
+                    'nextAfterId' => ['type' => ['integer', 'null'], 'minimum' => 1,
+                        'description' => 'Pass as afterId to fetch the next page; null means the last page.'],
+                ],
+                'required' => ['definitions', 'nextAfterId'],
+            ],
+            'DimensionValuePage' => [
+                'type' => 'object',
+                'properties' => [
+                    'values' => ['type' => 'array', 'maxItems' => 50, 'items' => ['type' => 'object']],
+                    'nextAfterId' => ['type' => ['integer', 'null'], 'minimum' => 1,
+                        'description' => 'Pass as afterId to fetch the next page; null means the last page.'],
+                ],
+                'required' => ['values', 'nextAfterId'],
             ],
             'Error' => ['type' => 'object',
                 'properties' => ['error' => ['type' => 'string']],
@@ -641,6 +659,8 @@ $spec['components']['schemas']['GeneralLedgerExportPage'] = $spec['components'][
 $spec['components']['schemas']['GeneralLedgerExportPage']['properties']['rows']['maxItems'] = 250;
 $responseSchemas = [
     'librefinance:contact#index' => 'ContactPage',
+    'librefinance:dimension#index' => 'DimensionDefinitionPage',
+    'librefinance:dimension#values' => 'DimensionValuePage',
     'librefinance:contact#create' => 'ContactRecord',
     'librefinance:contact#update' => 'ContactRecord',
     'librefinance:space#index' => 'CurrencySpaceList',

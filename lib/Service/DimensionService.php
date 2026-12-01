@@ -139,6 +139,7 @@ final class DimensionService {
                     && !$tree->isSelectable($parent)) {
                     throw new DomainException('dimension_parent_archived');
                 }
+                self::rejectNul($label);
                 return $tree->withRevision($id, trim($label), $parent);
             });
     }
@@ -195,9 +196,8 @@ final class DimensionService {
         bool $includeArchived = false): array {
         $this->access->requireFinancialCapability($spaceId, 'categories.read');
         if ($afterId < 0) { throw new DomainException('invalid_cursor'); }
-        $definitionStatus = $this->lockDefinition($spaceId, $definitionId, false);
+        [$definitionStatus, $tree] = $this->readConsistent($spaceId, $definitionId);
         $definitionActive = $definitionStatus !== DimensionHierarchy::STATUS_ARCHIVED;
-        $tree = $this->loadTree($spaceId, $definitionId);
         $out = [];
         $more = false;
         foreach ($tree->toArray() as $value) {
@@ -227,8 +227,7 @@ final class DimensionService {
                 throw new DomainException('dimension_invalid_effective_date');
             }
         }
-        $definitionStatus = $this->lockDefinition($spaceId, $definitionId, false);
-        $tree = $this->loadTree($spaceId, $definitionId);
+        [$definitionStatus, $tree] = $this->readConsistent($spaceId, $definitionId);
         $id = (string)$valueId;
         if (!$tree->has($id)) { throw new DomainException('dimension_value_not_found'); }
         $value = $tree->get($id);
@@ -249,15 +248,16 @@ final class DimensionService {
 
     private function mutateValue(int $spaceId, int $valueId, int $expectedRevision, string $action,
         callable $change): array {
+        // definition_id is immutable: read it before the write transaction so no read snapshot needs upgrading.
+        $q = $this->db->getQueryBuilder();
+        $q->select('definition_id')->from('lf_dim_values')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('id', $q->createNamedParameter($valueId, IQueryBuilder::PARAM_INT)));
+        $definitionId = $q->executeQuery()->fetchOne();
+        if ($definitionId === false) { throw new DomainException('dimension_value_not_found'); }
+        $definitionId = (int)$definitionId;
         $this->db->beginTransaction();
         try {
-            $q = $this->db->getQueryBuilder();
-            $q->select('definition_id')->from('lf_dim_values')
-                ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
-                ->andWhere($q->expr()->eq('id', $q->createNamedParameter($valueId, IQueryBuilder::PARAM_INT)));
-            $definitionId = $q->executeQuery()->fetchOne();
-            if ($definitionId === false) { throw new DomainException('dimension_value_not_found'); }
-            $definitionId = (int)$definitionId;
             $this->lockDefinition($spaceId, $definitionId, true);
             $tree = $this->loadTree($spaceId, $definitionId);
             $id = (string)$valueId;
@@ -312,6 +312,35 @@ final class DimensionService {
         return $status;
     }
 
+    /**
+     * Definition status and value tree from one consistent state. Every tree write and every
+     * archive/restore bumps the definition revision, so an unchanged revision around the tree
+     * read proves status and tree match; otherwise the read is retried.
+     *
+     * @return array{0:string,1:DimensionHierarchy}
+     */
+    private function readConsistent(int $spaceId, int $definitionId): array {
+        for ($attempt = 0; $attempt < 5; $attempt++) {
+            $before = $this->definitionState($spaceId, $definitionId);
+            if ($before === null) { throw new DomainException('dimension_definition_not_found'); }
+            $tree = $this->loadTree($spaceId, $definitionId);
+            if ($this->definitionState($spaceId, $definitionId) === $before) {
+                return [$before['status'], $tree];
+            }
+        }
+        throw new DomainException('dimension_stale_revision');
+    }
+
+    /** @return array{status:string,revision:int}|null */
+    private function definitionState(int $spaceId, int $definitionId): ?array {
+        $q = $this->db->getQueryBuilder();
+        $q->select('status', 'revision')->from('lf_dim_defs')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('id', $q->createNamedParameter($definitionId, IQueryBuilder::PARAM_INT)));
+        $row = $q->executeQuery()->fetchAssociative();
+        return $row === false ? null : ['status' => (string)$row['status'], 'revision' => (int)$row['revision']];
+    }
+
     private function definitionStatus(int $spaceId, int $definitionId): ?string {
         $q = $this->db->getQueryBuilder();
         $q->select('status')->from('lf_dim_defs')
@@ -345,11 +374,19 @@ final class DimensionService {
     /** Validates a candidate value against the pure contract; maps its errors to dimension_* codes. */
     private function candidate(DimensionHierarchy $tree, string $code, string $label, ?string $parent,
         ?string $from, ?string $to): void {
+        self::rejectNul($code, $label);
         try {
             $tree->withValue(['id' => 'candidate', 'code' => $code, 'label' => $label, 'parentId' => $parent,
                 'effectiveFrom' => $from, 'effectiveTo' => $to]);
         } catch (DomainException $e) {
             throw new DomainException('dimension_' . $e->getMessage(), previous: $e);
+        }
+    }
+
+    /** NUL bytes are not storable in every supported database, so the stored text could differ from the validated one. */
+    private static function rejectNul(string ...$texts): void {
+        foreach ($texts as $text) {
+            if (str_contains($text, "\0")) { throw new DomainException('dimension_invalid_label'); }
         }
     }
 

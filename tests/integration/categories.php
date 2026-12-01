@@ -117,6 +117,15 @@ $expect('duplicate value code rejected case-insensitively',
 $expect('cycle rejected on reparent',
     static fn()=>$dim->reviseDimensionValue($id,(int)$root['id'],'Root',(int)$leaf['id'],1),
     'dimension_hierarchy_cycle');
+$expect('NUL byte in definition label rejected',
+    static fn()=>$dim->createDimensionDefinition($id,'NULDEF_'.$tag,"Pro\0ject"),'dimension_invalid_label');
+$expect('NUL byte in value label rejected',
+    static fn()=>$dim->createDimensionValue($id,$defId,'NULV_'.$tag,"La\0bel"),'dimension_invalid_label');
+$expect('NUL byte in revised label rejected',
+    static fn()=>$dim->reviseDimensionValue($id,(int)$root['id'],"Ro\0ot",null,1),'dimension_invalid_label');
+$t->record('rejected NUL label leaves value revision and label unchanged',
+    $dim->resolveDimensionValue($id,$defId,(int)$root['id'])['revision']===1
+    && $dim->resolveDimensionValue($id,$defId,(int)$root['id'])['label']==='Root','unchanged');
 
 $otherDef=$dim->createDimensionDefinition($id,'FUND_'.$tag,'Funding');
 $otherValue=$dim->createDimensionValue($id,(int)$otherDef['id'],'FUND1_'.$tag,'Fund one');
@@ -204,6 +213,12 @@ $hd=$t->check('http create dimension definition',$a,'POST',$base.'/dimensions',
 $hdId=(string)$hd['id'];
 $t->check('http duplicate definition code conflicts',$a,'POST',$base.'/dimensions',
     ['code'=>'httpdep_'.$tag,'label'=>'Duplicate'],409);
+$t->check('http definition create rejects body spaceId conflicting with URL',$a,'POST',$base.'/dimensions',
+    ['spaceId'=>$fid,'code'=>'HTTPMIS_'.$tag,'label'=>'Mismatched workspace'],422,
+    static fn(array $v):bool=>($v['error']??null)==='dimension_route_parameter_mismatch');
+$t->check('http definition create accepts body spaceId equal to URL',$a,'POST',$base.'/dimensions',
+    ['spaceId'=>$id,'code'=>'HTTPSAME_'.$tag,'label'=>'Same workspace'],201,
+    static fn(array $v):bool=>is_string($v['id']??null));
 $hRoot=$t->check('http create root value',$a,'POST',$base.'/dimensions/'.$hdId.'/values',
     ['code'=>'HROOT_'.$tag,'label'=>'Operations'],201);
 $hKid=$t->check('http create child value',$a,'POST',$base.'/dimensions/'.$hdId.'/values',
@@ -288,18 +303,39 @@ $liveSchema=new \OC\DB\SchemaWrapper($connection);
 // getTableNames() returns prefixed names while getTable()/hasTable() add the prefix again.
 $financialTables=array_values(array_filter($liveSchema->getTableNamesWithoutPrefix(),
     static fn(string $n):bool=>str_starts_with($n,'lf_')&&!str_starts_with($n,'lf_dim_')));
+// Full table definitions: columns (type, nullability, default, size), indexes and foreign keys.
 $columnsOf=static function (\OCP\DB\ISchemaWrapper $s,array $tables): array {
     $out=[];
-    foreach ($tables as $n) { $out[$n]=array_map('strval',array_keys($s->getTable($n)->getColumns())); sort($out[$n]); }
+    foreach ($tables as $n) {
+        $table=$s->getTable($n);
+        $cols=[];
+        foreach ($table->getColumns() as $c) {
+            $cols[$c->getName()]=[$c->getType()->getName(),$c->getNotnull(),$c->getDefault(),$c->getLength(),
+                $c->getPrecision(),$c->getScale(),$c->getAutoincrement()];
+        }
+        ksort($cols);
+        $idx=[];
+        foreach ($table->getIndexes() as $i) { $idx[]=[$i->getName(),$i->getColumns(),$i->isUnique(),$i->isPrimary()]; }
+        sort($idx);
+        $fks=[];
+        foreach ($table->getForeignKeys() as $f) { $fks[]=[$f->getLocalColumns(),$f->getForeignTableName(),$f->getForeignColumns()]; }
+        sort($fks);
+        $out[$n]=['columns'=>$cols,'indexes'=>$idx,'foreignKeys'=>$fks];
+    }
+    ksort($out);
     return $out;
 };
+$allLfTables=array_values(array_filter($liveSchema->getTableNamesWithoutPrefix(),
+    static fn(string $n):bool=>str_starts_with($n,'lf_')));
+$beforeAll=$columnsOf($liveSchema,$allLfTables);
 $before=$columnsOf($liveSchema,$financialTables);
 $t->record('historical financial tables exist alongside dimension tables',
     count($financialTables)>0&&$liveSchema->hasTable('lf_dim_defs')&&$liveSchema->hasTable('lf_dim_values'),'present');
 // Re-running on the current schema is a no-op (idempotent, guarded by hasTable).
 $rerun=$migration->changeSchema($migrationOutput,static fn()=>$liveSchema,[]);
 $t->record('migration is idempotent on an already migrated schema',
-    $rerun!==null&&$columnsOf($rerun,$financialTables)===$before,'unchanged');
+    $rerun!==null&&$columnsOf($rerun,array_values(array_filter($rerun->getTableNamesWithoutPrefix(),
+        static fn(string $n):bool=>str_starts_with($n,'lf_'))))===$beforeAll,'unchanged');
 // Simulate a pre-migration schema by dropping only the dimension tables in memory.
 $historical=new \OC\DB\SchemaWrapper($connection);
 $historical->dropTable('lf_dim_values');
@@ -310,7 +346,7 @@ $upgraded=$migration->changeSchema($migrationOutput,static fn()=>$historical,[])
 $t->record('migration adds dimension tables without altering existing financial tables',
     $upgraded!==null&&$upgraded->hasTable('lf_dim_defs')&&$upgraded->hasTable('lf_dim_values')
     &&$columnsOf($upgraded,$financialTables)===$before
-    &&!in_array('allocation',array_map('strtolower',array_map('strval',array_keys($upgraded->getTable('lf_dim_values')->getColumns()))),true),'upgraded');
+    &&!$upgraded->getTable('lf_dim_values')->hasColumn('allocation'),'upgraded');
 } catch (\Throwable $e) {
     if (str_starts_with($e->getMessage(),'Test failed:')) { throw $e; }
     $t->record('historical-schema regression ran without error',false,get_class($e),

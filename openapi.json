@@ -5840,7 +5840,8 @@
                                         "type": [
                                             "integer",
                                             "null"
-                                        ]
+                                        ],
+                                        "minimum": 1
                                     }
                                 },
                                 "required": [
@@ -5975,7 +5976,7 @@
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/JsonObject"
+                                    "$ref": "#/components/schemas/DimensionDefinitionPage"
                                 }
                             }
                         }
@@ -6204,7 +6205,7 @@
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/JsonObject"
+                                    "$ref": "#/components/schemas/DimensionValuePage"
                                 }
                             }
                         }
@@ -6293,7 +6294,11 @@
                                         "type": "string"
                                     },
                                     "parentId": {
-                                        "type": "integer"
+                                        "type": [
+                                            "integer",
+                                            "null"
+                                        ],
+                                        "minimum": 1
                                     },
                                     "effectiveFrom": {
                                         "type": "string",
@@ -12927,6 +12932,54 @@
                 },
                 "required": [
                     "contacts",
+                    "nextAfterId"
+                ]
+            },
+            "DimensionDefinitionPage": {
+                "type": "object",
+                "properties": {
+                    "definitions": {
+                        "type": "array",
+                        "maxItems": 50,
+                        "items": {
+                            "type": "object"
+                        }
+                    },
+                    "nextAfterId": {
+                        "type": [
+                            "integer",
+                            "null"
+                        ],
+                        "minimum": 1,
+                        "description": "Pass as afterId to fetch the next page; null means the last page."
+                    }
+                },
+                "required": [
+                    "definitions",
+                    "nextAfterId"
+                ]
+            },
+            "DimensionValuePage": {
+                "type": "object",
+                "properties": {
+                    "values": {
+                        "type": "array",
+                        "maxItems": 50,
+                        "items": {
+                            "type": "object"
+                        }
+                    },
+                    "nextAfterId": {
+                        "type": [
+                            "integer",
+                            "null"
+                        ],
+                        "minimum": 1,
+                        "description": "Pass as afterId to fetch the next page; null means the last page."
+                    }
+                },
+                "required": [
+                    "values",
                     "nextAfterId"
                 ]
             },
