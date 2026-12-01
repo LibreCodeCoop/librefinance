@@ -201,6 +201,20 @@ try {
         ['externalKey' => 'native-cross-env-denied-a'] + $entryB, 404);
     $t->check('owner of B cannot post a new journal to A', $aUid, 'POST', "$ledger/journals",
         ['externalKey' => 'native-cross-env-denied-b'] + $entry, 404);
+    // Reports and imports are also denied across environments in both directions.
+    $crossTrialBalance = '/trial-balance?through=2026-12-31';
+    $crossProfitLoss = '/profit-loss?from=2026-11-01&through=2026-11-30';
+    $crossApply = ['exportJson' => '{}', 'previewHash' => str_repeat('0', 64), 'confirmed' => true];
+    $t->check('owner of A cannot read B trial balance', $bUid, 'GET', $ledgerB . $crossTrialBalance, null, 404);
+    $t->check('owner of B cannot read A trial balance', $aUid, 'GET', $ledger . $crossTrialBalance, null, 404);
+    $t->check('owner of A cannot read B profit and loss', $bUid, 'GET', $ledgerB . $crossProfitLoss, null, 404);
+    $t->check('owner of B cannot read A profit and loss', $aUid, 'GET', $ledger . $crossProfitLoss, null, 404);
+    $t->check('owner of A cannot preview an import into B', $bUid,
+        'POST', "$ledgerB/preview", ['exportJson' => '{}'], 404);
+    $t->check('owner of B cannot preview an import into A', $aUid,
+        'POST', "$ledger/preview", ['exportJson' => '{}'], 404);
+    $t->check('owner of A cannot apply an import into B', $bUid, 'POST', "$ledgerB/import", $crossApply, 404);
+    $t->check('owner of B cannot apply an import into A', $aUid, 'POST', "$ledger/import", $crossApply, 404);
     // Denials performed no writes: authorized facts are unchanged.
     $t->check('denied cross-environment attempts leave A journal and identity unchanged', $bUid,
         'GET', "$ledger/journals", null, 200, static fn(array $r): bool => $normalizePostings($r) === $journals);
