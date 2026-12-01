@@ -192,18 +192,26 @@ abaixo é manual e reutiliza as mesmas instalações isoladas.
    determinísticos. O snapshot histórico do passo 2 só cobre a conta com
    código `UPG_BANK_A`: use esse código na conta histórica a comparar; contas
    com outros códigos devem ser comparadas pela referência independente.
+    Antes do backup, registre também uma gravação com chave de idempotência
+    (guarde a chave, o corpo exato da requisição e o ID/resposta do registro
+    criado) para repeti-la após a restauração.
 2. **Referência independente antes do backup.** Calcule fora da aplicação
    (não a partir do resultado a verificar) IDs, referências, saldos em
    centavos exatos por livro e hashes SHA-256 das evidências originais. Para
    os registros históricos use o snapshot de linhas
-   `tests/ci/upgrade-snapshot.php` (saída ordenada e comparável byte a byte).
+   `tests/ci/upgrade-snapshot.php` (saída ordenada e comparável byte a byte), executando-o uma vez para cada
+    livro necessário, com `LF_UPGRADE_SPACE_ID` igual ao ID desse livro, e
+    guarde cada saída separadamente para comparar byte a byte após a
+    restauração.
 3. **Backup.** Com escritas pausadas (modo de manutenção), copie juntos o
    banco, o diretório de dados e `config/config.php` da instância
    descartável, usando o procedimento suportado pelo motor (`pg_dump`,
    `mysqldump` ou cópia do arquivo SQLite) e registre as revisões do
    Nextcloud e do aplicativo.
 4. **Restauração separada.** Restaure em outra instância/volume, nunca sobre
-   a original, com as mesmas versões; execute `occ upgrade` somente se a
+   a original, com as mesmas versões. Antes de qualquer `occ upgrade` ou outro
+    comando `occ`, ajuste o `config/config.php` restaurado conforme abaixo e
+    confirme os alvos; só então execute `occ upgrade`, e apenas se a
    versão do código diferir. No `config/config.php` restaurado, aponte
    `dbhost`, `dbname` e `datadirectory` para o banco e o volume restaurados e
    confirme com `occ config:list system` antes do passo 5 (senão a
@@ -216,7 +224,9 @@ abaixo é manual e reutiliza as mesmas instalações isoladas.
    a referência do passo 2; proprietários e concessões ativas/revogadas
    continuam impostos pelo servidor (acesso negado a outro livro e a
    concessões revogadas); a repetição de uma gravação com a mesma chave de
-   idempotência devolve o registro existente, sem duplicar lançamentos.
+   idempotência devolve o registro existente, sem duplicar lançamentos; use a
+    chave e a requisição gravadas antes do backup (passo 1), para provar que o
+    estado de idempotência anterior ao backup foi restaurado.
 6. **Evidência.** Guarde apenas a referência sintética, as saídas de
    comparação e o motor/versões usados. Combinações não executadas devem
    ser declaradas como não verificadas, não como suportadas.
