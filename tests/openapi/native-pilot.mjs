@@ -10,6 +10,10 @@ import Parser from '@apidevtools/swagger-parser'
 // The extractor scans every controller. Until #188, isolate this declared
 // group of real source files; do not rewrite controllers or generate a spec
 // ourselves. The published legacy spec remains unchanged.
+const invoicingFiles = ['lib/Controller/InvoiceController.php',
+  'lib/Controller/ObligationController.php', 'lib/Controller/PaymentWorkflowController.php',
+  'lib/Controller/TaxController.php']
+const invoicingPath = path => /\/(invoices|invoice-duplicate-candidates|obligations|tax-rules)(\/|$)/.test(path)
 const work = mkdtempSync(join(tmpdir(), 'librefinance-openapi-'))
 try {
   for (const file of ['appinfo/info.xml', 'lib/Controller/ApiController.php',
@@ -18,7 +22,9 @@ try {
     // group; its controllers must be scanned with it so every type resolves.
     'lib/Controller/BankingController.php', 'lib/Controller/ImportController.php',
     'lib/Controller/InventoryController.php', 'lib/Controller/ReportController.php',
-    'lib/Controller/SavedReportController.php']) {
+    'lib/Controller/SavedReportController.php',
+    // Likewise the invoice, obligation, payment and tax types (#185).
+    ...invoicingFiles]) {
     const target = join(work, file)
     mkdirSync(dirname(target), { recursive: true })
     copyFileSync(file, target)
@@ -113,7 +119,7 @@ try {
     'lib/Controller/ApiController.php', 'lib/Controller/RateHistoryController.php',
     'lib/Controller/BankingController.php', 'lib/Controller/ImportController.php',
     'lib/Controller/InventoryController.php', 'lib/Controller/ReportController.php',
-    'lib/Controller/SavedReportController.php']) {
+    'lib/Controller/SavedReportController.php', ...invoicingFiles]) {
     const target = join(groupWork, file)
     mkdirSync(dirname(target), { recursive: true })
     copyFileSync(file, target)
@@ -129,7 +135,7 @@ try {
     .librefinance.filter(route => prefixes.some(prefix => route.route.startsWith(prefix)))
   const methods = ['get', 'post', 'put', 'patch', 'delete']
   const operations = new Map(Object.entries(native.paths)
-    .filter(([path]) => !path.includes('/exchange-rates')).flatMap(([path, item]) =>
+    .filter(([path]) => !path.includes('/exchange-rates') && !invoicingPath(path)).flatMap(([path, item]) =>
     methods.filter(method => item[method]).map(method =>
       [method.toUpperCase() + ' ' + path.replace(/^\/index\.php/, ''), item[method]])))
   const keyOf = route => route.request + ' ' + route.path
@@ -320,4 +326,190 @@ try {
   console.log('Strict native OpenAPI group: 22 bank, report, saved-report, import and inventory operations verified')
 } finally {
   rmSync(groupWork, { recursive: true, force: true })
+}
+
+// Native adaptation of the invoice, obligation, settlement, payment-workflow,
+// recurrence-preview and tax-rule controllers (#185). The same official, locked
+// generate-spec runs over an isolated copy of the files of this group plus the
+// shared ResponseDefinitions (and the controllers that use its other types, which
+// the extractor requires). The complete legacy specification is untouched; the
+// installed HTTP suites remain the behavioral evidence for statuses and bodies.
+const invoicingWork = mkdtempSync(join(tmpdir(), 'librefinance-openapi-invoicing-'))
+try {
+  for (const file of ['appinfo/info.xml', 'lib/ResponseDefinitions.php',
+    'lib/Controller/ApiController.php', 'lib/Controller/RateHistoryController.php',
+    'lib/Controller/BankingController.php', 'lib/Controller/ImportController.php',
+    'lib/Controller/InventoryController.php', 'lib/Controller/ReportController.php',
+    'lib/Controller/SavedReportController.php', ...invoicingFiles]) {
+    const target = join(invoicingWork, file)
+    mkdirSync(dirname(target), { recursive: true })
+    copyFileSync(file, target)
+  }
+  const output = join(invoicingWork, 'openapi.json')
+  execFileSync('php', ['vendor-bin/openapi-extractor/vendor/bin/generate-spec',
+    invoicingWork, output, '--openapi-version', '3.1.0'], { stdio: 'inherit' })
+  const native = await Parser.validate(output)
+  const legacy = JSON.parse(readFileSync('openapi.json', 'utf8'))
+  const prefixes = ['invoice', 'obligation', 'paymentworkflow', 'tax'].map(name => 'librefinance.' + name + '.')
+  const routes = JSON.parse(readFileSync('tests/ci/routes-expected.json', 'utf8'))
+    .librefinance.filter(route => prefixes.some(prefix => route.route.startsWith(prefix)))
+  const methods = ['get', 'post', 'put', 'patch', 'delete']
+  const keyOf = route => route.request + ' ' + route.path
+  const operations = new Map(Object.entries(native.paths)
+    .filter(([path]) => invoicingPath(path.replace(/^\/index\.php/, ''))).flatMap(([path, item]) =>
+    methods.filter(method => item[method]).map(method =>
+      [method.toUpperCase() + ' ' + path.replace(/^\/index\.php/, ''), item[method]])))
+  assert.equal(routes.length, 18)
+  assert.deepEqual([...operations.keys()].sort(), routes.map(keyOf).sort())
+
+  // [success status, other statuses, required response fields,
+  //  parameters [name, required], body properties [name, required] | null].
+  // Mirrors the PHP signatures and the controllers' existing error maps.
+  const read = ['401', '403', '404', '422']
+  const write = ['401', '403', '404', '409', '422']
+  const contracts = {
+    'librefinance.tax.index': ['200', read, ['rules', 'nextAfterId'],
+      [['spaceId', true], ['afterId', false]], null],
+    'librefinance.tax.create': ['201', write,
+      ['id', 'code', 'label', 'country', 'region', 'kind', 'rate_bps', 'inclusive', 'valid_from', 'valid_through', 'source_ref'],
+      [['spaceId', true]], [['code', true], ['label', true], ['country', true], ['kind', true], ['rateBps', true],
+        ['inclusive', true], ['validFrom', true], ['validThrough', false], ['region', false], ['sourceRef', false]]],
+    'librefinance.invoice.index': ['200', read, ['invoices', 'nextAfterId'],
+      [['spaceId', true], ['afterId', false], ['kind', false], ['status', false], ['issueFrom', false], ['issueThrough', false]], null],
+    'librefinance.invoice.duplicatecandidates': ['200', read,
+      ['contractVersion', 'knownDocumentId', 'originIdentityStatus', 'evidence', 'status', 'candidates', 'nextAfterId'],
+      [['spaceId', true], ['invoiceId', false], ['kind', false], ['contactId', false], ['reference', false],
+        ['issueOn', false], ['totalMinor', false], ['afterId', false]], null],
+    'librefinance.invoice.show': ['200', read, ['invoice', 'lines', 'allocations', 'obligationId'],
+      [['spaceId', true], ['invoiceId', true]], null],
+    'librefinance.invoice.create': ['201', write,
+      ['id', 'number', 'status', 'currency', 'country', 'region', 'subtotalMinor', 'taxMinor', 'withheldMinor', 'totalMinor'],
+      [['spaceId', true]], [['number', true], ['kind', true], ['contactId', true], ['issueOn', true], ['dueOn', true],
+        ['lines', true], ['country', true], ['region', false], ['customFields', false]]],
+    'librefinance.invoice.issue': ['200', write, ['id', 'status', 'isFiscalDocument'],
+      [['spaceId', true], ['invoiceId', true]], null],
+    'librefinance.invoice.allocate': ['201', write, ['id', 'invoiceId', 'status', 'paidMinor', 'ledgerJournalId'],
+      [['spaceId', true], ['invoiceId', true]], [['bankAccountId', true], ['journalId', true], ['amountMinor', true]]],
+    'librefinance.obligation.index': ['200', read, ['obligations', 'nextAfterId'],
+      [['spaceId', true], ['afterId', false], ['status', false], ['kind', false], ['dueRange', false],
+        ['search', false], ['sortBy', false], ['sortDirection', false], ['referenceDate', false]], null],
+    'librefinance.obligation.show': ['200', read, ['obligation'],
+      [['spaceId', true], ['obligationId', true]], null],
+    'librefinance.obligation.recurrencepreview': ['200', read,
+      ['templateId', 'kind', 'description', 'amountMinor', 'currency', 'contactId', 'occurrences'],
+      [['spaceId', true], ['obligationId', true], ['count', true], ['stepMonths', true], ['endOfMonth', true]], null],
+    'librefinance.obligation.create': ['201', write,
+      ['id', 'reference', 'status', 'kind', 'description', 'currency', 'amount_minor', 'paid_minor', 'issued_on', 'due_on'],
+      [['spaceId', true]], [['kind', true], ['description', true], ['amountMinor', true], ['issuedOn', true],
+        ['dueOn', true], ['reference', false], ['contactId', false]]],
+    'librefinance.obligation.settle': ['201', write, ['id', 'obligationId', 'status', 'paidMinor', 'replayed'],
+      [['spaceId', true], ['obligationId', true]],
+      [['amountMinor', true], ['paidOn', true], ['operationKey', true], ['note', false]]],
+    'librefinance.obligation.cancel': ['200', write, ['id', 'status'],
+      [['spaceId', true], ['obligationId', true]], null],
+    'librefinance.obligation.settlements': ['200', read, ['settlements', 'nextAfterId'],
+      [['spaceId', true], ['obligationId', true], ['afterId', false]], null],
+    'librefinance.paymentworkflow.invoice': ['201', write, ['replayed', 'journalId', 'id', 'sourceId'],
+      [['spaceId', true], ['invoiceId', true]],
+      [['bankAccountId', true], ['counterAccountId', true], ['amountMinor', true], ['paidOn', true], ['operationKey', true]]],
+    'librefinance.paymentworkflow.obligation': ['201', write, ['replayed', 'journalId', 'id', 'sourceId'],
+      [['spaceId', true], ['obligationId', true]],
+      [['bankAccountId', true], ['counterAccountId', true], ['amountMinor', true], ['paidOn', true], ['operationKey', true]]],
+    'librefinance.paymentworkflow.existing': ['201', write, ['replayed', 'journalId', 'id', 'sourceId'],
+      [['spaceId', true], ['obligationId', true]],
+      [['bankAccountId', true], ['journalId', true], ['amountMinor', true], ['paidOn', true], ['operationKey', true]]],
+  }
+  assert.deepEqual(Object.keys(contracts).sort(), routes.map(route => route.route).sort())
+
+  const sorted = list => [...list].sort((a, b) => a[0].localeCompare(b[0]))
+  for (const route of routes) {
+    const key = keyOf(route)
+    const op = operations.get(key)
+    const [success, errors, fields, parameters, body] = contracts[route.route]
+    // The complete legacy specification still describes this exact operation,
+    // with the same request names.
+    const old = legacy.paths[route.path.replace(/^\/apps/, '')]?.[route.request.toLowerCase()]
+    assert(old, key + ': legacy operation missing')
+    assert.deepEqual(old.security, [{ NextcloudAppPassword: [] }], key)
+    assert(Object.keys(old.responses).includes(success), key + ': legacy ' + success)
+    const header = op.parameters.filter(p => p.in === 'header')
+    assert.deepEqual(header.map(p => [p.name, p.required, p.schema.type]),
+      [['OCS-APIRequest', true, 'boolean']], key)
+    assert.deepEqual(op.security, [{ bearer_auth: [] }, { basic_auth: [] }], key)
+    const names = list => list.filter(p => p.in !== 'header').map(p => p.in + ':' + p.name).sort()
+    assert.deepEqual(names(op.parameters), names(old.parameters ?? []), key + ': request names')
+    assert.deepEqual(sorted(op.parameters.filter(p => p.in !== 'header')
+      .map(p => [p.name, Boolean(p.required)])), sorted(parameters), key)
+    for (const p of op.parameters.filter(p => p.in === 'path')) {
+      assert.equal(p.required, true, key + ': path ' + p.name)
+    }
+    if (body === null) {
+      assert.equal(op.requestBody, undefined, key)
+    } else {
+      const schema = op.requestBody.content['application/json'].schema
+      assert.deepEqual(sorted(Object.keys(schema.properties).map(name =>
+        [name, (schema.required ?? []).includes(name)])), sorted(body), key)
+      const legacyBody = old.requestBody?.content?.['application/json']?.schema?.properties
+      if (legacyBody) {
+        assert.deepEqual(Object.keys(schema.properties).sort(), Object.keys(legacyBody).sort(), key + ': body names')
+      }
+    }
+    // Declared statuses only; the extractor may add 401 for authenticated routes.
+    const expected = new Set([success, ...errors])
+    if (route.route === 'librefinance.obligation.settle') expected.add('200') // exact replay
+    const actual = new Set(Object.keys(op.responses))
+    for (const status of expected) assert(actual.has(status), key + ': missing ' + status)
+    for (const status of actual) assert(expected.has(status), key + ': undeclared ' + status)
+    const ok = op.responses[success].content['application/json'].schema
+    assert.equal(ok.type, 'object', key)
+    for (const field of fields) {
+      assert(ok.required.includes(field) && ok.properties[field], key + ': ' + field)
+    }
+    for (const status of errors) {
+      const error = op.responses[status].content?.['application/json']?.schema
+      assert(error, key + ': ' + status + ' has a JSON body schema')
+      if (status === '401') {
+        // The extractor may merge its framework {message} envelope with the
+        // application {error} envelope; the application field must be present.
+        assert(JSON.stringify(error).includes('"error"'), key + ': 401 error field')
+      } else {
+        assert.deepEqual([error.type, error.required, Object.keys(error.properties)],
+          ['object', ['error'], ['error']], key + ': ' + status)
+        assert.equal(error.properties.error.type, 'string', key + ': ' + status)
+      }
+    }
+  }
+
+  // Exact monetary, nullable and union semantics visible to clients.
+  const schemaOf = (name, status = '200') =>
+    operations.get(name).responses[status].content['application/json'].schema
+  const base = 'GET /apps/librefinance/api/spaces/{spaceId}/'
+  const post = 'POST /apps/librefinance/api/spaces/{spaceId}/'
+  const detail = schemaOf(base + 'invoices/{invoiceId}')
+  for (const field of ['subtotal_minor', 'tax_minor', 'withheld_minor', 'total_minor', 'paid_minor']) {
+    assert.equal(detail.properties.invoice.properties[field].type, 'integer', 'invoice ' + field)
+  }
+  const line = detail.properties.lines.items
+  assert.equal(line.properties.unit_price_minor.type, 'integer')
+  // tax_snapshot is a legacy tax rule, a v1 multi-component snapshot, or null.
+  assert(JSON.stringify(line.properties.tax_snapshot).includes('components'))
+  assert(JSON.stringify(line.properties.tax_snapshot).includes('null'))
+  assert.equal(schemaOf(base + 'obligations/{obligationId}').properties.obligation.properties.amount_minor.type, 'integer')
+  assert.equal(schemaOf(post + 'invoices/{invoiceId}/allocations', '201').properties.paidMinor.type, 'integer')
+  assert.equal(schemaOf(post + 'invoices/{invoiceId}/issue').properties.isFiscalDocument.type, 'boolean')
+  assert(JSON.stringify(schemaOf(base + 'invoice-duplicate-candidates').properties.nextAfterId).includes('null'))
+  // Idempotent retries: an obligation settlement replays with 200, while the
+  // payment workflows answer 201 for both a new and a replayed payment.
+  assert(JSON.stringify(schemaOf(post + 'obligations/{obligationId}/settlements')).includes('replayed'))
+  for (const name of ['invoices/{invoiceId}/cash-payments', 'obligations/{obligationId}/cash-payments',
+    'obligations/{obligationId}/existing-journal-payments']) {
+    const responses = operations.get(post + name).responses
+    assert(responses['201'] && !responses['200'], name)
+  }
+  assert(operations.get(post + 'invoices').responses['201'])
+  assert(operations.get(post + 'obligations').responses['201'])
+  assert(operations.get(post + 'tax-rules').responses['409'])
+  console.log('Strict native OpenAPI group: 18 invoice, obligation, settlement, payment, recurrence and tax-rule operations verified')
+} finally {
+  rmSync(invoicingWork, { recursive: true, force: true })
 }
