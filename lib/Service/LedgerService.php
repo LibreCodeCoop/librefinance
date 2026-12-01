@@ -297,6 +297,11 @@ final class LedgerService {
             return ['id' => $accountId, 'deleted' => true];
         } catch (\Throwable $e) {
             $this->db->rollBack();
+            // A concurrent reference writer can hold the SQLite writer lock; the
+            // delete was rolled back, so report a retryable conflict, not a 500.
+            if ($e instanceof \OCP\DB\Exception && AccountReferenceGuard::isRetryableAccountLock($e)) {
+                throw new DomainException('account_reference_busy', previous: $e);
+            }
             throw $e;
         }
     }

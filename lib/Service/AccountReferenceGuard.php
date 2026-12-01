@@ -78,7 +78,7 @@ final class AccountReferenceGuard {
      * Restrict transient handling to recognized locking conditions; do not
      * convert arbitrary SQL errors, missing tables or authorization failures.
      */
-    private static function isRetryableAccountLock(\OCP\DB\Exception $e): bool {
+    public static function isRetryableAccountLock(\OCP\DB\Exception $e): bool {
         if (in_array($e->getReason(), [
             \OCP\DB\Exception::REASON_DEADLOCK,
             \OCP\DB\Exception::REASON_LOCK_WAIT_TIMEOUT,
