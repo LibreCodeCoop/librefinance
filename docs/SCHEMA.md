@@ -37,6 +37,8 @@ Tabelas no banco do Nextcloud, com prefixo da instalação (por exemplo `oc_`); 
 | lf_items | space_id, sku, kind, name, unit_price_minor, currency, active | Código de produto/serviço único dentro do espaço; preço em centavos |
 | lf_module_flags | space_id, module_id, enabled | Estado de cada extensão por espaço; espaço/módulo único no banco |
 | lf_categories | space_id, code, kind, parent_id, account_id | Categoria imutável com vínculo de herança de conta contábil, validado no PHP |
+| lf_dim_defs | space_id, code_key (único por espaço), label, status, revision | Definição de dimensão organizacional (projeto, centro de custo, etc.), distinta de categorias e contas; sem permissões próprias |
+| lf_dim_values | space_id, definition_id, parent_id, code_key (único por definição), label, status, revision, effective_from/to | Valor hierárquico com ID e código estáveis; nunca excluído, apenas arquivado; ciclos, pais externos e códigos duplicados validados no PHP; sem alocações |
 | lf_journal_claims | space_id, journal_id, module_id, reference | Reclamações duráveis de lançamento por módulo; bloqueiam estorno silencioso |
 
 O isolamento **não** depende de um filtro frontend. Serviço PHP valida ator/empresa antes de acessar entidades. A versão inicial só admite duas pernas de lançamento e uma moeda por espaço; saldo é derivado da soma das postagens em cada conta e nunca editado diretamente. Fechamento de competência e restrições de calendário ainda não estão implementados.

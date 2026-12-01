@@ -298,6 +298,22 @@ changes the existing save/confirm/settlement behavior.
 
 
 
+## Organizational dimensions
+Scoped classifications (project, cost center, department, funding source, purpose) distinct from the chart of accounts and from categories. A definition or value **grants no access** to any record: every route reuses the workspace capabilities `categories.read` (lookup), `categories.use` (validation for new facts) and `categories.manage` (create, revise, archive), enforced on the server. Values are never deleted; archiving keeps them resolvable so facts that reference a stable ID stay valid. Identity is the string `id` (and the unique, case-insensitive stable `code`); `label` is display text only and may change.
+
+| Route | Purpose |
+| --- | --- |
+| `GET /spaces/{spaceId}/dimensions?afterId=` | Bounded (50) keyset list of definitions |
+| `POST /spaces/{spaceId}/dimensions` `{code,label}` | Create definition (201); duplicate code 409 |
+| `PUT /spaces/{spaceId}/dimensions/{definitionId}/archive` `{archived,expectedRevision}` | Archive or restore a definition (never deleted; values stay resolvable). While archived, values cannot be added or changed and `forNewFact` validation returns `dimension_definition_archived` (409). The definition `revision` also advances on every value-tree write; stale revision 409 |
+| `GET /spaces/{spaceId}/dimensions/{definitionId}/values?afterId=&includeArchived=` | Bounded (50) keyset lookup; each value has `id`, `code`, `label`, `parentId`, `status`, `revision`, `effectiveFrom`, `effectiveTo`, `selectable` |
+| `POST /spaces/{spaceId}/dimensions/{definitionId}/values` `{code,label,parentId?,effectiveFrom?,effectiveTo?}` | Create value (201); cycle, archived/foreign parent 422, duplicate code 409 |
+| `PUT /spaces/{spaceId}/dimension-values/{valueId}` `{label,expectedRevision,parentId?}` | Relabel/reparent; omitted `parentId` makes the value a root; stale revision 409 |
+| `PUT /spaces/{spaceId}/dimension-values/{valueId}/archive` `{archived,expectedRevision}` | Archive or restore |
+| `GET /spaces/{spaceId}/dimensions/{definitionId}/values/{valueId}?forNewFact=&onDate=` | Typed validation contract for postings, reports and migration |
+
+Without `forNewFact`, any existing value in the workspace and definition resolves (historical meaning preserved). With `forNewFact=1`, an archived value, a value under an archived ancestor (`dimension_value_archived`) or a value outside its effective range on `onDate` (`dimension_value_not_effective`) is rejected. Foreign workspaces, definitions and parents are reported as `dimension_value_not_found`, `dimension_definition_not_found` (404) or `dimension_foreign_parent` (422). Dimension allocations are not persisted; they require the authoritative posting contract.
+
 ## Erros
 `{"error":"permission_denied"}` 403; `{"error":"space_not_found"}` 404; `{"error":"idempotency_conflict"}` 409; entrada inválida 422.
 Falhas internas não devem revelar SQL, caminhos do host nem configurações.

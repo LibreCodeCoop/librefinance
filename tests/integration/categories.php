@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 declare(strict_types=1);
+require_once dirname(__DIR__, 4) . '/lib/base.php';
 require_once __DIR__ . '/TestHarness.php';
 use LibreFinance\Tests\Integration\TestHarness;
 
@@ -64,4 +65,240 @@ $t->check('reversal retains immutable category classification',$a,'GET',$base.'/
     static fn(array $v):bool=>count($v['journals']??[])===2
         && ($v['journals'][0]['category_id']??null)===(int)$grandchild['id']
         && ($v['journals'][1]['category_id']??null)===(int)$grandchild['id']);
+
+// ---- Financial dimensions (service level; synthetic data only) ----
+// Exercise the real installed DimensionService and database through the
+// Nextcloud container with the synthetic identities; HTTP checks follow below.
+\OC_App::loadApp('librefinance');
+$users=\OC::$server->get(\OCP\IUserManager::class);
+$session=\OC::$server->get(\OCP\IUserSession::class);
+$as=static function (string $uid) use ($users,$session): void {
+    $user=$users->get($uid);
+    if ($user===null) {throw new \RuntimeException('Synthetic account not found');}
+    $session->setUser($user);
+};
+$dimensionService=\OC::$server->get(\OCA\LibreFinance\Service\DimensionService::class);
+// Adapter keeps the original scenario names while calling the dedicated service.
+$dim=new class($dimensionService) {
+    private const METHODS=['createDimensionDefinition'=>'createDefinition','listDimensionDefinitions'=>'listDefinitions',
+        'createDimensionValue'=>'createValue','reviseDimensionValue'=>'reviseValue',
+        'setDimensionValueArchived'=>'setValueArchived','listDimensionValues'=>'listValues',
+        'resolveDimensionValue'=>'resolveValue'];
+    public function __construct(private \OCA\LibreFinance\Service\DimensionService $service) {}
+    public function __call(string $name,array $args): mixed {
+        return $this->service->{self::METHODS[$name]}(...$args);
+    }
+};
+$outcome=static function (callable $op): string {
+    try { $op(); return 'allowed'; } catch (\DomainException $e) { return $e->getMessage(); }
+};
+$expect=static function (string $name,callable $op,string $expected) use ($t,$outcome): void {
+    $actual=$outcome($op);
+    $t->record($name,$actual===$expected,$actual);
+};
+$foreign=$t->check('create foreign synthetic space',$b,'POST','/spaces',
+    ['name'=>'Synthetic foreign dimensions','kind'=>'collective','currency'=>'BRL'],201);
+$fid=(int)$foreign['id'];
+
+$as($a);
+$def=$dim->createDimensionDefinition($id,'PROJECT_'.$tag,'Projects');
+$defId=(int)$def['id'];
+$t->record('dimension definition has stable string ID and revision',
+    $def['id']===(string)$defId && $def['status']==='active' && $def['revision']===1,'created');
+$expect('duplicate definition code rejected case-insensitively',
+    static fn()=>$dim->createDimensionDefinition($id,'project_'.$tag,'Other'),'dimension_code_conflict');
+$root=$dim->createDimensionValue($id,$defId,'ROOT_'.$tag,'Root');
+$kid=$dim->createDimensionValue($id,$defId,'KID_'.$tag,'Child',(int)$root['id'],'2026-01-01','2026-12-31');
+$leaf=$dim->createDimensionValue($id,$defId,'LEAF_'.$tag,'Leaf',(int)$kid['id']);
+$t->record('valid hierarchy keeps parent relationships',
+    $kid['parentId']===$root['id'] && $leaf['parentId']===$kid['id'] && $leaf['revision']===1,'created');
+$expect('duplicate value code rejected case-insensitively',
+    static fn()=>$dim->createDimensionValue($id,$defId,'root_'.$tag,'Dup'),'dimension_duplicate_code');
+$expect('cycle rejected on reparent',
+    static fn()=>$dim->reviseDimensionValue($id,(int)$root['id'],'Root',(int)$leaf['id'],1),
+    'dimension_hierarchy_cycle');
+
+$otherDef=$dim->createDimensionDefinition($id,'FUND_'.$tag,'Funding');
+$otherValue=$dim->createDimensionValue($id,(int)$otherDef['id'],'FUND1_'.$tag,'Fund one');
+$expect('parent from another definition rejected',
+    static fn()=>$dim->createDimensionValue($id,$defId,'X1_'.$tag,'X',(int)$otherValue['id']),'dimension_foreign_parent');
+$as($b);
+$foreignDef=$dim->createDimensionDefinition($fid,'PROJECT_'.$tag,'Foreign projects');
+$foreignValue=$dim->createDimensionValue($fid,(int)$foreignDef['id'],'F_'.$tag,'Foreign');
+$t->record('same code allowed in another workspace',$foreignDef['code']==='PROJECT_'.$tag,'created');
+$as($a);
+$expect('parent from another workspace rejected',
+    static fn()=>$dim->createDimensionValue($id,$defId,'X2_'.$tag,'X',(int)$foreignValue['id']),'dimension_foreign_parent');
+$expect('foreign definition not usable in this workspace',
+    static fn()=>$dim->createDimensionValue($id,(int)$foreignDef['id'],'X3_'.$tag,'X'),'dimension_definition_not_found');
+$expect('foreign value cannot be resolved through this workspace',
+    static fn()=>$dim->resolveDimensionValue($id,$defId,(int)$foreignValue['id']),'dimension_value_not_found');
+$expect('foreign value cannot be revised through this workspace',
+    static fn()=>$dim->reviseDimensionValue($id,(int)$foreignValue['id'],'Hijack',null,1),'dimension_value_not_found');
+
+$relabel=$dim->reviseDimensionValue($id,(int)$kid['id'],'Renamed child',(int)$root['id'],1);
+$t->record('relabel keeps stable ID and code and bumps revision',
+    $relabel['id']===$kid['id'] && $relabel['code']==='KID_'.$tag && $relabel['revision']===2
+    && $relabel['label']==='Renamed child','revised');
+$expect('stale revision rejected',
+    static fn()=>$dim->reviseDimensionValue($id,(int)$kid['id'],'Stale',(int)$root['id'],1),'dimension_stale_revision');
+$t->record('stale write did not change the label',
+    $dim->resolveDimensionValue($id,$defId,(int)$kid['id'])['label']==='Renamed child','unchanged');
+
+$archived=$dim->setDimensionValueArchived($id,(int)$kid['id'],true,2);
+$t->record('archive bumps revision and keeps value',$archived['status']==='archived' && $archived['revision']===3,'archived');
+$expect('archived value rejected for new facts',
+    static fn()=>$dim->resolveDimensionValue($id,$defId,(int)$kid['id'],true),'dimension_value_archived');
+$expect('descendant of archived value rejected for new facts',
+    static fn()=>$dim->resolveDimensionValue($id,$defId,(int)$leaf['id'],true),'dimension_value_archived');
+$history=$dim->resolveDimensionValue($id,$defId,(int)$kid['id']);
+$t->record('archived value still resolves for historical facts',
+    $history['id']===$kid['id'] && $history['status']==='archived' && $history['selectable']===false,'resolved');
+$expect('new child under archived parent rejected',
+    static fn()=>$dim->createDimensionValue($id,$defId,'X4_'.$tag,'X',(int)$kid['id']),'dimension_parent_archived');
+$expect('archive with stale revision rejected',
+    static fn()=>$dim->setDimensionValueArchived($id,(int)$kid['id'],false,2),'dimension_stale_revision');
+$activeIds=array_column($dim->listDimensionValues($id,$defId)['values'],'id');
+$allIds=array_column($dim->listDimensionValues($id,$defId,0,true)['values'],'id');
+$t->record('lookup hides archived by default and can include them',
+    !in_array($kid['id'],$activeIds,true) && in_array($kid['id'],$allIds,true),'listed');
+$restored=$dim->setDimensionValueArchived($id,(int)$kid['id'],false,3);
+$t->record('restore returns value to selectable',
+    $restored['status']==='active' && $dim->resolveDimensionValue($id,$defId,(int)$kid['id'],true)['selectable']===true,'restored');
+$expect('value outside effective range rejected for new facts',
+    static fn()=>$dim->resolveDimensionValue($id,$defId,(int)$kid['id'],true,'2027-01-01'),'dimension_value_not_effective');
+$expect('invalid cursor rejected',static fn()=>$dim->listDimensionValues($id,$defId,-1),'invalid_cursor');
+$t->record('definition lookup is bounded and scoped',
+    count($dim->listDimensionDefinitions($id)['definitions'])===2,'listed');
+
+// Capability checks reuse existing categories.* rights; definitions grant no access.
+$t->check('grant B viewer for dimensions',$a,'POST',$base.'/members',['uid'=>$b,'role'=>'viewer'],200);
+$as($b);
+$t->record('viewer can read dimension lookup',count($dim->listDimensionDefinitions($id)['definitions'])===2,'authorized');
+$expect('viewer cannot create dimension definition',
+    static fn()=>$dim->createDimensionDefinition($id,'DENY_'.$tag,'Denied'),'permission_denied');
+$expect('viewer cannot create dimension value',
+    static fn()=>$dim->createDimensionValue($id,$defId,'DENY_'.$tag,'Denied'),'permission_denied');
+$expect('viewer cannot archive dimension value',
+    static fn()=>$dim->setDimensionValueArchived($id,(int)$root['id'],true,1),'permission_denied');
+$as($a);
+$t->check('revoke dimension viewer',$a,'DELETE',$base.'/members/'.$b,null,200);
+$as($b);
+$t->record('revoked member cannot read dimension lookup',
+    $outcome(static fn()=>$dim->listDimensionDefinitions($id))!=='allowed','denied');
+$as($a);
+
+// ---- Native HTTP contract for dimensions (synthetic data only) ----
+$hd=$t->check('http create dimension definition',$a,'POST',$base.'/dimensions',
+    ['code'=>'HTTPDEP_'.$tag,'label'=>'Synthetic departments'],201,
+    static fn(array $v):bool=>is_string($v['id']??null)&&($v['revision']??null)===1);
+$hdId=(string)$hd['id'];
+$t->check('http duplicate definition code conflicts',$a,'POST',$base.'/dimensions',
+    ['code'=>'httpdep_'.$tag,'label'=>'Duplicate'],409);
+$hRoot=$t->check('http create root value',$a,'POST',$base.'/dimensions/'.$hdId.'/values',
+    ['code'=>'HROOT_'.$tag,'label'=>'Operations'],201);
+$hKid=$t->check('http create child value',$a,'POST',$base.'/dimensions/'.$hdId.'/values',
+    ['code'=>'HKID_'.$tag,'label'=>'Logistics','parentId'=>(int)$hRoot['id'],
+        'effectiveFrom'=>'2026-01-01','effectiveTo'=>'2026-12-31'],201,
+    static fn(array $v):bool=>($v['parentId']??null)===(string)$hRoot['id']);
+$t->check('http duplicate value code conflicts',$a,'POST',$base.'/dimensions/'.$hdId.'/values',
+    ['code'=>'hroot_'.$tag,'label'=>'Duplicate'],409);
+$t->check('http reparent cycle rejected',$a,'PUT',$base.'/dimension-values/'.(int)$hRoot['id'],
+    ['label'=>'Operations','parentId'=>(int)$hKid['id'],'expectedRevision'=>1],422,
+    static fn(array $v):bool=>($v['error']??null)==='dimension_hierarchy_cycle');
+$t->check('http foreign-definition parent rejected',$a,'POST',$base.'/dimensions/'.$hdId.'/values',
+    ['code'=>'HX_'.$tag,'label'=>'X','parentId'=>(int)$otherValue['id']],422,
+    static fn(array $v):bool=>($v['error']??null)==='dimension_foreign_parent');
+$t->check('http relabel keeps stable id and code',$a,'PUT',$base.'/dimension-values/'.(int)$hKid['id'],
+    ['label'=>'Renamed logistics','parentId'=>(int)$hRoot['id'],'expectedRevision'=>1],200,
+    static fn(array $v):bool=>$v['id']===$hKid['id']&&$v['code']==='HKID_'.$tag&&$v['revision']===2);
+$t->check('http stale revision conflicts',$a,'PUT',$base.'/dimension-values/'.(int)$hKid['id'],
+    ['label'=>'Stale','parentId'=>(int)$hRoot['id'],'expectedRevision'=>1],409);
+$t->check('http archive value',$a,'PUT',$base.'/dimension-values/'.(int)$hKid['id'].'/archive',
+    ['archived'=>true,'expectedRevision'=>2],200,static fn(array $v):bool=>$v['status']==='archived');
+$t->check('http archived value resolves for historical facts',$a,'GET',
+    $base.'/dimensions/'.$hdId.'/values/'.(int)$hKid['id'],null,200,
+    static fn(array $v):bool=>$v['selectable']===false&&$v['label']==='Renamed logistics');
+$t->check('http archived value rejected for new facts',$a,'GET',
+    $base.'/dimensions/'.$hdId.'/values/'.(int)$hKid['id'].'?forNewFact=1',null,422,
+    static fn(array $v):bool=>($v['error']??null)==='dimension_value_archived');
+$t->check('http lookup hides archived values',$a,'GET',$base.'/dimensions/'.$hdId.'/values',null,200,
+    static fn(array $v):bool=>count($v['values']??[])===1);
+$t->check('http lookup can include archived values',$a,'GET',
+    $base.'/dimensions/'.$hdId.'/values?includeArchived=1',null,200,
+    static fn(array $v):bool=>count($v['values']??[])===2);
+$hDefs=$t->check('http list definitions for revision',$a,'GET',$base.'/dimensions',null,200);
+$hRev=0;
+foreach ($hDefs['definitions'] as $candidateDef) { if ($candidateDef['id']===$hdId) { $hRev=(int)$candidateDef['revision']; } }
+$t->check('http stale definition archive conflicts',$a,'PUT',$base.'/dimensions/'.$hdId.'/archive',
+    ['archived'=>true,'expectedRevision'=>$hRev+100],409);
+$t->check('http archive definition',$a,'PUT',$base.'/dimensions/'.$hdId.'/archive',
+    ['archived'=>true,'expectedRevision'=>$hRev],200,
+    static fn(array $v):bool=>$v['status']==='archived'&&$v['id']===$hdId&&$v['revision']===$hRev+1);
+$t->check('http archived definition rejects new values',$a,'POST',$base.'/dimensions/'.$hdId.'/values',
+    ['code'=>'HARCH_'.$tag,'label'=>'Blocked'],409,
+    static fn(array $v):bool=>($v['error']??null)==='dimension_definition_archived');
+$t->check('http archived definition values resolve for historical facts',$a,'GET',
+    $base.'/dimensions/'.$hdId.'/values/'.(int)$hKid['id'],null,200,
+    static fn(array $v):bool=>$v['label']==='Renamed logistics');
+$t->check('http archived definition rejected for new facts',$a,'GET',
+    $base.'/dimensions/'.$hdId.'/values/'.(int)$hRoot['id'].'?forNewFact=1',null,409,
+    static fn(array $v):bool=>($v['error']??null)==='dimension_definition_archived');
+$t->check('http restore definition',$a,'PUT',$base.'/dimensions/'.$hdId.'/archive',
+    ['archived'=>false,'expectedRevision'=>$hRev+1],200,
+    static fn(array $v):bool=>$v['status']==='active');
+$t->check('http restored definition accepts values again',$a,'POST',$base.'/dimensions/'.$hdId.'/values',
+    ['code'=>'HREST_'.$tag,'label'=>'Allowed'],201);
+$t->check('http non-member cannot read definitions',$b,'GET',$base.'/dimensions',null,404);
+$t->check('http non-member cannot create definition',$b,'POST',$base.'/dimensions',
+    ['code'=>'NOPE_'.$tag,'label'=>'Denied'],404);
+$t->check('http foreign workspace cannot resolve this value',$b,'GET',
+    '/spaces/'.$fid.'/dimensions/'.$hdId.'/values/'.(int)$hKid['id'],null,404);
+$t->check('http grant viewer for dimensions',$a,'POST',$base.'/members',['uid'=>$b,'role'=>'viewer'],200);
+$t->check('http viewer can read dimension lookup',$b,'GET',$base.'/dimensions',null,200);
+$t->check('http viewer cannot create dimension value',$b,'POST',$base.'/dimensions/'.$hdId.'/values',
+    ['code'=>'VDENY_'.$tag,'label'=>'Denied'],403);
+$t->check('http viewer cannot archive dimension value',$b,'PUT',
+    $base.'/dimension-values/'.(int)$hRoot['id'].'/archive',['archived'=>true,'expectedRevision'=>1],403);
+$t->check('http viewer cannot archive dimension definition',$b,'PUT',
+    $base.'/dimensions/'.$hdId.'/archive',['archived'=>true,'expectedRevision'=>1],403);
+$t->check('http revoke dimension viewer',$a,'DELETE',$base.'/members/'.$b,null,200);
+$t->check('http revoked viewer blocked',$b,'GET',$base.'/dimensions',null,404);
+
+// ---- Historical-schema regression (in-memory schema only; nothing is written to the database) ----
+$connection=\OC::$server->get(\OCP\IDBConnection::class);
+$migration=new \OCA\LibreFinance\Migration\Version002000Date20261201112401();
+$migrationOutput=new class implements \OCP\Migration\IOutput {
+    public function info($message): void {}
+    public function warning($message): void {}
+    public function startProgress($max = 0): void {}
+    public function advance($step = 1, $description = ''): void {}
+    public function finishProgress(): void {}
+};
+$liveSchema=new \OC\DB\SchemaWrapper($connection);
+$financialTables=array_values(array_filter($liveSchema->getTableNames(),
+    static fn(string $n):bool=>str_contains($n,'lf_')&&!str_contains($n,'lf_dim_')));
+$columnsOf=static function (\OCP\DB\ISchemaWrapper $s,array $tables): array {
+    $out=[];
+    foreach ($tables as $n) { $out[$n]=array_map('strval',$s->getTable($n)->getColumnNames()); sort($out[$n]); }
+    return $out;
+};
+$before=$columnsOf($liveSchema,$financialTables);
+$t->record('historical financial tables exist alongside dimension tables',
+    count($financialTables)>0&&$liveSchema->hasTable('lf_dim_defs')&&$liveSchema->hasTable('lf_dim_values'),'present');
+// Re-running on the current schema is a no-op (idempotent, guarded by hasTable).
+$rerun=$migration->changeSchema($migrationOutput,static fn()=>$liveSchema,[]);
+$t->record('migration is idempotent on an already migrated schema',
+    $rerun!==null&&$columnsOf($rerun,$financialTables)===$before,'unchanged');
+// Simulate a pre-migration schema by dropping only the dimension tables in memory.
+$historical=new \OC\DB\SchemaWrapper($connection);
+$historical->dropTable('lf_dim_values');
+$historical->dropTable('lf_dim_defs');
+$t->record('simulated historical schema lacks dimension tables',
+    !$historical->hasTable('lf_dim_defs')&&!$historical->hasTable('lf_dim_values'),'simulated');
+$upgraded=$migration->changeSchema($migrationOutput,static fn()=>$historical,[]);
+$t->record('migration adds dimension tables without altering existing financial tables',
+    $upgraded!==null&&$upgraded->hasTable('lf_dim_defs')&&$upgraded->hasTable('lf_dim_values')
+    &&$columnsOf($upgraded,$financialTables)===$before
+    &&!in_array('allocation',array_map('strtolower',$upgraded->getTable('lf_dim_values')->getColumnNames()),true),'upgraded');
 $t->finish();
