@@ -135,6 +135,19 @@ $t->record('hierarchy: unused leaf converts to group and back',
     $ledger->setAccountKind($sid,$unusedLeafId=(int)$ledger->createAccount($sid,'CV_'.$tag,'Convertible','expense',false)['id'],'group')['kind']==='group'
     && $ledger->setAccountKind($sid,$unusedLeafId,'leaf')['kind']==='leaf','converted');
 
+// Reactivation takes the workspace hierarchy lock before the row lock and must
+// never leave an active child under an inactive group.
+$rgGroup=$ledger->createAccount($sid,'RG_'.$tag,'React group','expense',false,true,[],'group');
+$rgChild=$ledger->createAccount($sid,'RC_'.$tag,'React child','expense',false,true,[],'leaf',(int)$rgGroup['id']);
+$ledger->updateAccount($sid,(int)$rgChild['id'],'React child',false);
+$ledger->updateAccount($sid,(int)$rgGroup['id'],'React group',false);
+$t->record('hierarchy: child cannot be reactivated under an inactive group',
+    $denied(fn()=>$ledger->updateAccount($sid,(int)$rgChild['id'],'React child',true))==='invalid_parent','denied');
+$t->record('hierarchy: reactivation succeeds in parent-first order and active updates keep lock order',
+    $ledger->updateAccount($sid,(int)$rgGroup['id'],'React group',true)['active']===true
+    && $ledger->updateAccount($sid,(int)$rgChild['id'],'React child',true)['active']===true
+    && $ledger->updateAccount($sid,(int)$rgChild['id'],'React child renamed',true)['name']==='React child renamed','reactivated');
+
 // Rollups count each posting once per ancestor, never parent plus children.
 $rolled=$ledger->accounts($sid);
 $rg1=$find($rolled,(int)$g1['id']); $rg2=$find($rolled,(int)$g2['id']); $rleaf=$find($rolled,(int)$leaf['id']);
@@ -245,7 +258,7 @@ try {
     $legacyTable->addColumn('code','string',['length'=>32]);
     $legacyTable->setPrimaryKey(['id']);
     $wrapper=new \OC\DB\SchemaWrapper($conn,$legacySchema);
-    $step=new \OCA\LibreFinance\Migration\Version002000Date20261201145313();
+    $step=new \OCA\LibreFinance\Migration\Version002100Date20261201160008();
     $out=new \OC\Migration\SimpleOutput(\OC::$server->get(\Psr\Log\LoggerInterface::class),'librefinance');
     $first=$step->changeSchema($out,static fn()=>$wrapper,[]);
     $col=$legacyTable->getColumn('kind');

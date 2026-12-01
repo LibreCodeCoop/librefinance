@@ -85,4 +85,10 @@ if (getenv('LF_UPGRADE_PHASE') === 'after') {
         $count = $qb->selectAlias($qb->func()->count('*'),'count')->from($table)->executeQuery()->fetchOne();
         if ((int)$count !== 0) throw new RuntimeException('Upgrade inferred new SaaS ownership');
     }
+    // Period definitions are additive: the tables exist and no definition is invented.
+    foreach (['lf_fiscal_years', 'lf_fiscal_periods'] as $table) {
+        $qb = $db->getQueryBuilder();
+        $count = $qb->selectAlias($qb->func()->count('*'),'count')->from($table)->executeQuery()->fetchOne();
+        if ((int)$count !== 0) throw new RuntimeException('Upgrade invented fiscal period definitions');
+    }
 }

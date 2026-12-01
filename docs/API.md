@@ -369,6 +369,66 @@ not credentials or URLs. No historical balance is converted, no journal is
 created, no bank/FX provider is contacted. Ledger activation and mixed
 currency posting remain separate deliverables.
 
+### Accounting period definitions
+
+These routes define fiscal years and periods of one workspace. **Defining,
+editing or preparing a period does not block, reject or change any posting**;
+no closing lock exists yet. Periods are separate from bank review periods,
+due dates and agreement eligibility. Every route requires the workspace
+capability `workspace.configure` (manager or owner) and is scoped by
+`spaceId`; a viewer or operator receives 403 and a non-member 404. Identifiers
+of another workspace return 404 (`fiscal_year_not_found`,
+`fiscal_period_not_found`).
+
+Dates are canonical calendar days (`YYYY-MM-DD`, years 1900-2100, 29 February
+only in leap years) and **both bounds are inclusive**. A key matches
+`[a-z0-9][a-z0-9._-]{0,63}` and is unique per workspace and table; labels have
+up to 120 characters.
+
+| Route | Purpose |
+| --- | --- |
+| `GET /spaces/{spaceId}/fiscal-years?afterId=` | Up to 50 years by ID cursor (`nextAfterId`), each with its periods, `status`, `revision` and `contiguous` |
+| `POST /spaces/{spaceId}/fiscal-years` | `key`, `label`, `startsOn`, `endsOn`; creates a `draft` (201) |
+| `PUT /spaces/{spaceId}/fiscal-years/{yearId}` | `label`, `startsOn`, `endsOn`, `expectedRevision`; draft only |
+| `DELETE /spaces/{spaceId}/fiscal-years/{yearId}?expectedRevision=` | Draft only; removes its periods |
+| `POST /spaces/{spaceId}/fiscal-years/{yearId}/periods` | `key`, `label`, `startsOn`, `endsOn`, `expectedRevision` (of the year) |
+| `PUT /spaces/{spaceId}/fiscal-periods/{periodId}` | `label`, `startsOn`, `endsOn`, `expectedRevision` (of the period) |
+| `DELETE /spaces/{spaceId}/fiscal-periods/{periodId}?expectedRevision=` | Draft year only |
+| `POST /spaces/{spaceId}/fiscal-years/{yearId}/prepare` | `expectedRevision`; draft to `ready_for_closure` |
+| `POST /spaces/{spaceId}/fiscal-years/{yearId}/reopen` | `expectedRevision`; back to `draft` |
+| `GET /spaces/{spaceId}/fiscal-periods/lookup?date=` | Year and period covering the date (each null when absent) |
+
+Lifecycle: `draft` -> `ready_for_closure` -> `draft`. Only a draft can be
+edited or deleted. Preparing requires at least one period, the first starting
+on the year start, every next period starting the day after the previous end,
+and the last ending on the year end (`fiscal_year_not_contiguous`, 422);
+preparing is a marker, not a lock. Changes to a year or its period set
+increase the year `revision`; a stale `expectedRevision` returns 409
+`revision_conflict`. Overlapping years or periods return 409
+(`fiscal_year_overlap`, `fiscal_period_overlap`), a duplicate key 409
+`fiscal_key_conflict`, a non-draft year 409 `fiscal_year_not_draft`; invalid
+dates, ranges, keys or periods outside their year return 422. A year holds at
+most 60 periods. Each mutation is serialized per workspace, runs in a
+transaction and writes `lf_audit` rows (`fiscal_year.*`, `fiscal_period.*`).
+
+#### Period lookup contract and posting-lock handoff
+
+`FiscalPeriodService::resolve(spaceId, date)` returns `{year, period}` for a
+`YYYY-MM-DD` effective date using `starts_on <= date <= ends_on` (inclusive
+at both ends), or nulls when the date is outside every definition. It checks
+no capability: the posting path authorizes its own actor first. The HTTP
+lookup requires `workspace.configure` and always reports
+`postingEnforcement: "none"`.
+
+A future lock implementation must, in the same database transaction that
+inserts the journal: (1) resolve the period for the journal's effective date;
+(2) take a row lock on the matching period (and year) row, or the workspace
+row where the engine has no row locks; (3) re-read its status inside that
+transaction; and (4) reject or accept the posting before any insert, so a
+concurrent close cannot interleave. Status and revision must not be cached
+across the transaction. The current journal and payment paths do not call
+this contract.
+
 ### Native exchange-rate history
 
 Financial members can open Exchange rates under Manage / Finance and tax.
