@@ -3,7 +3,7 @@ SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
 SPDX-License-Identifier: AGPL-3.0-or-later
 -->
 <script setup>
-import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { t } from '@nextcloud/l10n'
 import NcButton from '@nextcloud/vue/components/NcButton'
 import NcDialog from '@nextcloud/vue/components/NcDialog'
@@ -36,6 +36,17 @@ const editingItem = ref(null)
 const dialog = ref('')
 const viewing = ref(false)
 let dialogGeneration = 0
+let dialogOpener = null
+
+function rememberDialogOpener(event) {
+  dialogOpener = event?.currentTarget instanceof HTMLElement
+    ? event.currentTarget
+    : (document.activeElement instanceof HTMLElement ? document.activeElement : null)
+}
+
+function returnDialogFocus() {
+  return dialogOpener?.isConnected ? dialogOpener : false
+}
 const emptyAddress = () => ({ line1:'', line2:'', city:'', region:'', postalCode:'', country:'' })
 const profileBaseline = ref(null)
 const contactActiveBaseline = ref(null)
@@ -153,7 +164,8 @@ watch(searchTerm, () => {
 }, { flush: 'sync' })
 onMounted(() => { if (searchTerm.value) loadSearch() })
 onBeforeUnmount(() => { ++searchSequence; if (searchTimer) clearTimeout(searchTimer) })
-function newRecord() {
+function newRecord(event) {
+  rememberDialogOpener(event)
   dialogGeneration++
   viewing.value = false
   profileBaseline.value = null
@@ -165,7 +177,8 @@ function newRecord() {
   problem.value = ''
   dialog.value = active.value
 }
-function editContact(row) {
+function editContact(row, event) {
+  rememberDialogOpener(event)
   dialogGeneration++
   viewing.value = !manager.value
   profileBaseline.value = editProfile(row.profile ?? {})
@@ -178,7 +191,8 @@ function editContact(row) {
   problem.value = ''
   dialog.value = 'contacts'
 }
-function editItem(row) {
+function editItem(row, event) {
+  rememberDialogOpener(event)
   dialogGeneration++
   viewing.value = false
   editId.value = row.id
@@ -189,11 +203,29 @@ function editItem(row) {
   problem.value = ''
   dialog.value = 'items'
 }
-function closeDialog() {
-  dialogGeneration++
+function closeDialog(restoreFocus = false) {
+  const opener = dialogOpener
+  const generation = ++dialogGeneration
+  dialogOpener = null
   dialog.value = ''
   working.value = false
   problem.value = ''
+  // The native focus trap is activated after the enter transition. A keyboard
+  // dismissal during that transition still needs to restore the actual opener.
+  if (restoreFocus && opener) {
+    nextTick(() => {
+      if (generation === dialogGeneration && !dialog.value && opener.isConnected) opener.focus()
+    })
+  }
+}
+
+function handleDialogEscape(event) {
+  // NcModal's hotkey deliberately ignores input elements. Handle Escape in
+  // our form, but leave an expanded select to consume its own Escape first.
+  if (event.isComposing || event.defaultPrevented
+    || event.target?.closest('[role="combobox"][aria-expanded="true"]')) return
+  event.preventDefault()
+  closeDialog(true)
 }
 watch(contactAccessEpoch, () => {
   if (active.value !== 'contacts') return
@@ -205,9 +237,9 @@ watch(contactAccessEpoch, () => {
   form.value = { name:'', kind:'customer', email:'', taxId:'', active:true,
     sku:'', description:'', price:'', customFields:{}, profile:editProfile() }
 }, { flush: 'sync' })
-watch([activeId, active], closeDialog, { flush: 'sync' })
+watch([activeId, active], () => closeDialog(), { flush: 'sync' })
 watch(manager, allowed => { if (!allowed && dialog.value && !viewing.value) closeDialog() }, { flush: 'sync' })
-onBeforeUnmount(() => { ++dialogGeneration })
+onBeforeUnmount(() => { ++dialogGeneration; dialogOpener = null })
 async function save() {
   if (viewing.value || !manager.value || working.value || !form.value.name.trim()) return
   const token = ++dialogGeneration
@@ -235,7 +267,7 @@ async function save() {
     await refreshCurrent()
     if (token !== dialogGeneration || spaceId !== Number(activeId.value)) return
     if (searchTerm.value) await loadSearch()
-    if (token === dialogGeneration) closeDialog()
+    if (token === dialogGeneration) closeDialog(true)
   } catch (e) {
     if (token !== dialogGeneration) return
     const message = financeError(e)
@@ -327,7 +359,7 @@ async function save() {
             <td>{{ c.active ? t('librefinance', 'Active') : t('librefinance', 'Inactive') }}</td>
             <td><NcButton variant="tertiary"
               :aria-label="manager ? t('librefinance', 'Edit {name}', { name: c.name }, { escape: false, sanitize: false }) : t('librefinance', 'View {name}', { name: c.name }, { escape: false, sanitize: false })"
-              @click="editContact(c)">
+              @click="editContact(c, $event)">
               <template v-if="manager" #icon><NcIconSvgWrapper :path="mdiPencilOutline" :size="20" /></template>
               <template v-if="!manager">{{ t('librefinance', 'Details') }}</template>
             </NcButton></td>
@@ -338,7 +370,7 @@ async function save() {
             <td class="lf-numeric">{{ money(i.unit_price_minor, i) }}</td>
             <td>{{ i.active?t('librefinance', 'Active'):t('librefinance', 'Inactive') }}</td>
             <td v-if="manager"><NcButton variant="tertiary" :aria-label="t('librefinance', 'Edit {name}', { name: i.name }, { escape: false, sanitize: false })"
-              @click="editItem(i)">
+              @click="editItem(i, $event)">
               <template #icon><NcIconSvgWrapper :path="mdiPencilOutline" :size="20" /></template>
             </NcButton></td>
           </tr></tbody>
@@ -359,8 +391,9 @@ async function save() {
 
     <NcDialog size="normal" content-classes="lf-finance-dialog-content" :open="Boolean(dialog)"
       :name="viewing ? t('librefinance', 'Contact details') : (dialog === 'items' ? (editId ? t('librefinance', 'Edit product or service') : t('librefinance', 'New product or service')) : (editId ? t('librefinance', 'Edit contact') : t('librefinance', 'New contact')))"
-      @update:open="!$event && closeDialog()">
-      <form class="lf-dialog-form" @submit.prevent="save">
+      :set-return-focus="returnDialogFocus"
+      @update:open="!$event && closeDialog(true)">
+      <form class="lf-dialog-form" @submit.prevent="save" @keydown.esc.stop="handleDialogEscape">
         <NcNoteCard v-if="problem" type="error" role="alert">{{ problem }}</NcNoteCard>
         <NcTextField v-model="form.name" :label="t('librefinance', 'Name')" required maxlength="160" :disabled="viewing" />
         <LfSelect v-if="dialog==='contacts'" id="lf-contact-kind" v-model="form.kind"
@@ -383,7 +416,7 @@ async function save() {
           {{ t('librefinance', 'Active record') }}
         </NcCheckboxRadioSwitch>
         <div class="lf-form-actions">
-          <NcButton variant="tertiary" @click="closeDialog">{{ viewing ? t('librefinance', 'Close') : t('librefinance', 'Cancel') }}</NcButton>
+          <NcButton variant="tertiary" @click="closeDialog(true)">{{ viewing ? t('librefinance', 'Close') : t('librefinance', 'Cancel') }}</NcButton>
           <NcButton v-if="!viewing" variant="primary" type="submit" :disabled="working">
             {{ t('librefinance', 'Save record') }}
           </NcButton>
