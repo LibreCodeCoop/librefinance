@@ -311,6 +311,7 @@ echo "PASS: Native PHP authorization, ledger, group access and concurrency tests
 for domain_test in banking banking-candidates obligations invoicing payments reports-cash-flow reports-saved import; do
   assert_integration_complete "/var/www/html/custom_apps/librefinance/tests/integration/domains/$domain_test.php"
 done
+assert_integration_complete "/var/www/html/custom_apps/librefinance/tests/ci/check-statement-id-equivalence.php" -e LF_SYNTHETIC_STATEMENT_IDS=yes
 echo "PASS: Native banking, obligations, invoicing, reporting and core-import integration suites."
 assert_saas_policy_complete() {
   local output
@@ -430,6 +431,13 @@ fi
 # This suite advances the instance sharing revision. Run it after suites that
 # rely on an untouched sharing policy or exact fixture revisions.
 assert_saas_policy_complete --provenance
+# This regression restores the effective instance banking policy, but policy
+# revisions are monotonic. Run it only after all suites relying on fresh
+# instance policy revisions; never reset revision history to isolate tests.
+if [ "$LF_TEST_DATABASE" = mariadb ]; then
+  assert_integration_complete "/var/www/html/custom_apps/librefinance/tests/ci/check-bank-preview-policy-race.php" \
+    -e LF_SYNTHETIC_BANK_POLICY_RACE=yes -e LF_TEST_ADMIN_PASSWORD="$LF_TEST_ADMIN_PASSWORD"
+fi
 else
   echo "SKIPPED: Native PHP and Behat suites, browser-only local diagnostics explicitly requested."
 fi

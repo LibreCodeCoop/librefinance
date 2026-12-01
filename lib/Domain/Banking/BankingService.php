@@ -9,6 +9,7 @@ namespace OCA\LibreFinance\Domain\Banking;
 
 use DomainException;
 use OCA\LibreFinance\PublicAPI\FinanceApi;
+use OCA\LibreFinance\Service\AccountReferenceGuard;
 use OCA\LibreFinance\Service\SaasPolicyRuntimeGate;
 use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\IDBConnection;
@@ -23,6 +24,8 @@ final class BankingService {
         private IDBConnection $db,
         private IUserSession $session,
         private SaasPolicyRuntimeGate $policies,
+        private StatementIdentifierEquivalence $identifiers,
+        private AccountReferenceGuard $accountGuard,
     ) {}
 
     /** @return array<string,mixed> */
@@ -79,26 +82,36 @@ final class BankingService {
         return ['transactions' => $rows, 'nextAfterId' => $more ? (int)end($rows)['id'] : null];
     }
 
-    /** @return array<string,mixed> */
-    public function import(int $spaceId, int $bankAccountId, string $csv,
-        string $format = 'csv', string $ofx = ''): array {
+    /**
+     * Authorize before processing even malformed or unsupported input. Return
+     * the current effective policy projection for the preview fingerprint.
+     *
+     * @return array<string,mixed>
+     */
+    private function importContext(int $spaceId, int $bankAccountId, string $format): array {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'bank.import_statement');
-        $this->policies->requireWorkspaceEnabled($spaceId, 'imports.enabled');
-        // This check precedes all parsing, bank lookup and financial writes.
-        // Unknown formats still use the existing explicit 422 contract.
-        if (in_array($format, ['csv', 'ofx'], true)
-            && !in_array($format,
-                $this->policies->workspace($spaceId, 'banking.allowedImportFormats')['effectiveValue'],
-                true)) {
+        $enabled = $this->policies->workspace($spaceId, 'imports.enabled');
+        $formats = $this->policies->workspace($spaceId, 'banking.allowedImportFormats');
+        if ($enabled['effectiveValue'] !== true
+            || (in_array($format, ['csv', 'ofx'], true)
+                && !in_array($format, $formats['effectiveValue'], true))) {
             throw new DomainException('module_disabled');
         }
-        $currency = $this->finance->requireBankAccount($spaceId, self::MODULE, $bankAccountId);
+        return [
+            'currency' => $this->finance->requireBankAccount($spaceId, self::MODULE, $bankAccountId),
+            'importsPolicy' => $enabled,
+            'formatsPolicy' => $formats,
+        ];
+    }
+
+    /** @return array<string,mixed> */
+    private static function parseStatement(string $csv, string $format, string $ofx, string $currency): array {
         if ($format === 'csv') {
             if (strlen($csv) < 1 || strlen($csv) > 262144 || !mb_check_encoding($csv, 'UTF-8')
                 || $ofx !== '') {
                 throw new DomainException('invalid_csv');
             }
-            $rows = self::parse($csv);
+            $statement = ['rows' => self::parse($csv)];
         } elseif ($format === 'ofx') {
             if ($csv !== '') {
                 throw new DomainException('invalid_ofx');
@@ -107,26 +120,181 @@ final class BankingService {
             if ($statement['currency'] !== null && $statement['currency'] !== $currency) {
                 throw new DomainException('bank_import_currency_mismatch');
             }
-            $rows = $statement['rows'];
         } else {
             throw new DomainException('unsupported_bank_import_format');
         }
-        if ($rows === []) {
+        if ($statement['rows'] === []) {
             throw new DomainException('empty_import');
         }
+        return $statement;
+    }
+
+    /**
+     * Match using the database's actual equality rule, including a legacy
+     * case-insensitive collation. Do not normalize opaque bank identifiers.
+     * Bounded batches keep both lookup work and the number of SQL parameters
+     * independent of the size of the existing statement.
+     *
+     * @return array<string,array<string,mixed>>
+     */
+    private function existingStatementRows(int $spaceId, int $bankAccountId, array $rows, bool $locked): array {
+        $existing = [];
+        foreach (array_chunk(array_column($rows, 'id'), 100) as $ids) {
+            $q = $this->db->getQueryBuilder();
+            $q->select('id', 'amount_minor', 'booking_date', 'description')
+                ->from('lfb_transactions')
+                ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('bank_account_id', $q->createNamedParameter($bankAccountId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->in('external_id', $q->createNamedParameter($ids, IQueryBuilder::PARAM_STR_ARRAY)));
+            // Use the column's own collation for each requested spelling.
+            // One stored row may match several requested IDs.
+            foreach ($ids as $index => $id) {
+                $parameter = $q->createNamedParameter($id);
+                $q->selectAlias($q->createFunction('CASE WHEN external_id = ' . $parameter
+                    . ' THEN 1 ELSE 0 END'), 'matches_' . $index);
+            }
+            // Confirmation must observe current rows under MariaDB
+            // repeatable-read while the account reservation serializes writers.
+            if ($locked && $this->db->getDatabaseProvider() !== IDBConnection::PLATFORM_SQLITE) {
+                $q->forUpdate();
+            }
+            foreach ($q->executeQuery()->fetchAllAssociative() as $row) {
+                $current = [
+                    'id' => (int)$row['id'],
+                    'amount_minor' => (int)$row['amount_minor'],
+                    'booking_date' => (string)$row['booking_date'],
+                    'description' => (string)$row['description'],
+                ];
+                foreach ($ids as $index => $id) {
+                    if ((int)$row['matches_' . $index] === 1) {
+                        $existing[$id] = $current;
+                    }
+                }
+            }
+        }
+        return $existing;
+    }
+
+    /** @return array<string,mixed> */
+    private function inspectStatement(int $spaceId, int $bankAccountId, string $format,
+        array $context, array $statement, string $fileHash, bool $locked = false): array {
+        $rows = $statement['rows'];
+        $existing = $this->existingStatementRows($spaceId, $bankAccountId, $rows, $locked);
+        $groups = $this->identifiers->representatives(array_column($rows, 'id'));
+        $newByGroup = [];
+        $counts = ['new' => 0, 'replayed' => 0, 'conflicting' => 0];
+        $diagnostics = [];
+        $state = [];
+        foreach ($rows as $index => $row) {
+            $group = $groups[$index];
+            $current = $existing[$row['id']] ?? $newByGroup[$group] ?? null;
+            if ($current === null) {
+                // A later equivalent ID must replay or conflict with this
+                // prospective insert, including across lookup batch boundaries.
+                $newByGroup[$group] = [
+                    'id' => null, 'amount_minor' => $row['amount_minor'],
+                    'booking_date' => $row['date'], 'description' => $row['description'],
+                ];
+            }
+            $classification = $current === null ? 'new' : (
+                $current['amount_minor'] === $row['amount_minor']
+                && $current['booking_date'] === $row['date']
+                && $current['description'] === $row['description'] ? 'replayed' : 'conflicting');
+            ++$counts[$classification];
+            $diagnostics[] = [
+                'row' => $index + 1,
+                'externalId' => $row['id'],
+                'date' => $row['date'],
+                'amountMinor' => $row['amount_minor'],
+                'description' => $row['description'],
+                'classification' => $classification,
+            ];
+            $state[] = $current;
+        }
+        $ready = $counts['conflicting'] === 0;
+        return [
+            'contractVersion' => 1,
+            'bankAccountId' => $bankAccountId,
+            'format' => $format,
+            'currency' => $context['currency'],
+            'currencyPrecision' => 2, // The existing CSV/OFX import contract.
+            'counts' => $counts,
+            'rows' => $diagnostics,
+            'fileError' => null,
+            'ready' => $ready,
+            'previewHash' => $ready ? hash('sha256', json_encode([
+                'version' => 1, 'actor' => $this->uid(), 'spaceId' => $spaceId,
+                'bankAccountId' => $bankAccountId, 'format' => $format,
+                'context' => $context, 'statement' => $statement,
+                'fileHash' => $fileHash, 'existing' => $state,
+            ], JSON_THROW_ON_ERROR)) : null,
+            'postingCreated' => false,
+        ];
+    }
+
+    /** Strict all-or-nothing parser; invalid files never produce partial rows. */
+    public function previewImport(int $spaceId, int $bankAccountId, string $csv,
+        string $format = 'csv', string $ofx = ''): array {
+        $context = $this->importContext($spaceId, $bankAccountId, $format);
+        try {
+            $statement = self::parseStatement($csv, $format, $ofx, $context['currency']);
+        } catch (DomainException $e) {
+            // A failed strict parser has no reliable complete row count.
+            $reason = $e->getMessage();
+            return [
+                'contractVersion' => 1, 'bankAccountId' => $bankAccountId,
+                'format' => $format, 'currency' => $context['currency'], 'currencyPrecision' => 2,
+                'counts' => null, 'rows' => [], 'ready' => false, 'previewHash' => null,
+                'fileError' => ['classification' => in_array($reason, [
+                    'unsupported_bank_import_format', 'bank_import_currency_mismatch', 'invalid_ofx_currency',
+                ], true) ? 'unsupported' : 'malformed', 'code' => $reason,
+                    'row' => $e instanceof StatementParseException ? $e->row : null],
+                'postingCreated' => false,
+            ];
+        }
+        return $this->inspectStatement($spaceId, $bankAccountId, $format, $context, $statement,
+            hash('sha256', $format === 'ofx' ? $ofx : $csv));
+    }
+
+    /** @return array<string,mixed> */
+    public function import(int $spaceId, int $bankAccountId, string $csv,
+        string $format = 'csv', string $ofx = '', ?string $previewHash = null): array {
+        // Preserve the legacy immediate API while requiring a supplied
+        // fingerprint to match the current authoritative preview.
+        $initialContext = $this->importContext($spaceId, $bankAccountId, $format);
+        if ($previewHash !== null && !preg_match('/^[0-9a-f]{64}$/D', $previewHash)) {
+            throw new DomainException('bank_import_preview_changed');
+        }
+        // Pure file validation needs no write reservation. Recheck authority
+        // and currency under the reservation before inspecting or writing rows.
+        $statement = self::parseStatement($csv, $format, $ofx, $initialContext['currency']);
         $created = 0;
         $skipped = 0;
         $this->db->beginTransaction();
         try {
-            $this->finance->reserveBankAccountsForWrite($spaceId, self::MODULE, [$bankAccountId]);
-            foreach ($rows as $row) {
-                $existing = $this->findByExternalId($spaceId, $bankAccountId, $row['id']);
-                if ($existing !== null) {
-                    if ((int)$existing['amount_minor'] !== $row['amount_minor']
-                        || $existing['booking_date'] !== $row['date']
-                        || $existing['description'] !== $row['description']) {
-                        throw new DomainException('bank_import_conflict');
-                    }
+            // importContext already authorized this exact space and account
+            // before the transaction. Reserve it BEFORE any consistent read:
+            // a capability check here could establish an old InnoDB snapshot
+            // while we wait for a concurrent account writer. The guard uses
+            // a scoped UPDATE and a current locking read. Reauthorize only
+            // after the reservation, before inspecting evidence or writing.
+            $reservedCurrency = $this->accountGuard->reserve($spaceId, $bankAccountId, true);
+            $context = $this->importContext($spaceId, $bankAccountId, $format);
+            $currency = $context['currency'];
+            if ($reservedCurrency !== $currency || $initialContext['currency'] !== $currency) {
+                throw new DomainException('bank_import_preview_changed');
+            }
+            $review = $this->inspectStatement($spaceId, $bankAccountId, $format, $context, $statement,
+                hash('sha256', $format === 'ofx' ? $ofx : $csv), true);
+            if ($previewHash !== null && (!$review['ready']
+                || !hash_equals($review['previewHash'], $previewHash))) {
+                throw new DomainException('bank_import_preview_changed');
+            }
+            if (!$review['ready']) {
+                throw new DomainException('bank_import_conflict');
+            }
+            foreach ($statement['rows'] as $index => $row) {
+                if ($review['rows'][$index]['classification'] === 'replayed') {
                     ++$skipped;
                     continue;
                 }
@@ -217,35 +385,96 @@ final class BankingService {
                 throw new DomainException('invalid_csv_header');
             }
             $header[0] = preg_replace('/^\xEF\xBB\xBF/', '', $header[0] ?? '');
-            if ($header !== ['id', 'date', 'amount', 'description']) {
+            $rawHeader = preg_replace('/^\xEF\xBB\xBF/', '', substr($csv, 0, (int)ftell($stream)));
+            if ($header !== ['id', 'date', 'amount', 'description'] || self::malformedQuotedField($rawHeader)) {
                 throw new DomainException('invalid_csv_header');
             }
             $rows = [];
             $ids = [];
+            $start = ftell($stream);
             while (($record = fgetcsv($stream, 0, ',', '"', '\\')) !== false) {
+                $end = ftell($stream);
+                $raw = substr($csv, (int)$start, (int)$end - (int)$start);
+                $start = $end;
                 if ($record === [null]) {
                     continue;
                 }
-                if (count($rows) >= 500 || count($record) !== 4) {
-                    throw new DomainException('invalid_csv_row');
+                try {
+                    if (self::malformedQuotedField($raw)) {
+                        throw new DomainException('invalid_csv_row');
+                    }
+                    if (count($rows) >= 500 || count($record) !== 4) {
+                        throw new DomainException('invalid_csv_row');
+                    }
+                    [$id, $date, $amount, $description] = $record;
+                    $id = trim($id);
+                    $description = trim($description);
+                    self::date($date);
+                    if (!preg_match('/^[A-Za-z0-9_.:-]{1,128}$/', $id)
+                        || $description === '' || mb_strlen($description) > 255
+                        || str_contains($description, "\0")
+                        || isset($ids[$id])) {
+                        throw new DomainException('invalid_csv_row');
+                    }
+                    $minor = self::minor($amount);
+                    $ids[$id] = true;
+                    $rows[] = ['id' => $id, 'date' => $date, 'amount_minor' => $minor, 'description' => $description];
+                } catch (DomainException $e) {
+                    throw new StatementParseException($e, count($rows) + 1);
                 }
-                [$id, $date, $amount, $description] = $record;
-                $id = trim($id);
-                $description = trim($description);
-                self::date($date);
-                if (!preg_match('/^[A-Za-z0-9_.:-]{1,128}$/', $id)
-                    || $description === '' || mb_strlen($description) > 255
-                    || isset($ids[$id])) {
-                    throw new DomainException('invalid_csv_row');
-                }
-                $minor = self::minor($amount);
-                $ids[$id] = true;
-                $rows[] = ['id' => $id, 'date' => $date, 'amount_minor' => $minor, 'description' => $description];
             }
             return $rows;
         } finally {
             fclose($stream);
         }
+    }
+
+    /**
+     * Reject unterminated quoted fields and non-whitespace after a closing
+     * quote. Preserve the doubled quotes, escapes and multiline fields
+     * supported by fgetcsv.
+     */
+    private static function malformedQuotedField(string $raw): bool {
+        $inQuote = false;
+        $afterQuote = false;
+        $fieldStart = true;
+        $length = strlen($raw);
+        for ($i = 0; $i < $length; ++$i) {
+            $char = $raw[$i];
+            if ($inQuote) {
+                if ($char === '\\' && $i + 1 < $length) {
+                    ++$i;
+                } elseif ($char === '"') {
+                    if ($i + 1 < $length && $raw[$i + 1] === '"') {
+                        ++$i;
+                    } else {
+                        $inQuote = false;
+                        $afterQuote = true;
+                    }
+                }
+                continue;
+            }
+            $whitespace = str_contains(" \t\n\v\f\r", $char);
+            if ($afterQuote) {
+                if ($char === ',') {
+                    $afterQuote = false;
+                    $fieldStart = true;
+                } elseif (!$whitespace) {
+                    return true;
+                }
+                continue;
+            }
+            if ($char === '"' && $fieldStart) {
+                $inQuote = true;
+                $fieldStart = false;
+            } elseif ($char === ',') {
+                $fieldStart = true;
+            } elseif (!$whitespace) {
+                // fgetcsv skips isspace() bytes before an opening quote.
+                $fieldStart = false;
+            }
+        }
+        return $inQuote;
     }
 
     private static function minor(string $amount): int {
@@ -263,21 +492,13 @@ final class BankingService {
     }
 
     private static function date(string $value): void {
+        if (str_contains($value, "\0")) {
+            throw new DomainException('invalid_date');
+        }
         $parsed = \DateTimeImmutable::createFromFormat('!Y-m-d', $value);
         if ($parsed === false || $parsed->format('Y-m-d') !== $value) {
             throw new DomainException('invalid_date');
         }
-    }
-
-    /** @return array<string,mixed>|null */
-    private function findByExternalId(int $spaceId, int $bankAccountId, string $externalId): ?array {
-        $q = $this->db->getQueryBuilder();
-        $q->select('id', 'amount_minor', 'booking_date', 'description')
-            ->from('lfb_transactions')
-            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
-            ->andWhere($q->expr()->eq('bank_account_id', $q->createNamedParameter($bankAccountId, IQueryBuilder::PARAM_INT)))
-            ->andWhere($q->expr()->eq('external_id', $q->createNamedParameter($externalId)));
-        return $q->executeQuery()->fetchAssociative() ?: null;
     }
 
     /** @param array<string,string|int|null> $values */
