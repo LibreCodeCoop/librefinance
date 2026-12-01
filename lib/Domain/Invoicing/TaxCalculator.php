@@ -75,8 +75,10 @@ final class TaxCalculator {
      * discount allocated explicitly; no implicit proration is performed.
      * InvoiceService::create opts into this contract per line via
      * taxRuleIds/discountMinor; lines using only taxRuleId stay on calculate().
-     * Open decisions (maintained docs are outside this change's write scope):
+     * Open decisions (recorded in docs/FINANCIAL-WORKFLOW.md):
      * document-level discount proration, compounding, rounding allocation.
+     * Malformed rule types (non-integer rate, non-string kind) are rejected
+     * as invalid_tax_rule rather than truncated.
      * Unresolved legal decisions (country-specific precedence, compounding,
      * rounding at document level) are deliberately rejected, not guessed.
      *
@@ -105,8 +107,14 @@ final class TaxCalculator {
                 || !array_key_exists('inclusive',$rule)) {
                 throw new DomainException('invalid_tax_rule');
             }
+            // Reject malformed types instead of silently truncating (e.g. 12.5 -> 12).
+            if (!(is_int($rule['rate_bps'])
+                    || (is_string($rule['rate_bps']) && preg_match('/^-?\d{1,18}$/',$rule['rate_bps'])===1))
+                || !is_string($rule['kind'])) {
+                throw new DomainException('invalid_tax_rule');
+            }
             $rate=(int)$rule['rate_bps'];
-            $kind=(string)$rule['kind'];
+            $kind=$rule['kind'];
             $inclusive=(bool)$rule['inclusive'];
             if ($rate<0 || $rate>100000
                 || !in_array($kind,['vat','sales','withholding','other'],true)
