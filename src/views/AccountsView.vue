@@ -385,6 +385,7 @@ async function submit() {
     if (current) {
       form.value.originalParentId = current.parent_id ? String(current.parent_id) : '0'
       form.value.originalGroup = isGroup(current)
+      form.value.originalActive = current.active
     }
   } finally { working.value = false }
 }

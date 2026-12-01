@@ -193,6 +193,19 @@ final class LedgerService {
         }
         $this->db->beginTransaction();
         try {
+            if ($active) {
+                // Lock order: hierarchy changes take every workspace row by ascending id
+                // before any single account row. A possible child reactivation therefore
+                // takes that workspace lock before its own row lock to avoid a deadlock.
+                $peek = $this->db->getQueryBuilder();
+                $peek->select('active', 'parent_id')->from('lf_accounts')
+                    ->where($peek->expr()->eq('id', $peek->createNamedParameter($accountId, IQueryBuilder::PARAM_INT)))
+                    ->andWhere($peek->expr()->eq('space_id', $peek->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)));
+                $seen = $peek->executeQuery()->fetchAssociative();
+                if ($seen !== false && !(bool)$seen['active'] && $seen['parent_id'] !== null) {
+                    $this->parentMap($spaceId, true);
+                }
+            }
             $q = $this->db->getQueryBuilder();
             $q->select('id', 'code', 'name', 'class', 'currency', 'is_bank', 'active', 'institution_name', 'institution_code',
             'branch_number', 'account_number', 'account_type', 'iban', 'swift_bic', 'logo_version', 'kind', 'parent_id')
