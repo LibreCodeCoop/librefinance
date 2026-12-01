@@ -158,6 +158,90 @@ $bad = new FixtureDiscoverySource();
 $bad->overrides['A/accounts'] = static fn($snapshot) => new DiscoveryPage('ok', $snapshot,
     [['id' => 'one'], ['id' => 'one']], null, 2);
 check('duplicate source ID is invalid', result(inventory($bad), 'A', 'accounts')['status'] === 'invalid_response');
+
+// Source-specific public export profile (#193, partial): synthetic two-company fixture.
+$profile = require __DIR__ . '/fixtures/akaunting-profile-v1.php';
+$minor = static function (string $amount): int {
+    if (preg_match('/^(\d+)\.(\d{2})$/D', $amount, $m) !== 1) {
+        throw new RuntimeException('Invalid synthetic money');
+    }
+    return (int)$m[1] * 100 + (int)$m[2];
+};
+$profileSource = static function () use ($profile): FixtureDiscoverySource {
+    $s = new FixtureDiscoverySource();
+    $s->metadata['sourceSystem'] = $profile['profile']['sourceSystem'];
+    $s->metadata['sourceVersion'] = $profile['profile']['sourceVersion'];
+    $s->metadata['resources'] = ['contacts' => 'supported', 'items' => 'supported',
+        'transactions' => 'supported', 'invoices' => 'supported', 'reports' => 'missing_capability'];
+    $s->metadata['features'] = [];
+    $s->collections = ['workspaces' => []];
+    foreach ($profile['companies'] as $company => $resources) {
+        $s->collections['workspaces'][] = ['id' => $company];
+        foreach ($resources as $resource => $rows) {
+            $s->collections[$company . '/' . $resource] = array_map(static function (array $row) use ($resource): array {
+                $out = ['id' => $row['id']];
+                if ($resource === 'invoices') {
+                    $out['references'] = [['resource' => 'contacts', 'id' => $row['contact']]];
+                }
+                return $out;
+            }, $rows);
+        }
+    }
+    return $s;
+};
+$pm = inventory($profileSource());
+check('profile keeps version, format, native ID and field mapping unresolved',
+    $profile['profile']['sourceVersion'] === 'unresolved' && $profile['profile']['exportFormat'] === 'unresolved'
+    && $profile['profile']['nativeStableId'] === 'unresolved' && $profile['profile']['rawFieldMapping'] === 'unresolved'
+    && $profile['remainingVerification'] !== []);
+check('no profile resource claims verified layout or mapping',
+    array_filter($profile['matrix'], static fn(array $r): bool => $r['layoutVerified'] || $r['mapping'] !== 'unresolved') === []
+    && array_filter($profile['matrix'], static fn(array $r): bool => $r['nonActions'] === []) === []);
+check('profile inventory has two isolated companies and is complete only for supplied resources',
+    $pm['workspaces']['count'] === 2 && $pm['sourceVersion'] === 'unresolved' && !$pm['complete']
+    && result($pm, 'company-a', 'reports')['status'] === 'missing_capability'
+    && result($pm, 'company-b', 'reports')['status'] === 'missing_capability');
+foreach ($profile['controls'] as $company => $control) {
+    $rows = $profile['companies'][$company];
+    $income = $expense = $sale = $invoice = 0;
+    foreach ($rows['transactions'] as $t) {
+        $t['type'] === 'income' ? $income += $minor($t['amount']) : $expense += $minor($t['amount']);
+    }
+    foreach ($rows['items'] as $i) {
+        $sale += $minor($i['salePrice']);
+    }
+    foreach ($rows['invoices'] as $i) {
+        $invoice += $minor($i['total']);
+    }
+    $counts = [];
+    foreach (array_keys($control['counts']) as $resource) {
+        $counts[$resource] = result($pm, $company, $resource)['count'];
+    }
+    check($company . ' counts and exact control totals match independent values',
+        $counts === $control['counts'] && $income === $control['incomeMinor']
+        && $expense === $control['expenseMinor'] && $sale === $control['itemSaleMinor']
+        && $invoice === $control['invoiceTotalMinor']
+        && result($pm, $company, 'invoices')['unresolvedReferences'] === 0);
+}
+check('company totals are not combined',
+    $profile['controls']['company-a']['incomeMinor'] + $profile['controls']['company-b']['incomeMinor'] === 42560
+    && result($pm, 'company-a', 'transactions')['count'] === 3
+    && result($pm, 'company-b', 'transactions')['count'] === 3);
+$cross = $profileSource();
+$cross->collections['company-a/invoices'][0]['references'][0]['id'] = 'b-ct-1';
+check('cross-company reference is unresolved',
+    result(inventory($cross), 'company-a', 'invoices')['unresolvedReferences'] === 1 && !inventory($cross)['complete']);
+$unknown = $profileSource();
+$unknown->collections['company-a/transactions'][2]['x_unmapped_flag'] = 'kept-a';
+check('unknown field is rejected by the neutral inventory, never silently accepted',
+    result(inventory($unknown), 'company-a', 'transactions')['status'] === 'invalid_response');
+check('unknown source fields remain preserved in the synthetic fixture content',
+    $profile['companies']['company-a']['transactions'][2]['x_unmapped_flag'] === 'kept-a'
+    && $profile['companies']['company-a']['invoices'][1]['x_unmapped_note'] === ['nested' => 'kept-b']);
+check('inventory output excludes money, names and unknown field values',
+    !str_contains(json_encode($pm, JSON_THROW_ON_ERROR), '100.10')
+    && !str_contains(json_encode($pm, JSON_THROW_ON_ERROR), 'Synthetic Customer')
+    && !str_contains(json_encode($pm, JSON_THROW_ON_ERROR), 'kept-a'));
 $leak = new FixtureDiscoverySource();
 $leak->overrides['A/accounts'] = static function () {
     throw new RuntimeException('private-credential-fixture');
