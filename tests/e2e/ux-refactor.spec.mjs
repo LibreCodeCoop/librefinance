@@ -674,19 +674,25 @@ test('shared select is labelled, keyboard operable, and focus returns after the 
   await dialogField.focus()
   await expect(dialogField).toBeFocused()
   await page.keyboard.press('Escape')
-  // After a vue-select interaction the native modal may have released its
-  // Escape handler (observed in CI: the dialog stayed open). Keyboard dismissal
-  // must still work, so fall back to activating the native Cancel button with
-  // the keyboard instead of a pointer. Closure and focus return stay asserted.
-  try {
-    await expect(dialog).toHaveCount(0, { timeout: 2000 })
-  } catch {
-    const cancel = dialog.getByRole('button', { name: 'Cancelar' })
-    await cancel.focus()
-    await expect(cancel).toBeFocused()
-    await page.keyboard.press('Enter')
-    await expect(dialog).toHaveCount(0, { timeout: 5000 })
-  }
+  // A failed Escape dismissal must fail this test; there is no Cancel fallback.
+  await expect(dialog).toHaveCount(0, { timeout: 5000 })
+  await expect(opener).toBeFocused()
+})
+
+test('contact dialog Cancel button dismisses by keyboard and returns focus to the opener', async ({ page }) => {
+  await login(page)
+  await makeSpace(page)
+  await goToView(page, 'Clientes e fornecedores')
+  const opener = page.getByRole('button', { name: 'Novo contato' })
+  await opener.focus()
+  await page.keyboard.press('Enter')
+  const dialog = page.getByRole('dialog', { name: 'Novo contato' })
+  await expect(dialog).toBeVisible()
+  const cancel = dialog.getByRole('button', { name: 'Cancelar' })
+  await cancel.focus()
+  await expect(cancel).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(dialog).toHaveCount(0, { timeout: 5000 })
   await expect(opener).toBeFocused()
 })
 
