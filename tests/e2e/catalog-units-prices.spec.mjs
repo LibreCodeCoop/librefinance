@@ -59,7 +59,7 @@ test('catalog items keep unit and sale/purchase prices independent of the legacy
   await request('POST', '/invoices/' + invoice.id + '/issue', 200, {})
   const invoicesBefore = await request('GET', '/invoices', 200)
   const invoiceBefore = await request('GET', '/invoices/' + invoice.id, 200)
-  expect(invoiceBefore.status).toBe('issued')
+  expect(invoiceBefore.invoice.status).toBe('issued')
   expect(invoiceBefore.lines.length).toBeGreaterThan(0)
   expect(invoiceBefore.lines[0]).toMatchObject({ unit_price_minor: 1500 })
 
