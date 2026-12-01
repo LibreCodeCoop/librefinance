@@ -9,6 +9,7 @@ namespace OCA\LibreFinance\Domain\Banking;
 
 use DomainException;
 use OCA\LibreFinance\PublicAPI\FinanceApi;
+use OCA\LibreFinance\Service\AccountReferenceGuard;
 use OCA\LibreFinance\Service\SaasPolicyRuntimeGate;
 use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\IDBConnection;
@@ -24,6 +25,7 @@ final class BankingService {
         private IUserSession $session,
         private SaasPolicyRuntimeGate $policies,
         private StatementIdentifierEquivalence $identifiers,
+        private AccountReferenceGuard $accountGuard,
     ) {}
 
     /** @return array<string,mixed> */
@@ -270,10 +272,16 @@ final class BankingService {
         $skipped = 0;
         $this->db->beginTransaction();
         try {
-            $reserved = $this->finance->reserveBankAccountsForWrite($spaceId, self::MODULE, [$bankAccountId]);
+            // importContext already authorized this exact space and account
+            // before the transaction. Reserve it BEFORE any consistent read:
+            // a capability check here could establish an old InnoDB snapshot
+            // while we wait for a concurrent account writer. The guard uses
+            // a scoped UPDATE and a current locking read. Reauthorize only
+            // after the reservation, before inspecting evidence or writing.
+            $reservedCurrency = $this->accountGuard->reserve($spaceId, $bankAccountId, true);
             $context = $this->importContext($spaceId, $bankAccountId, $format);
             $currency = $context['currency'];
-            if ($reserved[$bankAccountId] !== $currency || $initialContext['currency'] !== $currency) {
+            if ($reservedCurrency !== $currency || $initialContext['currency'] !== $currency) {
                 throw new DomainException('bank_import_preview_changed');
             }
             $review = $this->inspectStatement($spaceId, $bankAccountId, $format, $context, $statement,
