@@ -7760,7 +7760,12 @@
                                         ]
                                     }
                                 },
-                                "required": [],
+                                "required": [
+                                    "name",
+                                    "kind",
+                                    "sku",
+                                    "unitPriceMinor"
+                                ],
                                 "additionalProperties": false
                             }
                         }
