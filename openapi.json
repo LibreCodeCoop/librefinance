@@ -7978,7 +7978,8 @@
                         "in": "query",
                         "required": true,
                         "schema": {
-                            "type": "integer"
+                            "type": "integer",
+                            "minimum": 0
                         }
                     }
                 ],
@@ -8133,7 +8134,8 @@
                                 "type": "object",
                                 "properties": {
                                     "expectedVersion": {
-                                        "type": "integer"
+                                        "type": "integer",
+                                        "minimum": 0
                                     },
                                     "contactId": {
                                         "type": "integer"
@@ -8430,7 +8432,8 @@
                                 "type": "object",
                                 "properties": {
                                     "expectedVersion": {
-                                        "type": "integer"
+                                        "type": "integer",
+                                        "minimum": 0
                                     }
                                 },
                                 "required": [],

@@ -355,18 +355,21 @@ async function issue() {
   // Confirm exactly the revision that was displayed to the approver.
   const expectedVersion=Number(chosen.value.version)
   let stale=false
+  let staleCode=''
   const done=await perform(async()=>{
     try{
       await financeApi(current,activeId.value,'/invoices/'+id+'/issue','POST',{expectedVersion})
     }catch(e){
-      stale=financeError(e)==='invoice_concurrent_change'
+      staleCode=financeError(e)
+      stale=['invoice_concurrent_change','invoice_not_draft'].includes(staleCode)
       throw e
     }
   },t('librefinance', 'Document confirmed. Linked obligation created; no fiscal invoice was issued.'))
   if(done && chosen.value?.id===id)await showInvoice(id, true)
   else if(!done && stale && chosen.value?.id===id){
-    await showInvoice(id, true)
-    error.value=draftErrorMessages().invoice_concurrent_change
+    await load()
+    if(chosen.value?.id===id)await showInvoice(id, true)
+    error.value=draftErrorMessages()[staleCode]
   }
 }
 async function allocate() {

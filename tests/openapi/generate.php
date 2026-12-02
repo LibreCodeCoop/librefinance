@@ -101,9 +101,9 @@ $writeForms = [
     'librefinance:tax#create' =>
         'code:s!,label:s!,country:s!,region:s,kind:s!,rateBps:i!,inclusive:b!,validFrom:date!,validThrough:date,sourceRef:s!',
     'librefinance:invoice#create' =>
-        'number:s!,kind:s!,contactId:i!,issueOn:date!,dueOn:date!,country:s!,region:sn,lines:array!,customFields:object',
+        'number:s!,kind:s!,contactId:i!,issueOn:date!,dueOn:date!,country:s!,region:ns,lines:array!,customFields:object',
     'librefinance:invoice#update' =>
-        'expectedVersion:i!,contactId:i!,issueOn:date!,dueOn:date!,country:s!,region:sn,lines:array!,customFields:object',
+        'expectedVersion:i!,contactId:i!,issueOn:date!,dueOn:date!,country:s!,region:ns,lines:array!,customFields:object',
     'librefinance:paymentWorkflow#invoice' =>
         'bankAccountId:i!,counterAccountId:i!,amountMinor:i!,paidOn:date!,operationKey:s!',
     'librefinance:paymentWorkflow#obligation' =>
@@ -277,7 +277,6 @@ $parse = static function (string $schema): array {
         $kind = rtrim($kind, '!');
         $value = match ($kind) {
             's' => ['type' => 'string'],
-            'sn' => ['type' => ['string', 'null']],
             'i' => ['type' => 'integer'],
             'ns' => ['type' => ['string', 'null']],
             'ni' => ['type' => ['integer', 'null']],
@@ -292,6 +291,9 @@ $parse = static function (string $schema): array {
         if (in_array($name, ['spaceId', 'accountId', 'journalId', 'amountMinor',
             'beforeId', 'afterId', 'taskId'], true)) {
             $value['minimum'] = $name === 'amountMinor' ? 0 : 1;
+        }
+        if ($name === 'expectedVersion') {
+            $value['minimum'] = 0; // Revision 0 is a valid first draft revision.
         }
         if (in_array($name, ['salePriceMinor', 'purchasePriceMinor'], true)) {
             $value['minimum'] = 0;

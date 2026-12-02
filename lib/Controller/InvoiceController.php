@@ -43,7 +43,7 @@ final class InvoiceController extends Controller {
     }
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'PUT', url: '/api/spaces/{spaceId}/invoices/{invoiceId}')]
-    public function update(int $spaceId,int $invoiceId,int $expectedVersion,int $contactId,
+    public function update(int $spaceId,int $invoiceId,?int $expectedVersion,int $contactId,
         string $issueOn,string $dueOn,array $lines,string $country,?string $region=null,
         array $customFields=[]):JSONResponse {
         return $this->respond(function() use($spaceId,$invoiceId,$contactId,$issueOn,$dueOn,$lines,$country,$region,$customFields){
@@ -54,7 +54,7 @@ final class InvoiceController extends Controller {
     }
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'DELETE', url: '/api/spaces/{spaceId}/invoices/{invoiceId}')]
-    public function remove(int $spaceId,int $invoiceId,int $expectedVersion):JSONResponse {
+    public function remove(int $spaceId,int $invoiceId,?int $expectedVersion=null):JSONResponse {
         return $this->respond(function() use($spaceId,$invoiceId){
             return $this->service->remove($spaceId,$invoiceId,(int)$this->rawExpectedVersion(false));
         });
@@ -70,13 +70,15 @@ final class InvoiceController extends Controller {
      * (0 included) is ever treated as a revision.
      */
     private function rawExpectedVersion(bool $optional):?int {
-        $raw=$this->request->getParam('expectedVersion');
-        if($raw===null){
+        $params=$this->request->getParams();
+        if(!array_key_exists('expectedVersion',$params)){
             if($optional){return null;}
             throw new DomainException('invalid_expected_version');
         }
+        $raw=$params['expectedVersion'];
+        if($raw===null){throw new DomainException('invalid_expected_version');}
         if(is_int($raw)&&$raw>=0){return $raw;}
-        if(is_string($raw)&&preg_match('/^\d{1,18}$/',$raw)===1){return (int)$raw;}
+        if(is_string($raw)&&preg_match('/^\d{1,18}\z/',$raw)===1){return (int)$raw;}
         throw new DomainException('invalid_expected_version');
     }
     #[NoAdminRequired]

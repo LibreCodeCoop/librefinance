@@ -476,7 +476,7 @@ final class InvoiceService {
         if(!($e instanceof \OCP\DB\Exception)){return false;}
         $message=strtolower($e->getMessage());
         return $e->getReason()===\OCP\DB\Exception::REASON_DEADLOCK
-            ||str_contains($message,'deadlock')||str_contains($message,'could not serialize');
+            ||str_contains($message,'deadlock');
     }
 
     private function asConcurrent(\Throwable $e):\Throwable {

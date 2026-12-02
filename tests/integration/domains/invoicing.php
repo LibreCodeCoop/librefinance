@@ -684,6 +684,9 @@ $t->checkModule('removed draft leaves unfiltered and attention lists', $a, $app,
 $t->checkModule('malformed expectedVersion is rejected before removal', $a, $app, 'DELETE',
     $base . '/invoices/' . $hid . '?expectedVersion=invalid', null, 422, static fn(array $v): bool =>
         ($v['error'] ?? null) === 'invalid_expected_version');
+$t->checkModule('explicit null expectedVersion is rejected on issue', $a, $app, 'POST',
+    $base . '/invoices/' . $hid . '/issue', ['expectedVersion' => null], 422, static fn(array $v): bool =>
+        ($v['error'] ?? null) === 'invalid_expected_version');
 $t->checkModule('removed draft cannot be issued', $a, $app, 'POST', $base . '/invoices/' . $hid . '/issue',
     null, 409, static fn(array $v): bool => ($v['error'] ?? null) === 'invoice_not_draft');
 $t->checkModule('removed draft cannot be updated', $a, $app, 'PUT', $base . '/invoices/' . $hid,
@@ -717,7 +720,8 @@ $t->record('issue versus edit has a serialized outcome without duplicate obligat
         && $finalRace['invoice']['status'] === 'issued'
         && ($editResult['code'] === 200
             ? $finalRace['invoice']['total_minor'] === 14400 && $finalRace['invoice']['version'] === 2
-            : $finalRace['invoice']['version'] === 1)
+            : $finalRace['invoice']['version'] === 1
+                && $finalRace['invoice']['total_minor'] === 12000)
         && $linkedFor($re) === 1
         && $linkedAmountsFor($re) === [$editResult['code'] === 200 ? 14400 : 12000])
     // Permitted outcome: the edit committed first and the stale issuance was rejected.
