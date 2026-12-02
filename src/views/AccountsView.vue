@@ -20,6 +20,50 @@ import LfPageHeader from '../components/LfPageHeader.vue'
 import LfSortableHeader from '../components/LfSortableHeader.vue'
 import { useLoadedSort } from '../composables/useLoadedSort.js'
 import { financeApi, financeError } from '../services/api.js'
+
+// Actionable messages for fixed hierarchy codes; anything else keeps the generic mapping.
+function hierarchyError(e) {
+  const code = e?.response?.data?.error
+  if (code === 'account_in_use') {
+    return t('librefinance', 'This account has references, such as journal entries, bank movements or child accounts, so it must remain as it is.')
+  }
+  if (code === 'invalid_parent') {
+    return t('librefinance', 'Choose a parent group in this workspace with a compatible account class that does not create a cycle.')
+  }
+  if (code === 'account_has_children') {
+    return t('librefinance', 'A group that still has child accounts must remain a group.')
+  }
+  if (code === 'hierarchy_too_deep') {
+    return t('librefinance', 'The account hierarchy is too deep. Choose a parent closer to the top.')
+  }
+  if (code === 'account_reference_busy') {
+    return t('librefinance', 'Another change is using this account right now. Wait a moment and try again.')
+  }
+  if (code === 'parent_not_group') {
+    return t('librefinance', 'The selected parent is not a group. Choose a group account as the parent.')
+  }
+  if (code === 'parent_class_mismatch') {
+    return t('librefinance', 'The parent account class is not compatible with this account. Choose a parent with a compatible class.')
+  }
+  if (code === 'hierarchy_cycle') {
+    return t('librefinance', 'This change would create a cycle in the hierarchy. Choose a different parent.')
+  }
+  return financeError(e)
+}
+// Template preview/apply codes; anything else falls back to the hierarchy mapping.
+function templateError(e) {
+  const code = e?.response?.data?.error
+  if (code === 'preview_stale' || code === 'concurrent_change') {
+    return t('librefinance', 'The book changed after this preview. Review the template again before applying it.')
+  }
+  if (code === 'template_code_conflict') {
+    return t('librefinance', 'An account with a code from this template already exists with different settings. Review the preview again.')
+  }
+  if (code === 'confirmation_required') {
+    return t('librefinance', 'Confirm the preview before applying the template.')
+  }
+  return hierarchyError(e)
+}
 const props = defineProps({ bankOnly: { type: Boolean, default: false } })
 const w = inject('lfWorkspace')
 const { activeId, accounts, naturalBalance, money, manager, refreshCurrent } = w
@@ -149,13 +193,28 @@ const explanations = [
   [t('librefinance', 'Revenue'), t('librefinance', 'what was earned from sales, services or other activities')],
   [t('librefinance', 'Expense'), t('librefinance', 'spending on activities and maintenance')],
 ]
+// Exact, collator-safe sort key for a signed minor-unit amount: a fixed-width digit
+// string (sign digit + offset magnitude) so large values never lose precision in Number.
+function balanceSortKey(account) {
+  const isGroupRow = account.kind === 'group'
+  const exact = typeof account.rollup_minor_exact === 'string' && /^-?\d+$/.test(account.rollup_minor_exact)
+    ? account.rollup_minor_exact : null
+  const raw = exact ?? (isGroupRow ? account.rollup_minor ?? 0 : account.balance_minor)
+  let value
+  try { value = BigInt(typeof raw === 'number' ? Math.trunc(raw) : String(raw ?? 0)) } catch { value = 0n }
+  if (['liability', 'equity', 'revenue'].includes(account.class)) value = -value
+  const width = 40
+  const offset = 10n ** BigInt(width)
+  return value >= 0n
+    ? '1' + value.toString().padStart(width, '0')
+    : '0' + (offset + value).toString().padStart(width, '0')
+}
 const listed = computed(() => localSort.order(accounts.value.filter(a =>
   (!props.bankOnly || (a.is_bank && a.class === 'asset'))
   && (props.bankOnly || filter.value === 'all' || a.class === filter.value)
   && (!search.value.trim() || (a.code + ' ' + a.name).toLocaleLowerCase(ledgerLocale())
     .includes(search.value.trim().toLocaleLowerCase(ledgerLocale())))), {
-      balance: account => (['liability','equity','revenue'].includes(account.class)
-        ? -1 : 1) * Number(account.kind === 'group' ? (account.rollup_minor ?? 0) : account.balance_minor),
+      balance: account => balanceSortKey(account),
     }))
 // Hierarchy: only group rows are navigable; posting eligibility is explicit.
 const isGroup = account => account.kind === 'group'
@@ -186,15 +245,42 @@ const rows = computed(() => {
   roots.forEach(account => walk(account, 0))
   return out
 })
+// In tree mode a column sort only orders siblings under their parent, so the
+// header must not announce a global order.
+const headerAriaSort = column => (treeMode.value ? 'none' : localSort.ariaSort(column))
+// The selected column and direction stay visible in tree mode (they order siblings).
+const headerActiveColumn = computed(() => localSort.column.value)
 function toggleBranch(account) {
   collapsed.value = collapsed.value.includes(account.id)
     ? collapsed.value.filter(id => id !== account.id)
     : [...collapsed.value, account.id]
 }
-const hasChildren = account => accounts.value.some(item => item.parent_id === account.id)
+const parentIds = computed(() => new Set(accounts.value.filter(item => item.parent_id).map(item => item.parent_id)))
+const hasChildren = account => parentIds.value.has(account.id)
 function groupBalance(account) {
   const sign = ['liability', 'equity', 'revenue'].includes(account.class) ? -1 : 1
-  return money(sign * Number(account.rollup_minor ?? 0), account)
+  const exact = typeof account.rollup_minor_exact === 'string' && /^-?\d+$/.test(account.rollup_minor_exact)
+    ? account.rollup_minor_exact : null
+  if (exact === null || Number.isSafeInteger(Number(exact))) {
+    // `|| 0` normalizes -0 so zero groups never render a minus sign.
+    return money((sign * Number(exact ?? account.rollup_minor ?? 0)) || 0, account)
+  }
+  // Beyond the browser's safe integer range, format exactly with BigInt.
+  // Unsupported currency metadata (null precision) has no known scale: unavailable value.
+  const precision = account.currencyPrecision
+  if (typeof account.currency !== 'string' || !Number.isInteger(precision) || precision < 0 || precision > 3) return money(Number.NaN, account)
+  const amount = BigInt(exact) * BigInt(sign)
+  const absolute = amount < 0n ? -amount : amount
+  const scale = 10n ** BigInt(precision)
+  const locale = ledgerLocale()
+  const parts = new Intl.NumberFormat(locale, {
+    style: 'currency', currency: account.currency,
+    minimumFractionDigits: precision, maximumFractionDigits: precision,
+  }).formatToParts(amount < 0n ? -(absolute / scale) : absolute / scale)
+  const fraction = new Intl.NumberFormat(locale, {
+    minimumIntegerDigits: Math.max(1, precision), useGrouping: false, maximumFractionDigits: 0,
+  }).format(absolute % scale)
+  return parts.map(part => part.type === 'fraction' ? fraction : part.value).join('')
 }
 function descendantIds(id) {
   const ids = new Set([id])
@@ -211,9 +297,12 @@ const parentOptions = computed(() => {
   const blocked = form.value.id ? descendantIds(form.value.id) : new Set()
   return [{ value: '0', label: t('librefinance', 'None') },
     ...accounts.value
-      .filter(a => isGroup(a) && a.active && a.class === form.value.class && !blocked.has(a.id))
+      .filter(a => isGroup(a) && a.class === form.value.class && !blocked.has(a.id)
+        && (a.active || String(a.id) === String(form.value.originalParentId)))
       .map(a => ({ value: String(a.id), label: a.code + ' · ' + a.name }))]
 })
+// An existing account that stays inactive cannot be moved by the server.
+const parentLocked = computed(() => Boolean(form.value.id) && form.value.originalActive === false && !form.value.active)
 // A parent must share the account class; never keep a stale selection.
 watch(() => form.value.class, () => { if (!form.value.id) form.value.parentId = '0' })
 function create() {
@@ -255,12 +344,14 @@ async function openTemplates() {
   tplDone.value = null
   tplError.value = ''
   tplBusy.value = true
+  const generation = tplGeneration
   try {
     const result = await financeApi('librefinance', Number(activeId.value), '/account-templates', 'GET')
+    if (generation !== tplGeneration) return
     tplList.value = result.templates ?? []
     tplId.value = tplList.value[0]?.id ?? ''
-  } catch (e) { tplError.value = financeError(e) }
-  finally { tplBusy.value = false; tplLoaded.value = true }
+  } catch (e) { if (generation === tplGeneration) tplError.value = templateError(e) }
+  finally { if (generation === tplGeneration) { tplBusy.value = false; tplLoaded.value = true } }
 }
 async function previewTemplate() {
   if (!tplId.value || tplBusy.value) return
@@ -276,7 +367,7 @@ async function previewTemplate() {
       '/account-templates/' + encodeURIComponent(requestedId) + '/preview', 'POST')
     if (generation === tplGeneration && requestedId === tplId.value) tplPreview.value = result
   } catch (e) {
-    if (generation === tplGeneration && requestedId === tplId.value) tplError.value = financeError(e)
+    if (generation === tplGeneration && requestedId === tplId.value) tplError.value = templateError(e)
   } finally {
     if (generation === tplGeneration) tplBusy.value = false
   }
@@ -299,7 +390,7 @@ async function applyTemplate() {
   } catch (e) {
     // The book may have changed since the preview; require a fresh review.
     if (generation === tplGeneration) {
-      tplError.value = financeError(e)
+      tplError.value = templateError(e)
       tplPreview.value = null
       tplConfirm.value = false
     }
@@ -325,8 +416,25 @@ async function submit() {
   if (working.value) return
   problem.value = ''
   working.value = true
+  let movedBeforeFailure = false
+  let kindChangedBeforeFailure = false
+  let accountSavedBeforeFailure = false
+  // One workspace and one logo for the whole save: a workspace switch or another
+  // dialog edit while requests are pending must not redirect later writes.
+  const spaceId = Number(activeId.value)
+  const submittedLogo = logoData.value
+  // The form object that owns this save; the failure handler must not touch another dialog.
+  const live = form.value
+  const draftOf = f => JSON.stringify([f.code, f.name, f.class, f.isBank, f.active, f.group, f.parentId, f.bankDetails])
+  let submittedDraft = draftOf(live)
+  // Parent selection at submission time; later edits are tracked against it, not the server baseline.
+  const submittedParent = live.parentId
+  const submittedActive = live.active
+  const draftChangedSince = (f, snapshot) => draftOf(f) !== snapshot || logoData.value !== submittedLogo
   try {
-    const selected = form.value
+    // Snapshot what the user submitted; later edits stay unsaved and confirmed
+    // state is recorded on the live form only from what was really sent.
+    const selected = { ...live, bankDetails: { ...live.bankDetails } }
 
     const group = !props.bankOnly && selected.group
     const usesBankDetails = !group && (props.bankOnly || (selected.class === 'asset' && selected.isBank))
@@ -334,24 +442,51 @@ async function submit() {
     let accountId = Number(selected.id)
     if (accountId) {
       const deactivating = !selected.active && selected.originalActive !== false
-      const saveAccount = () => financeApi('librefinance', Number(activeId.value), '/accounts/' + accountId, 'PUT',
-        { name: selected.name.trim(), active: selected.active, bankDetails: details })
+      const reactivating = selected.active && selected.originalActive === false
+      if (!props.bankOnly && reactivating && selected.parentId !== selected.originalParentId && selected.originalParentId !== '0') {
+        const currentParent = accounts.value.find(item => String(item.id) === selected.originalParentId)
+        if (currentParent && !currentParent.active) {
+          problem.value = t('librefinance', 'The current group of this account is inactive. Enable that group first, then enable and move the account.')
+          return
+        }
+      }
+      const saveAccount = async () => {
+        await financeApi('librefinance', spaceId, '/accounts/' + accountId, 'PUT',
+          { name: selected.name.trim(), active: selected.active, bankDetails: details })
+        accountSavedBeforeFailure = true
+        // Record the server-acknowledged state so a retry after a partial failure
+        // keeps the conversion-before-deactivation ordering.
+        selected.originalActive = selected.active
+        live.originalActive = selected.active
+      }
       // Reactivate first; deactivate only after hierarchy changes (inactive accounts cannot be changed).
       if (!deactivating) await saveAccount()
       // The server re-checks references, class, cycles and depth for each change.
       if (!props.bankOnly && group !== selected.originalGroup) {
-        await financeApi('librefinance', Number(activeId.value), '/accounts/' + accountId + '/kind', 'PUT',
+        await financeApi('librefinance', spaceId, '/accounts/' + accountId + '/kind', 'PUT',
           { kind: group ? 'group' : 'leaf' })
         selected.originalGroup = group
+        live.originalGroup = group
+        kindChangedBeforeFailure = true
+      }
+      // An account that stays inactive cannot be moved: the server would reject it, so the
+      // pending parent change is dropped instead of sent.
+      const staysInactive = !selected.active && selected.originalActive === false
+      if (!props.bankOnly && staysInactive && selected.parentId !== selected.originalParentId) {
+        if (live.parentId === selected.parentId) live.parentId = selected.originalParentId
+        selected.parentId = selected.originalParentId
       }
       if (!props.bankOnly && selected.parentId !== selected.originalParentId) {
-        await financeApi('librefinance', Number(activeId.value), '/accounts/' + accountId + '/parent', 'PUT',
-          { parentId: selected.parentId === '0' ? null : Number(selected.parentId) })
-        selected.originalParentId = selected.parentId
+        const sentParent = selected.parentId
+        await financeApi('librefinance', spaceId, '/accounts/' + accountId + '/parent', 'PUT',
+          { parentId: sentParent === '0' ? null : Number(sentParent) })
+        selected.originalParentId = sentParent
+        live.originalParentId = sentParent
+        movedBeforeFailure = true
       }
       if (deactivating) await saveAccount()
     } else {
-      const created = await financeApi('librefinance', Number(activeId.value), '/accounts', 'POST', {
+      const created = await financeApi('librefinance', spaceId, '/accounts', 'POST', {
         code: selected.code.trim(), name: selected.name.trim(),
         class: props.bankOnly ? 'asset' : selected.class,
         isBank: usesBankDetails, bankDetails: details,
@@ -360,32 +495,81 @@ async function submit() {
       })
       accountId = Number(created.id)
       selected.id = accountId
+      live.id = accountId
+      // Baselines are the acknowledged server state, separate from later draft edits.
+      const acknowledgedParent = !props.bankOnly && selected.parentId !== '0' ? selected.parentId : '0'
+      // Record the bank flag actually sent, unless the user edited it while pending;
+      // rebase the pre-request snapshot so an unedited save still closes the dialog.
+      // The flag is immutable once the account exists, so always reconcile it to the
+      // acknowledged value; other edited fields stay untouched.
+      if (live.isBank !== usesBankDetails) {
+        live.isBank = usesBankDetails
+        const snapshot = JSON.parse(submittedDraft)
+        snapshot[3] = usesBankDetails
+        submittedDraft = JSON.stringify(snapshot)
+      }
+      selected.originalGroup = Boolean(group)
+      live.originalGroup = Boolean(group)
+      selected.originalParentId = acknowledgedParent
+      live.originalParentId = acknowledgedParent
+      selected.originalActive = true
+      live.originalActive = true
     }
-    if (usesBankDetails && logoData.value) {
+    if (usesBankDetails && submittedLogo) {
       try {
-        await financeApi('librefinance', Number(activeId.value),
-          '/accounts/' + accountId + '/logo','POST',{imageBase64: logoData.value})
+        await financeApi('librefinance', spaceId,
+          '/accounts/' + accountId + '/logo','POST',{imageBase64: submittedLogo})
       } catch(e) {
-        logoProblem.value = t('librefinance', 'Account saved, but the image was not uploaded: {error}', { error: financeError(e) }, { escape: false, sanitize: false })
-        await refreshCurrent()
+        // Show the upload error only if this form still owns the dialog.
+        if (form.value === live) {
+          logoProblem.value = t('librefinance', 'Account saved, but the image was not uploaded: {error}', { error: financeError(e) }, { escape: false, sanitize: false })
+        }
+        await refreshCurrent({ preserveView: true })
         return
       }
     }
-    await refreshCurrent()
-    logoData.value = ''
-    dialog.value = false
+    await refreshCurrent({ preserveView: true })
+    const editedWhileSaving = form.value === live && draftChangedSince(live, submittedDraft)
+    if (form.value === live && logoData.value === submittedLogo) logoData.value = ''
+    // The dialog may now show another account; close only the form that was saved,
+    // and keep it open when the draft changed while the save was pending.
+    if (form.value === live && !editedWhileSaving) dialog.value = false
   } catch (e) {
-    problem.value = financeError(e)
+    const owns = () => form.value === live && Number(activeId.value) === spaceId
+    let message = hierarchyError(e)
+    if (kindChangedBeforeFailure && !movedBeforeFailure) {
+      message = t('librefinance', 'The account type change was saved, but another change was not: {error}', { error: message }, { escape: false, sanitize: false })
+    } else if (movedBeforeFailure) {
+      // Requests are separate: say which change is already stored and which failed.
+      message = t('librefinance', 'The group change was saved, but another change was not: {error}', { error: message }, { escape: false, sanitize: false })
+    } else if (accountSavedBeforeFailure) {
+      message = t('librefinance', 'The name or status change was saved, but another change was not: {error}', { error: message }, { escape: false, sanitize: false })
+    }
+    if (owns()) problem.value = message
     // A partial multi-step edit may already be stored; show the real state.
-    const refreshed = await refreshCurrent({ preserveView: true }).then(() => true, () => false)
-    // Reconcile the open editor with the stored state so a retry compares the
-    // requested parent/kind with what is really stored, not a stale baseline.
-    const current = refreshed && dialog.value && form.value.id
-      ? accounts.value.find(item => Number(item.id) === Number(form.value.id)) : null
+    const before = accounts.value
+    await refreshCurrent({ preserveView: true }).catch(() => {})
+    // Reconcile only when the accounts request returned fresh data and this
+    // form still owns the dialog; otherwise keep the values confirmed by the PUTs.
+    const refreshed = accounts.value !== before
+    const current = refreshed && owns() && dialog.value && live.id
+      ? accounts.value.find(item => Number(item.id) === Number(live.id)) : null
     if (current) {
-      form.value.originalParentId = current.parent_id ? String(current.parent_id) : '0'
-      form.value.originalGroup = isGroup(current)
-      form.value.originalActive = current.active
+      // Baselines are rebased from the server; a parent or group the user really
+      // edited stays in the draft so a failed move or conversion can be retried.
+      // A change that did commit now matches its baseline and is skipped on retry.
+      // A field the user did not edit (draft equals the old baseline) follows the
+      // server, so a concurrent move or conversion is not reverted on retry.
+      const serverParent = current.parent_id ? String(current.parent_id) : '0'
+      const serverGroup = isGroup(current)
+      if (live.parentId === submittedParent && live.parentId === live.originalParentId) live.parentId = serverParent
+      if (live.group === live.originalGroup) live.group = serverGroup
+      live.originalParentId = serverParent
+      live.originalGroup = serverGroup
+      // Same rule for status: only an untouched draft follows the server, so a
+      // concurrent disable is not mistaken for a pending reactivation on retry.
+      if (live.active === submittedActive && live.active === live.originalActive) live.active = current.active
+      live.originalActive = current.active
     }
   } finally { working.value = false }
 }
@@ -431,7 +615,7 @@ async function submit() {
           :placeholder="t('librefinance', 'Code or name')" class="lf-search-field" />
       </div>
       <div v-if="!props.bankOnly && listed.length" class="lf-filter-row lf-account-filter">
-        <span class="lf-muted">{{ t('librefinance', '{shown} of {total} accounts', { shown: listed.length, total: accounts.length }, { escape: false, sanitize: false }) }}</span>
+        <span class="lf-muted">{{ t('librefinance', '{shown} of {total} accounts', { shown: rows.length, total: accounts.length }, { escape: false, sanitize: false }) }}</span>
         <NcPopover popup-role="dialog">
           <template #trigger>
             <NcButton id="lf-account-class-filter" variant="tertiary" :pressed="filter!=='all'">
@@ -453,10 +637,10 @@ async function submit() {
             ...(!props.bankOnly ? [{key:'class',label:t('librefinance', 'Account nature')}] : []),
             {key:'active',label:t('librefinance', 'Status')},
             {key:'balance',label:t('librefinance', 'Balance')}]" :key="col.key"
-            :class="{ 'lf-numeric': col.key==='balance' }" :aria-sort="localSort.ariaSort(col.key)">
+            :class="{ 'lf-numeric': col.key==='balance' }" :aria-sort="headerAriaSort(col.key)">
             <LfSortableHeader :label="col.label" :column="col.key"
-              :active-column="localSort.column.value" :direction="localSort.direction.value"
-              scope="loaded" @sort="localSort.sort" />
+              :active-column="headerActiveColumn" :direction="localSort.direction.value"
+              :scope="treeMode ? 'all' : 'loaded'" @sort="localSort.sort" />
           </th>
           <th v-if="manager">{{ t('librefinance', 'Actions') }}</th></tr></thead>
         <tbody><tr v-for="{ account, depth } in rows" :key="account.id"
@@ -537,18 +721,22 @@ async function submit() {
         <NcTextField v-model="form.name" :label="t('librefinance', 'Account name')" maxlength="150" required />
         <NcTextField v-if="!props.bankOnly" v-model="form.code"
           :label="t('librefinance', 'Accounting code')" maxlength="32"
-          :disabled="Boolean(form.id)" required :placeholder="t('librefinance', 'E.g. BANK-001')" />
+          :disabled="Boolean(form.id) || working" required :placeholder="t('librefinance', 'E.g. BANK-001')" />
         <LfSelect v-if="!props.bankOnly" id="lf-account-class"
           v-model="form.class" :label="t('librefinance', 'Accounting nature')"
-          :disabled="Boolean(form.id)" :options="filters.slice(1)" />
+          :disabled="Boolean(form.id) || working" :options="filters.slice(1)" />
         <NcCheckboxRadioSwitch v-if="!props.bankOnly" v-model="form.group" type="checkbox"
-          data-testid="account-group-switch" :disabled="Boolean(form.id && form.isBank)">
+          data-testid="account-group-switch" :disabled="working || Boolean(form.id && form.isBank)">
           {{ t('librefinance', 'This is a group that organizes other accounts and cannot receive journal entries') }}
         </NcCheckboxRadioSwitch>
         <LfSelect v-if="!props.bankOnly" id="lf-account-parent" v-model="form.parentId"
-          :label="t('librefinance', 'Group')" :options="parentOptions" />
+          :label="t('librefinance', 'Group')" :options="parentOptions"
+          :disabled="parentLocked" />
+        <p v-if="!props.bankOnly && parentLocked" class="lf-muted">
+          {{ t('librefinance', 'Enable this account before changing its group.') }}
+        </p>
         <NcCheckboxRadioSwitch v-if="!props.bankOnly && form.class === 'asset' && !form.id && !form.group"
-          v-model="form.isBank" type="checkbox">
+          v-model="form.isBank" type="checkbox" :disabled="working">
           {{ t('librefinance', 'This account represents money held in a bank or in cash') }}
         </NcCheckboxRadioSwitch>
         <fieldset v-if="!form.group && (props.bankOnly || (form.class==='asset' && form.isBank))" class="lf-bank-account-fields">
@@ -631,6 +819,9 @@ async function submit() {
               <li v-for="item in tplPreview.create" :key="item.code">
                 <strong>{{ item.code }}</strong> {{ item.name }}
                 <small class="lf-muted">{{ item.kind === 'group' ? t('librefinance', 'Group (not postable)') : t('librefinance', 'Postable account') }}</small>
+                <small class="lf-muted" data-testid="account-template-parent">{{ item.parent
+                  ? t('librefinance', 'Under {parent}', { parent: item.parent }, { escape: false, sanitize: false })
+                  : t('librefinance', 'Top level') }}</small>
               </li>
             </ul>
             <NcCheckboxRadioSwitch v-model="tplConfirm" type="checkbox" data-testid="account-template-confirm">

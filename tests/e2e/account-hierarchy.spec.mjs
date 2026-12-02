@@ -70,6 +70,8 @@ test('account hierarchy: template preview, confirmation, rollup, tree navigation
   await expect(page.getByTestId('account-balance-TPL-ASSETS')).toContainText('R$ 12,34')
   await expect(page.getByTestId('account-balance-TPL-ASSETS')).not.toContainText('24,68')
   await expect(page.getByTestId('account-balance-TPL-EQUITY')).toContainText('R$ 12,34')
+  // A reversed sign would render "-R$ 12,34" (or with a Unicode minus), which still contains the amount.
+  await expect(page.getByTestId('account-balance-TPL-EQUITY')).not.toContainText(/[-−]/)
 
   // Hierarchy navigation: collapse and expand a group.
   const toggle = row('TPL-ASSETS').getByTestId('account-branch-toggle')
@@ -84,9 +86,62 @@ test('account hierarchy: template preview, confirmation, rollup, tree navigation
   }
 
   // Cycle and class mismatch are rejected by the server and change nothing.
+  // The cycle uses a real descendant group, so only cycle detection can reject it
+  // (a leaf parent would be refused for a different reason).
+  const makeGroup = async (code, parentId) => page.request.post(api + '/accounts', { headers, data: {
+    code, name: 'Synthetic ' + code, class: 'asset', kind: 'group', parentId,
+  } })
+  // Codes avoid the TPL- prefix so the template replay count below stays exact.
+  const subgroup = await makeGroup('SYN-ASSETS-SUB', id('TPL-ASSETS'))
+  expect(subgroup.status()).toBe(201)
+  const other = await makeGroup('SYN-ASSETS-OTHER', null)
+  expect(other.status()).toBe(201)
+  const withNew = await accountsOf()
+  const newId = code => withNew.find(a => a.code === code).id
   const cycle = await page.request.put(api + '/accounts/' + id('TPL-ASSETS') + '/parent',
-    { headers, data: { parentId: id('TPL-CASH') } })
+    { headers, data: { parentId: newId('SYN-ASSETS-SUB') } })
   expect(cycle.status()).toBe(422)
+  expect((await accountsOf()).find(a => a.code === 'TPL-ASSETS').parent_id ?? null).toBeNull()
+  // Control: an otherwise valid move to an unrelated asset group succeeds.
+  const valid = await page.request.put(api + '/accounts/' + id('TPL-ASSETS') + '/parent',
+    { headers, data: { parentId: newId('SYN-ASSETS-OTHER') } })
+  expect(valid.ok()).toBe(true)
+  expect((await accountsOf()).find(a => a.code === 'TPL-ASSETS').parent_id).toBe(newId('SYN-ASSETS-OTHER'))
+  const restore = await page.request.put(api + '/accounts/' + id('TPL-ASSETS') + '/parent',
+    { headers, data: { parentId: null } })
+  expect(restore.ok()).toBe(true)
+
+  // A JSON token that only rounds to an integer must not be accepted as that parent.
+  const rawHeaders = { ...headers, 'content-type': 'application/json' }
+  const assetsId = id('TPL-ASSETS')
+  const rawCreate = (code, token) => page.request.post(api + '/accounts', { headers: rawHeaders,
+    data: `{"code":"${code}","name":"Synthetic ${code}","class":"asset","parentId":${token}}` })
+  const roundedCreate = await rawCreate('SYN-RAW-BAD', assetsId + '.0000000000000001')
+  expect(roundedCreate.status()).toBe(422)
+  expect((await roundedCreate.json()).error).toBe('invalid_parent')
+  expect((await accountsOf()).some(a => a.code === 'SYN-RAW-BAD')).toBe(false)
+  expect((await rawCreate('SYN-RAW-OK', assetsId + '.0')).status()).toBe(201)
+  const rawMove = (accountId, token) => page.request.put(api + '/accounts/' + accountId + '/parent', {
+    headers: rawHeaders, data: `{"parentId":${token}}` })
+  const rawOkId = (await accountsOf()).find(a => a.code === 'SYN-RAW-OK').id
+  await rawMove(rawOkId, 'null')
+  const roundedMove = await rawMove(rawOkId, assetsId + '.0000000000000001')
+  expect(roundedMove.status()).toBe(422)
+  expect((await accountsOf()).find(a => a.code === 'SYN-RAW-OK').parent_id ?? null).toBeNull()
+  expect((await rawMove(rawOkId, assetsId + '.000')).ok()).toBe(true)
+  expect((await rawMove(rawOkId, assetsId + '.9')).status()).toBe(422)
+  expect((await rawMove(rawOkId, '"2abc"')).status()).toBe(422)
+  expect((await rawMove(rawOkId, 'null')).ok()).toBe(true)
+  // A body without parentId is rejected and leaves the parent unchanged.
+  await rawMove(rawOkId, assetsId)
+  const missingParent = await page.request.put(api + '/accounts/' + rawOkId + '/parent',
+    { headers: rawHeaders, data: '{}' })
+  expect(missingParent.status()).toBe(422)
+  expect((await missingParent.json()).error).toBe('invalid_parent')
+  expect((await accountsOf()).find(a => a.code === 'SYN-RAW-OK').parent_id).toBe(assetsId)
+  // An explicit null moves to the root.
+  expect((await rawMove(rawOkId, 'null')).status()).toBe(200)
+  expect((await accountsOf()).find(a => a.code === 'SYN-RAW-OK').parent_id ?? null).toBeNull()
   const mismatch = await page.request.put(api + '/accounts/' + id('TPL-CASH') + '/parent',
     { headers, data: { parentId: id('TPL-EXPENSES') } })
   expect(mismatch.status()).toBe(422)
@@ -98,6 +153,12 @@ test('account hierarchy: template preview, confirmation, rollup, tree navigation
   await expect(preview).toBeVisible()
   await expect(preview.locator('li')).toHaveCount(0)
   await expect(preview).toContainText('0')
+  // Apply the fresh (empty) preview: it must create zero accounts.
+  await preview.getByRole('checkbox').check({ force: true })
+  await expect(apply).toBeEnabled()
+  await apply.click()
+  await expect(dialog.getByTestId('account-template-done')).toBeVisible()
+  await expect(dialog.getByTestId('account-template-done')).toContainText('0')
   await dialog.getByTestId('account-templates-close').click()
   const replayed = await accountsOf()
   expect(replayed.filter(a => a.code.startsWith('TPL-'))).toHaveLength(14)

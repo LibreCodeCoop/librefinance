@@ -62,6 +62,21 @@ for ($i = 1; $i <= 6; ++$i) {
         'bank rows=' . $count);
 }
 
+// Native OpenAPI contract (#184): the race guard is workspace scoped, so an
+// account identifier of this workspace is never deletable through another one.
+$guarded = $t->check('race: create account for workspace isolation', $user, 'POST',
+    $base . '/accounts', ['code' => 'ISO_' . strtoupper($tag), 'name' => 'Isolation',
+        'class' => 'asset', 'isBank' => true], 201);
+$foreign = $t->check('race: create second workspace', $user, 'POST', '/spaces',
+    ['name' => 'Concurrent isolation ' . $tag, 'kind' => 'organization', 'currency' => 'BRL'], 201);
+$t->check('race: foreign workspace cannot delete the account', $user, 'DELETE',
+    '/spaces/' . (int)$foreign['id'] . '/accounts/' . (int)$guarded['id'], null, 404,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'account_not_found');
+$t->check('race: account remains after the foreign delete attempt', $user, 'GET',
+    $base . '/accounts', null, 200,
+    static fn(array $v): bool => count(array_filter($v['accounts'],
+        static fn(array $item): bool => (int)$item['id'] === (int)$guarded['id'])) === 1);
+
 // Hierarchy references use the same transaction/reference guard as bank imports.
 \OC_App::loadApp('librefinance');
 $users = \OC::$server->get(\OCP\IUserManager::class);
@@ -84,5 +99,72 @@ try {
     $rejected = $e->getMessage() === 'invalid_parent';
 }
 $t->record('race: deleted group cannot receive a child', $rejected, $rejected ? 'invalid_parent' : 'accepted');
+
+// Concurrent child creation versus parent deletion: the hierarchy-reference
+// lock must leave either (child created, parent kept) or (parent deleted, no
+// child referencing it). Both outcomes are valid; an orphan never is.
+for ($i = 1; $i <= 4; ++$i) {
+    $pg = $t->check('race: create disposable group #' . $i, $user, 'POST', $base . '/accounts',
+        ['code' => 'PG_' . strtoupper($tag) . '_' . $i, 'name' => 'Parallel group ' . $i,
+            'class' => 'expense', 'kind' => 'group'], 201);
+    $pid = (int)$pg['id'];
+    $childCode = 'PC_' . strtoupper($tag) . '_' . $i;
+    $create = ['user' => $user, 'method' => 'POST', 'path' => $base . '/accounts',
+        'data' => ['code' => $childCode, 'name' => 'Parallel child ' . $i,
+            'class' => 'expense', 'kind' => 'leaf', 'parentId' => $pid]];
+    $remove = ['user' => $user, 'method' => 'DELETE', 'path' => $base . '/accounts/' . $pid, 'data' => null];
+    [$createResult, $removeResult] = $t->parallel($create, $remove);
+    // A lock-wait timeout on DELETE is retryable; the hierarchy stays consistent.
+    for ($retry = 0; $retry < 3 && $removeResult['code'] === 409
+        && ($removeResult['body']['error'] ?? null) === 'account_reference_busy'; ++$retry) {
+        $removeResult = $t->request($user, 'DELETE', $base . '/accounts/' . $pid, null);
+    }
+
+    // A busy create that inserted nothing is retryable once the parent is gone:
+    // the retry must then be rejected as invalid_parent, never create an orphan.
+    if ($removeResult['code'] === 200 && $createResult['code'] === 409
+        && ($createResult['body']['error'] ?? null) === 'account_reference_busy') {
+        $createResult = $t->request($user, 'POST', $base . '/accounts', $create['data']);
+        $t->record('race: busy child creation retried after parent deletion is rejected #' . $i,
+            ($createResult['body']['error'] ?? null) === 'invalid_parent',
+            'retry=' . $createResult['code']);
+    }
+
+    $kept = $createResult['code'] === 201 && $removeResult['code'] === 409
+        && ($removeResult['body']['error'] ?? null) === 'account_in_use';
+    $createError = $createResult['body']['error'] ?? null;
+    $deleted = $removeResult['code'] === 200
+        && $createResult['code'] === 422
+        && $createError === 'invalid_parent';
+    $t->record('race: child creation and parent deletion are mutually consistent #' . $i,
+        $kept || $deleted,
+        'create=' . $createResult['code'] . ' delete=' . $removeResult['code'],
+        ['create' => $createResult, 'delete' => $removeResult]);
+
+    $listed = $t->check('race: read hierarchy outcome #' . $i, $user, 'GET', $base . '/accounts', null, 200);
+    $byId = [];
+    foreach ($listed['accounts'] as $item) {
+        $byId[(int)$item['id']] = $item;
+    }
+    $orphans = 0;
+    foreach ($byId as $item) {
+        $parentRef = $item['parentId'] ?? $item['parent_id'] ?? null;
+        if ($parentRef !== null && !isset($byId[(int)$parentRef])) {
+            ++$orphans;
+        }
+    }
+    $t->record('race: no account references a missing parent #' . $i, $orphans === 0, 'orphans=' . $orphans);
+    $storedChild = null;
+    foreach ($byId as $item) {
+        if (($item['code'] ?? null) === $childCode) {
+            $storedChild = $item;
+        }
+    }
+    $storedParent = $storedChild === null ? null : (int)($storedChild['parentId'] ?? $storedChild['parent_id'] ?? 0);
+    $t->record('race: parent survives only with its created child #' . $i,
+        isset($byId[$pid]) === $kept
+        && ($kept ? $storedParent === $pid : $storedChild === null),
+        isset($byId[$pid]) ? 'retained' : 'removed');
+}
 
 $t->finish();

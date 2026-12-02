@@ -58,9 +58,9 @@ $writeForms = [
     'librefinance:governance#grantDelegate' => 'uid:s!',
     'librefinance:space#share' => 'uid:s!,role:s!,expectedRevision:i',
     'librefinance:space#shareGroup' => 'gid:s!,role:s!',
-    'librefinance:account#create' => 'code:s!,name:s!,class:s!,isBank:b,bankDetails:object,kind:s,parentId:in',
+    'librefinance:account#create' => 'code:s!,name:s!,class:s!,isBank:b,bankDetails:object,kind:s,parentId:i',
     'librefinance:account#setKind' => 'kind:s!',
-    'librefinance:account#move' => 'parentId:in',
+    'librefinance:account#move' => 'parentId:i!',
     'librefinance:account#applyTemplate' => 'previewHash:s!,confirmed:b!',
     'librefinance:companyLogo#upload' => 'imageBase64:s!',
     'librefinance:bankAccountLogo#upload' => 'imageBase64:s!',
@@ -86,8 +86,8 @@ $writeForms = [
     'librefinance:savedReport#update' => 'name:s!,kind:s!,from:date,through:date!,columns:array,accountClass:s',
     'librefinance:contact#create' => 'name:s!,kind:s!,email:s,taxId:s,customFields:object,profile:contactProfile',
     'librefinance:contact#update' => 'name:s,kind:s,email:s,taxId:s,active:b,customFields:object,profile:contactProfile',
-    'librefinance:item#create' => 'sku:s!,name:s!,kind:s!,unitPriceMinor:i!,description:s,customFields:object',
-    'librefinance:item#update' => 'name:s,kind:s,sku:s,unitPriceMinor:i,description:s,active:b,customFields:object',
+    'librefinance:item#create' => 'sku:s!,name:s!,kind:s!,unitPriceMinor:i!,description:s,customFields:object,unitCode:ns,unitLabel:ns,salePriceMinor:ni,purchasePriceMinor:ni',
+    'librefinance:item#update' => 'name:s!,kind:s!,sku:s!,unitPriceMinor:i!,description:s,active:b,customFields:object,unitCode:ns,unitLabel:ns,salePriceMinor:ni,purchasePriceMinor:ni',
     'librefinance:dashboardLayout#save' => 'widgets:array!',
     'librefinance:module#toggle' => 'enabled:b!',
     'librefinance:journal#create' =>
@@ -104,15 +104,20 @@ $writeForms = [
     'librefinance:tax#create' =>
         'code:s!,label:s!,country:s!,region:s,kind:s!,rateBps:i!,inclusive:b!,validFrom:date!,validThrough:date,sourceRef:s!',
     'librefinance:invoice#create' =>
-        'number:s!,kind:s!,contactId:i!,issueOn:date!,dueOn:date!,country:s!,region:s,lines:array!,customFields:object',
+        'number:s!,kind:s!,contactId:i!,issueOn:date!,dueOn:date!,country:s!,region:ns,lines:array!,customFields:object',
+    'librefinance:invoice#update' =>
+        'expectedVersion:i!,contactId:i!,issueOn:date!,dueOn:date!,country:s!,region:ns,lines:array!,customFields:object',
     'librefinance:paymentWorkflow#invoice' =>
         'bankAccountId:i!,counterAccountId:i!,amountMinor:i!,paidOn:date!,operationKey:s!',
     'librefinance:paymentWorkflow#obligation' =>
         'bankAccountId:i!,counterAccountId:i!,amountMinor:i!,paidOn:date!,operationKey:s!',
     'librefinance:paymentWorkflow#existing' =>
         'bankAccountId:i!,journalId:i!,amountMinor:i!,paidOn:date!,operationKey:s!',
+    'librefinance:invoice#issue' => 'expectedVersion:i',
     'librefinance:invoice#allocate' =>
         'journalId:i!,bankAccountId:i!,amountMinor:i!',
+    'librefinance:invoice#recordOriginIdentity' =>
+        'sourceNamespace:s!,sourceCompany:s!,resource:s!,sourceRecordId:s!',
     'librefinance_nfse:draft#create' =>
         'operationKey:s!,issuerCnpj:s!,municipalityCode:s!,competence:date!,serviceCode:s!,description:s!,amountMinor:i!,companyId:i',
     'librefinance:import#preview' => 'exportJson:s!',
@@ -138,7 +143,6 @@ $noBody = [
     'librefinance:savedReport#deletePermanently',
     'librefinance:journal#reverse',
     'librefinance:obligation#cancel',
-    'librefinance:invoice#issue',
 ];
 $query = [
     'librefinance:saasWorkspace#index' => 'afterId:i',
@@ -191,8 +195,10 @@ $query = [
     'librefinance:banking#index' => 'bankAccountId:i,status:s,afterId:i,from:date,through:date',
     'librefinance:reconciliation#candidates' => 'windowDays:i,afterId:i',
     'librefinance:tax#index' => 'afterId:i',
+    'librefinance:invoice#remove' => 'expectedVersion:i!',
     'librefinance:invoice#index' => 'afterId:i,kind:s,status:s,issueFrom:date,issueThrough:date',
-    'librefinance:invoice#duplicateCandidates' => 'invoiceId:i,kind:s,contactId:i,reference:s,issueOn:date,totalMinor:s,afterId:i',
+    'librefinance:invoice#duplicateCandidates' => 'invoiceId:i,kind:s,contactId:i,reference:s,issueOn:date,totalMinor:s,afterId:i,sourceNamespace:s,sourceCompany:s,resource:s,sourceRecordId:s',
+    'librefinance:invoice#originIdentities' => 'sourceNamespace:s!,sourceCompany:s!,resource:s!,sourceRecordId:s!',
     'librefinance_nfse:draft#index' => 'afterId:i',
 ];
 $descriptions = [
@@ -246,15 +252,19 @@ $descriptions = [
     'librefinance:ai#analyze' => 'TaskProcessing: only aggregate totals, read-only, requires human consent; provider may be external.',
     'librefinance:invoice#duplicateCandidates' => 'Read-only advisory candidates in an authorized workspace, kind, party and currency. Match an explicit normalized reference or exact total and issue date within three calendar days; use invoiceId alone to derive evidence from an existing document. Never treats a reference as an origin identity or modifies documents. Returns incomplete evidence separately from no candidate.',
     'librefinance:invoice#issue' => 'Internal commercial issue status only. This is NOT a fiscal authorization.',
+    'librefinance:invoice#recordOriginIdentity' => 'Capability invoice.manage. Atomically and idempotently record one verified origin identity (namespace, company, resource, record ID) for a document of this workspace. Replaying the same mapping returns 200; mapping the identity elsewhere is a 409 conflict. Never merges or modifies documents.',
+    'librefinance:invoice#originIdentities' => 'Capability invoice.read. Exact match by the complete origin identity inside this workspace only. A miss returns 404 and never reveals other workspaces.',
+    'librefinance:invoice#update' => 'Draft-only revisioned correction; number, kind and ID never change. Totals are recomputed from validated lines and a stale expectedVersion returns 409 invoice_concurrent_change before any write. Issued documents are refused with invoice_not_draft.',
+    'librefinance:invoice#remove' => 'Draft-only revisioned removal from the active worklist. The row is kept as an audited tombstone (status removed) with its ID and number; nothing is physically deleted. Refused with invoice_not_draft for issued documents and invoice_has_dependents when obligation, allocation, journal or settlement evidence exists.',
     'librefinance:space#rename' => 'Only the owner may rename an active finance space.',
     'librefinance:space#archive' => 'Owner-only reversible archival. Preserves all accounting records and suspends other access.',
     'librefinance:space#restore' => 'Owner-only restore of an archived finance space and its historical records.',
     'librefinance:space#archived' => 'Only workspaces owned by the authenticated caller that are archived.',
-    'librefinance:account#setKind' => 'Requires accounts.manage. Converts only an unreferenced active leaf to a non-postable group, or an empty group back to a leaf; any journal, bank, category or import reference blocks leaf-to-group (409 account_in_use).',
-    'librefinance:account#move' => 'Requires accounts.manage. Moves an account under an active same-workspace, same-class group, or to the root with parentId null. Rejects cycles, leaf parents, other workspaces and excessive depth; never changes postings.',
+    'librefinance:account#setKind' => 'Requires accounts.manage. Converts only an unreferenced active leaf to a non-postable group, or an empty group back to a leaf; a bank account is never converted (422 invalid_group_account, checked before references); any journal, bank-statement, category or import reference on a non-bank leaf blocks leaf-to-group (409 account_in_use).',
+    'librefinance:account#move' => 'Requires accounts.manage. The account being moved must be active (an inactive child returns 404 account_not_found; reactivate it first and, if necessary, its current parent). Moves an account under an active same-workspace, same-class group, or to the root with an explicit parentId null; a missing parentId is rejected (422 invalid_parent). Rejects cycles, leaf parents, other workspaces and excessive depth; never changes postings.',
     'librefinance:account#templates' => 'Requires accounts.read. Built-in synthetic starting charts; no statutory or source-specific meaning.',
-    'librefinance:account#previewTemplate' => 'Requires accounts.manage. Read-only preview of the accounts a template would create and the codes already present; returns a digest for explicit confirmation. Identical existing codes are unchanged; conflicting class/kind/bank semantics reject with 422 template_code_conflict.',
-    'librefinance:account#applyTemplate' => 'Requires accounts.manage and confirmed=true with the preview digest. Recomputed in the write transaction (422 preview_stale if the book changed). Only creates missing accounts and never touches postings. An apply that creates accounts makes the same previewHash stale (422 preview_stale) because the book changed; a no-op apply creates nothing, so the digest stays valid while the book is unchanged. The planner may return 422 template_code_conflict before the digest is checked.',
+    'librefinance:account#previewTemplate' => 'Requires accounts.manage. Read-only preview of the accounts a template would create and the codes already present; returns a digest for explicit confirmation; send that digest as previewHash when applying the template. Identical existing codes are unchanged; conflicting class/kind/bank semantics reject with 422 template_code_conflict.',
+    'librefinance:account#applyTemplate' => 'Requires accounts.manage and confirmed=true with the preview digest. Recomputed in the write transaction (422 preview_stale if the book changed). Only creates missing accounts and never touches postings. An apply that creates accounts makes the same previewHash stale (422 preview_stale) because the book changed; a no-op apply creates nothing, so the digest stays valid while the book is unchanged. The digest covers only the template accounts that already exist and their ancestors, not the whole book: unrelated account changes (for example a new root account) do not invalidate it, while structural changes within that scope (for example deactivating or moving a parent) yield preview_stale. Renaming an existing account does not, because names are not part of the digest. The planner may return 422 template_code_conflict before the digest is checked.',
     'librefinance:paymentWorkflow#invoice' => 'One atomic, idempotent cash journal and allocation to a confirmed invoice, with explicit cash-basis revenue/expense classification. No remote bank transfer.',
     'librefinance:paymentWorkflow#obligation' => 'One atomic, idempotent cash journal and settlement to a standalone obligation. The posted journal is claimed and cannot be silently reversed.',
     'librefinance:paymentWorkflow#existing' => 'Claims and links a pre-existing posted bank journal to a standalone obligation, without creating a second cash journal. Effective dates must match.',
@@ -282,7 +292,8 @@ $parse = static function (string $schema): array {
         $value = match ($kind) {
             's' => ['type' => 'string'],
             'i' => ['type' => 'integer'],
-            'in' => ['type' => ['integer', 'null']],
+            'ns' => ['type' => ['string', 'null']],
+            'ni' => ['type' => ['integer', 'null']],
             'sid' => ['type' => ['string', 'integer']],
             'b' => ['type' => 'boolean'],
             'date' => ['type' => 'string', 'format' => 'date'],
@@ -292,8 +303,18 @@ $parse = static function (string $schema): array {
             default => throw new RuntimeException('Unknown schema type ' . $kind),
         };
         if (in_array($name, ['spaceId', 'accountId', 'journalId', 'amountMinor',
-            'beforeId', 'afterId', 'taskId'], true)) {
+            'beforeId', 'afterId', 'taskId', 'parentId'], true)) {
             $value['minimum'] = $name === 'amountMinor' ? 0 : 1;
+        }
+        if ($name === 'expectedVersion') {
+            $value['minimum'] = 0; // Revision 0 is valid; negatives are 422 invalid_expected_version.
+        }
+        if (in_array($name, ['salePriceMinor', 'purchasePriceMinor'], true)) {
+            $value['minimum'] = 0;
+            $value['maximum'] = 9000000000000;
+        }
+        if ($name === 'parentId') {
+            $value['type'] = ['integer', 'null'];
         }
         if ($name === 'previewHash') {
             $value['pattern'] = '^[0-9a-f]{64}$';
@@ -378,6 +399,37 @@ $spec = [
                     'nextAfterId' => ['type' => ['integer', 'null'], 'minimum' => 1],
                 ],
                 'required' => ['contacts', 'nextAfterId'],
+            ],
+            'ItemRecord' => [
+                'type' => 'object',
+                'description' => 'Catalog item. unit_price_minor is the legacy price and is never copied into sale_price_minor or purchase_price_minor; null means missing, 0 means free.',
+                'properties' => [
+                    'id' => ['type' => 'integer', 'minimum' => 1],
+                    'sku' => ['type' => 'string'],
+                    'name' => ['type' => 'string'],
+                    'kind' => ['type' => 'string', 'enum' => ['product', 'service']],
+                    'description' => ['type' => ['string', 'null']],
+                    'unit_price_minor' => ['type' => 'integer', 'minimum' => 0, 'maximum' => 9000000000000],
+                    'currency' => ['type' => 'string'],
+                    'active' => ['type' => 'boolean'],
+                    'unit_code' => ['type' => ['string', 'null'], 'maxLength' => 16],
+                    'unit_label' => ['type' => ['string', 'null'], 'maxLength' => 40],
+                    'sale_price_minor' => ['type' => ['integer', 'null'], 'minimum' => 0, 'maximum' => 9000000000000],
+                    'purchase_price_minor' => ['type' => ['integer', 'null'], 'minimum' => 0, 'maximum' => 9000000000000],
+                    'pricing_mapping' => ['type' => 'string', 'const' => 'catalog-item-pricing.v1', 'readOnly' => true],
+                    'custom_fields' => ['type' => ['object', 'array']],
+                ],
+                'required' => ['id', 'sku', 'name', 'kind', 'unit_price_minor', 'currency', 'active',
+                    'unit_code', 'unit_label', 'sale_price_minor', 'purchase_price_minor', 'pricing_mapping'],
+            ],
+            'ItemPage' => [
+                'type' => 'object',
+                'properties' => [
+                    'items' => ['type' => 'array', 'maxItems' => 50,
+                        'items' => ['$ref' => '#/components/schemas/ItemRecord']],
+                    'nextAfterId' => ['type' => ['integer', 'null'], 'minimum' => 1],
+                ],
+                'required' => ['items', 'nextAfterId'],
             ],
             'Error' => ['type' => 'object',
                 'properties' => ['error' => ['type' => 'string']],
@@ -636,6 +688,9 @@ $responseSchemas = [
     'librefinance:contact#index' => 'ContactPage',
     'librefinance:contact#create' => 'ContactRecord',
     'librefinance:contact#update' => 'ContactRecord',
+    'librefinance:item#index' => 'ItemPage',
+    'librefinance:item#create' => 'ItemRecord',
+    'librefinance:item#update' => 'ItemRecord',
     'librefinance:space#index' => 'CurrencySpaceList',
     'librefinance:space#archived' => 'CurrencySpaceList',
     'librefinance:saasWorkspace#index' => 'CurrencyManagedWorkspaceList',
@@ -749,6 +804,7 @@ foreach ($apps as $app) {
                 'librefinance:module#toggle',
                 'librefinance:fiscalPeriod#prepareYear',
                 'librefinance:fiscalPeriod#reopenYear',
+                'librefinance:invoice#issue',
                 'librefinance:account#applyTemplate',
             ], true) => '200',
             $method === 'post' && $body !== null => '201',
@@ -782,7 +838,7 @@ foreach ($apps as $app) {
         if ($body !== null) {
             $fields = $parse($body);
             $operation['requestBody'] = [
-                'required' => true,
+                'required' => $key !== 'librefinance:invoice#issue',
                 'content' => ['application/json' => [
                     'schema' => ['type' => 'object',
                         'properties' => $fields['properties'],
@@ -807,6 +863,13 @@ foreach ($apps as $app) {
                 'required' => true, 'schema' => ['type' => 'string', 'const' => 'true'],
             ];
             $operation['x-read-only-tools'] = true;
+        }
+        if ($key === 'librefinance:invoice#recordOriginIdentity') {
+            // Replay of an identical mapping is a successful 200; creation stays 201.
+            $operation['responses']['200'] = [
+                'description' => 'Identical mapping already recorded (replay); nothing created',
+                'content' => $operation['responses'][$resultCode]['content'],
+            ];
         }
         if ($key === 'librefinance:ai#analyze') {
             $operation['responses']['503'] = [

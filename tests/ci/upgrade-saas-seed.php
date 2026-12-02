@@ -123,6 +123,17 @@ if ($action === 'seed') {
         $base . '/saved-reports/' . $archive['id'], null, 200,
         static fn(array $v): bool => ($v['archived'] ?? null) === true);
 
+    // Legacy catalog rows use only the historical item contract (single unit price).
+    $t->check('legacy product item with only the single unit price', $a, 'POST', $base . '/items',
+        ['sku' => 'UPG-PRD', 'name' => 'Synthetic legacy product', 'kind' => 'product',
+            'unitPriceMinor' => 1234], 201);
+    $archivedItem = $t->check('legacy service item to archive', $a, 'POST', $base . '/items',
+        ['sku' => 'UPG-SRV', 'name' => 'Synthetic legacy service', 'kind' => 'service',
+            'unitPriceMinor' => 0], 201);
+    $t->check('archive legacy service item without deletion', $a, 'PUT',
+        $base . '/items/' . $archivedItem['id'], ['sku' => 'UPG-SRV', 'name' => 'Synthetic legacy service',
+            'kind' => 'service', 'unitPriceMinor' => 0, 'active' => false], 200);
+
     $t->check('historical explicit viewer membership', $a, 'POST', $base . '/members',
         ['uid'=>$b,'role'=>'viewer'], 200);
     $t->check('historic group viewer grant', $a, 'POST', $base . '/groups',
@@ -139,6 +150,86 @@ if ($action === 'seed') {
     $t->check('other book remains private', $a, 'GET', $controlBase . '/journals', null, 404);
     echo 'SPACE_ID=', $id, PHP_EOL;
     echo 'CONTROL_SPACE_ID=', (int)$control['id'], PHP_EOL;
+    $t->finish();
+    exit;
+}
+// Restore rehearsal helpers (LF_UPGRADE_SCENARIO=restore). They only read, replay
+// already-seeded idempotency keys, or revoke the synthetic viewer; 'verify' is unchanged.
+if (in_array($action, ['evidence', 'replay', 'revoke'], true)) {
+    $id = filter_var(getenv('LF_UPGRADE_SPACE_ID'), FILTER_VALIDATE_INT);
+    $control = filter_var(getenv('LF_UPGRADE_CONTROL_SPACE_ID'), FILTER_VALIDATE_INT);
+    if (!is_int($id) || !is_int($control) || $id < 1 || $control < 1 || $id === $control) {
+        throw new RuntimeException('Invalid synthetic upgrade identifiers');
+    }
+    $base = '/spaces/' . $id;
+    $controlBase = '/spaces/' . $control;
+    $cashOf = static fn(array $v): int => (int)(array_column($v['accounts'] ?? [],'balance_minor','code')['1000'] ?? -1);
+    if ($action === 'revoke') {
+        $t->check('restored owner revokes the explicit viewer', $a, 'DELETE', $base . '/members/' . $b, null, 200);
+        $t->check('restored owner revokes the group viewer grant', $a, 'DELETE',
+            $base . '/groups/lf_synth_legacy_upgrade', null, 200);
+        $t->check('revoked viewer is denied the restored book', $b, 'GET', $base . '/journals', null, 404);
+        $t->check('revoked viewer keeps the independent personal book', $b, 'GET', $controlBase . '/journals', null, 200);
+        $t->finish();
+        exit;
+    }
+    $mainAccounts = $t->check('read main book accounts', $a, 'GET', $base . '/accounts', null, 200);
+    $controlAccounts = $t->check('read personal book accounts', $b, 'GET', $controlBase . '/accounts', null, 200);
+    $mainJournals = $t->check('read main book journals', $a, 'GET', $base . '/journals', null, 200);
+    $controlJournals = $t->check('read personal book journals', $b, 'GET', $controlBase . '/journals', null, 200);
+    $mainByMemo = array_column($mainJournals['journals'], 'id', 'memo');
+    $controlByMemo = array_column($controlJournals['journals'], 'id', 'memo');
+    if ($action === 'replay') {
+        $mainIds = array_column($mainAccounts['accounts'], 'id', 'code');
+        $controlIds = array_column($controlAccounts['accounts'], 'id', 'code');
+        $replay = static function (string $user, string $path, array $body, ?int $expectedId) use ($t): void {
+            $t->check('replay saved idempotency key ' . $body['externalKey'], $user, 'POST', $path, $body, 201,
+                static fn(array $v): bool => ($v['replayed'] ?? null) === true && ($v['id'] ?? 0) > 0
+                    && ($expectedId === null || $v['id'] === $expectedId));
+        };
+        $replay($a, $base . '/journals', ['debitId'=>$mainIds['1000'],'creditId'=>$mainIds['4000'],
+            'amountMinor'=>12345,'date'=>$date,'memo'=>'Synthetic receipt','externalKey'=>'upgrade-saas-receipt'],
+            (int)$mainByMemo['Synthetic receipt']);
+        $replay($a, $base . '/journals', ['debitId'=>$mainIds['5000'],'creditId'=>$mainIds['1000'],
+            'amountMinor'=>345,'date'=>$date,'memo'=>'Synthetic expense','externalKey'=>'upgrade-saas-expense'],
+            (int)$mainByMemo['Synthetic expense']);
+        $replay($b, $controlBase . '/journals', ['debitId'=>$controlIds['1000'],'creditId'=>$controlIds['4000'],
+            'amountMinor'=>6789,'date'=>$date,'memo'=>'Synthetic personal receipt',
+            'externalKey'=>'upgrade-personal-receipt'], (int)$controlByMemo['Synthetic personal receipt']);
+        $afterMain = $t->check('main journal count after replay', $a, 'GET', $base . '/journals', null, 200);
+        $afterControl = $t->check('personal journal count after replay', $b, 'GET', $controlBase . '/journals', null, 200);
+        echo 'EVIDENCE|journals_main_after_replay|', count($afterMain['journals']), PHP_EOL;
+        echo 'EVIDENCE|journals_control_after_replay|', count($afterControl['journals']), PHP_EOL;
+        $t->finish();
+        exit;
+    }
+    $invoiceList = $t->checkModule('read invoices', $a, $invoicing, 'GET', $base . '/invoices', null, 200);
+    $detail = $t->checkModule('read paid invoice', $a, $invoicing, 'GET',
+        $base . '/invoices/' . (int)$invoiceList['invoices'][0]['id'], null, 200);
+    $obligation = $t->checkModule('read linked obligation', $a, $obligations, 'GET',
+        $base . '/obligations/' . (int)$detail['obligationId'], null, 200);
+    $companyList = $t->check('read companies', $a, 'GET', $base . '/companies', null, 200);
+    $logoCompany = array_column($companyList['companies'], null, 'legal_name')['Synthetic Company One'] ?? [];
+    $curl = curl_init(rtrim((string)getenv('LF_BASE_URL'), '/') . $base . '/companies/' . (int)$logoCompany['id'] . '/logo');
+    curl_setopt_array($curl, [
+        CURLOPT_HTTPAUTH => CURLAUTH_BASIC,
+        CURLOPT_USERPWD => $a . ':' . (string)getenv('LF_TEST_USER_PASS'),
+        CURLOPT_HTTPHEADER => ['OCS-APIREQUEST: true', 'Accept: image/png'],
+        CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => false, CURLOPT_TIMEOUT => 15,
+    ]);
+    $raw = curl_exec($curl);
+    $t->record('read stored logo bytes', is_string($raw) && curl_getinfo($curl, CURLINFO_RESPONSE_CODE) === 200,
+        'HTTP ' . curl_getinfo($curl, CURLINFO_RESPONSE_CODE));
+    // Values are read back from the running instance; the shell compares them with constants.
+    $emit = static function (string $k, string|int $v): void { echo 'EVIDENCE|', $k, '|', $v, PHP_EOL; };
+    $emit('cash_main', $cashOf($mainAccounts));
+    $emit('cash_control', $cashOf($controlAccounts));
+    $emit('invoice_total', (int)$detail['invoice']['total_minor']);
+    $emit('invoice_tax', (int)$detail['invoice']['tax_minor']);
+    $emit('obligation_paid', (int)$obligation['obligation']['paid_minor']);
+    $emit('logo_sha256', hash('sha256', (string)$raw));
+    $emit('journals_main', count($mainJournals['journals']));
+    $emit('journals_control', count($controlJournals['journals']));
     $t->finish();
     exit;
 }
@@ -160,6 +251,20 @@ $journalList = $t->check('legacy original and reversal journal identities remain
         && in_array('Synthetic receipt', array_column($v['journals'], 'memo'), true));
 $receiptId = (int)array_column($journalList['journals'], 'id', 'memo')['Synthetic receipt'];
 $t->check('legacy viewer still has only authorized access', $b, 'GET', $base . '/journals', null, 200);
+// Historical grants keep the original workspace ID and role; none is added or elevated.
+$t->check('legacy space keeps its ID and explicit viewer member role', $a, 'GET', $base . '/members', null, 200,
+    static function (array $v) use ($b): bool {
+        $roles = array_column($v['members'] ?? [], 'role', 'uid');
+        return ($roles[$b] ?? null) === 'viewer'
+            && count(array_filter($v['members'] ?? [], static fn(array $m): bool => ($m['uid'] ?? null) === $b)) === 1;
+    });
+$t->check('legacy group viewer grant is retained with unchanged role', $a, 'GET', $base . '/groups', null, 200,
+    static function (array $v): bool {
+        $roles = array_column($v['groups'] ?? [], 'role', 'group_gid');
+        return ($roles['lf_synth_legacy_upgrade'] ?? null) === 'viewer'
+            && count(array_filter($v['groups'] ?? [],
+                static fn(array $g): bool => ($g['group_gid'] ?? null) === 'lf_synth_legacy_upgrade')) === 1;
+    });
 $t->check('legacy viewer cannot post after upgrade', $b, 'POST', $base . '/journals',
     ['debitId'=>1,'creditId'=>2,'amountMinor'=>1,'date'=>'2026-11-20','memo'=>'Denied','externalKey'=>'denied-upgrade'],403);
 $t->check('personal ledger exact balance remains separate', $b, 'GET', $controlBase . '/accounts', null, 200,
@@ -231,6 +336,25 @@ $t->checkModule('original settlement still points to the same journal', $b, $obl
         && ($v['settlements'][0]['journal_id'] ?? null) === $receiptId
         && ($v['settlements'][0]['amount_minor'] ?? null) === 12345
         && ($v['settlements'][0]['paid_on'] ?? null) === $date);
+$t->check('legacy catalog items keep original fields and gain only missing (null) unit and prices', $b,
+    'GET', $base . '/items', null, 200, static function (array $v): bool {
+        $rows = array_column($v['items'] ?? [], null, 'sku');
+        $product = $rows['UPG-PRD'] ?? [];
+        $service = $rows['UPG-SRV'] ?? [];
+        $missing = static fn(array $r): bool => array_key_exists('unit_code', $r) && $r['unit_code'] === null
+            && array_key_exists('unit_label', $r) && $r['unit_label'] === null
+            && array_key_exists('sale_price_minor', $r) && $r['sale_price_minor'] === null
+            && array_key_exists('purchase_price_minor', $r) && $r['purchase_price_minor'] === null
+            && ($r['pricing_mapping'] ?? null) === 'catalog-item-pricing.v1';
+        return count($v['items'] ?? []) === 2
+            && ($product['name'] ?? null) === 'Synthetic legacy product'
+            && ($product['kind'] ?? null) === 'product'
+            && ($product['unit_price_minor'] ?? null) === 1234
+            && ($product['active'] ?? null) === true && $missing($product)
+            && ($service['kind'] ?? null) === 'service'
+            && ($service['unit_price_minor'] ?? null) === 0
+            && ($service['active'] ?? null) === false && $missing($service);
+    });
 $t->checkModule('report catalog preserves configuration and excludes the archived report', $b, $reports,
     'GET', $base . '/saved-reports', null, 200,
     static fn(array $v): bool => count($v['reports'] ?? []) === 1

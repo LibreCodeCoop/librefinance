@@ -30,6 +30,7 @@ $expectedCounts = [
     'lfob_settlements' => 1,
     'lfob_audit' => 2,
     'lfr_saved_reports' => 2,
+    'lf_items' => 2,
 ];
 $tables = [...$coreTables, ...array_keys($expectedCounts)];
 foreach ($tables as $table) {
@@ -58,18 +59,53 @@ foreach ($tables as $table) {
                 unset($row[$column]);
             }
         }
+        if ($table === 'lf_items') {
+            // Additive nullable catalog columns: legacy rows must stay NULL (missing)
+            // and unit_price_minor must never be copied into sale/purchase price.
+            foreach (['unit_code', 'unit_label', 'sale_price_minor', 'purchase_price_minor'] as $column) {
+                if (getenv('LF_UPGRADE_PHASE') === 'after'
+                    && (!array_key_exists($column, $row) || $row[$column] !== null)) {
+                    throw new RuntimeException('Missing or invented historical catalog field: ' . $column);
+                }
+                if (array_key_exists($column, $row) && $row[$column] !== null) {
+                    throw new RuntimeException('Unexpected populated catalog field in legacy fixture');
+                }
+                unset($row[$column]);
+            }
+        }
         if ($table === 'lf_accounts') {
-            // Additive hierarchy columns: every historical account must become a
-            // parentless postable leaf; the original columns stay compared unchanged.
-            if (getenv('LF_UPGRADE_PHASE') === 'after'
-                && (($row['kind'] ?? null) !== 'leaf' || !array_key_exists('parent_id', $row) || $row['parent_id'] !== null)) {
-                throw new RuntimeException('Historical account was not preserved as a parentless leaf');
+            // Additive hierarchy columns. The restore rehearsal also snapshots with
+            // phase "after", so the check must accept any valid hierarchy state: the
+            // columns must exist with a valid kind and a null or integer parent. The
+            // original columns stay compared unchanged; the legacy fixture itself
+            // has no hierarchy columns before the upgrade.
+            $normalizedParent = null;
+            if (getenv('LF_UPGRADE_PHASE') === 'after') {
+                $rawParent = $row['parent_id'] ?? null;
+                $validParent = !array_key_exists('parent_id', $row) ? false
+                    : ($rawParent === null
+                        || (is_int($rawParent) && $rawParent > 0)
+                        || (is_string($rawParent) && preg_match('/^[1-9][0-9]*$/', $rawParent) === 1));
+                if (!in_array($row['kind'] ?? null, ['leaf', 'group'], true) || !$validParent) {
+                    throw new RuntimeException('Historical account lacks a valid hierarchy state');
+                }
+                $normalizedParent = $rawParent === null ? null : (int)$rawParent;
             }
             if (getenv('LF_UPGRADE_PHASE') !== 'after'
                 && (array_key_exists('kind', $row) || array_key_exists('parent_id', $row))) {
                 throw new RuntimeException('Unexpected hierarchy columns in legacy fixture');
             }
+            // The row line stays comparable with the legacy fixture (no new columns).
+            // The hierarchy is emitted on its own line: the legacy side states the
+            // invariant (flat account = leaf without parent) and the "after" side
+            // prints the stored values, so an upgrade must yield leaf/null and a
+            // restore comparison detects any lost parent or changed kind.
+            $hierarchy = getenv('LF_UPGRADE_PHASE') === 'after'
+                ? ['kind' => $row['kind'], 'parent_id' => $normalizedParent]
+                : ['kind' => 'leaf', 'parent_id' => null];
             unset($row['kind'], $row['parent_id']);
+            echo 'lf_account_hierarchy|', (int)$row['id'], '|',
+                json_encode($hierarchy, JSON_THROW_ON_ERROR), PHP_EOL;
         }
         ksort($row,SORT_STRING);
         echo $table, '|', json_encode($row,JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES), PHP_EOL;
@@ -79,12 +115,34 @@ foreach ($tables as $table) {
         throw new RuntimeException("Expected {$expectedCounts[$table]} synthetic rows in $table, got $rowCount");
     }
 }
+// Explicit historical grant and ownership IDs. The before/after row diff proves they are unchanged.
+$qb = $db->getQueryBuilder();
+$member = $qb->select('id', 'space_id', 'role')->from('lf_members')
+    ->where($qb->expr()->eq('uid', $qb->createNamedParameter('lfmaintestB')))
+    ->andWhere($qb->expr()->eq('role', $qb->createNamedParameter('viewer')))
+    ->executeQuery()->fetchAllAssociative();
+$qb = $db->getQueryBuilder();
+$grant = $qb->select('id', 'space_id', 'role')->from('lf_group_grants')
+    ->where($qb->expr()->eq('group_gid', $qb->createNamedParameter('lf_synth_legacy_upgrade')))
+    ->andWhere($qb->expr()->eq('role', $qb->createNamedParameter('viewer')))
+    ->executeQuery()->fetchAllAssociative();
+if (count($member) !== 1 || count($grant) !== 1 || (int)$member[0]['id'] < 1 || (int)$grant[0]['id'] < 1
+    || (int)$member[0]['space_id'] !== (int)$grant[0]['space_id']) {
+    throw new RuntimeException('Historical viewer member or group grant did not retain its ID, space and role');
+}
+echo 'legacy_grant_ids|', json_encode(['member' => (int)$member[0]['id'], 'group' => (int)$grant[0]['id'],
+    'space' => (int)$member[0]['space_id']], JSON_THROW_ON_ERROR), PHP_EOL;
 if (getenv('LF_UPGRADE_PHASE') === 'after') {
     foreach (['lf_environment_spaces','lf_saas_company_workspaces','lf_environments'] as $table) {
         $qb = $db->getQueryBuilder();
         $count = $qb->selectAlias($qb->func()->count('*'),'count')->from($table)->executeQuery()->fetchOne();
         if ((int)$count !== 0) throw new RuntimeException('Upgrade inferred new SaaS ownership');
     }
+    // Origin identities are additive: the table exists and no provenance is
+    // guessed, so every historical document remains "unknown".
+    $qb = $db->getQueryBuilder();
+    $count = $qb->selectAlias($qb->func()->count('*'), 'count')->from('lfi_origin_identities')->executeQuery()->fetchOne();
+    if ((int)$count !== 0) throw new RuntimeException('Upgrade invented origin identities');
     // Period definitions are additive: the tables exist and no definition is invented.
     foreach (['lf_fiscal_years', 'lf_fiscal_periods'] as $table) {
         $qb = $db->getQueryBuilder();

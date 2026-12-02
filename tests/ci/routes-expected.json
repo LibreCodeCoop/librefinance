@@ -356,6 +356,16 @@
       "route": "librefinance.invoice.show"
     },
     {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/invoices/{invoiceId}",
+      "request": "PUT",
+      "route": "librefinance.invoice.update"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/invoices/{invoiceId}",
+      "request": "DELETE",
+      "route": "librefinance.invoice.remove"
+    },
+    {
       "path": "/apps/librefinance/api/spaces/{spaceId}/invoices/{invoiceId}/issue",
       "request": "POST",
       "route": "librefinance.invoice.issue"
@@ -364,6 +374,16 @@
       "path": "/apps/librefinance/api/spaces/{spaceId}/invoices/{invoiceId}/allocations",
       "request": "POST",
       "route": "librefinance.invoice.allocate"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/invoices/{invoiceId}/origin-identity",
+      "request": "POST",
+      "route": "librefinance.invoice.recordoriginidentity"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/invoice-origin-identities",
+      "request": "GET",
+      "route": "librefinance.invoice.originidentities"
     },
     {
       "path": "/apps/librefinance/api/spaces/{spaceId}/obligations",

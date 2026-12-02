@@ -2,7 +2,7 @@
     "openapi": "3.1.0",
     "info": {
         "title": "LibreFinance — native Nextcloud application APIs",
-        "version": "0.18.16",
+        "version": "0.18.18",
         "description": "Original AGPL application contracts. Structural response schemas are provisional and require full OCS/OpenAPI extractor adoption. Every route enforces Nextcloud identity and per-space roles. MCP is read-only; AI is consented."
     },
     "servers": [
@@ -3117,7 +3117,7 @@
                     "librefinance"
                 ],
                 "summary": "account applyTemplate",
-                "description": "Requires accounts.manage and confirmed=true with the preview digest. Recomputed in the write transaction (422 preview_stale if the book changed). Only creates missing accounts and never touches postings. An apply that creates accounts makes the same previewHash stale (422 preview_stale) because the book changed; a no-op apply creates nothing, so the digest stays valid while the book is unchanged. The planner may return 422 template_code_conflict before the digest is checked.",
+                "description": "Requires accounts.manage and confirmed=true with the preview digest. Recomputed in the write transaction (422 preview_stale if the book changed). Only creates missing accounts and never touches postings. An apply that creates accounts makes the same previewHash stale (422 preview_stale) because the book changed; a no-op apply creates nothing, so the digest stays valid while the book is unchanged. The digest covers only the template accounts that already exist and their ancestors, not the whole book: unrelated account changes (for example a new root account) do not invalidate it, while structural changes within that scope (for example deactivating or moving a parent) yield preview_stale. Renaming an existing account does not, because names are not part of the digest. The planner may return 422 template_code_conflict before the digest is checked.",
                 "parameters": [
                     {
                         "name": "spaceId",
@@ -3202,7 +3202,7 @@
                     "librefinance"
                 ],
                 "summary": "account previewTemplate",
-                "description": "Requires accounts.manage. Read-only preview of the accounts a template would create and the codes already present; returns a digest for explicit confirmation. Identical existing codes are unchanged; conflicting class/kind/bank semantics reject with 422 template_code_conflict.",
+                "description": "Requires accounts.manage. Read-only preview of the accounts a template would create and the codes already present; returns a digest for explicit confirmation; send that digest as previewHash when applying the template. Identical existing codes are unchanged; conflicting class/kind/bank semantics reject with 422 template_code_conflict.",
                 "parameters": [
                     {
                         "name": "spaceId",
@@ -3379,7 +3379,8 @@
                                         "type": [
                                             "integer",
                                             "null"
-                                        ]
+                                        ],
+                                        "minimum": 1
                                     }
                                 },
                                 "required": [
@@ -3602,7 +3603,7 @@
                     "librefinance"
                 ],
                 "summary": "account setKind",
-                "description": "Requires accounts.manage. Converts only an unreferenced active leaf to a non-postable group, or an empty group back to a leaf; any journal, bank, category or import reference blocks leaf-to-group (409 account_in_use).",
+                "description": "Requires accounts.manage. Converts only an unreferenced active leaf to a non-postable group, or an empty group back to a leaf; a bank account is never converted (422 invalid_group_account, checked before references); any journal, bank-statement, category or import reference on a non-bank leaf blocks leaf-to-group (409 account_in_use).",
                 "parameters": [
                     {
                         "name": "spaceId",
@@ -3872,7 +3873,7 @@
                     "librefinance"
                 ],
                 "summary": "account move",
-                "description": "Requires accounts.manage. Moves an account under an active same-workspace, same-class group, or to the root with parentId null. Rejects cycles, leaf parents, other workspaces and excessive depth; never changes postings.",
+                "description": "Requires accounts.manage. The account being moved must be active (an inactive child returns 404 account_not_found; reactivate it first and, if necessary, its current parent). Moves an account under an active same-workspace, same-class group, or to the root with an explicit parentId null; a missing parentId is rejected (422 invalid_parent). Rejects cycles, leaf parents, other workspaces and excessive depth; never changes postings.",
                 "parameters": [
                     {
                         "name": "spaceId",
@@ -3933,10 +3934,13 @@
                                         "type": [
                                             "integer",
                                             "null"
-                                        ]
+                                        ],
+                                        "minimum": 1
                                     }
                                 },
-                                "required": [],
+                                "required": [
+                                    "parentId"
+                                ],
                                 "additionalProperties": false
                             }
                         }
@@ -4568,7 +4572,11 @@
                                         "type": "string"
                                     },
                                     "parentId": {
-                                        "type": "integer"
+                                        "type": [
+                                            "integer",
+                                            "null"
+                                        ],
+                                        "minimum": 1
                                     },
                                     "accountId": {
                                         "type": "integer",
@@ -8073,6 +8081,120 @@
                             "type": "integer",
                             "minimum": 1
                         }
+                    },
+                    {
+                        "name": "sourceNamespace",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "sourceCompany",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "resource",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "sourceRecordId",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "security": [
+                    {
+                        "NextcloudAppPassword": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Successful operation (response schema remains provisional)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/JsonObject"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Authenticated user cannot perform this operation"
+                    },
+                    "404": {
+                        "description": "Company not visible or resource unavailable"
+                    },
+                    "409": {
+                        "description": "State or idempotency conflict"
+                    },
+                    "422": {
+                        "description": "Invalid business inputs"
+                    }
+                }
+            }
+        },
+        "/librefinance/api/spaces/{spaceId}/invoice-origin-identities": {
+            "get": {
+                "operationId": "librefinance_invoice_originIdentities",
+                "tags": [
+                    "librefinance"
+                ],
+                "summary": "invoice originIdentities",
+                "description": "Capability invoice.read. Exact match by the complete origin identity inside this workspace only. A miss returns 404 and never reveals other workspaces.",
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 1
+                        }
+                    },
+                    {
+                        "name": "sourceNamespace",
+                        "in": "query",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "sourceCompany",
+                        "in": "query",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "resource",
+                        "in": "query",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "sourceRecordId",
+                        "in": "query",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
                     }
                 ],
                 "security": [
@@ -8273,7 +8395,10 @@
                                         "type": "string"
                                     },
                                     "region": {
-                                        "type": "string"
+                                        "type": [
+                                            "string",
+                                            "null"
+                                        ]
                                     },
                                     "lines": {
                                         "type": "array",
@@ -8303,6 +8428,72 @@
             }
         },
         "/librefinance/api/spaces/{spaceId}/invoices/{invoiceId}": {
+            "delete": {
+                "operationId": "librefinance_invoice_remove",
+                "tags": [
+                    "librefinance"
+                ],
+                "summary": "invoice remove",
+                "description": "Draft-only revisioned removal from the active worklist. The row is kept as an audited tombstone (status removed) with its ID and number; nothing is physically deleted. Refused with invoice_not_draft for issued documents and invoice_has_dependents when obligation, allocation, journal or settlement evidence exists.",
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 1
+                        }
+                    },
+                    {
+                        "name": "invoiceId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 1
+                        }
+                    },
+                    {
+                        "name": "expectedVersion",
+                        "in": "query",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 0
+                        }
+                    }
+                ],
+                "security": [
+                    {
+                        "NextcloudAppPassword": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Successful operation (response schema remains provisional)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/JsonObject"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Authenticated user cannot perform this operation"
+                    },
+                    "404": {
+                        "description": "Company not visible or resource unavailable"
+                    },
+                    "409": {
+                        "description": "State or idempotency conflict"
+                    },
+                    "422": {
+                        "description": "Invalid business inputs"
+                    }
+                }
+            },
             "get": {
                 "operationId": "librefinance_invoice_show",
                 "tags": [
@@ -8357,6 +8548,118 @@
                     },
                     "422": {
                         "description": "Invalid business inputs"
+                    }
+                }
+            },
+            "put": {
+                "operationId": "librefinance_invoice_update",
+                "tags": [
+                    "librefinance"
+                ],
+                "summary": "invoice update",
+                "description": "Draft-only revisioned correction; number, kind and ID never change. Totals are recomputed from validated lines and a stale expectedVersion returns 409 invoice_concurrent_change before any write. Issued documents are refused with invoice_not_draft.",
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 1
+                        }
+                    },
+                    {
+                        "name": "invoiceId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 1
+                        }
+                    }
+                ],
+                "security": [
+                    {
+                        "NextcloudAppPassword": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Successful operation (response schema remains provisional)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/JsonObject"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Authenticated user cannot perform this operation"
+                    },
+                    "404": {
+                        "description": "Company not visible or resource unavailable"
+                    },
+                    "409": {
+                        "description": "State or idempotency conflict"
+                    },
+                    "422": {
+                        "description": "Invalid business inputs"
+                    }
+                },
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "expectedVersion": {
+                                        "type": "integer",
+                                        "minimum": 0
+                                    },
+                                    "contactId": {
+                                        "type": "integer"
+                                    },
+                                    "issueOn": {
+                                        "type": "string",
+                                        "format": "date"
+                                    },
+                                    "dueOn": {
+                                        "type": "string",
+                                        "format": "date"
+                                    },
+                                    "country": {
+                                        "type": "string"
+                                    },
+                                    "region": {
+                                        "type": [
+                                            "string",
+                                            "null"
+                                        ]
+                                    },
+                                    "lines": {
+                                        "type": "array",
+                                        "items": {
+                                            "type": "object"
+                                        }
+                                    },
+                                    "customFields": {
+                                        "type": "object",
+                                        "additionalProperties": true
+                                    }
+                                },
+                                "required": [
+                                    "expectedVersion",
+                                    "contactId",
+                                    "issueOn",
+                                    "dueOn",
+                                    "country",
+                                    "lines"
+                                ],
+                                "additionalProperties": false
+                            }
+                        }
                     }
                 }
             }
@@ -8601,6 +8904,124 @@
                     "422": {
                         "description": "Invalid business inputs"
                     }
+                },
+                "requestBody": {
+                    "required": false,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "expectedVersion": {
+                                        "type": "integer",
+                                        "minimum": 0
+                                    }
+                                },
+                                "required": [],
+                                "additionalProperties": false
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/librefinance/api/spaces/{spaceId}/invoices/{invoiceId}/origin-identity": {
+            "post": {
+                "operationId": "librefinance_invoice_recordOriginIdentity",
+                "tags": [
+                    "librefinance"
+                ],
+                "summary": "invoice recordOriginIdentity",
+                "description": "Capability invoice.manage. Atomically and idempotently record one verified origin identity (namespace, company, resource, record ID) for a document of this workspace. Replaying the same mapping returns 200; mapping the identity elsewhere is a 409 conflict. Never merges or modifies documents.",
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 1
+                        }
+                    },
+                    {
+                        "name": "invoiceId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 1
+                        }
+                    }
+                ],
+                "security": [
+                    {
+                        "NextcloudAppPassword": []
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Successful operation (response schema remains provisional)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/JsonObject"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Authenticated user cannot perform this operation"
+                    },
+                    "404": {
+                        "description": "Company not visible or resource unavailable"
+                    },
+                    "409": {
+                        "description": "State or idempotency conflict"
+                    },
+                    "422": {
+                        "description": "Invalid business inputs"
+                    },
+                    "200": {
+                        "description": "Identical mapping already recorded (replay); nothing created",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/JsonObject"
+                                }
+                            }
+                        }
+                    }
+                },
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "sourceNamespace": {
+                                        "type": "string"
+                                    },
+                                    "sourceCompany": {
+                                        "type": "string"
+                                    },
+                                    "resource": {
+                                        "type": "string"
+                                    },
+                                    "sourceRecordId": {
+                                        "type": "string"
+                                    }
+                                },
+                                "required": [
+                                    "sourceNamespace",
+                                    "sourceCompany",
+                                    "resource",
+                                    "sourceRecordId"
+                                ],
+                                "additionalProperties": false
+                            }
+                        }
+                    }
                 }
             }
         },
@@ -8643,7 +9064,7 @@
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/JsonObject"
+                                    "$ref": "#/components/schemas/ItemPage"
                                 }
                             }
                         }
@@ -8691,7 +9112,7 @@
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/JsonObject"
+                                    "$ref": "#/components/schemas/ItemRecord"
                                 }
                             }
                         }
@@ -8734,6 +9155,34 @@
                                     "customFields": {
                                         "type": "object",
                                         "additionalProperties": true
+                                    },
+                                    "unitCode": {
+                                        "type": [
+                                            "string",
+                                            "null"
+                                        ]
+                                    },
+                                    "unitLabel": {
+                                        "type": [
+                                            "string",
+                                            "null"
+                                        ]
+                                    },
+                                    "salePriceMinor": {
+                                        "type": [
+                                            "integer",
+                                            "null"
+                                        ],
+                                        "minimum": 0,
+                                        "maximum": 9000000000000
+                                    },
+                                    "purchasePriceMinor": {
+                                        "type": [
+                                            "integer",
+                                            "null"
+                                        ],
+                                        "minimum": 0,
+                                        "maximum": 9000000000000
                                     }
                                 },
                                 "required": [
@@ -8788,7 +9237,7 @@
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/JsonObject"
+                                    "$ref": "#/components/schemas/ItemRecord"
                                 }
                             }
                         }
@@ -8834,9 +9283,42 @@
                                     "customFields": {
                                         "type": "object",
                                         "additionalProperties": true
+                                    },
+                                    "unitCode": {
+                                        "type": [
+                                            "string",
+                                            "null"
+                                        ]
+                                    },
+                                    "unitLabel": {
+                                        "type": [
+                                            "string",
+                                            "null"
+                                        ]
+                                    },
+                                    "salePriceMinor": {
+                                        "type": [
+                                            "integer",
+                                            "null"
+                                        ],
+                                        "minimum": 0,
+                                        "maximum": 9000000000000
+                                    },
+                                    "purchasePriceMinor": {
+                                        "type": [
+                                            "integer",
+                                            "null"
+                                        ],
+                                        "minimum": 0,
+                                        "maximum": 9000000000000
                                     }
                                 },
-                                "required": [],
+                                "required": [
+                                    "name",
+                                    "kind",
+                                    "sku",
+                                    "unitPriceMinor"
+                                ],
                                 "additionalProperties": false
                             }
                         }
@@ -12652,6 +13134,124 @@
                 },
                 "required": [
                     "contacts",
+                    "nextAfterId"
+                ]
+            },
+            "ItemRecord": {
+                "type": "object",
+                "description": "Catalog item. unit_price_minor is the legacy price and is never copied into sale_price_minor or purchase_price_minor; null means missing, 0 means free.",
+                "properties": {
+                    "id": {
+                        "type": "integer",
+                        "minimum": 1
+                    },
+                    "sku": {
+                        "type": "string"
+                    },
+                    "name": {
+                        "type": "string"
+                    },
+                    "kind": {
+                        "type": "string",
+                        "enum": [
+                            "product",
+                            "service"
+                        ]
+                    },
+                    "description": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "unit_price_minor": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9000000000000
+                    },
+                    "currency": {
+                        "type": "string"
+                    },
+                    "active": {
+                        "type": "boolean"
+                    },
+                    "unit_code": {
+                        "type": [
+                            "string",
+                            "null"
+                        ],
+                        "maxLength": 16
+                    },
+                    "unit_label": {
+                        "type": [
+                            "string",
+                            "null"
+                        ],
+                        "maxLength": 40
+                    },
+                    "sale_price_minor": {
+                        "type": [
+                            "integer",
+                            "null"
+                        ],
+                        "minimum": 0,
+                        "maximum": 9000000000000
+                    },
+                    "purchase_price_minor": {
+                        "type": [
+                            "integer",
+                            "null"
+                        ],
+                        "minimum": 0,
+                        "maximum": 9000000000000
+                    },
+                    "pricing_mapping": {
+                        "type": "string",
+                        "const": "catalog-item-pricing.v1",
+                        "readOnly": true
+                    },
+                    "custom_fields": {
+                        "type": [
+                            "object",
+                            "array"
+                        ]
+                    }
+                },
+                "required": [
+                    "id",
+                    "sku",
+                    "name",
+                    "kind",
+                    "unit_price_minor",
+                    "currency",
+                    "active",
+                    "unit_code",
+                    "unit_label",
+                    "sale_price_minor",
+                    "purchase_price_minor",
+                    "pricing_mapping"
+                ]
+            },
+            "ItemPage": {
+                "type": "object",
+                "properties": {
+                    "items": {
+                        "type": "array",
+                        "maxItems": 50,
+                        "items": {
+                            "$ref": "#/components/schemas/ItemRecord"
+                        }
+                    },
+                    "nextAfterId": {
+                        "type": [
+                            "integer",
+                            "null"
+                        ],
+                        "minimum": 1
+                    }
+                },
+                "required": [
+                    "items",
                     "nextAfterId"
                 ]
             },

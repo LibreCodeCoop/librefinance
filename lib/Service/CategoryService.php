@@ -116,6 +116,9 @@ final class CategoryService {
                 try {
                     $this->accountGuard->reserve($spaceId, $accountId);
                 } catch (DomainException $e) {
+                    if ($e->getMessage() === 'account_reference_busy') {
+                        throw $e;
+                    }
                     throw new DomainException('category_account_incompatible', previous: $e);
                 }
                 $this->requireAccount($spaceId, $accountId, $kind, true);

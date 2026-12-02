@@ -139,21 +139,57 @@ foi ativado antes da confirmação do servidor.
 
 ## Integrated qualification handoff (contract v1, issue #154)
 
-Audited source revision: `c0798d76f48bd9e278741c53459c73fc5f1bc474`. This is a
-static source audit. It records which executable cases exist; it does **not**
-record that any of them ran. Closed child issues are not qualification: the
-parent closes only when every row below is verified by CI on the exact
-integrated revision.
+This section is the single qualification handoff for contract v1 (issue #154).
+Earlier handoff revisions and run references were superseded and are not
+evidence for the current base; they were removed rather than carried over. The
+single evidence checkpoint is "Governance handoff v1 evidence checkpoint (#154)"
+below. The table that follows maps each parent criterion to the authored cases
+in source; it records what is asserted, not what has been executed. Closed child
+issues are not qualification.
 
-| Parent criterion | Executable evidence in the repository | Status |
-| --- | --- | --- |
-| Distinct environments and workspaces; admin without financial rights | `tests/integration/saas-native-subadmin.php` (two environments, distinct journals, exact balances, bidirectional denial, native admin has no ledger access), N01–N03 in `tests/integration/saas-access.php` | Present; CI result for this revision not recorded here |
-| Suspension, group removal/recovery, cross-workspace denial for reads, writes, reports and imports | `tests/integration/saas-native-subadmin.php` (cross-environment block: journal and balance reads, journal posts, trial balance, profit and loss, import preview and import apply denied with 404 in both directions; suspension and group removal: journal, balance, post, replay, report and import denial; recovery of journals and balances. The cross-environment report/import assertions and the group-removal report/import assertions are not part of the baseline `c0798d76f48bd9e278741c53459c73fc5f1bc474`; they are added by this change set and must be identified by its own PR head revision once recorded), `tests/integration/saas-group-delete.php` (not re-audited here) | Present; CI result not recorded |
-| Invitation expiry/revocation, stale revisions | `tests/integration/saas-access.php` (expired accepted grant denied without cleanup job, stale revocation/acceptance rejected) | Present; CI result not recorded |
-| Stale selected context | `tests/e2e/saas-finance-request-context.spec.mjs`, `tests/frontend/finance-request-context.test.mjs` | Present (browser/frontend); CI result not recorded |
-| Optional fiscal draft feature | Not asserted in the files audited for this handoff | **Blocked** — a missing optional app is not a pass; requires the app installed in CI |
-| Fresh and historical upgrade preserves IDs, ownership, grants, balances, review flags | `tests/ci/upgrade-saas-seed.php` and `tests/ci/upgrade-saas-snapshot.php` (row-for-row snapshot, no inferred SaaS ownership after upgrade, ambiguous book stays `pending_review`) | Legacy preservation (balances, journal identities, viewer access, pending bank review flag): present in `upgrade-saas-seed.php`. SaaS-state preservation (populated environments, workspaces, bindings, grants): **not covered**. `upgrade-saas-snapshot.php` only asserts those tables stay empty after upgrade, and no fixture populates SaaS state before upgrade. Per-database job results not recorded |
-| Versioned invariant handoff | This section | Published; remaining defects: none identified by static audit |
+Status vocabulary in the mapping table: **verified** / **present** = an
+executable assertion exists in source (this says nothing about execution;
+executed results are only those recorded in the checkpoint below); **wired** =
+the required CI job is configured to run the case, and a pass is confirmed only
+by that job's result; **missing** = no assertion; **blocked** = requires an
+environment or attribution not available to this change. A skipped case is never
+a pass.
+
+| # | Parent criterion | Case files and cases | Status |
+| --- | --- | --- | --- |
+| 1 | Reconcile requirements against contracts; record revision and evidence | This section; tested base `b1b66f7b4ebd4b218eabbabe39a92c340b200491` | verified (document); base job results in the evidence checkpoint |
+| 2a | Two environments retain distinct journals, balances, memberships | `saas-native-subadmin.php`: "native admin B creates a separately owned workspace in B" through "denied cross-environment attempts leave B balances unchanged" | verified; execution unrecorded |
+| 2b | Multiple workspaces in one environment keep distinct legal identities | `saas-access.php`: "A1 lists only its own company identity", "A2 lists only its separate international company identity" | verified; execution unrecorded |
+| 2c | Legal identity and effective restrictions distinct across environments | `saas-native-subadmin.php`: "book A owner creates its legal company" through "book A restriction state is restored" (own-company listing, cross-environment company read/create 404, `imports.enabled` restricted in A only); restrictions also in `saas-access.php` policy cases | verified; execution unrecorded (added by #154) |
+| 2d | Group/instance admin has no automatic financial rights | `saas-native-subadmin.php`: "native admin cannot read financial ledger by role alone"; `saas-access.php`: N01–N03, "environment admin cannot read ..." loop | verified; execution unrecorded |
+| 3a | Suspension: reads, writes, replays, reports, imports | `saas-native-subadmin.php`: "suspended environment ..." cases | verified; execution unrecorded |
+| 3b | Group removal and recovery: reads, writes, reports, imports | `saas-native-subadmin.php`: "removed financial owner ..." and "restored group membership ..." cases; `saas-group-delete.php` for delete and recreate | verified; execution unrecorded |
+| 3c | Cross-workspace denial: reads, writes, reports, imports | `saas-native-subadmin.php` cross-environment block (404, both directions) | verified; execution unrecorded |
+| 3d | Invitation expiry and revocation | `saas-access.php` (expired accepted grant denied without cleanup job; revocation and stale revision rejected) | present; execution unrecorded |
+| 3e | Stale selected context | Server side, `saas-access.php`: N05 context cases ("N05 dual-grant actor cannot read B in A context", "N05 dual-grant actor cannot write B in A context", "dual-grant actor can read B in B context") cover a mismatched selection for an authorized workspace; "stale A context: ..." cases (added by #154, after "A2 revocation preserves B viewer access in A1") cover a revoked grant under the selected context A: revoked A2 read and write 404, still authorized A1 200, A2 journal unchanged for its owner. N07/N08 cover revocation without a selected context. Server-side enforcement is verified in source (`saas-access.php:1323-1328` plus the N05 cases at lines 1273-1278). The `integrated` job sets `LF_RUN_PLAYWRIGHT=0`. Client-side stale context is **not proven end to end**: `tests/e2e/saas-finance-request-context.spec.mjs` and `tests/frontend/finance-request-context.test.mjs` exist, but no executed result for either is recorded; this is an open item | server side verified in source; client-side not proven (open) |
+| 3f | Optional fiscal draft: ownership, policy | `saas-access.php` (when `LF_WITH_EXTENSIONS=1`) | wired; pass confirmed only by the run job result. `.github/workflows/finance-integration.yml` sets `LF_NFSE_SOURCE` (lines 125 and 263); `tests/ci/smoke.sh` (lines 41-45) sets `LF_WITH_EXTENSIONS=1` when `LF_NFSE_SOURCE` is set. A skip is never a pass |
+| 3g | Optional fiscal draft under suspension and group removal | `saas-native-subadmin.php`, gated on `LF_WITH_EXTENSIONS=1`: list and create 404 for suspended A and removed owner, B drafts functional, recovery restores the same draft list | wired; pass confirmed only by the run job result, through the same `LF_NFSE_SOURCE` / `LF_WITH_EXTENSIONS=1` path as 3f. A skip is never a pass |
+| 4 | Fresh and historical upgrade preserves IDs, ownership, grants, balances, review flags | Historical (pinned pre-SaaS source `192bfb0b`): `tests/ci/upgrade-saas-seed.php` seeds balances (post lines ~71-75, 137) and `tests/ci/upgrade-saas-snapshot.php` compares every historical row of the core tables (lines 14, 35-63: IDs, grants in `lf_members`/`lf_group_grants`, accounts, journals, postings, companies), requires populated expected counts (lines 17-33) and, after upgrade, requires empty SaaS tables (lines 69-74). Fresh: `check-saas-*-schema.php` | verified in source for the supported historical path, pre-SaaS source `192bfb0b`, which the upgrade-import job runs for pgsql, sqlite and mariadb with `LF_UPGRADE_SCENARIO=saas`; the snapshot asserts populated expected counts and row-for-row equality (lines 14-67) and empty SaaS ownership tables after upgrade (lines 69-74). No populated post-SaaS source exists and no migration is allocated. Job results as listed below; no post-SaaS source revision or migration is identified or allocated |
+| 5 | Versioned handoff; close conditions | This section | published; open items are listed under "Remaining open items" below |
+
+Upgrade criterion. The pinned pre-SaaS source `192bfb0b` has no SaaS tables, so
+populating SaaS rows before upgrade is impossible and not required.
+`upgrade-saas-seed.php` and `upgrade-saas-snapshot.php` already assert that IDs,
+balances, journals, grants (member and group viewer), companies including the
+inactive one, and the logo are preserved; the ambiguous book stays
+`pending_review`; and the post-upgrade SaaS tables stay empty, so no ownership
+is inferred and nothing is split or reassigned. A post-SaaS historical upgrade
+would need a concrete supported source revision and a later migration; none is
+identified or allocated.
+
+Multi-workspace evidence reviewers should read (not repeated elsewhere):
+`saas-access.php` "A grants B operator in A2 while B remains viewer in A1",
+"A2 operator does not elevate B viewer role in A1", "A2 revocation preserves B
+viewer access in A1", and the pagination and "tenant B enumeration never sees
+A paginated books" cases; `saas-native-subadmin.php` for two environments.
+
+Executed per-job results are recorded only in the evidence checkpoint below.
+The original assertions in the files above are preserved.
 
 Invariants for the currency, accounting and extension domains:
 
@@ -199,16 +235,81 @@ a cleanup job.
 
 Existing `/api/spaces` identifiers, audit history, posted balances, URLs and optional module entry points remain compatibility requirements. Adoption is phased; there is no silent permission elevation or automatic legacy ledger splitting. The synthetic lab installs and tests SQLite, PostgreSQL and MariaDB, including dedicated historical Import preservation, while SaaS policies, group lifecycle and financial isolation are covered by real Nextcloud negative suites. **A green job validates only its exact tested SHA and scenarios**; it does not certify full historic SaaS migration, manual usability/accessibility, production operations or independent human review. See `docs/TESTING.md` and the final acceptance gate in #11. No production deployment is authorized by this contract.
 
-### Governance handoff v1 (partial, #154) — not an integrated qualification
+### Governance handoff v1 evidence checkpoint (#154)
 
-This section reconciles parent #11 against **source inspection only**. No
-test was executed to produce it, and the exact integrated revision and the
-required CI job results are **NOT RUN / not recorded** here: the pinned
-reference is main `39c0d43f22e42200d8e53d6ec6a9c84b25580992`, and a
-qualification must cite the SHA and job list of a real CI run. A closed child
-issue is not evidence. A missing optional app is not a passing test.
+**Tested base revision:** `b1b66f7b4ebd4b218eabbabe39a92c340b200491`, with the
+integrated PRs below (head / merge commit). The results in this checkpoint were
+observed on that base. The base does not contain the assertions authored by this
+change in `tests/integration/saas-access.php`,
+`tests/integration/saas-native-subadmin.php`, `tests/ci/upgrade-saas-seed.php`
+and `tests/ci/upgrade-saas-snapshot.php`, so base results do **not** confirm
+those newly authored assertions. They require CI on the integrated main revision
+that contains them. This document intentionally does not embed the hash of the
+commit that carries it; the closure audit of the actual integrated main revision
+and its required CI is owned by the coordinator.
 
-Verified invariants (executable assertions exist; results not recorded here):
+| PR | Head | Merge commit |
+| --- | --- | --- |
+| #241 (external contribution) | `11b8429680d554bf85c95c5e3566bd51d2dfd8d4` | `4b8134f4a7bf05e5ac2d0d27a9db7576afc23172` |
+| #235 | `39be3cf95473358817659bb32b4ddb72d139e9f2` | `fee9f9dcfc1d75236f9e1ce17ae438b92ea8eada` |
+| #239 | `d661570b662712875f1a30f2b13fb29c3aa5ca2a` | `15fa0f03abd11a7e787d2a4253da53633cb04393` |
+| #227 | `619e2ae2fa33a2e0d94349e4d0f451d26dbcea31` | `aad83b75817527b2e9b7a63012303206bba30db1` |
+| #246 | `0cf72901b7a1f7d1c88c5a6f76fd9c942868358b` | `561d00e15c3d6257e1d48a3d1bb3df2505b3cabd` |
+| #253 | `44a4c98e3da3fd2a247f9bec27e83bc78f6c2b3e` | `713825148e4c85a67c17cbb8cec1d822ce930ebd` |
+| #261 | `1eda357e22b5de8ae51833c112d7f2c64f2efbf5` | `646dd9dfbc6068f47ff39eac74a1cf79c10db3f2` |
+| #262 | `f0c12183a9f8bd053ac0df839ba7fbe637601c5b` | `6f227bf090506fc1940a314a69a6553a41d7a36f` |
+| #264 | `8349402a2b723d676f044fa8513975fa0393465c` | `0b8f6e9d14c21f79400ecbba931ac84f108645e4` |
+
+Observed base CI jobs for `b1b66f7b4ebd4b218eabbabe39a92c340b200491` (all
+conclusion `success`; job IDs as reported by CI):
+
+| Job | Job ID | Conclusion |
+| --- | --- | --- |
+| Chromium browser / 1/3 | 143087312455 | success |
+| Chromium browser / 2/3 | 143087312067 | success |
+| Chromium browser / 3/3 | 143087312444 | success |
+| Installed Nextcloud + NFS-e draft app / sqlite | 143087312454 | success |
+| Installed Nextcloud + NFS-e draft app / mariadb | 143087312568 | success |
+| Installed Nextcloud + NFS-e draft app / pgsql | 143087312664 | success |
+| Core API and frontend contracts | 143087312489 | success |
+| Preserve historic Import app data / sqlite | 143087312701 | success |
+| Preserve historic Import app data / mariadb | 143087312620 | success |
+| Preserve historic Import app data / pgsql | 143087312554 | success |
+| LibreFinance without optional apps / sqlite | 143087312644 | success |
+| LibreFinance integrated CI (aggregate) | 143094036403 | success |
+
+Attribution limits: browser shard 2/3 reported 42 passes and 2 skips that are not
+attributed to named cases, so no particular browser case, including the
+client-side stale-context spec, is asserted as passed from it. Skipped tests are
+not passing evidence. A closed child issue is not evidence. A missing optional
+app is not a passing test. REUSE/SPDX and independent review results are not
+recorded here.
+
+Per-criterion status of parent #154. "Base-observed" means the job family above
+succeeded on the base; it does not cover assertions added after the base. Newly
+authored assertions stay `missing` (unconfirmed) until integrated-main CI
+attributes them:
+
+| # | Criterion | Status | Authored cases (not an execution record) | Open point |
+| --- | --- | --- | --- | --- |
+| 1 | Reconcile requirements with versioned contracts; record revision and evidence | missing | This table and the invariants below | Executed per-job results for the revision above are not attributed |
+| 2 | Two environments and multiple workspaces keep distinct journals, legal identities, balances, memberships and restrictions; administrators gain no financial rights | missing | `saas-native-subadmin.php`: "two environments hold distinct legal company identities", "environment A lists only its own legal company", "environment B lists only its own legal company", "effective restriction applies to book B", "suspended A leaves B legal identity exact and free of A identity", "suspended A leaves the B effective restriction unchanged"; `saas-access.php`: "A1 lists only its own company identity", "A2 lists only its separate international company identity" | Executed result not recorded |
+| 3 | Suspension, group removal/recovery, invitation expiry/revocation, stale context, cross-workspace denial for reads, writes, imports, reports and optional fiscal drafts | missing | `saas-native-subadmin.php`: suspension and recovery cases; `saas-access.php`: "stale A context: revoked A2 read is concealed", "stale A context: revoked A2 legal identity list is concealed", "same owner cannot resolve A2 legal identity image through sibling book A1"; fiscal draft cases run only with `LF_WITH_EXTENSIONS=1` and the optional app | Executed result not recorded; a run without the optional app does not cover the fiscal draft cases; client-side stale-context e2e/frontend cases (`Chromium browser / 2/3`) have no attributed result: blocked |
+| 4 | Fresh and historical upgrades preserve IDs, ownership, grants, balances and review flags; ambiguity is review-only | missing | `tests/ci/upgrade-saas-seed.php` verify step (space ID, viewer member, group viewer grant, balances 12345 and 6789, `pending_review` vs `not_required`); `tests/ci/upgrade-saas-snapshot.php` (row identity before/after, no inferred environment, binding or workspace row) | SQLite, PostgreSQL and MariaDB fresh and historical results are not attributed. The pinned pre-SaaS source has no SaaS rows, so none are required |
+| 5 | Versioned handoff of invariants; concrete remaining defects | missing | Invariants 1-4 below | Closes only with criteria 1-4 and the required integrated CI |
+
+Open points (recorded, not resolved by this change): attribution of the two
+skipped cases in browser shard `Chromium browser / 2/3` (blocked); REUSE/SPDX and
+independent review results (not recorded here).
+
+Historical DCO note: the signed server merge commits of #241, #246 and #253
+carry no DCO trailer, as recorded by `historicalMergeMissingDCO=true`. This is a
+historical fact about already-integrated history, which is not rewritten and is
+not claimed to contain a trailer. It is distinct from the present-day mandatory
+gate: new commits require signed DCO, independent review, REUSE/SPDX and
+successful required CI.
+
+Invariants with executable assertions:
 
 | Invariant | Evidence (case file) |
 | --- | --- |
@@ -221,51 +322,21 @@ Verified invariants (executable assertions exist; results not recorded here):
 
 | Suspension and audited recovery of environment A only: the financial owner of A is denied (404, concealed) journal reads, balances, a new journal, replay, trial-balance and profit-and-loss reports, import preview and import apply; the native admin gets 423 `environment_suspended` on provisioning; environment B journal, balances, reports and idempotent replay stay exact and functional; after `recoverGroup` (`group_admin_restored`) and native-admin reactivation the same environment UUID returns, and the exact A journal, balances and idempotent replay (`replayed: true`, same journal ID) are unchanged. Suspension and recovery are invoked through `EnvironmentService::suspendGroup`/`recoverGroup`, the services behind the admin enablement and `/recover` routes, because the harness authenticates only the two synthetic users over HTTP; the HTTP admin routes are covered in `saas-lifecycle.php` and `saas-access.php` | `tests/integration/saas-native-subadmin.php` (cases "instance admin suspends only environment A" through "recovered A journals remain unchanged after replay"; continuation of #154) |
 
-Observed integrated CI (reported, not re-run here): PR #235 (head
-`39be3cf95473358817659bb32b4ddb72d139e9f2`, merge
-`fee9f9dcfc1d75236f9e1ce17ae438b92ea8eada`) and PR #227 (head
-`619e2ae2fa33a2e0d94349e4d0f451d26dbcea31`, merge
-`aad83b75817527b2e9b7a63012303206bba30db1`). The suspension/recovery
-assertions added above are **executable but NOT RUN** in this handoff; they
-count as evidence only after a real CI run of the exact integrated revision.
-The same applies to the earlier assertions in this table.
+The suspension/recovery, company-identity and fiscal-draft assertions are
+executable assertions that count as evidence through the required CI job
+results for the exact integrated revision. Optional fiscal draft cases in
+`saas-native-subadmin.php` and `saas-access.php` run only with
+`LF_WITH_EXTENSIONS=1` and the optional app installed; the `integrated` job is
+wired to provide both. A skipped case is never recorded as passed.
 
-Static re-audit against main `ff0cac83fd5aacdf1be6612caad539292d2dab2b`
-(integrated PRs #227, #235 and #239; #239 head
-`d661570b662712875f1a30f2b13fb29c3aa5ca2a`, merge
-`15fa0f03abd11a7e787d2a4253da53633cb04393`). This was source inspection only;
-no test or CI job was run for it, so every row above and below remains **NOT
-RUN** for that revision. Findings: the cross-environment, suspension, group
-removal and recovery assertions listed above are present in
-`tests/integration/saas-native-subadmin.php`, and multiple workspaces inside
-one environment are exercised by `tests/integration/saas-access.php` (A1/A2),
-so no duplicate assertion was added. The upgrade fixtures cannot populate
-SaaS environments, workspaces, bindings or grants before upgrade, because those
-tables do not exist in the historical schema; the post-upgrade check only
-asserts they stay empty. Preservation of populated SaaS state across a schema
-upgrade therefore remains **missing**, as does any recorded per-database
-result.
+Remaining before parent #11 can close: CI on the integrated main revision that
+contains the newly authored assertions, client-side stale-context attribution
+(browser shard), REUSE/SPDX and independent review results.
 
-Still **missing** and not claimed: optional fiscal draft suspension coverage
-requires the optional app to be installed (`saas-access.php` covers it only when
-present; a missing optional app is not a passing test); fresh and historical
-schema upgrade preservation on SQLite, PostgreSQL and MariaDB needs observed
-`tests/ci/upgrade-saas-*.php` results; invitation expiry/revocation and stale
-selected-context confirmation per case.
-
-Remaining evidence to be located or added and run (status **missing**, not
-claimed here): per-environment distinct owners, journals and balances and
-cross-environment denial now have executable assertions (see table; results
-NOT RUN until observed in CI); suspension (423) denial across reads, writes, imports, reports
-and the optional fiscal draft feature when installed; invitation expiry and
-revocation (see `saas-access.php`, `saas-lifecycle.php`, to be confirmed per
-case); stale selected-context denial (see
-`tests/e2e/saas-finance-request-context.spec.mjs`); group delete-and-recreate
-without identity hijack (`saas-group-delete.php`); fresh and historical
-upgrade preservation of IDs, grants, balances and review flags on SQLite,
-PostgreSQL and MariaDB (`tests/ci/upgrade-saas-*.php`); legacy ambiguity
-remaining review-only. Parent #11 stays open until each is verified on one
-revision with the required CI jobs.
+Handoff version: `governance-handoff.v1`, tested base revision
+`b1b66f7b4ebd4b218eabbabe39a92c340b200491`. The invariants above are the
+published ownership and authorization contract for the currency, accounting
+and extension domains.
 
 ### Explicit financial environment selection
 

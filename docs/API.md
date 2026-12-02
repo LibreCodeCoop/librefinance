@@ -42,14 +42,14 @@ Resposta 201: conta criada com saldo inicial zero; moeda herdada do espaço.
 Classes: asset, liability, equity, revenue, expense. Código é único por espaço.
 
 ### Hierarquia de contas e modelos
-Toda conta tem `kind` (`leaf` = lançável, padrão; `group` = agrupador sem lançamentos) e `parent_id` (`null` na raiz). Contas planas existentes continuam folhas lançáveis sem pai; nenhuma é convertida implicitamente. `GET /spaces/{id}/accounts` inclui `kind`, `parent_id` e `rollup_minor`: para folhas é o próprio saldo; para grupos é a soma exata (inteiros em unidades menores) das folhas descendentes, sem contar pai e filhos duas vezes.
+Toda conta tem `kind` (`leaf` = lançável, padrão; `group` = agrupador sem lançamentos) e `parent_id` (`null` na raiz). Contas planas existentes continuam folhas lançáveis sem pai; nenhuma é convertida implicitamente. `GET /spaces/{id}/accounts` inclui `kind`, `parent_id` e `rollup_minor`: para folhas é o próprio saldo; para grupos é a soma exata (inteiros em unidades menores) das folhas descendentes, sem contar pai e filhos duas vezes. Quando o total está dentro da faixa de inteiros de 64 bits do servidor, `rollup_minor` é esse inteiro (em JavaScript, o número JSON perde precisão acima de 2^53). Quando o total está fora dessa faixa, `rollup_minor` é `null`: isso não significa zero nem ausência de saldo e não deve ser convertido em 0. `rollup_minor_exact` traz sempre o valor exato com sinal como string decimal de unidades menores e é o campo autoritativo; clientes que precisam de saldos exatos devem usar `rollup_minor_exact`.
 
 - `POST /spaces/1/accounts` aceita também `kind` (`leaf`|`group`) e `parentId`. O pai deve ser um grupo ativo do mesmo espaço e da mesma classe; grupos não podem ser contas bancárias.
-- `PUT /spaces/1/accounts/{accountId}/kind` `{"kind":"group"}`: só uma folha ativa sem nenhuma referência (lançamento, banco, categoria, importação) vira grupo (409 `account_in_use`); um grupo só volta a folha sem filhos (`account_has_children`).
-- `PUT /spaces/1/accounts/{accountId}/parent` `{"parentId":7}` ou `{"parentId":null}` (raiz). Rejeita ciclo (`hierarchy_cycle`), pai folha (`parent_not_group`), classe diferente (`parent_class_mismatch`), pai de outro espaço ou inativo (`invalid_parent`) e profundidade acima de 8 (`hierarchy_too_deep`).
-- Lançamentos em grupos são rejeitados (`account_not_postable`). Um grupo só pode ser inativado quando todos os seus filhos já estão inativos (basta inativar os filhos); com filho ativo a resposta é `account_has_children`. A exclusão continua bloqueada enquanto existir qualquer filho, ativo ou inativo, até que os vínculos sejam removidos. As proteções de referência existentes continuam valendo.
-- Um `apply` que cria contas torna o mesmo `previewHash` obsoleto (422 `preview_stale`), pois o livro mudou; um `apply` sem efeito não cria nada e o `digest` continua válido enquanto o livro não mudar. O planejador pode retornar 422 `template_code_conflict` antes da checagem do digest. O digest é vinculado ao espaço, e `confirmed` só aceita o literal JSON `true`; grupos inativos não recebem novos filhos (`invalid_parent`).
-- `GET /spaces/1/account-templates` (leitura de contas) lista modelos sintéticos embutidos. `POST /spaces/1/account-templates/{templateId}/preview` (gestão de contas) não grava e devolve `create`, `unchanged` e `digest`. `POST /spaces/1/account-templates/{templateId}/apply` `{"previewHash":"<digest>","confirmed":true}` recalcula a prévia na transação (422 `preview_stale` se o livro mudou; 422 `confirmation_required` sem confirmação) e cria somente contas ausentes. Repetir não cria nada; um código existente com classe/tipo/banco diferentes rejeita o modelo (422 `template_code_conflict`). Nenhum lançamento ou saldo é alterado.
+- `PUT /spaces/1/accounts/{accountId}/kind` `{"kind":"group"}`: só uma folha ativa sem nenhuma referência (lançamento, banco, categoria, importação) vira grupo (409 `account_in_use`); uma conta bancária nunca vira grupo, mesmo com extratos (422 `invalid_group_account`, verificado antes das referências); um grupo só volta a folha sem filhos (`account_has_children`).
+- `PUT /spaces/1/accounts/{accountId}/parent` `{"parentId":7}` ou `{"parentId":null}` (raiz); o campo `parentId` é obrigatório e sua ausência é rejeitada (422 `invalid_parent`), sem mover a conta para a raiz. Rejeita ciclo (`hierarchy_cycle`), pai folha (`parent_not_group`), classe diferente (`parent_class_mismatch`), pai de outro espaço ou inativo (`invalid_parent`) e profundidade acima de 8 (`hierarchy_too_deep`). A conta movida precisa estar ativa: uma conta de origem inativa retorna 404 `account_not_found` sem alterar o pai. Para mover um filho inativo (por exemplo, antes de excluir um grupo), reative-o primeiro e, se necessário, reative antes o grupo atual dele.
+- Lançamentos em grupos são rejeitados (`account_not_postable`). Um grupo só pode ser inativado quando todos os seus filhos já estão inativos (inative os filhos elegíveis ou mova os filhos ativos para fora do grupo; um filho com saldo diferente de zero não pode ser inativado e retorna `account_has_balance`); com filho ativo a resposta é `account_has_children`. A exclusão continua bloqueada enquanto existir qualquer filho, ativo ou inativo, até que os vínculos sejam removidos. As proteções de referência existentes continuam valendo.
+- Um `apply` que cria contas torna o mesmo `previewHash` obsoleto (422 `preview_stale`), pois o livro mudou; um `apply` sem efeito não cria nada e o `digest` continua válido enquanto o livro não mudar. O planejador pode retornar 422 `template_code_conflict` antes da checagem do digest. O digest cobre apenas as contas do modelo que já existem e seus ancestrais, não o livro inteiro: mudanças em contas não relacionadas (por exemplo, uma nova conta raiz) não o invalidam, enquanto inativar ou mover um pai dentro desse escopo gera 422 `preview_stale`. O digest é vinculado ao espaço, e `confirmed` só aceita o literal JSON `true`; grupos inativos não recebem novos filhos (`invalid_parent`).
+- `GET /spaces/1/account-templates` (leitura de contas) lista modelos sintéticos embutidos. `POST /spaces/1/account-templates/{templateId}/preview` (gestão de contas) não grava e devolve `create`, `unchanged` e `digest`. `POST /spaces/1/account-templates/{templateId}/apply` `{"previewHash":"<digest>","confirmed":true}` recalcula a prévia na transação (422 `preview_stale` se mudou algo coberto pelo digest, isto é, as contas do modelo já existentes e seus ancestrais; 422 `confirmation_required` sem confirmação) e cria somente contas ausentes. Um apply que cria contas torna o mesmo `previewHash` obsoleto: após um resultado incerto (por exemplo, resposta perdida), solicite uma nova prévia antes de tentar de novo, pois reenviar o digest anterior pode devolver `preview_stale`. Inspecione a lista `create` da nova prévia e confirme apenas as adições que ainda restarem: repetir é um no-op somente quando essa lista estiver vazia (se o apply anterior não foi confirmado, a lista ainda traz as contas a criar). Um código existente com classe/tipo/banco diferentes rejeita o modelo (422 `template_code_conflict`). Nenhum lançamento ou saldo é alterado.
 - Erros de validação novos usam HTTP 422 com `{"error":"<código>"}`; leitura exige `accounts.read` e escrita `accounts.manage`, verificadas no servidor.
 
 ## Lançamento
@@ -92,10 +92,23 @@ Kind é customer, vendor ou both. Tax ID é um identificador cadastral, não uma
 `GET /spaces/1/items?afterId=0` lista de forma paginada.
 `POST /spaces/1/items`:
 `{"sku":"SERV-001","name":"Serviço sintético","kind":"service","unitPriceMinor":25000,"description":"Descrição"}`
-Resposta 201: objeto de item com id, sku, name, kind, unit_price_minor, currency e active.
+Resposta 201: objeto de item com id, sku, name, kind, unit_price_minor, currency, active, unit_code, unit_label, sale_price_minor, purchase_price_minor e pricing_mapping (somente leitura, `catalog-item-pricing.v1`).
 `PUT /spaces/1/items/{itemId}`: atualização com sku, name, kind, unitPriceMinor, description e active.
 
-Preços são inteiros em centavos (BRL) no domínio atual, inclusive zero. Estoque, tabelas de preços, unidades de medida e descontos ainda não estão presentes. Os módulos opcionais de fatura comercial e regras genéricas de imposto estão disponíveis, mas não equivalem a controle fiscal certificado ou emissão de nota.
+Unidade e preços separados (mapeamento `catalog-item-pricing.v1`), todos opcionais em `POST` e `PUT`:
+`unitCode` (até 16 caracteres `A-Z 0-9 . _ -`, normalizado para maiúsculas), `unitLabel` (texto aparado de até 40 pontos de código Unicode, sem caracteres de controle),
+`salePriceMinor` e `purchasePriceMinor` (inteiros em centavos, 0 a 9000000000000, na moeda do espaço).
+`unitPriceMinor` continua sendo o preço legado e obrigatório; não é copiado para os preços de venda/compra.
+Semântica: `null` na resposta significa ausente (itens anteriores à migração permanecem com `null`); `0` é gratuito explícito.
+No `PUT`, para os quatro campos, chave omitida preserva o valor armazenado e `null` explícito limpa o valor.
+`unitCode` e `unitLabel` são definidos por strings (texto em branco limpa a unidade para `null`); um valor que não seja string
+(número, booleano, lista) ou fora das regras acima retorna 422 `invalid_unit_code` ou `invalid_unit_label`.
+`salePriceMinor` e `purchasePriceMinor` são definidos por inteiros; strings, decimais, negativos e valores acima do limite
+retornam 422 `invalid_sale_price` ou `invalid_purchase_price`.
+Editar o catálogo não altera linhas de documentos já emitidos, que guardam seus próprios valores. Leitura exige `items.read`;
+escrita exige `items.manage` (403 sem permissão). SKU duplicado retorna 409 `sku_conflict`.
+
+Preços são inteiros em centavos (BRL) no domínio atual, inclusive zero. Estoque, tabelas de preços e descontos ainda não estão presentes. Os módulos opcionais de fatura comercial e regras genéricas de imposto estão disponíveis, mas não equivalem a controle fiscal certificado ou emissão de nota.
 
 ## Extratos bancários
 `GET /spaces/{spaceId}/transactions?bankAccountId=1&status=pending&from=2026-11-01&through=2026-11-30` consulta movimentações importadas no espaço autorizado. As datas de lançamento do extrato (`booking_date`) são inclusivas e independentes: omita `from` ou `through` para deixar o respectivo limite aberto. Use datas ISO gregorianas (`YYYY-MM-DD`); datas inválidas ou intervalo invertido retornam 422.
@@ -267,6 +280,16 @@ disponível e a ausência de sugestões não autoriza criar um novo lançamento.
 
 `GET /spaces/{spaceId}/invoices` aceita `issueFrom` e `issueThrough` como limites inclusivos opcionais em datas ISO gregorianas (`YYYY-MM-DD`). O filtro restringe a data de emissão (`issue_on`) antes da paginação e é combinado com kind, status e cursor. Datas inválidas ou intervalo invertido retornam o erro `invalid_invoice_period` (422).
 
+#### Draft correction and removal
+
+Both operations require the `invoice.manage` capability in the workspace, only apply to documents in `draft` status, and carry the revision the client displayed (`expectedVersion`, the `version` returned by `GET /spaces/{spaceId}/invoices/{invoiceId}`).
+
+- `PUT /spaces/{spaceId}/invoices/{invoiceId}` accepts `expectedVersion`, `contactId`, `issueOn`, `dueOn`, `country`, optional `region`, `lines` and optional `customFields`, validated exactly as on creation (party, dates, currency, lines, tax snapshots). The totals are recomputed from the validated lines. The number, kind and ID never change. The response contains the new `version`. A stale revision returns `invoice_concurrent_change` (409) and invalid data returns 422, both before any write. An audit entry `invoice.draft_updated` is recorded.
+- `DELETE /spaces/{spaceId}/invoices/{invoiceId}?expectedVersion=N` removes the draft from the active worklist. Nothing is physically deleted: the row becomes an audited tombstone (`status` `removed`, audit `invoice.draft_removed`) that keeps its ID, number (which stays reserved), lines and history, and is still readable by ID. Removed documents are excluded from `GET /spaces/{spaceId}/invoices` (including `status=draft` and `status=attention`) and can no longer be edited, issued or removed. Obligation, allocation, journal-claim or settlement evidence blocks removal with `invoice_has_dependents` (409).
+- Issued, partially paid, paid or removed documents are refused with `invoice_not_draft` (409); an unknown actor or workspace follows the usual authorization errors.
+- `POST /spaces/{spaceId}/invoices/{invoiceId}/issue` accepts an optional `expectedVersion`. When supplied, it must equal the draft's current revision (the one the approver reviewed); otherwise `invoice_concurrent_change` (409) is returned and nothing is written. A document that is not a draft when the request starts (removed or otherwise no longer a draft) returns `invoice_not_draft` (409); the status is checked before the revision, so a stale `expectedVersion` does not change that. A removal or edit committed during the request, after the read and before the conditional update, returns `invoice_concurrent_change` (409) and nothing is written. Clients should reload on `invoice_concurrent_change` and retry only if the document is still a draft and the new revision has been reviewed, and stop on `invoice_not_draft`. Issuing creates the obligation once and posts no journal entry. A database lock timeout or deadlock against a competing writer (including PostgreSQL SQLSTATE `55P03`) is reported after rollback as `invoice_concurrent_change`. Omitting it keeps the previous behavior. The detail read (`GET .../invoices/{invoiceId}`) re-checks the header revision after reading lines and custom fields, so it never mixes revisions; if the document keeps changing it returns `invoice_concurrent_change` (409).
+- An issue and an edit or removal of the same draft are serialized by one compare-and-swap on status and version: exactly one can leave the observed revision, so no obligation is duplicated or orphaned and the ledger is not written before issuance.
+
 #### Commercial duplicate candidates (read-only)
 
 `GET /spaces/{spaceId}/invoice-duplicate-candidates` accepts either the
@@ -291,11 +314,61 @@ are not accepted. `incomplete_evidence` is distinct from `no_candidate`.
 candidate is not certification that a document is unique.
 
 `knownDocumentId` identifies only the already stored native document in
-detail mode. The current importer does not persist commercial document
-origin mappings, so `originIdentityStatus` is explicitly `unavailable`.
-Neither a reference nor a possible match asserts a source-system identity.
+detail mode. The native document ID is never an external origin identity.
+
+Optional query parameters `sourceNamespace`, `sourceCompany`, `resource` and
+`sourceRecordId` form the full origin key. They must be supplied all together
+or not at all (otherwise `422 invalid_duplicate_evidence`) and are rejected
+with `invoiceId`. `originIdentityStatus` is:
+
+- `verified_exact`: create mode; the key matches a recorded identity in this
+  workspace. `originMatch` holds `invoiceId` (native ID) and `identity`
+  (external key), kept separate. That document is reported only in
+  `originMatch`, not among the possible duplicates, and the result is shown
+  even when the party or reference evidence is incomplete.
+- `not_found`: a complete key was supplied and no identity matches.
+- `not_supplied`: no key was supplied.
+- `verified` / `unknown`: detail mode; `knownDocumentOrigin` lists the known
+  document's identities, or `unknown` when none is recorded.
+
+Every candidate has `origin` (`status` `verified` or `unknown`, plus
+`identities`), so documents without a recorded identity are explicitly
+unknown-origin. A document number or reference is never an origin identity and
+a possible match never asserts a source-system identity; `contractVersion`
+remains 1 and the new fields are additive.
 No invoice, obligation, settlement, journal, or balance is written or
 deleted. Existing invoice number uniqueness rules remain unchanged.
+
+#### Origin identities (authoritative)
+
+An origin identity is the complete key `sourceNamespace`, `sourceCompany`,
+`resource` and `sourceRecordId` within one workspace, mapped to exactly one
+native commercial document. `sourceNamespace` and `resource` are normalized to
+lower case; company and record ID are exact source values (surrounding
+whitespace trimmed). Limits: namespace 64, company 128, resource 32 and record
+ID 128 characters from a restricted ASCII set; violations return 422
+(`invalid_origin_namespace`, `invalid_origin_company`,
+`invalid_origin_resource`, `invalid_origin_record`).
+
+`POST /spaces/{spaceId}/invoices/{invoiceId}/origin-identity` (capability
+`invoice.manage`) records one identity atomically. It returns 201 for a new
+identity and 200 with `replayed: true` when the identical mapping already
+exists, including concurrent replays. Mapping an existing identity to a
+different document, or giving a document a second identity for the same
+namespace and company, returns 409 `origin_identity_conflict`; nothing is
+overwritten or merged. A document outside the workspace returns 404
+`invoice_not_found`.
+
+`GET /spaces/{spaceId}/invoice-origin-identities?sourceNamespace=&sourceCompany=&resource=&sourceRecordId=`
+(capability `invoice.read`) returns `{status: "verified", invoiceId, identity}`
+for an exact match in that workspace only. A miss, including an identity that
+exists in another workspace, returns 404 `origin_identity_not_found`.
+
+Document detail (`invoice.origin`) and list rows (`origin`) expose
+`{status: "verified"|"unknown", identities: [...]}`. Documents without a
+recorded identity, including every historical document, are `unknown`: no
+provenance is guessed or backfilled, and recording an identity never changes
+amounts, status, numbers or the append-only history of a document.
 
 In the native create dialog, Check possible duplicates opens a read-only
 review using the selected party, document number, issue date and optional
@@ -481,6 +554,25 @@ real HTTP behavior. Recording returns 200 for new and replayed quotes;
 the public legacy specification remains authoritative during the transition
 and has known discrepancies described in OPENAPI.md. Native generation
 does not change the API or replace the complete public specification yet.
+
+### Native OpenAPI group: accounts, journals, activity, movements, transfers and payment methods
+
+The same strict native generation also covers the 20 operations of
+`AccountController`, `JournalController`, `ActivityController`,
+`MovementController`, `TransferController` and `PaymentMethodController`;
+inventory, preserved semantics and remaining routes are in
+[OPENAPI.md](OPENAPI.md#grupo-nativo-contas-lançamentos-atividade-movimentações-transferências-e-formas-de-pagamento-184).
+URLs, verbs, parameter names, access rules and amounts are unchanged:
+account creation, journal posting and payment-method creation answer 201,
+every other success (including applying a movement or transfer import)
+answers 200, and errors keep the `{"error": code}` envelope with 401, 403,
+404, 409 and 422 where the existing error map returns them.
+
+Compatibility note: `GET /spaces/{spaceId}/journals` returns `created_at` as
+an integer and `reversed_journal_id` as an integer for a reversal journal and
+`null` otherwise. The controller normalizes these two fields because the
+service returns the raw database scalars; clients that already treated them
+as numbers see no change.
 
 ## Proposed versioned monetary contract
 
