@@ -86,6 +86,7 @@ const dimDialog = ref('')
 const dimDefinitionForm = ref({ code: '', label: '' })
 const dimValueForm = ref({ code: '', label: '', parentId: '', effectiveFrom: '', effectiveTo: '' })
 const dimRelabelForm = ref({ id: '', label: '', revision: 1, parentId: '' })
+const dimServerLabel = ref('')
 const dimDefinitionOptions = computed(() => dimDefinitions.value
   .map(d => ({ value: d.id, label: d.label + ' (' + d.code + ')'
     + (d.status === 'archived' ? ' · ' + t('librefinance', 'Archived') : '') })))
@@ -180,7 +181,10 @@ async function dimReload() {
 let dimWorkspaceGeneration = 0
 watch(() => activeId.value, async () => {
   dimWorkspaceGeneration++
-  dimDefinitions.value = []; dimSelected.value = ''; dimValues.value = []; dimDefinitionsNextAfterId.value = null
+  // Invalidate in-flight reads so a previous workspace's response cannot restore stale state.
+  dimDefinitionRequest++; dimValueRequest++
+  dimDefinitions.value = []; dimSelected.value = ''; dimValues.value = []
+  dimDefinitionsNextAfterId.value = null; dimNextAfterId.value = null
   dimDialog.value = ''
   if (!Number(activeId.value)) return
   await dimReload()
@@ -215,7 +219,10 @@ async function dimRun(work) {
         } catch (pageError) { dimRefreshProblem.value = dimErrorMessage(financeError(pageError)) }
         const current = dimValues.value.find(sameValue)
         if (current) {
-          dimRelabelForm.value = { id: current.id, label: current.label, revision: current.revision,
+          // Keep the manager's proposed label; show the current server label separately and
+          // adopt the refreshed revision so the next explicit save is deliberate.
+          dimServerLabel.value = current.label
+          dimRelabelForm.value = { ...dimRelabelForm.value, revision: current.revision,
             parentId: current.parentId || '' }
         } else if (!dimRefreshProblem.value) {
           // The value left the visible list (for example archived by another manager): never keep a stale revision.
@@ -247,6 +254,7 @@ function openDimensionRelabel(value) {
   if (dimWorking.value) return
   dimRelabelForm.value = { id: value.id, label: value.label, revision: value.revision,
     parentId: value.parentId || '' }
+  dimServerLabel.value = ''
   dimProblem.value = ''
   dimDialogGeneration++
   dimDialog.value = 'relabel'
@@ -434,6 +442,8 @@ const toggleDimensionArchive = value => dimRun(async () => {
         <NcTextField v-model="dimValueForm.label" :label="t('librefinance', 'Name')" maxlength="200" required />
         <LfSelect id="lf-dimension-value-parent" v-model="dimValueForm.parentId"
           :label="t('librefinance', 'Parent record')" :options="dimParentOptions" />
+        <NcButton v-if="dimNextAfterId" type="button" variant="tertiary" :disabled="dimWorking"
+          @click="loadDimensionValues(true)">{{ t('librefinance', 'Load more') }}</NcButton>
         <NcTextField v-model="dimValueForm.effectiveFrom" type="date" :label="t('librefinance', 'Effective date')" />
         <div class="lf-form-actions">
           <NcButton variant="tertiary" @click="dimDialog=''">{{ t('librefinance', 'Cancel') }}</NcButton>
@@ -446,6 +456,7 @@ const toggleDimensionArchive = value => dimRun(async () => {
       <form class="lf-dialog-form" @submit.prevent="saveDimensionRelabel">
         <NcNoteCard v-if="dimProblem" type="error" role="alert">{{ dimProblem }}</NcNoteCard>
         <NcTextField v-model="dimRelabelForm.label" :label="t('librefinance', 'Name')" maxlength="200" required />
+        <NcNoteCard v-if="dimServerLabel" type="warning">{{ dimServerLabel }}</NcNoteCard>
         <NcNoteCard type="info">{{ t('librefinance', 'The code and hierarchy remain unchanged to protect previous entries.') }}</NcNoteCard>
         <div class="lf-form-actions">
           <NcButton variant="tertiary" @click="dimDialog=''">{{ t('librefinance', 'Cancel') }}</NcButton>

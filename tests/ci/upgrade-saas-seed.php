@@ -123,6 +123,17 @@ if ($action === 'seed') {
         $base . '/saved-reports/' . $archive['id'], null, 200,
         static fn(array $v): bool => ($v['archived'] ?? null) === true);
 
+    // Legacy catalog rows use only the historical item contract (single unit price).
+    $t->check('legacy product item with only the single unit price', $a, 'POST', $base . '/items',
+        ['sku' => 'UPG-PRD', 'name' => 'Synthetic legacy product', 'kind' => 'product',
+            'unitPriceMinor' => 1234], 201);
+    $archivedItem = $t->check('legacy service item to archive', $a, 'POST', $base . '/items',
+        ['sku' => 'UPG-SRV', 'name' => 'Synthetic legacy service', 'kind' => 'service',
+            'unitPriceMinor' => 0], 201);
+    $t->check('archive legacy service item without deletion', $a, 'PUT',
+        $base . '/items/' . $archivedItem['id'], ['sku' => 'UPG-SRV', 'name' => 'Synthetic legacy service',
+            'kind' => 'service', 'unitPriceMinor' => 0, 'active' => false], 200);
+
     $t->check('historical explicit viewer membership', $a, 'POST', $base . '/members',
         ['uid'=>$b,'role'=>'viewer'], 200);
     $t->check('historic group viewer grant', $a, 'POST', $base . '/groups',
@@ -231,6 +242,25 @@ $t->checkModule('original settlement still points to the same journal', $b, $obl
         && ($v['settlements'][0]['journal_id'] ?? null) === $receiptId
         && ($v['settlements'][0]['amount_minor'] ?? null) === 12345
         && ($v['settlements'][0]['paid_on'] ?? null) === $date);
+$t->check('legacy catalog items keep original fields and gain only missing (null) unit and prices', $b,
+    'GET', $base . '/items', null, 200, static function (array $v): bool {
+        $rows = array_column($v['items'] ?? [], null, 'sku');
+        $product = $rows['UPG-PRD'] ?? [];
+        $service = $rows['UPG-SRV'] ?? [];
+        $missing = static fn(array $r): bool => array_key_exists('unit_code', $r) && $r['unit_code'] === null
+            && array_key_exists('unit_label', $r) && $r['unit_label'] === null
+            && array_key_exists('sale_price_minor', $r) && $r['sale_price_minor'] === null
+            && array_key_exists('purchase_price_minor', $r) && $r['purchase_price_minor'] === null
+            && ($r['pricing_mapping'] ?? null) === 'catalog-item-pricing.v1';
+        return count($v['items'] ?? []) === 2
+            && ($product['name'] ?? null) === 'Synthetic legacy product'
+            && ($product['kind'] ?? null) === 'product'
+            && ($product['unit_price_minor'] ?? null) === 1234
+            && ($product['active'] ?? null) === true && $missing($product)
+            && ($service['kind'] ?? null) === 'service'
+            && ($service['unit_price_minor'] ?? null) === 0
+            && ($service['active'] ?? null) === false && $missing($service);
+    });
 $t->checkModule('report catalog preserves configuration and excludes the archived report', $b, $reports,
     'GET', $base . '/saved-reports', null, 200,
     static fn(array $v): bool => count($v['reports'] ?? []) === 1

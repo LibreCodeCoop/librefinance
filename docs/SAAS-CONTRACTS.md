@@ -139,29 +139,41 @@ foi ativado antes da confirmação do servidor.
 
 ## Integrated qualification handoff (contract v1, issue #154)
 
-Audited source revision: `34567885083a275b4106d3dc6187a1f0fcfa31dc`
-(main), with integrated PRs #235 (head
-`39be3cf95473358817659bb32b4ddb72d139e9f2`, merge
-`fee9f9dcfc1d75236f9e1ce17ae438b92ea8eada`), #239 (head
-`d661570b662712875f1a30f2b13fb29c3aa5ca2a`, merge
-`15fa0f03abd11a7e787d2a4253da53633cb04393`), #227 (head
-`619e2ae2fa33a2e0d94349e4d0f451d26dbcea31`, merge
-`aad83b75817527b2e9b7a63012303206bba30db1`) and #246 (head
-`0cf72901b7a1f7d1c88c5a6f76fd9c942868358b`, merge
-`561d00e15c3d6257e1d48a3d1bb3df2505b3cabd`). This is a static source audit
-plus the assertions added by the #154 change set. It records which executable
-cases exist; it does **not** record that any of them ran. Every CI job result
-below is **NOT RUN / unrecorded** until real CI output for the exact integrated
-revision exists. Closed child issues are not qualification.
+Integrated revision: `6f227bf090506fc1940a314a69a6553a41d7a36f` (main), with
+eight integrated PRs (head / merge commit):
 
-Status vocabulary: **verified** = an executable assertion exists in source
-(execution still unrecorded); **missing** = no assertion; **blocked** =
-requires an environment that is not guaranteed (optional app, supported
-historical source).
+| PR | Head | Merge commit |
+| --- | --- | --- |
+| #241 (external contribution) | `11b8429680d554bf85c95c5e3566bd51d2dfd8d4` | `4b8134f4a7bf05e5ac2d0d27a9db7576afc23172` |
+| #235 | `39be3cf95473358817659bb32b4ddb72d139e9f2` | `fee9f9dcfc1d75236f9e1ce17ae438b92ea8eada` |
+| #239 | `d661570b662712875f1a30f2b13fb29c3aa5ca2a` | `15fa0f03abd11a7e787d2a4253da53633cb04393` |
+| #227 | `619e2ae2fa33a2e0d94349e4d0f451d26dbcea31` | `aad83b75817527b2e9b7a63012303206bba30db1` |
+| #246 | `0cf72901b7a1f7d1c88c5a6f76fd9c942868358b` | `561d00e15c3d6257e1d48a3d1bb3df2505b3cabd` |
+| #253 | `44a4c98e3da3fd2a247f9bec27e83bc78f6c2b3e` | `713825148e4c85a67c17cbb8cec1d822ce930ebd` |
+| #261 | `1eda357e22b5de8ae51833c112d7f2c64f2efbf5` | `646dd9dfbc6068f47ff39eac74a1cf79c10db3f2` |
+| #262 | `f0c12183a9f8bd053ac0df839ba7fbe637601c5b` | `6f227bf090506fc1940a314a69a6553a41d7a36f` |
+
+This section records the executable cases in source and the CI run the
+coordinator supplied for this revision, CI run `46740557307`. That run was
+supplied by the coordinator; it was not observed by the author of this
+document, who only read source and ran no tests. Per-job results are
+coordinator-supplied; any result not supplied is **unrecorded** and is never
+read as passed. History only: an earlier handoff targeted revision
+`646dd9dfbc6068f47ff39eac74a1cf79c10db3f2` with run `46729366728`; it is no
+longer the current evidence. Closed child issues are not qualification.
+
+DCO state (open item): the merges of #241, #246 and #253 carry
+`historicalMergeMissingDCO=true`. This handoff does not claim signed DCO for
+those merges. Fixing it needs git history or CI changes outside this document.
+
+Status vocabulary: **verified** = an executable assertion exists in source for
+this revision; **wired** = the required CI job is configured to run the case,
+and a pass is confirmed only by that job's result in the run; **missing** = no
+assertion; **blocked** = requires an environment that is not guaranteed.
 
 | # | Parent criterion | Case files and cases | Status |
 | --- | --- | --- | --- |
-| 1 | Reconcile requirements against contracts; record revision and evidence | This section; `34567885083a275b4106d3dc6187a1f0fcfa31dc` | verified (document); CI results unrecorded |
+| 1 | Reconcile requirements against contracts; record revision and evidence | This section; `6f227bf090506fc1940a314a69a6553a41d7a36f` | verified (document); per-job results as listed below |
 | 2a | Two environments retain distinct journals, balances, memberships | `saas-native-subadmin.php`: "native admin B creates a separately owned workspace in B" through "denied cross-environment attempts leave B balances unchanged" | verified; execution unrecorded |
 | 2b | Multiple workspaces in one environment keep distinct legal identities | `saas-access.php`: "A1 lists only its own company identity", "A2 lists only its separate international company identity" | verified; execution unrecorded |
 | 2c | Legal identity and effective restrictions distinct across environments | `saas-native-subadmin.php`: "book A owner creates its legal company" through "book A restriction state is restored" (own-company listing, cross-environment company read/create 404, `imports.enabled` restricted in A only); restrictions also in `saas-access.php` policy cases | verified; execution unrecorded (added by #154) |
@@ -170,11 +182,11 @@ historical source).
 | 3b | Group removal and recovery: reads, writes, reports, imports | `saas-native-subadmin.php`: "removed financial owner ..." and "restored group membership ..." cases; `saas-group-delete.php` for delete and recreate | verified; execution unrecorded |
 | 3c | Cross-workspace denial: reads, writes, reports, imports | `saas-native-subadmin.php` cross-environment block (404, both directions) | verified; execution unrecorded |
 | 3d | Invitation expiry and revocation | `saas-access.php` (expired accepted grant denied without cleanup job; revocation and stale revision rejected) | present; execution unrecorded |
-| 3e | Stale selected context | `tests/e2e/saas-finance-request-context.spec.mjs`, `tests/frontend/finance-request-context.test.mjs` | present; execution unrecorded |
-| 3f | Optional fiscal draft: ownership, policy | `saas-access.php` (when `LF_WITH_EXTENSIONS=1`) | verified only if the optional app is installed; otherwise **blocked / NOT RUN**. A skip is never a pass |
-| 3g | Optional fiscal draft under suspension and group removal | `saas-native-subadmin.php`, gated on `LF_WITH_EXTENSIONS=1`: list and create 404 for suspended A and removed owner, B drafts functional, recovery restores the same draft list | verified in source; **NOT RUN** without the optional app (added by #154) |
-| 4 | Fresh and historical upgrade preserves IDs, ownership, grants, balances, review flags | `tests/ci/upgrade-saas-seed.php`, `tests/ci/upgrade-saas-snapshot.php` (see below) | verified for the pinned pre-SaaS source; post-SaaS historical upgrade blocked (no supported source) |
-| 5 | Versioned handoff; concrete defects; close conditions | This section | published; no concrete defect found by static audit |
+| 3e | Stale selected context | Server side, `saas-access.php`: N05 context cases ("N05 dual-grant actor cannot read B in A context", "N05 dual-grant actor cannot write B in A context", "dual-grant actor can read B in B context") cover a mismatched selection for an authorized workspace; "stale A context: ..." cases (added by #154, after "A2 revocation preserves B viewer access in A1") cover a revoked grant under the selected context A: revoked A2 read and write 404, still authorized A1 200, A2 journal unchanged for its owner. N07/N08 cover revocation without a selected context. Server-side enforcement is verified in source (`saas-access.php:1323-1328` plus the N05 cases at lines 1273-1278). The `integrated` job sets `LF_RUN_PLAYWRIGHT=0`. Client-side stale context is **not proven end to end**: `tests/e2e/saas-finance-request-context.spec.mjs` and `tests/frontend/finance-request-context.test.mjs` exist, but no executed result for either is recorded; this is an open item | server side verified in source; client-side not proven (open) |
+| 3f | Optional fiscal draft: ownership, policy | `saas-access.php` (when `LF_WITH_EXTENSIONS=1`) | wired; pass confirmed only by the run job result. `.github/workflows/finance-integration.yml` sets `LF_NFSE_SOURCE` (lines 125 and 263); `tests/ci/smoke.sh` (lines 41-45) sets `LF_WITH_EXTENSIONS=1` when `LF_NFSE_SOURCE` is set. A skip is never a pass |
+| 3g | Optional fiscal draft under suspension and group removal | `saas-native-subadmin.php`, gated on `LF_WITH_EXTENSIONS=1`: list and create 404 for suspended A and removed owner, B drafts functional, recovery restores the same draft list | wired; pass confirmed only by the run job result, through the same `LF_NFSE_SOURCE` / `LF_WITH_EXTENSIONS=1` path as 3f. A skip is never a pass |
+| 4 | Fresh and historical upgrade preserves IDs, ownership, grants, balances, review flags | Historical (pinned pre-SaaS source `192bfb0b`): `tests/ci/upgrade-saas-seed.php` seeds balances (post lines ~71-75, 137) and `tests/ci/upgrade-saas-snapshot.php` compares every historical row of the core tables (lines 14, 35-63: IDs, grants in `lf_members`/`lf_group_grants`, accounts, journals, postings, companies), requires populated expected counts (lines 17-33) and, after upgrade, requires empty SaaS tables (lines 69-74). Fresh: `check-saas-*-schema.php` | verified in source for the supported historical path, pre-SaaS source `192bfb0b`, which the upgrade-import job runs for pgsql, sqlite and mariadb with `LF_UPGRADE_SCENARIO=saas`; the snapshot asserts populated expected counts and row-for-row equality (lines 14-67) and empty SaaS ownership tables after upgrade (lines 69-74). No populated post-SaaS source exists and no migration is allocated. Job results as listed below; no post-SaaS source revision or migration is identified or allocated |
+| 5 | Versioned handoff; close conditions | This section | published; open items are listed under "Remaining open items" below |
 
 Upgrade criterion. The pinned pre-SaaS source `192bfb0b` has no SaaS tables, so
 populating SaaS rows before upgrade is impossible and not required.
@@ -186,16 +198,42 @@ is inferred and nothing is split or reassigned. A post-SaaS historical upgrade
 would need a concrete supported source revision and a later migration; none is
 identified or allocated.
 
-Per-database results (**unrecorded until observed in CI**):
+Multi-workspace evidence reviewers should read (not repeated elsewhere):
+`saas-access.php` "A grants B operator in A2 while B remains viewer in A1",
+"A2 operator does not elevate B viewer role in A1", "A2 revocation preserves B
+viewer access in A1", and the pagination and "tenant B enumeration never sees
+A paginated books" cases; `saas-native-subadmin.php` for two environments.
 
-| Path | SQLite | PostgreSQL | MariaDB |
-| --- | --- | --- | --- |
-| Fresh install | unrecorded | unrecorded | unrecorded |
-| Historical upgrade | unrecorded | unrecorded | unrecorded |
+Per-job results. CI run `46740557307` is the coordinator-supplied run for this
+revision; it was not observed by the author. No per-job result was supplied
+with the task input, so every job below is **unrecorded**. Recording a job
+requires the coordinator to supply its result from the run.
 
-Required integrated CI jobs, independent review, REUSE/SPDX and signed DCO are
-all **NOT RUN / unrecorded** for this revision. **The parent cannot close until
-they are confirmed on this revision.**
+| Job | Status |
+| --- | --- |
+| `LibreFinance integrated CI` (aggregate) | unrecorded |
+| `contracts` | unrecorded |
+| `core-only` | unrecorded |
+| `upgrade-import` (SQLite, PostgreSQL, MariaDB; `LF_UPGRADE_SCENARIO=saas`) | unrecorded |
+| `integrated`: installed Nextcloud + NFS-e draft app cases (`LF_NFSE_SOURCE`, `LF_WITH_EXTENSIONS=1`) | wired; unrecorded |
+| Chromium browser shards (include `saas-finance-request-context.spec.mjs`) | unrecorded |
+| Frontend unit tests (`finance-request-context.test.mjs`) | unrecorded |
+| REUSE/SPDX | not evidenced |
+| Independent review | not evidenced |
+
+Regression surface review: every case name cited above exists in
+`tests/integration/saas-access.php` and
+`tests/integration/saas-native-subadmin.php` (spot-checked in source), so no
+test edits were made. `tests/ci/upgrade-saas-seed.php` and
+`tests/ci/upgrade-saas-snapshot.php` already assert IDs, grants, balances and
+review flags and are unchanged.
+
+Remaining open items: client-side stale-context results (the Playwright spec
+and the frontend unit test have no recorded executed result), signed DCO of
+the historical merges of #241, #246 and #253, REUSE/SPDX and independent
+review. This handoff does not claim qualification. **The parent closes only
+when all its criteria and the required integrated CI are confirmed on this
+exact revision, `6f227bf090506fc1940a314a69a6553a41d7a36f`.**
 
 Invariants for the currency, accounting and extension domains:
 
@@ -243,13 +281,12 @@ Existing `/api/spaces` identifiers, audit history, posted balances, URLs and opt
 
 ### Governance handoff v1 evidence detail (#154)
 
-Revision `34567885083a275b4106d3dc6187a1f0fcfa31dc`; integrated PRs #235, #239,
-#227 and #246 (see the table above). Source inspection only: no test was
-executed to produce this section and all CI results are **NOT RUN /
-unrecorded**. A closed child issue is not evidence. A missing optional app is
-not a passing test.
+Revision `6f227bf090506fc1940a314a69a6553a41d7a36f`; integrated PRs #241, #235,
+#239, #227, #246, #253, #261 and #262 (see the table above). Coordinator-supplied
+CI run: `46740557307`; per-job results are recorded only as supplied. A closed
+child issue is not evidence. A missing optional app is not a passing test.
 
-Invariants with executable assertions (results not recorded here):
+Invariants with executable assertions:
 
 | Invariant | Evidence (case file) |
 | --- | --- |
@@ -263,16 +300,15 @@ Invariants with executable assertions (results not recorded here):
 | Suspension and audited recovery of environment A only: the financial owner of A is denied (404, concealed) journal reads, balances, a new journal, replay, trial-balance and profit-and-loss reports, import preview and import apply; the native admin gets 423 `environment_suspended` on provisioning; environment B journal, balances, reports and idempotent replay stay exact and functional; after `recoverGroup` (`group_admin_restored`) and native-admin reactivation the same environment UUID returns, and the exact A journal, balances and idempotent replay (`replayed: true`, same journal ID) are unchanged. Suspension and recovery are invoked through `EnvironmentService::suspendGroup`/`recoverGroup`, the services behind the admin enablement and `/recover` routes, because the harness authenticates only the two synthetic users over HTTP; the HTTP admin routes are covered in `saas-lifecycle.php` and `saas-access.php` | `tests/integration/saas-native-subadmin.php` (cases "instance admin suspends only environment A" through "recovered A journals remain unchanged after replay"; continuation of #154) |
 
 The suspension/recovery, company-identity and fiscal-draft assertions are
-**executable but NOT RUN** in this handoff; they count as evidence only after a
-real CI run of the exact integrated revision. Optional fiscal draft cases in
+executable assertions that count as evidence through the required CI job
+results for the exact integrated revision. Optional fiscal draft cases in
 `saas-native-subadmin.php` and `saas-access.php` run only with
-`LF_WITH_EXTENSIONS=1` and the optional app installed; otherwise they are
-recorded as not run, never as passed.
+`LF_WITH_EXTENSIONS=1` and the optional app installed; the `integrated` job is
+wired to provide both. A skipped case is never recorded as passed.
 
-Remaining before parent #11 can close (no code defect identified): observed CI
-results for fresh and historical upgrade on SQLite, PostgreSQL and MariaDB; a
-CI run with the optional fiscal app installed; invitation, stale-context and
-group delete/recreate case results; independent review; REUSE/SPDX; signed DCO.
+Remaining open items before parent #11 can close: client-side stale-context
+results, signed DCO of the historical merges of #241, #246 and #253,
+REUSE/SPDX and independent review.
 
 ### Explicit financial environment selection
 

@@ -90,6 +90,53 @@ desses metadados, nulabilidade, limites e demais restrições do contrato
 público deve ser verificada antes do corte final. Não alteramos URLs,
 envelopes, métodos nem autenticação para acomodar o extrator.
 
+### Grupo nativo: importação bancária, relatórios, importação de origem e inventário (#186)
+
+Os controllers `BankingController`, `ReportController`,
+`SavedReportController`, `ImportController` e `InventoryController`
+declaram `#[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]`, PHPDoc de parâmetros
+e tipos de resposta `LibreFinance<Domínio><Forma>` em
+`lib/ResponseDefinitions.php` (`LibreFinanceBank*`, `LibreFinanceReport*`,
+`LibreFinanceLedger*`, `LibreFinanceSavedReport*`, `LibreFinanceImport*`,
+`LibreFinanceInventory*`; o erro compartilhado é `LibreFinanceError`).
+Código PHP executável, URLs, métodos, nomes de parâmetros e regras de acesso
+não mudaram. As 22 operações do grupo são: banking (6: providers,
+transactions, transfers, imports/preview, imports, match), relatórios (6:
+profit-loss, trial-balance, cash-flow, general-ledger, export e journal),
+relatórios salvos (5), importação de origem (4: source-accounts, coverage,
+preview, import) e inventário (1: inventory-preview).
+
+O teste `tests/openapi/native-pilot.mjs` executa, em um segundo diretório
+temporário, o mesmo `generate-spec` travado sobre esses cinco
+controllers, junto com `ApiController` e `RateHistoryController`: o
+`ResponseDefinitions.php` é compartilhado e o extrator rejeita esquemas
+não usados (`ExchangeRate*`) quando o controller de taxas não é
+varrido. As operações de taxas são excluídas das asserções do grupo, que valida o inventário de rotas (22 operações), parâmetros e
+corpo, status, campos obrigatórios das respostas, o formato de erro e a
+semântica de valores exatos (valores monetários do razão em string
+decimal, inteiros em unidades menores nos demais relatórios).
+Semânticas preservadas e documentadas:
+
+- `POST /imports` responde 201 e `POST /saved-reports` responde 201; os
+  demais sucessos respondem 200 (inclusive `POST /import` de origem).
+- O razão geral e sua exportação podem responder 409 (`ledger_report_changed`)
+  e 429 com o cabeçalho `Retry-After: 5` (`ledger_report_busy`).
+- A prévia de importação bancária devolve 200 com `fileError` e
+  `ready: false` para arquivo malformado ou não suportado.
+- O mapeamento de erros de `ReportController` não retorna 401
+  (`authentication_required` cai em 422 no código existente); isso não foi
+  alterado. O extrator pode acrescentar 401 por convenção própria.
+- Nenhuma rota do grupo devolve binário ou HTML; todas são JSON.
+
+Limites reais deste grupo: a rota
+`GET .../transactions/{transactionId}/reconciliation-candidates`
+(`ReconciliationController`) pertence ao domínio de conciliação, mas não
+está entre os arquivos adaptados aqui; permanece somente na especificação
+pública legada e deve ser adaptada antes do corte da issue #188. As
+suítes HTTP instaladas existentes continuam sendo a evidência de
+comportamento; este teste não executa respostas reais contra os esquemas.
+O `openapi.json` público e a CI não foram alterados.
+
 Nas issues #184 a #187, adaptar os controllers e tipos de cada domínio
 e validar os grupos com o extrator oficial. Usar os escopos nativos,
 incluindo administração e exclusão explícita de páginas HTML, e os tipos

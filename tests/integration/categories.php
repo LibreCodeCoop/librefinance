@@ -123,6 +123,16 @@ $expect('NUL byte in value label rejected',
     static fn()=>$dim->createDimensionValue($id,$defId,'NULV_'.$tag,"La\0bel"),'dimension_invalid_label');
 $expect('NUL byte in revised label rejected',
     static fn()=>$dim->reviseDimensionValue($id,(int)$root['id'],"Ro\0ot",null,1),'dimension_invalid_label');
+$expect('boundary NUL byte in definition label rejected',
+    static fn()=>$dim->createDimensionDefinition($id,'NULBD_'.$tag,"Project\0"),'dimension_invalid_label');
+$expect('boundary NUL byte in definition code rejected',
+    static fn()=>$dim->createDimensionDefinition($id,"NULBC_".$tag."\0",'Project'),'dimension_invalid_label');
+$expect('boundary NUL byte in value label rejected',
+    static fn()=>$dim->createDimensionValue($id,$defId,'NULBV_'.$tag,"\0Label"),'dimension_invalid_label');
+$expect('boundary NUL byte in value code rejected',
+    static fn()=>$dim->createDimensionValue($id,$defId,"NULBVC_".$tag."\0",'Label'),'dimension_invalid_label');
+$expect('boundary NUL byte in revised label rejected',
+    static fn()=>$dim->reviseDimensionValue($id,(int)$root['id'],"Root\0",null,1),'dimension_invalid_label');
 $t->record('rejected NUL label leaves value revision and label unchanged',
     $dim->resolveDimensionValue($id,$defId,(int)$root['id'])['revision']===1
     && $dim->resolveDimensionValue($id,$defId,(int)$root['id'])['label']==='Root','unchanged');
@@ -238,6 +248,9 @@ $t->check('http relabel keeps stable id and code',$a,'PUT',$base.'/dimension-val
     static fn(array $v):bool=>$v['id']===$hKid['id']&&$v['code']==='HKID_'.$tag&&$v['revision']===2);
 $t->check('http stale revision conflicts',$a,'PUT',$base.'/dimension-values/'.(int)$hKid['id'],
     ['label'=>'Stale','parentId'=>(int)$hRoot['id'],'expectedRevision'=>1],409);
+$hDefsBefore=$t->check('http list definitions before value archive',$a,'GET',$base.'/dimensions',null,200);
+$hRevBefore=0;
+foreach ($hDefsBefore['definitions'] as $candidateDef) { if ($candidateDef['id']===$hdId) { $hRevBefore=(int)$candidateDef['revision']; } }
 $t->check('http archive value',$a,'PUT',$base.'/dimension-values/'.(int)$hKid['id'].'/archive',
     ['archived'=>true,'expectedRevision'=>2],200,static fn(array $v):bool=>$v['status']==='archived');
 $t->check('http archived value resolves for historical facts',$a,'GET',
@@ -254,8 +267,11 @@ $t->check('http lookup can include archived values',$a,'GET',
 $hDefs=$t->check('http list definitions for revision',$a,'GET',$base.'/dimensions',null,200);
 $hRev=0;
 foreach ($hDefs['definitions'] as $candidateDef) { if ($candidateDef['id']===$hdId) { $hRev=(int)$candidateDef['revision']; } }
+$t->check('value archive advanced the definition revision',$a,'GET',$base.'/dimensions',null,200,
+    static fn(array $v):bool=>$hRev>$hRevBefore);
 $t->check('http stale definition archive conflicts',$a,'PUT',$base.'/dimensions/'.$hdId.'/archive',
-    ['archived'=>true,'expectedRevision'=>$hRev+100],409);
+    ['archived'=>true,'expectedRevision'=>$hRevBefore],409,
+    static fn(array $v):bool=>($v['error']??null)==='dimension_stale_revision');
 $t->check('http archive definition',$a,'PUT',$base.'/dimensions/'.$hdId.'/archive',
     ['archived'=>true,'expectedRevision'=>$hRev],200,
     static fn(array $v):bool=>$v['status']==='archived'&&$v['id']===$hdId&&$v['revision']===$hRev+1);
@@ -296,13 +312,13 @@ try {
 // Resolve the inner schema-capable connection through the public IDBConnection adapter.
 $connection=\OC::$server->get(\OCP\IDBConnection::class);
 if (method_exists($connection,'getInner')) { $connection=$connection->getInner(); }
-$migration=new \OCA\LibreFinance\Migration\Version002100Date20261201181525();
+$migration=new \OCA\LibreFinance\Migration\Version002200Date20261201233929();
 // Core's own IOutput implementation avoids drift when the interface gains methods.
 $migrationOutput=new \OC\Migration\SimpleOutput(\OC::$server->get(\Psr\Log\LoggerInterface::class),'librefinance');
 $liveSchema=new \OC\DB\SchemaWrapper($connection);
 // getTableNames() returns prefixed names while getTable()/hasTable() add the prefix again.
 $financialTables=array_values(array_filter($liveSchema->getTableNamesWithoutPrefix(),
-    static fn(string $n):bool=>str_starts_with($n,'lf_')&&!str_starts_with($n,'lf_dim_')));
+    static fn(string $n):bool=>preg_match('/^(lf|lfr|lfob|lfb|lfi|lfm)_/',$n)===1&&!str_starts_with($n,'lf_dim_')));
 // Full table definitions: columns (type, nullability, default, size), indexes and foreign keys.
 $columnsOf=static function (\OCP\DB\ISchemaWrapper $s,array $tables): array {
     $out=[];

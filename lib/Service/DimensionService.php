@@ -29,6 +29,7 @@ final class DimensionService {
 
     public function createDefinition(int $spaceId, string $code, string $label): array {
         $this->access->requireFinancialCapability($spaceId, 'categories.manage');
+        self::rejectNul($code, $label);
         $code = trim($code);
         $label = trim($label);
         // Validate with the pure contract (code syntax, label bounds).
@@ -70,7 +71,16 @@ final class DimensionService {
             ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->gt('id', $q->createNamedParameter($afterId, IQueryBuilder::PARAM_INT)))
             ->orderBy('id', 'ASC')->setMaxResults(51);
-        $rows = $q->executeQuery()->fetchAllAssociative();
+        // Inside a transaction Nextcloud reads from the primary, so a client rereading the definition
+        // revision after archiving values never receives a stale replica revision.
+        $this->db->beginTransaction();
+        try {
+            $rows = $q->executeQuery()->fetchAllAssociative();
+            $this->db->commit();
+        } catch (\Throwable $e) {
+            $this->db->rollBack();
+            throw $e;
+        }
         $more = count($rows) > 50;
         $rows = array_slice($rows, 0, 50);
         $out = [];
@@ -84,6 +94,7 @@ final class DimensionService {
     public function createValue(int $spaceId, int $definitionId, string $code, string $label,
         ?int $parentId = null, ?string $effectiveFrom = null, ?string $effectiveTo = null): array {
         $this->access->requireFinancialCapability($spaceId, 'categories.manage');
+        self::rejectNul($code, $label);
         $this->db->beginTransaction();
         try {
             $this->lockDefinition($spaceId, $definitionId, true);
@@ -196,19 +207,85 @@ final class DimensionService {
         bool $includeArchived = false): array {
         $this->access->requireFinancialCapability($spaceId, 'categories.read');
         if ($afterId < 0) { throw new DomainException('invalid_cursor'); }
-        [$definitionStatus, $tree] = $this->readConsistent($spaceId, $definitionId);
-        $definitionActive = $definitionStatus !== DimensionHierarchy::STATUS_ARCHIVED;
-        $out = [];
-        $more = false;
-        foreach ($tree->toArray() as $value) {
-            if ((int)$value['id'] <= $afterId
-                || (!$includeArchived && $value['status'] === DimensionHierarchy::STATUS_ARCHIVED)) {
-                continue;
-            }
-            if (count($out) === 50) { $more = true; break; }
-            $out[] = $value + ['selectable' => $definitionActive && $tree->isSelectable($value['id'])];
+        // A transaction routes every read to the primary, so the page and the ancestors used for
+        // `selectable` come from the same committed state and never from a lagging replica.
+        $this->db->beginTransaction();
+        try {
+            $result = $this->readValuePage($spaceId, $definitionId, $afterId, $includeArchived);
+            $this->db->commit();
+            return $result;
+        } catch (\Throwable $e) {
+            $this->db->rollBack();
+            throw $e;
         }
-        return ['values' => $out, 'nextAfterId' => $more ? (int)end($out)['id'] : null];
+    }
+
+    /**
+     * Cursor page (max 50) plus only the ancestors needed for `selectable`; the definition state
+     * is compared around the reads, so work is bounded by the page and its ancestor chains.
+     */
+    private function readValuePage(int $spaceId, int $definitionId, int $afterId, bool $includeArchived): array {
+        for ($attempt = 0; $attempt < 5; $attempt++) {
+            $before = $this->definitionState($spaceId, $definitionId);
+            if ($before === null) { throw new DomainException('dimension_definition_not_found'); }
+            $q = $this->db->getQueryBuilder();
+            $q->select('id', 'code', 'label', 'parent_id', 'status', 'revision', 'effective_from', 'effective_to')
+                ->from('lf_dim_values')
+                ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('definition_id', $q->createNamedParameter($definitionId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->gt('id', $q->createNamedParameter($afterId, IQueryBuilder::PARAM_INT)));
+            if (!$includeArchived) {
+                $q->andWhere($q->expr()->neq('status', $q->createNamedParameter(DimensionHierarchy::STATUS_ARCHIVED)));
+            }
+            $q->orderBy('id', 'ASC')->setMaxResults(51);
+            $rows = $q->executeQuery()->fetchAllAssociative();
+            $more = count($rows) > 50;
+            $rows = array_slice($rows, 0, 50);
+            // Resolve ancestor chains level by level: [id => [parent_id, status]].
+            $known = [];
+            foreach ($rows as $r) { $known[(int)$r['id']] = [$r['parent_id'] === null ? null : (int)$r['parent_id'], $r['status']]; }
+            $pending = [];
+            foreach ($known as [$parent]) {
+                if ($parent !== null && !isset($known[$parent])) { $pending[$parent] = true; }
+            }
+            for ($depth = 0; $pending !== [] && $depth <= DimensionHierarchy::MAX_VALUES; $depth++) {
+                $next = [];
+                foreach (array_chunk(array_keys($pending), 500) as $chunk) {
+                    $a = $this->db->getQueryBuilder();
+                    $a->select('id', 'parent_id', 'status')->from('lf_dim_values')
+                        ->where($a->expr()->eq('space_id', $a->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                        ->andWhere($a->expr()->eq('definition_id', $a->createNamedParameter($definitionId, IQueryBuilder::PARAM_INT)))
+                        ->andWhere($a->expr()->in('id', $a->createNamedParameter($chunk, IQueryBuilder::PARAM_INT_ARRAY)));
+                    foreach ($a->executeQuery()->fetchAllAssociative() as $r) {
+                        $p = $r['parent_id'] === null ? null : (int)$r['parent_id'];
+                        $known[(int)$r['id']] = [$p, $r['status']];
+                        if ($p !== null && !isset($known[$p])) { $next[$p] = true; }
+                    }
+                }
+                $pending = $next;
+            }
+            if ($this->definitionState($spaceId, $definitionId) !== $before) { continue; }
+            $definitionActive = $before['status'] !== DimensionHierarchy::STATUS_ARCHIVED;
+            $out = [];
+            foreach ($rows as $r) {
+                $selectable = $definitionActive;
+                $cursor = (int)$r['id'];
+                $guard = 0;
+                while ($selectable && $cursor !== null && $guard++ <= DimensionHierarchy::MAX_VALUES) {
+                    if (!isset($known[$cursor]) || $known[$cursor][1] === DimensionHierarchy::STATUS_ARCHIVED) {
+                        $selectable = false;
+                        break;
+                    }
+                    $cursor = $known[$cursor][0];
+                }
+                $out[] = ['id' => (string)$r['id'], 'code' => $r['code'], 'label' => $r['label'],
+                    'parentId' => $r['parent_id'] === null ? null : (string)$r['parent_id'], 'status' => $r['status'],
+                    'revision' => (int)$r['revision'], 'effectiveFrom' => $r['effective_from'],
+                    'effectiveTo' => $r['effective_to'], 'selectable' => $selectable];
+            }
+            return ['values' => $out, 'nextAfterId' => $more ? (int)end($rows)['id'] : null];
+        }
+        throw new DomainException('dimension_stale_revision');
     }
 
     /**
@@ -227,7 +304,7 @@ final class DimensionService {
                 throw new DomainException('dimension_invalid_effective_date');
             }
         }
-        [$definitionStatus, $tree] = $this->readConsistent($spaceId, $definitionId);
+        [$definitionStatus, $tree] = $this->readConsistent($spaceId, $definitionId, $forNewFact);
         $id = (string)$valueId;
         if (!$tree->has($id)) { throw new DomainException('dimension_value_not_found'); }
         $value = $tree->get($id);
@@ -253,7 +330,16 @@ final class DimensionService {
         $q->select('definition_id')->from('lf_dim_values')
             ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->eq('id', $q->createNamedParameter($valueId, IQueryBuilder::PARAM_INT)));
-        $definitionId = $q->executeQuery()->fetchOne();
+        // A transaction routes the read to the primary, so a value just committed is never missed on a
+        // lagging replica. It completes before the write transaction starts (SQLite ordering).
+        $this->db->beginTransaction();
+        try {
+            $definitionId = $q->executeQuery()->fetchOne();
+            $this->db->commit();
+        } catch (\Throwable $e) {
+            $this->db->rollBack();
+            throw $e;
+        }
         if ($definitionId === false) { throw new DomainException('dimension_value_not_found'); }
         $definitionId = (int)$definitionId;
         $this->db->beginTransaction();
@@ -319,7 +405,20 @@ final class DimensionService {
      *
      * @return array{0:string,1:DimensionHierarchy}
      */
-    private function readConsistent(int $spaceId, int $definitionId): array {
+    private function readConsistent(int $spaceId, int $definitionId, bool $primary = false): array {
+        if ($primary) {
+            // Nextcloud routes reads inside a transaction to the primary, so a new-fact validation
+            // never observes a lagging replica that predates a committed archive.
+            $this->db->beginTransaction();
+            try {
+                $result = $this->readConsistent($spaceId, $definitionId);
+                $this->db->commit();
+                return $result;
+            } catch (\Throwable $e) {
+                $this->db->rollBack();
+                throw $e;
+            }
+        }
         for ($attempt = 0; $attempt < 5; $attempt++) {
             $before = $this->definitionState($spaceId, $definitionId);
             if ($before === null) { throw new DomainException('dimension_definition_not_found'); }

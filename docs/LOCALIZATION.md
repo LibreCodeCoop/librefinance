@@ -112,6 +112,37 @@ tests do not replace the checksum comparison in step 5 of the reproducible
 generation procedure, which checks that the template and the catalogs are
 deterministic.
 
+### Native extraction test (opt-in)
+
+The same spec contains a group, `native translation extraction workflow`, that
+automates the procedure above. It is opt-in because `translationtool.phar` is an
+external tool that the repository does not ship. Set
+`LIBREFINANCE_TRANSLATIONTOOL_PHAR` to the phar path; `php`, `msgmerge` and
+`msgfmt` must be on `PATH`. When the variable is unset or the file is missing,
+the group is skipped with an explicit reason. Run it with:
+
+```sh
+LIBREFINANCE_TRANSLATIONTOOL_PHAR=/path/to/translationtool.phar \
+  npx playwright test tests/e2e/localization-shell.spec.mjs -g "native translation extraction"
+```
+
+The test copies the Git-tracked files (using `git ls-files`, keeping working-tree
+edits to them and omitting untracked files) into a fresh directory under the Playwright
+output directory (never `/tmp`), runs `create-pot-files`, normalizes the
+template (SPDX header, repository-relative references, committed
+`POT-Creation-Date`), then runs `msgmerge --update --no-fuzzy-matching`,
+`msgfmt --check` and `convert-po-files`. It asserts that the extracted nonempty
+`msgid`, `msgid_plural` and `msgctxt` set equals the committed template, that
+merged translations are unchanged (including `Export CSV`, named placeholders
+and plural forms), and that the regenerated `l10n/pt_BR.json` and
+`l10n/pt_BR.js` equal the committed files. A second test repeats the pipeline
+from another clean copy and asserts identical SHA-256 checksums for the
+template, PO, JSON and JS files, which replaces the manual step 5.
+
+The extraction output is attached to the test report. Review its warnings as
+described above. The Node catalog tests do not replace this test, and CI runs
+it only when maintainers provide the phar and the variable.
+
 This procedure covers catalog generation only. Browser verification remains a
 separate check in CI.
 

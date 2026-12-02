@@ -1317,6 +1317,19 @@ try {
     }
     $t->check('A2 revocation preserves B viewer access in A1', $b,
         'GET', '/spaces/' . $spaceA . '/journals', null, 200);
+    // Stale selected context (3e): B keeps environment A selected after the
+    // A2 grant is revoked. The revoked workspace is concealed, the still
+    // authorized A1 keeps working, and the revoked write leaves A2 unchanged.
+    contextCheck('stale A context: revoked A2 read is concealed', $b, $journalA2, $envA, 404);
+    contextCheck('stale A context: revoked A2 write is concealed', $b, $journalA2, $envA, 404,
+        method: 'POST', data: ['debitId' => $a2Ids['1000'], 'creditId' => $a2Ids['4000'],
+            'amountMinor' => 900, 'date' => '2026-11-23', 'memo' => 'Stale context write',
+            'externalKey' => 'saas-stale-context-denied']);
+    contextCheck('stale A context: still authorized A1 keeps working', $b,
+        '/spaces/' . $spaceA . '/journals', $envA, 200);
+    $t->check('stale context leaves A2 balances unchanged for its owner', $a, 'GET', $journalA2, null, 200,
+        static fn(array $r): bool => str_contains(json_encode($r), 'Synthetic A2 operator')
+            && !str_contains(json_encode($r), 'Stale context write'));
 
     $t->check('A revokes B viewer grant', $a, 'DELETE',
         '/spaces/' . $spaceA . '/members/' . $b . '?expectedRevision=2', null, 200);
