@@ -623,4 +623,105 @@ try {
 } finally {
     $sessionService->setUser($previousUser);
 }
+
+// Authoritative origin identities (synthetic records only).
+$ns = 'synthetic.erp';
+$originKey = static fn(string $record, string $company = 'company-a', string $resource = 'bill',
+    string $namespace = 'synthetic.erp'): array => ['sourceNamespace' => $namespace,
+        'sourceCompany' => $company, 'resource' => $resource, 'sourceRecordId' => $record];
+$originLookup = static fn(string $space, array $key): string => $space . '/invoice-origin-identities?' . http_build_query($key);
+$strip = static function (array $detail): array { unset($detail['invoice']['origin']); return $detail; };
+$mkDoc = static fn(string $number): array => $t->checkModule('create origin document ' . $number, $a, $app, 'POST',
+    $base . '/invoices', array_replace($invoicePayload, ['number' => $number . '-' . $tag, 'kind' => 'bill',
+        'lines' => [['description' => 'Synthetic origin document', 'quantity' => 1,
+            'unitPriceMinor' => 4321, 'taxRuleId' => null]]]), 201);
+$histA = $mkDoc('ORIGIN-A');
+$histB = $mkDoc('ORIGIN-B');
+$histC = $mkDoc('ORIGIN-C');
+$t->checkModule('historical document without provenance is unknown', $a, $app, 'GET',
+    $base . '/invoices/' . $histA['id'], null, 200, static fn(array $v): bool =>
+        $v['invoice']['origin'] === ['status' => 'unknown', 'identities' => []]);
+$t->checkModule('historical paid invoice stays unknown without guessing', $a, $app, 'GET',
+    $base . '/invoices/' . $invoiceId, null, 200, static fn(array $v): bool =>
+        $v['invoice']['origin']['status'] === 'unknown' && $v['invoice']['paid_minor'] === 12000);
+$t->checkModule('list projects unknown origin for every row', $a, $app, 'GET',
+    $base . '/invoices?kind=bill', null, 200, static fn(array $v): bool =>
+        count(array_filter($v['invoices'], static fn(array $r): bool => $r['origin']['status'] !== 'unknown')) === 0);
+$t->checkModule('lookup of unrecorded identity is not found', $a, $app, 'GET',
+    $originLookup($base, $originKey('100')), null, 404,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'origin_identity_not_found');
+$beforeDetail = $strip($t->checkModule('read document before recording', $a, $app, 'GET', $base . '/invoices/' . $histA['id'], null, 200));
+$first = $t->checkModule('record verified identity (historical upgrade)', $a, $app, 'POST',
+    $base . '/invoices/' . $histA['id'] . '/origin-identity', $originKey('100'), 201,
+    static fn(array $v): bool => $v['replayed'] === false && $v['identity']['invoiceId'] === (int)$histA['id']
+        && $v['identity']['sourceRecordId'] === '100');
+$t->checkModule('recorded document is verified', $a, $app, 'GET', $base . '/invoices/' . $histA['id'], null, 200,
+    static fn(array $v): bool => $v['invoice']['origin']['status'] === 'verified'
+        && count($v['invoice']['origin']['identities']) === 1);
+$t->checkModule('other historical documents remain unknown', $a, $app, 'GET', $base . '/invoices/' . $histB['id'], null, 200,
+    static fn(array $v): bool => $v['invoice']['origin']['status'] === 'unknown');
+$t->record('recording changes no monetary field or document state',
+    $strip($t->requestModule($a, $app, 'GET', $base . '/invoices/' . $histA['id'])['body']) === $beforeDetail, 'unchanged');
+$t->checkModule('exact lookup returns the document', $a, $app, 'GET', $originLookup($base, $originKey('100')), null, 200,
+    static fn(array $v): bool => $v['status'] === 'verified' && $v['invoiceId'] === (int)$histA['id']);
+$t->checkModule('lookup normalizes namespace and resource case', $a, $app, 'GET',
+    $originLookup($base, $originKey('100', 'company-a', 'BILL', 'SYNTHETIC.ERP')), null, 200,
+    static fn(array $v): bool => $v['invoiceId'] === (int)$histA['id']);
+$t->checkModule('replay returns the same identity without writing', $a, $app, 'POST',
+    $base . '/invoices/' . $histA['id'] . '/origin-identity', $originKey('100'), 200,
+    static fn(array $v): bool => $v['replayed'] === true && $v['identity']['id'] === $first['identity']['id']);
+$t->checkModule('same record ID for another document is a conflict', $a, $app, 'POST',
+    $base . '/invoices/' . $histB['id'] . '/origin-identity', $originKey('100'), 409,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'origin_identity_conflict');
+$t->checkModule('second identity for same namespace and company is a conflict', $a, $app, 'POST',
+    $base . '/invoices/' . $histA['id'] . '/origin-identity', $originKey('101'), 409,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'origin_identity_conflict');
+$t->checkModule('conflicting mapping did not alter the owner', $a, $app, 'GET', $originLookup($base, $originKey('100')), null, 200,
+    static fn(array $v): bool => $v['invoiceId'] === (int)$histA['id']);
+$t->checkModule('distinct source company with the same record ID is a distinct identity', $a, $app, 'POST',
+    $base . '/invoices/' . $histB['id'] . '/origin-identity', $originKey('100', 'company-b'), 201);
+$t->checkModule('distinct source namespace with the same record ID is a distinct identity', $a, $app, 'POST',
+    $base . '/invoices/' . $histC['id'] . '/origin-identity', $originKey('100', 'company-a', 'bill', 'other.erp'), 201);
+$t->checkModule('distinct resource with the same record ID is distinct', $a, $app, 'GET',
+    $originLookup($base, $originKey('100', 'company-a', 'invoice')), null, 404);
+$t->checkModule('invalid identity component rejected', $a, $app, 'POST',
+    $base . '/invoices/' . $histC['id'] . '/origin-identity', $originKey("bad\nid", 'company-z'), 422);
+$t->checkModule('unknown document is not found', $a, $app, 'POST',
+    $base . '/invoices/999999999/origin-identity', $originKey('900'), 404);
+$t->checkModule('existing key with a document outside the workspace is not found, not a conflict', $a, $app, 'POST',
+    $base . '/invoices/999999999/origin-identity', $originKey('100'), 404,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'invoice_not_found');
+$originRaceA = $mkDoc('ORIGIN-RACE-A');
+$originRaceB = $mkDoc('ORIGIN-RACE-B');
+$replayPath = $base . '/invoices/' . $originRaceA['id'] . '/origin-identity';
+[$r1, $r2] = $t->parallel(
+    ['user' => $a, 'method' => 'POST', 'path' => $replayPath, 'data' => $originKey('RACE-1'), 'module' => $app],
+    ['user' => $a, 'method' => 'POST', 'path' => $replayPath, 'data' => $originKey('RACE-1'), 'module' => $app]);
+$codes = [$r1['code'], $r2['code']]; sort($codes);
+$t->record('concurrent replay yields one creation and one replay', $codes === [200, 201]
+    && $r1['body']['identity']['id'] === $r2['body']['identity']['id'], 'codes ' . implode(',', $codes));
+[$c1, $c2] = $t->parallel(
+    ['user' => $a, 'method' => 'POST', 'path' => $base . '/invoices/' . $originRaceA['id'] . '/origin-identity',
+        'data' => $originKey('RACE-2', 'company-race'), 'module' => $app],
+    ['user' => $a, 'method' => 'POST', 'path' => $base . '/invoices/' . $originRaceB['id'] . '/origin-identity',
+        'data' => $originKey('RACE-2', 'company-race'), 'module' => $app]);
+$codes = [$c1['code'], $c2['code']]; sort($codes);
+$t->record('concurrent conflicting mappings yield one winner and one conflict', $codes === [201, 409], 'codes ' . implode(',', $codes));
+$t->checkModule('outsider cannot record an identity', $b, $app, 'POST',
+    $base . '/invoices/' . $histA['id'] . '/origin-identity', $originKey('B-1'), 404);
+$t->checkModule('outsider cannot look up an identity', $b, $app, 'GET', $originLookup($base, $originKey('100')), null, 404);
+$otherSpace = $t->check('create second workspace for isolation', $a, 'POST', '/spaces',
+    ['name' => 'Synthetic origin isolation', 'kind' => 'organization', 'currency' => 'BRL'], 201);
+$otherBase = '/spaces/' . (int)$otherSpace['id'];
+$t->checkModule('identity is invisible in another workspace', $a, $app, 'GET',
+    $originLookup($otherBase, $originKey('100')), null, 404,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'origin_identity_not_found');
+$t->checkModule('cannot attach a foreign workspace document', $a, $app, 'POST',
+    $otherBase . '/invoices/' . $histA['id'] . '/origin-identity', $originKey('X-1'), 404);
+$t->checkModule('issued and paid invoice accepts an identity without changing amounts', $a, $app, 'POST',
+    $base . '/invoices/' . $invoiceId . '/origin-identity', $originKey('ISSUED-1', 'company-issued', 'invoice'), 201);
+$t->checkModule('issued invoice keeps exact totals and status', $a, $app, 'GET', $base . '/invoices/' . $invoiceId, null, 200,
+    static fn(array $v): bool => $v['invoice']['total_minor'] === 12000 && $v['invoice']['paid_minor'] === 12000
+        && $v['invoice']['status'] === 'paid' && $v['invoice']['origin']['status'] === 'verified');
+$t->checkModule('invoice number uniqueness still enforced', $a, $app, 'POST', $base . '/invoices', $invoicePayload, 409);
 $t->finish();

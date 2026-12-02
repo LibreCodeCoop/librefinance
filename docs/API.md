@@ -299,6 +299,37 @@ Neither a reference nor a possible match asserts a source-system identity.
 No invoice, obligation, settlement, journal, or balance is written or
 deleted. Existing invoice number uniqueness rules remain unchanged.
 
+#### Origin identities (authoritative)
+
+An origin identity is the complete key `sourceNamespace`, `sourceCompany`,
+`resource` and `sourceRecordId` within one workspace, mapped to exactly one
+native commercial document. `sourceNamespace` and `resource` are normalized to
+lower case; company and record ID are exact source values (surrounding
+whitespace trimmed). Limits: namespace 64, company 128, resource 32 and record
+ID 128 characters from a restricted ASCII set; violations return 422
+(`invalid_origin_namespace`, `invalid_origin_company`,
+`invalid_origin_resource`, `invalid_origin_record`).
+
+`POST /spaces/{spaceId}/invoices/{invoiceId}/origin-identity` (capability
+`invoice.manage`) records one identity atomically. It returns 201 for a new
+identity and 200 with `replayed: true` when the identical mapping already
+exists, including concurrent replays. Mapping an existing identity to a
+different document, or giving a document a second identity for the same
+namespace and company, returns 409 `origin_identity_conflict`; nothing is
+overwritten or merged. A document outside the workspace returns 404
+`invoice_not_found`.
+
+`GET /spaces/{spaceId}/invoice-origin-identities?sourceNamespace=&sourceCompany=&resource=&sourceRecordId=`
+(capability `invoice.read`) returns `{status: "verified", invoiceId, identity}`
+for an exact match in that workspace only. A miss, including an identity that
+exists in another workspace, returns 404 `origin_identity_not_found`.
+
+Document detail (`invoice.origin`) and list rows (`origin`) expose
+`{status: "verified"|"unknown", identities: [...]}`. Documents without a
+recorded identity, including every historical document, are `unknown`: no
+provenance is guessed or backfilled, and recording an identity never changes
+amounts, status, numbers or the append-only history of a document.
+
 In the native create dialog, Check possible duplicates opens a read-only
 review using the selected party, document number, issue date and optional
 explicit source-document total (net of applicable withholdings and inclusive

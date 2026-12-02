@@ -24,6 +24,7 @@ final class InvoiceService {
         private IDBConnection $db,
         private IUserSession $session,
         private CustomFieldService $customFields,
+        private OriginIdentityService $origins,
     ) {}
 
     public function list(int $spaceId,int $afterId=0,string $kind='',string $status='',string $issueFrom='',string $issueThrough=''):array {
@@ -105,6 +106,10 @@ final class InvoiceService {
             }
             unset($row);
         }
+        // One batched read; documents without a verified identity stay "unknown".
+        $origins=$this->origins->originFor($spaceId,array_map(static fn(array $row):int=>(int)$row['id'],$rows));
+        foreach($rows as &$row){$row['origin']=$origins[(int)$row['id']];}
+        unset($row);
         return ['invoices'=>$rows,'nextAfterId'=>$more?(int)end($rows)['id']:null];
     }
 
@@ -280,6 +285,7 @@ final class InvoiceService {
         $cast=self::cast($invoice);
         $cast['custom_fields']=$this->customFields->valuesForEntities($spaceId,
             $cast['kind'],[$invoiceId])[$invoiceId]??[];
+        $cast['origin']=$this->origins->originFor($spaceId,[$invoiceId])[$invoiceId];
         return ['invoice'=>$cast,'lines'=>$lines,'allocations'=>$allocations,
             'obligationId'=>$this->obligations->linkedObligationId($spaceId,$invoiceId)];
     }

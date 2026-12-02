@@ -6,13 +6,43 @@ namespace OCA\LibreFinance\Controller;
 use OCP\AppFramework\Http\Attribute\FrontpageRoute;
 use DomainException;
 use OCA\LibreFinance\Domain\Invoicing\InvoiceService;
+use OCA\LibreFinance\Domain\Invoicing\OriginIdentityService;
+use OCA\LibreFinance\ResponseDefinitions;
 use OCP\AppFramework\Controller;
+use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
+use OCP\AppFramework\Http\Attribute\OpenAPI;
 use OCP\AppFramework\Http\JSONResponse;
 use OCP\IRequest;
 
+/**
+ * @psalm-import-type LibreFinanceError from ResponseDefinitions
+ *
+ * @psalm-type LibreFinanceOriginIdentity = array{
+ *     id: int,
+ *     sourceNamespace: string,
+ *     sourceCompany: string,
+ *     resource: string,
+ *     sourceRecordId: string,
+ *     invoiceId: int,
+ *     recordedBy: string,
+ *     recordedAt: int,
+ * }
+ *
+ * @psalm-type LibreFinanceOriginIdentityRecorded = array{
+ *     replayed: bool,
+ *     identity: LibreFinanceOriginIdentity,
+ * }
+ *
+ * @psalm-type LibreFinanceOriginIdentityMatch = array{
+ *     status: 'verified',
+ *     invoiceId: int,
+ *     identity: LibreFinanceOriginIdentity,
+ * }
+ */
 final class InvoiceController extends Controller {
-    public function __construct(string $appName,IRequest $request,private InvoiceService $service) {
+    public function __construct(string $appName,IRequest $request,private InvoiceService $service,
+        private OriginIdentityService $origins) {
         parent::__construct($appName,$request);
     }
     #[NoAdminRequired]
@@ -53,6 +83,63 @@ final class InvoiceController extends Controller {
         return $this->respond(fn()=>$this->service->allocate($spaceId,$invoiceId,
             $bankAccountId,$journalId,$amountMinor),201);
     }
+    /**
+     * Record a verified origin identity for a native document (idempotent replay)
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $invoiceId Native document identifier
+     * @param string $sourceNamespace Trusted source namespace
+     * @param string $sourceCompany Source company identifier
+     * @param string $resource Source document resource type
+     * @param string $sourceRecordId Source record identifier
+     * @return JSONResponse<Http::STATUS_OK|Http::STATUS_CREATED, LibreFinanceOriginIdentityRecorded, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Identical mapping already recorded (replay)
+     * 201: Identity recorded
+     * 401: Authentication required
+     * 403: Capability invoice.manage denied
+     * 404: Workspace or document not found
+     * 409: Identity or document already mapped differently
+     * 422: Invalid identity component
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/invoices/{invoiceId}/origin-identity')]
+    public function recordOriginIdentity(int $spaceId,int $invoiceId,string $sourceNamespace,
+        string $sourceCompany,string $resource,string $sourceRecordId):JSONResponse {
+        $response=$this->respond(fn()=>$this->origins->record($spaceId,$invoiceId,
+            $sourceNamespace,$sourceCompany,$resource,$sourceRecordId),201);
+        $data=$response->getData();
+        if($response->getStatus()===201 && is_array($data) && ($data['replayed']??false)===true){
+            $response->setStatus(200);
+        }
+        return $response;
+    }
+    /**
+     * Find the native document of an exact origin identity within one workspace
+     *
+     * @param int $spaceId Workspace identifier
+     * @param string $sourceNamespace Trusted source namespace
+     * @param string $sourceCompany Source company identifier
+     * @param string $resource Source document resource type
+     * @param string $sourceRecordId Source record identifier
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceOriginIdentityMatch, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Exact match
+     * 401: Authentication required
+     * 403: Capability invoice.read denied
+     * 404: Workspace or identity not found
+     * 409: State conflict
+     * 422: Invalid identity component
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/invoice-origin-identities')]
+    public function originIdentities(int $spaceId,string $sourceNamespace,string $sourceCompany,
+        string $resource,string $sourceRecordId):JSONResponse {
+        return $this->respond(fn()=>$this->origins->lookup($spaceId,$sourceNamespace,
+            $sourceCompany,$resource,$sourceRecordId));
+    }
     private function respond(callable $fn,int $status=200):JSONResponse {
         try {return new JSONResponse($fn(),$status);}
         catch(DomainException $e){
@@ -60,14 +147,14 @@ final class InvoiceController extends Controller {
             return new JSONResponse(['error'=>$code],match($code){
                 'invoice_not_found','space_not_found','module_not_found',
                 'contact_not_found','tax_rule_not_found','bank_account_not_found',
-                'journal_posting_not_found'=>404,
+                'journal_posting_not_found','origin_identity_not_found'=>404,
                 'permission_denied','module_disabled'=>403,
                 'invoice_not_draft','invoice_concurrent_change','invoice_overpayment',
                 'invoice_not_issued','invoice_number_conflict','journal_already_allocated',
                 'account_reference_busy',
                 'journal_already_claimed','journal_not_available',
                 'invoice_obligation_unlinked', 'invoice_obligation_mismatch',
-                'invoice_already_linked' => 409,
+                'invoice_already_linked','origin_identity_conflict' => 409,
                 'authentication_required'=>401,
                 default=>422,
             });

@@ -341,6 +341,16 @@
       "route": "librefinance.invoice.allocate"
     },
     {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/invoices/{invoiceId}/origin-identity",
+      "request": "POST",
+      "route": "librefinance.invoice.recordoriginidentity"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/invoice-origin-identities",
+      "request": "GET",
+      "route": "librefinance.invoice.originidentities"
+    },
+    {
       "path": "/apps/librefinance/api/spaces/{spaceId}/obligations",
       "request": "GET",
       "route": "librefinance.obligation.index"
