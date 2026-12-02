@@ -77,12 +77,13 @@ cleanup() {
   if [ -n "$restore_project" ]; then
     compose_restore exec -T --user root nextcloud chown -R "$(id -u):$(id -g)" /var/www/html/config >/dev/null 2>&1 || true
     compose_restore down --volumes --remove-orphans >/dev/null 2>&1 || true
-    rm -rf -- "$restore_config"
   fi
-  if [ -n "$restore_scratch" ]; then rm -rf -- "$restore_scratch"; fi
   compose exec -T --user root nextcloud chown -R "$(id -u):$(id -g)" /var/www/html/config >/dev/null 2>&1 || true
   compose down --volumes --remove-orphans >/dev/null 2>&1 || true
-  rm -rf -- "$LF_UPGRADE_CONFIG_DIR"
+  # Both project teardowns have run; host-directory removal failures must not change the exit status.
+  if [ -n "$restore_config" ]; then rm -rf -- "$restore_config" || true; fi
+  if [ -n "$restore_scratch" ]; then rm -rf -- "$restore_scratch" || true; fi
+  rm -rf -- "$LF_UPGRADE_CONFIG_DIR" || true
   exit "$rc"
 }
 trap cleanup EXIT INT TERM
