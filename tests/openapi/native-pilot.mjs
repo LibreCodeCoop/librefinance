@@ -1019,7 +1019,7 @@ try {
     'librefinance.invoice.recordoriginidentity': ['201', write, ['replayed', 'identity'],
       [['spaceId', true], ['invoiceId', true]],
       [['sourceNamespace', true], ['sourceCompany', true], ['resource', true], ['sourceRecordId', true]]],
-    'librefinance.invoice.show': ['200', read, ['invoice', 'lines', 'allocations', 'obligationId'],
+    'librefinance.invoice.show': ['200', write, ['invoice', 'lines', 'allocations', 'obligationId'],
       [['spaceId', true], ['invoiceId', true]], null],
     'librefinance.invoice.create': ['201', write,
       ['id', 'number', 'status', 'currency', 'country', 'region', 'subtotalMinor', 'taxMinor', 'withheldMinor', 'totalMinor'],
@@ -1133,14 +1133,14 @@ try {
     }
   }
 
-  // The document is OpenAPI 3.1 (asserted above), where null acceptance is a
-  // type array or an anyOf/oneOf null alternative. Evaluate acceptance of
-  // concrete values instead of searching for a keyword.
+  // The document is OpenAPI 3.0.3 (asserted above), where null acceptance is
+  // `nullable: true` on a Schema Object that also declares a `type`. Evaluate
+  // acceptance of concrete values instead of searching for a keyword.
   const resolve = schema => {
     if (typeof schema.$ref !== 'string') return schema
     const target = schema.$ref.replace(/^#\//, '').split('/').reduce((node, key) => node?.[key], native)
     assert(target, 'unresolved $ref ' + schema.$ref)
-    // OpenAPI 3.1 allows keywords beside `$ref`; keep them when resolving.
+    // Keep sibling keywords (such as `nullable`) beside `$ref` when resolving.
     const { $ref, ...siblings } = schema
     return resolve({ ...target, ...siblings })
   }
@@ -1183,25 +1183,14 @@ try {
   assert.equal(line.properties.unit_price_minor.type, 'integer')
   // tax_snapshot is a legacy tax rule, a v1 multi-component snapshot, or null.
   assert(JSON.stringify(line.properties.tax_snapshot).includes('components'))
-  // For a `A|B|null` union the extractor adds a `{ type: 'null' }` alternative;
-  // `nullable: true` is not a null keyword in OpenAPI 3.1.
   const snapshotSchema = line.properties.tax_snapshot
-  // The pinned extractor emits `nullable: true` (also beside anyOf) for nullable
-  // unions and scalars even with --openapi-version 3.1.0, so that marker or a
-  // 3.1 null type/alternative is accepted as its null representation. The
-  // controls below still show `accepts` itself ignores `nullable`.
-  // Strict acceptance only: `nullable` is never counted as success.
-  const extractorLimitations = []
+  // OpenAPI 3.0.3 (the extracted dialect): `nullable: true` adds null only beside
+  // an explicit `type`. A typeless wrapper (allOf/anyOf/oneOf) with `nullable` is
+  // never counted as accepting null; `accepts` implements exactly that rule.
   assert(accepts({ type: ['integer', 'null'] }, null), 'self-check: type array accepts null')
   assert(!accepts({ type: 'integer' }, null), 'self-check: a bare type rejects null')
-  // The extractor marks the nullable union with `nullable: true` on the anyOf
-  // wrapper; accept that documented marker or a strict 3.1 null alternative.
-  // `nullable: true` is never counted as proof that null is valid in 3.1.
-  // Strict acceptance is checked first. Otherwise, the pinned extractor's
-  // `nullable: true` marker beside the two-alternative anyOf wrapper is recorded
-  // as an unresolved extractor limitation (it does not fail the run, and it is
-  // documented in docs/OPENAPI.md). Any other schema that rejects null fails.
-  const nullableMarker = schema => schema?.nullable === true
+  assert(accepts({ type: 'integer', nullable: true }, null), 'self-check: typed nullable accepts null')
+  assert(!accepts({ nullable: true, oneOf: [{ type: 'integer' }] }, null), 'self-check: typeless nullable rejects null')
   assert(accepts(snapshotSchema, null), 'tax_snapshot accepts null: ' + JSON.stringify(snapshotSchema))
   // Matches exactly one oneOf branch: the v1 snapshot (the legacy rule lacks these required keys).
   const snapshotSample = { contractVersion: '1', isFiscalDocument: true, grossMinor: 100, discountMinor: 0, rules: [], components: [] }
@@ -1220,13 +1209,18 @@ try {
   assert.equal(schemaOf(post + 'invoices/{invoiceId}/allocations', '201').properties.paidMinor.type, 'integer')
   assert.equal(schemaOf(post + 'invoices/{invoiceId}/issue').properties.isFiscalDocument.type, 'boolean')
   const nextAfterId = schemaOf(base + 'invoice-duplicate-candidates').properties.nextAfterId
-  // An empty page returns `nextAfterId: null`. The representation is not pinned: the
-  // schema must accept null (OpenAPI 3.1 type array or null alternative), an id, and
-  // reject a string. `nullable: true` is not a 3.1 null: if the pinned extractor
-  // emits only that for a scalar `?int`, it is recorded as an extractor limitation.
+  // An empty page returns `nextAfterId: null`. In OpenAPI 3.0.3 the schema must accept
+  // null through `nullable: true` beside an explicit `type`, accept an id, and reject
+  // a string. A failure here fails the run; no limitation is tolerated.
   assert(accepts(nextAfterId, null), 'nextAfterId accepts null: ' + JSON.stringify(nextAfterId))
   assert(accepts(nextAfterId, 12), 'nextAfterId accepts an id')
   assert(!accepts(nextAfterId, 'invalid'), 'nextAfterId rejects a string')
+  // issued_at is null for a draft and a raw database integer or numeric string once issued.
+  const issuedAt = detail.properties.invoice.properties.issued_at
+  assert(accepts(issuedAt, null), 'issued_at accepts null: ' + JSON.stringify(issuedAt))
+  assert(accepts(issuedAt, 1), 'issued_at accepts an integer')
+  assert(accepts(issuedAt, '1'), 'issued_at accepts a numeric string')
+  assert(!accepts(issuedAt, true), 'issued_at rejects a boolean')
   // Both origin fields are null when no origin is supplied. They must be inline objects
   // (type: object + nullable) so strict acceptance of null holds, not an untyped allOf alias.
   const duplicateProps = schemaOf(base + 'invoice-duplicate-candidates').properties
@@ -1280,9 +1274,7 @@ try {
   }
   assert(operations.get(post + 'obligations').responses['201'])
   assert(operations.get(post + 'tax-rules').responses['409'])
-  console.log('Strict native OpenAPI group: 20 invoice, obligation, settlement, payment, recurrence and tax-rule operations verified'
-    + (extractorLimitations.length ? ' (with ' + extractorLimitations.length + ' unresolved extractor limitation(s) not accepted by OpenAPI 3.0.3 validators)' : ''))
-  for (const limitation of extractorLimitations) console.log('Unresolved extractor limitation: ' + limitation)
+  console.log('Strict native OpenAPI group: 22 invoice, obligation, settlement, payment, recurrence and tax-rule operations verified')
 } finally {
   rmSync(invoicingWork, { recursive: true, force: true })
 }

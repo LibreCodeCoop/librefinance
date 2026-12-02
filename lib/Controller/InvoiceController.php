@@ -102,12 +102,13 @@ final class InvoiceController extends Controller {
      *
      * @param int $spaceId Workspace identifier
      * @param int $invoiceId Document identifier
-     * @return JSONResponse<Http::STATUS_OK, LibreFinanceInvoiceDetail, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceInvoiceDetail, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 200: Document detail
      * 401: Authentication required
      * 403: Capability invoice.read denied or module disabled
      * 404: Workspace, module or document not found
+     * 409: invoice_concurrent_change when the document keeps changing during the read
      * 422: Invalid request
      */
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]

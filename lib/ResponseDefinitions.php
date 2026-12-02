@@ -1360,6 +1360,8 @@ namespace OCA\LibreFinance;
  *     nextAfterId: ?int,
  * }
  *
+ * @psalm-type LibreFinanceNullableInvoiceTimestamp = int|null
+ *
  * @psalm-type LibreFinanceInvoiceHeader = array{
  *     id: int,
  *     space_id: int|string,
@@ -1380,7 +1382,7 @@ namespace OCA\LibreFinance;
  *     version: int,
  *     created_by: string,
  *     created_at: int|string,
- *     issued_at: int|string|null,
+ *     issued_at: LibreFinanceNullableInvoiceTimestamp|string,
  *     custom_fields: LibreFinanceCustomFieldValues,
  *     origin: array{status: string, identities: list<LibreFinanceOriginIdentity>},
  * }
