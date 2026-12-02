@@ -121,6 +121,58 @@ generated), exact field names, money scale and date formats, lifecycle states,
 relations, artifacts, and optional-resource availability per installation.
 Fixture field names are neutral LibreFinance names, not observed native columns.
 
+### Observed release 3.3.2 profile (public REST JSON)
+
+The fixture's `observed` section adds a verified profile,
+`akaunting-3.3.2-public-rest-json`, from the
+[RESTful API](https://akaunting.com/hc/docs/developers/restful-api/) of two
+independently installed disposable 3.3.2 instances with synthetic companies
+(isolated network, no production data). Observation SHA-256:
+`2ccaffd23430bc5cdc71dc55ee857a2bdd2dd730bec20865a1b9131caa133131`; archive
+SHA-256: `3c79f50c3dfe1466f74c986d800ff8aea8d56d117fcbca4abfdb315a3b20c8d4`.
+The format is **observed REST API JSON, not the manual spreadsheet export**.
+Only selected exact response fields are retained; no vendor implementation.
+
+- **Identity:** both companies have native company ID 1 and overlapping record
+  IDs. Namespace every identity as
+  `<instance label>:<native company id>:<resource>:<native id>`; a bare native
+  ID or an ID from another instance never resolves (tested).
+- **Observed with rows:** companies, currencies, accounts, categories, items,
+  contacts (customer/vendor), transactions (income/expense), bills
+  (`documents` of type bill, nested items/totals, status `partial`), and bill
+  payments (`documents/{id}/transactions`; the same rows as expense
+  transactions linked by `document_id`, not counted twice; no reported total).
+- **Observed empty (successful, no layout claim):** invoices, taxes, transfers,
+  reconciliations. A synthetic invoice create returned HTTP 403, so invoice
+  fields and lifecycle are unresolved.
+- **Unverified:** manual CSV/XLSX layout, reports, optional modules, fiscal
+  data, binary attachments and cross-company authorization within one
+  instance. No parity claim.
+- **Money/dates:** the API returned JSON numbers; the fixture keeps exact
+  decimal strings with scale 2 and full ISO-8601 timestamps with offset.
+  `current_balance`, `*_formatted` and totals are source-derived evidence, not
+  authoritative postings.
+- **Control totals** (minor units, per company, never combined; calculated from
+  the seed inputs and re-derived from the fixture rows by the test):
+
+| Company | Income | Expense | Standalone expense | Linked bill payment | Bill | Bill outstanding | Net |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| synthetic-alpha:1 | 12345 | 2845 | 2345 | 500 | 1050 | 550 | 9500 |
+| synthetic-beta:1 | 8765 | 1534 | 1234 | 300 | 1350 | 1050 | 7231 |
+
+The neutral `company-a`/`company-b` example above is unchanged and keeps its
+`unresolved` placeholders; it is not observed data. Both run through the
+existing discovery vocabulary; the observed inventory is deliberately
+incomplete (reports and other unobserved resources report
+`missing_capability`).
+
+**Handoff.** Extractor owners: use the namespaced identity, map each REST
+resource to the neutral resource names in the fixture matrix, treat unknown
+fields as preserve-only, and do not extend to unverified resources without a
+new observation. Destination owners: bills/transactions/payments map to
+settlements and reconciliation work (#46/#47) with the operations and
+non-actions in the fixture's `operations` section; invoices remain unresolved.
+
 **Native operations required** (each enforced server-side by workspace
 capability in the destination, outside this stage): view; correct an authorized
 draft (items, contacts, invoices); allocate a payment and reconcile evidence
