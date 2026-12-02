@@ -312,7 +312,7 @@ try {
 // Resolve the inner schema-capable connection through the public IDBConnection adapter.
 $connection=\OC::$server->get(\OCP\IDBConnection::class);
 if (method_exists($connection,'getInner')) { $connection=$connection->getInner(); }
-$migration=new \OCA\LibreFinance\Migration\Version002200Date20261201233929();
+$migration=new \OCA\LibreFinance\Migration\Version002200Date20261202003022();
 // Core's own IOutput implementation avoids drift when the interface gains methods.
 $migrationOutput=new \OC\Migration\SimpleOutput(\OC::$server->get(\Psr\Log\LoggerInterface::class),'librefinance');
 $liveSchema=new \OC\DB\SchemaWrapper($connection);
