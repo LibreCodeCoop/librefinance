@@ -151,10 +151,27 @@ Without further settings a skipped group looks like a pass. Set
 fails with an explicit message when the phar, `php`, `msgmerge`, `msgfmt` or
 `git` is missing. `tests/ci/smoke.sh` forwards both variables to Playwright and,
 in required mode with `LF_RUN_PLAYWRIGHT=1`, exits with status 2 before starting
-the lab if the phar file, `php`, `msgmerge` or `msgfmt` is absent. The script
-does not download the tool; maintainers or the workflow owner must provision the
-official `translationtool.phar` and set both variables in CI. Because a filter
-could deselect the native tests, `smoke.sh` also exits with status 2 when
+the lab if the phar file, `php`, `git`, `msgmerge` or `msgfmt` is absent.
+
+When `GITHUB_ACTIONS=true` and `CI=true`, `smoke.sh` enables required mode by
+itself. It downloads the official `translationtool.phar` from
+`nextcloud/docker-ci` at commit `a823dbf56fa0837547825f3f188827da49aee767`
+(`translations/translationtool/translationtool.phar`) into a private temporary
+directory, verifies SHA-256
+`667ca0a3d7ca8858f66f72007792d5bbab867dba6b1bb458d95ec7a74f17385f` before
+use, exports `LIBREFINANCE_TRANSLATIONTOOL_PHAR` and removes the directory on
+exit. A download or checksum failure exits with status 2 and prints the actual
+reason; the script never installs system packages, so `php`, `git` and gettext
+must already be installed on the runner. Outside GitHub Actions the maintainer
+supplies the phar and both variables.
+
+The three CI shards `1/3`, `2/3` and `3/3` are all permitted. The two native
+tests form one serial group, so exactly one shard schedules them. After each
+shard, `smoke.sh` reads the Playwright JSON report and prints one
+`LF_BROWSER_RESULT` line per native test with its exact path, line, nested title
+and status. It fails if a scheduled native test is skipped or fails, or, when
+all shards run in one invocation, if the two tests did not run. Because a filter
+could deselect the native tests, `smoke.sh` exits with status 2 when
 `LF_REQUIRE_NATIVE_L10N=1` is combined with `LF_E2E_GREP`.
 
 Exact command:
