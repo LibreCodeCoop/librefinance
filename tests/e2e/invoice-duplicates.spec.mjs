@@ -5,7 +5,7 @@ import { test, expect } from '@playwright/test'
 import { login, makeSpace, goToView } from './helpers.mjs'
 
 test('native duplicate review distinguishes evidence, discards stale results and preserves records', async ({ page }) => {
-  test.setTimeout(120_000)
+  test.setTimeout(240_000)
   await login(page)
   await makeSpace(page, 'organization')
   const spaceId = new URL(page.url()).searchParams.get('spaceId')
@@ -30,12 +30,41 @@ test('native duplicate review distinguishes evidence, discards stale results and
   const originKey = { sourceNamespace: 'erp', sourceCompany: 'COMP-1', resource: 'bill',
     sourceRecordId: 'SRC-100' }
   await request('POST', '/invoices/' + first.id + '/origin-identity', 201, originKey)
-  const before = {
+  // 50 more same-party, same-total documents dated near the evidence produce a second
+  // 50-row cursor page even after the exact-origin document is excluded.
+  const pageIds = [near.id]
+  for (let i = 0; i < 50; i++) {
+    const extra = await request('POST', '/invoices', 201,
+      { ...payload, number: 'DUP-PAGE-' + i, issueOn: '2026-11-21' })
+    pageIds.push(extra.id)
+  }
+  const readInvoices = async () => {
+    const all = []
+    let cursor = 0
+    do {
+      const result = await request('GET', '/invoices?afterId=' + cursor, 200)
+      all.push(...result.invoices)
+      if (result.nextAfterId !== null && result.nextAfterId !== undefined) {
+        expect(result.nextAfterId).toBeGreaterThan(cursor)
+      }
+      cursor = result.nextAfterId
+    } while (cursor !== null && cursor !== undefined)
+    return all
+  }
+  const readState = async () => ({
     invoices: await request('GET', '/invoices', 200),
+    allInvoices: await readInvoices(),
     journals: await request('GET', '/journals', 200),
     accounts: await request('GET', '/accounts', 200),
     obligations: await request('GET', '/obligations', 200),
-  }
+  })
+  const before = await readState()
+  const writes = []
+  page.on('request', r => {
+    if (r.method() !== 'GET' && r.url().includes('/apps/librefinance/api/')) {
+      writes.push(r.method() + ' ' + r.url())
+    }
+  })
   // API fixtures were created after the initial shell populated its catalog.
   await page.reload()
   await goToView(page, 'Faturas')
@@ -108,6 +137,25 @@ test('native duplicate review distinguishes evidence, discards stale results and
   await expect(row(first.id)).toHaveCount(0)
   await expect(row(near.id).locator('[data-origin-badge="unknown"]')).toBeVisible()
 
+  // Cursor pagination: 51 candidates remain once the exact-origin document is excluded.
+  const items = panel.locator('[data-candidate-id]')
+  const loadMore = panel.getByRole('button', { name: 'Carregar mais', exact: true })
+  const candidateIds = () => items.evaluateAll(nodes => nodes.map(node => Number(node.dataset.candidateId)))
+  await expect(items).toHaveCount(50)
+  expect(await candidateIds()).toEqual(pageIds.slice(0, 50))
+  const secondPage = page.waitForRequest(r => r.url().includes('/invoice-duplicate-candidates?')
+    && new URL(r.url()).searchParams.get('afterId') === String(pageIds[49]))
+  await loadMore.click()
+  await secondPage
+  await expect(items).toHaveCount(51)
+  const allIds = await candidateIds()
+  expect(allIds).toEqual(pageIds)
+  expect(new Set(allIds).size).toBe(allIds.length)
+  expect([...allIds].sort((a, b) => a - b)).toEqual(allIds)
+  await expect(row(first.id)).toHaveCount(0)
+  await expect(match).toContainText('#' + first.id)
+  await expect(loadMore).toHaveCount(0)
+
   // A stale response is discarded after the key changes.
   let staleArrived
   let staleRelease
@@ -158,9 +206,29 @@ test('native duplicate review distinguishes evidence, discards stale results and
   if (process.env.LF_DUPLICATE_REVIEW_CAPTURE === '1') {
     await review.screenshot({ path: 'test-results/invoice-duplicates-detail.png' })
   }
+
+  // Denied access: a real 404 denial body (as returned to a non-member) clears
+  // earlier candidates and shows only the error alert.
+  await page.route('**/invoice-duplicate-candidates?*', route => route.fulfill({
+    status: 404, contentType: 'application/json', body: JSON.stringify({ error: 'space_not_found' }),
+  }), { times: 1 })
+  await review.getByRole('button', { name: 'Buscar candidatos' }).click()
+  await expect(review.getByRole('alert')).toBeVisible()
+  await expect(review.locator('[data-candidate-id]')).toHaveCount(0)
+  await expect(review.getByRole('button', { name: 'Carregar mais', exact: true })).toHaveCount(0)
+  // Restore successful results (the denial route was single-use) for the navigation check.
+  await review.getByRole('button', { name: 'Buscar candidatos' }).click()
+  await expect(candidate).toContainText('DUP-REF-B')
+
+  // Zero financial writes: no mutating API call after the setup, and records are unchanged.
+  expect(writes).toEqual([])
+  expect(await readState()).toEqual(before)
   await candidate.getByRole('button', { name: 'Detalhes', exact: true }).click()
   await expect(detail.getByRole('heading', { name: 'DUP-REF-B', exact: true })).toBeVisible()
   expect(await request('GET', '/invoices', 200)).toEqual(before.invoices)
+  expect(await readInvoices()).toEqual(before.allInvoices)
+  expect(writes).toEqual([])
+  expect(await readState()).toEqual(before)
   expect(await request('GET', '/journals', 200)).toEqual(before.journals)
   expect(await request('GET', '/accounts', 200)).toEqual(before.accounts)
   expect(await request('GET', '/obligations', 200)).toEqual(before.obligations)
