@@ -594,3 +594,6 @@ try {
     $session->setUser(null);
 }
 $t->finish();
+echo 'RESULT|saas-native-subadmin|database=',
+    \OC::$server->get(\OCP\IDBConnection::class)->getDatabaseProvider(true),
+    '|fiscal_draft_cases=', ($withNfse ?? false) ? 'ran' : 'not_run', '|status=passed', PHP_EOL;
