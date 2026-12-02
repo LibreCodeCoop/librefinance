@@ -153,7 +153,9 @@ fails with an explicit message when the phar, `php`, `msgmerge`, `msgfmt` or
 in required mode with `LF_RUN_PLAYWRIGHT=1`, exits with status 2 before starting
 the lab if the phar file, `php`, `msgmerge` or `msgfmt` is absent. The script
 does not download the tool; maintainers or the workflow owner must provision the
-official `translationtool.phar` and set both variables in CI.
+official `translationtool.phar` and set both variables in CI. Because a filter
+could deselect the native tests, `smoke.sh` also exits with status 2 when
+`LF_REQUIRE_NATIVE_L10N=1` is combined with `LF_E2E_GREP`.
 
 Exact command:
 

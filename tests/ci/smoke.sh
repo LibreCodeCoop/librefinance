@@ -508,6 +508,11 @@ if [ "${LF_RUN_PLAYWRIGHT:-0}" = 1 ]; then
   compose exec -T --user www-data nextcloud php occ config:system:set trusted_domains 1 \
     --value="127.0.0.1:$port" >/dev/null
   if [ -n "${LF_PLAYWRIGHT_SHARD:-}" ]; then
+    if [ "${LF_REQUIRE_NATIVE_L10N:-0}" = 1 ] && [ "$LF_PLAYWRIGHT_SHARD" != "1/1" ]; then
+      # A partial shard may not contain the native test and would pass unproven.
+      echo 'LF_REQUIRE_NATIVE_L10N=1 cannot be combined with a partial LF_PLAYWRIGHT_SHARD; unset it (default runs every shard) or use 1/1' >&2
+      exit 2
+    fi
     shards="$LF_PLAYWRIGHT_SHARD"
   else
     shards="1/2 2/2"
@@ -519,6 +524,11 @@ if [ "${LF_RUN_PLAYWRIGHT:-0}" = 1 ]; then
   fi
   # Optional focused local E2E selection. CI leaves it unset to test all paths.
   if [ -n "${LF_E2E_GREP:-}" ]; then
+    if [ "${LF_REQUIRE_NATIVE_L10N:-0}" = 1 ]; then
+      # A grep filter could deselect the native tests and let required mode pass unproven.
+      echo 'LF_REQUIRE_NATIVE_L10N=1 cannot be combined with LF_E2E_GREP; unset LF_E2E_GREP so the native proof always runs' >&2
+      exit 2
+    fi
     extra_args+=(--grep "$LF_E2E_GREP")
   fi
   for shard in $shards; do
