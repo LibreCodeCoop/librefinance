@@ -1330,6 +1330,29 @@ try {
     $t->check('stale context leaves A2 balances unchanged for its owner', $a, 'GET', $journalA2, null, 200,
         static fn(array $r): bool => str_contains(json_encode($r), 'Synthetic A2 operator')
             && !str_contains(json_encode($r), 'Stale context write'));
+    // Legal identities stay unreadable through the other workspace's path and a stale context.
+    contextCheck('stale A context: revoked A2 legal identity list is concealed', $b,
+        '/spaces/' . $spaceA2 . '/companies', $envA, 404);
+    contextCheck('stale A context: revoked A2 legal identity image is concealed', $b,
+        '/spaces/' . $spaceA2 . '/companies/' . $companyA2 . '/logo', $envA, 404);
+    // Control: A2 holds a stored image its owner can read, so the sibling 404 below
+    // reflects the workspace boundary rather than a missing image.
+    $logoA2 = '/spaces/' . $spaceA2 . '/companies/' . $companyA2 . '/logo';
+    $t->check('owner stores the A2 legal identity image', $a, 'POST', $logoA2,
+        ['imageBase64' => trim(file_get_contents(__DIR__ . '/fixtures/logo-valid.b64'))], 200);
+    $logoFixture = base64_decode(trim(file_get_contents(__DIR__ . '/fixtures/logo-valid.b64')), true);
+    $logoResponse = $t->requestImage($a, $logoA2);
+    $t->record('owner reads the exact stored A2 legal identity image in its own book',
+        $logoFixture !== false && $logoResponse['code'] === 200 && $logoResponse['body'] === $logoFixture,
+        'HTTP ' . $logoResponse['code'] . ', ' . strlen($logoResponse['body']) . ' response bytes');
+    $t->check('same owner cannot resolve A2 legal identity image through sibling book A1', $a,
+        'GET', '/spaces/' . $spaceA . '/companies/' . $companyA2 . '/logo', null, 404);
+    $t->check('A1 legal identity list never contains the A2 identity', $a, 'GET',
+        '/spaces/' . $spaceA . '/companies', null, 200,
+        static fn(array $r): bool => count($r['companies'] ?? []) === 1
+            && (int)$r['companies'][0]['id'] === (int)$companyA1['id']
+            && (int)$r['companies'][0]['id'] !== $companyA2
+            && !str_contains(json_encode($r), 'Synthetic Example A2'));
 
     $t->check('A revokes B viewer grant', $a, 'DELETE',
         '/spaces/' . $spaceA . '/members/' . $b . '?expectedRevision=2', null, 200);

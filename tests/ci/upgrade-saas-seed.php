@@ -171,6 +171,20 @@ $journalList = $t->check('legacy original and reversal journal identities remain
         && in_array('Synthetic receipt', array_column($v['journals'], 'memo'), true));
 $receiptId = (int)array_column($journalList['journals'], 'id', 'memo')['Synthetic receipt'];
 $t->check('legacy viewer still has only authorized access', $b, 'GET', $base . '/journals', null, 200);
+// Historical grants keep the original workspace ID and role; none is added or elevated.
+$t->check('legacy space keeps its ID and explicit viewer member role', $a, 'GET', $base . '/members', null, 200,
+    static function (array $v) use ($b): bool {
+        $roles = array_column($v['members'] ?? [], 'role', 'uid');
+        return ($roles[$b] ?? null) === 'viewer'
+            && count(array_filter($v['members'] ?? [], static fn(array $m): bool => ($m['uid'] ?? null) === $b)) === 1;
+    });
+$t->check('legacy group viewer grant is retained with unchanged role', $a, 'GET', $base . '/groups', null, 200,
+    static function (array $v): bool {
+        $roles = array_column($v['groups'] ?? [], 'role', 'group_gid');
+        return ($roles['lf_synth_legacy_upgrade'] ?? null) === 'viewer'
+            && count(array_filter($v['groups'] ?? [],
+                static fn(array $g): bool => ($g['group_gid'] ?? null) === 'lf_synth_legacy_upgrade')) === 1;
+    });
 $t->check('legacy viewer cannot post after upgrade', $b, 'POST', $base . '/journals',
     ['debitId'=>1,'creditId'=>2,'amountMinor'=>1,'date'=>'2026-11-20','memo'=>'Denied','externalKey'=>'denied-upgrade'],403);
 $t->check('personal ledger exact balance remains separate', $b, 'GET', $controlBase . '/accounts', null, 200,
