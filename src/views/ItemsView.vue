@@ -30,6 +30,9 @@ const personal = computed(() => w.space.value?.kind === 'personal')
 const editId = ref(null)
 const editingItem = ref(null)
 const dialog = ref(false)
+// One mounted NcDialog per open: NcModal closes 300ms after hide, and a stale close from a
+// previous open must not close the next draft. Not tied to the save generation.
+const dialogInstance = ref(0)
 const viewing = ref(false)
 const working = ref(false)
 const problem = ref('')
@@ -127,6 +130,7 @@ const returnDialogFocus = () => (dialogOpener?.isConnected ? dialogOpener : fals
 function newRecord(event) {
   rememberDialogOpener(event)
   dialogGeneration++
+  dialogInstance.value++
   viewing.value = false
   editId.value = null
   editingItem.value = null
@@ -138,6 +142,7 @@ function newRecord(event) {
 function openItem(row, event) {
   rememberDialogOpener(event)
   dialogGeneration++
+  dialogInstance.value++
   viewing.value = !manager.value
   editId.value = row.id
   editingItem.value = row
@@ -317,7 +322,7 @@ async function save() {
       </div>
     </section>
 
-    <NcDialog size="normal" content-classes="lf-finance-dialog-content" :open="dialog"
+    <NcDialog :key="dialogInstance" size="normal" content-classes="lf-finance-dialog-content" :open="dialog"
       :name="viewing ? t('librefinance', 'Details') : (editId ? t('librefinance', 'Edit product or service') : t('librefinance', 'New product or service'))"
       :set-return-focus="returnDialogFocus"
       @update:open="!$event && closeDialog(true)">

@@ -42,6 +42,7 @@ const rows = ref([])
 const nextCursor = ref(null)
 const loading = ref(false)
 const error = ref('')
+const moreFailed = ref(false)
 const success = ref('')
 const everHadRows = ref(false)
 const accountFilter = ref(Number(bankContext.value) || 0)
@@ -104,6 +105,7 @@ async function load() {
   rows.value = []
   nextCursor.value = null
   error.value = ''
+  moreFailed.value = false
   if (!w.activeId.value || w.modulesLoadedFor.value !== Number(w.activeId.value)) {
     loading.value = false
     return
@@ -128,13 +130,18 @@ async function more() {
   const spaceId = Number(w.activeId.value)
   const cursor = nextCursor.value
   loading.value = true
+  error.value = ''
+  moreFailed.value = false
   try {
     const result = await financeApi('librefinance', spaceId, query(cursor))
     if (token !== requestVersion || spaceId !== Number(w.activeId.value)) return
-    rows.value = [...rows.value, ...result.items]
+    rows.value = [...rows.value, ...(result.items || [])]
     nextCursor.value = result.nextCursor || null
   } catch (cause) {
-    if (token === requestVersion) error.value = financeError(cause)
+    if (token === requestVersion) {
+      error.value = financeError(cause)
+      moreFailed.value = true
+    }
   } finally {
     if (token === requestVersion) loading.value = false
   }
@@ -688,7 +695,7 @@ const currency = row => w.money(row.amountMinor, row)
       </template>
     </LfPageHeader>
     <NcNoteCard v-if="error" type="error" role="alert">{{error}}</NcNoteCard>
-    <NcButton v-if="error" variant="secondary" :disabled="loading" @click="load">
+    <NcButton v-if="error" variant="secondary" :disabled="loading" @click="moreFailed && nextCursor ? more() : load()">
       {{ t('librefinance', 'Try again') }}
     </NcButton>
     <NcNoteCard v-if="paymentError" type="error" role="alert">{{paymentError}}</NcNoteCard>

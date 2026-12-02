@@ -917,6 +917,28 @@ test('movements announce loading and then show the delayed rows', async ({ page 
   await expect(page.getByRole('row', { name: /Recebimento sintetico/ })).toBeVisible()
 })
 
+test('retrying a failed later page keeps the already loaded movements', async ({ page }) => {
+  let secondAttempts = 0
+  await openSyntheticMovements(page, route => {
+    const cursor = new URL(route.request().url()).searchParams.get('cursor')
+    if (!cursor) {
+      return route.fulfill({ json: { items: [syntheticRow({ description: 'Primeira pagina sintetica' })], nextCursor: 'c2' } })
+    }
+    secondAttempts += 1
+    if (secondAttempts === 1) {
+      return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: rawLeak }) })
+    }
+    return route.fulfill({ json: { items: [syntheticRow({ sourceId: 9002, description: 'Segunda pagina sintetica' })], nextCursor: null } })
+  })
+  await expect(page.getByRole('row', { name: /Primeira pagina sintetica/ })).toBeVisible()
+  await page.getByRole('button', { name: 'Carregar mais movimentações' }).click()
+  await expect(page.getByRole('alert')).toBeVisible()
+  await page.getByRole('button', { name: 'Tentar novamente' }).click()
+  await expect(page.getByRole('row', { name: /Segunda pagina sintetica/ })).toBeVisible()
+  await expect(page.getByRole('row', { name: /Primeira pagina sintetica/ })).toBeVisible()
+  await expect(page.getByRole('alert')).toHaveCount(0)
+})
+
 test('a server failure shows a safe localized message without the raw body or foreign IDs', async ({ page }) => {
   await openSyntheticMovements(page, route => route.fulfill({
     status: 500, contentType: 'application/json',
