@@ -180,10 +180,33 @@ sintéticos e ambientes descartáveis**. Não é backup de produção, não cria
 infraestrutura de backup, não ativa produção e não certifica o produto.
 
 Estado atual, sem alegar o que não existe: `tests/ci/upgrade-import.sh` prova
-upgrade (SQLite, PostgreSQL e MariaDB via `LF_TEST_DATABASE`), mas **não
-executa backup nem restauração**. Sucesso de upgrade não é prova de
-recuperabilidade. Ainda não há automação de restauração em CI; o roteiro
-abaixo é manual e reutiliza as mesmas instalações isoladas.
+upgrade (SQLite, PostgreSQL e MariaDB via `LF_TEST_DATABASE`). Sucesso de
+upgrade, sozinho, não é prova de recuperabilidade. O cenário opt-in
+`LF_UPGRADE_SCENARIO=restore` (ver abaixo) automatiza este roteiro em
+instâncias descartáveis; o roteiro manual continua válido para os demais casos.
+
+Execução automatizada (opt-in, local; os cenários `import` e `saas` seguem
+inalterados): `LF_UPGRADE_SCENARIO=restore LF_TEST_DATABASE=<sqlite|pgsql|mariadb>
+bash tests/ci/upgrade-import.sh`, com os mesmos `LF_NEXTCLOUD_SOURCE` e
+`LF_UPGRADE_OLD_CORE_SOURCE` do cenário `saas`. O script reutiliza semente,
+snapshot e `verify` do cenário `saas` e então: (1) captura o snapshot pré-backup
+e a evidência independente (saldos 12345 e 6789, fatura 12345, imposto 2000,
+obrigação paga 12345, SHA-256 do logotipo e SHA-256 das linhas de extrato
+armazenadas); (2) com modo de manutenção, faz o backup pelo próprio motor
+(`pg_dump` para pgsql, `mariadb-dump` para mariadb, cópia do arquivo para
+sqlite) mais `data/` e `config.php`, em diretório de rascunho sob
+`~/projects/.tmp/agent-tmp`; (3) sobe um segundo projeto compose, com volumes,
+diretório de configuração e senha de banco próprios, restaura nele e reescreve
+`dbhost`, `dbname`, `datadirectory` e a senha do banco antes de `occ upgrade`
+(os segredos da instância, `secret` e `passwordsalt`, são preservados, pois
+os dados restaurados dependem deles); (4) compara snapshot byte a byte,
+totais, hashes, `verify` de propriedade/revogação, repetição das chaves
+`upgrade-saas-receipt`, `upgrade-saas-expense` e `upgrade-personal-receipt`
+(sem novos lançamentos) e revoga `lfmaintestB` apenas na cópia; (5) confirma
+que a original não mudou; (6) remove os dois projetos e o diretório de
+rascunho. Ferramenta ou motor ausente encerra com mensagem
+`UNSUPPORTED restore combination` e status 3: registre-o como combinação não
+suportada, não como aprovada. Isto não é backup de produção nem certificação.
 
 1. **Origem descartável.** Instale uma instância isolada (compose de
    `tests/ci`, volumes únicos) e crie, pela API, ao menos dois livros com
@@ -255,9 +278,12 @@ vez; as colunas de perfil de contato aditivas são tratadas no próprio script.
 Os valores esperados (por exemplo 12345 e 345 centavos) vêm do seed e devem
 ser recalculados de forma independente, não lidos do resultado a verificar.
 
-Lacunas conhecidas, **ainda pendentes**: não há automação de CI para os
-passos 3–5 (backup, restauração em instância separada e comparação pós-
-restauração), e `upgrade-import.sh` não foi alterado para executá-los. Nenhum
+Lacunas conhecidas, **ainda pendentes**: o cenário `restore` não está ligado a
+nenhum workflow de CI (alterar workflows está fora de escopo). Pressupõe
+que os arquivos compose de `tests/ci` isolam dados e configuração por projeto
+(volume nomeado de `data`, diretório `LF_UPGRADE_CONFIG_DIR`) e que não
+publicam portas fixas no host; se isso não valer, o segundo projeto falha
+explicitamente. Nenhum
 ensaio de restauração foi executado por esta alteração, e nenhuma combinação
 de motor de banco (SQLite, PostgreSQL, MariaDB) está declarada como
 verificada para restauração; cada uma deve ser registrada no passo 6 somente
