@@ -293,9 +293,28 @@ are not accepted. `incomplete_evidence` is distinct from `no_candidate`.
 candidate is not certification that a document is unique.
 
 `knownDocumentId` identifies only the already stored native document in
-detail mode. The current importer does not persist commercial document
-origin mappings, so `originIdentityStatus` is explicitly `unavailable`.
-Neither a reference nor a possible match asserts a source-system identity.
+detail mode. The native document ID is never an external origin identity.
+
+Optional query parameters `sourceNamespace`, `sourceCompany`, `resource` and
+`sourceRecordId` form the full origin key. They must be supplied all together
+or not at all (otherwise `422 invalid_duplicate_evidence`) and are rejected
+with `invoiceId`. `originIdentityStatus` is:
+
+- `verified_exact`: create mode; the key matches a recorded identity in this
+  workspace. `originMatch` holds `invoiceId` (native ID) and `identity`
+  (external key), kept separate. That document is reported only in
+  `originMatch`, not among the possible duplicates, and the result is shown
+  even when the party or reference evidence is incomplete.
+- `not_found`: a complete key was supplied and no identity matches.
+- `not_supplied`: no key was supplied.
+- `verified` / `unknown`: detail mode; `knownDocumentOrigin` lists the known
+  document's identities, or `unknown` when none is recorded.
+
+Every candidate has `origin` (`status` `verified` or `unknown`, plus
+`identities`), so documents without a recorded identity are explicitly
+unknown-origin. A document number or reference is never an origin identity and
+a possible match never asserts a source-system identity; `contractVersion`
+remains 1 and the new fields are additive.
 No invoice, obligation, settlement, journal, or balance is written or
 deleted. Existing invoice number uniqueness rules remain unchanged.
 
