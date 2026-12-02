@@ -8597,14 +8597,6 @@ msgstr ""
 msgid "Load the current permissions before changing access."
 msgstr ""
 
-#: src/services/api.js:89
-msgid "You do not have permission to perform this action."
-msgstr ""
-
-#: src/services/api.js:92
-msgid "Contact not found."
-msgstr ""
-
 #: src/services/api.js:95
 msgid "This financial data is unavailable or you no longer have access to it."
 msgstr ""

@@ -9062,14 +9062,6 @@ msgstr "As permissões mudaram. Atualize a gestão antes de tentar novamente."
 msgid "Load the current permissions before changing access."
 msgstr "Carregue as permissões atuais antes de alterar os acessos."
 
-#: src/services/api.js:89
-msgid "You do not have permission to perform this action."
-msgstr "Você não tem permissão para executar esta ação."
-
-#: src/services/api.js:92
-msgid "Contact not found."
-msgstr "Contato não encontrado."
-
 #: src/services/api.js:95
 msgid "This financial data is unavailable or you no longer have access to it."
 msgstr ""
@@ -9156,6 +9148,12 @@ msgstr "Configuração do módulo atualizada."
 #: src/state/useFinanceWorkspace.js:711
 msgid "Journal entry posted."
 msgstr "Lançamento contabilizado."
+
+#~ msgid "You do not have permission to perform this action."
+#~ msgstr "Você não tem permissão para executar esta ação."
+
+#~ msgid "Contact not found."
+#~ msgstr "Contato não encontrado."
 
 #~ msgid "Unknown failure"
 #~ msgstr "Falha desconhecida"

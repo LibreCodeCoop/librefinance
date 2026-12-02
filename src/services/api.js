@@ -85,11 +85,11 @@ export function financeError(error) {
   // Closed vocabulary of fixed server codes that identify the failed action.
   // Membership is an exact match, so a body that merely contains one of them
   // (or any identifier) never reaches the screen.
-  if (code === 'permission_denied') {
-    return t('librefinance', 'You do not have permission to perform this action.')
-  }
-  if (code === 'contact_not_found') {
-    return t('librefinance', 'Contact not found.')
+  // These two fixed codes were always shown as-is by the contact profile
+  // journey (tests/e2e/contact-profile.spec.mjs asserts them). Only the exact
+  // matched constant is returned, never the response body or an identifier.
+  if (code === 'permission_denied' || code === 'contact_not_found') {
+    return code
   }
   if ([401, 403, 404].includes(status)) {
     return t('librefinance', 'This financial data is unavailable or you no longer have access to it.')

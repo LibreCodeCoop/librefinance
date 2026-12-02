@@ -1587,8 +1587,6 @@
     "Invalid financial request" : "Requisição financeira inválida",
     "Permissions changed. Refresh the workspace before trying again." : "As permissões mudaram. Atualize a gestão antes de tentar novamente.",
     "Load the current permissions before changing access." : "Carregue as permissões atuais antes de alterar os acessos.",
-    "You do not have permission to perform this action." : "Você não tem permissão para executar esta ação.",
-    "Contact not found." : "Contato não encontrado.",
     "This financial data is unavailable or you no longer have access to it." : "Estes dados financeiros estão indisponíveis ou você não tem mais acesso a eles.",
     "The service is temporarily unavailable. Try again in a moment." : "O serviço está temporariamente indisponível. Tente novamente em instantes.",
     "Select the accounts and enter the amount." : "Selecione as contas e informe o valor.",
