@@ -126,7 +126,9 @@ async function lookup(append = false) {
     if (data.contractVersion !== 1
       || !['candidates', 'no_candidate', 'incomplete_evidence'].includes(data.status)
       || !Array.isArray(data.candidates)) throw new Error(t('librefinance', 'Unsupported duplicate review version.'))
-    rows.value = append ? [...rows.value, ...data.candidates] : data.candidates
+    const exactId = data.originMatch?.invoiceId
+    const combined = append ? [...rows.value, ...data.candidates] : data.candidates
+    rows.value = exactId === undefined || exactId === null ? combined : combined.filter(row => row.id !== exactId)
     status.value = rows.value.length ? 'candidates' : data.status
     originStatus.value = data.originIdentityStatus ?? ''
     originMatch.value = data.originMatch ?? null
