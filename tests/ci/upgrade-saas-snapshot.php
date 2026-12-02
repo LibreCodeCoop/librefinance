@@ -116,3 +116,6 @@ if (getenv('LF_UPGRADE_PHASE') === 'after') {
         if ((int)$count !== 0) throw new RuntimeException('Upgrade invented fiscal period definitions');
     }
 }
+// stderr: stdout is byte-compared before/after by the caller and must not change.
+fwrite(STDERR, 'RESULT|upgrade-saas-snapshot|database=' . $db->getDatabaseProvider(true)
+    . '|phase=' . (string)(getenv('LF_UPGRADE_PHASE') ?: 'unset') . '|status=passed' . PHP_EOL);

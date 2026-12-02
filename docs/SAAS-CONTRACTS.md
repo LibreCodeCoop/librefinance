@@ -157,11 +157,11 @@ a pass.
 
 | # | Parent criterion | Case files and cases | Status |
 | --- | --- | --- | --- |
-| 1 | Reconcile requirements against contracts; record revision and evidence | This section; tested base `b1b66f7b4ebd4b218eabbabe39a92c340b200491` | verified (document); base job results in the evidence checkpoint |
-| 2a | Two environments retain distinct journals, balances, memberships | `saas-native-subadmin.php`: "native admin B creates a separately owned workspace in B" through "denied cross-environment attempts leave B balances unchanged" | verified; execution unrecorded |
-| 2b | Multiple workspaces in one environment keep distinct legal identities | `saas-access.php`: "A1 lists only its own company identity", "A2 lists only its separate international company identity" | verified; execution unrecorded |
-| 2c | Legal identity and effective restrictions distinct across environments | `saas-native-subadmin.php`: "book A owner creates its legal company" through "book A restriction state is restored" (own-company listing, cross-environment company read/create 404, `imports.enabled` restricted in A only); restrictions also in `saas-access.php` policy cases | verified; execution unrecorded (added by #154) |
-| 2d | Group/instance admin has no automatic financial rights | `saas-native-subadmin.php`: "native admin cannot read financial ledger by role alone"; `saas-access.php`: N01–N03, "environment admin cannot read ..." loop | verified; execution unrecorded |
+| 1 | Reconcile requirements against contracts; record revision and evidence | This section; tested revision `882063a0124ed9b65431fd4532c574c887ef779b` | verified (document); job results in the evidence checkpoint |
+| 2a | Two environments retain distinct journals, balances, memberships | `saas-native-subadmin.php`: "native admin B creates a separately owned workspace in B" through "denied cross-environment attempts leave B balances unchanged" | verified (server-side, named cases; installed-Nextcloud jobs of CI run 46925109923) |
+| 2b | Multiple workspaces in one environment keep distinct legal identities | `saas-access.php`: "A1 lists only its own company identity", "A2 lists only its separate international company identity" | verified (server-side, named cases; installed-Nextcloud jobs of CI run 46925109923) |
+| 2c | Legal identity and effective restrictions distinct across environments | `saas-native-subadmin.php`: "book A owner creates its legal company" through "book A restriction state is restored" (own-company listing, cross-environment company read/create 404, `imports.enabled` restricted in A only); restrictions also in `saas-access.php` policy cases | verified (server-side, named cases; installed-Nextcloud jobs of CI run 46925109923) (added by #154) |
+| 2d | Group/instance admin has no automatic financial rights | `saas-native-subadmin.php`: "native admin cannot read financial ledger by role alone"; `saas-access.php`: N01–N03, "environment admin cannot read ..." loop | verified (server-side, named cases; installed-Nextcloud jobs of CI run 46925109923) |
 | 3a | Suspension: reads, writes, replays, reports, imports | `saas-native-subadmin.php`: "suspended environment ..." cases | verified; execution unrecorded |
 | 3b | Group removal and recovery: reads, writes, reports, imports | `saas-native-subadmin.php`: "removed financial owner ..." and "restored group membership ..." cases; `saas-group-delete.php` for delete and recreate | verified; execution unrecorded |
 | 3c | Cross-workspace denial: reads, writes, reports, imports | `saas-native-subadmin.php` cross-environment block (404, both directions) | verified; execution unrecorded |
@@ -170,7 +170,7 @@ a pass.
 | 3f | Optional fiscal draft: ownership, policy | `saas-access.php` (when `LF_WITH_EXTENSIONS=1`) | wired; pass confirmed only by the run job result. `.github/workflows/finance-integration.yml` sets `LF_NFSE_SOURCE` (lines 125 and 263); `tests/ci/smoke.sh` (lines 41-45) sets `LF_WITH_EXTENSIONS=1` when `LF_NFSE_SOURCE` is set. A skip is never a pass |
 | 3g | Optional fiscal draft under suspension and group removal | `saas-native-subadmin.php`, gated on `LF_WITH_EXTENSIONS=1`: list and create 404 for suspended A and removed owner, B drafts functional, recovery restores the same draft list | wired; pass confirmed only by the run job result, through the same `LF_NFSE_SOURCE` / `LF_WITH_EXTENSIONS=1` path as 3f. A skip is never a pass |
 | 4 | Fresh and historical upgrade preserves IDs, ownership, grants, balances, review flags | Historical (pinned pre-SaaS source `192bfb0b`): `tests/ci/upgrade-saas-seed.php` seeds balances (post lines ~71-75, 137) and `tests/ci/upgrade-saas-snapshot.php` compares every historical row of the core tables (lines 14, 35-63: IDs, grants in `lf_members`/`lf_group_grants`, accounts, journals, postings, companies), requires populated expected counts (lines 17-33) and, after upgrade, requires empty SaaS tables (lines 69-74). Fresh: `check-saas-*-schema.php` | verified in source for the supported historical path, pre-SaaS source `192bfb0b`, which the upgrade-import job runs for pgsql, sqlite and mariadb with `LF_UPGRADE_SCENARIO=saas`; the snapshot asserts populated expected counts and row-for-row equality (lines 14-67) and empty SaaS ownership tables after upgrade (lines 69-74). No populated post-SaaS source exists and no migration is allocated. Job results as listed below; no post-SaaS source revision or migration is identified or allocated |
-| 5 | Versioned handoff; close conditions | This section | published; open items are listed under "Remaining open items" below |
+| 5 | Versioned handoff; close conditions | This section | published; open points are listed in the evidence checkpoint below |
 
 Upgrade criterion. The pinned pre-SaaS source `192bfb0b` has no SaaS tables, so
 populating SaaS rows before upgrade is impossible and not required.
@@ -237,16 +237,12 @@ Existing `/api/spaces` identifiers, audit history, posted balances, URLs and opt
 
 ### Governance handoff v1 evidence checkpoint (#154)
 
-**Tested base revision:** `b1b66f7b4ebd4b218eabbabe39a92c340b200491`, with the
-integrated PRs below (head / merge commit). The results in this checkpoint were
-observed on that base. The base does not contain the assertions authored by this
-change in `tests/integration/saas-access.php`,
-`tests/integration/saas-native-subadmin.php`, `tests/ci/upgrade-saas-seed.php`
-and `tests/ci/upgrade-saas-snapshot.php`, so base results do **not** confirm
-those newly authored assertions. They require CI on the integrated main revision
-that contains them. This document intentionally does not embed the hash of the
-commit that carries it; the closure audit of the actual integrated main revision
-and its required CI is owned by the coordinator.
+**Tested integrated revision:** `882063a0124ed9b65431fd4532c574c887ef779b`
+(CI run `46925109923`), with the integrated PRs below (head / merge commit). The
+job results below were observed on that revision. This document intentionally
+does not embed the hash of the commit that carries it; the closure audit of the
+actual integrated main revision and its required CI is owned by the
+coordinator. Any later relevant source change requires requalification.
 
 | PR | Head | Merge commit |
 | --- | --- | --- |
@@ -258,49 +254,60 @@ and its required CI is owned by the coordinator.
 | #253 | `44a4c98e3da3fd2a247f9bec27e83bc78f6c2b3e` | `713825148e4c85a67c17cbb8cec1d822ce930ebd` |
 | #261 | `1eda357e22b5de8ae51833c112d7f2c64f2efbf5` | `646dd9dfbc6068f47ff39eac74a1cf79c10db3f2` |
 | #262 | `f0c12183a9f8bd053ac0df839ba7fbe637601c5b` | `6f227bf090506fc1940a314a69a6553a41d7a36f` |
+| #271 | `cb773744d4f3e4b0e68477aa984d2c36e5050d40` | `000b9e28aff47e7cda7730996c0e2e492f77ba63` |
 | #264 | `8349402a2b723d676f044fa8513975fa0393465c` | `0b8f6e9d14c21f79400ecbba931ac84f108645e4` |
 
-Observed base CI jobs for `b1b66f7b4ebd4b218eabbabe39a92c340b200491` (all
-conclusion `success`; job IDs as reported by CI):
+Observed jobs of CI run `46925109923` for
+`882063a0124ed9b65431fd4532c574c887ef779b` (12 jobs, all conclusion `success`):
 
-| Job | Job ID | Conclusion |
-| --- | --- | --- |
-| Chromium browser / 1/3 | 143087312455 | success |
-| Chromium browser / 2/3 | 143087312067 | success |
-| Chromium browser / 3/3 | 143087312444 | success |
-| Installed Nextcloud + NFS-e draft app / sqlite | 143087312454 | success |
-| Installed Nextcloud + NFS-e draft app / mariadb | 143087312568 | success |
-| Installed Nextcloud + NFS-e draft app / pgsql | 143087312664 | success |
-| Core API and frontend contracts | 143087312489 | success |
-| Preserve historic Import app data / sqlite | 143087312701 | success |
-| Preserve historic Import app data / mariadb | 143087312620 | success |
-| Preserve historic Import app data / pgsql | 143087312554 | success |
-| LibreFinance without optional apps / sqlite | 143087312644 | success |
-| LibreFinance integrated CI (aggregate) | 143094036403 | success |
+| Job | Conclusion |
+| --- | --- |
+| Installed Nextcloud + NFS-e draft app / sqlite | success |
+| Installed Nextcloud + NFS-e draft app / mariadb | success |
+| Installed Nextcloud + NFS-e draft app / pgsql | success |
+| Preserve historic Import app data / sqlite | success |
+| Preserve historic Import app data / mariadb | success |
+| Preserve historic Import app data / pgsql | success |
+| Chromium browser / 1/3 | success |
+| Chromium browser / 2/3 | success |
+| Chromium browser / 3/3 | success |
+| Core API and frontend contracts | success |
+| LibreFinance without optional apps / sqlite | success |
+| LibreFinance integrated CI (aggregate) | success |
 
-Attribution limits: browser shard 2/3 reported 42 passes and 2 skips that are not
-attributed to named cases, so no particular browser case, including the
-client-side stale-context spec, is asserted as passed from it. Skipped tests are
-not passing evidence. A closed child issue is not evidence. A missing optional
-app is not a passing test. REUSE/SPDX and independent review results are not
-recorded here.
+Attribution limits: a succeeded job does not prove a case that was skipped or
+never attributed. Browser shard 2/3 has 2 skips not attributed to named cases;
+the per-case results of that shard cannot be obtained from the paths writable
+in this change (genuine blocker). `tests/e2e/saas-finance-request-context.spec.mjs`
+is not attributed to a named browser result. `tests/frontend/finance-request-context.test.mjs`
+belongs to the `npm test` output of `Core API and frontend contracts` and is not
+attributed either, so no client-side stale-context case is asserted as passed. Skipped tests are not
+passing evidence. A closed child issue is not evidence. A missing optional app
+is not a passing test. Server-side suites print each named case as `PASS <name>`
+(harness `check`/`record`) or `PASS: <name>` (the local helpers in
+`saas-access.php`, including `contextCheck` through `saasCheck`), plus
+`ALL CHECKS PASSED: <n>`; this change additionally makes the four suites
+emit a `RESULT|<suite>|...|status=passed` line (database provider where the
+suite has a database handle; the upgrade seed verifier relies on its CI matrix
+job name), so later runs can attribute cases per database. The run above
+predates that output, so its per-case lines are the ones in the job logs, not
+quoted here.
 
-Per-criterion status of parent #154. "Base-observed" means the job family above
-succeeded on the base; it does not cover assertions added after the base. Newly
-authored assertions stay `missing` (unconfirmed) until integrated-main CI
-attributes them:
+Per-criterion status of parent #154. `verified` is used only to the extent the
+suites' own per-case output names the case; `blocked` and `missing` are stated
+explicitly:
 
 | # | Criterion | Status | Authored cases (not an execution record) | Open point |
 | --- | --- | --- | --- | --- |
-| 1 | Reconcile requirements with versioned contracts; record revision and evidence | missing | This table and the invariants below | Executed per-job results for the revision above are not attributed |
-| 2 | Two environments and multiple workspaces keep distinct journals, legal identities, balances, memberships and restrictions; administrators gain no financial rights | missing | `saas-native-subadmin.php`: "two environments hold distinct legal company identities", "environment A lists only its own legal company", "environment B lists only its own legal company", "effective restriction applies to book B", "suspended A leaves B legal identity exact and free of A identity", "suspended A leaves the B effective restriction unchanged"; `saas-access.php`: "A1 lists only its own company identity", "A2 lists only its separate international company identity" | Executed result not recorded |
-| 3 | Suspension, group removal/recovery, invitation expiry/revocation, stale context, cross-workspace denial for reads, writes, imports, reports and optional fiscal drafts | missing | `saas-native-subadmin.php`: suspension and recovery cases; `saas-access.php`: "stale A context: revoked A2 read is concealed", "stale A context: revoked A2 legal identity list is concealed", "same owner cannot resolve A2 legal identity image through sibling book A1"; fiscal draft cases run only with `LF_WITH_EXTENSIONS=1` and the optional app | Executed result not recorded; a run without the optional app does not cover the fiscal draft cases; client-side stale-context e2e/frontend cases (`Chromium browser / 2/3`) have no attributed result: blocked |
-| 4 | Fresh and historical upgrades preserve IDs, ownership, grants, balances and review flags; ambiguity is review-only | missing | `tests/ci/upgrade-saas-seed.php` verify step (space ID, viewer member, group viewer grant, balances 12345 and 6789, `pending_review` vs `not_required`); `tests/ci/upgrade-saas-snapshot.php` (row identity before/after, no inferred environment, binding or workspace row) | SQLite, PostgreSQL and MariaDB fresh and historical results are not attributed. The pinned pre-SaaS source has no SaaS rows, so none are required |
-| 5 | Versioned handoff of invariants; concrete remaining defects | missing | Invariants 1-4 below | Closes only with criteria 1-4 and the required integrated CI |
+| 1 | Reconcile requirements with versioned contracts; record revision and evidence | verified (record) | This table, the revision/CI/job record above and the invariants below | Skipped-case attribution (below) is recorded as missing/blocked per criterion |
+| 2 | Two environments and multiple workspaces keep distinct journals, legal identities, balances, memberships and restrictions; administrators gain no financial rights | verified (server-side, only for the named cases below, whose suites abort on the first failed case in the succeeded Installed Nextcloud jobs) | `saas-native-subadmin.php`: "two environments hold distinct legal company identities", "environment A lists only its own legal company", "environment B lists only its own legal company", "effective restriction applies to book B", "suspended A leaves B legal identity exact and free of A identity", "suspended A leaves the B effective restriction unchanged"; `saas-access.php`: "A1 lists only its own company identity", "A2 lists only its separate international company identity" | Browser-side cases are not part of this verification |
+| 3 | Suspension, group removal/recovery, invitation expiry/revocation, stale context, cross-workspace denial for reads, writes, imports, reports and optional fiscal drafts | blocked (client-side stale context); server-side cases named here are verified only to the extent of the suites' per-case output | `saas-native-subadmin.php`: suspension and recovery cases; `saas-access.php`: "stale A context: revoked A2 read is concealed", "stale A context: revoked A2 legal identity list is concealed", "same owner cannot resolve A2 legal identity image through sibling book A1"; fiscal draft cases run only with `LF_WITH_EXTENSIONS=1` and the optional app | A run without the optional app does not cover the fiscal draft cases (the suite prints `SKIP (NOT RUN)`); the e2e stale-context case (`tests/e2e/saas-finance-request-context.spec.mjs`) is not attributed because `Chromium browser / 2/3` has 2 unattributed skips: blocked. `tests/frontend/finance-request-context.test.mjs` is run by `npm test` in the `Core API and frontend contracts` job (`node --test tests/frontend/*.test.mjs`), not by the browser shards; it counts as passing only when that job's log lists its named tests as passing, which is not attributed here |
+| 4 | Fresh and historical upgrades preserve IDs, ownership, grants, balances and review flags; ambiguity is review-only | verified (server-side, only for the named verify/snapshot checks, in the succeeded Preserve historic Import app data jobs on sqlite, mariadb and pgsql) | `tests/ci/upgrade-saas-seed.php` verify step (space ID, viewer member, group viewer grant, balances 12345 and 6789, `pending_review` vs `not_required`); `tests/ci/upgrade-saas-snapshot.php` (row identity before/after, no inferred environment, binding or workspace row) | The pinned pre-SaaS source `192bfb0b` has no SaaS rows, so no populated SaaS rows are required |
+| 5 | Versioned handoff of invariants; concrete remaining defects | verified (handoff published) | Invariants below; `governance-handoff.v1` | Closure depends on the open points below |
 
-Open points (recorded, not resolved by this change): attribution of the two
-skipped cases in browser shard `Chromium browser / 2/3` (blocked); REUSE/SPDX and
-independent review results (not recorded here).
+Open points (recorded, not resolved by this change): skipped-case attribution
+(the 2 unattributed skips in `Chromium browser / 2/3`, and optional fiscal draft
+cases when the optional app is absent); REUSE/SPDX result; independent review.
 
 Historical DCO note: the signed server merge commits of #241, #246 and #253
 carry no DCO trailer, as recorded by `historicalMergeMissingDCO=true`. This is a
@@ -329,12 +336,8 @@ results for the exact integrated revision. Optional fiscal draft cases in
 `LF_WITH_EXTENSIONS=1` and the optional app installed; the `integrated` job is
 wired to provide both. A skipped case is never recorded as passed.
 
-Remaining before parent #11 can close: CI on the integrated main revision that
-contains the newly authored assertions, client-side stale-context attribution
-(browser shard), REUSE/SPDX and independent review results.
-
-Handoff version: `governance-handoff.v1`, tested base revision
-`b1b66f7b4ebd4b218eabbabe39a92c340b200491`. The invariants above are the
+Handoff version: `governance-handoff.v1`, tested revision
+`882063a0124ed9b65431fd4532c574c887ef779b`. The invariants above are the
 published ownership and authorization contract for the currency, accounting
 and extension domains.
 

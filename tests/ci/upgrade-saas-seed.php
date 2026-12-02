@@ -390,3 +390,5 @@ if ($status !== 200 || ($rows[$id]['legacyReviewState'] ?? null) !== 'pending_re
 }
 echo 'PASS: administrator sees review requirement, not inferred SaaS ownership', PHP_EOL;
 $t->finish();
+// The seed verifier has no direct database handle; the database is the CI matrix job that prints this line.
+echo 'RESULT|upgrade-saas-seed-verify|status=passed', PHP_EOL;
