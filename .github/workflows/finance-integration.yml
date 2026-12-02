@@ -243,6 +243,10 @@ jobs:
           cache: npm
       - name: Install browser test tools
         run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gettext
+          command -v msgmerge
+          command -v msgfmt
           npm ci --include=dev
           npm run build
           test -z "$(git ls-files -- js css)"
