@@ -274,6 +274,8 @@ $eg=$t->check('hierarchy http: empty group for inactive conversion',$a,'POST',$b
 $t->check('hierarchy http: deactivate empty group',$a,'PUT',$base.'/accounts/'.(int)$eg['id'],['name'=>'Empty group','active'=>false],200);
 $t->check('hierarchy http: inactive empty group converts to leaf',$a,'PUT',$base.'/accounts/'.(int)$eg['id'].'/kind',['kind'=>'leaf'],200,
     static fn(array $v):bool=>$v['kind']==='leaf');
+$t->check('hierarchy http: omitted active keeps an inactive account inactive',$a,'PUT',$base.'/accounts/'.(int)$eg['id'],['name'=>'Empty group renamed'],200,
+    static fn(array $v):bool=>$v['active']===false && $v['name']==='Empty group renamed');
 $t->check('hierarchy http: cycle rejected',$a,'PUT',$base.'/accounts/'.(int)$g1['id'].'/parent',['parentId'=>(int)$g2['id']],422,
     static fn(array $v):bool=>($v['error']??null)==='hierarchy_cycle');
 $t->check('hierarchy http: cross-class parent rejected',$a,'PUT',$base.'/accounts/'.(int)$leaf['id'].'/parent',['parentId'=>(int)$hg['id']],422,
@@ -287,11 +289,11 @@ $t->check('hierarchy http: bank account cannot become group',$a,'PUT',$base.'/ac
 
 $session->setUser($users->get($b));
 $t->record('hierarchy: viewer cannot create group',
-    $denied(fn()=>$ledger->createAccount($sid,'VG_'.$tag,'Viewer group','expense',false,true,[],'group'))!=='no_exception','denied');
+    $denied(fn()=>$ledger->createAccount($sid,'VG_'.$tag,'Viewer group','expense',false,true,[],'group'))==='permission_denied','denied');
 $t->record('hierarchy: viewer cannot move account',
-    $denied(fn()=>$ledger->moveAccount($sid,(int)$leaf['id'],null))!=='no_exception','denied');
+    $denied(fn()=>$ledger->moveAccount($sid,(int)$leaf['id'],null))==='permission_denied','denied');
 $t->record('hierarchy: viewer cannot change kind',
-    $denied(fn()=>$ledger->setAccountKind($sid,$unusedLeafId,'group'))!=='no_exception','denied');
+    $denied(fn()=>$ledger->setAccountKind($sid,$unusedLeafId,'group'))==='permission_denied','denied');
 $session->setUser($users->get($a));
 
 $after=$ledger->accounts($sid);
@@ -314,7 +316,7 @@ try {
     $legacyTable->addColumn('code','string',['length'=>32]);
     $legacyTable->setPrimaryKey(['id']);
     $wrapper=new \OC\DB\SchemaWrapper($conn,$legacySchema);
-    $step=new \OCA\LibreFinance\Migration\Version002300Date20261202162357();
+    $step=new \OCA\LibreFinance\Migration\Version002300Date20261202222157();
     $out=new \OC\Migration\SimpleOutput(\OC::$server->get(\Psr\Log\LoggerInterface::class),'librefinance');
     $first=$step->changeSchema($out,static fn()=>$wrapper,[]);
     $col=$legacyTable->getColumn('kind');

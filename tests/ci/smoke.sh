@@ -13,6 +13,48 @@ if [ "${LF_RUN_PLAYWRIGHT:-0}" = 1 ]; then
       exit 2
     fi
   done
+  # GitHub Actions always requires the native localization proof. The official
+  # phar is fetched from a pinned nextcloud/docker-ci commit into a private
+  # disposable directory and its SHA-256 is verified before any use.
+  l10n_tmp=''
+  trap 'rm -rf "$l10n_tmp"' EXIT
+  if [ "${GITHUB_ACTIONS:-}" = true ] && [ "${CI:-}" = true ]; then
+    export LF_REQUIRE_NATIVE_L10N=1
+    for tool in curl sha256sum; do
+      if ! command -v "$tool" >/dev/null 2>&1; then
+        echo "Native localization proof requires $tool on PATH" >&2
+        exit 2
+      fi
+    done
+    l10n_tmp="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/lf-translationtool.XXXXXX")"
+    chmod 700 "$l10n_tmp"
+    l10n_phar_commit=a823dbf56fa0837547825f3f188827da49aee767
+    l10n_phar_sha256=667ca0a3d7ca8858f66f72007792d5bbab867dba6b1bb458d95ec7a74f17385f
+    if ! curl --proto '=https' --tlsv1.2 -fsSL -o "$l10n_tmp/translationtool.phar" \
+      "https://raw.githubusercontent.com/nextcloud/docker-ci/$l10n_phar_commit/translations/translationtool/translationtool.phar"; then
+      echo "Could not download the official translationtool.phar (nextcloud/docker-ci $l10n_phar_commit)" >&2
+      exit 2
+    fi
+    l10n_actual_sha256="$(sha256sum "$l10n_tmp/translationtool.phar" | cut -d' ' -f1)"
+    if [ "$l10n_actual_sha256" != "$l10n_phar_sha256" ]; then
+      echo "translationtool.phar checksum mismatch: expected $l10n_phar_sha256, got $l10n_actual_sha256" >&2
+      exit 2
+    fi
+    export LIBREFINANCE_TRANSLATIONTOOL_PHAR="$l10n_tmp/translationtool.phar"
+  fi
+  # Required native localization proof: fail early instead of skipping.
+  if [ "${LF_REQUIRE_NATIVE_L10N:-0}" = 1 ]; then
+    if [ -z "${LIBREFINANCE_TRANSLATIONTOOL_PHAR:-}" ] || [ ! -f "$LIBREFINANCE_TRANSLATIONTOOL_PHAR" ]; then
+      echo 'LF_REQUIRE_NATIVE_L10N=1 requires LIBREFINANCE_TRANSLATIONTOOL_PHAR to point to an existing translationtool.phar' >&2
+      exit 2
+    fi
+    for tool in php git msgmerge msgfmt; do
+      if ! command -v "$tool" >/dev/null 2>&1; then
+        echo "LF_REQUIRE_NATIVE_L10N=1 requires $tool on PATH" >&2
+        exit 2
+      fi
+    done
+  fi
 fi
 # The matrix shares a mutable Nextcloud checkout and a single config directory.
 # Running two smoke jobs against this checkout can corrupt each other's lab.
@@ -128,6 +170,7 @@ cleanup() {
   compose exec -T --user root nextcloud chown -R "$(id -u):$(id -g)" /var/www/html/config || true
   compose down --volumes --remove-orphans || true
   rm -f tests/ci/.runtime-config/config.php || true
+  if [ -n "${l10n_tmp:-}" ]; then rm -rf "$l10n_tmp" || true; fi
   exit "$rc"
 }
 trap cleanup EXIT
@@ -494,6 +537,10 @@ if [ "${LF_RUN_PLAYWRIGHT:-0}" = 1 ]; then
   compose exec -T --user www-data nextcloud php occ config:system:set trusted_domains 1 \
     --value="127.0.0.1:$port" >/dev/null
   if [ -n "${LF_PLAYWRIGHT_SHARD:-}" ]; then
+    case "$LF_PLAYWRIGHT_SHARD" in
+      [1-9]/[1-9]) ;;
+      *) echo 'Invalid LF_PLAYWRIGHT_SHARD; expected N/M such as 1/3' >&2; exit 2 ;;
+    esac
     shards="$LF_PLAYWRIGHT_SHARD"
   else
     shards="1/2 2/2"
@@ -505,12 +552,85 @@ if [ "${LF_RUN_PLAYWRIGHT:-0}" = 1 ]; then
   fi
   # Optional focused local E2E selection. CI leaves it unset to test all paths.
   if [ -n "${LF_E2E_GREP:-}" ]; then
+    if [ "${LF_REQUIRE_NATIVE_L10N:-0}" = 1 ]; then
+      # A grep filter could deselect the native tests and let required mode pass unproven.
+      echo 'LF_REQUIRE_NATIVE_L10N=1 cannot be combined with LF_E2E_GREP; unset LF_E2E_GREP so the native proof always runs' >&2
+      exit 2
+    fi
     extra_args+=(--grep "$LF_E2E_GREP")
   fi
+  # Verifies the two serial native tests from the Playwright JSON report of one
+  # shard. Prints LF_BROWSER_RESULT lines with exact path, line, nested title
+  # and status; exits 1 when a scheduled native test did not pass and prints
+  # the number of native tests seen as the last output line prefix LF_NATIVE_SEEN.
+  verify_native_l10n() {
+    node - "$1" <<'NODE'
+const fs = require('fs')
+const report = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'))
+const results = []
+const walk = (suite, titles) => {
+  const path = suite.title && suite.title !== suite.file ? [...titles, suite.title] : titles
+  for (const spec of suite.specs || []) {
+    if (!/localization-shell\.spec\.mjs$/.test(spec.file || suite.file || '')) continue
+    const full = [...path, spec.title]
+    if (!full.includes('native translation extraction workflow')) continue
+    const test = (spec.tests || [])[0] || {}
+    const last = (test.results || []).slice(-1)[0]
+    results.push({
+      path: spec.file || suite.file, line: spec.line, title: full.join(' > '),
+      status: last ? last.status : (test.status === 'skipped' ? 'skipped' : 'unknown'),
+    })
+  }
+  for (const child of suite.suites || []) walk(child, path)
+}
+for (const suite of report.suites || []) walk(suite, [])
+let bad = false
+for (const r of results) {
+  console.log('LF_BROWSER_RESULT ' + JSON.stringify(r))
+  if (r.status !== 'passed') bad = true
+}
+console.log('LF_NATIVE_SEEN ' + results.length)
+process.exit(bad ? 1 : 0)
+NODE
+  }
+  native_seen=0
   for shard in $shards; do
     echo "Running real Chromium Playwright shard $shard (synthetic test users)"
+    report_file="tests/e2e-results-${shard/\//-}.json"
+    rm -f "$report_file"
+    pw_rc=0
     LF_E2E_URL="http://127.0.0.1:$port" LF_TEST_USER_PASS="$LF_TEST_USER_PASS" \
-      LF_SYNTHETIC_SAAS_BROWSER=yes LF_E2E_SHARD="${shard/\//-}" npx playwright test --shard="$shard" "${extra_args[@]}"
+      LIBREFINANCE_TRANSLATIONTOOL_PHAR="${LIBREFINANCE_TRANSLATIONTOOL_PHAR:-}" \
+      LF_REQUIRE_NATIVE_L10N="${LF_REQUIRE_NATIVE_L10N:-0}" \
+      LF_SYNTHETIC_SAAS_BROWSER=yes LF_E2E_SHARD="${shard/\//-}" npx playwright test --shard="$shard" "${extra_args[@]}" || pw_rc=$?
+    # Verify native results even when Playwright failed, so a failed shard still
+    # reports exact LF_BROWSER_RESULT records; then fail if either step failed.
+    if [ "${LF_REQUIRE_NATIVE_L10N:-0}" = 1 ]; then
+      if [ ! -s "$report_file" ]; then
+        echo "Missing Playwright JSON report $report_file; native localization proof unavailable" >&2
+        exit 1
+      fi
+      native_out="$(verify_native_l10n "$report_file")" || {
+        printf '%s\n' "$native_out" | grep '^LF_BROWSER_RESULT' || true
+        echo "A scheduled native localization test did not pass in shard $shard" >&2
+        exit 1
+      }
+      printf '%s\n' "$native_out" | grep '^LF_BROWSER_RESULT' || true
+      seen="$(printf '%s\n' "$native_out" | sed -n 's/^LF_NATIVE_SEEN //p')"
+      if [ "$seen" != 0 ] && [ "$seen" != 2 ]; then
+        echo "Expected both serial native localization tests in shard $shard, saw $seen" >&2
+        exit 1
+      fi
+      native_seen=$((native_seen + seen))
+    fi
+    if [ "$pw_rc" -ne 0 ]; then
+      echo "Playwright shard $shard failed with exit status $pw_rc" >&2
+      exit "$pw_rc"
+    fi
   done
-  echo "PASS: Both Chromium Playwright shards completed."
+  if [ "${LF_REQUIRE_NATIVE_L10N:-0}" = 1 ] && [ -z "${LF_PLAYWRIGHT_SHARD:-}" ] && [ "$native_seen" != 2 ]; then
+    echo "Native localization tests did not run exactly once across all shards (saw $native_seen)" >&2
+    exit 1
+  fi
+  echo "PASS: Chromium Playwright shards completed."
 fi

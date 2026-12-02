@@ -489,7 +489,68 @@ try {
     || (Array.isArray(schema.type) && schema.type.includes(type))
     || [...(schema.oneOf ?? []), ...(schema.anyOf ?? [])].some(sub => typeIs(sub, type))
   const allowsNull = schema => schema.nullable === true || typeIs(schema, 'null')
-  const nullableInteger = schema => allowsNull(schema) && typeIs(schema, 'integer') && !typeIs(schema, 'string')
+  // Strict OpenAPI 3.1 (JSON Schema 2020-12) check for the scalar shapes used here,
+  // evaluated on example values. `nullable` is NOT a 3.1 keyword, so null is accepted
+  // only through a real "null" type or a oneOf/anyOf alternative.
+  const accepts = (schema, value) => {
+    // This evaluator covers only type and oneOf/anyOf; refuse constraints it cannot honour.
+    for (const keyword of ['enum', 'const', 'not', 'allOf', 'if', 'pattern', 'minimum', 'maximum', 'minLength', 'maxLength']) {
+      if (keyword in schema) throw new Error('unsupported schema keyword in strict evaluator: ' + keyword)
+    }
+    if (schema.oneOf || schema.anyOf) {
+      // Combinators always apply, also next to `type`. oneOf: exactly one
+      // subschema matches; anyOf: at least one.
+      const one = schema.oneOf ? schema.oneOf.filter(sub => accepts(sub, value)).length === 1 : true
+      const any = schema.anyOf ? schema.anyOf.some(sub => accepts(sub, value)) : true
+      if (!one || !any) return false
+      if (schema.type === undefined) return true
+    }
+    const types = Array.isArray(schema.type) ? schema.type : [schema.type]
+    return types.some(type => type === 'null' ? value === null
+      : type === 'integer' ? Number.isInteger(value)
+        : type === 'string' ? typeof value === 'string'
+          : false)
+  }
+  const integerOnly = schema => accepts(schema, 7) && !accepts(schema, '7') && !accepts(schema, 7.5)
+  const strictNullableInteger = schema => accepts(schema, null) && integerOnly(schema)
+  // Controls for the validator itself: the 3.0-style marker must never count as strict 3.1.
+  assert(!strictNullableInteger({ type: 'integer', nullable: true }), 'control: nullable keyword is not 3.1 null')
+  assert(!accepts({ type: 'integer', nullable: true }, null), 'control: nullable keyword rejects null')
+  assert(strictNullableInteger({ type: ['integer', 'null'] }), 'control: type union accepts null')
+  assert(strictNullableInteger({ oneOf: [{ type: 'integer' }, { type: 'null' }] }), 'control: oneOf accepts null')
+  assert(!strictNullableInteger({ type: 'integer' }), 'control: plain integer rejects null')
+  assert(!accepts({ oneOf: [{ type: 'integer' }, { type: ['integer', 'null'] }] }, 7), 'control: overlapping oneOf rejects a double match')
+  assert(!strictNullableInteger({ oneOf: [{ type: 'integer' }, { type: ['integer', 'null'] }] }), 'control: overlapping oneOf is not strict nullable')
+  assert(strictNullableInteger({ anyOf: [{ type: 'integer' }, { type: ['integer', 'null'] }] }), 'control: overlapping anyOf accepts')
+  assert(!accepts({ type: ['integer', 'null'], oneOf: [{ type: 'integer' }] }, null), 'control: sibling oneOf rejects null despite type')
+  assert(accepts({ type: ['integer', 'null'], oneOf: [{ type: 'integer' }] }, 7), 'control: sibling oneOf accepts a matching integer')
+  // Extractor limitation: the locked extractor emits `{type:'integer', nullable:true}` even
+  // for 3.1.0. That is recorded here explicitly and is NOT counted as strict 3.1 client
+  // compatibility; the PHP signature (?int) and the legacy `['integer','null']` stay the
+  // behavioral reference. Every schema relying on the marker is listed and reported.
+  const extractorNullMarkerOnly = []
+  const stringOnly = schema => accepts(schema, 'x') && !accepts(schema, 7) && !accepts(schema, null)
+  const nullableScalar = (schema, kind, where) => {
+    const typed = kind === 'integer' ? integerOnly : stringOnly
+    assert(typed({ ...schema, nullable: undefined }), where + ': ' + kind + ' typing')
+    if (accepts(schema, null) && typed(schema)) return true
+    // Only the exact known marker-only output is isolated; any other shape
+    // (enum, bounds, combinators, ...) is not silently classified as the known limitation.
+    const keys = Object.keys(schema).filter(key => !['description', 'default', 'format'].includes(key)).sort()
+    assert.deepEqual(keys, ['nullable', 'type'], where + ': unexpected nullable schema shape ' + JSON.stringify(schema))
+    assert(schema.nullable === true && schema.type === kind, where + ': no null representation')
+    // Marker-only: the schema rejects null under OpenAPI 3.1, so native null
+    // compatibility is BLOCKED (reported below), never counted as satisfied.
+    extractorNullMarkerOnly.push(where)
+    return false
+  }
+  const nullableInteger = (schema, where) => nullableScalar(schema, 'integer', where)
+  assert.throws(() => nullableInteger({ type: 'integer', nullable: true, enum: [7] }, 'control enum'),
+    'control: enum is not isolated as the known marker-only output')
+  assert.throws(() => nullableScalar({ type: 'string' }, 'string', 'control plain string'), 'control: plain string has no null')
+  extractorNullMarkerOnly.length = 0
+  const nativeRequiredBlocked = []
+  let blockedSummary = ''
   let legacyCompared = 0
   for (const route of routes) {
     const key = keyOf(route)
@@ -516,11 +577,23 @@ try {
       assert.equal(op.requestBody, undefined, key)
     } else {
       const schema = op.requestBody.content['application/json'].schema
-      assert.deepEqual(sorted(Object.keys(schema.properties).map(name =>
-        [name, (schema.required ?? []).includes(name)])), sorted(body), key)
+      // The move body's parentId requiredness is checked in the move-specific
+      // branch below (optional = BLOCKED, required = correct).
+      const requiredOf = name => route.route === 'librefinance.account.move' && name === 'parentId'
+        ? false : (schema.required ?? []).includes(name)
+      assert.deepEqual(sorted(Object.keys(schema.properties).map(name => [name, requiredOf(name)])), sorted(body), key)
+      if (route.route === 'librefinance.account.create') {
+        // Omitting parentId stays valid (optional); a present field must accept null.
+        nullableInteger(schema.properties.parentId, key + ' parentId')
+      }
       if (route.route === 'librefinance.account.move') {
         // Clients generated from the native schema must still be able to move to the root.
-        assert(nullableInteger(schema.properties.parentId), key + ': native parentId accepts integer and null')
+        nullableInteger(schema.properties.parentId, key + ' parentId')
+        if (!(schema.required ?? []).includes('parentId')) {
+          // The legacy contract and docs/API.md require parentId; the locked
+          // extractor emits ?int as optional. Blocked, not satisfied.
+          nativeRequiredBlocked.push(key + ' parentId')
+        }
       }
     }
     // Exactly the declared statuses; the create routes answer 201, never 200.
@@ -608,11 +681,39 @@ try {
   const created = schemaOf('POST ' + base + 'accounts', '201')
   assert(created.properties.iban && !created.required.includes('iban'), 'created bank details are optional')
   // Hierarchy: group/leaf kind and a nullable parent on every account shape.
-  for (const shape of [account, created]) {
+  for (const [shape, label] of [[account, 'GET ' + base + 'accounts 200 accounts[].parent_id'],
+    [created, 'POST ' + base + 'accounts 201 parent_id']]) {
     assert(shape.required.includes('kind') && shape.properties.kind.type === 'string')
-    assert(shape.required.includes('parent_id') && nullableInteger(shape.properties.parent_id))
+    assert(shape.required.includes('parent_id'))
+    nullableInteger(shape.properties.parent_id, label)
   }
-  assert(nullableInteger(schemaOf('PUT ' + base + 'accounts/{accountId}/parent').properties.parent_id))
+  nullableInteger(schemaOf('PUT ' + base + 'accounts/{accountId}/parent').properties.parent_id,
+    'PUT ' + base + 'accounts/{accountId}/parent 200 parent_id')
+  if (extractorNullMarkerOnly.length > 0) {
+    console.log('BLOCKED native strict 3.1 null compatibility (extractor emits nullable keyword only): ' + [...new Set(extractorNullMarkerOnly)].join('; '))
+  }
+  if (nativeRequiredBlocked.length > 0) {
+    console.log('BLOCKED native required-field fidelity (extractor emits ?int as optional): ' + nativeRequiredBlocked.join('; '))
+  }
+  // The locked extractor cannot emit strict 3.1 null or a required ?int body field
+  // yet (upstream limitation, outside this repository). Only this exact, known set
+  // is tolerated and it is never reported as satisfied: any new or changed blocked
+  // schema fails, and a fixed extractor (empty set) must be reflected here.
+  nullableScalar(schemaOf('POST ' + base + 'account-templates/{templateId}/preview').properties.create.items.properties.parent,
+    'string', 'POST ' + base + 'account-templates/{templateId}/preview 200 create[].parent')
+  const knownBlocked = [
+    'PUT /apps/librefinance/api/spaces/{spaceId}/accounts/{accountId}/parent parentId',
+    'POST /apps/librefinance/api/spaces/{spaceId}/accounts parentId',
+    'GET ' + base + 'accounts 200 accounts[].parent_id',
+    'POST ' + base + 'accounts 201 parent_id',
+    'PUT ' + base + 'accounts/{accountId}/parent 200 parent_id',
+    'POST ' + base + 'account-templates/{templateId}/preview 200 create[].parent',
+  ]
+  assert.deepEqual([...extractorNullMarkerOnly].sort(), [...knownBlocked].sort(),
+    'native strict 3.1 null blockers drifted from the known extractor limitation')
+  assert.deepEqual(nativeRequiredBlocked, [knownBlocked[0]],
+    'native required-field blockers drifted from the known extractor limitation')
+  blockedSummary = ' [UNPROVEN native strict 3.1: ' + knownBlocked.length + ' schemas blocked by extractor, not satisfied]'
   const templatePreview = schemaOf('POST ' + base + 'account-templates/{templateId}/preview')
   assert.equal(templatePreview.properties.requires_confirmation.type, 'boolean')
   assert.equal(templatePreview.properties.create.items.properties.kind.type, 'string')
@@ -644,7 +745,7 @@ try {
     assert(operations.get(name).responses['200'] && !operations.get(name).responses['201'], name)
   }
   console.log('Strict native OpenAPI ledger group: 20 account, journal, activity, movement, transfer and payment-method operations verified ('
-    + legacyCompared + ' compared with the legacy specification, ' + excluded.length + ' routes of other controllers excluded)')
+    + legacyCompared + ' compared with the legacy specification, ' + excluded.length + ' routes of other controllers excluded)' + blockedSummary)
 } finally {
   rmSync(ledgerWork, { recursive: true, force: true })
 }

@@ -78,12 +78,48 @@ final class LedgerService {
         $qb->select('a.id', 'a.code', 'a.name', 'a.class', 'a.currency', 'a.is_bank', 'a.active', 'a.institution_name',
             'a.institution_code', 'a.branch_number', 'a.account_number', 'a.account_type', 'a.iban', 'a.swift_bic',
             'a.logo_version', 'a.kind', 'a.parent_id')
-            ->selectAlias($qb->createFunction('(SELECT COALESCE(SUM(p.amount_minor), 0) FROM ' . $qb->getTableName('lf_postings') . ' p'
-                . ' WHERE p.account_id = a.id AND p.space_id = ' . $spaceParam . ')'), 'balance_minor')
             ->from('lf_accounts', 'a')
             ->where($qb->expr()->eq('a.space_id', $spaceParam))
             ->orderBy('a.code', 'ASC');
+        $postings = $qb->getTableName('lf_postings');
+        $sqlite = $this->db->getDatabaseProvider() === IDBConnection::PLATFORM_SQLITE;
+        if ($sqlite) {
+            // SQLite raises "integer overflow" for SUM() before PHP sees a row, and TOTAL()
+            // is floating point. Sum exact base-1e9 high/low parts instead (SQLite integer
+            // division and modulo truncate toward zero, so both parts share the sign); each
+            // part sum stays far inside the 64-bit range. Same statement, same snapshot.
+            $qb->selectAlias($qb->createFunction('(SELECT COALESCE(SUM(p.amount_minor / 1000000000), 0) FROM ' . $postings . ' p'
+                . ' WHERE p.account_id = a.id AND p.space_id = ' . $spaceParam . ')'), 'bal_hi')
+                ->selectAlias($qb->createFunction('(SELECT COALESCE(SUM(p.amount_minor % 1000000000), 0) FROM ' . $postings . ' p'
+                    . ' WHERE p.account_id = a.id AND p.space_id = ' . $spaceParam . ')'), 'bal_lo');
+        } else {
+            $qb->selectAlias($qb->createFunction('(SELECT COALESCE(SUM(p.amount_minor), 0) FROM ' . $postings . ' p'
+                . ' WHERE p.account_id = a.id AND p.space_id = ' . $spaceParam . ')'), 'balance_minor');
+        }
         $accounts = $qb->executeQuery()->fetchAllAssociative();
+        if ($sqlite) {
+            foreach ($accounts as &$row) {
+                $h = (int)$row['bal_hi'];
+                $l = (int)$row['bal_lo'];
+                unset($row['bal_hi'], $row['bal_lo']);
+                $h += intdiv($l, 1000000000);
+                $l -= intdiv($l, 1000000000) * 1000000000;
+                if ($h > 0 && $l < 0) {
+                    $h--;
+                    $l += 1000000000;
+                } elseif ($h < 0 && $l > 0) {
+                    $h++;
+                    $l -= 1000000000;
+                }
+                // Exact decimal text; the shared normalization below narrows it to an
+                // integer when in range and keeps exact parts otherwise.
+                $row['balance_minor'] = (($h < 0 || $l < 0) ? '-' : '')
+                    . ($h === 0 ? (string)abs($l) : (string)abs($h) . str_pad((string)abs($l), 9, '0', STR_PAD_LEFT));
+            }
+            unset($row);
+        }
+        /** @var array<int, array{int,int}> $overParts exact [high, low] base-1e9 parts of out-of-range leaf balances */
+        $overParts = [];
         foreach ($accounts as &$account) {
             $account['id'] = (int)$account['id'];
             $account['is_bank'] = (bool)$account['is_bank'];
@@ -91,20 +127,32 @@ final class LedgerService {
             $account['kind'] = (string)($account['kind'] ?? '') === AccountHierarchy::KIND_GROUP
                 ? AccountHierarchy::KIND_GROUP : AccountHierarchy::KIND_LEAF;
             $account['parent_id'] = $account['parent_id'] === null ? null : (int)$account['parent_id'];
-            // Reject an aggregate outside the PHP integer range before narrowing it:
-            // the cast would silently saturate instead of reporting the overflow.
+            // A leaf balance outside the PHP integer range (PostgreSQL SUM returns an
+            // exact numeric) stays exact in split parts for the rollups. The legacy
+            // integer field then carries PHP_INT_MAX/PHP_INT_MIN explicitly, and the
+            // row's rollup_minor is null with the exact decimal in rollup_minor_exact.
             if (!is_int($account['balance_minor'])) {
                 $rawBalance = (string)$account['balance_minor'];
                 if (!preg_match('/^([+-]?)0*(\d+?)(?:\.0+)?$/', $rawBalance, $m)) {
                     throw new DomainException('balance_overflow');
                 }
                 $digits = $m[2];
-                $normalized = ($m[1] === '-' && $digits !== '0' ? '-' : '') . $digits;
-                if ($normalized !== (string)(int)$normalized) {
-                    throw new DomainException('balance_overflow');
+                $negative = $m[1] === '-' && $digits !== '0';
+                $normalized = ($negative ? '-' : '') . $digits;
+                if ($normalized === (string)(int)$normalized) {
+                    $account['balance_minor'] = (int)$normalized;
+                } else {
+                    if (strlen($digits) > 27) {
+                        throw new DomainException('balance_overflow');
+                    }
+                    $sign = $negative ? -1 : 1;
+                    $overParts[$account['id']] = [
+                        $sign * (strlen($digits) > 9 ? (int)substr($digits, 0, -9) : 0),
+                        $sign * (int)substr($digits, -9),
+                    ];
+                    $account['balance_minor'] = $negative ? PHP_INT_MIN : PHP_INT_MAX;
                 }
             }
-            $account['balance_minor'] = (int)$account['balance_minor'];
             $account = [...$account, ...CurrencyMetadata::readMetadata((string)$account['currency'])];
         }
         unset($account);
@@ -120,10 +168,9 @@ final class LedgerService {
         $base = 1000000000;
         $high = [];
         $low = [];
-        $addParts = static function (array &$high, array &$low, int $id, int $value) use ($base): void {
-            $h = intdiv($value, $base);
+        $addParts = static function (array &$high, array &$low, int $id, int $h, int $l): void {
             $high[$id] += $h;
-            $low[$id] += $value - $h * $base;
+            $low[$id] += $l;
         };
         foreach ($accounts as $account) {
             $high[$account['id']] = 0;
@@ -133,8 +180,14 @@ final class LedgerService {
             if ($account['kind'] !== AccountHierarchy::KIND_LEAF) {
                 continue;
             }
-            $addParts($high, $low, $account['id'], $account['balance_minor']);
-            if ($account['balance_minor'] === 0) {
+            if (isset($overParts[$account['id']])) {
+                [$bh, $bl] = $overParts[$account['id']];
+            } else {
+                $bh = intdiv($account['balance_minor'], $base);
+                $bl = $account['balance_minor'] - $bh * $base;
+            }
+            $addParts($high, $low, $account['id'], $bh, $bl);
+            if ($bh === 0 && $bl === 0) {
                 continue;
             }
             $seen = [$account['id'] => true];
@@ -144,7 +197,7 @@ final class LedgerService {
                     break;
                 }
                 $seen[$cursor] = true;
-                $addParts($high, $low, $cursor, $account['balance_minor']);
+                $addParts($high, $low, $cursor, $bh, $bl);
                 $cursor = $parentOf[$cursor];
             }
         }
@@ -231,7 +284,7 @@ final class LedgerService {
                 'currency' => $currency, 'is_bank' => $isBank, 'active' => $active, 'balance_minor' => 0,
                 'kind' => $kind, 'parent_id' => $parentId, ...$details];
         } catch (\Throwable $e) {
-            $this->db->rollBack();
+            $this->abortTransaction();
             // Nothing was stored; a hierarchy lock timeout is a retryable conflict.
             if ($e instanceof \OCP\DB\Exception && AccountReferenceGuard::isRetryableAccountLock($e)) {
                 throw new DomainException('account_reference_busy', previous: $e);
@@ -245,7 +298,8 @@ final class LedgerService {
      * posting IDs or bank-account semantics. Inactive accounts cannot be posted.
      * The existing balance must be zero before deactivation.
      */
-    public function updateAccount(int $spaceId, int $accountId, string $name, bool $active, array $bankDetails = []): array {
+    public function updateAccount(int $spaceId, int $accountId, string $name, ?bool $active, array $bankDetails = []): array {
+        // A null $active means "not provided": the locked row's status is preserved.
         $this->access->requireFinancialCapability($spaceId, 'accounts.manage');
         $name = trim($name);
         if ($name === '' || mb_strlen($name) > 150) {
@@ -266,7 +320,7 @@ final class LedgerService {
         // existence is decided by the locked primary read inside the transaction. On a
         // miss the hierarchy lock is taken conservatively and `active` is re-derived
         // from the locked row below.
-        $activationChange = $preRow === false || (bool)$preRow['active'] !== $active;
+        $activationChange = $active !== null && ($preRow === false || (bool)$preRow['active'] !== $active);
         $this->db->beginTransaction();
         try {
             if ($activationChange) {
@@ -290,7 +344,7 @@ final class LedgerService {
             // The locked primary row is authoritative for whether an activation change is
             // needed. A stale preliminary read (e.g. lagging replica) must not reject a
             // request whose requested value already matches the locked state.
-            $lockedChange = (bool)$existing['active'] !== $active;
+            $lockedChange = $active !== null && (bool)$existing['active'] !== $active;
             if ($lockedChange && !$activationChange) {
                 // An activation change is needed but the hierarchy lock was not taken
                 // (preliminary state was stale): lock order forbids acquiring it now,
@@ -308,6 +362,10 @@ final class LedgerService {
                 if ($this->hasChildAccounts($spaceId, $accountId, true)) {
                     throw new DomainException('account_has_children');
                 }
+                // At PostgreSQL REPEATABLE READ/SERIALIZABLE the snapshot was fixed at the
+                // hierarchy lock, so a reversal committed meanwhile would be invisible to
+                // the SUM below. Fail closed; READ COMMITTED is unaffected.
+                $this->assertFreshSnapshotAfterLock();
                 $balance = $this->db->getQueryBuilder();
                 $balance->selectAlias($balance->createFunction('SUM(amount_minor)'), 'amount')
                     ->from('lf_postings')
@@ -334,7 +392,7 @@ final class LedgerService {
                 'kind' => (string)($existing['kind'] ?? AccountHierarchy::KIND_LEAF),
                 'parent_id' => $existing['parent_id'] === null ? null : (int)$existing['parent_id'], ...$details];
         } catch (\Throwable $e) {
-            $this->db->rollBack();
+            $this->abortTransaction();
             // The hierarchy lock can time out behind an unrelated writer; nothing was
             // stored, so report a retryable conflict. Other database errors propagate.
             if ($e instanceof \OCP\DB\Exception && AccountReferenceGuard::isRetryableAccountLock($e)) {
@@ -402,7 +460,7 @@ final class LedgerService {
             $this->db->commit();
             return ['id' => $accountId, 'deleted' => true];
         } catch (\Throwable $e) {
-            $this->db->rollBack();
+            $this->abortTransaction();
             // A concurrent reference writer can hold the SQLite writer lock; the
             // delete was rolled back, so report a retryable conflict, not a 500.
             if ($e instanceof \OCP\DB\Exception && AccountReferenceGuard::isRetryableAccountLock($e)) {
@@ -456,7 +514,7 @@ final class LedgerService {
             $this->db->commit();
             return ['id' => $accountId, 'kind' => $kind];
         } catch (\Throwable $e) {
-            $this->db->rollBack();
+            $this->abortTransaction();
             if ($e instanceof \OCP\DB\Exception && AccountReferenceGuard::isRetryableAccountLock($e)) {
                 throw new DomainException('account_reference_busy', previous: $e);
             }
@@ -547,11 +605,28 @@ final class LedgerService {
             $this->db->commit();
             return ['id' => $accountId, 'parent_id' => $parentId];
         } catch (\Throwable $e) {
-            $this->db->rollBack();
+            $this->abortTransaction();
             if ($e instanceof \OCP\DB\Exception && AccountReferenceGuard::isRetryableAccountLock($e)) {
                 throw new DomainException('account_reference_busy', previous: $e);
             }
             throw $e;
+        }
+    }
+
+    /**
+     * Discard a pending hierarchy transaction without replacing the original error.
+     * A failed COMMIT (e.g. SQLITE_BUSY) can leave DBAL at nesting level zero while
+     * the driver transaction is still open, so rollBack() may throw; release it directly.
+     */
+    private function abortTransaction(): void {
+        try {
+            $this->db->rollBack();
+        } catch (\Throwable) {
+            try {
+                $this->db->executeStatement('ROLLBACK');
+            } catch (\Throwable) {
+                // No transaction left at the driver.
+            }
         }
     }
 
@@ -720,7 +795,10 @@ final class LedgerService {
             return ['templateId' => $preview['template_id'], 'version' => $preview['version'],
                 'created' => $created, 'unchanged' => $preview['unchanged']];
         } catch (\Throwable $e) {
-            $this->db->rollBack();
+            // Cleanup must never replace the original error. A failed COMMIT (e.g.
+            // SQLITE_BUSY) can leave DBAL at nesting level zero while the driver
+            // transaction is still open, so rollBack() may throw; release it directly.
+            $this->abortTransaction();
             // Transient lock failures anywhere in the transaction (including the
             // locking recomputation) are a retryable conflict; other DB errors pass through.
             if ($e instanceof DatabaseException && AccountReferenceGuard::isRetryableAccountLock($e)) {
@@ -743,6 +821,9 @@ final class LedgerService {
             // so both paths acquire locks in one order. The digest is recomputed
             // under this lock.
             $this->lockHierarchy($spaceId);
+            // Even when every parent group is new (no parent row is locked later), a
+            // PostgreSQL REPEATABLE READ snapshot fixed here could be stale: fail closed.
+            $this->assertFreshSnapshotAfterLock();
         }
         $q = $this->db->getQueryBuilder();
         $q->select('id', 'code', 'name', 'class', 'kind', 'is_bank', 'parent_id', 'active')->from('lf_accounts')
@@ -1167,7 +1248,10 @@ final class LedgerService {
             return ['id' => $id, 'replayed' => false];
         } catch (\Throwable $e) {
             $this->db->rollBack();
-            if ($e instanceof \OCP\DB\Exception) {
+            if ($e instanceof \OCP\DB\Exception
+                || ($e instanceof DomainException && $e->getMessage() === 'account_reference_busy')) {
+                // A lock timeout classified as account_reference_busy gets the same replay
+                // lookup; without a committed matching journal the original error is rethrown.
                 // When the same key is submitted concurrently on SQLite,
                 // one writer may observe the other as BUSY before the winner
                 // commits. Re-read after rollback using a new snapshot.

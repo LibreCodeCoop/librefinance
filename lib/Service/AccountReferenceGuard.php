@@ -96,6 +96,13 @@ final class AccountReferenceGuard {
         ], true)) {
             return true;
         }
+        // PostgreSQL lock_timeout (lock_not_available) is surfaced by DBAL as a
+        // generic driver error; recognize only that exact SQLSTATE.
+        for ($p = $e; $p !== null; $p = $p->getPrevious()) {
+            if (str_contains($p->getMessage(), 'SQLSTATE[55P03]')) {
+                return true;
+            }
+        }
         // SQLite lock upgrade in an existing read transaction is not
         // necessarily classified as retryable by DBAL/Nextcloud.
         return str_contains(strtolower($e->getMessage()), 'database is locked')

@@ -357,7 +357,10 @@ final class AccountController extends ApiController {
     #[\OCP\AppFramework\Http\Attribute\NoAdminRequired]
     #[FrontpageRoute(verb: 'PUT', url: '/api/spaces/{spaceId}/accounts/{accountId}')]
     public function update(int $spaceId, int $accountId, string $name, bool $active = true, array $bankDetails = []): JSONResponse {
-        return $this->respond(fn() => $this->ledger->updateAccount($spaceId, $accountId, $name, $active, $bankDetails));
+        // An omitted `active` preserves the locked row's status (the PHP default stays
+        // true only for the generated contract); an explicit value is a status change.
+        $provided = array_key_exists('active', $this->request->getParams());
+        return $this->respond(fn() => $this->ledger->updateAccount($spaceId, $accountId, $name, $provided ? $active : null, $bankDetails));
     }
 
     /**

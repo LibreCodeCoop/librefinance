@@ -50,6 +50,22 @@ O gerador também rejeita novas rotas mutáveis não declaradas na tabela de
 contratos. O terceiro valida OpenAPI 3.1 via biblioteca Swagger Parser e
 verifica segurança, parâmetros, consentimento IA e leitura MCP.
 
+### Limitação conhecida: campos anuláveis no extrator nativo
+
+O extrator travado emite `{"type":"integer","nullable":true}` para campos
+`?int`, como `parentId` em `PUT /accounts/{accountId}/parent` e `parent_id`
+nas respostas de contas, mesmo com `--openapi-version 3.1.0`. Em OpenAPI 3.1
+`nullable` não é uma palavra-chave; um cliente estritamente 3.1 rejeitaria
+`null`. `tests/openapi/native-pilot.mjs` valida o tipo inteiro (aceita `7`,
+rejeita `"7"` e `7.5`), registra esses esquemas como limitação do extrator e
+os reporta como `BLOCKED` (compatibilidade nativa 3.1 com `null` não
+comprovada). O extrator também emite `parentId` como opcional no corpo de
+`PUT /accounts/{accountId}/parent`, embora a API o exija (422
+`invalid_parent` se ausente); isso é reportado como `BLOCKED` e o contrato
+legado continua sendo a referência até a correção no extrator. A referência comportamental é a
+assinatura PHP `?int` e o contrato legado `["integer","null"]`. A correção
+pertence ao `nextcloud/openapi-extractor`, não ao gerador legado.
+
 ### Extrator nativo (piloto do histórico de taxas)
 
 O pacote oficial `nextcloud/openapi-extractor` está isolado em

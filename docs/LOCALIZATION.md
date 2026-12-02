@@ -139,9 +139,59 @@ and plural forms), and that the regenerated `l10n/pt_BR.json` and
 from another clean copy and asserts identical SHA-256 checksums for the
 template, PO, JSON and JS files, which replaces the manual step 5.
 
-The extraction output is attached to the test report. Review its warnings as
-described above. The Node catalog tests do not replace this test, and CI runs
-it only when maintainers provide the phar and the variable.
+The extraction output is attached to the test report, together with a
+`msgid-summary` attachment that lists the committed and extracted message counts
+and the added and removed messages. Review the warnings as described above. The
+Node catalog tests do not replace this test.
+
+#### Required mode
+
+Without further settings a skipped group looks like a pass. Set
+`LF_REQUIRE_NATIVE_L10N=1` to make the group mandatory: it then never skips and
+fails with an explicit message when the phar, `php`, `msgmerge`, `msgfmt` or
+`git` is missing. `tests/ci/smoke.sh` forwards both variables to Playwright and,
+in required mode with `LF_RUN_PLAYWRIGHT=1`, exits with status 2 before starting
+the lab if the phar file, `php`, `git`, `msgmerge` or `msgfmt` is absent.
+
+When `GITHUB_ACTIONS=true` and `CI=true`, `smoke.sh` enables required mode by
+itself. It downloads the official `translationtool.phar` from
+`nextcloud/docker-ci` at commit `a823dbf56fa0837547825f3f188827da49aee767`
+(`translations/translationtool/translationtool.phar`) into a private temporary
+directory, verifies SHA-256
+`667ca0a3d7ca8858f66f72007792d5bbab867dba6b1bb458d95ec7a74f17385f` before
+use, exports `LIBREFINANCE_TRANSLATIONTOOL_PHAR` and removes the directory on
+exit. A download or checksum failure exits with status 2 and prints the actual
+reason; the script never installs system packages, so `php`, `git` and gettext
+must already be installed on the runner. Outside GitHub Actions the maintainer
+supplies the phar and both variables.
+
+The three CI shards `1/3`, `2/3` and `3/3` are all permitted. The two native
+tests form one serial group, so exactly one shard schedules them. After each
+shard, `smoke.sh` reads the Playwright JSON report and prints one
+`LF_BROWSER_RESULT` line per native test with its exact path, line, nested title
+and status. It fails if a scheduled native test is skipped or fails, or, when
+all shards run in one invocation, if the two tests did not run. Because a filter
+could deselect the native tests, `smoke.sh` exits with status 2 when
+`LF_REQUIRE_NATIVE_L10N=1` is combined with `LF_E2E_GREP`.
+
+Exact command:
+
+```sh
+LF_REQUIRE_NATIVE_L10N=1 LIBREFINANCE_TRANSLATIONTOOL_PHAR=/path/to/translationtool.phar \
+  npx playwright test tests/e2e/localization-shell.spec.mjs -g "native translation extraction"
+```
+
+Evidence a reviewer must see:
+
+- the two native tests ran and were not skipped;
+- the SHA-256 checksums of the first and second regeneration match
+  (the determinism test passes);
+- the `msgfmt --check` output in the `extraction-log` attachment shows no error;
+- the extraction warnings recorded in the `extraction-log` attachments, and the
+  `msgid-summary` attachment.
+
+`npm test` and `npm run build` are separate commands and do not run or replace
+this check.
 
 This procedure covers catalog generation only. Browser verification remains a
 separate check in CI.

@@ -410,6 +410,10 @@ function edit(account) {
       const snake = key.replace(/[A-Z]/g, letter=>'_'+letter.toLowerCase())
       return [key, account[snake] || '']
     })) }
+  // Last server-acknowledged name and bank details; a retry follows the server for
+  // fields the user did not edit relative to these baselines.
+  form.value.originalName = account.name
+  form.value.originalDetails = JSON.stringify(form.value.bankDetails)
   dialog.value = true
 }
 async function submit() {
@@ -419,6 +423,7 @@ async function submit() {
   let movedBeforeFailure = false
   let kindChangedBeforeFailure = false
   let accountSavedBeforeFailure = false
+  let deactivationAttempted = false
   // One workspace and one logo for the whole save: a workspace switch or another
   // dialog edit while requests are pending must not redirect later writes.
   const spaceId = Number(activeId.value)
@@ -443,6 +448,12 @@ async function submit() {
     if (accountId) {
       const deactivating = !selected.active && selected.originalActive !== false
       const reactivating = selected.active && selected.originalActive === false
+      // An account that stays inactive cannot be moved; keep the pending selection and ask
+      // the user to enable it, before any request is sent.
+      if (!props.bankOnly && !selected.active && selected.originalActive === false && selected.parentId !== selected.originalParentId) {
+        problem.value = t('librefinance', 'Enable this account before saving the move to another group.')
+        return
+      }
       if (!props.bankOnly && reactivating && selected.parentId !== selected.originalParentId && selected.originalParentId !== '0') {
         const currentParent = accounts.value.find(item => String(item.id) === selected.originalParentId)
         if (currentParent && !currentParent.active) {
@@ -451,16 +462,34 @@ async function submit() {
         }
       }
       const saveAccount = async () => {
-        await financeApi('librefinance', spaceId, '/accounts/' + accountId, 'PUT',
-          { name: selected.name.trim(), active: selected.active, bankDetails: details })
+        // `active` is sent only for an explicit status change; otherwise the server keeps
+        // the locked row's current status (it may have been changed elsewhere).
+        const payload = { name: selected.name.trim(), bankDetails: details }
+        if (selected.active !== selected.originalActive) payload.active = selected.active
+        const saved = await financeApi('librefinance', spaceId, '/accounts/' + accountId, 'PUT', payload)
         accountSavedBeforeFailure = true
-        // Record the server-acknowledged state so a retry after a partial failure
-        // keeps the conversion-before-deactivation ordering.
-        selected.originalActive = selected.active
-        live.originalActive = selected.active
+        // Record the server-acknowledged status (the PUT response, not the submitted
+        // value) so a retry after a partial failure keeps the conversion-before-
+        // deactivation ordering and a concurrently disabled account is not moved.
+        const acknowledgedActive = typeof saved?.active === 'boolean' ? saved.active : selected.active
+        // The visible status follows the server only if the user did not edit it meanwhile.
+        if (live.active === selected.active) live.active = acknowledgedActive
+        selected.originalActive = acknowledgedActive
+        live.originalActive = acknowledgedActive
+        live.originalName = selected.name.trim()
+        live.originalDetails = JSON.stringify(selected.bankDetails)
       }
       // Reactivate first; deactivate only after hierarchy changes (inactive accounts cannot be changed).
-      if (!deactivating) await saveAccount()
+      // A parent-only or kind-only save must not resend a stale `active` (the account may
+      // have been disabled elsewhere while the dialog was open). Deliberate reactivation
+      // changes `active` and still saves first; an unchanged save keeps saving.
+      const metadataChanged = props.bankOnly
+        || selected.name.trim() !== selected.originalName
+        || selected.active !== selected.originalActive
+        || (usesBankDetails && JSON.stringify(selected.bankDetails) !== selected.originalDetails)
+      const hierarchyChanged = !props.bankOnly
+        && (group !== selected.originalGroup || selected.parentId !== selected.originalParentId)
+      if (!deactivating && (metadataChanged || !hierarchyChanged)) await saveAccount()
       // The server re-checks references, class, cycles and depth for each change.
       if (!props.bankOnly && group !== selected.originalGroup) {
         await financeApi('librefinance', spaceId, '/accounts/' + accountId + '/kind', 'PUT',
@@ -468,13 +497,6 @@ async function submit() {
         selected.originalGroup = group
         live.originalGroup = group
         kindChangedBeforeFailure = true
-      }
-      // An account that stays inactive cannot be moved: the server would reject it, so the
-      // pending parent change is dropped instead of sent.
-      const staysInactive = !selected.active && selected.originalActive === false
-      if (!props.bankOnly && staysInactive && selected.parentId !== selected.originalParentId) {
-        if (live.parentId === selected.parentId) live.parentId = selected.originalParentId
-        selected.parentId = selected.originalParentId
       }
       if (!props.bankOnly && selected.parentId !== selected.originalParentId) {
         const sentParent = selected.parentId
@@ -484,7 +506,10 @@ async function submit() {
         live.originalParentId = sentParent
         movedBeforeFailure = true
       }
-      if (deactivating) await saveAccount()
+      if (deactivating) {
+        deactivationAttempted = true
+        await saveAccount()
+      }
     } else {
       const created = await financeApi('librefinance', spaceId, '/accounts', 'POST', {
         code: selected.code.trim(), name: selected.name.trim(),
@@ -514,6 +539,10 @@ async function submit() {
       live.originalParentId = acknowledgedParent
       selected.originalActive = true
       live.originalActive = true
+      // The name and bank details acknowledged by the create; the live draft is left as is
+      // so edits made while the request was pending stay detectable on the next save.
+      live.originalName = selected.name.trim()
+      live.originalDetails = JSON.stringify(selected.bankDetails)
     }
     if (usesBankDetails && submittedLogo) {
       try {
@@ -529,6 +558,11 @@ async function submit() {
       }
     }
     await refreshCurrent({ preserveView: true })
+    if (form.value === live && usesBankDetails && submittedLogo) {
+      // A form that stays open must show the logo that was just stored.
+      const stored = accounts.value.find(item => Number(item.id) === accountId)
+      if (stored) live.logo_version = stored.logo_version
+    }
     const editedWhileSaving = form.value === live && draftChangedSince(live, submittedDraft)
     if (form.value === live && logoData.value === submittedLogo) logoData.value = ''
     // The dialog may now show another account; close only the form that was saved,
@@ -537,6 +571,10 @@ async function submit() {
   } catch (e) {
     const owns = () => form.value === live && Number(activeId.value) === spaceId
     let message = hierarchyError(e)
+    if (deactivationAttempted && e?.response?.data?.error === 'account_has_children') {
+      // The group stays a group here; the blocker is its active child accounts.
+      message = t('librefinance', 'Disable or move the active child accounts of this group before disabling it.')
+    }
     if (kindChangedBeforeFailure && !movedBeforeFailure) {
       message = t('librefinance', 'The account type change was saved, but another change was not: {error}', { error: message }, { escape: false, sanitize: false })
     } else if (movedBeforeFailure) {
@@ -566,6 +604,16 @@ async function submit() {
       if (live.group === live.originalGroup) live.group = serverGroup
       live.originalParentId = serverParent
       live.originalGroup = serverGroup
+      // A retry must not resend a name or bank details the user did not change:
+      // untouched fields follow the server so a concurrent rename is not overwritten.
+      if (live.name.trim() === live.originalName) live.name = current.name
+      live.originalName = current.name
+      const serverDetails = Object.fromEntries(Object.keys(blankDetails()).map(key => {
+        const snake = key.replace(/[A-Z]/g, letter => '_' + letter.toLowerCase())
+        return [key, current[snake] || '']
+      }))
+      if (JSON.stringify(live.bankDetails) === live.originalDetails) live.bankDetails = { ...serverDetails }
+      live.originalDetails = JSON.stringify(serverDetails)
       // Same rule for status: only an untouched draft follows the server, so a
       // concurrent disable is not mistaken for a pending reactivation on retry.
       if (live.active === submittedActive && live.active === live.originalActive) live.active = current.active
@@ -641,6 +689,11 @@ async function submit() {
             <LfSortableHeader :label="col.label" :column="col.key"
               :active-column="headerActiveColumn" :direction="localSort.direction.value"
               :scope="treeMode ? 'all' : 'loaded'" @sort="localSort.sort" />
+            <span v-if="treeMode && headerActiveColumn === col.key" class="lf-visually-hidden" data-testid="account-tree-sort-state">
+              {{ localSort.direction.value === 'asc'
+                ? t('librefinance', 'Sorted ascending within each group')
+                : t('librefinance', 'Sorted descending within each group') }}
+            </span>
           </th>
           <th v-if="manager">{{ t('librefinance', 'Actions') }}</th></tr></thead>
         <tbody><tr v-for="{ account, depth } in rows" :key="account.id"
@@ -666,7 +719,7 @@ async function submit() {
               <NcIconSvgWrapper v-else-if="account.is_bank"
                 :path="account.institution_name ? mdiBankOutline : mdiCash" :size="24" />
               <div><strong>{{ account.name }}</strong>
-                <small v-if="!props.bankOnly" class="lf-muted" data-testid="account-kind">
+                <small v-if="!props.bankOnly && (isGroup(account) || account.active)" class="lf-muted" data-testid="account-kind">
                   {{ isGroup(account) ? t('librefinance', 'Group (not postable)') : t('librefinance', 'Postable account') }}
                 </small>
                 <small v-if="account.is_bank" class="lf-muted">

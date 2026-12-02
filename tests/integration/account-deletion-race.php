@@ -100,9 +100,11 @@ try {
 }
 $t->record('race: deleted group cannot receive a child', $rejected, $rejected ? 'invalid_parent' : 'accepted');
 
-// Concurrent child creation versus parent deletion: the hierarchy-reference
-// lock must leave either (child created, parent kept) or (parent deleted, no
-// child referencing it). Both outcomes are valid; an orphan never is.
+// Concurrent child creation versus parent deletion. The two requests are only started
+// together (no barrier), so the scheduling interleaving is NOT proven to be contested
+// on every run; the deterministic sequential cases above cover the fixed orderings.
+// This loop asserts the invariant: either (child created, parent kept) or (parent
+// deleted, no child referencing it). Both outcomes are valid; an orphan never is.
 for ($i = 1; $i <= 4; ++$i) {
     $pg = $t->check('race: create disposable group #' . $i, $user, 'POST', $base . '/accounts',
         ['code' => 'PG_' . strtoupper($tag) . '_' . $i, 'name' => 'Parallel group ' . $i,
@@ -165,6 +167,14 @@ for ($i = 1; $i <= 4; ++$i) {
         isset($byId[$pid]) === $kept
         && ($kept ? $storedParent === $pid : $storedChild === null),
         isset($byId[$pid]) ? 'retained' : 'removed');
+    // A rejected delete deactivates the group inside its transaction; the rollback must
+    // leave it active with an active child (the deleted branch does not evaluate this).
+    if ($kept) {
+        $t->record('race: kept parent and child stay active after rejected deletion #' . $i,
+            isset($byId[$pid]) && ($byId[$pid]['active'] ?? null) === true
+            && $storedChild !== null && ($storedChild['active'] ?? null) === true,
+            'group=' . json_encode($byId[$pid]['active'] ?? null) . ' child=' . json_encode($storedChild['active'] ?? null));
+    }
 }
 
 $t->finish();

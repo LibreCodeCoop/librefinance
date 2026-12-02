@@ -69,6 +69,8 @@ test('account hierarchy: template preview, confirmation, rollup, tree navigation
   await expect(page.getByTestId('account-balance-TPL-CASH')).toContainText('R$ 12,34')
   await expect(page.getByTestId('account-balance-TPL-ASSETS')).toContainText('R$ 12,34')
   await expect(page.getByTestId('account-balance-TPL-ASSETS')).not.toContainText('24,68')
+  // A reversed sign would still contain the amount; the asset rollup must be positive.
+  await expect(page.getByTestId('account-balance-TPL-ASSETS')).not.toContainText(/[-−]/)
   await expect(page.getByTestId('account-balance-TPL-EQUITY')).toContainText('R$ 12,34')
   // A reversed sign would render "-R$ 12,34" (or with a Unicode minus), which still contains the amount.
   await expect(page.getByTestId('account-balance-TPL-EQUITY')).not.toContainText(/[-−]/)
@@ -101,12 +103,18 @@ test('account hierarchy: template preview, confirmation, rollup, tree navigation
   const cycle = await page.request.put(api + '/accounts/' + id('TPL-ASSETS') + '/parent',
     { headers, data: { parentId: newId('SYN-ASSETS-SUB') } })
   expect(cycle.status()).toBe(422)
+  expect((await cycle.json()).error).toBe('hierarchy_cycle')
   expect((await accountsOf()).find(a => a.code === 'TPL-ASSETS').parent_id ?? null).toBeNull()
-  // Control: an otherwise valid move to an unrelated asset group succeeds.
+  // Control: a nested but unrelated group is a valid target, so only a real cycle is
+  // rejected (not every nested parent). The code avoids the TPL- prefix.
+  const nestedOther = await makeGroup('SYN-ASSETS-OTHER-SUB', newId('SYN-ASSETS-OTHER'))
+  expect(nestedOther.status()).toBe(201)
+  const withNested = await accountsOf()
+  const nestedId = withNested.find(a => a.code === 'SYN-ASSETS-OTHER-SUB').id
   const valid = await page.request.put(api + '/accounts/' + id('TPL-ASSETS') + '/parent',
-    { headers, data: { parentId: newId('SYN-ASSETS-OTHER') } })
+    { headers, data: { parentId: nestedId } })
   expect(valid.ok()).toBe(true)
-  expect((await accountsOf()).find(a => a.code === 'TPL-ASSETS').parent_id).toBe(newId('SYN-ASSETS-OTHER'))
+  expect((await accountsOf()).find(a => a.code === 'TPL-ASSETS').parent_id).toBe(nestedId)
   const restore = await page.request.put(api + '/accounts/' + id('TPL-ASSETS') + '/parent',
     { headers, data: { parentId: null } })
   expect(restore.ok()).toBe(true)
@@ -123,12 +131,18 @@ test('account hierarchy: template preview, confirmation, rollup, tree navigation
   expect((await rawCreate('SYN-RAW-OK', assetsId + '.0')).status()).toBe(201)
   const rawMove = (accountId, token) => page.request.put(api + '/accounts/' + accountId + '/parent', {
     headers: rawHeaders, data: `{"parentId":${token}}` })
-  const rawOkId = (await accountsOf()).find(a => a.code === 'SYN-RAW-OK').id
-  await rawMove(rawOkId, 'null')
+  const rawOk = (await accountsOf()).find(a => a.code === 'SYN-RAW-OK')
+  const rawOkId = rawOk.id
+  // The integer-valued token must really set the parent, not just return 201.
+  expect(rawOk.parent_id).toBe(assetsId)
+  const rawToRoot = await rawMove(rawOkId, 'null')
+  expect(rawToRoot.ok()).toBe(true)
+  expect((await accountsOf()).find(a => a.code === 'SYN-RAW-OK').parent_id ?? null).toBeNull()
   const roundedMove = await rawMove(rawOkId, assetsId + '.0000000000000001')
   expect(roundedMove.status()).toBe(422)
   expect((await accountsOf()).find(a => a.code === 'SYN-RAW-OK').parent_id ?? null).toBeNull()
   expect((await rawMove(rawOkId, assetsId + '.000')).ok()).toBe(true)
+  expect((await accountsOf()).find(a => a.code === 'SYN-RAW-OK').parent_id).toBe(assetsId)
   expect((await rawMove(rawOkId, assetsId + '.9')).status()).toBe(422)
   expect((await rawMove(rawOkId, '"2abc"')).status()).toBe(422)
   expect((await rawMove(rawOkId, 'null')).ok()).toBe(true)
