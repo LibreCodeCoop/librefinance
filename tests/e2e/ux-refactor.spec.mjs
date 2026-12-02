@@ -895,8 +895,12 @@ async function openSyntheticMovements(page, handler, { expandNavigation = false,
     // At narrow widths the top-level navigation starts collapsed.
     const toggle = page.locator('button[aria-controls="app-navigation-vue"]')
     await expect(toggle).toBeVisible()
-    if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click()
-    await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    // The viewport change collapses the navigation asynchronously, so retry
+    // the open until the expanded state is stable.
+    await expect(async () => {
+      if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click()
+      await expect(toggle).toHaveAttribute('aria-expanded', 'true', { timeout: 1000 })
+    }).toPass({ timeout: 12000 })
   }
   await page.route(activityRoute, handler)
   await goToView(page, 'Movimentações')
