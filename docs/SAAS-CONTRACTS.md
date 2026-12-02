@@ -158,10 +158,10 @@ a pass.
 | # | Parent criterion | Case files and cases | Status |
 | --- | --- | --- | --- |
 | 1 | Reconcile requirements against contracts; record revision and evidence | This section; tested revision `882063a0124ed9b65431fd4532c574c887ef779b` | verified (document); job results in the evidence checkpoint |
-| 2a | Two environments retain distinct journals, balances, memberships | `saas-native-subadmin.php`: "native admin B creates a separately owned workspace in B" through "denied cross-environment attempts leave B balances unchanged" | verified; execution unrecorded |
-| 2b | Multiple workspaces in one environment keep distinct legal identities | `saas-access.php`: "A1 lists only its own company identity", "A2 lists only its separate international company identity" | verified; execution unrecorded |
-| 2c | Legal identity and effective restrictions distinct across environments | `saas-native-subadmin.php`: "book A owner creates its legal company" through "book A restriction state is restored" (own-company listing, cross-environment company read/create 404, `imports.enabled` restricted in A only); restrictions also in `saas-access.php` policy cases | verified; execution unrecorded (added by #154) |
-| 2d | Group/instance admin has no automatic financial rights | `saas-native-subadmin.php`: "native admin cannot read financial ledger by role alone"; `saas-access.php`: N01–N03, "environment admin cannot read ..." loop | verified; execution unrecorded |
+| 2a | Two environments retain distinct journals, balances, memberships | `saas-native-subadmin.php`: "native admin B creates a separately owned workspace in B" through "denied cross-environment attempts leave B balances unchanged" | verified (server-side, named cases; installed-Nextcloud jobs of CI run 46925109923) |
+| 2b | Multiple workspaces in one environment keep distinct legal identities | `saas-access.php`: "A1 lists only its own company identity", "A2 lists only its separate international company identity" | verified (server-side, named cases; installed-Nextcloud jobs of CI run 46925109923) |
+| 2c | Legal identity and effective restrictions distinct across environments | `saas-native-subadmin.php`: "book A owner creates its legal company" through "book A restriction state is restored" (own-company listing, cross-environment company read/create 404, `imports.enabled` restricted in A only); restrictions also in `saas-access.php` policy cases | verified (server-side, named cases; installed-Nextcloud jobs of CI run 46925109923) (added by #154) |
+| 2d | Group/instance admin has no automatic financial rights | `saas-native-subadmin.php`: "native admin cannot read financial ledger by role alone"; `saas-access.php`: N01–N03, "environment admin cannot read ..." loop | verified (server-side, named cases; installed-Nextcloud jobs of CI run 46925109923) |
 | 3a | Suspension: reads, writes, replays, reports, imports | `saas-native-subadmin.php`: "suspended environment ..." cases | verified; execution unrecorded |
 | 3b | Group removal and recovery: reads, writes, reports, imports | `saas-native-subadmin.php`: "removed financial owner ..." and "restored group membership ..." cases; `saas-group-delete.php` for delete and recreate | verified; execution unrecorded |
 | 3c | Cross-workspace denial: reads, writes, reports, imports | `saas-native-subadmin.php` cross-environment block (404, both directions) | verified; execution unrecorded |
@@ -284,7 +284,9 @@ belongs to the `npm test` output of `Core API and frontend contracts` and is not
 attributed either, so no client-side stale-context case is asserted as passed. Skipped tests are not
 passing evidence. A closed child issue is not evidence. A missing optional app
 is not a passing test. Server-side suites print each named case as `PASS <name>`
-(and `ALL CHECKS PASSED: <n>`); this change additionally makes the four suites
+(harness `check`/`record`) or `PASS: <name>` (the local helpers in
+`saas-access.php`, including `contextCheck` through `saasCheck`), plus
+`ALL CHECKS PASSED: <n>`; this change additionally makes the four suites
 emit a `RESULT|<suite>|...|status=passed` line (database provider where the
 suite has a database handle; the upgrade seed verifier relies on its CI matrix
 job name), so later runs can attribute cases per database. The run above
