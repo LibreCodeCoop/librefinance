@@ -10,18 +10,41 @@ declare(strict_types=1);
 namespace OCA\LibreFinance\Controller;
 use OCP\AppFramework\Http\Attribute\FrontpageRoute;
 
+use OCA\LibreFinance\ResponseDefinitions;
 use OCA\LibreFinance\Service\SpaceService;
+use OCP\AppFramework\Http;
+use OCP\AppFramework\Http\Attribute\OpenAPI;
 use OCP\AppFramework\Http\JSONResponse;
 use OCP\IRequest;
 
+/**
+ * @psalm-import-type LibreFinanceError from ResponseDefinitions
+ * @psalm-import-type LibreFinanceSpaceList from ResponseDefinitions
+ * @psalm-import-type LibreFinanceSpaceCreated from ResponseDefinitions
+ * @psalm-import-type LibreFinanceArchivedSpaceList from ResponseDefinitions
+ * @psalm-import-type LibreFinanceSpaceRenamed from ResponseDefinitions
+ * @psalm-import-type LibreFinanceSpaceArchiveState from ResponseDefinitions
+ * @psalm-import-type LibreFinanceSpaceMemberList from ResponseDefinitions
+ * @psalm-import-type LibreFinanceSpaceGroupGrantList from ResponseDefinitions
+ * @psalm-import-type LibreFinanceOk from ResponseDefinitions
+ */
 final class SpaceController extends ApiController {
     public function __construct(string $appName, IRequest $request, private SpaceService $spaces) {
         parent::__construct($appName, $request);
     }
 
     /**
-     * @NoAdminRequired
+     * List the workspaces accessible to the caller
+     *
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceSpaceList, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Accessible, non-archived workspaces with the caller's effective role
+     * 401: Authentication required
+     * 403: Request denied
+     * 404: Not found
+     * 422: Invalid request
      */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[\OCP\AppFramework\Http\Attribute\NoAdminRequired]
     #[FrontpageRoute(verb: 'GET', url: '/api/spaces')]
     public function index(): JSONResponse {
@@ -29,8 +52,21 @@ final class SpaceController extends ApiController {
     }
 
     /**
-     * @NoAdminRequired
+     * Create a workspace owned by the caller
+     *
+     * @param string $name Workspace name, 1 to 150 characters
+     * @param string $kind Workspace kind: personal, collective or organization
+     * @param string $currency Currency code; only BRL is supported
+     * @param string $color Accent colour as #RRGGBB
+     * @return JSONResponse<Http::STATUS_CREATED, LibreFinanceSpaceCreated, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 201: Workspace created
+     * 401: Authentication required
+     * 403: Creation is restricted to instance administrators by governance
+     * 404: Not found
+     * 422: Invalid name, kind, colour or currency
      */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[\OCP\AppFramework\Http\Attribute\NoAdminRequired]
     #[FrontpageRoute(verb: 'POST', url: '/api/spaces')]
     public function create(string $name, string $kind = 'personal', string $currency = 'BRL',
@@ -38,24 +74,80 @@ final class SpaceController extends ApiController {
         return $this->respond(fn() => $this->spaces->create($name, $kind, $currency, $color), 201);
     }
 
+    /**
+     * List the archived workspaces owned by the caller
+     *
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceArchivedSpaceList, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Archived workspaces the caller still owns
+     * 401: Authentication required
+     * 403: Request denied
+     * 404: Not found
+     * 422: Invalid request
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[\OCP\AppFramework\Http\Attribute\NoAdminRequired]
     #[FrontpageRoute(verb: 'GET', url: '/api/spaces/archived')]
     public function archived(): JSONResponse {
         return $this->respond(fn() => ['spaces' => $this->spaces->archived()]);
     }
 
+    /**
+     * Rename a workspace or change its accent colour
+     *
+     * @param int $spaceId Workspace identifier
+     * @param string $name Workspace name, 1 to 150 characters
+     * @param ?string $color Optional accent colour as #RRGGBB
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceSpaceRenamed, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Workspace renamed
+     * 401: Authentication required
+     * 403: Only the owner (or the instance administrator for governed workspaces) may rename
+     * 404: Workspace not found
+     * 409: Workspace is archived or changed concurrently
+     * 422: Invalid name or colour
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[\OCP\AppFramework\Http\Attribute\NoAdminRequired]
     #[FrontpageRoute(verb: 'PUT', url: '/api/spaces/{spaceId}')]
     public function rename(int $spaceId, string $name, ?string $color = null): JSONResponse {
         return $this->respond(fn() => $this->spaces->rename($spaceId, $name, $color));
     }
 
+    /**
+     * Archive a workspace; financial entries are kept and the owner may restore it
+     *
+     * @param int $spaceId Workspace identifier
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceSpaceArchiveState, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Workspace archived
+     * 401: Authentication required
+     * 403: Only the owner (or the instance administrator for governed workspaces) may archive
+     * 404: Workspace not found
+     * 409: Workspace already archived or changed concurrently
+     * 422: Invalid request
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[\OCP\AppFramework\Http\Attribute\NoAdminRequired]
     #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/archive')]
     public function archive(int $spaceId): JSONResponse {
         return $this->respond(fn() => $this->spaces->archive($spaceId));
     }
 
+    /**
+     * Restore an archived workspace
+     *
+     * @param int $spaceId Workspace identifier
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceSpaceArchiveState, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Workspace restored
+     * 401: Authentication required
+     * 403: Only the owner (or the instance administrator for governed workspaces) may restore
+     * 404: Workspace not found
+     * 409: Workspace is not archived or changed concurrently
+     * 422: Invalid request
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[\OCP\AppFramework\Http\Attribute\NoAdminRequired]
     #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/restore')]
     public function restore(int $spaceId): JSONResponse {
@@ -63,8 +155,19 @@ final class SpaceController extends ApiController {
     }
 
     /**
-     * @NoAdminRequired
+     * List the members of a workspace with the current grant revision
+     *
+     * @param int $spaceId Workspace identifier
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceSpaceMemberList, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Members, grant revision (null when none) and whether the caller may manage members
+     * 401: Authentication required
+     * 403: Manager role or capability roles.read required
+     * 404: Workspace not found
+     * 409: Grants changed while reading; retry
+     * 422: Invalid request
      */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[\OCP\AppFramework\Http\Attribute\NoAdminRequired]
     #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/members')]
     public function members(int $spaceId): JSONResponse {
@@ -72,8 +175,23 @@ final class SpaceController extends ApiController {
     }
 
     /**
-     * @NoAdminRequired
+     * Grant a role to a user in a workspace
+     *
+     * @param int $spaceId Workspace identifier
+     * @param string $uid User identifier
+     * @param string $role Granted role
+     * @param int $expectedRevision Grant revision the caller has seen, -1 when not supplied
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceOk, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY|Http::STATUS_PRECONDITION_REQUIRED, LibreFinanceError, array{}>
+     *
+     * 200: Role granted
+     * 401: Authentication required
+     * 403: Manager role required, governance forbids the grant or self promotion
+     * 404: Workspace or user not found
+     * 409: Grant revision conflict
+     * 422: Invalid role or revision
+     * 428: A grant revision is required
      */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[\OCP\AppFramework\Http\Attribute\NoAdminRequired]
     #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/members')]
     public function share(int $spaceId, string $uid, string $role = 'viewer',
@@ -85,8 +203,18 @@ final class SpaceController extends ApiController {
     }
 
     /**
-     * @NoAdminRequired
+     * List the group grants of a workspace
+     *
+     * @param int $spaceId Workspace identifier
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceSpaceGroupGrantList, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Group grants (always empty for SaaS workspaces)
+     * 401: Authentication required
+     * 403: Manager role or capability roles.read required
+     * 404: Workspace not found
+     * 422: Invalid request
      */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[\OCP\AppFramework\Http\Attribute\NoAdminRequired]
     #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/groups')]
     public function groups(int $spaceId): JSONResponse {
@@ -94,8 +222,20 @@ final class SpaceController extends ApiController {
     }
 
     /**
-     * @NoAdminRequired
+     * Grant a role to a Nextcloud group in a workspace
+     *
+     * @param int $spaceId Workspace identifier
+     * @param string $gid Nextcloud group identifier
+     * @param string $role Granted role
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceOk, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Group role granted
+     * 401: Authentication required
+     * 403: Manager role required or governance forbids the grant
+     * 404: Workspace or group not found
+     * 422: Invalid role
      */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[\OCP\AppFramework\Http\Attribute\NoAdminRequired]
     #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/groups')]
     public function shareGroup(int $spaceId, string $gid, string $role = 'viewer'): JSONResponse {
@@ -106,8 +246,22 @@ final class SpaceController extends ApiController {
     }
 
     /**
-     * @NoAdminRequired
+     * Revoke the role of a user in a workspace
+     *
+     * @param int $spaceId Workspace identifier
+     * @param string $uid User identifier
+     * @param int $expectedRevision Grant revision the caller has seen, -1 when not supplied
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceOk, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY|Http::STATUS_PRECONDITION_REQUIRED, LibreFinanceError, array{}>
+     *
+     * 200: Role revoked
+     * 401: Authentication required
+     * 403: Manager role required or governance forbids the revocation
+     * 404: Workspace, user or membership not found
+     * 409: Grant revision conflict
+     * 422: Invalid revision
+     * 428: A grant revision is required
      */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[\OCP\AppFramework\Http\Attribute\NoAdminRequired]
     #[FrontpageRoute(verb: 'DELETE', url: '/api/spaces/{spaceId}/members/{uid}')]
     public function unshare(int $spaceId, string $uid, int $expectedRevision = -1): JSONResponse {
@@ -118,8 +272,19 @@ final class SpaceController extends ApiController {
     }
 
     /**
-     * @NoAdminRequired
+     * Revoke the role of a Nextcloud group in a workspace
+     *
+     * @param int $spaceId Workspace identifier
+     * @param string $gid Nextcloud group identifier
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceOk, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Group role revoked
+     * 401: Authentication required
+     * 403: Manager role required or governance forbids the revocation
+     * 404: Workspace or group not found
+     * 422: Invalid request
      */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[\OCP\AppFramework\Http\Attribute\NoAdminRequired]
     #[FrontpageRoute(verb: 'DELETE', url: '/api/spaces/{spaceId}/groups/{gid}')]
     public function unshareGroup(int $spaceId, string $gid): JSONResponse {

@@ -704,6 +704,549 @@ namespace OCA\LibreFinance;
  *     id: int,
  *     deleted: bool,
  * }
+ *
+ * Workspace and environment authority, catalogue and related endpoints (#187).
+ * Custom-field values are keyed by the custom-field identifier (as a string).
+ * PHP encodes an empty map as `[]`; clients must accept an empty list there.
+ *
+ * @psalm-type LibreFinanceCustomValues = array<string, string|bool|null>|list<empty>
+ *
+ * @psalm-type LibreFinanceCategory = array{
+ *     id: int,
+ *     code: string,
+ *     name: string,
+ *     kind: string,
+ *     parent_id: ?int,
+ *     account_id: ?int,
+ *     effective_account_id: ?int,
+ *     active: bool,
+ *     color: string,
+ * }
+ *
+ * @psalm-type LibreFinanceCategoryList = array{
+ *     categories: list<LibreFinanceCategory>,
+ *     nextAfterId: ?int,
+ * }
+ *
+ * @psalm-type LibreFinanceCategoryUpdated = array{
+ *     id: int,
+ *     name: string,
+ *     color: string,
+ *     active: bool,
+ * }
+ *
+ * @psalm-type LibreFinanceCompany = array{
+ *     id: int,
+ *     legal_name: string,
+ *     trade_name: ?string,
+ *     country: string,
+ *     tax_id: ?string,
+ *     municipal_registration: ?string,
+ *     state_registration: ?string,
+ *     logo_version: ?int,
+ *     active: bool,
+ *     created_at: int,
+ *     updated_at: int,
+ *     contact_email: ?string,
+ *     contact_phone: ?string,
+ *     website: ?string,
+ *     address_line1: ?string,
+ *     address_line2: ?string,
+ *     city: ?string,
+ *     region: ?string,
+ *     postal_code: ?string,
+ *     brand_color: ?string,
+ *     custom_fields: LibreFinanceCustomValues,
+ * }
+ *
+ * @psalm-type LibreFinanceCompanyList = array{
+ *     companies: list<LibreFinanceCompany>,
+ *     nextAfterId: ?int,
+ * }
+ *
+ * @psalm-type LibreFinanceCompanyCreated = array{
+ *     id: int,
+ *     legal_name: string,
+ *     trade_name: ?string,
+ *     country: string,
+ *     tax_id: ?string,
+ *     municipal_registration: ?string,
+ *     state_registration: ?string,
+ *     brand_color: string,
+ *     contact_email?: ?string,
+ *     contact_phone?: ?string,
+ *     website?: ?string,
+ *     address_line1?: ?string,
+ *     address_line2?: ?string,
+ *     city?: ?string,
+ *     region?: ?string,
+ *     postal_code?: ?string,
+ *     active: bool,
+ *     custom_fields: LibreFinanceCustomValues,
+ *     logo_version: ?int,
+ *     created_at: int,
+ *     updated_at: int,
+ * }
+ *
+ * @psalm-type LibreFinanceCompanyUpdated = array{
+ *     id: int,
+ *     legal_name: string,
+ *     trade_name: ?string,
+ *     country: string,
+ *     tax_id: ?string,
+ *     municipal_registration: ?string,
+ *     state_registration: ?string,
+ *     contact_email?: ?string,
+ *     contact_phone?: ?string,
+ *     website?: ?string,
+ *     address_line1?: ?string,
+ *     address_line2?: ?string,
+ *     city?: ?string,
+ *     region?: ?string,
+ *     postal_code?: ?string,
+ *     brand_color?: string,
+ *     active: bool,
+ *     custom_fields: LibreFinanceCustomValues,
+ *     updated_at: int,
+ * }
+ *
+ * @psalm-type LibreFinanceCompanyLogo = array{
+ *     companyId: int,
+ *     logoVersion: ?int,
+ * }
+ *
+ * @psalm-type LibreFinanceBankAccountLogo = array{
+ *     accountId: int,
+ *     logoVersion: ?int,
+ * }
+ *
+ * @psalm-type LibreFinanceContactAddress = array{
+ *     line1: ?string,
+ *     line2: ?string,
+ *     city: ?string,
+ *     region: ?string,
+ *     postalCode: ?string,
+ *     country: ?string,
+ * }
+ *
+ * @psalm-type LibreFinanceContactProfile = array{
+ *     contactPerson: ?string,
+ *     phone: ?string,
+ *     website: ?string,
+ *     billingAddress: LibreFinanceContactAddress,
+ *     shippingAddress: LibreFinanceContactAddress,
+ * }
+ *
+ * @psalm-type LibreFinanceContact = array{
+ *     id: int,
+ *     name: string,
+ *     kind: string,
+ *     email: ?string,
+ *     tax_id: ?string,
+ *     active: bool,
+ *     profile: LibreFinanceContactProfile,
+ *     custom_fields: LibreFinanceCustomValues,
+ * }
+ *
+ * @psalm-type LibreFinanceContactListEntry = array{
+ *     id: int,
+ *     name: string,
+ *     kind: string,
+ *     email: ?string,
+ *     tax_id: ?string,
+ *     active: bool,
+ *     created_at: int|string,
+ *     profile: LibreFinanceContactProfile,
+ *     custom_fields: LibreFinanceCustomValues,
+ * }
+ *
+ * @psalm-type LibreFinanceContactList = array{
+ *     contacts: list<LibreFinanceContactListEntry>,
+ *     nextAfterId: ?int,
+ * }
+ *
+ * @psalm-type LibreFinanceItem = array{
+ *     id: int,
+ *     sku: string,
+ *     name: string,
+ *     kind: string,
+ *     description: ?string,
+ *     unit_price_minor: int,
+ *     currency: string,
+ *     active: bool,
+ *     unit_code: ?string,
+ *     unit_label: ?string,
+ *     sale_price_minor: ?int,
+ *     purchase_price_minor: ?int,
+ *     pricing_mapping: string,
+ *     custom_fields: LibreFinanceCustomValues,
+ * }
+ *
+ * @psalm-type LibreFinanceItemList = array{
+ *     items: list<LibreFinanceItem>,
+ *     nextAfterId: ?int,
+ * }
+ *
+ * @psalm-type LibreFinanceCustomField = array{
+ *     id: int,
+ *     entityKind: string,
+ *     key: string,
+ *     label: string,
+ *     type: string,
+ *     required: bool,
+ *     active: bool,
+ *     visible: bool,
+ *     apiVisible: bool,
+ *     help: ?string,
+ *     sortOrder: int,
+ *     columnSpan: int,
+ *     options: list<string>,
+ * }
+ *
+ * @psalm-type LibreFinanceCustomFieldList = array{
+ *     fields: list<LibreFinanceCustomField>,
+ *     entityKind: string,
+ *     supportedEntities: list<string>,
+ *     supportedTypes: list<string>,
+ * }
+ *
+ * @psalm-type LibreFinanceDashboardWidget = array{
+ *     id: string,
+ *     width: int,
+ *     visible: bool,
+ * }
+ *
+ * @psalm-type LibreFinanceDashboardLayout = array{
+ *     widgets: list<LibreFinanceDashboardWidget>,
+ * }
+ *
+ * @psalm-type LibreFinanceModule = array{
+ *     id: string,
+ *     name: string,
+ *     description: string,
+ *     requiredRole: string,
+ *     contractVersion: int,
+ *     enabled: bool,
+ *     blockedByPolicy: bool,
+ *     url: string,
+ * }
+ *
+ * @psalm-type LibreFinanceModuleList = array{
+ *     modules: list<LibreFinanceModule>,
+ * }
+ *
+ * @psalm-type LibreFinanceModuleToggled = array{
+ *     id: string,
+ *     enabled: bool,
+ *     blockedByPolicy: bool,
+ * }
+ *
+ * @psalm-type LibreFinanceSearchContact = array{
+ *     id: int,
+ *     name: string,
+ *     kind: string,
+ *     active: bool,
+ * }
+ *
+ * @psalm-type LibreFinanceSearchCategory = array{
+ *     id: int,
+ *     code: string,
+ *     name: string,
+ *     kind: string,
+ *     active: bool,
+ * }
+ *
+ * @psalm-type LibreFinanceSearchItem = array{
+ *     id: int,
+ *     sku: string,
+ *     name: string,
+ *     kind: string,
+ *     active: bool,
+ * }
+ *
+ * @psalm-type LibreFinanceSearchResults = array{
+ *     query: string,
+ *     type: string,
+ *     results: array{
+ *         contacts?: list<LibreFinanceSearchContact>,
+ *         categories?: list<LibreFinanceSearchCategory>,
+ *         items?: list<LibreFinanceSearchItem>,
+ *     },
+ *     limitPerType: int,
+ * }
+ *
+ * @psalm-type LibreFinanceSpace = array{
+ *     id: int,
+ *     name: string,
+ *     kind: string,
+ *     role: string,
+ *     accent_color: string,
+ *     currency: string,
+ *     currencyPrecision: ?int,
+ *     currencyMetadataVersion: int,
+ * }
+ *
+ * @psalm-type LibreFinanceSpaceList = array{
+ *     spaces: list<LibreFinanceSpace>,
+ * }
+ *
+ * @psalm-type LibreFinanceArchivedSpace = array{
+ *     id: int,
+ *     name: string,
+ *     kind: string,
+ *     role: string,
+ *     currency: string,
+ *     currencyPrecision: ?int,
+ *     currencyMetadataVersion: int,
+ * }
+ *
+ * @psalm-type LibreFinanceArchivedSpaceList = array{
+ *     spaces: list<LibreFinanceArchivedSpace>,
+ * }
+ *
+ * @psalm-type LibreFinanceSpaceCreated = array{
+ *     id: int,
+ *     name: string,
+ *     kind: string,
+ *     currency: string,
+ *     accent_color: string,
+ *     role: string,
+ * }
+ *
+ * @psalm-type LibreFinanceSpaceRenamed = array{
+ *     id: int,
+ *     name: string,
+ *     accent_color: ?string,
+ *     archived: bool,
+ * }
+ *
+ * @psalm-type LibreFinanceSpaceArchiveState = array{
+ *     id: int,
+ *     name: string,
+ *     archived: bool,
+ * }
+ *
+ * @psalm-type LibreFinanceSpaceMember = array{
+ *     uid: string,
+ *     role: string,
+ * }
+ *
+ * @psalm-type LibreFinanceSpaceMemberList = array{
+ *     members: list<LibreFinanceSpaceMember>,
+ *     grantRevision: ?int,
+ *     canManageMembers: bool,
+ * }
+ *
+ * @psalm-type LibreFinanceSpaceGroupGrant = array{
+ *     group_gid: string,
+ *     role: string,
+ * }
+ *
+ * @psalm-type LibreFinanceSpaceGroupGrantList = array{
+ *     groups: list<LibreFinanceSpaceGroupGrant>,
+ * }
+ *
+ * @psalm-type LibreFinanceOk = array{
+ *     ok: bool,
+ * }
+ *
+ * @psalm-type LibreFinanceGovernanceCapabilities = array{
+ *     managed: bool,
+ *     canCreate: bool,
+ * }
+ *
+ * @psalm-type LibreFinanceGovernanceScoped = array{
+ *     governanceGroup: ?string,
+ *     groupGoverned: bool,
+ *     canChangeGroupGrants: bool,
+ *     canGrantManager: bool,
+ * }
+ *
+ * @psalm-type LibreFinanceGovernanceSettings = array{
+ *     managed: bool,
+ * }
+ *
+ * @psalm-type LibreFinanceGovernanceGroup = array{
+ *     id: string,
+ *     name: string,
+ * }
+ *
+ * @psalm-type LibreFinanceGovernanceGroupList = array{
+ *     groups: list<LibreFinanceGovernanceGroup>,
+ *     nextOffset: ?int,
+ * }
+ *
+ * @psalm-type LibreFinanceGovernanceDelegate = array{
+ *     uid: string,
+ *     group: string,
+ * }
+ *
+ * @psalm-type LibreFinanceGovernanceDelegateList = array{
+ *     delegates: list<LibreFinanceGovernanceDelegate>,
+ * }
+ *
+ * @psalm-type LibreFinanceGovernanceRevoked = array{
+ *     revoked: bool,
+ * }
+ *
+ * @psalm-type LibreFinanceGovernanceContext = array{
+ *     id: int,
+ *     name: string,
+ *     kind: string,
+ *     governanceGroup: ?string,
+ *     archived: bool,
+ *     legacyReviewState: string,
+ * }
+ *
+ * @psalm-type LibreFinanceGovernanceContextList = array{
+ *     contexts: list<LibreFinanceGovernanceContext>,
+ * }
+ *
+ * @psalm-type LibreFinanceGovernanceBound = array{
+ *     spaceId: int,
+ *     governanceGroup: string,
+ * }
+ *
+ * @psalm-type LibreFinanceEnvironment = array{
+ *     id: string,
+ *     name: string,
+ *     state: string,
+ *     canManage: bool,
+ * }
+ *
+ * @psalm-type LibreFinanceEnvironmentList = array{
+ *     contractVersion: int,
+ *     environments: list<LibreFinanceEnvironment>,
+ *     nextCursor: ?string,
+ * }
+ *
+ * @psalm-type LibreFinanceEnvironmentState = array{
+ *     contractVersion: int,
+ *     environment: LibreFinanceEnvironment,
+ * }
+ *
+ * @psalm-type LibreFinanceEnvironmentAdminGroup = array{
+ *     id: string,
+ *     name: string,
+ *     state: string,
+ *     environmentId: ?string,
+ * }
+ *
+ * @psalm-type LibreFinanceEnvironmentAdminGroupList = array{
+ *     groups: list<LibreFinanceEnvironmentAdminGroup>,
+ *     nextOffset: ?int,
+ * }
+ *
+ * @psalm-type LibreFinanceEnvironmentAuditEvent = array{
+ *     id: int,
+ *     actorUid: string,
+ *     action: string,
+ *     subjectType: string,
+ *     subjectId: string,
+ *     occurredAt: int,
+ * }
+ *
+ * @psalm-type LibreFinanceEnvironmentAudit = array{
+ *     contractVersion: int,
+ *     environmentId: string,
+ *     events: list<LibreFinanceEnvironmentAuditEvent>,
+ *     nextBeforeId: ?int,
+ * }
+ *
+ * @psalm-type LibreFinanceSaasWorkspace = array{
+ *     id: int,
+ *     name: string,
+ *     kind: string,
+ *     currency: string,
+ *     ownerUid: string,
+ *     environmentId: string,
+ * }
+ *
+ * @psalm-type LibreFinanceSaasWorkspaceEntry = array{
+ *     id: int,
+ *     name: string,
+ *     ownerUid: string,
+ *     kind: string,
+ *     currency: string,
+ *     currencyPrecision: ?int,
+ *     currencyMetadataVersion: int,
+ * }
+ *
+ * @psalm-type LibreFinanceSaasWorkspaceList = array{
+ *     workspaces: list<LibreFinanceSaasWorkspaceEntry>,
+ *     nextAfterId: ?int,
+ * }
+ *
+ * @psalm-type LibreFinanceInvitation = array{
+ *     id: int,
+ *     spaceId: int,
+ *     recipientUid: string,
+ *     role: string,
+ *     status: string,
+ *     expiresAt: int,
+ *     revision: int,
+ *     createdAt: int,
+ *     acceptedAt: ?int,
+ *     revokedAt: ?int,
+ * }
+ *
+ * @psalm-type LibreFinanceInvitationList = array{
+ *     invitations: list<LibreFinanceInvitation>,
+ *     nextAfterId: ?int,
+ * }
+ *
+ * @psalm-type LibreFinanceInvitationEvent = array{
+ *     id: int,
+ *     grantId: int,
+ *     actorUid: string,
+ *     action: string,
+ *     previousStatus: ?string,
+ *     newStatus: string,
+ *     occurredAt: int,
+ * }
+ *
+ * @psalm-type LibreFinanceInvitationHistory = array{
+ *     events: list<LibreFinanceInvitationEvent>,
+ *     nextAfterId: ?int,
+ * }
+ *
+ * @psalm-type LibreFinancePolicy = array{
+ *     key: string,
+ *     type: string,
+ *     contractVersion: int,
+ *     supportedScopes: list<string>,
+ *     allowChildOverride: bool,
+ *     effectiveValue: bool|int|list<string>,
+ *     sourceScope: string,
+ *     sourceIdentifier: ?string,
+ *     blockedBy: ?string,
+ *     allowedValues: ?list<bool|string>,
+ *     maxAllowed: ?int,
+ *     editableByCurrentActor: bool,
+ *     revision: int,
+ *     inherited: bool,
+ * }
+ *
+ * @psalm-type LibreFinancePolicyList = array{
+ *     policies: list<LibreFinancePolicy>,
+ * }
+ *
+ * @psalm-type LibreFinancePolicyAuditEvent = array{
+ *     id: int,
+ *     policyKey: string,
+ *     actorUid: string,
+ *     action: string,
+ *     oldValueJson: ?string,
+ *     newValueJson: ?string,
+ *     previousRevision: int,
+ *     newRevision: int,
+ *     occurredAt: int,
+ * }
+ *
+ * @psalm-type LibreFinancePolicyAudit = array{
+ *     events: list<LibreFinancePolicyAuditEvent>,
+ *     nextBeforeId: ?int,
+ * }
  */
 final class ResponseDefinitions {
 }

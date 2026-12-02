@@ -44,12 +44,16 @@ test('native duplicate review distinguishes evidence, discards stale results and
     do {
       const result = await request('GET', '/invoices?afterId=' + cursor, 200)
       all.push(...result.invoices)
+      if (result.nextAfterId !== null && result.nextAfterId !== undefined) {
+        expect(result.nextAfterId).toBeGreaterThan(cursor)
+      }
       cursor = result.nextAfterId
     } while (cursor !== null && cursor !== undefined)
     return all
   }
   const readState = async () => ({
-    invoices: await readInvoices(),
+    invoices: await request('GET', '/invoices', 200),
+    allInvoices: await readInvoices(),
     journals: await request('GET', '/journals', 200),
     accounts: await request('GET', '/accounts', 200),
     obligations: await request('GET', '/obligations', 200),
@@ -212,6 +216,9 @@ test('native duplicate review distinguishes evidence, discards stale results and
   await expect(review.getByRole('alert')).toBeVisible()
   await expect(review.locator('[data-candidate-id]')).toHaveCount(0)
   await expect(review.getByRole('button', { name: 'Carregar mais', exact: true })).toHaveCount(0)
+  // Restore successful results (the denial route was single-use) for the navigation check.
+  await review.getByRole('button', { name: 'Buscar candidatos' }).click()
+  await expect(candidate).toContainText('DUP-REF-B')
 
   // Zero financial writes: no mutating API call after the setup, and records are unchanged.
   expect(writes).toEqual([])
@@ -219,6 +226,9 @@ test('native duplicate review distinguishes evidence, discards stale results and
   await candidate.getByRole('button', { name: 'Detalhes', exact: true }).click()
   await expect(detail.getByRole('heading', { name: 'DUP-REF-B', exact: true })).toBeVisible()
   expect(await request('GET', '/invoices', 200)).toEqual(before.invoices)
+  expect(await readInvoices()).toEqual(before.allInvoices)
+  expect(writes).toEqual([])
+  expect(await readState()).toEqual(before)
   expect(await request('GET', '/journals', 200)).toEqual(before.journals)
   expect(await request('GET', '/accounts', 200)).toEqual(before.accounts)
   expect(await request('GET', '/obligations', 200)).toEqual(before.obligations)
