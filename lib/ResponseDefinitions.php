@@ -422,6 +422,288 @@ namespace OCA\LibreFinance;
  *     readOnly: bool,
  *     notes: list<string>,
  * }
+ *
+ * @psalm-type LibreFinanceAccount = array{
+ *     id: int,
+ *     code: string,
+ *     name: string,
+ *     class: string,
+ *     currency: string,
+ *     is_bank: bool,
+ *     active: bool,
+ *     institution_name: ?string,
+ *     institution_code: ?string,
+ *     branch_number: ?string,
+ *     account_number: ?string,
+ *     account_type: ?string,
+ *     iban: ?string,
+ *     swift_bic: ?string,
+ *     logo_version: ?int,
+ *     balance_minor: int,
+ *     currencyPrecision: ?int,
+ *     currencyMetadataVersion: int,
+ * }
+ *
+ * @psalm-type LibreFinanceAccountList = array{
+ *     accounts: list<LibreFinanceAccount>,
+ * }
+ *
+ * @psalm-type LibreFinanceAccountCreated = array{
+ *     id: int,
+ *     code: string,
+ *     name: string,
+ *     class: string,
+ *     currency: string,
+ *     is_bank: bool,
+ *     active: bool,
+ *     balance_minor: int,
+ *     institution_name?: ?string,
+ *     institution_code?: ?string,
+ *     branch_number?: ?string,
+ *     account_number?: ?string,
+ *     account_type?: ?string,
+ *     iban?: ?string,
+ *     swift_bic?: ?string,
+ * }
+ *
+ * @psalm-type LibreFinanceAccountUpdated = array{
+ *     id: int,
+ *     code: string,
+ *     name: string,
+ *     class: string,
+ *     currency: string,
+ *     is_bank: bool,
+ *     active: bool,
+ *     institution_name?: ?string,
+ *     institution_code?: ?string,
+ *     branch_number?: ?string,
+ *     account_number?: ?string,
+ *     account_type?: ?string,
+ *     iban?: ?string,
+ *     swift_bic?: ?string,
+ * }
+ *
+ * @psalm-type LibreFinanceAccountDeletionPreview = array{
+ *     accountId: int,
+ *     canDelete: bool,
+ *     reasons: list<string>,
+ * }
+ *
+ * @psalm-type LibreFinanceAccountDeleted = array{
+ *     id: int,
+ *     deleted: bool,
+ * }
+ *
+ * @psalm-type LibreFinanceJournalPosting = array{
+ *     accountId: int,
+ *     amountMinor: int,
+ * }
+ *
+ * @psalm-type LibreFinanceJournal = array{
+ *     id: int,
+ *     effective_on: string,
+ *     memo: string,
+ *     notes_md: ?string,
+ *     payment_method_id: ?int,
+ *     created_by: string,
+ *     created_at: int,
+ *     reversed_journal_id: ?int,
+ *     category_id: ?int,
+ *     custom_fields: array<string, string|int|float|bool|null>|list<empty>,
+ *     postings: list<LibreFinanceJournalPosting>,
+ * }
+ *
+ * @psalm-type LibreFinanceJournalList = array{
+ *     journals: list<LibreFinanceJournal>,
+ *     nextBeforeId: ?int,
+ * }
+ *
+ * @psalm-type LibreFinanceJournalPosted = array{
+ *     id: int,
+ *     replayed: bool,
+ * }
+ *
+ * @psalm-type LibreFinanceActivityItem = array{
+ *     source: string,
+ *     sourceId: int,
+ *     date: string,
+ *     description: string,
+ *     amountMinor: int,
+ *     totalMinor?: int,
+ *     paidMinor?: int,
+ *     kind: string,
+ *     state: string,
+ *     countsAsCash: bool,
+ *     accountId: ?int,
+ *     obligationId: ?int,
+ *     invoiceId: ?int,
+ *     reversal?: bool,
+ *     reference?: string,
+ * }
+ *
+ * @psalm-type LibreFinanceActivityList = array{
+ *     items: list<LibreFinanceActivityItem>,
+ *     nextCursor: ?string,
+ * }
+ *
+ * @psalm-type LibreFinanceMovementSource = array{
+ *     system: string,
+ *     companyId: string,
+ * }
+ *
+ * @psalm-type LibreFinanceMovementCounts = array{
+ *     new: int,
+ *     unchanged: int,
+ *     conflict: int,
+ * }
+ *
+ * @psalm-type LibreFinanceMovementRecord = array{
+ *     sourceId: string,
+ *     accountSourceId: string,
+ *     status: string,
+ * }
+ *
+ * @psalm-type LibreFinanceMovementIssue = array{
+ *     sourceId: string,
+ *     reason: string,
+ * }
+ *
+ * @psalm-type LibreFinanceMovementPreview = array{
+ *     source: LibreFinanceMovementSource,
+ *     previewHash: string,
+ *     total: int,
+ *     counts: LibreFinanceMovementCounts,
+ *     records: list<LibreFinanceMovementRecord>,
+ *     issues: list<LibreFinanceMovementIssue>,
+ *     ready: bool,
+ *     ledgerEntriesPosted: int,
+ *     transfersImported: int,
+ * }
+ *
+ * @psalm-type LibreFinanceMovementApplied = array{
+ *     created: int,
+ *     skipped: int,
+ *     total: int,
+ *     source: LibreFinanceMovementSource,
+ *     bankEntriesPending: bool,
+ *     ledgerEntriesPosted: int,
+ *     transfersImported: int,
+ *     sourceInventoryVerified: bool,
+ * }
+ *
+ * @psalm-type LibreFinanceMovementCoverage = array{
+ *     sourceSystem: string,
+ *     sourceCompanyId: string,
+ *     mapped: int,
+ *     targetPresent: int,
+ *     missingTarget: int,
+ *     pending: int,
+ *     matched: int,
+ *     sourceInventoryVerified: bool,
+ *     balanceReconciled: bool,
+ *     completeSourceMigration: bool,
+ * }
+ *
+ * @psalm-type LibreFinanceMovementReconciliationAccount = array{
+ *     accountSourceId: string,
+ *     targetAccountId: int,
+ *     currency: string,
+ *     balanceAsOf: ?string,
+ *     sourceOpeningBalanceMinor: int,
+ *     importedMovementNetMinor: int,
+ *     importedMovementCount: int,
+ *     pendingMovementCount: int,
+ *     matchedMovementCount: int,
+ *     reconstructedFromImportedMinor: int,
+ *     sourceCurrentBalanceMinor: int,
+ *     unexplainedDifferenceMinor: int,
+ *     historyComplete: bool,
+ *     balanceReconciled: bool,
+ * }
+ *
+ * @psalm-type LibreFinanceMovementReconciliation = array{
+ *     sourceSystem: string,
+ *     sourceCompanyId: string,
+ *     accounts: list<LibreFinanceMovementReconciliationAccount>,
+ *     nextAfterId: ?int,
+ *     sourceInventoryVerified: bool,
+ *     balanceReconciled: bool,
+ *     note: string,
+ * }
+ *
+ * @psalm-type LibreFinanceTransferRecord = array{
+ *     sourceId: string,
+ *     status: string,
+ *     fromAccountSourceId?: string,
+ *     toAccountSourceId?: string,
+ * }
+ *
+ * @psalm-type LibreFinanceTransferPreview = array{
+ *     source: LibreFinanceMovementSource,
+ *     previewHash: string,
+ *     total: int,
+ *     counts: LibreFinanceMovementCounts,
+ *     records: list<LibreFinanceTransferRecord>,
+ *     issues: list<LibreFinanceMovementIssue>,
+ *     ready: bool,
+ *     statementLegsCreated: int,
+ *     ledgerEntriesPosted: int,
+ * }
+ *
+ * @psalm-type LibreFinanceTransferApplied = array{
+ *     created: int,
+ *     skipped: int,
+ *     total: int,
+ *     source: LibreFinanceMovementSource,
+ *     transfersPendingSourceMatch: bool,
+ *     statementLegsCreated: int,
+ *     ledgerEntriesPosted: int,
+ *     sourceInventoryVerified: bool,
+ * }
+ *
+ * @psalm-type LibreFinanceTransferCoverage = array{
+ *     sourceSystem: string,
+ *     sourceCompanyId: string,
+ *     mapped: int,
+ *     targetPresent: int,
+ *     missingTarget: int,
+ *     pendingSourceMatch: int,
+ *     statementLegsCreated: int,
+ *     ledgerEntriesPosted: int,
+ *     sourceInventoryVerified: bool,
+ *     transferLegsReconciled: bool,
+ *     completeSourceMigration: bool,
+ * }
+ *
+ * @psalm-type LibreFinancePaymentMethod = array{
+ *     id: int,
+ *     name: string,
+ *     kind: string,
+ *     bank_account_id: ?int,
+ *     active: bool,
+ *     created_at: int,
+ *     updated_at: int,
+ * }
+ *
+ * @psalm-type LibreFinancePaymentMethodList = array{
+ *     methods: list<LibreFinancePaymentMethod>,
+ *     nextAfterId: ?int,
+ *     supportedKinds: list<string>,
+ *     automaticProvidersConnected: bool,
+ * }
+ *
+ * @psalm-type LibreFinancePaymentMethodSaved = array{
+ *     id: int,
+ *     name: string,
+ *     kind: string,
+ *     bank_account_id: ?int,
+ *     active: bool,
+ * }
+ *
+ * @psalm-type LibreFinancePaymentMethodDeleted = array{
+ *     id: int,
+ *     deleted: bool,
+ * }
  */
 final class ResponseDefinitions {
 }
