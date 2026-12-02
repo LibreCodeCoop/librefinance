@@ -468,9 +468,9 @@ namespace OCA\LibreFinance;
  *     description: string,
  *     quantity: int,
  *     unitPriceMinor: int,
- *     taxRuleId?: ?int,
- *     taxRuleIds?: ?list<int>,
- *     discountMinor?: ?int,
+ *     taxRuleId?: int,
+ *     taxRuleIds?: list<int>,
+ *     discountMinor?: int,
  * }
  *
  * @psalm-type LibreFinanceInvoiceSummary = array{

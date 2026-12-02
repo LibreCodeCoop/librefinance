@@ -349,6 +349,8 @@ try {
   execFileSync('php', ['vendor-bin/openapi-extractor/vendor/bin/generate-spec',
     invoicingWork, output, '--openapi-version', '3.1.0'], { stdio: 'inherit' })
   const native = await Parser.validate(output)
+  // Extraction and nullability assertions share the same dialect: OpenAPI 3.1.
+  assert.equal(native.openapi, '3.1.0', 'invoicing group is extracted as OpenAPI 3.1.0')
   const legacy = JSON.parse(readFileSync('openapi.json', 'utf8'))
   const prefixes = ['invoice', 'obligation', 'paymentworkflow', 'tax'].map(name => 'librefinance.' + name + '.')
   const routes = JSON.parse(readFileSync('tests/ci/routes-expected.json', 'utf8'))
@@ -517,11 +519,13 @@ try {
   assert(operations.get(post + 'invoices').responses['201'])
   // Invoice line input: InvoiceService reads these with `??`, so an explicit null equals an omitted key.
   const lineInput = operations.get(post + 'invoices').requestBody.content['application/json'].schema.properties.lines.items.properties
-  // The official extractor emits OpenAPI 3.0.x, where `nullable: true` marks
-  // null acceptance; a 3.1 type array or anyOf/oneOf null alternative is also
-  // honoured. Evaluate acceptance of concrete values instead of searching for a keyword.
+  // The document is OpenAPI 3.1 (asserted above), where null acceptance is a
+  // type array or an anyOf/oneOf null alternative. Legacy `nullable: true` is
+  // honoured only when the document is 3.0.x. Evaluate acceptance of concrete
+  // values instead of searching for a keyword.
+  const legacyNullable = native.openapi.startsWith('3.0.')
   const accepts = (schema, value) => {
-    if (value === null && schema.nullable === true) return true
+    if (legacyNullable && value === null && schema.nullable === true) return true
     if (schema.anyOf) return schema.anyOf.some(alternative => accepts(alternative, value))
     if (schema.oneOf) return schema.oneOf.filter(alternative => accepts(alternative, value)).length === 1
     const types = Array.isArray(schema.type) ? schema.type : [schema.type]
@@ -534,13 +538,17 @@ try {
   }
   const samples = { taxRuleId: 7, taxRuleIds: [7, 8], discountMinor: 150 }
   for (const field of ['taxRuleId', 'taxRuleIds', 'discountMinor']) {
-    assert(accepts(lineInput[field], null), 'line input ' + field + ' accepts an explicit null')
+    // The extractor rejects "nullable and not required" together, so the contract
+    // documents the key as optional only (checked below); omission is the documented
+    // way to leave it unset, although the server still tolerates an explicit null.
+    assert(!accepts(lineInput[field], null), 'line input ' + field + ' is optional, not nullable')
     assert(accepts(lineInput[field], samples[field]), 'line input ' + field + ' accepts a valid value')
     assert(!accepts(lineInput[field], 'invalid'), 'line input ' + field + ' rejects an invalid value')
   }
-  // Controls: a bare integer schema rejects null; `nullable: false` does not accept it.
+  // Controls: a bare integer schema rejects null; under 3.1 `nullable` is not a null alternative.
   assert(!accepts({ type: 'integer' }, null) && !accepts({ type: 'integer', nullable: false }, null))
-  assert(accepts({ type: 'integer', nullable: true }, null) && !accepts({ type: 'integer', nullable: true }, 'invalid'))
+  assert(!accepts({ type: 'integer', nullable: true }, null), '3.1 ignores 3.0 nullable')
+  assert(!accepts({ type: ['integer', 'null'] }, 'invalid'))
   assert(accepts({ type: ['integer', 'null'] }, null) && accepts({ anyOf: [{ type: 'integer' }, { type: 'null' }] }, null))
   const lineRequired = operations.get(post + 'invoices').requestBody.content['application/json'].schema.properties.lines.items.required ?? []
   for (const field of ['taxRuleId', 'taxRuleIds', 'discountMinor']) {
