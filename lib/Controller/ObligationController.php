@@ -10,16 +10,51 @@ use OCP\AppFramework\Http\Attribute\FrontpageRoute;
 
 use DomainException;
 use OCA\LibreFinance\Domain\Obligations\ObligationService;
+use OCA\LibreFinance\ResponseDefinitions;
 use OCP\AppFramework\Controller;
+use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
+use OCP\AppFramework\Http\Attribute\OpenAPI;
 use OCP\AppFramework\Http\JSONResponse;
 use OCP\IRequest;
 
+/**
+ * @psalm-import-type LibreFinanceError from ResponseDefinitions
+ * @psalm-import-type LibreFinanceObligationList from ResponseDefinitions
+ * @psalm-import-type LibreFinanceObligationDetail from ResponseDefinitions
+ * @psalm-import-type LibreFinanceObligationRecurrencePreview from ResponseDefinitions
+ * @psalm-import-type LibreFinanceObligationCreated from ResponseDefinitions
+ * @psalm-import-type LibreFinanceObligationSettled from ResponseDefinitions
+ * @psalm-import-type LibreFinanceObligationSettlementReplayed from ResponseDefinitions
+ * @psalm-import-type LibreFinanceObligationCancelled from ResponseDefinitions
+ * @psalm-import-type LibreFinanceObligationSettlementList from ResponseDefinitions
+ */
 final class ObligationController extends Controller {
     public function __construct(string $appName, IRequest $request, private ObligationService $service) {
         parent::__construct($appName, $request);
     }
 
+    /**
+     * List the payables and receivables of a workspace, 50 per page
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $afterId Cursor: identifier of the last row of the previous page
+     * @param string $status Filter: all, open, partial, settled or cancelled
+     * @param string $kind Filter: all, payable or receivable
+     * @param string $dueRange Filter: all, overdue or next7
+     * @param string $search Optional text matched against description and reference, at most 120 characters
+     * @param string $sortBy Sort column: id, due, description, amount or reference
+     * @param string $sortDirection Sort direction: asc or desc
+     * @param string $referenceDate Optional client calendar date (YYYY-MM-DD), at most one day from the UTC date
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceObligationList, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Page of obligations
+     * 401: Authentication required
+     * 403: Capability obligations.read denied or module disabled
+     * 404: Workspace or module not found
+     * 422: Invalid cursor, filter, sort, search or reference date
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/obligations')]
     public function index(int $spaceId, int $afterId = 0, string $status = 'all',
@@ -31,18 +66,70 @@ final class ObligationController extends Controller {
             $sortBy, $sortDirection, $referenceDate));
     }
 
+    /**
+     * Get one obligation with its ledger-backed and administrative paid amounts
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $obligationId Obligation identifier
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceObligationDetail, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Obligation detail
+     * 401: Authentication required
+     * 403: Capability obligations.read denied or module disabled
+     * 404: Workspace, module or obligation not found
+     * 422: Invalid request
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/obligations/{obligationId}')]
     public function show(int $spaceId, int $obligationId): JSONResponse {
         return $this->respond(fn() => $this->service->show($spaceId, $obligationId));
     }
 
+    /**
+     * Preview recurring occurrences of an open, unpaid, standalone obligation (nothing is created)
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $obligationId Template obligation identifier
+     * @param int $count Number of occurrences
+     * @param int $stepMonths Months between occurrences
+     * @param string $endOfMonth End-of-month policy accepted by the recurrence schedule
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceObligationRecurrencePreview, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Computed occurrences
+     * 401: Authentication required
+     * 403: Capability obligations.read denied or module disabled
+     * 404: Workspace, module or obligation not found
+     * 422: Invalid template or recurrence parameters
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/obligations/{obligationId}/recurrence-preview')]
     public function recurrencePreview(int $spaceId, int $obligationId, int $count, int $stepMonths, string $endOfMonth): JSONResponse {
         return $this->respond(fn() => $this->service->recurrencePreview($spaceId, $obligationId, $count, $stepMonths, $endOfMonth));
     }
 
+    /**
+     * Create a standalone payable or receivable
+     *
+     * @param int $spaceId Workspace identifier
+     * @param string $kind Obligation kind: payable or receivable
+     * @param string $description Description, 1 to 255 characters
+     * @param int $amountMinor Amount in minor units, greater than zero
+     * @param string $issuedOn Issue date (YYYY-MM-DD)
+     * @param string $dueOn Due date (YYYY-MM-DD), not before the issue date
+     * @param string $reference Optional unique reference (upper-cased); generated when empty
+     * @param ?int $contactId Optional active contact identifier
+     * @return JSONResponse<Http::STATUS_CREATED, LibreFinanceObligationCreated, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 201: Obligation created
+     * 401: Authentication required
+     * 403: Capability obligations.manage denied or module disabled
+     * 404: Workspace, module or contact not found
+     * 409: Reference already used
+     * 422: Invalid kind, description, amount, dates or reference
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/obligations')]
     public function create(int $spaceId, string $kind, string $description,
@@ -52,6 +139,26 @@ final class ObligationController extends Controller {
             $description, $reference, $amountMinor, $issuedOn, $dueOn, $contactId), 201);
     }
 
+    /**
+     * Record an administrative settlement; an exact retry of the same operation key is replayed
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $obligationId Obligation identifier
+     * @param int $amountMinor Settled amount in minor units, greater than zero
+     * @param string $paidOn Payment date (YYYY-MM-DD)
+     * @param string $operationKey Idempotency key, 12 to 64 characters of A-Z a-z 0-9 _ . : -
+     * @param ?string $note Optional note, at most 255 characters
+     * @return JSONResponse<Http::STATUS_CREATED, LibreFinanceObligationSettled, array{}>|JSONResponse<Http::STATUS_OK, LibreFinanceObligationSettlementReplayed, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 201: Settlement recorded
+     * 200: Exact replay of a previously recorded settlement
+     * 401: Authentication required
+     * 403: Capability obligations.manage denied or module disabled
+     * 404: Workspace, module or obligation not found
+     * 409: Closed, amount exceeds balance, invoice-linked, idempotency key reused with other content, or concurrent change
+     * 422: Invalid amount, date, note or idempotency key
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/obligations/{obligationId}/settlements')]
     public function settle(int $spaceId, int $obligationId, int $amountMinor,
@@ -60,12 +167,42 @@ final class ObligationController extends Controller {
             $amountMinor, $paidOn, $operationKey, $note), 201);
     }
 
+    /**
+     * Cancel an open, unpaid, standalone obligation
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $obligationId Obligation identifier
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceObligationCancelled, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Obligation cancelled
+     * 401: Authentication required
+     * 403: Capability obligations.cancel denied or module disabled
+     * 404: Workspace, module or obligation not found
+     * 409: Not open or already paid, invoice-linked, or concurrent change
+     * 422: Invalid request
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/obligations/{obligationId}/cancel')]
     public function cancel(int $spaceId, int $obligationId): JSONResponse {
         return $this->respond(fn() => $this->service->cancel($spaceId, $obligationId));
     }
 
+    /**
+     * List the settlements of an obligation, 50 per page
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $obligationId Obligation identifier
+     * @param int $afterId Cursor: only settlements with a greater identifier
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceObligationSettlementList, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Page of settlements
+     * 401: Authentication required
+     * 403: Capability obligations.read denied or module disabled
+     * 404: Workspace, module or obligation not found
+     * 422: Invalid cursor
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/obligations/{obligationId}/settlements')]
     public function settlements(int $spaceId, int $obligationId, int $afterId = 0): JSONResponse {
