@@ -515,6 +515,25 @@ the public legacy specification remains authoritative during the transition
 and has known discrepancies described in OPENAPI.md. Native generation
 does not change the API or replace the complete public specification yet.
 
+### Native OpenAPI group: accounts, journals, activity, movements, transfers and payment methods
+
+The same strict native generation also covers the 20 operations of
+`AccountController`, `JournalController`, `ActivityController`,
+`MovementController`, `TransferController` and `PaymentMethodController`;
+inventory, preserved semantics and remaining routes are in
+[OPENAPI.md](OPENAPI.md#grupo-nativo-contas-lançamentos-atividade-movimentações-transferências-e-formas-de-pagamento-184).
+URLs, verbs, parameter names, access rules and amounts are unchanged:
+account creation, journal posting and payment-method creation answer 201,
+every other success (including applying a movement or transfer import)
+answers 200, and errors keep the `{"error": code}` envelope with 401, 403,
+404, 409 and 422 where the existing error map returns them.
+
+Compatibility note: `GET /spaces/{spaceId}/journals` returns `created_at` as
+an integer and `reversed_journal_id` as an integer for a reversal journal and
+`null` otherwise. The controller normalizes these two fields because the
+service returns the raw database scalars; clients that already treated them
+as numbers see no change.
+
 ## Proposed versioned monetary contract
 
 The [functional/original currency design](SCHEMA.md#proposed-functional-and-original-currency-ledger-contract-v2)

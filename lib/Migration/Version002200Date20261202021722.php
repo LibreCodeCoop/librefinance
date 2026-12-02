@@ -17,7 +17,7 @@ use OCP\Migration\SimpleMigrationStep;
  * Nothing is backfilled and lfi_invoices is untouched: historical documents
  * simply have no row, which means their origin status is "unknown".
  */
-final class Version002200Date20261202015635 extends SimpleMigrationStep {
+final class Version002200Date20261202021722 extends SimpleMigrationStep {
     public function changeSchema(IOutput $output, Closure $schemaClosure, array $options): ?ISchemaWrapper {
         $schema = $schemaClosure();
         if ($schema->hasTable('lfi_origin_identities')) {
