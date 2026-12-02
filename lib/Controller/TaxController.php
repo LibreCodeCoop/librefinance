@@ -55,7 +55,7 @@ final class TaxController extends Controller {
      * @param string $validFrom First effective date (YYYY-MM-DD)
      * @param ?string $validThrough Last effective date (YYYY-MM-DD); null means open-ended
      * @param ?string $region Optional region code (upper-cased)
-     * @param string $sourceRef Mandatory source reference, 1 to 255 characters
+     * @param string $sourceRef Source reference, 1 to 255 characters; the PHP default is empty and an omitted or empty value is rejected with 422 (kept optional in the signature so the legacy error response is preserved)
      * @return JSONResponse<Http::STATUS_CREATED, LibreFinanceTaxRule, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 201: Tax rule recorded

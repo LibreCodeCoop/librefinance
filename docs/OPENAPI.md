@@ -137,6 +137,84 @@ suítes HTTP instaladas existentes continuam sendo a evidência de
 comportamento; este teste não executa respostas reais contra os esquemas.
 O `openapi.json` público e a CI não foram alterados.
 
+### Grupo nativo: contas, lançamentos, atividade, movimentações, transferências e formas de pagamento (#184)
+
+Os controllers `AccountController`, `JournalController`,
+`ActivityController`, `MovementController`, `TransferController` e
+`PaymentMethodController` declaram `#[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]`
+em cada método com `#[FrontpageRoute]`, PHPDoc de parâmetros e tipos de
+resposta em `lib/ResponseDefinitions.php` (`LibreFinanceAccount*`,
+`LibreFinanceJournal*`, `LibreFinanceActivity*`, `LibreFinanceMovement*`,
+`LibreFinanceTransfer*`, `LibreFinancePaymentMethod*`), reutilizando
+`LibreFinanceError`. URLs, métodos, nomes de parâmetros, regras de acesso e
+lógica de negócio não mudaram; o atributo `NoAdminRequired` já existia em todos
+os métodos. Não há rota nova, portanto `tests/ci/routes-expected.json` não
+mudou.
+
+Inventário (20 operações, todas JSON, sem binário nem HTML):
+
+| Controller | Operações | Sucesso |
+| --- | --- | --- |
+| Account (5) | GET/POST `/accounts`, PUT/DELETE `/accounts/{accountId}`, GET `/accounts/{accountId}/deletion` | POST 201; demais 200 |
+| Journal (3) | GET/POST `/journals`, POST `/journals/{journalId}/reverse` | POST `/journals` 201; estorno 200 |
+| Activity (1) | GET `/activity` | 200 |
+| Movement (4) | POST `/movement-preview`, POST `/movement-import`, GET `/movement-coverage`, GET `/movement-reconciliation` | 200 (inclusive a importação) |
+| Transfer (3) | POST `/transfer-preview`, POST `/transfer-import`, GET `/transfer-coverage` | 200 (inclusive a importação) |
+| PaymentMethod (4) | GET/POST `/payment-methods`, PUT/DELETE `/payment-methods/{methodId}` | POST 201; demais 200 |
+
+Semânticas preservadas:
+
+- Erros usam o envelope `{"error": "<código>"}`; 401, 403, 404, 409 e 422
+  são declarados conforme o mapa de erros existente de cada operação (por
+  exemplo, 409 para `account_has_balance`, `account_in_use`,
+  `idempotency_conflict`, `journal_claimed` e `payment_method_in_use`).
+- O acesso é decidido no servidor pela capacidade do espaço
+  (`accounts.read|manage`, `ledger.read|post|reverse`, `workspace.read`,
+  `payment_methods.read|manage`; importações exigem módulo habilitado). Um
+  recurso de outro espaço responde 404.
+- Valores monetários são inteiros em unidades menores (`amountMinor`,
+  `balance_minor`); nenhuma operação do grupo usa decimal em string.
+- Campos de banco opcionais na criação e na atualização de conta só aparecem
+  quando enviados em `bankDetails`; na listagem são sempre presentes e
+  anuláveis. Os itens de atividade têm campos opcionais por origem
+  (`totalMinor`, `paidMinor`, `reference`, `reversal`).
+
+**Nota de compatibilidade (lançamentos).** `LedgerService::journals()` devolve
+`created_at` e `reversed_journal_id` como saem do banco. Como o serviço não
+foi alterado nesta etapa, `JournalController::index` normaliza apenas esses
+dois campos: `created_at` como inteiro e `reversed_journal_id` como inteiro ou
+`null` (o nulo é preservado). Em instalações cujo driver já devolvia números,
+o JSON não muda; onde devolvia texto, passa a ser número. Os testes
+`tests/integration/journal-reversal.php` verificam o inteiro de um estorno e o
+`null` de um lançamento não estornado.
+
+**Nota de compatibilidade (contas).** `LedgerService::accounts()` devolve
+`logo_version` como sai do banco (texto numérico em alguns drivers). Como o
+serviço não é alterado, `AccountController::index` normaliza apenas esse campo
+para inteiro e preserva `null`, o mesmo padrão já usado por `CompanyService`.
+`tests/integration/account-deletion.php` verifica que o campo é `null` ou
+inteiro em toda conta listada.
+
+O teste `tests/openapi/native-pilot.mjs` executa, em um terceiro diretório
+temporário, o mesmo `generate-spec` travado sobre estes seis controllers,
+`ApiController`, `ResponseDefinitions.php` e os grupos já adaptados, e valida o
+inventário contra `tests/ci/routes-expected.json`, parâmetros, corpos, status,
+campos obrigatórios, nulabilidade e os 201. Os controllers deste grupo agora
+também são varridos pelas duas execuções anteriores, porque o arquivo de tipos
+é compartilhado. Rotas excluídas explicitamente: `PageController`
+(`librefinance.page.index`, HTML) e as rotas dos controllers ainda não
+adaptados, listadas abaixo; nenhuma rota deste grupo é excluída.
+
+Rotas restantes antes da issue #188: `CategoryController`,
+`CompanyController`, `CompanyLogoController`, `BankAccountLogoController`,
+`ContactController`, `CustomFieldController`, `ItemController`,
+`TaxController`, `InvoiceController`, `PaymentWorkflowController`,
+`ObligationController`, `ReconciliationController`, `SearchController`,
+`DashboardLayoutController`, `EnvironmentController`, `ModuleController`,
+`SpaceController`, os controllers SaaS, `AiController`, `McpController` e
+`GovernanceController` (administração). O `openapi.json` público, o
+`tests/openapi/generate.php` e a CI não foram alterados.
+
 Nas issues #184 a #187, adaptar os controllers e tipos de cada domínio
 e validar os grupos com o extrator oficial. Usar os escopos nativos,
 incluindo administração e exclusão explícita de páginas HTML, e os tipos
@@ -282,13 +360,13 @@ envelope de erro compartilhado). URLs, verbos, nomes de requisição,
 autorização e corpos de resposta não mudaram; o `openapi.json` completo e
 a CI atual permanecem intactos até o corte da #188.
 
-Inventário (18 operações, comparado a `tests/ci/routes-expected.json` por
+Inventário (20 operações, comparado a `tests/ci/routes-expected.json` por
 `tests/openapi/native-pilot.mjs`, que executa o `generate-spec` travado
 sobre uma cópia isolada dos arquivos do grupo):
 
 | Controller | Operações |
 | --- | --- |
-| `InvoiceController` | `GET invoices`, `GET invoice-duplicate-candidates`, `GET invoices/{invoiceId}`, `POST invoices` (201), `POST invoices/{invoiceId}/issue`, `POST invoices/{invoiceId}/allocations` (201) |
+| `InvoiceController` | `GET invoices`, `GET invoice-duplicate-candidates`, `GET invoices/{invoiceId}`, `POST invoices` (201), `POST invoices/{invoiceId}/issue`, `POST invoices/{invoiceId}/allocations` (201), `POST invoices/{invoiceId}/origin-identity` (201; 200 em reexecução idêntica), `GET invoice-origin-identities` |
 | `ObligationController` | `GET obligations`, `GET obligations/{obligationId}`, `GET .../recurrence-preview`, `POST obligations` (201), `POST .../settlements` (201; 200 em reexecução idempotente), `POST .../cancel`, `GET .../settlements` |
 | `PaymentWorkflowController` | `POST invoices/{invoiceId}/cash-payments`, `POST obligations/{obligationId}/cash-payments`, `POST obligations/{obligationId}/existing-journal-payments` (todas 201, inclusive em reexecução) |
 | `TaxController` | `GET tax-rules`, `POST tax-rules` (201) |
@@ -313,6 +391,12 @@ Limites reais deste grupo (comportamento atual preservado, não alterado):
   ou nulo; sem valores, o PHP serializa `[]` em vez de `{}`.
 - `tax_snapshot` das linhas é uma regra de imposto legada, o snapshot
   multicomponente v1 ou nulo.
+- As duas operações de identidade de origem são mais novas que o
+  `openapi.json` completo e existem apenas na especificação nativa até o corte.
+- Os identificadores bancários de `LibreFinanceAccountCreated` e
+  `LibreFinanceAccountUpdated` são apenas opcionais (o extrator rejeita
+  "anulável e não obrigatório"); o servidor omite a chave quando não enviada
+  e devolve `null` se enviada vazia.
 - As permissões por capacidade (`invoice.*`, `obligations.*`,
   `invoices.tax.manage`) continuam aplicadas somente nos serviços; os
   textos 403 apenas as descrevem.
@@ -324,6 +408,13 @@ Limites reais deste grupo (comportamento atual preservado, não alterado):
   rejeita "nullable e não obrigatório" simultaneamente. O `native-pilot.mjs`
   (OpenAPI 3.1.0) afirma que as chaves continuam opcionais, aceitam valores
   válidos e rejeitam inválidos.
+- Limitação real do extrator: uniões e escalares anuláveis (por exemplo
+  `tax_snapshot` e `nextAfterId`) saem com `nullable: true` (sintaxe 3.0)
+  no documento 3.1.0, que não define `nullable`; um validador 3.1 padrão
+  rejeitaria `null` nesses campos. O `native-pilot.mjs` não trata o marcador
+  como prova de que `null` é válido: apenas o registra como limitação do
+  extrator. O cutover nativo desses campos permanece bloqueado até o extrator
+  emitir `type: [..., "null"]` ou uma alternativa `anyOf` com `type: "null"`.
 - Evidência comportamental: os status e corpos vêm das suítes HTTP já
   instaladas do domínio e do mapa de erros de cada controller. Esta
   mudança não as reexecutou.

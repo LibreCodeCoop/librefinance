@@ -49,6 +49,13 @@ const trial = ref([])
 const trialNext = ref(null)
 const busy = ref(false)
 const catalogBusy = ref(false)
+const catalogFetching = ref(false)
+const catalogFailed = ref(false)
+const catalogLoaded = ref(false)
+// Catalog failures are tracked apart from calculation failures so that one
+// recovery never hides the other. The failed cursor is retried, not page one.
+const catalogError = ref('')
+const catalogRetryAfter = ref(null)
 const error = ref('')
 const modalError = ref('')
 const notice = ref('')
@@ -167,14 +174,31 @@ async function loadMore() {
 async function loadSaved(afterId = null) {
   if (catalogBusy.value) return
   catalogBusy.value = true
+  catalogFetching.value = true
   try {
     const response = await financeApi('librefinance_reports', Number(activeId.value),
       '/saved-reports' + (afterId ? '?afterId=' + afterId : ''))
-    if (afterId) catalog.value = [...catalog.value, ...response.reports]
-    else catalog.value = response.reports
+    if (afterId) {
+      const known = new Set(catalog.value.map(row => row.id))
+      catalog.value = [...catalog.value, ...response.reports.filter(row => !known.has(row.id))]
+    } else {
+      // Keep the selected saved report when page one does not contain it, so the
+      // selection never points to a report missing from the catalog.
+      const kept = selected.value.startsWith('saved:')
+        ? catalog.value.find(row => row.id === Number(selected.value.slice(6))) : null
+      catalog.value = kept && !response.reports.some(row => row.id === kept.id)
+        ? [...response.reports, kept] : response.reports
+    }
     catalogNext.value = response.nextAfterId
-  } catch (e) { error.value = financeError(e) }
-  finally { catalogBusy.value = false }
+    catalogFailed.value = false
+    catalogLoaded.value = true
+    catalogError.value = ''
+    catalogRetryAfter.value = null
+  } catch (e) {
+    catalogFailed.value = true
+    catalogRetryAfter.value = afterId
+    catalogError.value = financeError(e)
+  } finally { catalogBusy.value = false; catalogFetching.value = false }
 }
 function selectReport(key) {
   bankAccountId.value = 0
@@ -270,6 +294,11 @@ onBeforeUnmount(() => ++generation)
       </template>
     </LfPageHeader>
     <NcNoteCard v-if="error" type="error" role="alert">{{ error }}</NcNoteCard>
+    <NcButton v-if="error && !result && !busy && currentKind !== 'general_ledger'"
+      variant="secondary" @click="execute">{{ t('librefinance', 'Try again') }}</NcButton>
+    <NcNoteCard v-if="catalogError" type="error" role="alert">{{ catalogError }}</NcNoteCard>
+    <NcButton v-if="catalogFailed" variant="secondary" :disabled="catalogBusy"
+      @click="loadSaved(catalogRetryAfter)">{{ t('librefinance', 'Try loading saved reports again') }}</NcButton>
     <NcNoteCard v-if="notice" type="success" role="status">{{ notice }}</NcNoteCard>
     <div class="lf-report-layout">
       <section class="lf-surface lf-report-catalog" :aria-label="t('librefinance', 'Report catalog')">
@@ -285,7 +314,8 @@ onBeforeUnmount(() => ++generation)
         </div>
         <div class="lf-report-catalog-heading"><h3>{{ t('librefinance', 'My reports') }}</h3>
           <NcButton v-if="manager" variant="tertiary" @click="beginCreate">{{ t('librefinance', 'Add') }}</NcButton></div>
-        <p v-if="!catalog.length" class="lf-muted">{{ t('librefinance', 'No custom report has been registered.') }}</p>
+        <p v-if="catalogFetching" role="status" class="lf-muted">{{ t('librefinance', 'Loading saved reports…') }}</p>
+        <p v-if="!catalog.length && catalogLoaded && !catalogFailed && !catalogBusy" class="lf-muted">{{ t('librefinance', 'No custom report has been registered.') }}</p>
         <div class="lf-report-choices">
           <button v-for="saved in catalog" :key="saved.id" type="button"
             :aria-pressed="selected === 'saved:' + saved.id"
@@ -323,7 +353,7 @@ onBeforeUnmount(() => ++generation)
           <NcButton variant="secondary" type="submit" :disabled="busy">{{ t('librefinance', 'Apply period') }}</NcButton>
         </form>
         <p class="lf-muted">{{currentSaved ? t('librefinance', 'Saved template with an initial period. You can view other dates without changing the template.') : t('librefinance', 'Standard template available in all authorized workspaces.')}}</p>
-        <div v-if="busy && !result" class="lf-loading"><NcLoadingIcon :size="30" /><p>{{ t('librefinance', 'Calculating report…') }}</p></div>
+        <div v-if="busy && !result" class="lf-loading" role="status"><NcLoadingIcon :size="30" /><p>{{ t('librefinance', 'Calculating report…') }}</p></div>
         <template v-if="result && currentKind === 'profit_loss'">
           <div class="lf-report-metrics">
             <div><span>{{ t('librefinance', 'Income') }}</span><strong>{{ money(result.revenueMinor, result) }}</strong></div>

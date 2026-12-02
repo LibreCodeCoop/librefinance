@@ -217,6 +217,8 @@ test('catalog items keep unit and sale/purchase prices independent of the legacy
   await expect(dialog).toBeHidden()
   await page.getByRole('button', { name: /Novo produto ou serviço|New product or service/ }).click()
   const draftName = dialog.getByRole('textbox', { name: /^(Name|Nome)/ }).first()
+  // The cancelled save is still held: the fresh draft must not inherit its working state.
+  await expect(draftName).toBeEnabled()
   await draftName.fill('Synthetic draft survives')
   releaseCancelled()
   await expect.poll(async () => (await request('GET', '/items', 200)).items

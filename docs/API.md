@@ -299,6 +299,37 @@ Neither a reference nor a possible match asserts a source-system identity.
 No invoice, obligation, settlement, journal, or balance is written or
 deleted. Existing invoice number uniqueness rules remain unchanged.
 
+#### Origin identities (authoritative)
+
+An origin identity is the complete key `sourceNamespace`, `sourceCompany`,
+`resource` and `sourceRecordId` within one workspace, mapped to exactly one
+native commercial document. `sourceNamespace` and `resource` are normalized to
+lower case; company and record ID are exact source values (surrounding
+whitespace trimmed). Limits: namespace 64, company 128, resource 32 and record
+ID 128 characters from a restricted ASCII set; violations return 422
+(`invalid_origin_namespace`, `invalid_origin_company`,
+`invalid_origin_resource`, `invalid_origin_record`).
+
+`POST /spaces/{spaceId}/invoices/{invoiceId}/origin-identity` (capability
+`invoice.manage`) records one identity atomically. It returns 201 for a new
+identity and 200 with `replayed: true` when the identical mapping already
+exists, including concurrent replays. Mapping an existing identity to a
+different document, or giving a document a second identity for the same
+namespace and company, returns 409 `origin_identity_conflict`; nothing is
+overwritten or merged. A document outside the workspace returns 404
+`invoice_not_found`.
+
+`GET /spaces/{spaceId}/invoice-origin-identities?sourceNamespace=&sourceCompany=&resource=&sourceRecordId=`
+(capability `invoice.read`) returns `{status: "verified", invoiceId, identity}`
+for an exact match in that workspace only. A miss, including an identity that
+exists in another workspace, returns 404 `origin_identity_not_found`.
+
+Document detail (`invoice.origin`) and list rows (`origin`) expose
+`{status: "verified"|"unknown", identities: [...]}`. Documents without a
+recorded identity, including every historical document, are `unknown`: no
+provenance is guessed or backfilled, and recording an identity never changes
+amounts, status, numbers or the append-only history of a document.
+
 In the native create dialog, Check possible duplicates opens a read-only
 review using the selected party, document number, issue date and optional
 explicit source-document total (net of applicable withholdings and inclusive
@@ -483,6 +514,25 @@ real HTTP behavior. Recording returns 200 for new and replayed quotes;
 the public legacy specification remains authoritative during the transition
 and has known discrepancies described in OPENAPI.md. Native generation
 does not change the API or replace the complete public specification yet.
+
+### Native OpenAPI group: accounts, journals, activity, movements, transfers and payment methods
+
+The same strict native generation also covers the 20 operations of
+`AccountController`, `JournalController`, `ActivityController`,
+`MovementController`, `TransferController` and `PaymentMethodController`;
+inventory, preserved semantics and remaining routes are in
+[OPENAPI.md](OPENAPI.md#grupo-nativo-contas-lançamentos-atividade-movimentações-transferências-e-formas-de-pagamento-184).
+URLs, verbs, parameter names, access rules and amounts are unchanged:
+account creation, journal posting and payment-method creation answer 201,
+every other success (including applying a movement or transfer import)
+answers 200, and errors keep the `{"error": code}` envelope with 401, 403,
+404, 409 and 422 where the existing error map returns them.
+
+Compatibility note: `GET /spaces/{spaceId}/journals` returns `created_at` as
+an integer and `reversed_journal_id` as an integer for a reversal journal and
+`null` otherwise. The controller normalizes these two fields because the
+service returns the raw database scalars; clients that already treated them
+as numbers see no change.
 
 ## Proposed versioned monetary contract
 
