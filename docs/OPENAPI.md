@@ -406,15 +406,13 @@ Limites reais deste grupo (comportamento atual preservado, não alterado):
   informá-la. Limitação real: o servidor ainda trata um `null` explícito como
   chave omitida (`??`), mas o contrato não o anuncia, porque o extrator
   rejeita "nullable e não obrigatório" simultaneamente. O `native-pilot.mjs`
-  (OpenAPI 3.1.0) afirma que as chaves continuam opcionais, aceitam valores
-  válidos e rejeitam inválidos.
-- Limitação real do extrator: uniões e escalares anuláveis (por exemplo
-  `tax_snapshot` e `nextAfterId`) saem com `nullable: true` (sintaxe 3.0)
-  no documento 3.1.0, que não define `nullable`; um validador 3.1 padrão
-  rejeitaria `null` nesses campos. O `native-pilot.mjs` não trata o marcador
-  como prova de que `null` é válido: apenas o registra como limitação do
-  extrator. O cutover nativo desses campos permanece bloqueado até o extrator
-  emitir `type: [..., "null"]` ou uma alternativa `anyOf` com `type: "null"`.
+  (extraído como OpenAPI 3.0.3) afirma que as chaves continuam opcionais,
+  aceitam valores válidos e rejeitam inválidos.
+- Nulabilidade: este grupo é extraído como OpenAPI 3.0.3, dialeto em que o
+  `nullable: true` emitido pelo extrator é válido. O `native-pilot.mjs`
+  valida valores concretos: `null` e um valor válido são aceitos e uma string
+  é rejeitada em `tax_snapshot` e `nextAfterId`; o teste falha se `null` não
+  for representável.
 - Evidência comportamental: os status e corpos vêm das suítes HTTP já
   instaladas do domínio e do mapa de erros de cada controller. Esta
   mudança não as reexecutou.
