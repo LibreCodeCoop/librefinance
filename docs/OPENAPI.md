@@ -316,10 +316,14 @@ Limites reais deste grupo (comportamento atual preservado, não alterado):
 - As permissões por capacidade (`invoice.*`, `obligations.*`,
   `invoices.tax.manage`) continuam aplicadas somente nos serviços; os
   textos 403 apenas as descrevem.
-- O extrator emite o aviso não fatal "Property taxRuleId is both nullable
-  and not required" para `LibreFinanceInvoiceLineInput`. O tipo foi mantido
-  (`taxRuleId?: ?int`) porque clientes podem omitir o campo ou enviar
-  `null`; mudar o tipo alteraria o contrato aceito.
+- O extrator emite o aviso não fatal "Property ... is both nullable
+  and not required" para `taxRuleId`, `taxRuleIds` e `discountMinor` de
+  `LibreFinanceInvoiceLineInput`. Os tipos foram mantidos
+  (`taxRuleId?: ?int` etc.) porque clientes podem omitir o campo ou enviar
+  `null`; mudar o tipo alteraria o contrato aceito. O extrator oficial gera
+  OpenAPI 3.0.x, em que `nullable: true` indica aceitação de `null`; o teste
+  `native-pilot.mjs` avalia essa semântica (além de `type` com `null` e
+  `anyOf`/`oneOf`).
 - Evidência comportamental: os status e corpos vêm das suítes HTTP já
   instaladas do domínio e do mapa de erros de cada controller. Esta
   mudança não as reexecutou.

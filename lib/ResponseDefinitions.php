@@ -423,7 +423,7 @@ namespace OCA\LibreFinance;
  *     notes: list<string>,
  * }
  *
- * @psalm-type LibreFinanceCustomFieldValues = array<string, string|bool|null>
+ * @psalm-type LibreFinanceCustomFieldValues = list<string>|array<string, string|bool|null>
  *
  * @psalm-type LibreFinanceTaxRule = array{
  *     id: int,
@@ -456,7 +456,7 @@ namespace OCA\LibreFinance;
  * }
  *
  * @psalm-type LibreFinanceTaxSnapshot = array{
- *     contractVersion: int,
+ *     contractVersion: string,
  *     isFiscalDocument: bool,
  *     grossMinor: int,
  *     discountMinor: int,
@@ -469,8 +469,8 @@ namespace OCA\LibreFinance;
  *     quantity: int,
  *     unitPriceMinor: int,
  *     taxRuleId?: ?int,
- *     taxRuleIds?: list<int>,
- *     discountMinor?: int,
+ *     taxRuleIds?: ?list<int>,
+ *     discountMinor?: ?int,
  * }
  *
  * @psalm-type LibreFinanceInvoiceSummary = array{

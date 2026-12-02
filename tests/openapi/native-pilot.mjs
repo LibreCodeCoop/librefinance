@@ -494,6 +494,14 @@ try {
   // tax_snapshot is a legacy tax rule, a v1 multi-component snapshot, or null.
   assert(JSON.stringify(line.properties.tax_snapshot).includes('components'))
   assert(JSON.stringify(line.properties.tax_snapshot).includes('null'))
+  // The v1 snapshot version is a string (TaxCalculator::CONTRACT_VERSION).
+  const snapshotAlternatives = JSON.stringify(line.properties.tax_snapshot)
+  assert(/"contractVersion":\{"type":"string"/.test(snapshotAlternatives), 'snapshot contractVersion is a string')
+  // custom_fields is an empty list ([]) or a string-keyed map in both responses.
+  for (const schema of [detail.properties.invoice, schemaOf(base + 'invoices').properties.invoices.items]) {
+    const custom = JSON.stringify(schema.properties.custom_fields)
+    assert(custom.includes('"array"') && custom.includes('"object"'), 'custom_fields accepts [] and a map')
+  }
   assert.equal(schemaOf(base + 'obligations/{obligationId}').properties.obligation.properties.amount_minor.type, 'integer')
   assert.equal(schemaOf(post + 'invoices/{invoiceId}/allocations', '201').properties.paidMinor.type, 'integer')
   assert.equal(schemaOf(post + 'invoices/{invoiceId}/issue').properties.isFiscalDocument.type, 'boolean')
@@ -507,6 +515,37 @@ try {
     assert(responses['201'] && !responses['200'], name)
   }
   assert(operations.get(post + 'invoices').responses['201'])
+  // Invoice line input: InvoiceService reads these with `??`, so an explicit null equals an omitted key.
+  const lineInput = operations.get(post + 'invoices').requestBody.content['application/json'].schema.properties.lines.items.properties
+  // The official extractor emits OpenAPI 3.0.x, where `nullable: true` marks
+  // null acceptance; a 3.1 type array or anyOf/oneOf null alternative is also
+  // honoured. Evaluate acceptance of concrete values instead of searching for a keyword.
+  const accepts = (schema, value) => {
+    if (value === null && schema.nullable === true) return true
+    if (schema.anyOf) return schema.anyOf.some(alternative => accepts(alternative, value))
+    if (schema.oneOf) return schema.oneOf.filter(alternative => accepts(alternative, value)).length === 1
+    const types = Array.isArray(schema.type) ? schema.type : [schema.type]
+    return types.some(type => {
+      if (type === 'null') return value === null
+      if (type === 'integer') return Number.isInteger(value)
+      if (type === 'array') return Array.isArray(value) && value.every(item => accepts(schema.items ?? {}, item))
+      return false
+    })
+  }
+  const samples = { taxRuleId: 7, taxRuleIds: [7, 8], discountMinor: 150 }
+  for (const field of ['taxRuleId', 'taxRuleIds', 'discountMinor']) {
+    assert(accepts(lineInput[field], null), 'line input ' + field + ' accepts an explicit null')
+    assert(accepts(lineInput[field], samples[field]), 'line input ' + field + ' accepts a valid value')
+    assert(!accepts(lineInput[field], 'invalid'), 'line input ' + field + ' rejects an invalid value')
+  }
+  // Controls: a bare integer schema rejects null; `nullable: false` does not accept it.
+  assert(!accepts({ type: 'integer' }, null) && !accepts({ type: 'integer', nullable: false }, null))
+  assert(accepts({ type: 'integer', nullable: true }, null) && !accepts({ type: 'integer', nullable: true }, 'invalid'))
+  assert(accepts({ type: ['integer', 'null'] }, null) && accepts({ anyOf: [{ type: 'integer' }, { type: 'null' }] }, null))
+  const lineRequired = operations.get(post + 'invoices').requestBody.content['application/json'].schema.properties.lines.items.required ?? []
+  for (const field of ['taxRuleId', 'taxRuleIds', 'discountMinor']) {
+    assert(!lineRequired.includes(field), 'line input ' + field + ' is optional')
+  }
   assert(operations.get(post + 'obligations').responses['201'])
   assert(operations.get(post + 'tax-rules').responses['409'])
   console.log('Strict native OpenAPI group: 18 invoice, obligation, settlement, payment, recurrence and tax-rule operations verified')
