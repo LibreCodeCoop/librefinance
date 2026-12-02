@@ -139,48 +139,25 @@ foi ativado antes da confirmação do servidor.
 
 ## Integrated qualification handoff (contract v1, issue #154)
 
-**Historical section.** This section describes the superseded revision
-`6f227bf090506fc1940a314a69a6553a41d7a36f` and is kept only as history. It is
-not evidence for `b1b66f7b4ebd4b218eabbabe39a92c340b200491`. Its status
-vocabulary and run references do not apply to the current revision. The single
-current qualification gate is "Governance handoff v1 evidence detail (#154)"
-below.
+This section is the single qualification handoff for contract v1 (issue #154).
+Earlier handoff revisions and run references were superseded and are not
+evidence for the current base; they were removed rather than carried over. The
+single evidence checkpoint is "Governance handoff v1 evidence checkpoint (#154)"
+below. The table that follows maps each parent criterion to the authored cases
+in source; it records what is asserted, not what has been executed. Closed child
+issues are not qualification.
 
-Superseded revision `6f227bf090506fc1940a314a69a6553a41d7a36f` (main), with
-eight integrated PRs at that time (head / merge commit):
-
-| PR | Head | Merge commit |
-| --- | --- | --- |
-| #241 (external contribution) | `11b8429680d554bf85c95c5e3566bd51d2dfd8d4` | `4b8134f4a7bf05e5ac2d0d27a9db7576afc23172` |
-| #235 | `39be3cf95473358817659bb32b4ddb72d139e9f2` | `fee9f9dcfc1d75236f9e1ce17ae438b92ea8eada` |
-| #239 | `d661570b662712875f1a30f2b13fb29c3aa5ca2a` | `15fa0f03abd11a7e787d2a4253da53633cb04393` |
-| #227 | `619e2ae2fa33a2e0d94349e4d0f451d26dbcea31` | `aad83b75817527b2e9b7a63012303206bba30db1` |
-| #246 | `0cf72901b7a1f7d1c88c5a6f76fd9c942868358b` | `561d00e15c3d6257e1d48a3d1bb3df2505b3cabd` |
-| #253 | `44a4c98e3da3fd2a247f9bec27e83bc78f6c2b3e` | `713825148e4c85a67c17cbb8cec1d822ce930ebd` |
-| #261 | `1eda357e22b5de8ae51833c112d7f2c64f2efbf5` | `646dd9dfbc6068f47ff39eac74a1cf79c10db3f2` |
-| #262 | `f0c12183a9f8bd053ac0df839ba7fbe637601c5b` | `6f227bf090506fc1940a314a69a6553a41d7a36f` |
-
-This section recorded the executable cases in source and the CI run
-`46740557307` for the superseded revision above. That run belongs only to that
-superseded revision and must not be attributed to
-`b1b66f7b4ebd4b218eabbabe39a92c340b200491`. Any result not recorded is
-**unrecorded** and is never read as passed. History only: an earlier handoff targeted revision
-`646dd9dfbc6068f47ff39eac74a1cf79c10db3f2` with run `46729366728`; it is no
-longer the current evidence. Closed child issues are not qualification.
-
-DCO state (open item): the merges of #241, #246 and #253 carry
-`historicalMergeMissingDCO=true`. This handoff does not claim signed DCO for
-those merges. Fixing it needs git history or CI changes outside this document.
-
-Historical status vocabulary (superseded; the current definitions are in the
-evidence detail section below): **verified** = an executable assertion exists in source for
-the superseded revision; **wired** = the required CI job is configured to run the case,
-and a pass is confirmed only by that job's result in the run; **missing** = no
-assertion; **blocked** = requires an environment that is not guaranteed.
+Status vocabulary in the mapping table: **verified** / **present** = an
+executable assertion exists in source (this says nothing about execution;
+executed results are only those recorded in the checkpoint below); **wired** =
+the required CI job is configured to run the case, and a pass is confirmed only
+by that job's result; **missing** = no assertion; **blocked** = requires an
+environment or attribution not available to this change. A skipped case is never
+a pass.
 
 | # | Parent criterion | Case files and cases | Status |
 | --- | --- | --- | --- |
-| 1 | Reconcile requirements against contracts; record revision and evidence | This section; `6f227bf090506fc1940a314a69a6553a41d7a36f` | verified (document); per-job results as listed below |
+| 1 | Reconcile requirements against contracts; record revision and evidence | This section; tested base `b1b66f7b4ebd4b218eabbabe39a92c340b200491` | verified (document); base job results in the evidence checkpoint |
 | 2a | Two environments retain distinct journals, balances, memberships | `saas-native-subadmin.php`: "native admin B creates a separately owned workspace in B" through "denied cross-environment attempts leave B balances unchanged" | verified; execution unrecorded |
 | 2b | Multiple workspaces in one environment keep distinct legal identities | `saas-access.php`: "A1 lists only its own company identity", "A2 lists only its separate international company identity" | verified; execution unrecorded |
 | 2c | Legal identity and effective restrictions distinct across environments | `saas-native-subadmin.php`: "book A owner creates its legal company" through "book A restriction state is restored" (own-company listing, cross-environment company read/create 404, `imports.enabled` restricted in A only); restrictions also in `saas-access.php` policy cases | verified; execution unrecorded (added by #154) |
@@ -211,36 +188,8 @@ Multi-workspace evidence reviewers should read (not repeated elsewhere):
 viewer access in A1", and the pagination and "tenant B enumeration never sees
 A paginated books" cases; `saas-native-subadmin.php` for two environments.
 
-Per-job results (historical, superseded revision only). CI run `46740557307`
-belonged to the superseded revision and is not attributed to the current one.
-No per-job result was recorded, so every job below is **unrecorded**.
-
-| Job | Status |
-| --- | --- |
-| `LibreFinance integrated CI` (aggregate) | unrecorded |
-| `contracts` | unrecorded |
-| `core-only` | unrecorded |
-| `upgrade-import` (SQLite, PostgreSQL, MariaDB; `LF_UPGRADE_SCENARIO=saas`) | unrecorded |
-| `integrated`: installed Nextcloud + NFS-e draft app cases (`LF_NFSE_SOURCE`, `LF_WITH_EXTENSIONS=1`) | wired; unrecorded |
-| Chromium browser shards (include `saas-finance-request-context.spec.mjs`) | unrecorded |
-| Frontend unit tests (`finance-request-context.test.mjs`) | unrecorded |
-| REUSE/SPDX | not evidenced |
-| Independent review | not evidenced |
-
-Regression surface review: every case name cited above exists in
-`tests/integration/saas-access.php` and
-`tests/integration/saas-native-subadmin.php` (spot-checked in source), so no
-test edits were made. `tests/ci/upgrade-saas-seed.php` and
-`tests/ci/upgrade-saas-snapshot.php` already assert IDs, grants, balances and
-review flags and are unchanged.
-
-Remaining open items: client-side stale-context results (the Playwright spec
-and the frontend unit test have no recorded executed result), signed DCO of
-the historical merges of #241, #246 and #253, REUSE/SPDX and independent
-review. This historical handoff does not claim qualification. **The parent
-closes only when all its criteria and the required integrated CI are confirmed
-on the exact revision required by the gate in the evidence detail section
-below (the commit that contains the added assertions, not the integrated base).**
+Executed per-job results are recorded only in the evidence checkpoint below.
+The original assertions in the files above are preserved.
 
 Invariants for the currency, accounting and extension domains:
 
@@ -286,16 +235,18 @@ a cleanup job.
 
 Existing `/api/spaces` identifiers, audit history, posted balances, URLs and optional module entry points remain compatibility requirements. Adoption is phased; there is no silent permission elevation or automatic legacy ledger splitting. The synthetic lab installs and tests SQLite, PostgreSQL and MariaDB, including dedicated historical Import preservation, while SaaS policies, group lifecycle and financial isolation are covered by real Nextcloud negative suites. **A green job validates only its exact tested SHA and scenarios**; it does not certify full historic SaaS migration, manual usability/accessibility, production operations or independent human review. See `docs/TESTING.md` and the final acceptance gate in #11. No production deployment is authorized by this contract.
 
-### Governance handoff v1 evidence detail (#154)
+### Governance handoff v1 evidence checkpoint (#154)
 
-Integrated base revision `b1b66f7b4ebd4b218eabbabe39a92c340b200491`; integrated PRs
-#241, #235, #239, #227, #246, #253, #261, #262 and #264 (head / merge commit).
-That base does not contain the assertions this change adds to
-`tests/integration/saas-access.php`, `tests/integration/saas-native-subadmin.php`,
-`tests/ci/upgrade-saas-seed.php` and `tests/ci/upgrade-saas-snapshot.php`, so a
-run on the base cannot confirm them. Parent #154 may close only after this change
-is committed, this handoff is re-pinned to the resulting commit SHA, and the
-required integrated CI has run on that exact SHA (open, coordinator-owned):
+**Tested base revision:** `b1b66f7b4ebd4b218eabbabe39a92c340b200491`, with the
+integrated PRs below (head / merge commit). The results in this checkpoint were
+observed on that base. The base does not contain the assertions authored by this
+change in `tests/integration/saas-access.php`,
+`tests/integration/saas-native-subadmin.php`, `tests/ci/upgrade-saas-seed.php`
+and `tests/ci/upgrade-saas-snapshot.php`, so base results do **not** confirm
+those newly authored assertions. They require CI on the integrated main revision
+that contains them. This document intentionally does not embed the hash of the
+commit that carries it; the closure audit of the actual integrated main revision
+and its required CI is owned by the coordinator.
 
 | PR | Head | Merge commit |
 | --- | --- | --- |
@@ -309,15 +260,35 @@ required integrated CI has run on that exact SHA (open, coordinator-owned):
 | #262 | `f0c12183a9f8bd053ac0df839ba7fbe637601c5b` | `6f227bf090506fc1940a314a69a6553a41d7a36f` |
 | #264 | `8349402a2b723d676f044fa8513975fa0393465c` | `0b8f6e9d14c21f79400ecbba931ac84f108645e4` |
 
-No CI run identifier is recorded for this revision in this document: the former
-run reference belonged to a superseded revision and was removed rather than
-carried over. A closed child issue is not evidence. A missing optional app is
-not a passing test.
+Observed base CI jobs for `b1b66f7b4ebd4b218eabbabe39a92c340b200491` (all
+conclusion `success`; job IDs as reported by CI):
 
-Per-criterion status of parent #154 (a status is `verified` only when an
-executed result for this exact revision is recorded; none is recorded here, so
-authored assertions are listed as `missing` until the coordinator attributes a
-run):
+| Job | Job ID | Conclusion |
+| --- | --- | --- |
+| Chromium browser / 1/3 | 143087312455 | success |
+| Chromium browser / 2/3 | 143087312067 | success |
+| Chromium browser / 3/3 | 143087312444 | success |
+| Installed Nextcloud + NFS-e draft app / sqlite | 143087312454 | success |
+| Installed Nextcloud + NFS-e draft app / mariadb | 143087312568 | success |
+| Installed Nextcloud + NFS-e draft app / pgsql | 143087312664 | success |
+| Core API and frontend contracts | 143087312489 | success |
+| Preserve historic Import app data / sqlite | 143087312701 | success |
+| Preserve historic Import app data / mariadb | 143087312620 | success |
+| Preserve historic Import app data / pgsql | 143087312554 | success |
+| LibreFinance without optional apps / sqlite | 143087312644 | success |
+| LibreFinance integrated CI (aggregate) | 143094036403 | success |
+
+Attribution limits: browser shard 2/3 reported 42 passes and 2 skips that are not
+attributed to named cases, so no particular browser case, including the
+client-side stale-context spec, is asserted as passed from it. Skipped tests are
+not passing evidence. A closed child issue is not evidence. A missing optional
+app is not a passing test. REUSE/SPDX and independent review results are not
+recorded here.
+
+Per-criterion status of parent #154. "Base-observed" means the job family above
+succeeded on the base; it does not cover assertions added after the base. Newly
+authored assertions stay `missing` (unconfirmed) until integrated-main CI
+attributes them:
 
 | # | Criterion | Status | Authored cases (not an execution record) | Open point |
 | --- | --- | --- | --- | --- |
@@ -327,11 +298,16 @@ run):
 | 4 | Fresh and historical upgrades preserve IDs, ownership, grants, balances and review flags; ambiguity is review-only | missing | `tests/ci/upgrade-saas-seed.php` verify step (space ID, viewer member, group viewer grant, balances 12345 and 6789, `pending_review` vs `not_required`); `tests/ci/upgrade-saas-snapshot.php` (row identity before/after, no inferred environment, binding or workspace row) | SQLite, PostgreSQL and MariaDB fresh and historical results are not attributed. The pinned pre-SaaS source has no SaaS rows, so none are required |
 | 5 | Versioned handoff of invariants; concrete remaining defects | missing | Invariants 1-4 below | Closes only with criteria 1-4 and the required integrated CI |
 
-Open and not fixable within the files of this change (recorded, not resolved):
-workflow files and CI attribution of the browser shard `Chromium browser / 2/3`
-(blocked); signed DCO of the historical merges of #241, #246 and #253 (blocked,
-history cannot be edited here); REUSE/SPDX and independent review (missing, no
-result recorded).
+Open points (recorded, not resolved by this change): attribution of the two
+skipped cases in browser shard `Chromium browser / 2/3` (blocked); REUSE/SPDX and
+independent review results (not recorded here).
+
+Historical DCO note: the signed server merge commits of #241, #246 and #253
+carry no DCO trailer, as recorded by `historicalMergeMissingDCO=true`. This is a
+historical fact about already-integrated history, which is not rewritten and is
+not claimed to contain a trailer. It is distinct from the present-day mandatory
+gate: new commits require signed DCO, independent review, REUSE/SPDX and
+successful required CI.
 
 Invariants with executable assertions:
 
@@ -353,14 +329,12 @@ results for the exact integrated revision. Optional fiscal draft cases in
 `LF_WITH_EXTENSIONS=1` and the optional app installed; the `integrated` job is
 wired to provide both. A skipped case is never recorded as passed.
 
-Remaining open items before parent #11 can close: client-side stale-context
-results (browser shard attribution), signed DCO of the historical merges of
-#241, #246 and #253, REUSE/SPDX, independent review, and attributed
-SQLite/PostgreSQL/MariaDB fresh and historical results.
+Remaining before parent #11 can close: CI on the integrated main revision that
+contains the newly authored assertions, client-side stale-context attribution
+(browser shard), REUSE/SPDX and independent review results.
 
-Handoff version: `governance-handoff.v1`, base revision
-`b1b66f7b4ebd4b218eabbabe39a92c340b200491` (to be re-pinned to the commit that
-contains the added assertions, see above). The invariants above are the
+Handoff version: `governance-handoff.v1`, tested base revision
+`b1b66f7b4ebd4b218eabbabe39a92c340b200491`. The invariants above are the
 published ownership and authorization contract for the currency, accounting
 and extension domains.
 
