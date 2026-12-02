@@ -24,6 +24,13 @@ const props = defineProps({
 const emit = defineEmits(['inspect'])
 const w = inject('lfWorkspace')
 const sourceTotal = ref('')
+const originNamespace = ref('')
+const originCompany = ref('')
+const originResource = ref('')
+const originRecordId = ref('')
+const originMatch = ref(null)
+const originStatus = ref('')
+const knownOrigin = ref(null)
 const rows = ref([])
 const cursor = ref(null)
 const status = ref('')
@@ -39,17 +46,28 @@ const amountMinor = computed(() => {
   if (moneyContext.value === null) return null
   try { return String(parseContextMoney(sourceTotal.value, w.space.value)) } catch { return null }
 })
+const originParts = computed(() => [originNamespace.value, originCompany.value,
+  originResource.value, originRecordId.value].map(part => part.trim()))
+const originSuppliedCount = computed(() => originParts.value.filter(part => part !== '').length)
+// The origin key is all-or-nothing; a number or reference is never an origin.
+const originKeyValid = computed(() => originSuppliedCount.value === 0 || originSuppliedCount.value === 4)
 const query = computed(() => props.invoiceId > 0 ? { invoiceId: String(props.invoiceId) } : {
   kind: props.kind,
   contactId: String(props.contactId),
   reference: props.reference.trim().toUpperCase(),
   issueOn: props.issueOn,
   ...(amountMinor.value === '' || amountMinor.value === null ? {} : { totalMinor: amountMinor.value }),
+  ...(originSuppliedCount.value === 4 ? {
+    sourceNamespace: originParts.value[0],
+    sourceCompany: originParts.value[1],
+    resource: originParts.value[2],
+    sourceRecordId: originParts.value[3],
+  } : {}),
 })
 const active = computed(() => Number(w.activeId.value) > 0
   && Number(w.activeId.value) === Number(w.space.value?.id))
 const valid = computed(() => active.value && (props.invoiceId > 0
-  || (props.dateValid && amountMinor.value !== null
+  || (props.dateValid && amountMinor.value !== null && originKeyValid.value
     && (!query.value.reference || new RegExp('^[A-Z0-9_./:-]{2,80}$').test(query.value.reference)))))
 function reset() {
   ++generation
@@ -58,10 +76,17 @@ function reset() {
   status.value = ''
   error.value = ''
   busy.value = false
+  originMatch.value = null
+  originStatus.value = ''
+  knownOrigin.value = null
 }
-watch([query, () => props.dateValid, amountMinor], reset, { flush: 'sync' })
+watch([query, () => props.dateValid, amountMinor, originKeyValid], reset, { flush: 'sync' })
 watch(() => w.activeId.value, () => {
   sourceTotal.value = ''
+  originNamespace.value = ''
+  originCompany.value = ''
+  originResource.value = ''
+  originRecordId.value = ''
   opened.value = false
   reset()
 }, { flush: 'sync' })
@@ -75,6 +100,10 @@ function reasonLabel(reason) {
     same_issue_date: t('librefinance', 'Same issue date'),
     near_issue_date: t('librefinance', 'Issue date within three days'),
   })[reason] ?? reason
+}
+function identityLabel(identity) {
+  return identity.sourceNamespace + ' / ' + identity.sourceCompany + ' / '
+    + identity.resource + ' / ' + identity.sourceRecordId
 }
 function displayAmount(row) {
   if (moneyContext.value !== null && row.currency === moneyContext.value.currency) {
@@ -97,8 +126,13 @@ async function lookup(append = false) {
     if (data.contractVersion !== 1
       || !['candidates', 'no_candidate', 'incomplete_evidence'].includes(data.status)
       || !Array.isArray(data.candidates)) throw new Error(t('librefinance', 'Unsupported duplicate review version.'))
-    rows.value = append ? [...rows.value, ...data.candidates] : data.candidates
+    const exactId = data.originMatch?.invoiceId
+    const combined = append ? [...rows.value, ...data.candidates] : data.candidates
+    rows.value = exactId === undefined || exactId === null ? combined : combined.filter(row => row.id !== exactId)
     status.value = rows.value.length ? 'candidates' : data.status
+    originStatus.value = data.originIdentityStatus ?? ''
+    originMatch.value = data.originMatch ?? null
+    knownOrigin.value = data.knownDocumentOrigin ?? null
     cursor.value = data.nextAfterId
   } catch (cause) {
     if (!alive || token !== generation || Number(w.activeId.value) !== spaceId) return
@@ -126,6 +160,16 @@ function toggle() {
       <NcTextField v-if="!invoiceId" v-model="sourceTotal"
         :label="t('librefinance', 'Source document total (optional)')" inputmode="decimal" maxlength="18"
         :helper-text="t('librefinance', 'Include taxes and withholdings in the final amount; leave empty if unknown.')" />
+      <fieldset v-if="!invoiceId" class="lf-origin-key">
+        <legend>{{ t('librefinance', 'Origin identity (optional, all four fields or none)') }}</legend>
+        <NcTextField v-model="originNamespace" :label="t('librefinance', 'Source namespace')" maxlength="64" />
+        <NcTextField v-model="originCompany" :label="t('librefinance', 'Source company')" maxlength="128" />
+        <NcTextField v-model="originResource" :label="t('librefinance', 'Source resource')" maxlength="32" />
+        <NcTextField v-model="originRecordId" :label="t('librefinance', 'Source record ID')" maxlength="128" />
+      </fieldset>
+      <NcNoteCard v-if="!originKeyValid" type="warning" role="alert">
+        {{ t('librefinance', 'Fill all four origin identity fields or leave them all empty.') }}
+      </NcNoteCard>
       <NcNoteCard v-if="!valid" type="warning">
         {{ t('librefinance', 'Review the reference, issue date and exact total before checking.') }}
       </NcNoteCard>
@@ -134,6 +178,18 @@ function toggle() {
       </NcButton>
       <NcLoadingIcon v-if="busy" :size="24" />
       <NcNoteCard v-if="error" type="error" role="alert">{{ error }}</NcNoteCard>
+      <NcNoteCard v-if="originMatch" type="warning" role="status" data-origin-match>
+        {{ t('librefinance', 'Verified exact origin match: document #{id} already has this origin identity.', { id: originMatch.invoiceId }) }}
+        <span class="lf-muted">{{ identityLabel(originMatch.identity) }}</span>
+      </NcNoteCard>
+      <NcNoteCard v-else-if="originStatus === 'not_found'" type="info" role="status" data-origin-not-found>
+        {{ t('librefinance', 'No document with this origin identity exists in the workspace.') }}
+      </NcNoteCard>
+      <NcNoteCard v-if="invoiceId && knownOrigin" type="info" role="status" data-known-origin>
+        {{ knownOrigin.status === 'verified'
+          ? t('librefinance', 'Verified origin: {identities}', { identities: knownOrigin.identities.map(identityLabel).join('; ') })
+          : t('librefinance', 'Unknown origin: no origin identity is recorded for this document.') }}
+      </NcNoteCard>
       <NcNoteCard v-if="status === 'incomplete_evidence'" type="info" role="status">
         {{ t('librefinance', 'Select a party and enter a reference or both issue date and exact total.') }}
       </NcNoteCard>
@@ -148,6 +204,11 @@ function toggle() {
           <strong>{{ row.reference }} (#{{ row.id }})</strong>
           <p>{{ formatLedgerDate(row.issueOn) }} · {{ displayAmount(row) }}</p>
           <p>{{ row.matchReasons.map(reasonLabel).join(' · ') }}</p>
+          <p v-if="row.origin?.status === 'verified'" data-origin-badge="verified">
+            {{ t('librefinance', 'Verified origin') }}: {{ row.origin.identities.map(identityLabel).join('; ') }}
+            · {{ t('librefinance', 'Native document #{id}', { id: row.id }) }}
+          </p>
+          <p v-else data-origin-badge="unknown">{{ t('librefinance', 'Unknown origin') }}</p>
           <NcButton v-if="invoiceId" variant="tertiary" type="button" @click="emit('inspect', row.id)">
             {{ t('librefinance', 'Details') }}
           </NcButton>

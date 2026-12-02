@@ -61,4 +61,19 @@ for ($i = 1; $i <= 6; ++$i) {
         'bank rows=' . $count);
 }
 
+// Native OpenAPI contract (#184): the race guard is workspace scoped, so an
+// account identifier of this workspace is never deletable through another one.
+$guarded = $t->check('race: create account for workspace isolation', $user, 'POST',
+    $base . '/accounts', ['code' => 'ISO_' . strtoupper($tag), 'name' => 'Isolation',
+        'class' => 'asset', 'isBank' => true], 201);
+$foreign = $t->check('race: create second workspace', $user, 'POST', '/spaces',
+    ['name' => 'Concurrent isolation ' . $tag, 'kind' => 'organization', 'currency' => 'BRL'], 201);
+$t->check('race: foreign workspace cannot delete the account', $user, 'DELETE',
+    '/spaces/' . (int)$foreign['id'] . '/accounts/' . (int)$guarded['id'], null, 404,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'account_not_found');
+$t->check('race: account remains after the foreign delete attempt', $user, 'GET',
+    $base . '/accounts', null, 200,
+    static fn(array $v): bool => count(array_filter($v['accounts'],
+        static fn(array $item): bool => (int)$item['id'] === (int)$guarded['id'])) === 1);
+
 $t->finish();

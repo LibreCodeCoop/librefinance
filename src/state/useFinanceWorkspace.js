@@ -7,13 +7,16 @@ import axios from '@nextcloud/axios'
 import { generateUrl } from '@nextcloud/router'
 import { formatContextInput, formatContextMoney, parseContextMoney } from '../money.js'
 import { authorizedInitialWorkspace, contextKey } from '../financialContexts.js'
-import { bindFinanceSelection, requestFinancialWorkspace } from '../services/api.js'
+import { bindFinanceSelection, financeError, requestFinancialWorkspace } from '../services/api.js'
 
 export function useFinanceWorkspace() {
 
 const spaces = ref([])
 const spacesStatus = ref('loading')
 const activeId = ref(0)
+// Applied Movements filters belong to one workspace and outlive the view.
+const activityFilters = ref(null)
+watch(activeId, () => { activityFilters.value = null })
 const accounts = ref([])
 const contacts = ref([])
 const contactAccessEpoch = ref(0)
@@ -113,16 +116,22 @@ const banks = computed(() => accounts.value.filter((a) => a.is_bank && a.active)
 const categories = computed(() => accounts.value.filter((a) => a.active && a.class === (direction.value === 'expense' ? 'expense' : 'revenue')))
 const money = (minor, record) => formatContextMoney(minor, space.value, record ?? space.value)
 const amountInput = (minor, record) => formatContextInput(minor, space.value, record ?? space.value)
-const parseMoney = (value, ...records) => parseContextMoney(value, space.value, records)
+const parseMoney = (value, ...records) => {
+  try {
+    return parseContextMoney(value, space.value, records)
+  } catch (cause) {
+    // Shared by every form (including the item dialog): type the local,
+    // already localized validation error so the safe mapping keeps it.
+    throw Object.assign(cause instanceof Error ? cause : new Error(), { code: 'invalid_amount' })
+  }
+}
 const accountById = id => accounts.value.find(account => Number(account.id) === Number(id))
 const naturalBalance = (account) => money((['liability', 'equity', 'revenue'].includes(account.class) ? -1 : 1) * account.balance_minor, account)
 const accountNameById = (id) => accounts.value.find((a) => a.id === Number(id))?.name || ('#' + id)
 
+// Same safe, localized mapping as the scoped financial requests.
 function unwrapError(e) {
-  const code = e.response?.data?.error
-  if (code === 'revision_conflict') return t('librefinance', 'Permissions changed. Refresh the workspace before trying again.')
-  if (code === 'grant_revision_required') return t('librefinance', 'Load the current permissions before changing access.')
-  return code || e.message || t('librefinance', 'Unknown failure')
+  return financeError(e)
 }
 async function call(method, path, data) {
   const url = generateUrl('/apps/librefinance' + path)
@@ -454,7 +463,14 @@ async function createContact() {
 async function createItem() {
   await doAction(async () => {
     const selected = Number(activeId.value)
-    const price = parseContextMoney(itemPrice.value, space.value, [], { allowZero: true })
+    let price
+    try {
+      price = parseContextMoney(itemPrice.value, space.value, [], { allowZero: true })
+    } catch (cause) {
+      // Local, already localized validation: type it so the safe error
+      // mapping keeps the message instead of the generic fallback.
+      throw Object.assign(cause instanceof Error ? cause : new Error(), { code: 'invalid_amount' })
+    }
     await call('POST', '/api/spaces/' + selected + '/items', {
       sku: itemSku.value, name: itemName.value, kind: itemKind.value,
       description: itemDescription.value || null, unitPriceMinor: price,
@@ -668,8 +684,15 @@ async function removeAccess(type, identifier) {
 }
 async function createEntry(options = {}) {
   await doAction(async () => {
-    const minor = parseMoney(amount.value, accountById(bankId.value), accountById(categoryId.value))
-    if (minor <= 0 || !bankId.value || !categoryId.value) throw new Error(t('librefinance', 'Select the accounts and enter the amount.'))
+    let minor
+    try {
+      minor = parseMoney(amount.value, accountById(bankId.value), accountById(categoryId.value))
+    } catch (cause) {
+      // Local, already localized validation: give it a typed code so the
+      // safe error mapping can show it instead of the generic fallback.
+      throw Object.assign(cause instanceof Error ? cause : new Error(), { code: 'invalid_amount' })
+    }
+    if (minor <= 0 || !bankId.value || !categoryId.value) throw Object.assign(new Error(t('librefinance', 'Select the accounts and enter the amount.')), { code: 'select_accounts_and_amount' })
     const debitId = direction.value === 'income' ? Number(bankId.value) : Number(categoryId.value)
     const creditId = direction.value === 'income' ? Number(categoryId.value) : Number(bankId.value)
     await call('POST', '/api/spaces/' + activeId.value + '/journals', {
@@ -707,6 +730,6 @@ async function loadInitialSpaces() {
 }
 onMounted(loadInitialSpaces)
   return {
-    spaces, spacesStatus, loadInitialSpaces, activeId, accounts, contacts, items, companies, companyNextAfterId, companyEditId, companyName, companyTradeName, companyTaxId, companyCountry, companyFields, companyCustomValues, companyMunicipal, companyState, companyProfile, companyActive, modules, modulesLoadedFor, categoryRecords, categoryNextAfterId, categoryCode, categoryName, categoryColor, categoryKind, categoryParentId, categoryAccountId, selectedModuleId, aiCapability, aiPreview, aiTask, aiConsent, aiBusy, aiError, aiThrough, aiFrom, contactNextAfterId, contactAccessEpoch, invalidateContacts, isContactAccessDenied, itemNextAfterId, activeTab, journals, members, membersGrantRevision, canManageMembers, groupGrants, nextBeforeId, error, message, busy, spaceName, kind, accountName, accountCode, contactName, contactKind, contactEmail, contactTaxId, itemSku, itemName, itemKind, itemPrice, itemDescription, shareUid, shareRole, groupGid, groupRole, direction, bankId, categoryId, transactionCategoryId, amount, memo, date, loadSequence, preferredSpaceHandled, space, selectedModule, writable, manager, banks, categories, money, amountInput, parseMoney, accountById, naturalBalance, accountNameById, unwrapError, call, refreshSpaces, refreshCurrent, doAction, resetCompanyForm, editCompany, saveCompany, loadMoreCompanies, createSpace, createAccount, createContact, createItem, loadMoreCatalog, createCategory, loadMoreCategories, resetAi, openAi, previewAi, requestAi, checkAiStatus, openModule, toggleModule, shareUser, shareGroup, removeAccess, createEntry, loadMore
+    spaces, spacesStatus, loadInitialSpaces, activeId, activityFilters, accounts, contacts, items, companies, companyNextAfterId, companyEditId, companyName, companyTradeName, companyTaxId, companyCountry, companyFields, companyCustomValues, companyMunicipal, companyState, companyProfile, companyActive, modules, modulesLoadedFor, categoryRecords, categoryNextAfterId, categoryCode, categoryName, categoryColor, categoryKind, categoryParentId, categoryAccountId, selectedModuleId, aiCapability, aiPreview, aiTask, aiConsent, aiBusy, aiError, aiThrough, aiFrom, contactNextAfterId, contactAccessEpoch, invalidateContacts, isContactAccessDenied, itemNextAfterId, activeTab, journals, members, membersGrantRevision, canManageMembers, groupGrants, nextBeforeId, error, message, busy, spaceName, kind, accountName, accountCode, contactName, contactKind, contactEmail, contactTaxId, itemSku, itemName, itemKind, itemPrice, itemDescription, shareUid, shareRole, groupGid, groupRole, direction, bankId, categoryId, transactionCategoryId, amount, memo, date, loadSequence, preferredSpaceHandled, space, selectedModule, writable, manager, banks, categories, money, amountInput, parseMoney, accountById, naturalBalance, accountNameById, unwrapError, call, refreshSpaces, refreshCurrent, doAction, resetCompanyForm, editCompany, saveCompany, loadMoreCompanies, createSpace, createAccount, createContact, createItem, loadMoreCatalog, createCategory, loadMoreCategories, resetAi, openAi, previewAi, requestAi, checkAiStatus, openModule, toggleModule, shareUser, shareGroup, removeAccess, createEntry, loadMore
   }
 }

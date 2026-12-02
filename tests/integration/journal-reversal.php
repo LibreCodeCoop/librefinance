@@ -186,3 +186,34 @@ $q->selectAlias($q->createFunction('COUNT(*)'), 'total')->from('lf_audit')
     ->andWhere($q->expr()->eq('entity_id', $q->createNamedParameter($target, IQueryBuilder::PARAM_INT)));
 $t->record('parallel retries record one reversal audit entry', (int)$q->executeQuery()->fetchOne() === 1,
     'audit entry references the original');
+
+// Native OpenAPI contract (#184): the journal list exposes created_at as int,
+// reversed_journal_id as int for a reversal and null otherwise.
+$t->record('journal list scalar types: reversal links as int, unreversed journals as null',
+    ($new['reversed_journal_id'] ?? null) === $target && is_int($new['created_at'] ?? null)
+        && array_key_exists('reversed_journal_id', $after[$target] ?? [])
+        && $after[$target]['reversed_journal_id'] === null && is_int($after[$target]['created_at'] ?? null)
+        && $after[$collisionId]['reversed_journal_id'] === null
+        && ($after[$legacyReversal]['reversed_journal_id'] ?? null) === $legacyOriginal
+        && $after[$legacyOriginal]['reversed_journal_id'] === null,
+    'int link for both reversals, null for originals and ordinary journals', $after);
+// Negative: another workspace of the same owner never lists these journals,
+// and access that was revoked reads as not found, not as an empty page.
+$otherPage = $t->check('other workspace lists none of these journals', $owner, 'GET',
+    '/spaces/' . $other['id'] . '/journals', null, 200,
+    static fn(array $v): bool => ($v['journals'] ?? null) === [] && array_key_exists('nextBeforeId', $v) && $v['nextBeforeId'] === null);
+$t->check('revoked manager cannot list journals', $manager, 'GET', $base . '/journals', null, 404,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'space_not_found');
+$t->check('owner cannot post with accounts of another workspace', $owner, 'POST',
+    '/spaces/' . $other['id'] . '/journals',
+    array_replace($ordinary, ['externalKey' => 'crossspace:' . $tag . ':post']), 404,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'account_not_found');
+// Negative: capability 403 for a viewer posting, and a viewer still cannot reverse.
+$t->check('regrant viewer for capability check', $owner, 'POST', $base . '/members',
+    ['uid' => $manager, 'role' => 'viewer'], 200);
+$t->check('viewer cannot post a journal', $manager, 'POST', $base . '/journals',
+    array_replace($ordinary, ['externalKey' => 'viewer:' . $tag . ':post']), 403,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'permission_denied');
+$t->check('viewer cannot reverse a journal', $manager, 'POST', $base . '/journals/' . $collisionId . '/reverse',
+    null, 403, static fn(array $v): bool => ($v['error'] ?? null) === 'permission_denied');
+$t->check('revoke viewer after capability check', $owner, 'DELETE', $base . '/members/' . $manager, null, 200);

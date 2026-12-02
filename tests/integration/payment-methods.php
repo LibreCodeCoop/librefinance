@@ -62,7 +62,29 @@ $t->check('unused method is deletable',$a,'DELETE',
     $base.'/payment-methods/'.(int)$unused['id'],null,200);
 $t->check('deleted payment method gone',$a,'GET',$base.'/payment-methods',null,200,
     static fn(array $v):bool=>count($v['methods']??[])===3);
+// Native OpenAPI contract (#184): exact scalar types, nullable bank link and
+// cross-workspace isolation of the identifiers.
+$t->check('payment method list types',$a,'GET',$base.'/payment-methods',null,200,
+    static fn(array $v):bool=>array_reduce($v['methods']??[],
+        static fn(bool $ok,array $m):bool=>$ok && is_int($m['id']) && is_bool($m['active'])
+            && is_int($m['created_at']) && is_int($m['updated_at'])
+            && ($m['bank_account_id']===null || is_int($m['bank_account_id'])),true)
+        && array_key_exists('nextAfterId', $v) && $v['nextAfterId']===null && is_array($v['supportedKinds']??null));
+$otherSpace=$t->check('payment second isolated space',$a,'POST','/spaces',
+    ['name'=>'Payment isolation '.$tag,'kind'=>'organization','currency'=>'BRL'],201);
+$otherBase='/spaces/'.(int)$otherSpace['id'];
+$t->check('method of another workspace cannot be renamed',$a,'PUT',
+    $otherBase.'/payment-methods/'.$mid,['name'=>'Leaked'],404,
+    static fn(array $v):bool=>($v['error']??null)==='payment_method_not_found');
+$t->check('method of another workspace cannot be deleted',$a,'DELETE',
+    $otherBase.'/payment-methods/'.$mid,null,404,
+    static fn(array $v):bool=>($v['error']??null)==='payment_method_not_found');
+$t->check('bank account of another workspace cannot be linked',$a,'POST',
+    $otherBase.'/payment-methods',['name'=>'Cross link','kind'=>'bank_transfer','bankAccountId'=>$bid],422);
 $t->check('grant viewer',$a,'POST',$base.'/members',['uid'=>$b,'role'=>'viewer'],200);
+$t->check('viewer cannot create method',$b,'POST',$base.'/payment-methods',
+    ['name'=>'Viewer method','kind'=>'other'],403,
+    static fn(array $v):bool=>($v['error']??null)==='permission_denied');
 $t->check('viewer sees methods',$b,'GET',$base.'/payment-methods',null,200);
 $t->check('viewer cannot rename method',$b,'PUT',$base.'/payment-methods/'.$mid,
     ['name'=>'Changed'],403);
