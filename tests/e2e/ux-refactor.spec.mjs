@@ -1060,6 +1060,7 @@ test('applied movement filters and the workspace persist across navigation and r
 
   await goToView(page, 'Plano de contas')
   await expect(page.getByRole('heading', { name: 'Plano de contas', level: 1 })).toBeVisible()
+  const beforeReturn = requests.length
   await goToView(page, 'Movimentações')
   await expect(page.locator('.lf-context-identity')).toContainText(name)
   await expect(page.getByRole('searchbox', { name: 'Pesquisar movimentações' })).toHaveValue('alfa')
@@ -1067,6 +1068,7 @@ test('applied movement filters and the workspace persist across navigation and r
   await expect(page.locator('#lf-activity-status')).toContainText('Realizadas')
   await expect(page.locator('#lf-activity-from')).toHaveValue('2026-01-01')
   await expect(page.locator('#lf-activity-through')).toHaveValue('2026-01-31')
+  await expect.poll(() => requests.length).toBeGreaterThan(beforeReturn)
   await expect.poll(() => {
     const last = requests.at(-1)
     return [last.get('direction'), last.get('state'), last.get('search'),
