@@ -10,22 +10,65 @@ declare(strict_types=1);
 namespace OCA\LibreFinance\Controller;
 use OCP\AppFramework\Http\Attribute\FrontpageRoute;
 
+use OCA\LibreFinance\ResponseDefinitions;
 use OCA\LibreFinance\Service\CatalogService;
+use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
+use OCP\AppFramework\Http\Attribute\OpenAPI;
 use OCP\AppFramework\Http\JSONResponse;
 use OCP\IRequest;
 
+/**
+ * @psalm-import-type LibreFinanceError from ResponseDefinitions
+ * @psalm-import-type LibreFinanceCustomValues from ResponseDefinitions
+ * @psalm-import-type LibreFinanceContact from ResponseDefinitions
+ * @psalm-import-type LibreFinanceContactList from ResponseDefinitions
+ */
 final class ContactController extends ApiController {
     public function __construct(string $appName, IRequest $request, private CatalogService $catalog) {
         parent::__construct($appName, $request);
     }
 
+    /**
+     * List the contacts of a workspace, 50 per page
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $afterId Cursor: only contacts with a greater identifier
+     * @param string $search Optional name substring, up to 120 characters
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceContactList, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Page of contacts
+     * 401: Authentication required
+     * 403: Capability contacts.read denied
+     * 404: Workspace not found
+     * 422: Invalid search
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/contacts')]
     public function index(int $spaceId, int $afterId = 0, string $search = ''): JSONResponse {
         return $this->respond(fn(): array => $this->catalog->contacts($spaceId, $afterId, $search));
     }
 
+    /**
+     * Create a contact
+     *
+     * @param int $spaceId Workspace identifier
+     * @param string $name Contact name
+     * @param string $kind Contact kind: customer, vendor or both
+     * @param ?string $email Optional e-mail address
+     * @param ?string $taxId Optional tax identifier
+     * @param LibreFinanceCustomValues $customFields Custom-field values keyed by field identifier
+     * @param array<string, string|array<string, ?string>|null> $profile Optional profile: contactPerson, phone, website, billingAddress, shippingAddress
+     * @return JSONResponse<Http::STATUS_CREATED, LibreFinanceContact, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 201: Contact created
+     * 401: Authentication required
+     * 403: Capability contacts.manage denied
+     * 404: Workspace not found
+     * 422: Invalid name, kind, e-mail, tax identifier, profile or custom-field value
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/contacts')]
     public function create(int $spaceId, string $name, string $kind = 'customer',
@@ -35,6 +78,27 @@ final class ContactController extends ApiController {
         ), 201);
     }
 
+    /**
+     * Update a contact; an omitted active flag leaves the lifecycle unchanged
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $contactId Contact identifier
+     * @param string $name Contact name
+     * @param string $kind Contact kind: customer, vendor or both
+     * @param ?string $email Optional e-mail address
+     * @param ?string $taxId Optional tax identifier
+     * @param ?bool $active Optional lifecycle flag
+     * @param LibreFinanceCustomValues $customFields Custom-field values keyed by field identifier
+     * @param array<string, string|array<string, ?string>|null> $profile Optional profile: contactPerson, phone, website, billingAddress, shippingAddress
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceContact, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Contact updated
+     * 401: Authentication required
+     * 403: Capability contacts.manage denied
+     * 404: Workspace or contact not found
+     * 422: Invalid name, kind, e-mail, tax identifier, profile or custom-field value
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'PUT', url: '/api/spaces/{spaceId}/contacts/{contactId}')]
     public function update(int $spaceId, int $contactId, string $name, string $kind,
