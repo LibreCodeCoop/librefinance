@@ -85,6 +85,34 @@ use OCP\IRequest;
  *     invoiceId: int,
  *     identity: LibreFinanceOriginIdentity,
  * }
+ *
+ * @psalm-type LibreFinanceInvoiceDraftUpdated = array{
+ *     id: int,
+ *     number: string,
+ *     status: 'draft',
+ *     version: int,
+ *     currency: string,
+ *     country: string,
+ *     region: ?string,
+ *     subtotalMinor: int,
+ *     taxMinor: int,
+ *     withheldMinor: int,
+ *     totalMinor: int,
+ * }
+ *
+ * @psalm-type LibreFinanceInvoiceDraftRemoved = array{
+ *     id: int,
+ *     number: string,
+ *     status: 'removed',
+ *     version: int,
+ *     disposition: string,
+ * }
+ *
+ * @psalm-type LibreFinanceInvoiceIssued = array{
+ *     id: int,
+ *     status: 'issued',
+ *     isFiscalDocument: bool,
+ * }
  */
 final class InvoiceController extends Controller {
     public function __construct(string $appName,IRequest $request,private InvoiceService $service,
@@ -147,10 +175,103 @@ final class InvoiceController extends Controller {
         return $this->respond(fn()=>$this->service->create($spaceId,$number,$kind,
             $contactId,$issueOn,$dueOn,$lines,$country,$region,$customFields),201);
     }
+    /**
+     * Correct a draft invoice or bill (revisioned, draft-only)
+     *
+     * Totals are recomputed from the validated lines. The number, kind and ID
+     * never change. A stale expectedVersion is rejected before any write.
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $invoiceId Draft document identifier
+     * @param int $expectedVersion Draft revision the caller reviewed (required; validated from the raw request)
+     * @param int $contactId Party identifier
+     * @param string $issueOn Issue date (YYYY-MM-DD)
+     * @param string $dueOn Due date (YYYY-MM-DD)
+     * @param list<array<string,mixed>> $lines Document lines
+     * @param string $country Tax country
+     * @param string|null $region Tax region
+     * @param array<string,mixed> $customFields Custom field values
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceInvoiceDraftUpdated, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Draft updated
+     * 401: Authentication required
+     * 403: Capability invoice.manage denied
+     * 404: Workspace, document or contact not found
+     * 409: invoice_concurrent_change for a stale revision of a still-draft document; invoice_not_draft when it is no longer a draft
+     * 422: Invalid data
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'PUT', url: '/api/spaces/{spaceId}/invoices/{invoiceId}')]
+    public function update(int $spaceId,int $invoiceId,?int $expectedVersion,int $contactId,
+        string $issueOn,string $dueOn,array $lines,string $country,?string $region=null,
+        array $customFields=[]):JSONResponse {
+        return $this->respond(function() use($spaceId,$invoiceId,$contactId,$issueOn,$dueOn,$lines,$country,$region,$customFields){
+            $expectedVersion=$this->rawExpectedVersion(false);
+            return $this->service->update($spaceId,$invoiceId,(int)$expectedVersion,
+                $contactId,$issueOn,$dueOn,$lines,$country,$region,$customFields);
+        });
+    }
+    /**
+     * Remove a draft from the active worklist (audited tombstone, never a physical delete)
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $invoiceId Draft document identifier
+     * @param int $expectedVersion Draft revision the caller reviewed (required; validated from the raw request)
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceInvoiceDraftRemoved, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Draft removed
+     * 401: Authentication required
+     * 403: Capability invoice.manage denied
+     * 404: Workspace or document not found
+     * 409: invoice_concurrent_change for a stale revision of a still-draft document; invoice_not_draft when no longer a draft; invoice_has_dependents or invoice_dependency_unknown when dependent evidence exists
+     * 422: Invalid expectedVersion
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'DELETE', url: '/api/spaces/{spaceId}/invoices/{invoiceId}')]
+    public function remove(int $spaceId,int $invoiceId,?int $expectedVersion):JSONResponse {
+        return $this->respond(function() use($spaceId,$invoiceId){
+            return $this->service->remove($spaceId,$invoiceId,(int)$this->rawExpectedVersion(false));
+        });
+    }
+    /**
+     * Issue a draft (creates the payable or receivable obligation once; no journal entry is posted)
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $invoiceId Draft document identifier
+     * @param int|null $expectedVersion Optional draft revision the approver reviewed
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceInvoiceIssued, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Draft issued
+     * 401: Authentication required
+     * 403: Capability invoice.issue denied
+     * 404: Workspace or document not found
+     * 409: invoice_concurrent_change for a stale revision of a still-draft document; invoice_not_draft when no longer a draft
+     * 422: Invalid expectedVersion
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/invoices/{invoiceId}/issue')]
-    public function issue(int $spaceId,int $invoiceId):JSONResponse {
-        return $this->respond(fn()=>$this->service->issue($spaceId,$invoiceId));
+    public function issue(int $spaceId,int $invoiceId,?int $expectedVersion=null):JSONResponse {
+        return $this->respond(fn()=>$this->service->issue($spaceId,$invoiceId,$this->rawExpectedVersion(true)));
+    }
+    /**
+     * Nextcloud casts scalar int parameters with settype(), turning malformed
+     * input into 0. Validate the raw request value so only a decimal integer
+     * (0 included) is ever treated as a revision.
+     */
+    private function rawExpectedVersion(bool $optional):?int {
+        $params=$this->request->getParams();
+        if(!array_key_exists('expectedVersion',$params)){
+            if($optional){return null;}
+            throw new DomainException('invalid_expected_version');
+        }
+        $raw=$params['expectedVersion'];
+        if($raw===null){throw new DomainException('invalid_expected_version');}
+        if(is_int($raw)&&$raw>=0){return $raw;}
+        if(is_string($raw)&&preg_match('/^\d{1,18}\z/',$raw)===1){return (int)$raw;}
+        throw new DomainException('invalid_expected_version');
     }
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/invoices/{invoiceId}/allocations')]
@@ -230,7 +351,8 @@ final class InvoiceController extends Controller {
                 'account_reference_busy',
                 'journal_already_claimed','journal_not_available',
                 'invoice_obligation_unlinked', 'invoice_obligation_mismatch',
-                'invoice_already_linked','origin_identity_conflict' => 409,
+                'invoice_already_linked','origin_identity_conflict',
+                'invoice_has_dependents','invoice_dependency_unknown' => 409,
                 'authentication_required'=>401,
                 default=>422,
             });
