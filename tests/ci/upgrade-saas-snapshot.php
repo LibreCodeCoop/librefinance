@@ -81,12 +81,34 @@ foreach ($tables as $table) {
         throw new RuntimeException("Expected {$expectedCounts[$table]} synthetic rows in $table, got $rowCount");
     }
 }
+// Explicit historical grant and ownership IDs. The before/after row diff proves they are unchanged.
+$qb = $db->getQueryBuilder();
+$member = $qb->select('id', 'space_id', 'role')->from('lf_members')
+    ->where($qb->expr()->eq('uid', $qb->createNamedParameter('lfmaintestB')))
+    ->andWhere($qb->expr()->eq('role', $qb->createNamedParameter('viewer')))
+    ->executeQuery()->fetchAllAssociative();
+$qb = $db->getQueryBuilder();
+$grant = $qb->select('id', 'space_id', 'role')->from('lf_group_grants')
+    ->where($qb->expr()->eq('group_gid', $qb->createNamedParameter('lf_synth_legacy_upgrade')))
+    ->andWhere($qb->expr()->eq('role', $qb->createNamedParameter('viewer')))
+    ->executeQuery()->fetchAllAssociative();
+if (count($member) !== 1 || count($grant) !== 1 || (int)$member[0]['id'] < 1 || (int)$grant[0]['id'] < 1
+    || (int)$member[0]['space_id'] !== (int)$grant[0]['space_id']) {
+    throw new RuntimeException('Historical viewer member or group grant did not retain its ID, space and role');
+}
+echo 'legacy_grant_ids|', json_encode(['member' => (int)$member[0]['id'], 'group' => (int)$grant[0]['id'],
+    'space' => (int)$member[0]['space_id']], JSON_THROW_ON_ERROR), PHP_EOL;
 if (getenv('LF_UPGRADE_PHASE') === 'after') {
     foreach (['lf_environment_spaces','lf_saas_company_workspaces','lf_environments'] as $table) {
         $qb = $db->getQueryBuilder();
         $count = $qb->selectAlias($qb->func()->count('*'),'count')->from($table)->executeQuery()->fetchOne();
         if ((int)$count !== 0) throw new RuntimeException('Upgrade inferred new SaaS ownership');
     }
+    // Origin identities are additive: the table exists and no provenance is
+    // guessed, so every historical document remains "unknown".
+    $qb = $db->getQueryBuilder();
+    $count = $qb->selectAlias($qb->func()->count('*'), 'count')->from('lfi_origin_identities')->executeQuery()->fetchOne();
+    if ((int)$count !== 0) throw new RuntimeException('Upgrade invented origin identities');
     // Period definitions are additive: the tables exist and no definition is invented.
     foreach (['lf_fiscal_years', 'lf_fiscal_periods'] as $table) {
         $qb = $db->getQueryBuilder();

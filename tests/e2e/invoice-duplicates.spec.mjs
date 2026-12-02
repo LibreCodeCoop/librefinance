@@ -27,6 +27,9 @@ test('native duplicate review distinguishes evidence, discards stale results and
     { ...payload, number: 'DUP-REF-B', issueOn: '2026-11-23' })
   const unrelated = await request('POST', '/invoices', 201,
     { ...payload, number: 'DUP-OTHER', contactId: other.id })
+  const originKey = { sourceNamespace: 'erp', sourceCompany: 'COMP-1', resource: 'bill',
+    sourceRecordId: 'SRC-100' }
+  await request('POST', '/invoices/' + first.id + '/origin-identity', 201, originKey)
   const before = {
     invoices: await request('GET', '/invoices', 200),
     journals: await request('GET', '/journals', 200),
@@ -57,6 +60,9 @@ test('native duplicate review distinguishes evidence, discards stale results and
   await expect(row(near.id)).toContainText('Data de emissão em até três dias')
   await expect(row(unrelated.id)).toHaveCount(0)
   await expect(row(first.id)).toContainText('R$ 123,45')
+  // Possible duplicates carry explicit origin states; a reference is never an origin.
+  await expect(row(first.id).locator('[data-origin-badge="verified"]')).toContainText('SRC-100')
+  await expect(row(near.id).locator('[data-origin-badge="unknown"]')).toContainText('Origem desconhecida')
   if (process.env.LF_DUPLICATE_REVIEW_CAPTURE === '1') {
     await panel.screenshot({ path: 'test-results/invoice-duplicates-create.png' })
   }
@@ -86,6 +92,59 @@ test('native duplicate review distinguishes evidence, discards stale results and
     await expect(row(first.id)).toHaveCount(0)
     await expect(panel.getByRole('status')).toContainText('Nenhum candidato encontrado')
   } finally { release() }
+
+  // Exact verified origin match is a separate card, not a possible duplicate.
+  await dialog.getByRole('textbox', { name: 'Número', exact: true }).fill(payload.number)
+  await total.fill('123,45')
+  await panel.getByRole('textbox', { name: 'Namespace de origem' }).fill(originKey.sourceNamespace)
+  await panel.getByRole('textbox', { name: 'Empresa de origem' }).fill(originKey.sourceCompany)
+  await panel.getByRole('textbox', { name: 'Recurso de origem' }).fill(originKey.resource)
+  const record = panel.getByRole('textbox', { name: 'ID do registro de origem' })
+  await record.fill(originKey.sourceRecordId)
+  await find.click()
+  const match = panel.locator('[data-origin-match]')
+  await expect(match).toContainText('#' + first.id)
+  await expect(match).toContainText('SRC-100')
+  await expect(row(first.id)).toHaveCount(0)
+  await expect(row(near.id).locator('[data-origin-badge="unknown"]')).toBeVisible()
+
+  // A stale response is discarded after the key changes.
+  let staleArrived
+  let staleRelease
+  const stalePending = new Promise(resolve => { staleArrived = resolve })
+  const staleGate = new Promise(resolve => { staleRelease = resolve })
+  await page.route('**/invoice-duplicate-candidates?*', async route => {
+    const response = await route.fetch()
+    staleArrived(response.status())
+    await staleGate
+    await route.fulfill({ response })
+  }, { times: 1 })
+  try {
+    await find.click()
+    expect(await stalePending).toBe(200)
+    await record.fill('SRC-999')
+    await expect(match).toHaveCount(0)
+    await find.click()
+    await expect(panel.locator('[data-origin-not-found]')).toBeVisible()
+    // Barrier: the delayed response must be delivered (or its cancellation observed)
+    // before asserting the final state; no fixed sleep.
+    const staleSettled = page.waitForEvent('requestfinished', {
+      predicate: r => r.url().includes('/invoice-duplicate-candidates?')
+        && new URL(r.url()).searchParams.get('sourceRecordId') === originKey.sourceRecordId,
+      timeout: 10000,
+    }).then(() => 'finished', () => 'timeout')
+    const staleFailed = page.waitForEvent('requestfailed', {
+      predicate: r => r.url().includes('/invoice-duplicate-candidates?')
+        && new URL(r.url()).searchParams.get('sourceRecordId') === originKey.sourceRecordId,
+      timeout: 10000,
+    }).then(() => 'canceled', () => 'timeout')
+    staleRelease()
+    expect(await Promise.race([staleSettled, staleFailed])).not.toBe('timeout')
+    // Let the UI process the delivered response before the final assertions.
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+    await expect(match).toHaveCount(0)
+    await expect(panel.locator('[data-origin-not-found]')).toBeVisible()
+  } finally { staleRelease() }
   await dialog.getByRole('button', { name: 'Cancelar', exact: true }).click()
   await page.getByRole('row').filter({ hasText: payload.number })
     .getByRole('button', { name: 'Detalhes' }).click()

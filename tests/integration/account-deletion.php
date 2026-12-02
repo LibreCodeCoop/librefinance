@@ -53,7 +53,33 @@ $t->check('unposted statement blocks deletion',$a,'GET',$base.'/accounts/'.$bid.
     static fn(array $v):bool=>in_array('bank_transactions',$v['reasons'],true));
 $t->check('unposted bank transaction prevents deletion',$a,'DELETE',$base.'/accounts/'.$bid,null,409);
 $t->check('share viewer for ACL',$a,'POST',$base.'/members',['uid'=>$b,'role'=>'viewer'],200);
+// Native OpenAPI contract (#184): exact account scalar types, workspace
+// isolation of account identifiers and the manage capability on every mutation.
+$t->check('account list scalar types',$a,'GET',$base.'/accounts',null,200,
+    static fn(array $v):bool=>array_reduce($v['accounts']??[],
+        static fn(bool $ok,array $x):bool=>$ok && is_int($x['id']) && is_bool($x['is_bank'])
+            && is_bool($x['active']) && is_int($x['balance_minor'])
+            && is_string($x['currency']) && array_key_exists('iban',$x)
+            && array_key_exists('logo_version',$x)
+            && ($x['logo_version']===null || is_int($x['logo_version'])),true));
+$foreign=$t->check('create second workspace for isolation',$a,'POST','/spaces',
+    ['name'=>'Account isolation '.$tag,'kind'=>'organization','currency'=>'BRL'],201);
+$fbase='/spaces/'.(int)$foreign['id'];
+$t->check('account id of another workspace is not found for preview',$a,'GET',
+    $fbase.'/accounts/'.$bid.'/deletion',null,404,
+    static fn(array $v):bool=>($v['error']??null)==='account_not_found');
+$t->check('account id of another workspace is not found for update',$a,'PUT',
+    $fbase.'/accounts/'.$bid,['name'=>'Leaked'],404,
+    static fn(array $v):bool=>($v['error']??null)==='account_not_found');
+$t->check('account id of another workspace is not found for delete',$a,'DELETE',
+    $fbase.'/accounts/'.$bid,null,404,
+    static fn(array $v):bool=>($v['error']??null)==='account_not_found');
 $t->check('viewer denied deletion preflight',$b,'GET',$base.'/accounts/'.$bid.'/deletion',null,403);
+$t->check('viewer cannot create account',$b,'POST',$base.'/accounts',
+    ['code'=>'VIEW_'.strtoupper($tag),'name'=>'Viewer account','class'=>'asset'],403,
+    static fn(array $v):bool=>($v['error']??null)==='permission_denied');
+$t->check('viewer cannot update account',$b,'PUT',$base.'/accounts/'.$bid,['name'=>'Changed'],403,
+    static fn(array $v):bool=>($v['error']??null)==='permission_denied');
 $t->check('viewer denied DELETE',$b,'DELETE',$base.'/accounts/'.$bid,null,403);
 $t->check('owner retains account after rejected DELETE',$a,'GET',$base.'/accounts',null,200,
     static fn(array $v):bool=>count(array_filter($v['accounts'],

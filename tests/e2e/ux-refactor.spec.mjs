@@ -330,6 +330,40 @@ test('new journal form shows accessible short description and optional Markdown 
   await expect(dialog.getByRole('button', { name: /Despesa Dinheiro saiu/ })).toHaveAttribute('aria-pressed', 'true')
 })
 
+test('an invalid journal amount keeps its specific message instead of the generic failure', async ({ page }) => {
+  await login(page)
+  await makeSpace(page)
+  await goToView(page, 'Lançamentos contábeis')
+  await page.getByRole('button', { name: 'Registrar entrada ou saída', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Registrar entrada ou saída' })
+  await dialog.getByRole('textbox', { name: 'Valor' }).fill('abc')
+  await dialog.locator('button[type="submit"]').click()
+  const alert = dialog.getByRole('alert')
+  await expect(alert).toContainText('Informe um valor válido com até duas casas decimais.')
+  await expect(alert).not.toContainText('Falha na operação financeira')
+})
+
+test('an invalid item unit price keeps its specific message and sends no request', async ({ page }) => {
+  await login(page)
+  await makeSpace(page)
+  await goToView(page, 'Produtos e serviços')
+  let posted = 0
+  await page.route(/\/api\/spaces\/\d+\/items/, route => {
+    if (route.request().method() === 'POST') posted += 1
+    return route.continue()
+  })
+  await page.getByRole('button', { name: 'Novo produto ou serviço' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Novo produto ou serviço' })
+  await dialog.getByRole('textbox', { name: 'Nome', exact: true }).fill('Item sintético preço inválido')
+  await dialog.getByRole('textbox', { name: 'Código/SKU' }).fill('UX-BAD-PRICE')
+  await dialog.getByRole('textbox', { name: 'Preço unitário' }).fill('abc')
+  await dialog.getByRole('button', { name: 'Salvar cadastro' }).click()
+  const alert = dialog.getByRole('alert')
+  await expect(alert).toContainText('Informe um valor válido')
+  await expect(alert).not.toContainText('Falha na operação financeira')
+  expect(posted).toBe(0)
+})
+
 test('an unused account is deletable while referenced accounts show an explicit safety warning', async ({ page }) => {
   await login(page)
   await makeSpace(page)
@@ -798,4 +832,505 @@ test('bank accounts are isolated across financial spaces and cannot leak by swit
   await selectFinanceSpace(page,first)
   await goToView(page,'Contas e bancos')
   await expect(page.getByRole('row',{name:new RegExp(bankName)})).toBeVisible()
+})
+
+// ---- Announced states, safe errors, contrast and stability (synthetic) ----
+const activityRoute = /\/api\/spaces\/\d+\/activity(\?|$)/
+const syntheticRow = (over = {}) => ({
+  source: 'journal', sourceId: 9001, date: '2026-01-10', description: 'Recebimento sintetico',
+  kind: 'in', state: 'posted', accountId: 0, amountMinor: 12345, totalMinor: 12345,
+  paidMinor: 0, invoiceId: null, obligationId: null, reversal: false, ...over,
+})
+const rawLeak = 'raw_internal_detail_SQLSTATE'
+const foreignId = '987654321'
+
+async function capture(page, name) {
+  if (process.env.LF_NAVIGATION_REVIEW_CAPTURE === '1') {
+    await page.screenshot({ path: `test-results/${name}.png`, animations: 'disabled' })
+  }
+}
+
+// WCAG contrast of an element's text against its effective background.
+async function textContrast(page, selector, scheme) {
+  return page.evaluate(([sel, mode]) => {
+    const toRgba = css => {
+      const canvas = document.createElement('canvas')
+      canvas.width = canvas.height = 1
+      const ctx = canvas.getContext('2d', { willReadFrequently: true })
+      ctx.fillStyle = css
+      ctx.fillRect(0, 0, 1, 1)
+      const d = ctx.getImageData(0, 0, 1, 1).data
+      return [d[0], d[1], d[2], d[3] / 255]
+    }
+    const element = document.querySelector(sel)
+    const layers = []
+    for (let node = element; node; node = node.parentElement) {
+      const bg = toRgba(getComputedStyle(node).backgroundColor)
+      if (bg[3] > 0) layers.push(bg)
+      if (bg[3] === 1) break
+    }
+    let base = layers.length && layers.at(-1)[3] === 1 ? layers.pop().slice(0, 3)
+      : (mode === 'dark' ? [0, 0, 0] : [255, 255, 255])
+    for (const [r, g, b, a] of layers.reverse()) {
+      base = [r * a + base[0] * (1 - a), g * a + base[1] * (1 - a), b * a + base[2] * (1 - a)]
+    }
+    const [fr, fg, fb, fa] = toRgba(getComputedStyle(element).color)
+    const fore = [fr * fa + base[0] * (1 - fa), fg * fa + base[1] * (1 - fa), fb * fa + base[2] * (1 - fa)]
+    const lum = ([r, g, b]) => {
+      const f = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4 }
+      return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b)
+    }
+    const [hi, lo] = [lum(fore), lum(base)].sort((x, y) => y - x)
+    return (hi + 0.05) / (lo + 0.05)
+  }, [selector, scheme])
+}
+
+async function openSyntheticMovements(page, handler, { expandNavigation = false, viewport = null } = {}) {
+  await login(page)
+  // Create the workspace at the default width: an expanded narrow-width
+  // navigation overlay would otherwise cover the workspace creation controls.
+  await makeSpace(page, 'personal')
+  if (viewport) await page.setViewportSize(viewport)
+  if (expandNavigation) {
+    // At narrow widths the top-level navigation starts collapsed.
+    const toggle = page.locator('button[aria-controls="app-navigation-vue"]')
+    await expect(toggle).toBeVisible()
+    // The viewport change collapses the navigation asynchronously, so retry
+    // the open until the expanded state is stable.
+    await expect(async () => {
+      if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click()
+      await expect(toggle).toHaveAttribute('aria-expanded', 'true', { timeout: 1000 })
+    }).toPass({ timeout: 12000 })
+  }
+  await page.route(activityRoute, handler)
+  await goToView(page, 'Movimentações')
+  await expect(page.getByRole('heading', { name: 'Movimentações', exact: true })).toBeVisible()
+}
+
+test('movements announce loading and then show the delayed rows', async ({ page }) => {
+  let release
+  const gate = new Promise(resolve => { release = resolve })
+  await openSyntheticMovements(page, async route => {
+    await gate
+    await route.fulfill({ json: { items: [syntheticRow()], nextCursor: null } })
+  })
+  const loading = page.getByRole('status').filter({ hasText: 'Carregando movimentações…' })
+  await expect(loading).toBeVisible()
+  release()
+  await expect(loading).toBeHidden()
+  await expect(page.getByRole('row', { name: /Recebimento sintetico/ })).toBeVisible()
+})
+
+test('retrying a failed later page keeps the already loaded movements', async ({ page }) => {
+  let secondAttempts = 0
+  await openSyntheticMovements(page, route => {
+    const cursor = new URL(route.request().url()).searchParams.get('cursor')
+    if (!cursor) {
+      return route.fulfill({ json: { items: [syntheticRow({ description: 'Primeira pagina sintetica' })], nextCursor: 'c2' } })
+    }
+    secondAttempts += 1
+    if (secondAttempts === 1) {
+      return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: rawLeak }) })
+    }
+    return route.fulfill({ json: { items: [syntheticRow({ sourceId: 9002, description: 'Segunda pagina sintetica' })], nextCursor: null } })
+  })
+  await expect(page.getByRole('row', { name: /Primeira pagina sintetica/ })).toBeVisible()
+  await page.getByRole('button', { name: 'Carregar mais movimentações' }).click()
+  await expect(page.getByRole('alert')).toBeVisible()
+  await page.getByRole('button', { name: 'Tentar novamente' }).click()
+  await expect(page.getByRole('row', { name: /Segunda pagina sintetica/ })).toBeVisible()
+  await expect(page.getByRole('row', { name: /Primeira pagina sintetica/ })).toBeVisible()
+  await expect(page.getByRole('alert')).toHaveCount(0)
+})
+
+test('a server failure shows a safe localized message without the raw body or foreign IDs', async ({ page }) => {
+  await openSyntheticMovements(page, route => route.fulfill({
+    status: 500, contentType: 'application/json',
+    body: JSON.stringify({ error: `${rawLeak} workspace ${foreignId}` }),
+  }))
+  const alert = page.getByRole('alert').filter({ hasText: 'temporariamente indisponível' })
+  await expect(alert).toBeVisible()
+  await expect(page.locator('body')).not.toContainText(rawLeak)
+  await expect(page.locator('body')).not.toContainText(foreignId)
+  await expect(page.getByRole('button', { name: 'Tentar novamente' })).toBeVisible()
+  await expect(page.getByText('Nenhuma movimentação registrada')).toHaveCount(0)
+})
+
+test('a denied refresh clears rows and is not presented as a verified empty state', async ({ page }) => {
+  let denied = false
+  await openSyntheticMovements(page, route => denied
+    ? route.fulfill({ status: 403, contentType: 'application/json',
+      body: JSON.stringify({ error: `space_not_found ${foreignId}` }) })
+    : route.fulfill({ json: { items: [syntheticRow()], nextCursor: null } }))
+  await expect(page.getByRole('row', { name: /Recebimento sintetico/ })).toBeVisible()
+  denied = true
+  await page.getByRole('button', { name: 'Atualizar', exact: true }).click()
+  await expect(page.getByRole('alert').filter({ hasText: 'indisponíveis ou você não tem mais acesso' })).toBeVisible()
+  await expect(page.getByRole('row', { name: /Recebimento sintetico/ })).toHaveCount(0)
+  await expect(page.locator('.lf-activity-table')).toHaveCount(0)
+  await expect(page.getByText('Nenhuma movimentação registrada')).toHaveCount(0)
+  await expect(page.getByText('Nenhuma movimentação com estes filtros')).toHaveCount(0)
+  await expect(page.locator('body')).not.toContainText(foreignId)
+  await expect(page.getByRole('button', { name: 'Tentar novamente' })).toBeVisible()
+  // Retry recovers once authority is back.
+  denied = false
+  await page.getByRole('button', { name: 'Tentar novamente' }).click()
+  await expect(page.getByRole('row', { name: /Recebimento sintetico/ })).toBeVisible()
+  await expect(page.getByRole('alert')).toHaveCount(0)
+})
+
+test('saved-report catalog announces its own loading status and then settles', async ({ page }) => {
+  let release
+  const gate = new Promise(resolve => { release = resolve })
+  await login(page)
+  await makeSpace(page, 'personal')
+  await page.route(/\/api\/spaces\/\d+\/saved-reports(\?|$)/, async route => {
+    await gate
+    await route.fulfill({ json: { reports: [], nextAfterId: null } })
+  })
+  await goToView(page, 'Relatórios')
+  const loading = page.getByRole('status').filter({ hasText: 'Carregando relatórios salvos…' })
+  await expect(loading).toBeVisible()
+  await expect(page.getByText('Nenhum relatório personalizado')).toHaveCount(0)
+  release()
+  await expect(loading).toBeHidden()
+})
+
+test('a verified empty list is an empty state, not an error', async ({ page }) => {
+  await openSyntheticMovements(page, route => route.fulfill({ json: { items: [], nextCursor: null } }))
+  await expect(page.getByText('Nenhuma movimentação registrada')).toBeVisible()
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Tentar novamente' })).toHaveCount(0)
+})
+
+for (const scheme of ['light', 'dark']) {
+  test(`status badge and amounts keep readable contrast in ${scheme} mode at 390px`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: scheme })
+    await openSyntheticMovements(page, route => route.fulfill({ json: { items: [
+      syntheticRow(),
+      syntheticRow({ sourceId: 9002, kind: 'out', state: 'pending', source: 'statement',
+        description: 'Pagamento sintetico', amountMinor: 2590 }),
+    ], nextCursor: null } }), { expandNavigation: true, viewport: { width: 390, height: 844 } })
+    await expect(page.locator('.lf-activity-table .lf-state-good')).toBeVisible()
+    const selectors = ['.lf-activity-table .lf-state-good', '.lf-activity-table .lf-state-warning',
+      '.lf-activity-table .lf-amount-in', '.lf-activity-table .lf-amount-out']
+    for (const selector of selectors) {
+      const ratio = await textContrast(page, selector, scheme)
+      expect(ratio, `${selector} in ${scheme}`).toBeGreaterThanOrEqual(4.5)
+    }
+    const overflow = await page.evaluate(() =>
+      document.documentElement.scrollWidth - document.documentElement.clientWidth)
+    expect(overflow).toBeLessThanOrEqual(0)
+    await capture(page, `states-movements-mobile-${scheme}`)
+  })
+}
+
+for (const scheme of ['light', 'dark']) {
+  test(`synthetic desktop capture of movements in ${scheme} mode`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: scheme })
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await openSyntheticMovements(page, route => route.fulfill({ json: {
+      items: [syntheticRow()], nextCursor: null } }))
+    await expect(page.getByRole('row', { name: /Recebimento sintetico/ })).toBeVisible()
+    await capture(page, `states-movements-desktop-${scheme}`)
+  })
+}
+
+test('applied movement filters and the workspace persist across navigation and return', async ({ page }) => {
+  const requests = []
+  await login(page)
+  const name = await makeSpace(page, 'personal')
+  await page.route(activityRoute, route => {
+    requests.push(new URL(route.request().url()).searchParams)
+    return route.fulfill({ json: { items: [syntheticRow()], nextCursor: null } })
+  })
+  await goToView(page, 'Movimentações')
+  await expect(page.getByRole('row', { name: /Recebimento sintetico/ })).toBeVisible()
+  await page.locator('#lf-activity-direction').click()
+  await page.getByRole('button', { name: 'Entradas', exact: true }).click()
+  await page.keyboard.press('Escape')
+  await page.locator('#lf-activity-status').click()
+  await page.getByRole('button', { name: 'Realizadas', exact: true }).click()
+  await page.keyboard.press('Escape')
+  await page.getByRole('searchbox', { name: 'Pesquisar movimentações' }).fill('alfa')
+  await page.locator('#lf-activity-from').fill('2026-01-01')
+  await page.locator('#lf-activity-through').fill('2026-01-31')
+  await page.getByRole('button', { name: 'Aplicar período' }).click()
+  await expect.poll(() => {
+    const last = requests.at(-1)
+    return last && [last.get('direction'), last.get('state'), last.get('search'),
+      last.get('from'), last.get('through')].join('|')
+  }).toBe('in|posted|alfa|2026-01-01|2026-01-31')
+
+  await goToView(page, 'Plano de contas')
+  await expect(page.getByRole('heading', { name: 'Plano de contas', level: 1 })).toBeVisible()
+  const beforeReturn = requests.length
+  await goToView(page, 'Movimentações')
+  await expect(page.locator('.lf-context-identity')).toContainText(name)
+  await expect(page.getByRole('searchbox', { name: 'Pesquisar movimentações' })).toHaveValue('alfa')
+  await expect(page.locator('#lf-activity-direction')).toContainText('Entradas')
+  await expect(page.locator('#lf-activity-status')).toContainText('Realizadas')
+  await expect(page.locator('#lf-activity-from')).toHaveValue('2026-01-01')
+  await expect(page.locator('#lf-activity-through')).toHaveValue('2026-01-31')
+  await expect.poll(() => requests.length).toBeGreaterThan(beforeReturn)
+  await expect.poll(() => {
+    const last = requests.at(-1)
+    return [last.get('direction'), last.get('state'), last.get('search'),
+      last.get('from'), last.get('through')].join('|')
+  }).toBe('in|posted|alfa|2026-01-01|2026-01-31')
+
+  // A different workspace starts from clean filters.
+  const before = requests.length
+  await makeSpace(page, 'personal')
+  await goToView(page, 'Movimentações')
+  await expect.poll(() => requests.length).toBeGreaterThan(before)
+  await expect(page.getByRole('row', { name: /Recebimento sintetico/ })).toBeVisible()
+  await expect(page.getByRole('searchbox', { name: 'Pesquisar movimentações' })).toHaveValue('')
+  await expect(page.locator('#lf-activity-direction')).not.toContainText('Entradas')
+  await expect(page.locator('#lf-activity-status')).not.toContainText('Realizadas')
+  await expect(page.locator('#lf-activity-from')).toHaveValue('')
+  await expect(page.locator('#lf-activity-through')).toHaveValue('')
+  const last = requests.at(-1)
+  expect([last.get('direction'), last.get('state'), last.get('search')]).toEqual(['all', 'all', ''])
+  expect([last.get('from') || '', last.get('through') || '']).toEqual(['', ''])
+})
+
+test('an applied account filter is cleared when no active bank remains and no longer excludes the list', async ({ page }) => {
+  const requests = []
+  let stripBanks = false
+  await login(page)
+  await makeSpace(page, 'personal')
+  await page.route(activityRoute, route => {
+    requests.push(new URL(route.request().url()).searchParams)
+    return route.fulfill({ json: { items: [syntheticRow()], nextCursor: null } })
+  })
+  // Once enabled, the accounts load reports no active bank (as after the
+  // last bank is deactivated); the real response is otherwise untouched.
+  await page.route(/\/api\/spaces\/\d+\/accounts(\?|$)/, async route => {
+    if (!stripBanks) return route.continue()
+    const response = await route.fetch()
+    const body = await response.json()
+    body.accounts = (body.accounts || []).map(account => ({ ...account, active: account.is_bank ? false : account.active }))
+    return route.fulfill({ response, json: body })
+  })
+  await goToView(page, 'Contas e bancos')
+  const bankName = 'Filtro bank ' + Date.now().toString(36)
+  await page.getByRole('button', { name: 'Nova conta bancária ou caixa', exact: true }).click()
+  const form = page.getByRole('dialog', { name: 'Nova conta bancária ou caixa' })
+  await form.getByRole('textbox', { name: 'Nome da conta' }).fill(bankName)
+  await form.getByRole('button', { name: 'Salvar conta' }).click()
+  await expect(page.getByRole('row', { name: new RegExp(bankName) })).toBeVisible()
+
+  await goToView(page, 'Movimentações')
+  await expect(page.getByRole('row', { name: /Recebimento sintetico/ })).toBeVisible()
+  await page.locator('#lf-activity-bank').click()
+  await page.getByRole('button', { name: bankName, exact: true }).click()
+  await page.keyboard.press('Escape')
+  await expect.poll(() => requests.at(-1)?.get('accountId')).not.toBe('0')
+
+  // The last active bank disappears on the next accounts load.
+  stripBanks = true
+  await goToView(page, 'Contas e bancos')
+  await page.getByRole('button', { name: 'Nova conta bancária ou caixa', exact: true }).click()
+  const second = page.getByRole('dialog', { name: 'Nova conta bancária ou caixa' })
+  await second.getByRole('textbox', { name: 'Nome da conta' }).fill(bankName + ' 2')
+  await second.getByRole('button', { name: 'Salvar conta' }).click()
+  await expect(page.getByRole('row', { name: new RegExp(bankName + ' 2') })).toBeVisible()
+
+  await goToView(page, 'Movimentações')
+  await expect.poll(() => requests.at(-1)?.get('accountId')).toBe('0')
+  await expect(page.getByRole('row', { name: /Recebimento sintetico/ })).toBeVisible()
+  await expect(page.locator('#lf-activity-bank')).toHaveCount(0)
+})
+
+test('a mutation the UI would block is still denied by the server for a foreign context', async ({ page }) => {
+  await login(page)
+  const name = await makeSpace(page, 'personal')
+  const outcome = await page.evaluate(async workspaceName => {
+    const token = document.head.dataset.requesttoken || window.OC?.requestToken || ''
+    const headers = { Accept: 'application/json', 'Content-Type': 'application/json', requesttoken: token }
+    const listing = await (await fetch('/index.php/apps/librefinance/api/spaces', { headers })).json()
+    const space = listing.spaces.find(item => item.name === workspaceName)
+    const url = `/index.php/apps/librefinance/api/spaces/${space.id}/obligations`
+    const body = JSON.stringify({ kind: 'payable', description: 'Bloqueio sintetico',
+      amountMinor: 100, issuedOn: '2026-01-01', dueOn: '2026-01-02' })
+    // The same request with a context that does not belong to this workspace
+    // must be rejected by the server regardless of what the UI shows.
+    const denied = await fetch(url, { method: 'POST', headers: { ...headers,
+      'X-LibreFinance-Context': 'environment:not-this-workspace' }, body })
+    const text = await denied.text()
+    return { status: denied.status, text }
+  }, name)
+  expect([403, 404]).toContain(outcome.status)
+  expect(outcome.text).not.toContain('Bloqueio sintetico')
+})
+
+test('reports announce loading and show a safe message for a failed load', async ({ page }) => {
+  await login(page)
+  await makeSpace(page, 'personal')
+  let release
+  const gate = new Promise(resolve => { release = resolve })
+  await page.route(/\/api\/spaces\/\d+\/profit-loss/, async route => {
+    await gate
+    await route.fulfill({ status: 500, contentType: 'application/json',
+      body: JSON.stringify({ error: `${rawLeak} ${foreignId}` }) })
+  })
+  await goToView(page, 'Relatórios')
+  await expect(page.getByRole('status').filter({ hasText: 'Calculando relatório…' })).toBeVisible()
+  release()
+  await expect(page.getByRole('alert').filter({ hasText: 'temporariamente indisponível' })).toBeVisible()
+  await expect(page.locator('body')).not.toContainText(rawLeak)
+  await expect(page.locator('body')).not.toContainText(foreignId)
+  await expect(page.getByRole('button', { name: 'Tentar novamente' })).toBeVisible()
+})
+
+test('a failed saved-report catalog offers its own retry and is not shown as empty', async ({ page }) => {
+  await login(page)
+  await makeSpace(page, 'personal')
+  let catalogCalls = 0
+  await page.route(/\/api\/spaces\/\d+\/profit-loss/, route => route.fulfill({
+    status: 500, contentType: 'application/json', body: JSON.stringify({ error: rawLeak }) }))
+  await page.route(/\/api\/spaces\/\d+\/saved-reports/, route => {
+    catalogCalls += 1
+    if (catalogCalls === 1) {
+      return route.fulfill({ status: 500, contentType: 'application/json',
+        body: JSON.stringify({ error: `${rawLeak} ${foreignId}` }) })
+    }
+    return route.fulfill({ json: { reports: [{ id: 7, name: 'Modelo sintetico', kind: 'profit_loss',
+      from: '2026-01-01', through: '2026-01-31', columns: [] }], nextAfterId: null } })
+  })
+  await goToView(page, 'Relatórios')
+  const retry = page.getByRole('button', { name: 'Tentar carregar os relatórios salvos novamente' })
+  await expect(retry).toBeVisible()
+  await expect(page.getByText('Nenhum relatório personalizado cadastrado.')).toHaveCount(0)
+  await expect(page.locator('body')).not.toContainText(rawLeak)
+  await expect(page.locator('body')).not.toContainText(foreignId)
+  await retry.click()
+  await expect(page.getByRole('button', { name: /Modelo sintetico/ })).toBeVisible()
+  await expect(retry).toHaveCount(0)
+})
+
+test('a slow catalog retry after a failure announces loading progress', async ({ page }) => {
+  await login(page)
+  await makeSpace(page, 'personal')
+  let catalogCalls = 0
+  let release
+  const gate = new Promise(resolve => { release = resolve })
+  await page.route(/\/api\/spaces\/\d+\/profit-loss/, route => route.fulfill({
+    status: 500, contentType: 'application/json', body: JSON.stringify({ error: rawLeak }) }))
+  await page.route(/\/api\/spaces\/\d+\/saved-reports/, async route => {
+    catalogCalls += 1
+    if (catalogCalls === 1) {
+      return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: rawLeak }) })
+    }
+    await gate
+    return route.fulfill({ json: { reports: [], nextAfterId: null } })
+  })
+  await goToView(page, 'Relatórios')
+  const retry = page.getByRole('button', { name: 'Tentar carregar os relatórios salvos novamente' })
+  await expect(retry).toBeVisible()
+  await retry.click()
+  // The retry is pending: progress is announced and the empty message stays absent.
+  await expect(page.getByRole('status').filter({ hasText: 'Carregando relatórios salvos…' })).toBeVisible()
+  await expect(page.getByText('Nenhum relatório personalizado cadastrado.')).toHaveCount(0)
+  release()
+  await expect(page.getByText('Nenhum relatório personalizado cadastrado.')).toBeVisible()
+  await expect(page.getByRole('status').filter({ hasText: 'Carregando relatórios salvos…' })).toHaveCount(0)
+})
+
+test('the empty catalog message waits for a successful load and never shows while loading', async ({ page }) => {
+  await login(page)
+  await makeSpace(page, 'personal')
+  let release
+  const gate = new Promise(resolve => { release = resolve })
+  await page.route(/\/api\/spaces\/\d+\/saved-reports/, async route => {
+    await gate
+    await route.fulfill({ json: { reports: [], nextAfterId: null } })
+  })
+  await goToView(page, 'Relatórios')
+  // Control: while the first response is pending the empty message is absent.
+  await expect(page.getByText('Nenhum relatório personalizado cadastrado.')).toHaveCount(0)
+  release()
+  // A successful zero-row response is the only verified empty state.
+  await expect(page.getByText('Nenhum relatório personalizado cadastrado.')).toBeVisible()
+})
+
+test('retrying a failed later catalog page keeps the loaded pages and the failed cursor', async ({ page }) => {
+  await login(page)
+  await makeSpace(page, 'personal')
+  const catalogUrls = []
+  const report = (id, name) => ({ id, name, kind: 'profit_loss', from: '2026-01-01', through: '2026-01-31', columns: [] })
+  await page.route(/\/api\/spaces\/\d+\/profit-loss/, route => route.fulfill({ status: 500,
+    contentType: 'application/json', body: JSON.stringify({ error: rawLeak }) }))
+  await page.route(/\/api\/spaces\/\d+\/saved-reports/, route => {
+    catalogUrls.push(new URL(route.request().url()).searchParams.get('afterId'))
+    if (catalogUrls.length === 1) {
+      return route.fulfill({ json: { reports: [report(7, 'Modelo pagina um')], nextAfterId: 7 } })
+    }
+    if (catalogUrls.length === 2) {
+      return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: rawLeak }) })
+    }
+    return route.fulfill({ json: { reports: [report(8, 'Modelo pagina dois')], nextAfterId: null } })
+  })
+  await goToView(page, 'Relatórios')
+  await expect(page.getByRole('button', { name: /Modelo pagina um/ })).toBeVisible()
+  await page.getByRole('button', { name: 'Carregar mais modelos' }).click()
+  const retry = page.getByRole('button', { name: 'Tentar carregar os relatórios salvos novamente' })
+  await expect(retry).toBeVisible()
+  await retry.click()
+  await expect(page.getByRole('button', { name: /Modelo pagina dois/ })).toBeVisible()
+  // Page one stays in the catalog and the retry reused the failed cursor.
+  await expect(page.getByRole('button', { name: /Modelo pagina um/ })).toBeVisible()
+  expect(catalogUrls).toEqual([null, '7', '7'])
+})
+
+test('a slow later catalog page announces loading and keeps the loaded rows', async ({ page }) => {
+  await login(page)
+  await makeSpace(page, 'personal')
+  let calls = 0
+  let release
+  const gate = new Promise(resolve => { release = resolve })
+  const report = (id, name) => ({ id, name, kind: 'profit_loss', from: '2026-01-01', through: '2026-01-31', columns: [] })
+  await page.route(/\/api\/spaces\/\d+\/profit-loss/, route => route.fulfill({ status: 500,
+    contentType: 'application/json', body: JSON.stringify({ error: rawLeak }) }))
+  await page.route(/\/api\/spaces\/\d+\/saved-reports/, async route => {
+    calls += 1
+    if (calls === 1) return route.fulfill({ json: { reports: [report(7, 'Modelo pagina um')], nextAfterId: 7 } })
+    await gate
+    return route.fulfill({ json: { reports: [report(8, 'Modelo pagina dois')], nextAfterId: null } })
+  })
+  await goToView(page, 'Relatórios')
+  const loading = page.getByRole('status').filter({ hasText: 'Carregando relatórios salvos…' })
+  // Control: after the first page succeeds no loading status remains.
+  await expect(page.getByRole('button', { name: /Modelo pagina um/ })).toBeVisible()
+  await expect(loading).toHaveCount(0)
+  await page.getByRole('button', { name: 'Carregar mais modelos' }).click()
+  await expect(loading).toBeVisible()
+  await expect(page.getByRole('button', { name: /Modelo pagina um/ })).toBeVisible()
+  release()
+  await expect(page.getByRole('button', { name: /Modelo pagina dois/ })).toBeVisible()
+  await expect(loading).toHaveCount(0)
+})
+
+test('recovering the catalog does not hide an independent calculation failure', async ({ page }) => {
+  await login(page)
+  await makeSpace(page, 'personal')
+  let catalogCalls = 0
+  await page.route(/\/api\/spaces\/\d+\/profit-loss/, route => route.fulfill({ status: 500,
+    contentType: 'application/json', body: JSON.stringify({ error: rawLeak }) }))
+  await page.route(/\/api\/spaces\/\d+\/saved-reports/, route => {
+    catalogCalls += 1
+    if (catalogCalls === 1) {
+      return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: rawLeak }) })
+    }
+    return route.fulfill({ json: { reports: [], nextAfterId: null } })
+  })
+  await goToView(page, 'Relatórios')
+  const alerts = page.getByRole('alert').filter({ hasText: 'temporariamente indisponível' })
+  await expect(alerts).toHaveCount(2)
+  await page.getByRole('button', { name: 'Tentar carregar os relatórios salvos novamente' }).click()
+  await expect(page.getByRole('button', { name: 'Tentar carregar os relatórios salvos novamente' })).toHaveCount(0)
+  // Only the calculation failure remains, with its own retry.
+  await expect(alerts).toHaveCount(1)
+  await expect(page.getByRole('button', { name: 'Tentar novamente' })).toBeVisible()
 })

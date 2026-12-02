@@ -276,7 +276,7 @@ Both operations require the `invoice.manage` capability in the workspace, only a
 - `PUT /spaces/{spaceId}/invoices/{invoiceId}` accepts `expectedVersion`, `contactId`, `issueOn`, `dueOn`, `country`, optional `region`, `lines` and optional `customFields`, validated exactly as on creation (party, dates, currency, lines, tax snapshots). The totals are recomputed from the validated lines. The number, kind and ID never change. The response contains the new `version`. A stale revision returns `invoice_concurrent_change` (409) and invalid data returns 422, both before any write. An audit entry `invoice.draft_updated` is recorded.
 - `DELETE /spaces/{spaceId}/invoices/{invoiceId}?expectedVersion=N` removes the draft from the active worklist. Nothing is physically deleted: the row becomes an audited tombstone (`status` `removed`, audit `invoice.draft_removed`) that keeps its ID, number (which stays reserved), lines and history, and is still readable by ID. Removed documents are excluded from `GET /spaces/{spaceId}/invoices` (including `status=draft` and `status=attention`) and can no longer be edited, issued or removed. Obligation, allocation, journal-claim or settlement evidence blocks removal with `invoice_has_dependents` (409).
 - Issued, partially paid, paid or removed documents are refused with `invoice_not_draft` (409); an unknown actor or workspace follows the usual authorization errors.
-- `POST /spaces/{spaceId}/invoices/{invoiceId}/issue` accepts an optional `expectedVersion`. When supplied, it must equal the draft's current revision (the one the approver reviewed); otherwise `invoice_concurrent_change` (409) is returned and nothing is written. Omitting it keeps the previous behavior. The detail read (`GET .../invoices/{invoiceId}`) re-checks the header revision after reading lines and custom fields, so it never mixes revisions; if the document keeps changing it returns `invoice_concurrent_change` (409).
+- `POST /spaces/{spaceId}/invoices/{invoiceId}/issue` accepts an optional `expectedVersion`. When supplied, it must equal the draft's current revision (the one the approver reviewed); otherwise `invoice_concurrent_change` (409) is returned and nothing is written. A document that is not a draft when the request starts (removed or otherwise no longer a draft) returns `invoice_not_draft` (409); the status is checked before the revision, so a stale `expectedVersion` does not change that. A removal or edit committed during the request, after the read and before the conditional update, returns `invoice_concurrent_change` (409) and nothing is written. Clients should reload on `invoice_concurrent_change` and retry only if the document is still a draft and the new revision has been reviewed, and stop on `invoice_not_draft`. Issuing creates the obligation once and posts no journal entry. A database lock timeout or deadlock against a competing writer (including PostgreSQL SQLSTATE `55P03`) is reported after rollback as `invoice_concurrent_change`. Omitting it keeps the previous behavior. The detail read (`GET .../invoices/{invoiceId}`) re-checks the header revision after reading lines and custom fields, so it never mixes revisions; if the document keeps changing it returns `invoice_concurrent_change` (409).
 - An issue and an edit or removal of the same draft are serialized by one compare-and-swap on status and version: exactly one can leave the observed revision, so no obligation is duplicated or orphaned and the ledger is not written before issuance.
 
 #### Commercial duplicate candidates (read-only)
@@ -303,11 +303,61 @@ are not accepted. `incomplete_evidence` is distinct from `no_candidate`.
 candidate is not certification that a document is unique.
 
 `knownDocumentId` identifies only the already stored native document in
-detail mode. The current importer does not persist commercial document
-origin mappings, so `originIdentityStatus` is explicitly `unavailable`.
-Neither a reference nor a possible match asserts a source-system identity.
+detail mode. The native document ID is never an external origin identity.
+
+Optional query parameters `sourceNamespace`, `sourceCompany`, `resource` and
+`sourceRecordId` form the full origin key. They must be supplied all together
+or not at all (otherwise `422 invalid_duplicate_evidence`) and are rejected
+with `invoiceId`. `originIdentityStatus` is:
+
+- `verified_exact`: create mode; the key matches a recorded identity in this
+  workspace. `originMatch` holds `invoiceId` (native ID) and `identity`
+  (external key), kept separate. That document is reported only in
+  `originMatch`, not among the possible duplicates, and the result is shown
+  even when the party or reference evidence is incomplete.
+- `not_found`: a complete key was supplied and no identity matches.
+- `not_supplied`: no key was supplied.
+- `verified` / `unknown`: detail mode; `knownDocumentOrigin` lists the known
+  document's identities, or `unknown` when none is recorded.
+
+Every candidate has `origin` (`status` `verified` or `unknown`, plus
+`identities`), so documents without a recorded identity are explicitly
+unknown-origin. A document number or reference is never an origin identity and
+a possible match never asserts a source-system identity; `contractVersion`
+remains 1 and the new fields are additive.
 No invoice, obligation, settlement, journal, or balance is written or
 deleted. Existing invoice number uniqueness rules remain unchanged.
+
+#### Origin identities (authoritative)
+
+An origin identity is the complete key `sourceNamespace`, `sourceCompany`,
+`resource` and `sourceRecordId` within one workspace, mapped to exactly one
+native commercial document. `sourceNamespace` and `resource` are normalized to
+lower case; company and record ID are exact source values (surrounding
+whitespace trimmed). Limits: namespace 64, company 128, resource 32 and record
+ID 128 characters from a restricted ASCII set; violations return 422
+(`invalid_origin_namespace`, `invalid_origin_company`,
+`invalid_origin_resource`, `invalid_origin_record`).
+
+`POST /spaces/{spaceId}/invoices/{invoiceId}/origin-identity` (capability
+`invoice.manage`) records one identity atomically. It returns 201 for a new
+identity and 200 with `replayed: true` when the identical mapping already
+exists, including concurrent replays. Mapping an existing identity to a
+different document, or giving a document a second identity for the same
+namespace and company, returns 409 `origin_identity_conflict`; nothing is
+overwritten or merged. A document outside the workspace returns 404
+`invoice_not_found`.
+
+`GET /spaces/{spaceId}/invoice-origin-identities?sourceNamespace=&sourceCompany=&resource=&sourceRecordId=`
+(capability `invoice.read`) returns `{status: "verified", invoiceId, identity}`
+for an exact match in that workspace only. A miss, including an identity that
+exists in another workspace, returns 404 `origin_identity_not_found`.
+
+Document detail (`invoice.origin`) and list rows (`origin`) expose
+`{status: "verified"|"unknown", identities: [...]}`. Documents without a
+recorded identity, including every historical document, are `unknown`: no
+provenance is guessed or backfilled, and recording an identity never changes
+amounts, status, numbers or the append-only history of a document.
 
 In the native create dialog, Check possible duplicates opens a read-only
 review using the selected party, document number, issue date and optional
@@ -493,6 +543,25 @@ real HTTP behavior. Recording returns 200 for new and replayed quotes;
 the public legacy specification remains authoritative during the transition
 and has known discrepancies described in OPENAPI.md. Native generation
 does not change the API or replace the complete public specification yet.
+
+### Native OpenAPI group: accounts, journals, activity, movements, transfers and payment methods
+
+The same strict native generation also covers the 20 operations of
+`AccountController`, `JournalController`, `ActivityController`,
+`MovementController`, `TransferController` and `PaymentMethodController`;
+inventory, preserved semantics and remaining routes are in
+[OPENAPI.md](OPENAPI.md#grupo-nativo-contas-lançamentos-atividade-movimentações-transferências-e-formas-de-pagamento-184).
+URLs, verbs, parameter names, access rules and amounts are unchanged:
+account creation, journal posting and payment-method creation answer 201,
+every other success (including applying a movement or transfer import)
+answers 200, and errors keep the `{"error": code}` envelope with 401, 403,
+404, 409 and 422 where the existing error map returns them.
+
+Compatibility note: `GET /spaces/{spaceId}/journals` returns `created_at` as
+an integer and `reversed_journal_id` as an integer for a reversal journal and
+`null` otherwise. The controller normalizes these two fields because the
+service returns the raw database scalars; clients that already treated them
+as numbers see no change.
 
 ## Proposed versioned monetary contract
 

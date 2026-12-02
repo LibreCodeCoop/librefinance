@@ -88,6 +88,7 @@ test('native draft correction, stale recovery, confirmed removal and issued deni
   // An issued document offers no edit or removal.
   await row('EDIT-ISSUED').getByRole('button', { name: 'Detalhes' }).click()
   const issuedDetail = page.getByRole('dialog', { name: 'Detalhes da fatura' })
+  await expect(issuedDetail).toContainText('EDIT-ISSUED')
   await expect(issuedDetail.getByRole('button', { name: 'Editar rascunho' })).toHaveCount(0)
   await expect(issuedDetail.getByRole('button', { name: 'Remover rascunho' })).toHaveCount(0)
   expect(await request('GET', '/journals', 200)).toEqual(ledgerBefore)

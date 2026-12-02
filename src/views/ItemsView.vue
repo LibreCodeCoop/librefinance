@@ -131,6 +131,8 @@ function newRecord(event) {
   rememberDialogOpener(event)
   dialogGeneration++
   dialogInstance.value++
+  // Fresh working state per dialog generation: a cancelled pending save must not disable the new draft.
+  working.value = false
   viewing.value = false
   editId.value = null
   editingItem.value = null
@@ -143,6 +145,7 @@ function openItem(row, event) {
   rememberDialogOpener(event)
   dialogGeneration++
   dialogInstance.value++
+  working.value = false
   viewing.value = !manager.value
   editId.value = row.id
   editingItem.value = row

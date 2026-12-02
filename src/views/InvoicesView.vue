@@ -22,7 +22,7 @@ import LfDateField from '../components/LfDateField.vue'
 import CashPaymentDialog from '../components/CashPaymentDialog.vue'
 import InvoiceDuplicateCandidates from '../components/InvoiceDuplicateCandidates.vue'
 import { financeApi, financeError } from '../services/api.js'
-import { ledgerLocale, parseContextMoney } from '../money.js'
+import { ledgerLocale } from '../money.js'
 import { formatLedgerDate } from '../date.js'
 const taxRatePlaceholder = new Intl.NumberFormat(ledgerLocale(), { minimumFractionDigits: 2 }).format(0)
 const percentDisplay = value => new Intl.NumberFormat(ledgerLocale(), { style: 'percent', minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Number(value)/10000)
@@ -94,14 +94,23 @@ const invoiceNext=ref(null)
 const taxNext=ref(null)
 const busy=ref(false)
 // Every overlapping operation holds one slot; `busy` clears only when none remain.
-let pendingOps=0
+// Slots are scoped to the workspace that started them: a slow request in another
+// workspace never disables actions in the active one, and a stale release only
+// affects its original workspace.
+const pendingOps=new Map()
+function syncBusy() {
+  busy.value=(pendingOps.get(String(activeId.value))||0)>0
+}
 function acquireBusy() {
-  pendingOps++;busy.value=true
+  const key=String(activeId.value)
+  pendingOps.set(key,(pendingOps.get(key)||0)+1);syncBusy()
   let released=false
   return ()=>{
     if(released)return
-    released=true;pendingOps--
-    if(pendingOps<=0){pendingOps=0;busy.value=false}
+    released=true
+    const left=(pendingOps.get(key)||1)-1
+    if(left<=0)pendingOps.delete(key);else pendingOps.set(key,left)
+    syncBusy()
   }
 }
 const error=ref('')
@@ -110,6 +119,7 @@ const newInvoice=ref(false)
 const newRule=ref(false)
 const chosen=ref(null)
 const detailLoading=ref(false)
+const detailConflict=ref('')
 const cashTarget=ref(null)
 function beginCashPayment() {
   if (busy.value || detailLoading.value || !chosen.value || !chosenObligationId.value) return
@@ -164,6 +174,11 @@ const editContactChoices=computed(()=>{
   if(!id||contactsChoices.value.some(option=>Number(option.value)===id))return contactsChoices.value
   return [...contactsChoices.value,{value:id,label:t('librefinance', 'Contact')+' #'+id}]
 })
+const chosenContactLabel=computed(()=>{
+  const id=Number(chosen.value?.contact_id)||0
+  const match=contacts.value.find(c=>Number(c.id)===id)
+  return match?match.name:t('librefinance', 'Contact')+' #'+id
+})
 const taxChoices=computed(()=>[{value:0,label:t('librefinance', 'No tax')},
   ...taxes.value.map(t=>({value:t.id,label:t.label+' ('+percentDisplay(t.rate_bps)+')'}))])
 // Keep each draft line's current rule selectable even when it is beyond the loaded page.
@@ -185,6 +200,7 @@ let detailVersion=0
 function closeDetails(open) {
   if(open)return
   ++detailVersion
+  detailConflict.value=''
   detailLoading.value=false
   chosen.value=null
   chosenObligationId.value=null
@@ -354,6 +370,7 @@ async function issue() {
   const id=chosen.value.id
   const requestSpace=activeId.value
   const inSpace=()=>String(requestSpace)===String(activeId.value)
+  detailConflict.value=''
   // Confirm exactly the revision that was displayed to the approver.
   const expectedVersion=Number(chosen.value.version)
   let stale=false
@@ -362,7 +379,7 @@ async function issue() {
     try{
       await financeApi(current,activeId.value,'/invoices/'+id+'/issue','POST',{expectedVersion})
     }catch(e){
-      staleCode=financeError(e)
+      staleCode=draftCode(e)
       stale=['invoice_concurrent_change','invoice_not_draft'].includes(staleCode)
       throw e
     }
@@ -373,7 +390,10 @@ async function issue() {
     if(!inSpace())return
     if(chosen.value?.id===id)await showInvoice(id, true)
     if(!inSpace())return
-    error.value=draftErrorMessages()[staleCode]
+    // Only the still-open details of this same invoice receive the notice; a dismissed
+    // invoice or a failed refresh (which reports its own error) shows nothing here.
+    if(chosen.value?.id===id)detailConflict.value=draftErrorMessages()[staleCode]
+      +' '+t('librefinance', 'Review the refreshed draft before confirming again.')
   }
 }
 async function allocate() {
@@ -398,14 +418,23 @@ const draftErrorMessages = () => ({
   invoice_not_draft: t('librefinance', 'Only drafts can be edited or removed.'),
   invoice_has_dependents: t('librefinance', 'This document has linked records and cannot be removed.'),
 })
+const DRAFT_CODES = ['invoice_concurrent_change', 'invoice_not_draft', 'invoice_has_dependents']
+// financeError() sanitizes unknown server codes; read the raw code only when it
+// is one of the fixed draft conflict codes, and fall back to financeError otherwise.
+function draftCode(e) {
+  const code = e?.response?.data?.error
+  return DRAFT_CODES.includes(code) ? code : financeError(e)
+}
 function draftError(e) {
-  const code = financeError(e)
+  const code = draftCode(e)
   return draftErrorMessages()[code] || code
 }
 const editTarget=ref(null)
 const editForm=ref(null)
 const editError=ref('')
 const editStale=ref(false)
+const editIssueValid=ref(true)
+const editDueValid=ref(true)
 const removeTarget=ref(null)
 const removeError=ref('')
 const removeStale=ref(false)
@@ -430,6 +459,7 @@ function beginEdit() {
   if(busy.value||detailLoading.value||!chosen.value||chosen.value.status!=='draft'||!chosenEditable.value)return
   editSession++
   fillEdit(chosen.value,chosenLines.value)
+  editIssueValid.value=true;editDueValid.value=true
   editError.value='';editStale.value=false
   closeDetails(false)
 }
@@ -458,12 +488,14 @@ async function reloadEdit() {
       closeEdit();await load();if(inSpace())error.value=t('librefinance', 'This draft uses several tax components and cannot be edited here.');return
     }
     fillEdit(response.invoice,response.lines)
+    editIssueValid.value=true;editDueValid.value=true
     editStale.value=false
   }catch(e){if(session===editSession)editError.value=draftError(e)}
   finally{release()}
 }
 async function saveEdit() {
   if(busy.value||!editTarget.value)return
+  if(!editIssueValid.value||!editDueValid.value){editError.value=t('librefinance', 'Enter a valid date.');return}
   // One immutable snapshot of everything submitted; later form edits cannot mix into this request.
   const form=JSON.parse(JSON.stringify(editForm.value))
   if(form.lines.some(line=>!line.description.trim()
@@ -481,7 +513,7 @@ async function saveEdit() {
   try{
     const lines=form.lines.map(line=>({
       description:line.description.trim(),quantity:Number(line.quantity),
-      unitPriceMinor:parseContextMoney(line.price,w.space.value,[],{allowZero:true}),
+      unitPriceMinor:w.parseMoney(line.price),
       taxRuleId:Number(line.taxRuleId)||null,
     }))
     const submitted={
@@ -515,7 +547,7 @@ async function saveEdit() {
   }catch(e){
     if(session===editSession&&inSpace()){
       editError.value=draftError(e)
-      editStale.value=financeError(e)==='invoice_concurrent_change'
+      editStale.value=['invoice_concurrent_change','invoice_not_draft'].includes(draftCode(e))
     }
   }finally{release()}
 }
@@ -545,7 +577,7 @@ async function confirmRemove() {
   }catch(e){
     if(inSpace()&&removeTarget.value===target){
       removeError.value=draftError(e)
-      removeStale.value=financeError(e)==='invoice_concurrent_change'
+      removeStale.value=['invoice_concurrent_change','invoice_not_draft'].includes(draftCode(e))
     }
   }
   finally{release()}
@@ -554,7 +586,12 @@ async function confirmRemove() {
 async function reloadRemoved() {
   if(!removeTarget.value||busy.value)return
   const id=removeTarget.value.id
+  const requestSpace=activeId.value
   closeRemove()
+  // Refresh the worklist first so a draft removed elsewhere no longer shows as Draft.
+  const detailMark=detailVersion
+  await load()
+  if(String(requestSpace)!==String(activeId.value)||detailMark!==detailVersion)return
   await showInvoice(id,true)
 }
 async function openFocusedInvoice() {
@@ -566,6 +603,7 @@ async function openFocusedInvoice() {
 }
 watch(newInvoice, () => { duplicateDateValid.value = true })
 watch(activeId, () => {
+  syncBusy()
   closeEdit()
   closeRemove()
   // A previous workspace's documents must not expose filters in a new empty space.
@@ -805,8 +843,8 @@ function openLinkedObligation() {
           </NcButton>
           <NcTextField v-model="editForm.country" :label="t('librefinance', 'Country (ISO 2, required)')" maxlength="2" required />
           <NcTextField v-model="editForm.region" :label="t('librefinance', 'Region (optional)')" maxlength="32" />
-          <LfDateField id="lf-edit-date" v-model="editForm.issueOn" :label="t('librefinance', 'Issue date')" />
-          <LfDateField id="lf-edit-due" v-model="editForm.dueOn" :label="t('librefinance', 'Due date')" />
+          <LfDateField id="lf-edit-date" v-model="editForm.issueOn" @validity-change="editIssueValid = $event" :label="t('librefinance', 'Issue date')" />
+          <LfDateField id="lf-edit-due" v-model="editForm.dueOn" @validity-change="editDueValid = $event" :label="t('librefinance', 'Due date')" />
         </div>
         <h3>{{ editPurchase ? t('librefinance', 'Purchase items') : t('librefinance', 'Sale items') }}</h3>
         <div v-for="(line,index) in editForm.lines" :key="index" class="lf-invoice-line">
@@ -881,6 +919,7 @@ function openLinkedObligation() {
     <NcDialog v-if="chosen" :key="chosen.id" size="normal" content-classes="lf-finance-dialog-content" :open="true" :name="t('librefinance', 'Invoice details')"
       @update:open="closeDetails($event)">
       <div v-if="chosen" class="lf-dialog-form">
+        <NcNoteCard v-if="detailConflict" type="warning" role="alert">{{detailConflict}}</NcNoteCard>
         <h3>{{chosen.number}}</h3>
         <p>{{ t('librefinance', 'Status: {status}', { status: commercialStatus(chosen.status) }, { escape: false, sanitize: false }) }}</p>
         <p v-if="chosen.status==='draft'" class="lf-muted">
@@ -889,9 +928,22 @@ function openLinkedObligation() {
         <p v-if="chosenObligationId">{{ isPurchase ? t('librefinance', 'Linked payable #{id}. Associating payment requires a valid journal entry; it does not create a second movement.', { id: chosenObligationId }, { escape: false, sanitize: false }) : t('librefinance', 'Linked receivable #{id}. Associating receipt requires a valid journal entry; it does not create a second movement.', { id: chosenObligationId }, { escape: false, sanitize: false }) }}</p>
         <NcButton v-if="chosenObligationId && canReadObligations" variant="tertiary"
           @click="openLinkedObligation">{{ t('librefinance', 'View linked obligation') }}</NcButton>
-        <NcNoteCard v-else-if="chosen.status!=='draft'" type="warning">
+        <NcNoteCard v-else-if="!['draft','removed'].includes(chosen.status)" type="warning">
           {{ t('librefinance', 'Historical invoice without a reconciled obligation. Payment associations require explicit reconciliation before continuing.') }}
         </NcNoteCard>
+        <dl class="lf-muted" data-testid="invoice-detail-draft">
+          <dt>{{ t('librefinance', 'Contact') }}</dt>
+          <dd>{{chosenContactLabel}}</dd>
+          <dt>{{ t('librefinance', 'Issue date') }}</dt>
+          <dd>{{chosen.issue_on}}</dd>
+          <dt>{{ t('librefinance', 'Due date') }}</dt>
+          <dd>{{chosen.due_on}}</dd>
+        </dl>
+        <ul v-if="chosenLines.length" class="lf-muted">
+          <li v-for="(line,index) in chosenLines" :key="line.id||index">
+            {{line.description}} — {{ t('librefinance', 'Quantity') }}: {{line.quantity}}
+          </li>
+        </ul>
         <div class="lf-kpis">
           <div class="lf-kpi"><span>{{ t('librefinance', 'Total') }}</span>
             <strong>{{money(chosen.total_minor, chosen)}}</strong></div>
