@@ -104,6 +104,11 @@ if (getenv('LF_UPGRADE_PHASE') === 'after') {
         $count = $qb->selectAlias($qb->func()->count('*'),'count')->from($table)->executeQuery()->fetchOne();
         if ((int)$count !== 0) throw new RuntimeException('Upgrade inferred new SaaS ownership');
     }
+    // Origin identities are additive: the table exists and no provenance is
+    // guessed, so every historical document remains "unknown".
+    $qb = $db->getQueryBuilder();
+    $count = $qb->selectAlias($qb->func()->count('*'), 'count')->from('lfi_origin_identities')->executeQuery()->fetchOne();
+    if ((int)$count !== 0) throw new RuntimeException('Upgrade invented origin identities');
     // Period definitions are additive: the tables exist and no definition is invented.
     foreach (['lf_fiscal_years', 'lf_fiscal_periods'] as $table) {
         $qb = $db->getQueryBuilder();
