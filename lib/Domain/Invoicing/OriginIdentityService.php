@@ -22,7 +22,7 @@ use OCP\IUserSession;
 final class OriginIdentityService {
     private const MODULE = 'librefinance_invoicing';
     private const TABLE = 'lfi_origin_identities';
-    private const MAX_ATTEMPTS = 3;
+    private const MAX_ATTEMPTS = 5;
 
     public function __construct(
         private FinanceApi $finance,
@@ -91,22 +91,22 @@ final class OriginIdentityService {
                 break;
             } catch (\Throwable $e) {
                 if ($e instanceof \OCP\DB\Exception) {
-                    if ($e->getReason() === \OCP\DB\Exception::REASON_UNIQUE_CONSTRAINT_VIOLATION) {
-                        // A concurrent writer won. Re-read outside the failed transaction.
-                        $winner = $this->findByKey($spaceId, $key);
-                        if ($winner !== null) {
-                            if (!$this->invoiceExists($spaceId, $invoiceId)) {
-                                throw new DomainException('invoice_not_found');
-                            }
-                            return $this->outcome($winner, $invoiceId);
+                    // Whatever the driver reported (unique violation, busy/locked
+                    // snapshot), a concurrent writer may already have committed
+                    // this exact key: re-read outside the failed transaction.
+                    $winner = $this->findByKey($spaceId, $key);
+                    if ($winner !== null) {
+                        if (!$this->invoiceExists($spaceId, $invoiceId)) {
+                            throw new DomainException('invoice_not_found');
                         }
+                        return $this->outcome($winner, $invoiceId);
+                    }
+                    if ($e->getReason() === \OCP\DB\Exception::REASON_UNIQUE_CONSTRAINT_VIOLATION) {
                         // The document already has another identity for this namespace and company.
                         throw new DomainException('origin_identity_conflict', previous: $e);
                     }
-                    if ($attempt < self::MAX_ATTEMPTS && in_array($e->getReason(), [
-                        \OCP\DB\Exception::REASON_LOCK_WAIT_TIMEOUT,
-                        \OCP\DB\Exception::REASON_DEADLOCK,
-                    ], true)) {
+                    if ($attempt < self::MAX_ATTEMPTS) {
+                        usleep(50000 * $attempt);
                         continue;
                     }
                 }
@@ -164,7 +164,11 @@ final class OriginIdentityService {
             ])->executeStatement();
             $this->db->commit();
         } catch (\Throwable $e) {
-            $this->db->rollBack();
+            try {
+                $this->db->rollBack();
+            } catch (\Throwable) {
+                // The driver already ended the transaction; keep the original failure.
+            }
             throw $e;
         }
     }
