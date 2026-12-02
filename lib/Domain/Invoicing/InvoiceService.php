@@ -16,6 +16,8 @@ use OCP\IUserSession;
 
 final class InvoiceService {
     private const MODULE='librefinance_invoicing';
+    /** Audited draft tombstone; excluded from the default worklist. */
+    private const REMOVED='removed';
 
     public function __construct(
         private FinanceApi $finance,
@@ -62,6 +64,8 @@ final class InvoiceService {
             ->from('lfi_invoices','i')
             ->where($q->expr()->eq('i.space_id',$q->createNamedParameter($spaceId,IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->gt('i.id',$q->createNamedParameter($afterId,IQueryBuilder::PARAM_INT)));
+        // Removed draft tombstones are never part of the active worklist.
+        $q->andWhere($q->expr()->neq('i.status',$q->createNamedParameter(self::REMOVED)));
         // Filter before pagination, never after a page is loaded in Vue.
         if($kind!==''){
             $q->andWhere($q->expr()->eq('i.kind',$q->createNamedParameter($kind)));
@@ -250,6 +254,8 @@ final class InvoiceService {
             ->andWhere($q->expr()->eq('contact_id', $q->createNamedParameter($contactId, IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->eq('currency', $q->createNamedParameter($currency)))
             ->andWhere($q->expr()->gt('id', $q->createNamedParameter($afterId, IQueryBuilder::PARAM_INT)))
+            // Removed draft tombstones are not duplicate candidates (same as list()).
+            ->andWhere($q->expr()->neq('status', $q->createNamedParameter(self::REMOVED)))
             ->andWhere(count($matches) === 1 ? $matches[0] : $q->expr()->orX(...$matches));
         if ($knownDocumentId !== null) {
             $q->andWhere($q->expr()->neq('id', $q->createNamedParameter($knownDocumentId, IQueryBuilder::PARAM_INT)));
@@ -293,8 +299,22 @@ final class InvoiceService {
 
     public function show(int $spaceId,int $invoiceId):array {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'invoice.read');
-        $invoice=$this->find($spaceId,$invoiceId);
-        if(!$invoice){throw new DomainException('invoice_not_found');}
+        // The header, lines and custom fields are separate reads. Re-read the
+        // header afterwards and retry, so a correction committed in between
+        // can never produce a payload mixing two revisions.
+        for($attempt=0;$attempt<3;$attempt++){
+            $invoice=$this->find($spaceId,$invoiceId);
+            if(!$invoice){throw new DomainException('invoice_not_found');}
+            $payload=$this->assembleDetail($spaceId,$invoiceId,$invoice);
+            $after=$this->find($spaceId,$invoiceId);
+            if($after&&(int)$after['version']===(int)$invoice['version']
+                &&$after['status']===$invoice['status']){return $payload;}
+        }
+        throw new DomainException('invoice_concurrent_change');
+    }
+
+    /** @param array<string,mixed> $invoice @return array<string,mixed> */
+    private function assembleDetail(int $spaceId,int $invoiceId,array $invoice):array {
         $q=$this->db->getQueryBuilder();
         $q->select('id','line_no','description','quantity','unit_price_minor',
             'tax_rule_id','tax_snapshot','base_minor','tax_minor','withheld_minor','total_minor')
@@ -432,12 +452,164 @@ final class InvoiceService {
             }
             $this->customFields->saveValues($spaceId,$invoiceId,$custom,$kind);
             $this->audit($spaceId,$invoiceId,'invoice.draft_updated');
-            $this->db->commit();
+            $this->commitTransaction();
             return ['id'=>$invoiceId,'number'=>(string)$locked['number'],'status'=>'draft',
                 'version'=>$next,'currency'=>$currency,'country'=>$country,'region'=>$region,
                 'subtotalMinor'=>$totals['baseMinor'],'taxMinor'=>$totals['taxMinor'],
                 'withheldMinor'=>$totals['withheldMinor'],'totalMinor'=>$totals['totalMinor']];
-        }catch(\Throwable $e){$this->db->rollBack();throw $e;}
+        }catch(\Throwable $e){
+            throw $this->abortTransaction($e);
+        }
+    }
+
+    /**
+     * Revisioned removal of a draft from the active worklist. The row is never
+     * physically deleted: it becomes an audited tombstone (status 'removed')
+     * that keeps its ID, number and lines, so source identity stays stable and
+     * the unique document number stays reserved. Issued documents are refused.
+     */
+    public function remove(int $spaceId,int $invoiceId,int $expectedVersion):array {
+        $this->finance->requireModuleCapability($spaceId, self::MODULE, 'invoice.manage');
+        $this->uid();
+        $this->db->beginTransaction();
+        try{
+            $locked=$this->find($spaceId,$invoiceId);
+            if(!$locked){throw new DomainException('invoice_not_found');}
+            $referenced=$this->count('lfi_audit',$spaceId,$invoiceId)>0;
+            $plan=InvoiceDraftRevision::assertRemovable($locked,$expectedVersion,
+                $this->dependencyEvidence($spaceId,$invoiceId),$referenced);
+            // Same compare-and-swap as issue(): exactly one of a removal and
+            // an issue can leave the draft state, so nothing is posted twice.
+            $q=$this->db->getQueryBuilder();
+            $affected=$q->update('lfi_invoices')
+                ->set('status',$q->createNamedParameter(self::REMOVED))
+                ->set('version',$q->createNamedParameter($plan['nextVersion'],IQueryBuilder::PARAM_INT))
+                ->where($q->expr()->eq('space_id',$q->createNamedParameter($spaceId,IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('id',$q->createNamedParameter($invoiceId,IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('status',$q->createNamedParameter(InvoiceDraftRevision::DRAFT_STATUS)))
+                ->andWhere($q->expr()->eq('version',$q->createNamedParameter($expectedVersion,IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->isNull('issued_at'))
+                ->executeStatement();
+            if($affected!==1){throw new DomainException('invoice_concurrent_change');}
+            $this->audit($spaceId,$invoiceId,'invoice.draft_removed');
+            $this->commitTransaction();
+            return ['id'=>$invoiceId,'number'=>(string)$locked['number'],'status'=>self::REMOVED,
+                'version'=>$plan['nextVersion'],'disposition'=>$plan['disposition']];
+        }catch(\Throwable $e){
+            throw $this->abortTransaction($e);
+        }
+    }
+
+    /**
+     * A database-level lock conflict (deadlock, lock timeout, serialization
+     * failure) against a competing issue/edit/removal means this writer lost
+     * the race; report it as the same stale-revision outcome, not a server error.
+     */
+    private function abortTransaction(\Throwable $e):\Throwable {
+        $concurrent=$this->asConcurrent($e);
+        if($this->commitFailed){
+            // DBAL decrements its nesting level even when commit() fails, so
+            // inTransaction() is false while SQLite may still hold the writer
+            // lock. Try a rollback, then discard the connection so the lock
+            // cannot outlive this request.
+            $this->commitFailed=false;
+            try{$this->db->rollBack();}catch(\Throwable){}
+            if(method_exists($this->db,'close')){
+                try{$this->db->close();}catch(\Throwable){}
+            }
+            return $concurrent;
+        }
+        if(!$this->db->inTransaction()){return $concurrent;}
+        try{
+            $this->db->rollBack();
+        }catch(\Throwable $rollback){
+            // A deadlock victim was already rolled back by the engine, so the
+            // failed cleanup must not replace the 409 outcome. Any other
+            // cleanup failure (including after a statement-level lock
+            // timeout, where the transaction is still active) propagates.
+            if(!$this->engineEndedTransaction($e)){throw $rollback;}
+        }
+        return $concurrent;
+    }
+
+    private bool $commitFailed=false;
+
+    private function commitTransaction():void {
+        try{
+            $this->db->commit();
+        }catch(\Throwable $e){
+            $this->commitFailed=true;
+            throw $e;
+        }
+    }
+
+    private function engineEndedTransaction(\Throwable $e):bool {
+        if(!($e instanceof \OCP\DB\Exception)){return false;}
+        $message=strtolower($e->getMessage());
+        return $e->getReason()===\OCP\DB\Exception::REASON_DEADLOCK
+            ||str_contains($message,'deadlock');
+    }
+
+    private function asConcurrent(\Throwable $e):\Throwable {
+        if(!($e instanceof \OCP\DB\Exception)){return $e;}
+        $reason=$e->getReason();
+        $message=strtolower($e->getMessage());
+        if($reason===\OCP\DB\Exception::REASON_DEADLOCK
+            ||$reason===\OCP\DB\Exception::REASON_LOCK_WAIT_TIMEOUT
+            ||str_contains($message,'deadlock')||str_contains($message,'database is locked')
+            ||str_contains($message,'could not serialize')||str_contains($message,'lock wait timeout')
+            ||$this->hasLockNotAvailableState($e)){
+            return new DomainException('invoice_concurrent_change',previous:$e);
+        }
+        return $e;
+    }
+
+    /** PostgreSQL lock_timeout / lock_not_available (SQLSTATE 55P03). */
+    private function hasLockNotAvailableState(\Throwable $e):bool {
+        for($i=0;$e!==null&&$i<8;$i++,$e=$e->getPrevious()){
+            if(method_exists($e,'getSQLState')&&$e->getSQLState()==='55P03'){return true;}
+            if(str_contains((string)$e->getMessage(),'55P03')){return true;}
+        }
+        return false;
+    }
+
+    /** @return array<string,int> */
+    private function dependencyEvidence(int $spaceId,int $invoiceId):array {
+        $q=$this->db->getQueryBuilder();
+        $q->select('obligation_id')->from('lf_invoice_obligation_links')
+            ->where($q->expr()->eq('space_id',$q->createNamedParameter($spaceId,IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('invoice_id',$q->createNamedParameter($invoiceId,IQueryBuilder::PARAM_INT)));
+        $obligationIds=array_map('intval',$q->executeQuery()->fetchFirstColumn());
+        $settlements=0;
+        if($obligationIds!==[]){
+            $s=$this->db->getQueryBuilder();
+            $s->select($s->func()->count('*'))->from('lfob_settlements')
+                ->where($s->expr()->eq('space_id',$s->createNamedParameter($spaceId,IQueryBuilder::PARAM_INT)))
+                ->andWhere($s->expr()->in('obligation_id',$s->createNamedParameter($obligationIds,IQueryBuilder::PARAM_INT_ARRAY)));
+            $settlements=(int)$s->executeQuery()->fetchOne();
+        }
+        $c=$this->db->getQueryBuilder();
+        $c->select($c->func()->count('*'))->from('lf_journal_claims')
+            ->where($c->expr()->eq('space_id',$c->createNamedParameter($spaceId,IQueryBuilder::PARAM_INT)))
+            ->andWhere($c->expr()->eq('module_id',$c->createNamedParameter(self::MODULE)))
+            ->andWhere($c->expr()->eq('reference',$c->createNamedParameter('invoice:'.$invoiceId)));
+        return [
+            'obligations'=>count($obligationIds),
+            'allocations'=>$this->count('lfi_allocations',$spaceId,$invoiceId),
+            'journals'=>(int)$c->executeQuery()->fetchOne(),
+            // Invoices are operational (isFiscalDocument=false); no fiscal
+            // document store exists, so there is no evidence to count.
+            'fiscal_documents'=>0,
+            'settlements'=>$settlements,
+        ];
+    }
+
+    private function count(string $table,int $spaceId,int $invoiceId):int {
+        $q=$this->db->getQueryBuilder();
+        $q->select($q->func()->count('*'))->from($table)
+            ->where($q->expr()->eq('space_id',$q->createNamedParameter($spaceId,IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('invoice_id',$q->createNamedParameter($invoiceId,IQueryBuilder::PARAM_INT)));
+        return (int)$q->executeQuery()->fetchOne();
     }
 
     /**
@@ -514,22 +686,32 @@ final class InvoiceService {
             'currency'=>$currency,'custom'=>$custom];
     }
 
-    public function issue(int $spaceId,int $invoiceId):array {
+    /**
+     * When $expectedVersion is supplied the confirmation is bound to the
+     * revision the approver reviewed; a correction committed since then is
+     * rejected as a concurrent change. Omitting it keeps the legacy behavior.
+     */
+    public function issue(int $spaceId,int $invoiceId,?int $expectedVersion=null):array {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'invoice.issue');
         $this->db->beginTransaction();
         try{
             $inv=$this->find($spaceId,$invoiceId);
             if(!$inv){throw new DomainException('invoice_not_found');}
             if($inv['status']!=='draft'){throw new DomainException('invoice_not_draft');}
+            if($expectedVersion!==null&&$expectedVersion!==(int)$inv['version']){
+                throw new DomainException('invoice_concurrent_change');
+            }
             $changed=$this->changeStatus($spaceId,$invoiceId,(int)$inv['version'],'draft','issued');
             if(!$changed){throw new DomainException('invoice_concurrent_change');}
             // The commercial document and its payable/receivable become
             // visible together, or neither becomes visible after a rollback.
             $this->obligations->linkIssuedInvoice($spaceId,$invoiceId,$inv);
             $this->audit($spaceId,$invoiceId,'invoice.issued');
-            $this->db->commit();
+            $this->commitTransaction();
             return ['id'=>$invoiceId,'status'=>'issued','isFiscalDocument'=>false];
-        }catch(\Throwable $e){$this->db->rollBack();throw $e;}
+        }catch(\Throwable $e){
+            throw $this->abortTransaction($e);
+        }
     }
 
     public function allocate(int $spaceId,int $invoiceId,int $bankAccountId,
