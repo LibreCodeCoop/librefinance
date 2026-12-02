@@ -213,6 +213,41 @@ infer backend acceptance from a rendered button. Localize every new
 visible source string and preserve stored values. Capture redacted,
 synthetic desktop/mobile states and verify exact integrated CI revision.
 
+## Verified interaction pattern for worklists and controls
+
+The pattern below uses only the existing task-based shell and official
+Nextcloud components; no competing navigation or design system was added.
+The "Actual synthetic captures" table above remains the baseline. The
+captures produced by `LF_NAVIGATION_REVIEW_CAPTURE=1` (desktop and 390 px
+mobile, light and dark, `test-results/states-movements-*.png`) are
+synthetic: they render mocked activity rows and contain no real records.
+
+- Loading is an announced `role="status"` region (Movements and Reports).
+- Verified empty uses `NcEmptyContent` and appears only after a successful
+  response with no rows.
+- Errors are localized and safe. `financeError()` maps status and a closed
+  set of actionable codes (`revision_conflict`, `grant_revision_required`)
+  to source strings: 401/403/404 become an unavailable/denied message,
+  network and 5xx a retry message, anything else "Financial operation
+  failed". Response bodies, raw server strings and identifiers are never
+  shown. In Movements a failed or denied first-page load clears rows and
+  totals and shows a retry action; a failed "Load more movements" request
+  keeps the rows already loaded next to the error. In the Reports saved-report catalog, rows loaded
+  earlier stay visible next to the error and retry action. Neither is ever
+  presented as an empty list.
+- Applied Movements filters (search, direction, state, period; the account
+  through the existing bank context) and the selected workspace survive
+  navigating away and back, and reset on a workspace switch.
+- Hidden or disabled actions are convenience only. The server enforces the
+  workspace capability and context for every mutation.
+
+Verified by Playwright in `tests/e2e/ux-refactor.spec.mjs`: keyboard
+traversal and filter labeling, focus return after dialog close, no document
+overflow at 320 px and 390 px, light/dark contrast (WCAG 4.5:1) of status
+badges and amounts, announced loading, safe error, denied, empty, filter and
+workspace persistence, and server denial for a foreign context. Invoices
+coverage is limited to what Movements and Reports exercise.
+
 This closes the audit/prototype deliverable only when reviewed and
 integrated. It does not close the broader UX epic or claim completed
 implementation of any proposed financial capability.

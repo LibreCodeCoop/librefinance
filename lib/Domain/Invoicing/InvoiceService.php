@@ -24,6 +24,7 @@ final class InvoiceService {
         private IDBConnection $db,
         private IUserSession $session,
         private CustomFieldService $customFields,
+        private OriginIdentityService $origins,
     ) {}
 
     public function list(int $spaceId,int $afterId=0,string $kind='',string $status='',string $issueFrom='',string $issueThrough=''):array {
@@ -105,6 +106,10 @@ final class InvoiceService {
             }
             unset($row);
         }
+        // One batched read; documents without a verified identity stay "unknown".
+        $origins=$this->origins->originFor($spaceId,array_map(static fn(array $row):int=>(int)$row['id'],$rows));
+        foreach($rows as &$row){$row['origin']=$origins[(int)$row['id']];}
+        unset($row);
         return ['invoices'=>$rows,'nextAfterId'=>$more?(int)end($rows)['id']:null];
     }
 
@@ -117,12 +122,20 @@ final class InvoiceService {
      */
     public function duplicateCandidates(int $spaceId, int $invoiceId = 0, string $kind = '',
         int $contactId = 0, string $reference = '', string $issueOn = '',
-        string $totalMinor = '', int $afterId = 0): array {
+        string $totalMinor = '', int $afterId = 0, string $sourceNamespace = '',
+        string $sourceCompany = '', string $resource = '', string $sourceRecordId = ''): array {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'invoice.read');
         if ($invoiceId < 0 || $contactId < 0 || $afterId < 0) {
             throw new DomainException('invalid_duplicate_evidence');
         }
+        $keyParts = [trim($sourceNamespace), trim($sourceCompany), trim($resource), trim($sourceRecordId)];
+        $suppliedParts = count(array_filter($keyParts, static fn(string $p): bool => $p !== ''));
+        // The origin key is all-or-nothing and only valid for new-document evidence.
+        if ($suppliedParts !== 0 && ($suppliedParts !== 4 || $invoiceId > 0)) {
+            throw new DomainException('invalid_duplicate_evidence');
+        }
         $knownDocumentId = null;
+        $knownOrigin = null;
         if ($invoiceId > 0) {
             if ($kind !== '' || $contactId !== 0 || $reference !== '' || $issueOn !== '' || $totalMinor !== '') {
                 throw new DomainException('invalid_duplicate_evidence');
@@ -138,10 +151,30 @@ final class InvoiceService {
             $issueOn = (string)$document['issue_on'];
             $totalMinor = (string)$document['total_minor'];
             $currency = (string)$document['currency'];
+            $knownOrigin = $this->origins->originFor($spaceId, [$knownDocumentId])[$knownDocumentId];
         } else {
             $currency = $this->finance->currency($spaceId, self::MODULE);
             if ($contactId > 0) {
                 $this->finance->requireActiveContact($spaceId, self::MODULE, $contactId);
+            }
+        }
+
+        // Exact origin identity: complete workspace-scoped key only; a number
+        // or reference is never an origin. A miss is "not_found", never an error.
+        $originStatus = $knownOrigin !== null
+            ? ($knownOrigin['status'] === 'verified' ? 'verified' : 'unknown')
+            : 'not_supplied';
+        $originMatch = null;
+        if ($suppliedParts === 4) {
+            try {
+                $hit = $this->origins->lookup($spaceId, $sourceNamespace, $sourceCompany, $resource, $sourceRecordId);
+                $originMatch = ['invoiceId' => (int)$hit['invoiceId'], 'identity' => $hit['identity']];
+                $originStatus = 'verified_exact';
+            } catch (DomainException $e) {
+                if ($e->getMessage() !== 'origin_identity_not_found') {
+                    throw $e;
+                }
+                $originStatus = 'not_found';
             }
         }
 
@@ -177,8 +210,10 @@ final class InvoiceService {
         $result = [
             'contractVersion' => 1,
             'knownDocumentId' => $knownDocumentId,
-            // No commercial source identity is recorded by the current importer.
-            'originIdentityStatus' => 'unavailable',
+            // verified_exact|not_found|not_supplied (new evidence); verified|unknown (known document).
+            'originIdentityStatus' => $originStatus,
+            'originMatch' => $originMatch,
+            'knownDocumentOrigin' => $knownOrigin,
             'evidence' => [
                 'kind' => $kind, 'contactId' => $contactId ?: null, 'currency' => $currency,
                 'reference' => $reference ?: null, 'issueOn' => $issueOn ?: null,
@@ -189,6 +224,10 @@ final class InvoiceService {
             'nextAfterId' => null,
         ];
         if (!$complete) {
+            // An exact origin match is a complete result of its own: never hide it.
+            if ($originMatch !== null) {
+                $result['status'] = 'no_candidate';
+            }
             return $result;
         }
 
@@ -215,9 +254,14 @@ final class InvoiceService {
         if ($knownDocumentId !== null) {
             $q->andWhere($q->expr()->neq('id', $q->createNamedParameter($knownDocumentId, IQueryBuilder::PARAM_INT)));
         }
+        if ($originMatch !== null) {
+            // The verified exact match is reported in originMatch, not as a possible duplicate.
+            $q->andWhere($q->expr()->neq('id', $q->createNamedParameter($originMatch['invoiceId'], IQueryBuilder::PARAM_INT)));
+        }
         $rows = $q->orderBy('id', 'ASC')->setMaxResults(51)->executeQuery()->fetchAllAssociative();
         $more = count($rows) > 50;
         $rows = array_slice($rows, 0, 50);
+        $rowOrigins = $this->origins->originFor($spaceId, array_map(static fn(array $r): int => (int)$r['id'], $rows));
         foreach ($rows as $row) {
             $reasons = [];
             if ($reference !== '' && $row['number'] === $reference) {
@@ -239,6 +283,7 @@ final class InvoiceService {
                 'totalMinor' => (int)$row['total_minor'],
                 'matchReasons' => $reasons,
                 'classification' => 'possible_duplicate',
+                'origin' => $rowOrigins[(int)$row['id']],
             ];
         }
         $result['status'] = $rows === [] ? 'no_candidate' : 'candidates';
@@ -280,6 +325,7 @@ final class InvoiceService {
         $cast=self::cast($invoice);
         $cast['custom_fields']=$this->customFields->valuesForEntities($spaceId,
             $cast['kind'],[$invoiceId])[$invoiceId]??[];
+        $cast['origin']=$this->origins->originFor($spaceId,[$invoiceId])[$invoiceId];
         return ['invoice'=>$cast,'lines'=>$lines,'allocations'=>$allocations,
             'obligationId'=>$this->obligations->linkedObligationId($spaceId,$invoiceId)];
     }

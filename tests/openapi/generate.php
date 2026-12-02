@@ -110,6 +110,8 @@ $writeForms = [
         'bankAccountId:i!,journalId:i!,amountMinor:i!,paidOn:date!,operationKey:s!',
     'librefinance:invoice#allocate' =>
         'journalId:i!,bankAccountId:i!,amountMinor:i!',
+    'librefinance:invoice#recordOriginIdentity' =>
+        'sourceNamespace:s!,sourceCompany:s!,resource:s!,sourceRecordId:s!',
     'librefinance_nfse:draft#create' =>
         'operationKey:s!,issuerCnpj:s!,municipalityCode:s!,competence:date!,serviceCode:s!,description:s!,amountMinor:i!,companyId:i',
     'librefinance:import#preview' => 'exportJson:s!',
@@ -188,7 +190,8 @@ $query = [
     'librefinance:reconciliation#candidates' => 'windowDays:i,afterId:i',
     'librefinance:tax#index' => 'afterId:i',
     'librefinance:invoice#index' => 'afterId:i,kind:s,status:s,issueFrom:date,issueThrough:date',
-    'librefinance:invoice#duplicateCandidates' => 'invoiceId:i,kind:s,contactId:i,reference:s,issueOn:date,totalMinor:s,afterId:i',
+    'librefinance:invoice#duplicateCandidates' => 'invoiceId:i,kind:s,contactId:i,reference:s,issueOn:date,totalMinor:s,afterId:i,sourceNamespace:s,sourceCompany:s,resource:s,sourceRecordId:s',
+    'librefinance:invoice#originIdentities' => 'sourceNamespace:s!,sourceCompany:s!,resource:s!,sourceRecordId:s!',
     'librefinance_nfse:draft#index' => 'afterId:i',
 ];
 $descriptions = [
@@ -242,6 +245,8 @@ $descriptions = [
     'librefinance:ai#analyze' => 'TaskProcessing: only aggregate totals, read-only, requires human consent; provider may be external.',
     'librefinance:invoice#duplicateCandidates' => 'Read-only advisory candidates in an authorized workspace, kind, party and currency. Match an explicit normalized reference or exact total and issue date within three calendar days; use invoiceId alone to derive evidence from an existing document. Never treats a reference as an origin identity or modifies documents. Returns incomplete evidence separately from no candidate.',
     'librefinance:invoice#issue' => 'Internal commercial issue status only. This is NOT a fiscal authorization.',
+    'librefinance:invoice#recordOriginIdentity' => 'Capability invoice.manage. Atomically and idempotently record one verified origin identity (namespace, company, resource, record ID) for a document of this workspace. Replaying the same mapping returns 200; mapping the identity elsewhere is a 409 conflict. Never merges or modifies documents.',
+    'librefinance:invoice#originIdentities' => 'Capability invoice.read. Exact match by the complete origin identity inside this workspace only. A miss returns 404 and never reveals other workspaces.',
     'librefinance:space#rename' => 'Only the owner may rename an active finance space.',
     'librefinance:space#archive' => 'Owner-only reversible archival. Preserves all accounting records and suspends other access.',
     'librefinance:space#restore' => 'Owner-only restore of an archived finance space and its historical records.',
@@ -836,6 +841,13 @@ foreach ($apps as $app) {
                 'required' => true, 'schema' => ['type' => 'string', 'const' => 'true'],
             ];
             $operation['x-read-only-tools'] = true;
+        }
+        if ($key === 'librefinance:invoice#recordOriginIdentity') {
+            // Replay of an identical mapping is a successful 200; creation stays 201.
+            $operation['responses']['200'] = [
+                'description' => 'Identical mapping already recorded (replay); nothing created',
+                'content' => $operation['responses'][$resultCode]['content'],
+            ];
         }
         if ($key === 'librefinance:ai#analyze') {
             $operation['responses']['503'] = [
