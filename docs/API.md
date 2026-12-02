@@ -269,6 +269,16 @@ disponível e a ausência de sugestões não autoriza criar um novo lançamento.
 
 `GET /spaces/{spaceId}/invoices` aceita `issueFrom` e `issueThrough` como limites inclusivos opcionais em datas ISO gregorianas (`YYYY-MM-DD`). O filtro restringe a data de emissão (`issue_on`) antes da paginação e é combinado com kind, status e cursor. Datas inválidas ou intervalo invertido retornam o erro `invalid_invoice_period` (422).
 
+#### Draft correction and removal
+
+Both operations require the `invoice.manage` capability in the workspace, only apply to documents in `draft` status, and carry the revision the client displayed (`expectedVersion`, the `version` returned by `GET /spaces/{spaceId}/invoices/{invoiceId}`).
+
+- `PUT /spaces/{spaceId}/invoices/{invoiceId}` accepts `expectedVersion`, `contactId`, `issueOn`, `dueOn`, `country`, optional `region`, `lines` and optional `customFields`, validated exactly as on creation (party, dates, currency, lines, tax snapshots). The totals are recomputed from the validated lines. The number, kind and ID never change. The response contains the new `version`. A stale revision returns `invoice_concurrent_change` (409) and invalid data returns 422, both before any write. An audit entry `invoice.draft_updated` is recorded.
+- `DELETE /spaces/{spaceId}/invoices/{invoiceId}?expectedVersion=N` removes the draft from the active worklist. Nothing is physically deleted: the row becomes an audited tombstone (`status` `removed`, audit `invoice.draft_removed`) that keeps its ID, number (which stays reserved), lines and history, and is still readable by ID. Removed documents are excluded from `GET /spaces/{spaceId}/invoices` (including `status=draft` and `status=attention`) and can no longer be edited, issued or removed. Obligation, allocation, journal-claim or settlement evidence blocks removal with `invoice_has_dependents` (409).
+- Issued, partially paid, paid or removed documents are refused with `invoice_not_draft` (409); an unknown actor or workspace follows the usual authorization errors.
+- `POST /spaces/{spaceId}/invoices/{invoiceId}/issue` accepts an optional `expectedVersion`. When supplied, it must equal the draft's current revision (the one the approver reviewed); otherwise `invoice_concurrent_change` (409) is returned and nothing is written. A document that is not a draft when the request starts (removed or otherwise no longer a draft) returns `invoice_not_draft` (409); the status is checked before the revision, so a stale `expectedVersion` does not change that. A removal or edit committed during the request, after the read and before the conditional update, returns `invoice_concurrent_change` (409) and nothing is written. Clients should reload on `invoice_concurrent_change` and retry only if the document is still a draft and the new revision has been reviewed, and stop on `invoice_not_draft`. Issuing creates the obligation once and posts no journal entry. A database lock timeout or deadlock against a competing writer (including PostgreSQL SQLSTATE `55P03`) is reported after rollback as `invoice_concurrent_change`. Omitting it keeps the previous behavior. The detail read (`GET .../invoices/{invoiceId}`) re-checks the header revision after reading lines and custom fields, so it never mixes revisions; if the document keeps changing it returns `invoice_concurrent_change` (409).
+- An issue and an edit or removal of the same draft are serialized by one compare-and-swap on status and version: exactly one can leave the observed revision, so no obligation is duplicated or orphaned and the ledger is not written before issuance.
+
 #### Commercial duplicate candidates (read-only)
 
 `GET /spaces/{spaceId}/invoice-duplicate-candidates` accepts either the
@@ -293,9 +303,28 @@ are not accepted. `incomplete_evidence` is distinct from `no_candidate`.
 candidate is not certification that a document is unique.
 
 `knownDocumentId` identifies only the already stored native document in
-detail mode. The current importer does not persist commercial document
-origin mappings, so `originIdentityStatus` is explicitly `unavailable`.
-Neither a reference nor a possible match asserts a source-system identity.
+detail mode. The native document ID is never an external origin identity.
+
+Optional query parameters `sourceNamespace`, `sourceCompany`, `resource` and
+`sourceRecordId` form the full origin key. They must be supplied all together
+or not at all (otherwise `422 invalid_duplicate_evidence`) and are rejected
+with `invoiceId`. `originIdentityStatus` is:
+
+- `verified_exact`: create mode; the key matches a recorded identity in this
+  workspace. `originMatch` holds `invoiceId` (native ID) and `identity`
+  (external key), kept separate. That document is reported only in
+  `originMatch`, not among the possible duplicates, and the result is shown
+  even when the party or reference evidence is incomplete.
+- `not_found`: a complete key was supplied and no identity matches.
+- `not_supplied`: no key was supplied.
+- `verified` / `unknown`: detail mode; `knownDocumentOrigin` lists the known
+  document's identities, or `unknown` when none is recorded.
+
+Every candidate has `origin` (`status` `verified` or `unknown`, plus
+`identities`), so documents without a recorded identity are explicitly
+unknown-origin. A document number or reference is never an origin identity and
+a possible match never asserts a source-system identity; `contractVersion`
+remains 1 and the new fields are additive.
 No invoice, obligation, settlement, journal, or balance is written or
 deleted. Existing invoice number uniqueness rules remain unchanged.
 

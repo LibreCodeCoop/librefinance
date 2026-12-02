@@ -7714,6 +7714,38 @@
                             "type": "integer",
                             "minimum": 1
                         }
+                    },
+                    {
+                        "name": "sourceNamespace",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "sourceCompany",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "resource",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "sourceRecordId",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "string"
+                        }
                     }
                 ],
                 "security": [
@@ -7996,7 +8028,10 @@
                                         "type": "string"
                                     },
                                     "region": {
-                                        "type": "string"
+                                        "type": [
+                                            "string",
+                                            "null"
+                                        ]
                                     },
                                     "lines": {
                                         "type": "array",
@@ -8026,6 +8061,72 @@
             }
         },
         "/librefinance/api/spaces/{spaceId}/invoices/{invoiceId}": {
+            "delete": {
+                "operationId": "librefinance_invoice_remove",
+                "tags": [
+                    "librefinance"
+                ],
+                "summary": "invoice remove",
+                "description": "Draft-only revisioned removal from the active worklist. The row is kept as an audited tombstone (status removed) with its ID and number; nothing is physically deleted. Refused with invoice_not_draft for issued documents and invoice_has_dependents when obligation, allocation, journal or settlement evidence exists.",
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 1
+                        }
+                    },
+                    {
+                        "name": "invoiceId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 1
+                        }
+                    },
+                    {
+                        "name": "expectedVersion",
+                        "in": "query",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 0
+                        }
+                    }
+                ],
+                "security": [
+                    {
+                        "NextcloudAppPassword": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Successful operation (response schema remains provisional)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/JsonObject"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Authenticated user cannot perform this operation"
+                    },
+                    "404": {
+                        "description": "Company not visible or resource unavailable"
+                    },
+                    "409": {
+                        "description": "State or idempotency conflict"
+                    },
+                    "422": {
+                        "description": "Invalid business inputs"
+                    }
+                }
+            },
             "get": {
                 "operationId": "librefinance_invoice_show",
                 "tags": [
@@ -8080,6 +8181,118 @@
                     },
                     "422": {
                         "description": "Invalid business inputs"
+                    }
+                }
+            },
+            "put": {
+                "operationId": "librefinance_invoice_update",
+                "tags": [
+                    "librefinance"
+                ],
+                "summary": "invoice update",
+                "description": "Draft-only revisioned correction; number, kind and ID never change. Totals are recomputed from validated lines and a stale expectedVersion returns 409 invoice_concurrent_change before any write. Issued documents are refused with invoice_not_draft.",
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 1
+                        }
+                    },
+                    {
+                        "name": "invoiceId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 1
+                        }
+                    }
+                ],
+                "security": [
+                    {
+                        "NextcloudAppPassword": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Successful operation (response schema remains provisional)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/JsonObject"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Authenticated user cannot perform this operation"
+                    },
+                    "404": {
+                        "description": "Company not visible or resource unavailable"
+                    },
+                    "409": {
+                        "description": "State or idempotency conflict"
+                    },
+                    "422": {
+                        "description": "Invalid business inputs"
+                    }
+                },
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "expectedVersion": {
+                                        "type": "integer",
+                                        "minimum": 0
+                                    },
+                                    "contactId": {
+                                        "type": "integer"
+                                    },
+                                    "issueOn": {
+                                        "type": "string",
+                                        "format": "date"
+                                    },
+                                    "dueOn": {
+                                        "type": "string",
+                                        "format": "date"
+                                    },
+                                    "country": {
+                                        "type": "string"
+                                    },
+                                    "region": {
+                                        "type": [
+                                            "string",
+                                            "null"
+                                        ]
+                                    },
+                                    "lines": {
+                                        "type": "array",
+                                        "items": {
+                                            "type": "object"
+                                        }
+                                    },
+                                    "customFields": {
+                                        "type": "object",
+                                        "additionalProperties": true
+                                    }
+                                },
+                                "required": [
+                                    "expectedVersion",
+                                    "contactId",
+                                    "issueOn",
+                                    "dueOn",
+                                    "country",
+                                    "lines"
+                                ],
+                                "additionalProperties": false
+                            }
+                        }
                     }
                 }
             }
@@ -8323,6 +8536,24 @@
                     },
                     "422": {
                         "description": "Invalid business inputs"
+                    }
+                },
+                "requestBody": {
+                    "required": false,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "expectedVersion": {
+                                        "type": "integer",
+                                        "minimum": 0
+                                    }
+                                },
+                                "required": [],
+                                "additionalProperties": false
+                            }
+                        }
                     }
                 }
             }

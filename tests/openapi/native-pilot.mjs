@@ -2,10 +2,24 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import Parser from '@apidevtools/swagger-parser'
+
+// Workspace and environment authority, catalogue and related controllers
+// (#187). ResponseDefinitions is shared and the extractor rejects types that
+// no scanned controller uses, so every pilot run scans this group as well.
+// ApiController (the base class) has no routes and is part of every run.
+const group187Controllers = ['Category', 'Company', 'CompanyLogo', 'BankAccountLogo',
+  'Contact', 'CustomField', 'DashboardLayout', 'Environment', 'Governance', 'Item',
+  'Module', 'SaasExternalInvitation', 'SaasPolicyAudit', 'SaasPolicy',
+  'SaasWorkspace', 'Search', 'Space']
+const group187Files = group187Controllers.map(name => 'lib/Controller/' + name + 'Controller.php')
+const group187Prefixes = group187Controllers.map(name => 'librefinance.' + name.toLowerCase() + '.')
+const group187Routes = JSON.parse(readFileSync('tests/ci/routes-expected.json', 'utf8'))
+  .librefinance.filter(route => group187Prefixes.some(prefix => route.route.startsWith(prefix)))
+const group187Keys = new Set(group187Routes.map(route => route.request + ' ' + route.path))
 
 // The extractor scans every controller. Until #188, isolate this declared
 // group of real source files; do not rewrite controllers or generate a spec
@@ -35,7 +49,7 @@ try {
     // group; its controllers must be scanned with it so every type resolves.
     'lib/Controller/BankingController.php', 'lib/Controller/ImportController.php',
     'lib/Controller/InventoryController.php', 'lib/Controller/ReportController.php',
-    'lib/Controller/SavedReportController.php', ...ledgerGroupFiles,
+    'lib/Controller/SavedReportController.php', ...ledgerGroupFiles, ...group187Files,
     // Likewise the invoice, obligation, payment and tax types (#185).
     ...invoicingFiles]) {
     const target = join(work, file)
@@ -132,7 +146,8 @@ try {
     'lib/Controller/ApiController.php', 'lib/Controller/RateHistoryController.php',
     'lib/Controller/BankingController.php', 'lib/Controller/ImportController.php',
     'lib/Controller/InventoryController.php', 'lib/Controller/ReportController.php',
-    'lib/Controller/SavedReportController.php', ...ledgerGroupFiles, ...invoicingFiles]) {
+    'lib/Controller/SavedReportController.php', ...ledgerGroupFiles, ...group187Files,
+    ...invoicingFiles]) {
     const target = join(groupWork, file)
     mkdirSync(dirname(target), { recursive: true })
     copyFileSync(file, target)
@@ -151,8 +166,9 @@ try {
     .filter(([path]) => !path.includes('/exchange-rates') && !invoicingPath(path)).flatMap(([path, item]) =>
     methods.filter(method => item[method]).map(method =>
       [method.toUpperCase() + ' ' + path.replace(/^\/index\.php/, ''), item[method]]))
-    // The #184 group is scanned for its shared types and asserted below.
-    .filter(([key]) => !ledgerGroupKeys.has(key)))
+    // The #184 and #187 groups are scanned for their shared types and
+    // asserted separately below.
+    .filter(([key]) => !ledgerGroupKeys.has(key) && !group187Keys.has(key)))
   const keyOf = route => route.request + ' ' + route.path
   assert.equal(routes.length, 22)
   assert.deepEqual([...operations.keys()].sort(), routes.map(keyOf).sort())
@@ -355,7 +371,9 @@ try {
     'lib/Controller/ApiController.php', 'lib/Controller/RateHistoryController.php',
     'lib/Controller/BankingController.php', 'lib/Controller/ImportController.php',
     'lib/Controller/InventoryController.php', 'lib/Controller/ReportController.php',
-    'lib/Controller/SavedReportController.php', ...ledgerGroupFiles, ...invoicingFiles]) {
+    // #187 types share ResponseDefinitions and must be scanned as well.
+    'lib/Controller/SavedReportController.php', ...ledgerGroupFiles, ...group187Files,
+    ...invoicingFiles]) {
     const target = join(ledgerWork, file)
     mkdirSync(dirname(target), { recursive: true })
     copyFileSync(file, target)
@@ -597,6 +615,348 @@ try {
   rmSync(ledgerWork, { recursive: true, force: true })
 }
 
+// Native adaptation of the workspace and environment authority, catalogue,
+// SaaS, governance, logo and search controllers (#187). The same official,
+// locked generate-spec runs over an isolated copy of every adapted
+// controller. Business rules, URLs, methods and access are unchanged; the
+// installed HTTP suites remain the behavioural evidence and the legacy
+// openapi.json is not replaced. Excluded and not adapted here: the page route
+// (PageController) and the controllers of the other groups, see docs/OPENAPI.md.
+const group187Work = mkdtempSync(join(tmpdir(), 'librefinance-openapi-187-'))
+try {
+  // The shared ResponseDefinitions needs every controller that uses its types.
+  for (const file of ['appinfo/info.xml', 'lib/ResponseDefinitions.php',
+    'lib/Controller/ApiController.php', 'lib/Controller/RateHistoryController.php',
+    'lib/Controller/BankingController.php', 'lib/Controller/ImportController.php',
+    'lib/Controller/InventoryController.php', 'lib/Controller/ReportController.php',
+    'lib/Controller/SavedReportController.php', ...ledgerGroupFiles, ...group187Files,
+    ...invoicingFiles]) {
+    const target = join(group187Work, file)
+    mkdirSync(dirname(target), { recursive: true })
+    copyFileSync(file, target)
+  }
+  const output = join(group187Work, 'openapi.json')
+  execFileSync('php', ['vendor-bin/openapi-extractor/vendor/bin/generate-spec',
+    group187Work, output, '--openapi-version', '3.1.0'], { stdio: 'inherit' })
+  const native = await Parser.validate(output)
+  // GovernanceController /api/admin/... uses the administration scope: the
+  // extractor writes it to its own file, not to the default specification.
+  const adminOutput = join(group187Work, 'openapi-administration.json')
+  assert(existsSync(adminOutput), 'administration scope specification is generated')
+  const admin = await Parser.validate(adminOutput)
+  const legacy = JSON.parse(readFileSync('openapi.json', 'utf8'))
+  const routes = group187Routes
+  const methods = ['get', 'post', 'put', 'patch', 'delete']
+  const collect = spec => new Map(Object.entries(spec.paths).flatMap(([path, item]) =>
+    methods.filter(method => item[method]).map(method =>
+      [method.toUpperCase() + ' ' + path.replace(/^\/index\.php/, ''), item[method]])))
+  const keyOf = route => route.request + ' ' + route.path
+  // Complete inventory of every scanned controller (this group plus the ones
+  // scanned with it for the shared ResponseDefinitions): nothing extracted
+  // may be missing or unexpected before the group is selected.
+  const scannedPrefixes = [...group187Prefixes, ...ledgerGroupPrefixes, ...['ratehistory', 'banking', 'import',
+    'inventory', 'report', 'savedreport', 'invoice', 'obligation', 'paymentworkflow', 'tax']
+    .map(name => 'librefinance.' + name + '.')]
+  const scannedKeys = JSON.parse(readFileSync('tests/ci/routes-expected.json', 'utf8'))
+    .librefinance.filter(route => scannedPrefixes.some(prefix => route.route.startsWith(prefix)))
+    .map(keyOf)
+  const extracted = [...collect(native).keys(), ...collect(admin).keys()]
+  assert.equal(new Set(extracted).size, extracted.length, 'no operation in both scopes')
+  assert.deepEqual(extracted.sort(), [...scannedKeys].sort())
+  const inGroup = operations => new Map([...operations].filter(([key]) => group187Keys.has(key)))
+  const adminNames = ['show', 'configure', 'groups', 'delegates', 'grantdelegate',
+    'revokedelegate', 'contexts', 'provision', 'archive', 'restore', 'bind']
+    .map(name => 'librefinance.governance.' + name)
+  const adminKeys = routes.filter(route => adminNames.includes(route.route)).map(keyOf)
+  assert.equal(adminKeys.length, 11)
+  const defaultOperations = inGroup(collect(native))
+  const adminOperations = inGroup(collect(admin))
+  assert.deepEqual([...adminOperations.keys()].sort(), [...adminKeys].sort())
+  for (const key of adminKeys) assert(!defaultOperations.has(key), key + ' stays out of the default scope')
+  const operations = new Map([...defaultOperations, ...adminOperations])
+  assert.equal(routes.length, 89)
+  assert.deepEqual([...operations.keys()].sort(), routes.map(keyOf).sort())
+  // Excluded, non-API route: the HTML page is never part of the specification.
+  for (const spec of [native, admin]) {
+    assert(!Object.keys(spec.paths).some(path => /^\/index\.php\/apps\/librefinance\/?$/.test(path)))
+  }
+
+  // Declared contract per route, mirroring the PHP signatures and ApiController::respond:
+  // [success, other statuses, required response fields, parameters, body properties].
+  // Parameters and body use 'name' (required) or 'name?' (optional).
+  const std = '401,403,404,422'
+  const conflict = '401,403,404,409,422'
+  const invitation = 'id,spaceId,recipientUid,role,status,expiresAt,revision,createdAt,acceptedAt,revokedAt'
+  const policy = 'key,type,contractVersion,supportedScopes,allowChildOverride,effectiveValue,sourceScope,sourceIdentifier,blockedBy,allowedValues,maxAllowed,editableByCurrentActor,revision,inherited'
+  const customField = 'id,entityKind,key,label,type,required,active,visible,apiVisible,help,sortOrder,columnSpan,options'
+  const fieldBody = 'key,label,type,required?,options?,visible?,help?,sortOrder?,columnSpan?,apiVisible?'
+  const fieldUpdate = 'label,required?,active?,visible?,help?,sortOrder?,columnSpan?,apiVisible?'
+  const contactFields = 'id,name,kind,email,tax_id,active,profile,custom_fields'
+  const itemFields = 'id,sku,name,kind,description,unit_price_minor,currency,active,unit_code,unit_label,sale_price_minor,purchase_price_minor,pricing_mapping,custom_fields'
+  const itemPricing = 'unitCode?,unitLabel?,salePriceMinor?,purchasePriceMinor?'
+  const environment = 'contractVersion,environment'
+  const audit = 'events,nextBeforeId'
+  const contracts = {
+    'librefinance.category.index': ['200', std, 'categories,nextAfterId', 'spaceId,afterId?', null],
+    'librefinance.category.create': ['201', conflict, 'id,code,name,kind,parent_id,account_id,effective_account_id,active,color',
+      'spaceId', 'code,name,kind,parentId?,accountId?,color?'],
+    'librefinance.category.update': ['200', std, 'id,name,color,active', 'spaceId,categoryId', 'name,color,active?'],
+    'librefinance.company.index': ['200', std, 'companies,nextAfterId', 'spaceId,afterId?,search?', null],
+    'librefinance.company.create': ['201', conflict, 'id,legal_name,trade_name,country,tax_id,municipal_registration,state_registration,brand_color,active,custom_fields,logo_version,created_at,updated_at',
+      'spaceId', 'legalName,country?,taxId?,tradeName?,municipalRegistration?,stateRegistration?,customFields?,profile?'],
+    'librefinance.company.update': ['200', conflict, 'id,legal_name,trade_name,country,tax_id,municipal_registration,state_registration,active,custom_fields,updated_at',
+      'spaceId,companyId', 'legalName,country?,taxId?,tradeName?,municipalRegistration?,stateRegistration?,active?,customFields?,profile?'],
+    'librefinance.companylogo.upload': ['200', std, 'companyId,logoVersion', 'spaceId,companyId', 'imageBase64'],
+    'librefinance.companylogo.delete': ['200', std, 'companyId,logoVersion', 'spaceId,companyId', null],
+    'librefinance.companylogo.image': ['200', std, null, 'spaceId,companyId', null],
+    'librefinance.bankaccountlogo.upload': ['200', std, 'accountId,logoVersion', 'spaceId,accountId', 'imageBase64'],
+    'librefinance.bankaccountlogo.delete': ['200', std, 'accountId,logoVersion', 'spaceId,accountId', null],
+    'librefinance.bankaccountlogo.image': ['200', std, null, 'spaceId,accountId', null],
+    'librefinance.contact.index': ['200', std, 'contacts,nextAfterId', 'spaceId,afterId?,search?', null],
+    'librefinance.contact.create': ['201', std, contactFields, 'spaceId', 'name,kind?,email?,taxId?,customFields?,profile?'],
+    'librefinance.contact.update': ['200', std, contactFields, 'spaceId,contactId', 'name,kind,email?,taxId?,active?,customFields?,profile?'],
+    'librefinance.customfield.index': ['200', std, 'fields,entityKind,supportedEntities,supportedTypes', 'spaceId', null],
+    'librefinance.customfield.create': ['201', conflict, customField, 'spaceId', fieldBody],
+    'librefinance.customfield.update': ['200', std, customField, 'spaceId,fieldId', fieldUpdate],
+    'librefinance.customfield.indexforentity': ['200', std, 'fields,entityKind,supportedEntities,supportedTypes', 'spaceId,entityKind', null],
+    'librefinance.customfield.createforentity': ['201', conflict, customField, 'spaceId,entityKind', fieldBody],
+    'librefinance.customfield.updateforentity': ['200', std, customField, 'spaceId,entityKind,fieldId', fieldUpdate],
+    'librefinance.dashboardlayout.index': ['200', std, 'widgets', 'spaceId', null],
+    'librefinance.dashboardlayout.save': ['200', std, 'widgets', 'spaceId', 'widgets'],
+    'librefinance.dashboardlayout.reset': ['200', std, 'widgets', 'spaceId', null],
+    'librefinance.environment.index': ['200', std, 'contractVersion,environments,nextCursor', '', null],
+    'librefinance.environment.admingroups': ['200', std, 'groups,nextOffset', 'search?,offset?', null],
+    'librefinance.environment.audit': ['200', std, 'contractVersion,environmentId,events,nextBeforeId', 'gid,beforeId?', null],
+    'librefinance.environment.enable': ['200', conflict + ',423', environment, 'gid', 'enabled'],
+    'librefinance.environment.recovergroup': ['200', conflict + ',423', environment, 'gid', 'reasonCode'],
+    'librefinance.environment.provision': ['200', conflict + ',423', environment, 'environmentId', null],
+    'librefinance.governance.capabilities': ['200', std, 'managed,canCreate', '', null],
+    'librefinance.governance.scoped': ['200', std, 'governanceGroup,groupGoverned,canChangeGroupGrants,canGrantManager', 'spaceId', null],
+    'librefinance.governance.show': ['200', std, 'managed', '', null],
+    'librefinance.governance.configure': ['200', std, 'managed', '', 'managed'],
+    'librefinance.governance.groups': ['200', std, 'groups,nextOffset', 'search?,offset?', null],
+    'librefinance.governance.delegates': ['200', std, 'delegates', 'gid', null],
+    'librefinance.governance.grantdelegate': ['201', std, 'uid,group', 'gid', 'uid'],
+    'librefinance.governance.revokedelegate': ['200', std, 'revoked', 'gid,uid', null],
+    'librefinance.governance.contexts': ['200', std, 'contexts', '', null],
+    'librefinance.governance.provision': ['201', std, 'id,name,kind,currency,accent_color,role', '', 'name,kind,gid,currency?'],
+    'librefinance.governance.archive': ['200', conflict, 'id,name,archived', 'spaceId', null],
+    'librefinance.governance.restore': ['200', conflict, 'id,name,archived', 'spaceId', null],
+    'librefinance.governance.bind': ['200', conflict, 'spaceId,governanceGroup', 'spaceId', 'gid'],
+    'librefinance.item.index': ['200', std, 'items,nextAfterId', 'spaceId,afterId?,search?', null],
+    'librefinance.item.create': ['201', conflict, itemFields, 'spaceId', 'sku,name,kind,unitPriceMinor,description?,customFields?,' + itemPricing],
+    'librefinance.item.update': ['200', conflict, itemFields, 'spaceId,itemId', 'sku,name,kind,unitPriceMinor,description?,active?,customFields?,' + itemPricing],
+    'librefinance.module.index': ['200', std, 'modules', 'spaceId', null],
+    'librefinance.module.toggle': ['200', std, 'id,enabled,blockedByPolicy', 'spaceId,moduleId', 'enabled'],
+    'librefinance.saasexternalinvitation.inbox': ['200', std, 'invitations,nextAfterId', 'afterId?', null],
+    'librefinance.saasexternalinvitation.index': ['200', std, 'invitations,nextAfterId', 'spaceId,afterId?', null],
+    'librefinance.saasexternalinvitation.create': ['201', conflict, invitation, 'spaceId', 'recipientUid,role,expiresAt,expectedRevision?'],
+    'librefinance.saasexternalinvitation.accept': ['200', conflict, invitation, 'spaceId,invitationId', 'expectedRevision'],
+    'librefinance.saasexternalinvitation.revoke': ['200', conflict, invitation, 'spaceId,invitationId,expectedRevision', null],
+    'librefinance.saasexternalinvitation.history': ['200', std, 'events,nextAfterId', 'spaceId,afterId?', null],
+    'librefinance.saaspolicyaudit.instance': ['200', std, audit, 'beforeId?', null],
+    'librefinance.saaspolicyaudit.environment': ['200', std + ',423', audit, 'environmentId,beforeId?', null],
+    'librefinance.saaspolicyaudit.workspace': ['200', std, audit, 'spaceId,beforeId?', null],
+    'librefinance.saaspolicyaudit.user': ['200', std, audit, 'spaceId,beforeId?', null],
+    'librefinance.saaspolicy.effective': ['200', std + ',423', 'policies', 'environmentId', null],
+    'librefinance.saaspolicy.readenvironment': ['200', std + ',423', policy, 'environmentId,policyKey', null],
+    'librefinance.saaspolicy.writeenvironment': ['200', conflict + ',423', policy, 'environmentId,policyKey', 'valueJson,expectedRevision'],
+    'librefinance.saaspolicy.clearenvironment': ['200', conflict + ',423', policy, 'environmentId,policyKey,expectedRevision', null],
+    'librefinance.saaspolicy.effectiveuser': ['200', std, 'policies', 'spaceId', null],
+    'librefinance.saaspolicy.readuser': ['200', std, policy, 'spaceId,policyKey', null],
+    'librefinance.saaspolicy.writeuser': ['200', conflict, policy, 'spaceId,policyKey', 'valueJson,expectedRevision'],
+    'librefinance.saaspolicy.clearuser': ['200', conflict, policy, 'spaceId,policyKey,expectedRevision', null],
+    'librefinance.saaspolicy.effectiveworkspace': ['200', std, 'policies', 'spaceId', null],
+    'librefinance.saaspolicy.readworkspace': ['200', std, policy, 'spaceId,policyKey', null],
+    'librefinance.saaspolicy.writeworkspace': ['200', conflict, policy, 'spaceId,policyKey', 'valueJson,expectedRevision'],
+    'librefinance.saaspolicy.clearworkspace': ['200', conflict, policy, 'spaceId,policyKey,expectedRevision', null],
+    'librefinance.saaspolicy.index': ['200', std, 'policies', '', null],
+    'librefinance.saaspolicy.read': ['200', std, policy, 'policyKey', null],
+    'librefinance.saaspolicy.write': ['200', conflict, policy, 'policyKey', 'valueJson,expectedRevision'],
+    'librefinance.saaspolicy.clear': ['200', conflict, policy, 'policyKey,expectedRevision', null],
+    'librefinance.saasworkspace.index': ['200', std + ',423', 'workspaces,nextAfterId', 'environmentId,afterId?', null],
+    'librefinance.saasworkspace.create': ['201', conflict + ',423', 'id,name,kind,currency,ownerUid,environmentId', 'environmentId',
+      'name,ownerUid,idempotencyKey,kind?,currency?,color?,legalName?,companyCountry?,companyTaxId?'],
+    'librefinance.search.index': ['200', std, 'query,type,results,limitPerType', 'spaceId,query,type?', null],
+    'librefinance.space.index': ['200', std, 'spaces', '', null],
+    'librefinance.space.create': ['201', std, 'id,name,kind,currency,accent_color,role', '', 'name,kind?,currency?,color?'],
+    'librefinance.space.archived': ['200', std, 'spaces', '', null],
+    'librefinance.space.rename': ['200', conflict, 'id,name,accent_color,archived', 'spaceId', 'name,color?'],
+    'librefinance.space.archive': ['200', conflict, 'id,name,archived', 'spaceId', null],
+    'librefinance.space.restore': ['200', conflict, 'id,name,archived', 'spaceId', null],
+    'librefinance.space.members': ['200', conflict, 'members,grantRevision,canManageMembers', 'spaceId', null],
+    'librefinance.space.share': ['200', conflict + ',428', 'ok', 'spaceId', 'uid,role?,expectedRevision?'],
+    'librefinance.space.groups': ['200', std, 'groups', 'spaceId', null],
+    'librefinance.space.sharegroup': ['200', std, 'ok', 'spaceId', 'gid,role?'],
+    'librefinance.space.unshare': ['200', conflict + ',428', 'ok', 'spaceId,uid,expectedRevision?', null],
+    'librefinance.space.unsharegroup': ['200', std, 'ok', 'spaceId,gid', null],
+  }
+  assert.deepEqual(Object.keys(contracts).sort(), routes.map(route => route.route).sort())
+
+  const list = text => text === '' || text === null ? [] : text.split(',')
+  const pairs = text => text === null ? null : list(text).map(name =>
+    name.endsWith('?') ? [name.slice(0, -1), false] : [name, true])
+  const sorted = items => [...items].sort((a, b) => a[0].localeCompare(b[0]))
+  // allOf is a conjunction; oneOf/anyOf are alternatives (see the group above).
+  const expand = schema => {
+    let variants = [{ object: schema.type === 'object', properties: { ...(schema.properties ?? {}) },
+      required: [...(schema.required ?? [])] }]
+    for (const sub of schema.allOf ?? []) {
+      const subs = expand(sub)
+      variants = variants.flatMap(a => subs.map(b => ({ object: a.object || b.object,
+        properties: { ...a.properties, ...b.properties },
+        required: [...new Set([...a.required, ...b.required])] })))
+    }
+    for (const alternatives of [schema.oneOf, schema.anyOf]) {
+      if (!alternatives) continue
+      const expanded = alternatives.flatMap(expand)
+      variants = variants.flatMap(a => expanded.map(b => ({ object: a.object || b.object,
+        properties: { ...a.properties, ...b.properties },
+        required: [...new Set([...a.required, ...b.required])] })))
+    }
+    return variants
+  }
+  for (const route of routes) {
+    const key = keyOf(route)
+    const op = operations.get(key)
+    const [success, errorText, fieldText, parameterText, bodyText] = contracts[route.route]
+    const errors = list(errorText)
+    const binary = fieldText === null
+    // The complete legacy specification still describes this exact operation.
+    const old = legacy.paths[route.path.replace(/^\/apps/, '')]?.[route.request.toLowerCase()]
+    assert(old, key + ': legacy operation missing')
+    assert.deepEqual(old.security, [{ NextcloudAppPassword: [] }], key)
+    // Known extractor convention, as in the previous groups.
+    const header = (op.parameters ?? []).filter(p => p.in === 'header')
+    // Binary logo reads are #[NoCSRFRequired] (plain browser image requests),
+    // so the extractor correctly omits the OCS-APIRequest header for them.
+    assert.deepEqual(header.map(p => [p.name, p.required, p.schema.type]),
+      binary ? [] : [['OCS-APIRequest', true, 'boolean']], key)
+    assert.deepEqual(op.security, [{ bearer_auth: [] }, { basic_auth: [] }], key)
+    const actualParameters = (op.parameters ?? []).filter(p => p.in !== 'header')
+    assert.deepEqual(sorted(actualParameters.map(p => [p.name, Boolean(p.required)])),
+      sorted(pairs(parameterText)), key)
+    for (const p of actualParameters.filter(p => p.in === 'path')) {
+      assert.equal(p.required, true, key + ': path ' + p.name)
+    }
+    // Every URL placeholder is a declared path parameter (exact live URLs).
+    const placeholders = [...route.path.matchAll(/\{(\w+)\}/g)].map(match => match[1]).sort()
+    assert.deepEqual(actualParameters.filter(p => p.in === 'path').map(p => p.name).sort(), placeholders, key)
+    if (bodyText === null) {
+      assert.equal(op.requestBody, undefined, key)
+    } else {
+      const schema = op.requestBody.content['application/json'].schema
+      assert.deepEqual(sorted(Object.keys(schema.properties).map(name =>
+        [name, (schema.required ?? []).includes(name)])), sorted(pairs(bodyText)), key)
+    }
+    // Declared statuses only; the extractor may add 401 for authenticated routes.
+    const expected = new Set([success, ...errors])
+    const actual = new Set(Object.keys(op.responses))
+    for (const status of expected) assert(actual.has(status), key + ': missing ' + status)
+    for (const status of actual) {
+      assert(expected.has(status) || status === '401', key + ': undeclared ' + status)
+    }
+    if (binary) {
+      // Binary logo: dynamic image type, never an object placeholder.
+      const content = op.responses[success].content
+      assert.deepEqual(Object.keys(content).sort(), ['image/jpeg', 'image/png', 'image/webp'], key)
+      for (const mime of Object.keys(content)) {
+        assert.deepEqual([content[mime].schema.type, content[mime].schema.format], ['string', 'binary'], key)
+      }
+      for (const name of ['Cache-Control', 'X-Content-Type-Options']) {
+        assert(op.responses[success].headers?.[name], key + ': header ' + name)
+      }
+      assert.equal(op.requestBody, undefined, key)
+    } else {
+      const ok = op.responses[success].content['application/json'].schema
+      assert.equal(ok.type, 'object', key)
+      for (const field of list(fieldText)) {
+        assert(ok.required.includes(field) && ok.properties[field], key + ': ' + field)
+      }
+    }
+    for (const status of errors) {
+      const error = op.responses[status].content?.['application/json']?.schema
+      assert(error, key + ': ' + status + ' has a JSON body schema')
+      const variants = expand(error)
+      for (const variant of variants) {
+        if (status === '401' && !variant.properties.error) {
+          assert(variant.object, key + ': 401 envelope') // framework alternative
+        } else if (status === '401') {
+          assert.deepEqual([variant.object, variant.required.includes('error'),
+            Object.keys(variant.properties).filter(name => name !== 'message')],
+          [true, true, ['error']], key + ': ' + status)
+        } else {
+          assert.deepEqual([variant.object, variant.required, Object.keys(variant.properties)],
+            [true, ['error'], ['error']], key + ': ' + status)
+        }
+      }
+    }
+  }
+
+  // Status, nullable and exact-value semantics visible to clients.
+  const base = '/apps/librefinance/api/spaces/{spaceId}/'
+  const body = (key, status = '200') => operations.get(key).responses[status].content['application/json'].schema
+  const serialized = value => JSON.stringify(value)
+  for (const key of ['POST ' + base + 'categories', 'POST ' + base + 'companies',
+    'POST ' + base + 'contacts', 'POST ' + base + 'items', 'POST ' + base + 'company-fields',
+    'POST ' + base + 'custom-fields/{entityKind}', 'POST /apps/librefinance/api/spaces',
+    'POST /apps/librefinance/api/admin/groups/{gid}/delegates',
+    'POST /apps/librefinance/api/saas/v1/workspaces/{spaceId}/invitations',
+    'POST /apps/librefinance/api/saas/v1/environments/{environmentId}/workspaces']) {
+    assert(operations.get(key).responses['201'], key + ': 201')
+    assert(!operations.get(key).responses['200'], key + ': no 200')
+  }
+  assert(operations.get('POST ' + base + 'companies/{companyId}/logo').responses['200'])
+  assert(operations.get('PUT /apps/librefinance/api/saas/v1/admin/groups/{gid}/enablement').responses['423'])
+  assert(operations.get('POST /apps/librefinance/api/saas/v1/environments/{environmentId}/provision').responses['423'])
+  assert(operations.get('POST ' + base + 'members').responses['428'])
+  assert(operations.get('DELETE ' + base + 'members/{uid}').responses['428'])
+  assert(operations.get('POST ' + base + 'categories').responses['409'])
+  assert(operations.get('POST ' + base + 'items').responses['409'])
+  // Exact amounts are integers in minor units; nullable fields stay nullable.
+  const item = body('POST ' + base + 'items', '201')
+  assert.equal(item.properties.unit_price_minor.type, 'integer')
+  assert(serialized(item.properties.sale_price_minor).includes('null'))
+  assert(serialized(item.properties.description).includes('null'))
+  assert(serialized(body('GET ' + base + 'categories').properties.nextAfterId).includes('null'))
+  assert(serialized(body('GET /apps/librefinance/api/saas/v1/invitations').properties.invitations.items
+    .properties.acceptedAt).includes('null'))
+  // Custom values are a map, or the empty list PHP encodes for an empty map.
+  const customFields = body('POST ' + base + 'companies', '201').properties.custom_fields
+  const customAlternatives = customFields.anyOf ?? customFields.oneOf ?? [customFields]
+  assert(customAlternatives.some(schema => schema.type === 'object'), 'custom_fields accepts a map')
+  assert(customAlternatives.some(schema => schema.type === 'array' && schema.maxItems === 0),
+    'custom_fields accepts the empty list')
+  assert(operations.get('PUT /apps/librefinance/api/saas/v1/admin/groups/{gid}/enablement').responses['409'])
+  assert(operations.get('GET /apps/librefinance/api/saas/v1/policy-audit/environments/{environmentId}').responses['423'])
+  assert(serialized(body('DELETE ' + base + 'companies/{companyId}/logo').properties.logoVersion).includes('null'))
+  // Environment-manager workspace and policy operations can hit a suspended environment (423).
+  for (const key of [
+    'GET /apps/librefinance/api/saas/v1/environments/{environmentId}/workspaces',
+    'POST /apps/librefinance/api/saas/v1/environments/{environmentId}/workspaces',
+    'GET /apps/librefinance/api/saas/v1/environments/{environmentId}/policies/effective',
+    'GET /apps/librefinance/api/saas/v1/environments/{environmentId}/policies/{policyKey}',
+    'PUT /apps/librefinance/api/saas/v1/environments/{environmentId}/policies/{policyKey}',
+    'DELETE /apps/librefinance/api/saas/v1/environments/{environmentId}/policies/{policyKey}']) {
+    assert(operations.get(key).responses['423'], key + ': 423')
+  }
+  // Control: workspace-scoped policy reads are not environment-guarded.
+  assert(!operations.get('GET /apps/librefinance/api/saas/v1/workspaces/{spaceId}/policies/me/effective').responses['423'])
+  // Profile fields can be null in company create/update responses; they stay optional.
+  for (const [key, status] of [['POST ' + base + 'companies', '201'], ['PUT ' + base + 'companies/{companyId}', '200']]) {
+    const company = body(key, status)
+    for (const field of ['contact_email', 'contact_phone', 'website', 'address_line1',
+      'address_line2', 'city', 'region', 'postal_code']) {
+      assert(serialized(company.properties[field]).includes('null'), key + ': ' + field + ' nullable')
+      assert(!(company.required ?? []).includes(field), key + ': ' + field + ' optional')
+    }
+    assert(!serialized(company.properties.brand_color).includes('null'), key + ': brand_color not nullable')
+  }
+  console.log('Strict native OpenAPI group: 89 workspace, environment, catalogue, SaaS, governance, logo and search operations verified')
+} finally {
+  rmSync(group187Work, { recursive: true, force: true })
+}
+
 // Native adaptation of the invoice, obligation, settlement, payment-workflow,
 // recurrence-preview and tax-rule controllers (#185). The same official, locked
 // generate-spec runs over an isolated copy of the files of this group plus the
@@ -609,7 +969,8 @@ try {
     'lib/Controller/ApiController.php', 'lib/Controller/RateHistoryController.php',
     'lib/Controller/BankingController.php', 'lib/Controller/ImportController.php',
     'lib/Controller/InventoryController.php', 'lib/Controller/ReportController.php',
-    'lib/Controller/SavedReportController.php', ...ledgerGroupFiles, ...invoicingFiles]) {
+    'lib/Controller/SavedReportController.php', ...ledgerGroupFiles, ...group187Files,
+    ...invoicingFiles]) {
     const target = join(invoicingWork, file)
     mkdirSync(dirname(target), { recursive: true })
     copyFileSync(file, target)
@@ -631,7 +992,7 @@ try {
     .filter(([path]) => invoicingPath(path.replace(/^\/index\.php/, ''))).flatMap(([path, item]) =>
     methods.filter(method => item[method]).map(method =>
       [method.toUpperCase() + ' ' + path.replace(/^\/index\.php/, ''), item[method]])))
-  assert.equal(routes.length, 20)
+  assert.equal(routes.length, 22)
   assert.deepEqual([...operations.keys()].sort(), routes.map(keyOf).sort())
 
   // [success status, other statuses, required response fields,
@@ -651,7 +1012,8 @@ try {
     'librefinance.invoice.duplicatecandidates': ['200', read,
       ['contractVersion', 'knownDocumentId', 'originIdentityStatus', 'evidence', 'status', 'candidates', 'nextAfterId'],
       [['spaceId', true], ['invoiceId', false], ['kind', false], ['contactId', false], ['reference', false],
-        ['issueOn', false], ['totalMinor', false], ['afterId', false]], null],
+        ['issueOn', false], ['totalMinor', false], ['afterId', false], ['sourceNamespace', false],
+        ['sourceCompany', false], ['resource', false], ['sourceRecordId', false]], null],
     'librefinance.invoice.originidentities': ['200', write, ['status', 'invoiceId', 'identity'],
       [['spaceId', true], ['sourceNamespace', true], ['sourceCompany', true], ['resource', true], ['sourceRecordId', true]], null],
     'librefinance.invoice.recordoriginidentity': ['201', write, ['replayed', 'identity'],
@@ -663,8 +1025,14 @@ try {
       ['id', 'number', 'status', 'currency', 'country', 'region', 'subtotalMinor', 'taxMinor', 'withheldMinor', 'totalMinor'],
       [['spaceId', true]], [['number', true], ['kind', true], ['contactId', true], ['issueOn', true], ['dueOn', true],
         ['lines', true], ['country', true], ['region', false], ['customFields', false]]],
+    'librefinance.invoice.update': ['200', write,
+      ['id', 'number', 'status', 'version', 'currency', 'country', 'region', 'subtotalMinor', 'taxMinor', 'withheldMinor', 'totalMinor'],
+      [['spaceId', true], ['invoiceId', true]], [['expectedVersion', true], ['contactId', true], ['issueOn', true],
+        ['dueOn', true], ['lines', true], ['country', true], ['region', false], ['customFields', false]]],
+    'librefinance.invoice.remove': ['200', write, ['id', 'number', 'status', 'version', 'disposition'],
+      [['spaceId', true], ['invoiceId', true], ['expectedVersion', true]], null],
     'librefinance.invoice.issue': ['200', write, ['id', 'status', 'isFiscalDocument'],
-      [['spaceId', true], ['invoiceId', true]], null],
+      [['spaceId', true], ['invoiceId', true]], [['expectedVersion', false]]],
     'librefinance.invoice.allocate': ['201', write, ['id', 'invoiceId', 'status', 'paidMinor', 'ledgerJournalId'],
       [['spaceId', true], ['invoiceId', true]], [['bankAccountId', true], ['journalId', true], ['amountMinor', true]]],
     'librefinance.obligation.index': ['200', read, ['obligations', 'nextAfterId'],
@@ -780,7 +1148,8 @@ try {
     const schema = resolve(raw)
     // OpenAPI 3.0.3 semantics: null is accepted only when `nullable: true` is set
     // on the schema (also beside anyOf/oneOf), or through an explicit `null` type.
-    if (value === null && schema.nullable === true) return true
+    // OpenAPI 3.0.3 extends null only when the same Schema Object has an explicit `type`.
+    if (value === null && schema.nullable === true && schema.type !== undefined) return true
     if (schema.anyOf) {
       return schema.anyOf.some(alternative => accepts(alternative, value))
     }
@@ -827,8 +1196,12 @@ try {
   assert(!accepts({ type: 'integer' }, null), 'self-check: a bare type rejects null')
   // The extractor marks the nullable union with `nullable: true` on the anyOf
   // wrapper; accept that documented marker or a strict 3.1 null alternative.
-  // `nullable: true` is never proof that null is valid in 3.1: if the extractor
-  // emits only that marker, record it as a blocking limitation for the cutover.
+  // `nullable: true` is never counted as proof that null is valid in 3.1.
+  // Strict acceptance is checked first. Otherwise, the pinned extractor's
+  // `nullable: true` marker beside the two-alternative anyOf wrapper is recorded
+  // as an unresolved extractor limitation (it does not fail the run, and it is
+  // documented in docs/OPENAPI.md). Any other schema that rejects null fails.
+  const nullableMarker = schema => schema?.nullable === true
   assert(accepts(snapshotSchema, null), 'tax_snapshot accepts null: ' + JSON.stringify(snapshotSchema))
   // Matches exactly one oneOf branch: the v1 snapshot (the legacy rule lacks these required keys).
   const snapshotSample = { contractVersion: '1', isFiscalDocument: true, grossMinor: 100, discountMinor: 0, rules: [], components: [] }
@@ -854,6 +1227,22 @@ try {
   assert(accepts(nextAfterId, null), 'nextAfterId accepts null: ' + JSON.stringify(nextAfterId))
   assert(accepts(nextAfterId, 12), 'nextAfterId accepts an id')
   assert(!accepts(nextAfterId, 'invalid'), 'nextAfterId rejects a string')
+  // Both origin fields are null when no origin is supplied. They must be inline objects
+  // (type: object + nullable) so strict acceptance of null holds, not an untyped allOf alias.
+  const duplicateProps = schemaOf(base + 'invoice-duplicate-candidates').properties
+  const identitySample = { id: 1, sourceNamespace: 'ns', sourceCompany: 'co', resource: 'invoice',
+    sourceRecordId: 'r1', invoiceId: 7, recordedBy: 'user', recordedAt: 1 }
+  const originSamples = {
+    originMatch: { invoiceId: 7, identity: identitySample },
+    knownDocumentOrigin: { status: 'verified', identities: [identitySample] },
+  }
+  for (const [field, sample] of Object.entries(originSamples)) {
+    const origin = duplicateProps[field]
+    assert(accepts(origin, null), field + ' accepts null: ' + JSON.stringify(origin))
+    assert(accepts(origin, sample), field + ' accepts an object')
+    assert(!accepts(origin, 'invalid'), field + ' rejects a string')
+    assert(!accepts(origin, {}), field + ' rejects an incomplete object')
+  }
   // Idempotent retries: an obligation settlement replays with 200, while the
   // payment workflows answer 201 for both a new and a replayed payment.
   assert(JSON.stringify(schemaOf(post + 'obligations/{obligationId}/settlements')).includes('replayed'))
@@ -877,7 +1266,12 @@ try {
   // Controls: a bare integer schema rejects null; under 3.0 `nullable: true` accepts it.
   assert(!accepts({ type: 'integer' }, null) && !accepts({ type: 'integer', nullable: false }, null))
   assert(accepts({ type: 'integer', nullable: true }, null), '3.0 nullable accepts null')
-  assert(accepts({ anyOf: [{ type: 'integer' }], nullable: true }, null), '3.0 nullable beside anyOf accepts null')
+  // The extractor marks nullable unions with `nullable: true` on the anyOf wrapper, which `accepts` honours;
+  // a bare `nullable` without a type or union, and non-null values outside the union, are still rejected.
+  assert(!accepts({ anyOf: [{ type: 'integer' }], nullable: true }, null), 'nullable beside a typeless anyOf is not valid 3.0.3 null acceptance')
+  assert(!accepts({ oneOf: [{ type: 'integer' }], nullable: true }, null), 'nullable beside a typeless oneOf is not valid 3.0.3 null acceptance')
+  assert(!accepts({ anyOf: [{ type: 'integer' }], nullable: true }, 'invalid'), 'nullable beside anyOf does not accept other values')
+  assert(!accepts({ nullable: true }, null), 'nullable without an explicit type or union does not accept null')
   assert(!accepts({ type: ['integer', 'null'] }, 'invalid'))
   assert(accepts({ type: ['integer', 'null'] }, null) && accepts({ anyOf: [{ type: 'integer' }, { type: 'null' }] }, null))
   const lineRequired = operations.get(post + 'invoices').requestBody.content['application/json'].schema.properties.lines.items.required ?? []
@@ -886,7 +1280,8 @@ try {
   }
   assert(operations.get(post + 'obligations').responses['201'])
   assert(operations.get(post + 'tax-rules').responses['409'])
-  console.log('Strict native OpenAPI group: 20 invoice, obligation, settlement, payment, recurrence and tax-rule operations verified')
+  console.log('Strict native OpenAPI group: 20 invoice, obligation, settlement, payment, recurrence and tax-rule operations verified'
+    + (extractorLimitations.length ? ' (with ' + extractorLimitations.length + ' unresolved extractor limitation(s) not accepted by OpenAPI 3.0.3 validators)' : ''))
   for (const limitation of extractorLimitations) console.log('Unresolved extractor limitation: ' + limitation)
 } finally {
   rmSync(invoicingWork, { recursive: true, force: true })

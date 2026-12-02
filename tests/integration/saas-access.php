@@ -1504,3 +1504,6 @@ contextCheck('legacy personal workspace denies a managed context', $a, $legacyJo
 contextCheck('legacy context cannot grant a second actor access', $b, $legacyJournal, 'legacy', 404);
 echo 'PASS: synthetic SaaS financial isolation assertions ', $checks, PHP_EOL;
 $t->finish();
+echo 'RESULT|saas-access|database=', \OC::$server->get(\OCP\IDBConnection::class)->getDatabaseProvider(true),
+    '|custom_helper_assertions=', $checks,
+    '|harness_checks=see_ALL_CHECKS_PASSED_line|status=passed', PHP_EOL;

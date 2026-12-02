@@ -205,15 +205,118 @@ também são varridos pelas duas execuções anteriores, porque o arquivo de tip
 (`librefinance.page.index`, HTML) e as rotas dos controllers ainda não
 adaptados, listadas abaixo; nenhuma rota deste grupo é excluída.
 
-Rotas restantes antes da issue #188: `CategoryController`,
-`CompanyController`, `CompanyLogoController`, `BankAccountLogoController`,
-`ContactController`, `CustomFieldController`, `ItemController`,
-`TaxController`, `InvoiceController`, `PaymentWorkflowController`,
-`ObligationController`, `ReconciliationController`, `SearchController`,
-`DashboardLayoutController`, `EnvironmentController`, `ModuleController`,
-`SpaceController`, os controllers SaaS, `AiController`, `McpController` e
-`GovernanceController` (administração). O `openapi.json` público, o
-`tests/openapi/generate.php` e a CI não foram alterados.
+Rotas restantes antes da issue #188 (os controllers de espaço, ambiente e
+cadastros foram adaptados pelo grupo #187 abaixo): `TaxController`,
+`InvoiceController`, `PaymentWorkflowController`, `ObligationController`,
+`ReconciliationController`, `AiController` e `McpController`. O
+`openapi.json` público, o `tests/openapi/generate.php` e a CI não foram
+alterados.
+
+### Grupo nativo: autoridade de espaço e ambiente, cadastros e logos (#187)
+
+Os 17 controllers `CategoryController`, `CompanyController`,
+`CompanyLogoController`, `BankAccountLogoController`, `ContactController`,
+`CustomFieldController`, `DashboardLayoutController`, `EnvironmentController`,
+`GovernanceController`, `ItemController`, `ModuleController`,
+`SaasExternalInvitationController`, `SaasPolicyAuditController`,
+`SaasPolicyController`, `SaasWorkspaceController`, `SearchController` e
+`SpaceController` declaram `#[OpenAPI]` em cada método, PHPDoc de
+parâmetros, status e tipos `LibreFinance<Domínio><Forma>` de
+`lib/ResponseDefinitions.php` (`Category`, `Company`, `Contact`, `Item`,
+`CustomField`, `DashboardLayout`, `Module`, `Search`, `Space`, `Governance`,
+`Environment`, `SaasWorkspace`, `Invitation`, `Policy`, `PolicyAudit`; o erro
+compartilhado continua sendo `LibreFinanceError`). `ApiController` é a classe
+base, não tem rotas e não precisou de mudança. Código executável, URLs,
+métodos, nomes de parâmetros e regras de acesso não mudaram.
+
+As 89 operações do grupo: categorias (3), empresas (3), logo de empresa (3),
+logo de conta bancária (3), contatos (3), campos personalizados (6), layout
+do painel (3), ambientes (6), governança (13), itens (3), módulos (2),
+convites externos (6), auditoria de políticas (4), políticas (16),
+workspaces SaaS (2), busca (1) e espaços (12).
+
+Semânticas preservadas e documentadas:
+
+- As 11 rotas `/api/admin/...` de `GovernanceController` usam
+  `OpenAPI::SCOPE_ADMINISTRATION`; o extrator as grava em
+  `openapi-administration.json`, fora da especificação padrão. As rotas
+  `GET /api/governance/capabilities` e `GET /api/spaces/{spaceId}/governance`
+  ficam no escopo padrão. As rotas `/api/saas/v1/admin/...` de
+  `EnvironmentController` e `SaasPolicyController` permanecem no escopo
+  padrão, conforme o handoff acima (somente `/api/admin/...` é administração);
+  a decisão pode ser revista na issue #188.
+- Criações respondem 201 (categoria, empresa, contato, item, campos
+  personalizados, espaço, workspace SaaS, convite, delegado, contexto
+  gerenciado); os demais sucessos respondem 200 (inclusive upload e remoção
+  de logo, que retornam `{companyId|accountId, logoVersion}`).
+- `GET .../logo` devolve binário (`DataDisplayResponse`, `image/png`,
+  `image/jpeg` ou `image/webp`) com `Cache-Control: private, no-store` e
+  `X-Content-Type-Options: nosniff`; os erros 401/403/404/422 são JSON
+  `{error}`. São as únicas rotas `NoCSRFRequired` do grupo (logo de empresa e
+  de conta bancária); por isso o extractor oficial não emite o cabeçalho
+  `OCS-APIRequest` nelas, e o teste do piloto afirma essa ausência.
+- Na resposta de atualização de empresa, os campos de perfil (`contact_email`,
+  `contact_phone`, `website`, `address_line1/2`, `city`, `region`,
+  `postal_code`) só aparecem quando enviados; foram tipados como opcionais e
+  anuláveis (`?string`), de modo que podem ser omitidos ou devolvidos como
+  `null` quando o valor é limpo. `brand_color` é tipado como opcional e não
+  anulável.
+- Os status vêm de `ApiController::respond` e dos serviços: 409 para
+  conflitos de código, SKU, chave de campo, empresa já existente em
+  workspace SaaS, arquivamento e revisão; 423 (`environment_suspended`) em
+  habilitação, recuperação e ativação de ambiente; 428
+  (`grant_revision_required`) em concessão e revogação de membro.
+- Valores monetários de itens são inteiros em unidades menores
+  (`unit_price_minor`, `sale_price_minor`, `purchase_price_minor`);
+  campos anuláveis (`parent_id`, `description`, `nextAfterId`, `acceptedAt`)
+  continuam anuláveis no esquema.
+- `unitCode`, `unitLabel`, `salePriceMinor` e `purchasePriceMinor` de itens
+  continuam lidos do corpo bruto da requisição (distinção entre ausente,
+  nulo e zero), mas são declarados como parâmetros `mixed` opcionais nas
+  rotas de criação e atualização de item, sem coerção do framework, para o
+  extrator os emitir como propriedades opcionais do corpo. O teste nativo
+  valida essas quatro propriedades nas duas rotas.
+
+O teste `tests/openapi/native-pilot.mjs` executa, em um terceiro diretório
+temporário, o mesmo `generate-spec` travado sobre esses 17 controllers e os
+grupos anteriores (o `ResponseDefinitions.php` é compartilhado, então os
+dois testes anteriores também varrem este grupo e excluem estas rotas das
+suas asserções). Valida: inventário completo de todos os controllers varridos
+(comparado antes de selecionar o grupo; 89 rotas do grupo, incluindo o arquivo
+de administração), parâmetros de caminho, consulta e corpo, status declarados,
+campos obrigatórios, formato de erro `{error}`, cabeçalhos de segurança do
+extrator e a exclusão da rota de página HTML. A suíte HTTP instalada
+(`tests/integration/*.php`) continua sendo a evidência de comportamento.
+
+Limites reais deste grupo:
+
+- Tipos de `custom_fields`: o PHP serializa um mapa vazio como `[]`; o tipo
+  declara `array<string, string|bool|null>` (objeto). Clientes devem aceitar
+  lista vazia.
+- A lista de espaços retorna as colunas de `lf_spaces`; só os campos estáveis
+  (`id`, `name`, `kind`, `role`, `accent_color`, moeda e metadados) estão
+  tipados, as demais colunas internas não são parte do contrato.
+- `nextCursor` de `GET /api/saas/v1/environments` é sempre `null` hoje.
+- O valor efetivo de política é `bool|int|list<string>` conforme o tipo da
+  política (`boolean`, `ceiling`, `allowed_set`).
+- O extrator acrescenta 401 e o cabeçalho `OCS-APIRequest` por convenção
+  própria (como nos grupos anteriores). `ApiController::respond` mapeia
+  `authentication_required` para 401, portanto o 401 declarado é real.
+- Os campos de perfil da empresa (`contact_email`, `contact_phone`,
+  `website`, `address_line1`, `address_line2`, `city`, `region`,
+  `postal_code`) nas respostas de criação e atualização são declarados como
+  opcionais e anuláveis (`?string`): o serviço omite a chave quando o perfil
+  não a envia e pode devolver `null` quando o cliente a limpa
+  explicitamente. `brand_color` é opcional e não anulável. O teste do piloto
+  afirma ambos os contratos.
+- `PUT .../admin/groups/{gid}/enablement` declara 409 (alteração
+  concorrente ao suspender), conforme o controller.
+- Nenhuma rota nova foi criada; `routes-expected.json` e o `openapi.json`
+  público não foram alterados. As rotas restantes do inventário
+  (`AiController`, `FiscalPeriodController`, `InvoiceController`,
+  `McpController`, `ObligationController`, `PaymentWorkflowController`,
+  `ReconciliationController`, `TaxController` e `PageController`, esta
+  última HTML e excluída) pertencem a outros grupos.
 
 Nas issues #184 a #187, adaptar os controllers e tipos de cada domínio
 e validar os grupos com o extrator oficial. Usar os escopos nativos,
@@ -360,13 +463,13 @@ envelope de erro compartilhado). URLs, verbos, nomes de requisição,
 autorização e corpos de resposta não mudaram; o `openapi.json` completo e
 a CI atual permanecem intactos até o corte da #188.
 
-Inventário (20 operações, comparado a `tests/ci/routes-expected.json` por
+Inventário (22 operações, comparado a `tests/ci/routes-expected.json` por
 `tests/openapi/native-pilot.mjs`, que executa o `generate-spec` travado
 sobre uma cópia isolada dos arquivos do grupo):
 
 | Controller | Operações |
 | --- | --- |
-| `InvoiceController` | `GET invoices`, `GET invoice-duplicate-candidates`, `GET invoices/{invoiceId}`, `POST invoices` (201), `POST invoices/{invoiceId}/issue`, `POST invoices/{invoiceId}/allocations` (201), `POST invoices/{invoiceId}/origin-identity` (201; 200 em reexecução idêntica), `GET invoice-origin-identities` |
+| `InvoiceController` | `GET invoices`, `GET invoice-duplicate-candidates`, `GET invoices/{invoiceId}`, `POST invoices` (201), `PUT invoices/{invoiceId}` (rascunho revisionado; 409 para revisão defasada), `DELETE invoices/{invoiceId}` (remoção auditada de rascunho), `POST invoices/{invoiceId}/issue` (`expectedVersion` opcional no corpo), `POST invoices/{invoiceId}/allocations` (201), `POST invoices/{invoiceId}/origin-identity` (201; 200 em reexecução idêntica), `GET invoice-origin-identities` |
 | `ObligationController` | `GET obligations`, `GET obligations/{obligationId}`, `GET .../recurrence-preview`, `POST obligations` (201), `POST .../settlements` (201; 200 em reexecução idempotente), `POST .../cancel`, `GET .../settlements` |
 | `PaymentWorkflowController` | `POST invoices/{invoiceId}/cash-payments`, `POST obligations/{obligationId}/cash-payments`, `POST obligations/{obligationId}/existing-journal-payments` (todas 201, inclusive em reexecução) |
 | `TaxController` | `GET tax-rules`, `POST tax-rules` (201) |
@@ -394,9 +497,11 @@ Limites reais deste grupo (comportamento atual preservado, não alterado):
 - As duas operações de identidade de origem são mais novas que o
   `openapi.json` completo e existem apenas na especificação nativa até o corte.
 - Os identificadores bancários de `LibreFinanceAccountCreated` e
-  `LibreFinanceAccountUpdated` são apenas opcionais (o extrator rejeita
-  "anulável e não obrigatório"); o servidor omite a chave quando não enviada
-  e devolve `null` se enviada vazia.
+  `LibreFinanceAccountUpdated` permanecem opcionais **e anuláveis**
+  (`institution_name?: ?string` etc.), como na `main`: o servidor omite a chave
+  quando não enviada e devolve `null` se enviada vazia. O contrato não foi
+  estreitado para silenciar avisos. O extrator v1.9.1 emite avisos para campos
+  opcionais anuláveis, mas isso não faz a geração falhar.
 - As permissões por capacidade (`invoice.*`, `obligations.*`,
   `invoices.tax.manage`) continuam aplicadas somente nos serviços; os
   textos 403 apenas as descrevem.
@@ -408,11 +513,29 @@ Limites reais deste grupo (comportamento atual preservado, não alterado):
   rejeita "nullable e não obrigatório" simultaneamente. O `native-pilot.mjs`
   (extraído como OpenAPI 3.0.3) afirma que as chaves continuam opcionais,
   aceitam valores válidos e rejeitam inválidos.
-- Nulabilidade: este grupo é extraído como OpenAPI 3.0.3, dialeto em que o
-  `nullable: true` emitido pelo extrator é válido. O `native-pilot.mjs`
-  valida valores concretos: `null` e um valor válido são aceitos e uma string
-  é rejeitada em `tax_snapshot` e `nextAfterId`; o teste falha se `null` não
-  for representável.
+- Nulabilidade: este grupo é extraído como OpenAPI 3.0.3, dialeto em que
+  `nullable: true` só acrescenta `null` quando o mesmo Schema Object declara
+  `type`. `nextAfterId` é representável (`type` + `nullable`). Em
+  `tax_snapshot` (`LibreFinanceTaxRule|LibreFinanceTaxSnapshot|null`), o extrator
+  emitia `nullable: true` ao lado de um `anyOf` sem `type`, que validadores
+  3.0.3 não aceitam. A declaração agora é
+  `LibreFinanceNullableTaxRule|LibreFinanceTaxSnapshot`, onde
+  `LibreFinanceNullableTaxRule` repete inline o formato de
+  `LibreFinanceTaxRule` seguido de `|null` (um alias referenciado seria
+  embrulhado em `allOf` sem `type`). O extrator emite então `type: object` +
+  `nullable: true` em uma alternativa, e o `native-pilot.mjs` exige aceitação
+  estrita de `null` nos dois campos, sem tratar o marcador `nullable` como
+  prova. O envelope JSON público não muda. Custo: o formato da regra fiscal
+  está duplicado em `LibreFinanceTaxRule` e `LibreFinanceNullableTaxRule` e
+  precisa ser mantido em sincronia. Uma string continua rejeitada em ambos os
+  campos.
+- Contas (`LibreFinanceAccountCreated`/`Updated`): os campos bancários
+  (`iban`, `institution_name`, `institution_code`, `branch_number`,
+  `account_number`, `account_type`, `swift_bic`) só aparecem quando enviados e
+  um valor vazio é normalizado para `null` por `LedgerService`. O contrato os
+  anuncia como `?string` opcional, preservando esse `null`. Limitação real: o
+  extrator v1.9.1 avisa sobre "nullable e opcional" e pode não representar a
+  combinação de forma estrita; isso é registrado, não contornado.
 - Evidência comportamental: os status e corpos vêm das suítes HTTP já
   instaladas do domínio e do mapa de erros de cada controller. Esta
   mudança não as reexecutou.

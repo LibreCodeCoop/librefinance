@@ -426,7 +426,8 @@ $lookup = static fn(array $fields): string => $dupBase . '/invoice-duplicate-can
 $t->checkModule('same reference is advisory, not an origin identity', $a, $app, 'GET',
     $lookup($evidence), null, 200, static fn(array $v): bool =>
         $v['status'] === 'candidates' && $v['knownDocumentId'] === null
-        && $v['originIdentityStatus'] === 'unavailable'
+        && $v['originIdentityStatus'] === 'not_supplied' && $v['originMatch'] === null
+        && $v['candidates'][0]['origin'] === ['status' => 'unknown', 'identities' => []]
         && array_column($v['candidates'], 'id') === [$original['id'], $near['id']]
         && $v['candidates'][0]['classification'] === 'possible_duplicate'
         && $v['candidates'][0]['matchReasons'] === ['same_reference', 'same_total', 'same_issue_date']
@@ -506,7 +507,65 @@ $readState = static function () use ($t, $a, $app, $dupBase, $original): array {
         'obligations' => $t->request($a, 'GET', $dupBase . '/obligations'),
     ];
 };
+// Origin identities are recorded through the native endpoint before the
+// before/after snapshot; identity and native document ID stay separate.
+$originKey = ['sourceNamespace' => 'erp', 'sourceCompany' => 'COMP-1', 'resource' => 'bill',
+    'sourceRecordId' => 'SRC-100'];
+$recordedOrigin = $t->checkModule('record origin identity of the original', $a, $app, 'POST',
+    $dupBase . '/invoices/' . $original['id'] . '/origin-identity', $originKey, 201);
+$t->checkModule('record origin identity of the other supplier document', $a, $app, 'POST',
+    $dupBase . '/invoices/' . $unrelated['id'] . '/origin-identity',
+    array_replace($originKey, ['sourceRecordId' => 'SRC-200']), 201);
 $beforeReview = $readState();
+$t->checkModule('exact origin match is verified and separate from possible duplicates', $a, $app, 'GET',
+    $lookup($evidence + $originKey), null, 200, static fn(array $v): bool =>
+        $v['originIdentityStatus'] === 'verified_exact'
+        && $v['originMatch']['invoiceId'] === $original['id']
+        && $v['originMatch']['identity']['sourceRecordId'] === 'SRC-100'
+        && $v['originMatch']['identity']['id'] === $recordedOrigin['identity']['id']
+        && !in_array($original['id'], array_column($v['candidates'], 'id'), true)
+        && $v['candidates'][0]['classification'] === 'possible_duplicate'
+        && $v['candidates'][0]['origin'] === ['status' => 'unknown', 'identities' => []]);
+$t->checkModule('exact origin match is not hidden by incomplete evidence', $a, $app, 'GET',
+    $lookup($originKey), null, 200, static fn(array $v): bool =>
+        $v['originIdentityStatus'] === 'verified_exact' && $v['status'] === 'no_candidate'
+        && $v['originMatch']['invoiceId'] === $original['id']);
+foreach (['sourceCompany' => 'COMP-2', 'sourceNamespace' => 'other', 'resource' => 'invoice',
+    'sourceRecordId' => 'SRC-101'] as $part => $wrong) {
+    $t->checkModule('wrong origin ' . $part . ' is not found', $a, $app, 'GET',
+        $lookup($evidence + array_replace($originKey, [$part => $wrong])), null, 200,
+        static fn(array $v): bool => $v['originIdentityStatus'] === 'not_found'
+            && $v['originMatch'] === null && $v['candidates'] !== []
+            && $v['candidates'][0]['classification'] === 'possible_duplicate');
+}
+$t->checkModule('same reference of a different supplier stays possible only', $a, $app, 'GET',
+    $lookup(array_replace($evidence, ['contactId' => (int)$otherParty['id']]) + $originKey), null, 200,
+    static fn(array $v): bool => $v['originIdentityStatus'] === 'verified_exact'
+        && array_column($v['candidates'], 'id') === [$unrelated['id']]
+        && $v['candidates'][0]['origin']['status'] === 'verified'
+        && $v['candidates'][0]['origin']['identities'][0]['sourceRecordId'] === 'SRC-200');
+$t->checkModule('partial origin key rejected', $a, $app, 'GET',
+    $lookup($evidence + ['sourceNamespace' => 'erp', 'sourceCompany' => 'COMP-1']), null, 422,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'invalid_duplicate_evidence');
+$t->checkModule('origin key rejected in detail mode', $a, $app, 'GET',
+    $lookup(['invoiceId' => $original['id']] + $originKey), null, 422,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'invalid_duplicate_evidence');
+$t->checkModule('detail mode reports verified origin of the known document', $a, $app, 'GET',
+    $lookup(['invoiceId' => $original['id']]), null, 200, static fn(array $v): bool =>
+        $v['originIdentityStatus'] === 'verified'
+        && $v['knownDocumentOrigin']['identities'][0]['sourceRecordId'] === 'SRC-100');
+$t->checkModule('detail mode reports unknown origin without identity', $a, $app, 'GET',
+    $lookup(['invoiceId' => $distinct['id']]), null, 200, static fn(array $v): bool =>
+        $v['originIdentityStatus'] === 'unknown'
+        && $v['knownDocumentOrigin'] === ['status' => 'unknown', 'identities' => []]);
+$t->checkModule('outsider denied origin-key lookup', $b, $app, 'GET',
+    $lookup($evidence + $originKey), null, 404);
+$t->checkModule('origin match cursor spans more than 50 candidates', $a, $app, 'GET',
+    $lookup(array_replace($evidence, ['contactId' => (int)$party['id']])
+        + array_replace($originKey, ['sourceRecordId' => 'SRC-200'])), null, 200,
+    static fn(array $v): bool => $v['originIdentityStatus'] === 'verified_exact'
+        && $v['originMatch']['invoiceId'] === $unrelated['id']
+        && count($v['candidates']) === 50 && $v['nextAfterId'] !== null);
 $page1 = $t->checkModule('duplicate lookup filters before stable 50-row pagination', $a, $app, 'GET',
     $lookup($evidence), null, 200, static fn(array $v): bool =>
         array_column($v['candidates'], 'id') === array_slice($expectedIds, 0, 50)
@@ -724,4 +783,189 @@ $t->checkModule('issued invoice keeps exact totals and status', $a, $app, 'GET',
     static fn(array $v): bool => $v['invoice']['total_minor'] === 12000 && $v['invoice']['paid_minor'] === 12000
         && $v['invoice']['status'] === 'paid' && $v['invoice']['origin']['status'] === 'verified');
 $t->checkModule('invoice number uniqueness still enforced', $a, $app, 'POST', $base . '/invoices', $invoicePayload, 409);
+
+// HTTP draft correction and removal (real routes, controller mapping and server authorization).
+$journalCount = static fn(): int => count($t->check('count journals', $a, 'GET',
+    $base . '/journals', null, 200)['journals'] ?? []);
+$journalsBefore = $journalCount();
+$obligationsBeforeHttp = $obligationCount();
+// Stable id-ordered row snapshots so a changed amount or posting is detected even at equal counts.
+$rowSnapshot = static function (string $label, string $path, string $key) use ($t, $a, $base): string {
+    $rows = ($key === 'obligations'
+        ? $t->checkModule($label, $a, 'librefinance_obligations', 'GET', $base . $path, null, 200)
+        : $t->check($label, $a, 'GET', $base . $path, null, 200))[$key] ?? [];
+    usort($rows, static fn(array $x, array $y): int => (int)($x['id'] ?? 0) <=> (int)($y['id'] ?? 0));
+    return json_encode($rows, JSON_THROW_ON_ERROR);
+};
+$journalSnapshotBefore = $rowSnapshot('journal snapshot before', '/journals', 'journals');
+$obligationSnapshotBefore = $rowSnapshot('obligation snapshot before', '/obligations', 'obligations');
+$httpLines = [['description' => 'HTTP corrected', 'quantity' => 2, 'unitPriceMinor' => 6000,
+    'taxRuleId' => (int)$vat['id']]];
+$putBody = static fn(int $version, array $extra = []): array => array_replace([
+    'expectedVersion' => $version, 'contactId' => $cId, 'issueOn' => $date,
+    'dueOn' => '2026-12-22', 'country' => 'GB', 'lines' => $httpLines], $extra);
+$httpDraft = $t->checkModule('create draft for HTTP correction', $a, $app, 'POST', $base . '/invoices',
+    array_replace($invoicePayload, ['number' => 'HTTP-' . $tag]), 201);
+$hid = (int)$httpDraft['id'];
+$t->checkModule('HTTP update recomputes total from validated lines', $a, $app, 'PUT',
+    $base . '/invoices/' . $hid, $putBody(0), 200, static fn(array $v): bool =>
+        $v['totalMinor'] === 14400 && $v['subtotalMinor'] === 12000 && $v['taxMinor'] === 2400
+        && $v['version'] === 1 && $v['status'] === 'draft' && $v['id'] === $hid);
+$t->checkModule('HTTP stale revision returns conflict', $a, $app, 'PUT', $base . '/invoices/' . $hid,
+    $putBody(0, ['dueOn' => '2026-12-23']), 409, static fn(array $v): bool =>
+        ($v['error'] ?? null) === 'invoice_concurrent_change');
+$t->checkModule('HTTP stale revision wrote nothing', $a, $app, 'GET', $base . '/invoices/' . $hid,
+    null, 200, static fn(array $v): bool => $v['invoice']['due_on'] === '2026-12-22'
+        && $v['invoice']['version'] === 1);
+$t->checkModule('HTTP invalid line rejected before write', $a, $app, 'PUT', $base . '/invoices/' . $hid,
+    $putBody(1, ['lines' => [['description' => '', 'quantity' => 1, 'unitPriceMinor' => 1]]]), 422,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'invalid_invoice_lines');
+$t->checkModule('HTTP unauthorized actor cannot update', $b, $app, 'PUT', $base . '/invoices/' . $hid,
+    $putBody(1), 404);
+$t->checkModule('HTTP unauthorized actor cannot remove', $b, $app, 'DELETE',
+    $base . '/invoices/' . $hid . '?expectedVersion=1', null, 404);
+$t->checkModule('HTTP issued invoice cannot be updated', $a, $app, 'PUT',
+    $base . '/invoices/' . $invoiceId, $putBody(1), 409, static fn(array $v): bool =>
+        ($v['error'] ?? null) === 'invoice_not_draft');
+$t->checkModule('HTTP issued invoice cannot be removed', $a, $app, 'DELETE',
+    $base . '/invoices/' . $invoiceId . '?expectedVersion=1', null, 409, static fn(array $v): bool =>
+        ($v['error'] ?? null) === 'invoice_not_draft');
+$t->checkModule('HTTP paid invoice remains paid', $a, $app, 'GET', $base . '/invoices/' . $invoiceId,
+    null, 200, static fn(array $v): bool => $v['invoice']['status'] === 'paid'
+        && (int)$v['invoice']['total_minor'] === 12000);
+$t->checkModule('HTTP stale removal conflicts', $a, $app, 'DELETE',
+    $base . '/invoices/' . $hid . '?expectedVersion=0', null, 409, static fn(array $v): bool =>
+        ($v['error'] ?? null) === 'invoice_concurrent_change');
+$t->checkModule('HTTP removal creates tombstone', $a, $app, 'DELETE',
+    $base . '/invoices/' . $hid . '?expectedVersion=1', null, 200, static fn(array $v): bool =>
+        $v['status'] === 'removed' && $v['id'] === $hid && $v['version'] === 2
+        && $v['disposition'] === 'tombstone');
+$t->checkModule('tombstone keeps stable identity and number', $a, $app, 'GET', $base . '/invoices/' . $hid,
+    null, 200, static fn(array $v): bool => $v['invoice']['status'] === 'removed'
+        && $v['invoice']['number'] === strtoupper('HTTP-' . $tag) && count($v['lines']) === 1);
+$t->checkModule('removed draft leaves active worklist', $a, $app, 'GET', $base . '/invoices?status=draft',
+    null, 200, static fn(array $v): bool => count(array_filter($v['invoices'],
+        static fn(array $r): bool => (int)$r['id'] === $hid)) === 0);
+$t->checkModule('removed draft leaves unfiltered list', $a, $app, 'GET',
+    $base . '/invoices', null, 200, static fn(array $v): bool =>
+        count(array_filter($v['invoices'], static fn(array $r): bool => (int)$r['id'] === $hid)) === 0);
+$t->checkModule('removed draft leaves unfiltered and attention lists', $a, $app, 'GET',
+    $base . '/invoices?status=attention', null, 200, static fn(array $v): bool =>
+        count(array_filter($v['invoices'], static fn(array $r): bool => (int)$r['id'] === $hid)) === 0);
+$t->checkModule('malformed expectedVersion is rejected before removal', $a, $app, 'DELETE',
+    $base . '/invoices/' . $hid . '?expectedVersion=invalid', null, 422, static fn(array $v): bool =>
+        ($v['error'] ?? null) === 'invalid_expected_version');
+$t->checkModule('explicit null expectedVersion is rejected on issue', $a, $app, 'POST',
+    $base . '/invoices/' . $hid . '/issue', ['expectedVersion' => null], 422, static fn(array $v): bool =>
+        ($v['error'] ?? null) === 'invalid_expected_version');
+$invalidRevision = static fn(array $v): bool => ($v['error'] ?? null) === 'invalid_expected_version';
+$t->checkModule('PUT without expectedVersion is 422', $a, $app, 'PUT', $base . '/invoices/' . $hid,
+    array_diff_key($putBody(1), ['expectedVersion' => true]), 422, $invalidRevision);
+$t->checkModule('PUT with null expectedVersion is 422', $a, $app, 'PUT', $base . '/invoices/' . $hid,
+    array_replace($putBody(1), ['expectedVersion' => null]), 422, $invalidRevision);
+$t->checkModule('PUT with negative expectedVersion is 422', $a, $app, 'PUT', $base . '/invoices/' . $hid,
+    array_replace($putBody(1), ['expectedVersion' => -1]), 422, $invalidRevision);
+$t->checkModule('PUT with non-numeric expectedVersion is 422', $a, $app, 'PUT', $base . '/invoices/' . $hid,
+    array_replace($putBody(1), ['expectedVersion' => 'abc']), 422, $invalidRevision);
+$t->checkModule('DELETE without expectedVersion is 422', $a, $app, 'DELETE',
+    $base . '/invoices/' . $hid, null, 422, $invalidRevision);
+$t->checkModule('DELETE with negative expectedVersion is 422', $a, $app, 'DELETE',
+    $base . '/invoices/' . $hid . '?expectedVersion=-1', null, 422, $invalidRevision);
+$t->checkModule('removed draft cannot be issued', $a, $app, 'POST', $base . '/invoices/' . $hid . '/issue',
+    null, 409, static fn(array $v): bool => ($v['error'] ?? null) === 'invoice_not_draft');
+$t->checkModule('removed draft cannot be updated', $a, $app, 'PUT', $base . '/invoices/' . $hid,
+    $putBody(2), 409, static fn(array $v): bool => ($v['error'] ?? null) === 'invoice_not_draft');
+$t->checkModule('removed draft cannot be removed again', $a, $app, 'DELETE',
+    $base . '/invoices/' . $hid . '?expectedVersion=2', null, 409);
+$t->checkModule('removed number remains reserved', $a, $app, 'POST', $base . '/invoices',
+    array_replace($invoicePayload, ['number' => 'HTTP-' . $tag]), 409);
+$t->record('draft correction and removal leave ledger and obligations unchanged',
+    $journalCount() === $journalsBefore && $obligationCount() === $obligationsBeforeHttp
+    && $rowSnapshot('journal snapshot after', '/journals', 'journals') === $journalSnapshotBefore
+    && $rowSnapshot('obligation snapshot after', '/obligations', 'obligations') === $obligationSnapshotBefore,
+    'unchanged');
+// Issue-versus-edit and issue-versus-delete races: serialized outcomes, never a duplicate or orphan.
+$linkedFor = static fn(int $invoice): int => count(array_filter($t->checkModule('linked obligations', $a,
+    'librefinance_obligations', 'GET', $base . '/obligations', null, 200)['obligations'] ?? [],
+    static fn(array $row): bool => ($row['linkedInvoiceId'] ?? null) === $invoice));
+$linkedAmountsFor = static fn(int $invoice): array => array_values(array_map(
+    static fn(array $row): int => (int)$row['amount_minor'],
+    array_filter($t->checkModule('linked obligation amounts', $a,
+        'librefinance_obligations', 'GET', $base . '/obligations', null, 200)['obligations'] ?? [],
+        static fn(array $row): bool => ($row['linkedInvoiceId'] ?? null) === $invoice)));
+// Every obligation row (linked or not) so an extra unlinked orphan is also detected.
+$obligationRows = static fn(): array => $t->checkModule('all obligations snapshot', $a,
+    'librefinance_obligations', 'GET', $base . '/obligations', null, 200)['obligations'] ?? [];
+$obligationIds = static fn(): array => array_map(static fn(array $row): int => (int)$row['id'], $obligationRows());
+$newObligations = static fn(array $before): array => array_values(array_filter($obligationRows(),
+    static fn(array $row): bool => !in_array((int)$row['id'], $before, true)));
+// Amounts of the obligations created since a snapshot that are linked to the given invoice.
+$newLinkedAmounts = static fn(array $before, int $invoice): array => array_values(array_map(
+    static fn(array $row): int => (int)$row['amount_minor'],
+    array_filter($newObligations($before),
+        static fn(array $row): bool => ($row['linkedInvoiceId'] ?? null) === $invoice)));
+$raceEdit = $t->checkModule('create draft for issue/edit race', $a, $app, 'POST', $base . '/invoices',
+    array_replace($invoicePayload, ['number' => 'RACE-E-' . $tag]), 201);
+$re = (int)$raceEdit['id'];
+$obligationsBeforeEditRace = $obligationIds();
+[$editResult, $issueResult] = $t->parallel(
+    ['user' => $a, 'method' => 'PUT', 'path' => $base . '/invoices/' . $re, 'data' => $putBody(0), 'module' => $app],
+    ['user' => $a, 'method' => 'POST', 'path' => $base . '/invoices/' . $re . '/issue', 'data' => null, 'module' => $app],
+);
+$finalRace = $t->checkModule('race document readable', $a, $app, 'GET', $base . '/invoices/' . $re, null, 200);
+$t->record('issue versus edit has a serialized outcome without duplicate obligation',
+    ($issueResult['code'] === 200 && in_array($editResult['code'], [200, 409], true)
+        && $finalRace['invoice']['status'] === 'issued'
+        && ($editResult['code'] === 200
+            ? $finalRace['invoice']['total_minor'] === 14400 && $finalRace['invoice']['version'] === 2
+            : $finalRace['invoice']['version'] === 1
+                && $finalRace['invoice']['total_minor'] === 12000)
+        && $linkedFor($re) === 1
+        && $linkedAmountsFor($re) === [$editResult['code'] === 200 ? 14400 : 12000]
+        && count($newObligations($obligationsBeforeEditRace)) === 1
+        && $newLinkedAmounts($obligationsBeforeEditRace, $re) === [$editResult['code'] === 200 ? 14400 : 12000])
+    // Permitted outcome: the edit committed first and the stale issuance was rejected.
+    || ($editResult['code'] === 200 && $issueResult['code'] === 409
+        && ($issueResult['body']['error'] ?? null) === 'invoice_concurrent_change'
+        && $finalRace['invoice']['status'] === 'draft'
+        && $finalRace['invoice']['version'] === 1
+        && $finalRace['invoice']['total_minor'] === 14400
+        && $linkedFor($re) === 0
+        && $newObligations($obligationsBeforeEditRace) === []),
+    'edit ' . $editResult['code'] . ' issue ' . $issueResult['code'], $finalRace);
+$raceDelete = $t->checkModule('create draft for issue/delete race', $a, $app, 'POST', $base . '/invoices',
+    array_replace($invoicePayload, ['number' => 'RACE-D-' . $tag]), 201);
+$rd = (int)$raceDelete['id'];
+$obligationsBeforeDeleteRace = $obligationIds();
+[$deleteResult, $issueResult2] = $t->parallel(
+    ['user' => $a, 'method' => 'DELETE', 'path' => $base . '/invoices/' . $rd . '?expectedVersion=0', 'data' => null, 'module' => $app],
+    ['user' => $a, 'method' => 'POST', 'path' => $base . '/invoices/' . $rd . '/issue', 'data' => null, 'module' => $app],
+);
+$finalDelete = $t->checkModule('delete race document readable', $a, $app, 'GET', $base . '/invoices/' . $rd, null, 200);
+$deleteWon = $deleteResult['code'] === 200;
+$t->record('issue versus delete has exactly one winner and no orphaned obligation',
+    ($deleteWon xor $issueResult2['code'] === 200)
+        && ($deleteWon ? $issueResult2['code'] === 409 && $finalDelete['invoice']['status'] === 'removed'
+            && $linkedFor($rd) === 0 && $newObligations($obligationsBeforeDeleteRace) === []
+            : $deleteResult['code'] === 409 && $finalDelete['invoice']['status'] === 'issued'
+            && $linkedFor($rd) === 1 && count($newObligations($obligationsBeforeDeleteRace)) === 1
+            && $newLinkedAmounts($obligationsBeforeDeleteRace, $rd) === [12000]),
+    'delete ' . $deleteResult['code'] . ' issue ' . $issueResult2['code'], $finalDelete);
+// Confirmation bound to the reviewed revision: a correction committed after review blocks issuance.
+$bound = $t->checkModule('create draft for revision-bound issue', $a, $app, 'POST', $base . '/invoices',
+    array_replace($invoicePayload, ['number' => 'BOUND-' . $tag]), 201);
+$bid = (int)$bound['id'];
+$t->checkModule('correction commits after review', $a, $app, 'PUT', $base . '/invoices/' . $bid,
+    $putBody(0), 200, static fn(array $v): bool => $v['version'] === 1);
+$t->checkModule('issue with the reviewed stale revision conflicts', $a, $app, 'POST',
+    $base . '/invoices/' . $bid . '/issue', ['expectedVersion' => 0], 409,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'invoice_concurrent_change');
+$t->checkModule('stale-revision issue left draft untouched and unlinked', $a, $app, 'GET',
+    $base . '/invoices/' . $bid, null, 200, static fn(array $v): bool =>
+        $v['invoice']['status'] === 'draft' && $v['invoice']['version'] === 1
+        && $v['obligationId'] === null && $linkedFor($bid) === 0);
+$t->checkModule('issue with the current revision succeeds', $a, $app, 'POST',
+    $base . '/invoices/' . $bid . '/issue', ['expectedVersion' => 1], 200,
+    static fn(array $v): bool => $v['status'] === 'issued');
+$t->record('revision-bound issue creates exactly one obligation', $linkedFor($bid) === 1, 'linked');
 $t->finish();
