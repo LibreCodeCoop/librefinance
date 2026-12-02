@@ -24,6 +24,19 @@ const group187Keys = new Set(group187Routes.map(route => route.request + ' ' + r
 // The extractor scans every controller. Until #188, isolate this declared
 // group of real source files; do not rewrite controllers or generate a spec
 // ourselves. The published legacy spec remains unchanged.
+// Controllers of the #184 group (accounts, journals, activity, movements,
+// transfers, payment methods). The shared ResponseDefinitions carries their
+// types, so every isolated run below scans them with it.
+const ledgerGroupFiles = ['lib/Controller/AccountController.php',
+  'lib/Controller/JournalController.php', 'lib/Controller/ActivityController.php',
+  'lib/Controller/MovementController.php', 'lib/Controller/TransferController.php',
+  'lib/Controller/PaymentMethodController.php']
+const ledgerGroupPrefixes = ['account', 'journal', 'activity', 'movement', 'transfer', 'paymentmethod']
+  .map(name => 'librefinance.' + name + '.')
+const ledgerGroupKeys = new Set(JSON.parse(readFileSync('tests/ci/routes-expected.json', 'utf8'))
+  .librefinance.filter(route => ledgerGroupPrefixes.some(prefix => route.route.startsWith(prefix)))
+  .map(route => route.request + ' ' + route.path))
+
 const work = mkdtempSync(join(tmpdir(), 'librefinance-openapi-'))
 try {
   for (const file of ['appinfo/info.xml', 'lib/Controller/ApiController.php',
@@ -32,7 +45,7 @@ try {
     // group; its controllers must be scanned with it so every type resolves.
     'lib/Controller/BankingController.php', 'lib/Controller/ImportController.php',
     'lib/Controller/InventoryController.php', 'lib/Controller/ReportController.php',
-    'lib/Controller/SavedReportController.php', ...group187Files]) {
+    'lib/Controller/SavedReportController.php', ...ledgerGroupFiles, ...group187Files]) {
     const target = join(work, file)
     mkdirSync(dirname(target), { recursive: true })
     copyFileSync(file, target)
@@ -127,7 +140,7 @@ try {
     'lib/Controller/ApiController.php', 'lib/Controller/RateHistoryController.php',
     'lib/Controller/BankingController.php', 'lib/Controller/ImportController.php',
     'lib/Controller/InventoryController.php', 'lib/Controller/ReportController.php',
-    'lib/Controller/SavedReportController.php', ...group187Files]) {
+    'lib/Controller/SavedReportController.php', ...ledgerGroupFiles, ...group187Files]) {
     const target = join(groupWork, file)
     mkdirSync(dirname(target), { recursive: true })
     copyFileSync(file, target)
@@ -146,9 +159,9 @@ try {
     .filter(([path]) => !path.includes('/exchange-rates')).flatMap(([path, item]) =>
     methods.filter(method => item[method]).map(method =>
       [method.toUpperCase() + ' ' + path.replace(/^\/index\.php/, ''), item[method]]))
-    // The #187 group is scanned with this one (shared ResponseDefinitions) and
+    // The #184 and #187 groups are scanned for their shared types and
     // asserted separately below.
-    .filter(([key]) => !group187Keys.has(key)))
+    .filter(([key]) => !ledgerGroupKeys.has(key) && !group187Keys.has(key)))
   const keyOf = route => route.request + ' ' + route.path
   assert.equal(routes.length, 22)
   assert.deepEqual([...operations.keys()].sort(), routes.map(keyOf).sort())
@@ -339,6 +352,261 @@ try {
   rmSync(groupWork, { recursive: true, force: true })
 }
 
+// Native adaptation of accounts, journals, activity, movements, transfers and
+// payment methods (#184). A third isolated run of the same locked
+// generate-spec scans these controllers with the shared ApiController,
+// ResponseDefinitions and the already-adapted groups (whose types live in the
+// same file). Nothing here is a second schema generator; the legacy
+// openapi.json, generate.php and CI stay unchanged until the #188 cutover.
+const ledgerWork = mkdtempSync(join(tmpdir(), 'librefinance-openapi-ledger-'))
+try {
+  for (const file of ['appinfo/info.xml', 'lib/ResponseDefinitions.php',
+    'lib/Controller/ApiController.php', 'lib/Controller/RateHistoryController.php',
+    'lib/Controller/BankingController.php', 'lib/Controller/ImportController.php',
+    'lib/Controller/InventoryController.php', 'lib/Controller/ReportController.php',
+    // #187 types share ResponseDefinitions and must be scanned as well.
+    'lib/Controller/SavedReportController.php', ...ledgerGroupFiles, ...group187Files]) {
+    const target = join(ledgerWork, file)
+    mkdirSync(dirname(target), { recursive: true })
+    copyFileSync(file, target)
+  }
+  const output = join(ledgerWork, 'openapi.json')
+  execFileSync('php', ['vendor-bin/openapi-extractor/vendor/bin/generate-spec',
+    ledgerWork, output, '--openapi-version', '3.1.0'], { stdio: 'inherit' })
+  const native = await Parser.validate(output)
+  const legacy = JSON.parse(readFileSync('openapi.json', 'utf8'))
+  const allRoutes = JSON.parse(readFileSync('tests/ci/routes-expected.json', 'utf8')).librefinance
+  const routes = allRoutes.filter(route => ledgerGroupPrefixes.some(prefix => route.route.startsWith(prefix)))
+  const methods = ['get', 'post', 'put', 'patch', 'delete']
+  const keyOf = route => route.request + ' ' + route.path
+  const operations = new Map(Object.entries(native.paths).flatMap(([path, item]) =>
+    methods.filter(method => item[method]).map(method =>
+      [method.toUpperCase() + ' ' + path.replace(/^\/index\.php/, ''), item[method]])))
+  assert.equal(routes.length, 20)
+  // The group's operations are exactly its route inventory.
+  assert.deepEqual([...operations.keys()].filter(key => ledgerGroupKeys.has(key)).sort(),
+    routes.map(keyOf).sort())
+  // Every generated operation (this group and the already-adapted ones) is a
+  // real, declared route: nothing is invented by the extractor.
+  const declared = new Set(allRoutes.map(keyOf))
+  for (const key of operations.keys()) assert(declared.has(key), key + ': not in routes-expected.json')
+  // Explicitly excluded: routes of controllers that are not part of this
+  // group and whose native adaptation is tracked by their own issue until
+  // #188. They are reported, never silently counted.
+  const excluded = allRoutes.filter(route => !operations.has(keyOf(route))).map(route => route.route)
+  assert(excluded.includes('librefinance.page.index')) // HTML page, not an API route
+  assert(excluded.includes('librefinance.reconciliation.candidates')
+    || excluded.some(name => name.startsWith('librefinance.reconciliation.')))
+  for (const name of excluded) {
+    assert(!ledgerGroupPrefixes.some(prefix => name.startsWith(prefix)), name + ': group route excluded')
+  }
+
+  const base = '/apps/librefinance/api/spaces/{spaceId}/'
+  const error = ['401', '403', '404']
+  const importErrors = ['401', '403', '404', '422']
+  const importApplyErrors = ['401', '403', '404', '409', '422']
+  const movement = ['source', 'previewHash', 'total', 'counts', 'records', 'issues', 'ready', 'ledgerEntriesPosted', 'transfersImported']
+  const transferPreview = ['source', 'previewHash', 'total', 'counts', 'records', 'issues', 'ready', 'statementLegsCreated', 'ledgerEntriesPosted']
+  const importBody = [['exportJson', true]]
+  const applyBody = [['exportJson', true], ['previewHash', true], ['confirmed', false]]
+  const coverageParams = [['spaceId', true], ['sourceCompanyId', true], ['sourceSystem', false]]
+  const accountBank = [['code', true], ['name', true], ['class', true], ['isBank', false], ['bankDetails', false]]
+  // [success status, other statuses, required response fields, parameters, body].
+  // Mirrors the PHP signatures and the controllers' existing error maps.
+  const contracts = {
+    'librefinance.account.index': ['200', error, ['accounts'], [['spaceId', true]], null],
+    'librefinance.account.create': ['201', ['401', '403', '404', '422'],
+      ['id', 'code', 'name', 'class', 'currency', 'is_bank', 'active', 'balance_minor'],
+      [['spaceId', true]], accountBank],
+    'librefinance.account.update': ['200', ['401', '403', '404', '409', '422'],
+      ['id', 'code', 'name', 'class', 'currency', 'is_bank', 'active'],
+      [['spaceId', true], ['accountId', true]], [['name', true], ['active', false], ['bankDetails', false]]],
+    'librefinance.account.deletionpreview': ['200', error, ['accountId', 'canDelete', 'reasons'],
+      [['spaceId', true], ['accountId', true]], null],
+    'librefinance.account.delete': ['200', ['401', '403', '404', '409'], ['id', 'deleted'],
+      [['spaceId', true], ['accountId', true]], null],
+    'librefinance.journal.index': ['200', error, ['journals', 'nextBeforeId'],
+      [['spaceId', true], ['beforeId', false]], null],
+    'librefinance.journal.create': ['201', ['401', '403', '404', '409', '422'], ['id', 'replayed'],
+      [['spaceId', true]], [['debitId', true], ['creditId', true], ['amountMinor', true], ['date', true],
+        ['memo', true], ['externalKey', true], ['categoryId', false], ['customFields', false],
+        ['notesMarkdown', false], ['paymentMethodId', false]]],
+    'librefinance.journal.reverse': ['200', ['401', '403', '404', '409', '422'], ['id', 'replayed'],
+      [['spaceId', true], ['journalId', true]], null],
+    'librefinance.activity.index': ['200', importErrors, ['items', 'nextCursor'],
+      [['spaceId', true], ['cursor', false], ['direction', false], ['state', false], ['accountId', false],
+        ['search', false], ['from', false], ['through', false]], null],
+    'librefinance.movement.preview': ['200', importErrors, movement, [['spaceId', true]], importBody],
+    'librefinance.movement.apply': ['200', importApplyErrors,
+      ['created', 'skipped', 'total', 'source', 'bankEntriesPending', 'ledgerEntriesPosted', 'transfersImported', 'sourceInventoryVerified'],
+      [['spaceId', true]], applyBody],
+    'librefinance.movement.coverage': ['200', importErrors,
+      ['sourceSystem', 'sourceCompanyId', 'mapped', 'targetPresent', 'missingTarget', 'pending', 'matched',
+        'sourceInventoryVerified', 'balanceReconciled', 'completeSourceMigration'],
+      coverageParams, null],
+    'librefinance.movement.reconciliation': ['200', importErrors,
+      ['sourceSystem', 'sourceCompanyId', 'accounts', 'nextAfterId', 'sourceInventoryVerified', 'balanceReconciled', 'note'],
+      [...coverageParams, ['afterId', false]], null],
+    'librefinance.transfer.preview': ['200', importErrors, transferPreview, [['spaceId', true]], importBody],
+    'librefinance.transfer.apply': ['200', importApplyErrors,
+      ['created', 'skipped', 'total', 'source', 'transfersPendingSourceMatch', 'statementLegsCreated', 'ledgerEntriesPosted', 'sourceInventoryVerified'],
+      [['spaceId', true]], applyBody],
+    'librefinance.transfer.coverage': ['200', importErrors,
+      ['sourceSystem', 'sourceCompanyId', 'mapped', 'targetPresent', 'missingTarget', 'pendingSourceMatch',
+        'statementLegsCreated', 'ledgerEntriesPosted', 'sourceInventoryVerified', 'transferLegsReconciled', 'completeSourceMigration'],
+      coverageParams, null],
+    'librefinance.paymentmethod.index': ['200', importErrors,
+      ['methods', 'nextAfterId', 'supportedKinds', 'automaticProvidersConnected'],
+      [['spaceId', true], ['afterId', false]], null],
+    'librefinance.paymentmethod.create': ['201', importErrors, ['id', 'name', 'kind', 'bank_account_id', 'active'],
+      [['spaceId', true]], [['name', true], ['kind', true], ['bankAccountId', false]]],
+    'librefinance.paymentmethod.update': ['200', importApplyErrors, ['id', 'name', 'kind', 'bank_account_id', 'active'],
+      [['spaceId', true], ['methodId', true]], [['name', true], ['bankAccountId', false], ['active', false]]],
+    'librefinance.paymentmethod.delete': ['200', ['401', '403', '404', '409'], ['id', 'deleted'],
+      [['spaceId', true], ['methodId', true]], null],
+  }
+  assert.deepEqual(Object.keys(contracts).sort(), routes.map(route => route.route).sort())
+
+  const sorted = list => [...list].sort((a, b) => a[0].localeCompare(b[0]))
+  const typeIs = (schema, type) => schema.type === type
+    || (Array.isArray(schema.type) && schema.type.includes(type))
+    || [...(schema.oneOf ?? []), ...(schema.anyOf ?? [])].some(sub => typeIs(sub, type))
+  const allowsNull = schema => schema.nullable === true || typeIs(schema, 'null')
+  let legacyCompared = 0
+  for (const route of routes) {
+    const key = keyOf(route)
+    const op = operations.get(key)
+    const [success, errors, fields, parameters, body] = contracts[route.route]
+    // Same documented extractor convention as the earlier runs.
+    assert.deepEqual(op.parameters.filter(p => p.in === 'header').map(p => [p.name, p.required, p.schema.type]),
+      [['OCS-APIRequest', true, 'boolean']], key)
+    assert.deepEqual(op.security, [{ bearer_auth: [] }, { basic_auth: [] }], key)
+    assert.deepEqual(sorted(op.parameters.filter(p => p.in !== 'header')
+      .map(p => [p.name, Boolean(p.required)])), sorted(parameters), key)
+    for (const p of op.parameters.filter(p => p.in === 'path')) {
+      assert.equal(p.required, true, key + ': path ' + p.name)
+    }
+    if (body === null) {
+      assert.equal(op.requestBody, undefined, key)
+    } else {
+      const schema = op.requestBody.content['application/json'].schema
+      assert.deepEqual(sorted(Object.keys(schema.properties).map(name =>
+        [name, (schema.required ?? []).includes(name)])), sorted(body), key)
+    }
+    // Exactly the declared statuses; the create routes answer 201, never 200.
+    assert.deepEqual(Object.keys(op.responses).sort(), [success, ...errors].sort(), key)
+    const ok = op.responses[success].content['application/json'].schema
+    assert.equal(ok.type, 'object', key)
+    for (const field of fields) {
+      assert(ok.required.includes(field) && ok.properties[field], key + ': ' + field)
+    }
+    for (const status of errors) {
+      const schema = op.responses[status].content?.['application/json']?.schema
+      assert(schema, key + ': ' + status + ' has a JSON body schema')
+      // allOf is a conjunction (merged); every oneOf/anyOf alternative must
+      // independently satisfy the envelope.
+      const expandErrors = node => {
+        let variants = [{
+          object: node.type === 'object',
+          properties: { ...(node.properties ?? {}) },
+          required: [...(node.required ?? [])],
+        }]
+        const combine = subs => {
+          variants = variants.flatMap(a => subs.map(b => ({
+            object: a.object || b.object,
+            properties: { ...a.properties, ...b.properties },
+            required: [...new Set([...a.required, ...b.required])],
+          })))
+        }
+        for (const sub of node.allOf ?? []) combine(expandErrors(sub))
+        for (const list of [node.oneOf, node.anyOf]) {
+          if (list) combine(list.flatMap(expandErrors))
+        }
+        return variants
+      }
+      const variants = expandErrors(schema)
+      for (const variant of variants) {
+        if (status === '401' && !variant.properties.error) {
+          // Framework-generated 401 envelope; only an object is required.
+          assert(variant.object, key + ': 401 envelope')
+        } else {
+          assert(variant.required.includes('error') && variant.properties.error?.type === 'string',
+            key + ': ' + status + ' error envelope')
+        }
+      }
+    }
+    // Compare with the complete legacy specification where it describes the
+    // operation; it is never modified here.
+    const old = legacy.paths[route.path.replace(/^\/apps/, '')]?.[route.request.toLowerCase()]
+    if (old) {
+      ++legacyCompared
+      assert(old.responses[success], key + ': legacy success status')
+      const legacyPath = old.parameters.filter(p => p.in === 'path').map(p => p.name).sort()
+      assert.deepEqual(op.parameters.filter(p => p.in === 'path').map(p => p.name).sort(), legacyPath, key)
+    }
+  }
+
+  const schemaOf = (name, status = '200') =>
+    operations.get(name).responses[status].content['application/json'].schema
+  // Journal list: scalar typing normalised in the controller.
+  const journal = schemaOf('GET ' + base + 'journals').properties.journals.items
+  assert.equal(journal.properties.created_at.type, 'integer')
+  assert(journal.required.includes('created_at') && journal.required.includes('reversed_journal_id'))
+  assert(typeIs(journal.properties.reversed_journal_id, 'integer'))
+  assert(allowsNull(journal.properties.reversed_journal_id))
+  assert(allowsNull(journal.properties.payment_method_id) && allowsNull(journal.properties.category_id))
+  assert(allowsNull(journal.properties.notes_md))
+  assert.equal(journal.properties.postings.items.properties.amountMinor.type, 'integer')
+  // LedgerService returns [] (not {}) when a journal has no custom fields, and
+  // the controller preserves it: the schema must accept both the empty list
+  // and a populated string-keyed map (control: the map branch stays typed).
+  const customFields = journal.properties.custom_fields
+  assert(journal.required.includes('custom_fields'))
+  const customVariants = [customFields, ...(customFields.oneOf ?? []), ...(customFields.anyOf ?? [])]
+  assert(customVariants.some(sub => typeIs(sub, 'object')), 'custom_fields accepts a populated map')
+  assert(customVariants.some(sub => typeIs(sub, 'array') && (sub.maxItems === 0 || sub.items === undefined
+    || sub.items === false || Object.keys(sub.items).length === 0 || sub.items.not !== undefined)),
+  'custom_fields accepts the empty-array representation')
+  assert(allowsNull(schemaOf('GET ' + base + 'journals').properties.nextBeforeId))
+  // Accounts: exact integer balance, nullable bank identifiers.
+  const account = schemaOf('GET ' + base + 'accounts').properties.accounts.items
+  assert.equal(account.properties.balance_minor.type, 'integer')
+  assert.equal(account.properties.is_bank.type, 'boolean')
+  for (const name of ['iban', 'swift_bic', 'institution_name', 'logo_version', 'currencyPrecision']) {
+    assert(account.required.includes(name) && allowsNull(account.properties[name]), 'account ' + name)
+  }
+  const created = schemaOf('POST ' + base + 'accounts', '201')
+  assert(created.properties.iban && !created.required.includes('iban'), 'created bank details are optional')
+  // Activity: source-specific fields are optional, links are nullable.
+  const item = schemaOf('GET ' + base + 'activity').properties.items.items
+  for (const name of ['totalMinor', 'paidMinor', 'reversal', 'reference']) {
+    assert(item.properties[name] && !item.required.includes(name), 'activity optional ' + name)
+  }
+  for (const name of ['accountId', 'obligationId', 'invoiceId']) {
+    assert(item.required.includes(name) && allowsNull(item.properties[name]), 'activity ' + name)
+  }
+  assert.equal(item.properties.amountMinor.type, 'integer')
+  assert.equal(item.properties.countsAsCash.type, 'boolean')
+  // Payment methods and staged imports.
+  const method = schemaOf('GET ' + base + 'payment-methods').properties.methods.items
+  assert(method.required.includes('bank_account_id') && allowsNull(method.properties.bank_account_id))
+  assert.equal(schemaOf('GET ' + base + 'payment-methods').properties.automaticProvidersConnected.type, 'boolean')
+  assert.equal(schemaOf('POST ' + base + 'movement-preview').properties.ledgerEntriesPosted.type, 'integer')
+  assert.equal(schemaOf('POST ' + base + 'transfer-import').properties.transfersPendingSourceMatch.type, 'boolean')
+  assert(allowsNull(schemaOf('GET ' + base + 'movement-reconciliation').properties.nextAfterId))
+  // Status semantics: create routes answer 201 only; applying an import stays 200.
+  for (const name of ['POST ' + base + 'accounts', 'POST ' + base + 'journals', 'POST ' + base + 'payment-methods']) {
+    assert(operations.get(name).responses['201'] && !operations.get(name).responses['200'], name)
+  }
+  for (const name of ['POST ' + base + 'movement-import', 'POST ' + base + 'transfer-import']) {
+    assert(operations.get(name).responses['200'] && !operations.get(name).responses['201'], name)
+  }
+  console.log('Strict native OpenAPI ledger group: 20 account, journal, activity, movement, transfer and payment-method operations verified ('
+    + legacyCompared + ' compared with the legacy specification, ' + excluded.length + ' routes of other controllers excluded)')
+} finally {
+  rmSync(ledgerWork, { recursive: true, force: true })
+}
+
 // Native adaptation of the workspace and environment authority, catalogue,
 // SaaS, governance, logo and search controllers (#187). The same official,
 // locked generate-spec runs over an isolated copy of every adapted
@@ -353,7 +621,7 @@ try {
     'lib/Controller/ApiController.php', 'lib/Controller/RateHistoryController.php',
     'lib/Controller/BankingController.php', 'lib/Controller/ImportController.php',
     'lib/Controller/InventoryController.php', 'lib/Controller/ReportController.php',
-    'lib/Controller/SavedReportController.php', ...group187Files]) {
+    'lib/Controller/SavedReportController.php', ...ledgerGroupFiles, ...group187Files]) {
     const target = join(group187Work, file)
     mkdirSync(dirname(target), { recursive: true })
     copyFileSync(file, target)
@@ -377,7 +645,7 @@ try {
   // Complete inventory of every scanned controller (this group plus the ones
   // scanned with it for the shared ResponseDefinitions): nothing extracted
   // may be missing or unexpected before the group is selected.
-  const scannedPrefixes = [...group187Prefixes, ...['ratehistory', 'banking', 'import',
+  const scannedPrefixes = [...group187Prefixes, ...ledgerGroupPrefixes, ...['ratehistory', 'banking', 'import',
     'inventory', 'report', 'savedreport'].map(name => 'librefinance.' + name + '.')]
   const scannedKeys = JSON.parse(readFileSync('tests/ci/routes-expected.json', 'utf8'))
     .librefinance.filter(route => scannedPrefixes.some(prefix => route.route.startsWith(prefix)))
