@@ -352,6 +352,8 @@ async function showInvoice(id, refresh=false) {
 async function issue() {
   if(detailLoading.value || !chosen.value)return
   const id=chosen.value.id
+  const requestSpace=activeId.value
+  const inSpace=()=>String(requestSpace)===String(activeId.value)
   // Confirm exactly the revision that was displayed to the approver.
   const expectedVersion=Number(chosen.value.version)
   let stale=false
@@ -365,10 +367,12 @@ async function issue() {
       throw e
     }
   },t('librefinance', 'Document confirmed. Linked obligation created; no fiscal invoice was issued.'))
-  if(done && chosen.value?.id===id)await showInvoice(id, true)
-  else if(!done && stale && chosen.value?.id===id){
+  if(done && inSpace() && chosen.value?.id===id)await showInvoice(id, true)
+  else if(!done && stale && inSpace() && chosen.value?.id===id){
     await load()
+    if(!inSpace())return
     if(chosen.value?.id===id)await showInvoice(id, true)
+    if(!inSpace())return
     error.value=draftErrorMessages()[staleCode]
   }
 }

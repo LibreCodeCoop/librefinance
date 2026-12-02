@@ -404,7 +404,7 @@ final class InvoiceService {
             }
             $this->customFields->saveValues($spaceId,$invoiceId,$custom,$kind);
             $this->audit($spaceId,$invoiceId,'invoice.draft_updated');
-            $this->db->commit();
+            $this->commitTransaction();
             return ['id'=>$invoiceId,'number'=>(string)$locked['number'],'status'=>'draft',
                 'version'=>$next,'currency'=>$currency,'country'=>$country,'region'=>$region,
                 'subtotalMinor'=>$totals['baseMinor'],'taxMinor'=>$totals['taxMinor'],
@@ -444,7 +444,7 @@ final class InvoiceService {
                 ->executeStatement();
             if($affected!==1){throw new DomainException('invoice_concurrent_change');}
             $this->audit($spaceId,$invoiceId,'invoice.draft_removed');
-            $this->db->commit();
+            $this->commitTransaction();
             return ['id'=>$invoiceId,'number'=>(string)$locked['number'],'status'=>self::REMOVED,
                 'version'=>$plan['nextVersion'],'disposition'=>$plan['disposition']];
         }catch(\Throwable $e){
@@ -459,6 +459,18 @@ final class InvoiceService {
      */
     private function abortTransaction(\Throwable $e):\Throwable {
         $concurrent=$this->asConcurrent($e);
+        if($this->commitFailed){
+            // DBAL decrements its nesting level even when commit() fails, so
+            // inTransaction() is false while SQLite may still hold the writer
+            // lock. Try a rollback, then discard the connection so the lock
+            // cannot outlive this request.
+            $this->commitFailed=false;
+            try{$this->db->rollBack();}catch(\Throwable){}
+            if(method_exists($this->db,'close')){
+                try{$this->db->close();}catch(\Throwable){}
+            }
+            return $concurrent;
+        }
         if(!$this->db->inTransaction()){return $concurrent;}
         try{
             $this->db->rollBack();
@@ -470,6 +482,17 @@ final class InvoiceService {
             if(!$this->engineEndedTransaction($e)){throw $rollback;}
         }
         return $concurrent;
+    }
+
+    private bool $commitFailed=false;
+
+    private function commitTransaction():void {
+        try{
+            $this->db->commit();
+        }catch(\Throwable $e){
+            $this->commitFailed=true;
+            throw $e;
+        }
     }
 
     private function engineEndedTransaction(\Throwable $e):bool {
@@ -626,7 +649,7 @@ final class InvoiceService {
             // visible together, or neither becomes visible after a rollback.
             $this->obligations->linkIssuedInvoice($spaceId,$invoiceId,$inv);
             $this->audit($spaceId,$invoiceId,'invoice.issued');
-            $this->db->commit();
+            $this->commitTransaction();
             return ['id'=>$invoiceId,'status'=>'issued','isFiscalDocument'=>false];
         }catch(\Throwable $e){
             throw $this->abortTransaction($e);
