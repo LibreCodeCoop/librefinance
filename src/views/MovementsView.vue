@@ -836,6 +836,9 @@ const currency = row => w.money(row.amountMinor, row)
         </tbody>
       </table>
     </div>
+    <div v-if="loading && rows.length" role="status" class="lf-loading lf-pagination-loading">
+      <NcLoadingIcon :size="20" /> {{ t('librefinance', 'Loading movements…') }}
+    </div>
     <div v-if="nextCursor" class="lf-table-footer">
       <NcButton variant="tertiary" :disabled="loading" @click="more">{{ t('librefinance', 'Load more movements') }}</NcButton>
     </div>
