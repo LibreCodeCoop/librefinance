@@ -48,6 +48,17 @@ diagnostic, not automatic creation of accounts, projects or counterparties.
 | extension.restricted_funding | Versioned agreement, eligibility, review/appeal and report context | #74/#76; optional preserve-only records and links to core-owned budget, commitment and evidence; no mandatory extension |
 | other extensions | Source-only records including archived/deleted state | #49/#66; unknown versions/relationships remain explicit, no inferred write |
 
+Akaunting 3.3.2 observed REST profile (see
+[SOURCE-DISCOVERY](SOURCE-DISCOVERY.md)): identity is namespaced by source
+instance and company (`<instance>:<company>:<resource>:<id>`) because native IDs
+overlap. Observed `contacts`, `items`, `categories`, `accounts`, `transactions`,
+`bills`/`bill_lines` and bill payments (expense transactions linked by
+`document_id`) use the rows above with status `unresolved` until a destination
+planner verifies them; `currencies`/`companies` are preserve-only. `invoices`,
+`taxes`, `transfers` and `reconciliations` were observed empty (no layout
+claim); `reports`, attachments, fiscal artifacts and extensions are unverified
+(not `supported`). Amounts stay exact decimal strings, never floats.
+
 For mixed-source allocations use one identity per allocation, one exact
 signed amount and currency/scale, and explicit relation roles. A change in
 content, relation or attachment hash is a conflict even if the source
