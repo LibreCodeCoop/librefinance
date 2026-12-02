@@ -982,14 +982,37 @@ function runPipeline(label, outputDir, outputRoot, notes = []) {
   return { appDir, notes, checksums }
 }
 
+// LF_REQUIRE_NATIVE_L10N=1 turns the opt-in group into a required one: missing
+// prerequisites fail with an explicit message instead of skipping.
+const REQUIRE_NATIVE = process.env.LF_REQUIRE_NATIVE_L10N === '1'
+
+function assertNativePrerequisites() {
+  if (!REQUIRE_NATIVE) return
+  const problems = []
+  if (!process.env.LIBREFINANCE_TRANSLATIONTOOL_PHAR) {
+    problems.push('LIBREFINANCE_TRANSLATIONTOOL_PHAR is not set')
+  } else if (!existsSync(PHAR)) {
+    problems.push('translationtool.phar not found at ' + PHAR)
+  }
+  for (const [command, args] of [['php', ['--version']], ['msgmerge', ['--version']],
+    ['msgfmt', ['--version']], ['git', ['--version']]]) {
+    const probe = spawnSync(command, args, { encoding: 'utf8' })
+    if (probe.error || probe.status !== 0) problems.push(command + ' is missing or not executable')
+  }
+  if (problems.length > 0) {
+    throw new Error('LF_REQUIRE_NATIVE_L10N=1 but native extraction cannot run: ' + problems.join('; '))
+  }
+}
+
 test.describe('native translation extraction workflow', () => {
-  test.skip(!PHAR || !existsSync(PHAR),
+  test.skip(!REQUIRE_NATIVE && (!PHAR || !existsSync(PHAR)),
     'Set LIBREFINANCE_TRANSLATIONTOOL_PHAR to the official translationtool.phar path to run native extraction.')
   test.describe.configure({ mode: 'serial', timeout: 600000 })
 
   let first = null
 
   test('catalog: extraction, merge and conversion reproduce the committed catalogs', async ({}, testInfo) => {
+    assertNativePrerequisites()
     const notes = []
     try {
       first = runPipeline('first', testInfo.outputDir, testInfo.project.outputDir ?? testInfo.outputDir, notes)
@@ -1000,6 +1023,17 @@ test.describe('native translation extraction workflow', () => {
     const extracted = parsePo(readFileSync(join(first.appDir, GENERATED[0]), 'utf8'))
     const committed = loadCatalogs()
     const idSet = catalog => catalog.entries.filter(entry => entry.msgid !== '').map(keyWithPlural).sort()
+    const before = idSet(committed.pot)
+    const after = idSet(extracted)
+    await testInfo.attach('msgid-summary', {
+      body: JSON.stringify({
+        committed: before.length,
+        extracted: after.length,
+        added: after.filter(id => !before.includes(id)).map(id => id.replace('\u0000', ' | ')),
+        removed: before.filter(id => !after.includes(id)).map(id => id.replace('\u0000', ' | ')),
+      }, null, 2),
+      contentType: 'application/json',
+    })
     expect(idSet(extracted), 'extracted msgid/msgid_plural/msgctxt set vs committed POT').toEqual(idSet(committed.pot))
 
     // Merged translations must be unchanged, with Export CSV, placeholders and plurals kept.
@@ -1022,6 +1056,7 @@ test.describe('native translation extraction workflow', () => {
   })
 
   test('catalog: regeneration from a second clean copy is deterministic', async ({}, testInfo) => {
+    assertNativePrerequisites()
     const baselineNotes = []
     const secondNotes = []
     let baseline

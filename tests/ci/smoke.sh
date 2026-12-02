@@ -13,6 +13,20 @@ if [ "${LF_RUN_PLAYWRIGHT:-0}" = 1 ]; then
       exit 2
     fi
   done
+  # Required native localization proof: fail early instead of skipping.
+  # The phar is never downloaded here; maintainers must provide it.
+  if [ "${LF_REQUIRE_NATIVE_L10N:-0}" = 1 ]; then
+    if [ -z "${LIBREFINANCE_TRANSLATIONTOOL_PHAR:-}" ] || [ ! -f "$LIBREFINANCE_TRANSLATIONTOOL_PHAR" ]; then
+      echo 'LF_REQUIRE_NATIVE_L10N=1 requires LIBREFINANCE_TRANSLATIONTOOL_PHAR to point to an existing translationtool.phar' >&2
+      exit 2
+    fi
+    for tool in php msgmerge msgfmt; do
+      if ! command -v "$tool" >/dev/null 2>&1; then
+        echo "LF_REQUIRE_NATIVE_L10N=1 requires $tool on PATH" >&2
+        exit 2
+      fi
+    done
+  fi
 fi
 # The matrix shares a mutable Nextcloud checkout and a single config directory.
 # Running two smoke jobs against this checkout can corrupt each other's lab.
@@ -510,6 +524,8 @@ if [ "${LF_RUN_PLAYWRIGHT:-0}" = 1 ]; then
   for shard in $shards; do
     echo "Running real Chromium Playwright shard $shard (synthetic test users)"
     LF_E2E_URL="http://127.0.0.1:$port" LF_TEST_USER_PASS="$LF_TEST_USER_PASS" \
+      LIBREFINANCE_TRANSLATIONTOOL_PHAR="${LIBREFINANCE_TRANSLATIONTOOL_PHAR:-}" \
+      LF_REQUIRE_NATIVE_L10N="${LF_REQUIRE_NATIVE_L10N:-0}" \
       LF_SYNTHETIC_SAAS_BROWSER=yes LF_E2E_SHARD="${shard/\//-}" npx playwright test --shard="$shard" "${extra_args[@]}"
   done
   echo "PASS: Both Chromium Playwright shards completed."

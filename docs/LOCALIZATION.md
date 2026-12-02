@@ -139,9 +139,40 @@ and plural forms), and that the regenerated `l10n/pt_BR.json` and
 from another clean copy and asserts identical SHA-256 checksums for the
 template, PO, JSON and JS files, which replaces the manual step 5.
 
-The extraction output is attached to the test report. Review its warnings as
-described above. The Node catalog tests do not replace this test, and CI runs
-it only when maintainers provide the phar and the variable.
+The extraction output is attached to the test report, together with a
+`msgid-summary` attachment that lists the committed and extracted message counts
+and the added and removed messages. Review the warnings as described above. The
+Node catalog tests do not replace this test.
+
+#### Required mode
+
+Without further settings a skipped group looks like a pass. Set
+`LF_REQUIRE_NATIVE_L10N=1` to make the group mandatory: it then never skips and
+fails with an explicit message when the phar, `php`, `msgmerge`, `msgfmt` or
+`git` is missing. `tests/ci/smoke.sh` forwards both variables to Playwright and,
+in required mode with `LF_RUN_PLAYWRIGHT=1`, exits with status 2 before starting
+the lab if the phar file, `php`, `msgmerge` or `msgfmt` is absent. The script
+does not download the tool; maintainers or the workflow owner must provision the
+official `translationtool.phar` and set both variables in CI.
+
+Exact command:
+
+```sh
+LF_REQUIRE_NATIVE_L10N=1 LIBREFINANCE_TRANSLATIONTOOL_PHAR=/path/to/translationtool.phar \
+  npx playwright test tests/e2e/localization-shell.spec.mjs -g "native translation extraction"
+```
+
+Evidence a reviewer must see:
+
+- the two native tests ran and were not skipped;
+- the SHA-256 checksums of the first and second regeneration match
+  (the determinism test passes);
+- the `msgfmt --check` output in the `extraction-log` attachment shows no error;
+- the extraction warnings recorded in the `extraction-log` attachments, and the
+  `msgid-summary` attachment.
+
+`npm test` and `npm run build` are separate commands and do not run or replace
+this check.
 
 This procedure covers catalog generation only. Browser verification remains a
 separate check in CI.
