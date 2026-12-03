@@ -375,8 +375,20 @@ for ($round = 0; $round < 3; ++$round) {
     }
     $exists = $sql('lf_accounts', 'COUNT(*)', ['space_id' => $typed, 'id' => $accountId]) === 1;
     $posted = $sql('lf_postings', 'COUNT(*)', ['space_id' => $typed, 'account_id' => $accountId]);
-    $postWins = $post['code'] === 201 && $delete['code'] < 500 && $delete['code'] !== 200 && $exists && $posted === 1;
-    $deleteWins = $delete['code'] === 200 && $post['code'] < 500 && $post['code'] !== 201 && !$exists && $posted === 0;
+    $raceKey = 'typed:' . $tag . ':race:' . $round . ':' . $attempt;
+    $deleteLost = $delete['code'] === 409
+        && in_array($delete['body']['error'] ?? null, ['account_in_use', 'account_reference_busy'], true);
+    $postLost = ($post['code'] === 404 && ($post['body']['error'] ?? null) === 'account_not_found')
+        || ($post['code'] === 409 && ($post['body']['error'] ?? null) === 'account_reference_busy');
+    $winnerLegs = $post['code'] === 201 ? $postingsOf((int)($post['body']['id'] ?? 0)) : [];
+    $legsExact = count($winnerLegs) === 2;
+    foreach ($winnerLegs as $leg) {
+        $expected = (int)$leg['account_id'] === $accountId ? 77 : ((int)$leg['account_id'] === $income ? -77 : null);
+        $legsExact = $legsExact && $expected !== null && (int)$leg['amount_minor'] === $expected;
+    }
+    $postWins = $post['code'] === 201 && $deleteLost && $exists && $posted === 1 && $legsExact;
+    $deleteWins = $delete['code'] === 200 && $postLost && !$exists && $posted === 0
+        && $sql('lf_journals', 'COUNT(*)', ['space_id' => $typed, 'external_key' => $raceKey]) === 0;
     $t->record('account deletion race #' . $round . ' has exactly one valid winner and never orphans a posting',
         $postWins xor $deleteWins,
         'post ' . $post['code'] . ', delete ' . $delete['code'], ['post' => $post, 'delete' => $delete]);

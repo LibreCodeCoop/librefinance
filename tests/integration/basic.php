@@ -32,8 +32,8 @@ $base = '/spaces/' . $id;
 foreach (['JPY', 'KWD', 'USD'] as $foreignCurrency) {
     $denied = $t->request($a, 'POST', '/spaces',
         ['name' => 'Synthetic foreign ' . $foreignCurrency, 'kind' => 'organization', 'currency' => $foreignCurrency]);
-    $t->record('workspace creation rejects ' . $foreignCurrency, $denied['code'] >= 400 && $denied['code'] < 500
-        && !isset($denied['body']['id']), 'HTTP ' . $denied['code'], $denied['body'] ?? []);
+    $t->record('workspace creation rejects ' . $foreignCurrency, $denied['code'] === 422
+        && ($denied['body']['error'] ?? null) === 'invalid_currency' && !isset($denied['body']['id']), 'HTTP ' . $denied['code'], $denied['body'] ?? []);
 }
 
 $t->check('B cannot enumerate A space', $b, 'GET', '/spaces', null, 200,

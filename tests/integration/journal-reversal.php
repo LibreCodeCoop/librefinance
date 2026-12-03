@@ -263,6 +263,13 @@ foreach ($originalRows as $index => $row) {
             : (int)$inverse['original_minor'] === -(int)$row['original_minor'])
         && $inverse['original_currency'] === $row['original_currency']
         && $inverse['fx_rate_id'] === $row['fx_rate_id'] && $inverse['fx_rate'] === $row['fx_rate']
+        && $inverse['fx_effective_on'] === $row['fx_effective_on']
+        && $inverse['fx_source_scale'] === $row['fx_source_scale']
+        && $inverse['fx_target_scale'] === $row['fx_target_scale']
+        && $inverse['fx_metadata_version'] === $row['fx_metadata_version']
+        && $inverse['functional_currency'] === $row['functional_currency']
+        && $inverse['functional_scale'] === $row['functional_scale']
+        && $inverse['original_scale'] === $row['original_scale']
         && $inverse['leg_kind'] === $row['leg_kind'] && $inverse['policy_version'] === $row['policy_version'];
 }
 $t->record('reversal negates functional and original amounts and keeps the rate snapshot', $exact

@@ -118,6 +118,10 @@ final class JournalPostingValidation {
         if ($kind !== 'conversion' && $kind !== 'allocation') {
             throw new DomainException('unsupported_leg_kind');
         }
+        // Text that cannot be persisted for this kind must not be silently discarded.
+        if (($leg['reason'] ?? null) !== null || ($kind === 'conversion' && ($leg['evidence'] ?? null) !== null)) {
+            throw new DomainException('unexpected_leg_text');
+        }
 
         $quote = $leg['quote'] ?? null;
         if ($quote !== null && !$quote instanceof RateQuote) {
