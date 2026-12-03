@@ -812,6 +812,50 @@ namespace OCA\LibreFinance;
  *     active: bool,
  * }
  *
+ * @psalm-type LibreFinanceDimensionDefinition = array{
+ *     id: string,
+ *     code: string,
+ *     label: string,
+ *     status: string,
+ *     revision: int,
+ * }
+ *
+ * @psalm-type LibreFinanceDimensionDefinitionPage = array{
+ *     definitions: list<LibreFinanceDimensionDefinition>,
+ *     nextAfterId: ?int,
+ * }
+ *
+ * @psalm-type LibreFinanceDimensionValue = array{
+ *     id: string,
+ *     code: string,
+ *     label: string,
+ *     parentId: ?string,
+ *     status: string,
+ *     revision: int,
+ *     effectiveFrom: ?string,
+ *     effectiveTo: ?string,
+ *     definitionId?: string,
+ *     selectable?: bool,
+ * }
+ *
+ * @psalm-type LibreFinanceDimensionValueEntry = array{
+ *     id: string,
+ *     code: string,
+ *     label: string,
+ *     parentId: ?string,
+ *     status: string,
+ *     revision: int,
+ *     effectiveFrom: ?string,
+ *     effectiveTo: ?string,
+ *     definitionId?: string,
+ *     selectable: bool,
+ * }
+ *
+ * @psalm-type LibreFinanceDimensionValuePage = array{
+ *     values: list<LibreFinanceDimensionValueEntry>,
+ *     nextAfterId: ?int,
+ * }
+ *
  * @psalm-type LibreFinanceCompany = array{
  *     id: int,
  *     legal_name: string,
