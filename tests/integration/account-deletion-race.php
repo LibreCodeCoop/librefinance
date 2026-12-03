@@ -9,7 +9,12 @@ require_once __DIR__ . '/TestHarness.php';
 
 use LibreFinance\Tests\Integration\TestHarness;
 
-$t = new TestHarness();
+// Runs inside the basic suite (required by journal-reversal.php) with the
+// shared harness, or standalone with its own harness and completion marker.
+// The parallel requests use curl_multi in one process: no fork, no exit().
+$standalone = !(($t ?? null) instanceof TestHarness);
+$harness = $standalone ? new TestHarness() : $t;
+(static function (TestHarness $t): void {
 $user = 'lfmaintestA';
 $tag = bin2hex(random_bytes(5));
 $space = $t->check('race: create isolated financial space', $user, 'POST', '/spaces',
@@ -76,4 +81,7 @@ $t->check('race: account remains after the foreign delete attempt', $user, 'GET'
     static fn(array $v): bool => count(array_filter($v['accounts'],
         static fn(array $item): bool => (int)$item['id'] === (int)$guarded['id'])) === 1);
 
-$t->finish();
+})($harness);
+if ($standalone) {
+    $harness->finish();
+}
