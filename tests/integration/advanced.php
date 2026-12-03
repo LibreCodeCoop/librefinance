@@ -10,8 +10,18 @@ declare(strict_types=1);
 require_once __DIR__ . '/TestHarness.php';
 
 use LibreFinance\Tests\Integration\TestHarness;
+use OCA\LibreFinance\Domain\Currency\RateQuote;
+use OCA\LibreFinance\Service\LedgerService;
+use OCA\LibreFinance\Service\WriteService;
+use OCP\DB\QueryBuilder\IQueryBuilder;
+use OCP\IDBConnection;
+use OCP\IUserManager;
+use OCP\IUserSession;
 
 $t = new TestHarness();
+// Bootstrap the installed server for the in-process typed journal fixtures below.
+require_once dirname(__DIR__, 4) . '/lib/base.php';
+\OC_App::loadApp('librefinance');
 $a = 'lfmaintestA';
 $b = 'lfmaintestB';
 $gid = 'lf_synth_finance_group';
@@ -117,4 +127,230 @@ $other = $t->check('B creates independent own space', $b, 'POST', '/spaces',
     ['name' => 'Synthetic independent ' . $tag, 'kind' => 'personal', 'currency' => 'BRL'], 201);
 $t->check('A denied B space', $a, 'GET', '/spaces/' . $other['id'] . '/accounts', null, 404,
     static fn(array $v): bool => ($v['error'] ?? null) === 'space_not_found');
+
+// ---------------------------------------------------------------------------
+// Typed multi-line journal fixtures and cases (synthetic, reusable).
+// Fixtures: units BRL(2), JPY(0), KWD(3); quotes JPY/BRL 0.0345 and KWD/BRL
+// 15.80 effective 2026-01-10; balanced JPY receipt (5000 JPY = +17250/-17250)
+// and KWD transfer with fee (19500 + 252 - 19505 - 247 = 0).
+// ---------------------------------------------------------------------------
+$fixtures = [
+    'units' => ['BRL' => 2, 'JPY' => 0, 'KWD' => 3],
+    'quotes' => [
+        'JPY' => ['JPY', 'BRL', '0.0345', '2026-01-10', 'synthetic-jpy-' . $tag],
+        'KWD' => ['KWD', 'BRL', '15.80', '2026-01-10', 'synthetic-kwd-' . $tag],
+    ],
+];
+$db = \OC::$server->get(IDBConnection::class);
+$writer = \OC::$server->get(WriteService::class);
+$ledger = \OC::$server->get(LedgerService::class);
+$users = \OC::$server->get(IUserManager::class);
+$session = \OC::$server->get(IUserSession::class);
+$session->setUser($users->get($a));
+
+$newSpace = static function (string $label) use ($t, $a, $tag): int {
+    $s = $t->check('create typed journal workspace ' . $label, $a, 'POST', '/spaces',
+        ['name' => 'Synthetic typed journals ' . $label . ' ' . $tag, 'kind' => 'organization', 'currency' => 'BRL'], 201);
+    return (int)$s['id'];
+};
+$codes = static function (int $space) use ($t, $a): array {
+    $r = $t->check('typed workspace accounts ' . $space, $a, 'GET', '/spaces/' . $space . '/accounts', null, 200);
+    return array_map('intval', array_column($r['accounts'], 'id', 'code'));
+};
+$mkAccount = static function (int $space, string $code, string $currency) use ($writer, $db): int {
+    $writer->insert('lf_accounts', ['space_id' => $space, 'code' => $code, 'name' => 'Synthetic ' . $currency . ' account',
+        'class' => 'asset', 'currency' => $currency, 'is_bank' => 0, 'active' => 1]);
+    return (int)$db->lastInsertId('*PREFIX*lf_accounts');
+};
+$mkQuote = static function (int $space, array $q, ?string $effectiveOn = null) use ($writer, $db, $a): int {
+    $quote = new RateQuote($space, $q[0], $q[1], $q[2], $effectiveOn ?? $q[3], 'manual', $q[4]);
+    $writer->insert('lf_fx_rates', [
+        'space_id' => $space, 'metadata_version' => 1, 'source_currency' => $quote->sourceCurrency,
+        'target_currency' => $quote->targetCurrency, 'source_precision' => $quote->sourcePrecision,
+        'target_precision' => $quote->targetPrecision, 'rate' => $quote->rate, 'effective_on' => $quote->effectiveOn,
+        'source_type' => 'manual', 'source_ref' => $q[4], 'fingerprint' => $quote->fingerprint(),
+        'created_by' => $a, 'created_at' => time(),
+    ]);
+    return (int)$db->lastInsertId('*PREFIX*lf_fx_rates');
+};
+$sql = static function (string $table, string $expr, array $where) use ($db): int {
+    $q = $db->getQueryBuilder();
+    $q->selectAlias($q->createFunction($expr), 'v')->from($table);
+    foreach ($where as $column => $value) {
+        $q->andWhere($q->expr()->eq($column, $q->createNamedParameter($value,
+            is_int($value) ? IQueryBuilder::PARAM_INT : IQueryBuilder::PARAM_STR)));
+    }
+    return (int)($q->executeQuery()->fetchOne() ?: 0);
+};
+$postingsOf = static function (int $journalId) use ($db): array {
+    $q = $db->getQueryBuilder();
+    $q->select('*')->from('lf_postings')
+        ->where($q->expr()->eq('journal_id', $q->createNamedParameter($journalId, IQueryBuilder::PARAM_INT)))
+        ->orderBy('id', 'ASC');
+    return $q->executeQuery()->fetchAllAssociative();
+};
+$denies = static function (callable $fn, string $code): bool {
+    try {
+        $fn();
+        return false;
+    } catch (DomainException $e) {
+        return $e->getMessage() === $code;
+    }
+};
+
+$typed = $newSpace('main');
+$foreign = $newSpace('foreign quote');
+$acc = $codes($typed);
+$jpy = $mkAccount($typed, 'JPY-' . strtoupper($tag), 'JPY');
+$kwd = $mkAccount($typed, 'KWD-' . strtoupper($tag), 'KWD');
+$jpyQuote = $mkQuote($typed, $fixtures['quotes']['JPY']);
+$kwdQuote = $mkQuote($typed, $fixtures['quotes']['KWD']);
+$foreignQuote = $mkQuote($foreign, $fixtures['quotes']['JPY']);
+$futureQuote = $mkQuote($typed, ['JPY', 'BRL', '0.0346', '2999-01-01', 'synthetic-future-' . $tag]);
+$cash = $acc['1000'];
+$income = $acc['4000'];
+$expense = $acc['5000'];
+$journalCount = static fn(int $space): int => $sql('lf_journals', 'COUNT(*)', ['space_id' => $space]);
+$postingCount = static fn(int $space): int => $sql('lf_postings', 'COUNT(*)', ['space_id' => $space]);
+$identity = static fn(int $account, int $minor): array => ['accountId' => $account, 'functionalMinor' => $minor, 'kind' => 'conversion'];
+
+// Legacy two-leg compatibility through the thin adapter.
+$legacy = $ledger->createJournal($typed, $cash, $income, 1234, $today, 'Synthetic legacy leg pair', 'typed:' . $tag . ':legacy');
+$t->record('legacy two-leg request still posts and replays', $legacy['replayed'] === false
+    && $ledger->createJournal($typed, $cash, $income, 1234, $today, 'Synthetic legacy leg pair', 'typed:' . $tag . ':legacy')['replayed'] === true,
+    'adapter keeps replay contract', $legacy);
+$rows = $postingsOf((int)$legacy['id']);
+$t->record('legacy request stores identity functional/original facts',
+    count($rows) === 2 && (int)$rows[0]['amount_minor'] === 1234 && (int)$rows[0]['original_minor'] === 1234
+        && $rows[0]['original_currency'] === 'BRL' && $rows[0]['fx_rate_id'] === null && (int)$rows[1]['amount_minor'] === -1234,
+    'two signed identity postings without a quote', $rows);
+$t->check('legacy posting v1 read shape unchanged', $a, 'GET', '/spaces/' . $typed . '/journals', null, 200,
+    static fn(array $v): bool => count($v['journals'][0]['postings']) === 2
+        && array_keys($v['journals'][0]['postings'][0]) === ['accountId', 'amountMinor']);
+$t->record('legacy adapter still rejects a foreign-unit account', $denies(static fn() => $ledger->createJournal(
+    $typed, $jpy, $income, 100, $today, 'Foreign account via legacy path', 'typed:' . $tag . ':legacy-foreign'), 'account_not_found'),
+    'account_not_found');
+
+// Exact mixed original units: JPY receipt and KWD transfer with explicit fee and valuation leg.
+$receipt = [
+    ['accountId' => $jpy, 'functionalMinor' => 17250, 'kind' => 'conversion', 'originalCurrency' => 'JPY',
+        'originalScale' => 0, 'originalMinor' => 5000, 'rateId' => $jpyQuote],
+    $identity($income, -17250),
+];
+$posted = $ledger->postJournal($typed, $today, 'Synthetic JPY receipt', 'typed:' . $tag . ':jpy', $receipt);
+$rows = $postingsOf((int)$posted['id']);
+$t->record('JPY receipt stores exact original and functional facts and snapshot',
+    $posted['replayed'] === false && count($rows) === 2
+        && (int)$rows[0]['amount_minor'] === 17250 && (int)$rows[0]['original_minor'] === 5000
+        && $rows[0]['original_currency'] === 'JPY' && (int)$rows[0]['original_scale'] === 0
+        && (int)$rows[0]['fx_rate_id'] === $jpyQuote && $rows[0]['fx_rate'] === '0.0345'
+        && (int)$rows[0]['fx_source_scale'] === 0 && (int)$rows[0]['fx_target_scale'] === 2
+        && $rows[0]['fx_effective_on'] === '2026-01-10' && (int)$rows[0]['policy_version'] === LedgerService::POLICY_VERSION
+        && (int)$rows[1]['amount_minor'] === -17250 && $rows[1]['fx_rate_id'] === null,
+    'JPY 5000 booked as BRL 17250 minor', $rows);
+$transfer = [
+    $identity($cash, 19500), $identity($expense, 252),
+    ['accountId' => $kwd, 'functionalMinor' => -19505, 'kind' => 'conversion', 'originalCurrency' => 'KWD',
+        'originalScale' => 3, 'originalMinor' => -12345, 'rateId' => $kwdQuote],
+    ['accountId' => $income, 'functionalMinor' => -247, 'kind' => 'functional_only',
+        'reason' => 'realized difference', 'evidence' => 'synthetic-settlement-1'],
+];
+$mixed = $ledger->postJournal($typed, $today, 'Synthetic KWD transfer with fee', 'typed:' . $tag . ':kwd', $transfer);
+$rows = $postingsOf((int)$mixed['id']);
+$t->record('KWD transfer persists scale 3 original and functional-only legs',
+    count($rows) === 4 && (int)$rows[2]['original_minor'] === -12345 && (int)$rows[2]['original_scale'] === 3
+        && $rows[3]['leg_kind'] === 'functional_only' && $rows[3]['original_minor'] === null
+        && $rows[3]['leg_reason'] === 'realized difference' && $rows[3]['leg_evidence'] === 'synthetic-settlement-1',
+    'four typed postings', $rows);
+// Independent reconciliation by direct SQL, not through the validator.
+$t->record('functional sums reconcile per journal and per workspace',
+    $sql('lf_postings', 'SUM(amount_minor)', ['journal_id' => (int)$posted['id']]) === 0
+    && $sql('lf_postings', 'SUM(amount_minor)', ['journal_id' => (int)$mixed['id']]) === 0
+    && $sql('lf_postings', 'SUM(amount_minor)', ['space_id' => $typed]) === 0,
+    'every journal and the workspace sum to exactly zero');
+$t->record('original units are grouped by currency, never summed across units',
+    $sql('lf_postings', 'SUM(original_minor)', ['space_id' => $typed, 'original_currency' => 'JPY']) === 5000
+    && $sql('lf_postings', 'SUM(original_minor)', ['space_id' => $typed, 'original_currency' => 'KWD']) === -12345,
+    'JPY 5000 and KWD -12345 minor');
+$t->check('typed fields are additive in the journal read', $a, 'GET', '/spaces/' . $typed . '/journals', null, 200,
+    static function (array $v) use ($posted, $jpyQuote): bool {
+        foreach ($v['journals'] as $journal) {
+            if ((int)$journal['id'] === (int)$posted['id']) {
+                $p = $journal['postings'][0];
+                return $p['originalMinor'] === 5000 && $p['originalCurrency'] === 'JPY' && $p['fxRateId'] === $jpyQuote
+                    && $p['amountMinor'] === 17250;
+            }
+        }
+        return false;
+    });
+
+// Replay, changed intent and order-insensitivity.
+$t->record('same typed request replays the same journal', ($again = $ledger->postJournal($typed, $today,
+    'Synthetic JPY receipt', 'typed:' . $tag . ':jpy', array_reverse($receipt)))['replayed'] === true
+    && $again['id'] === $posted['id'], 'replayed');
+$changed = $receipt;
+$changed[0]['originalMinor'] = 5001;
+$t->record('changed original amount on the same key is a conflict', $denies(static fn() => $ledger->postJournal(
+    $typed, $today, 'Synthetic JPY receipt', 'typed:' . $tag . ':jpy', $changed), 'idempotency_conflict'),
+    'idempotency_conflict');
+$t->record('changed quote on the same key is a conflict', $denies(static fn() => $ledger->postJournal(
+    $typed, $today, 'Synthetic JPY receipt', 'typed:' . $tag . ':jpy',
+    [array_replace($receipt[0], ['rateId' => $kwdQuote]), $receipt[1]]), 'idempotency_conflict'), 'idempotency_conflict');
+
+// Rejections leave no journal, posting, audit or custom write.
+$journalsBefore = $journalCount($typed);
+$postingsBefore = $postingCount($typed);
+$auditBefore = $sql('lf_audit', 'COUNT(*)', ['space_id' => $typed]);
+$reject = static fn(string $label, array $legs, string $code, ?string $date = null) => $t->record($label,
+    $denies(static fn() => $ledger->postJournal($typed, $date ?? $today, 'Synthetic rejected', 'typed:' . $tag . ':' . md5($label), $legs), $code),
+    $code);
+$reject('unbalanced journal is rejected', [$identity($cash, 100), $identity($income, -99)], 'unbalanced_journal');
+$reject('single leg is rejected', [$identity($cash, 100)], 'invalid_journal_legs');
+$reject('amount beyond the bound is rejected', [$identity($cash, 9000000000001), $identity($income, -9000000000001)],
+    'currency_amount_overflow');
+$reject('foreign unit without a quote is rejected', [array_diff_key($receipt[0], ['rateId' => 1]), $receipt[1]], 'missing_rate_quote');
+$reject('wrong pair quote is rejected', [array_replace($receipt[0], ['rateId' => $kwdQuote]), $receipt[1]], 'rate_pair_mismatch');
+$reject('future quote for the accounting date is rejected', [array_replace($receipt[0], ['rateId' => $futureQuote]), $receipt[1]],
+    'future_rate_quote');
+$reject('quote effective after an earlier accounting date is rejected', $receipt, 'future_rate_quote', '2025-12-31');
+$reject('quote from another workspace is rejected', [array_replace($receipt[0], ['rateId' => $foreignQuote]), $receipt[1]],
+    'exchange_rate_not_found');
+$reject('wrong original unit for the account is rejected',
+    [array_replace($receipt[0], ['originalCurrency' => 'KWD', 'originalScale' => 3]), $receipt[1]], 'account_currency_mismatch');
+$reject('account of another workspace is rejected', [$identity($cash, 100), $identity($mkAccount($foreign, 'ALT-' . strtoupper($tag), 'BRL'), -100)],
+    'account_not_found');
+$t->record('rejections wrote no journal, posting or audit row',
+    $journalCount($typed) === $journalsBefore && $postingCount($typed) === $postingsBefore
+        && $sql('lf_audit', 'COUNT(*)', ['space_id' => $typed]) === $auditBefore,
+    'journals, postings and audit unchanged');
+
+// Viewer cannot use the boundary.
+$t->check('grant viewer on typed workspace', $a, 'POST', '/spaces/' . $typed . '/members', ['uid' => $b, 'role' => 'viewer'], 200);
+$session->setUser($users->get($b));
+$t->record('viewer is denied the typed boundary on the server', $denies(static fn() => $ledger->postJournal(
+    $typed, $today, 'Viewer attempt', 'typed:' . $tag . ':viewer', [$identity($cash, 1), $identity($income, -1)]),
+    'permission_denied'), 'permission_denied');
+$session->setUser($users->get($a));
+
+// Concurrent account deletion vs posting: never both a deleted account and its posting.
+$raceAccount = $t->check('create account raced by posting and deletion', $a, 'POST', '/spaces/' . $typed . '/accounts',
+    ['code' => 'RACE-' . strtoupper($tag), 'name' => 'Race account', 'class' => 'asset', 'isBank' => true], 201);
+$raceId = (int)$raceAccount['id'];
+for ($round = 0; $round < 3; ++$round) {
+    $accountId = $round === 0 ? $raceId : (int)$t->check('create account for race round ' . $round, $a, 'POST',
+        '/spaces/' . $typed . '/accounts', ['code' => 'RACE' . $round . '-' . strtoupper($tag), 'name' => 'Race account',
+            'class' => 'asset', 'isBank' => true], 201)['id'];
+    [$post, $delete] = $t->parallel(
+        ['user' => $a, 'method' => 'POST', 'path' => '/spaces/' . $typed . '/journals', 'data' => [
+            'debitId' => $accountId, 'creditId' => $income, 'amountMinor' => 77, 'date' => $today,
+            'memo' => 'Race posting', 'externalKey' => 'typed:' . $tag . ':race:' . $round]],
+        ['user' => $a, 'method' => 'DELETE', 'path' => '/spaces/' . $typed . '/accounts/' . $accountId, 'data' => null],
+    );
+    $exists = $sql('lf_accounts', 'COUNT(*)', ['space_id' => $typed, 'id' => $accountId]) === 1;
+    $posted = $sql('lf_postings', 'COUNT(*)', ['space_id' => $typed, 'account_id' => $accountId]);
+    $t->record('account deletion race #' . $round . ' never orphans a posting',
+        ($exists || $posted === 0) && !($post['code'] === 201 && $delete['code'] === 200),
+        'post ' . $post['code'] . ', delete ' . $delete['code'], ['post' => $post, 'delete' => $delete]);
+}
+$session->setUser(null);
 $t->finish();
