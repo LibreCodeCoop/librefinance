@@ -563,6 +563,59 @@ try {
 } catch (InvalidArgumentException $e) {
     check('REST adapter rejects an unknown profile without guessing', true);
 }
+$restFromJson = AkauntingRestExportSource::fromJson(json_encode($restBundleValue, JSON_THROW_ON_ERROR));
+check('REST adapter fromJson accepts the bounded bundle and reports the supported version',
+    $restFromJson->describe()['sourceVersion'] === '3.3.2');
+foreach (['empty' => '', 'truncated' => '{', 'null' => 'null', 'list' => '[]', 'string' => '"text"',
+    'oversize' => str_repeat(' ', AkauntingRestExportSource::MAX_JSON_BYTES + 1)] as $name => $json) {
+    try {
+        AkauntingRestExportSource::fromJson($json);
+        check('REST adapter fromJson rejects ' . $name . ' input', false);
+    } catch (InvalidArgumentException $e) {
+        check('REST adapter fromJson rejects ' . $name . ' input', true);
+    }
+}
+$restObjectData = json_decode(json_encode($restBundleValue, JSON_THROW_ON_ERROR), false, 32, JSON_THROW_ON_ERROR);
+$restObjectData->instances->{'synthetic-alpha:1'}->collections->accounts->pages[0]->data = new stdClass();
+try {
+    AkauntingRestExportSource::fromJson(json_encode($restObjectData, JSON_THROW_ON_ERROR));
+    check('REST adapter rejects a JSON object in place of a page data list', false);
+} catch (InvalidArgumentException $e) {
+    check('REST adapter rejects a JSON object in place of a page data list', true);
+}
+$restFloatId = $restBundleValue;
+$restFloatId['instances']['synthetic-alpha:1']['collections']['accounts']['pages'][0]['data'][0]['id'] = 1.0;
+$restOversizePage = $restBundleValue;
+$restOversizePage['instances']['synthetic-alpha:1']['collections']['accounts'] = ['pages' => [['cursor' => null,
+    'next' => null, 'total' => 251, 'data' => array_map(
+        static fn(int $i): array => ['id' => $i, 'company_id' => 1], range(1, 251))]]];
+foreach ([
+    ['a float id is invalid, not verified', $restFloatId],
+    ['a page above the row bound is invalid, not verified', $restOversizePage],
+] as [$description, $bundleValue]) {
+    $r = result($inventory2(new AkauntingRestExportSource($bundleValue)), 'synthetic-alpha:1', 'accounts');
+    check('REST adapter: ' . $description,
+        $r['status'] === 'invalid_response' && $r['count'] === null && $r['sha256'] === null);
+}
+$restTooMany = $restBundleValue;
+$restTooManyPages = [];
+for ($p = 0; $p < 81; $p++) {
+    $restTooManyPages[] = ['cursor' => $p === 0 ? null : 'p' . $p, 'next' => $p < 80 ? 'p' . ($p + 1) : null,
+        'data' => array_map(static fn(int $i): array => ['id' => $p * 250 + $i, 'company_id' => 1], range(1, 250))];
+}
+$restTooMany['instances']['synthetic-alpha:1']['collections']['accounts'] = ['pages' => $restTooManyPages];
+try {
+    new AkauntingRestExportSource($restTooMany);
+    check('REST adapter rejects an export above the total row bound', false);
+} catch (InvalidArgumentException $e) {
+    check('REST adapter rejects an export above the total row bound', true);
+}
+try {
+    new AkauntingRestExportSource(['cutoff' => "2026-12-02T23:23:01Z\0"] + $restBundleValue);
+    check('REST adapter rejects a cutoff containing a NUL byte', false);
+} catch (InvalidArgumentException $e) {
+    check('REST adapter rejects a cutoff containing a NUL byte', true);
+}
 $leak = new FixtureDiscoverySource();
 $leak->overrides['A/accounts'] = static function () {
     throw new RuntimeException('private-credential-fixture');
