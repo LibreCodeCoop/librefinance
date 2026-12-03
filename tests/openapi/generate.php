@@ -73,7 +73,7 @@ $writeForms = [
     'librefinance:fiscalPeriod#updatePeriod' => 'label:s!,startsOn:date!,endsOn:date!,expectedRevision:i!',
     'librefinance:paymentMethod#create' => 'name:s!,kind:s!,bankAccountId:i',
     'librefinance:paymentMethod#update' => 'name:s!,bankAccountId:i,active:b',
-    'librefinance:account#update' => 'name:ns,active:nb,bankDetails:object',
+    'librefinance:account#update' => 'name:ns,active:nb,bankDetails:object,kind:s,parentId:i',
     'librefinance:category#create' => 'code:s!,name:s!,kind:s!,parentId:i,accountId:i,color:s',
     'librefinance:category#update' => 'name:s!,color:s!,active:b',
     'librefinance:dimension#create' => 'code:s!,label:s!,spaceId:i',
@@ -335,7 +335,9 @@ $parse = static function (string $schema): array {
             $value['minimum'] = 0;
             $value['maximum'] = 9000000000000;
         }
-        if ($name === 'parentId') {
+        if ($name === 'parentId' && $kind === 'i') {
+            // Only the plain integer account/category parent: the dimension `nsid`
+            // anyOf (integer | canonical decimal string | null) must stay untouched.
             $value['type'] = ['integer', 'null'];
         }
         if ($name === 'previewHash') {

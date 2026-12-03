@@ -298,9 +298,17 @@ final class LedgerService {
      * posting IDs or bank-account semantics. Inactive accounts cannot be posted.
      * The existing balance must be zero before deactivation.
      */
-    public function updateAccount(int $spaceId, int $accountId, ?string $name, ?bool $active, array $bankDetails = []): array {
+    public function updateAccount(int $spaceId, int $accountId, ?string $name, ?bool $active, array $bankDetails = [],
+        ?string $kind = null, ?int $parentId = null, bool $parentProvided = false): array {
         // A null $active means "not provided": the locked row's status is preserved.
         $this->access->requireFinancialCapability($spaceId, 'accounts.manage');
+        if ($kind !== null || $parentProvided) {
+            // Omitted parent differs from an explicit null (move to root). Bank details
+            // are validated before any write; they are normalized again inside the helper.
+            self::normalizeBankDetails($bankDetails, true);
+            return $this->updateAccountAtomic($spaceId, $accountId, $name, $active, $bankDetails, $kind,
+                $parentId, $parentProvided);
+        }
         $name = $name === null ? null : trim($name);
         if ($name !== null && ($name === '' || mb_strlen($name) > 150)) {
             throw new DomainException('invalid_account');
@@ -325,11 +333,37 @@ final class LedgerService {
         try {
             if ($activationChange) {
                 // Lock order: every hierarchy-affecting path (update, delete, kind change,
-                // move, create) takes every workspace row by ascending id before any
-                // single account row, so child checks cannot invert the order.
-                // Locking read only: no snapshot read precedes the account lock.
+                // move, create) takes the workspace row before any single account row,
+                // so child checks cannot invert the order.
                 $this->lockHierarchy($spaceId);
             }
+            $result = $this->updateAccountLocked($spaceId, $accountId, $name, $active, $bankDetails, $activationChange, false);
+            $this->db->commit();
+            return $result;
+        } catch (\Throwable $e) {
+            $this->abortTransaction();
+            // The hierarchy lock can time out behind an unrelated writer; nothing was
+            // stored, so report a retryable conflict. Other database errors propagate.
+            if ($e instanceof \OCP\DB\Exception && AccountReferenceGuard::isRetryableAccountLock($e)) {
+                throw new DomainException('account_reference_busy', previous: $e);
+            }
+            throw $e;
+        }
+    }
+
+    /**
+     * Transaction-owned metadata edit: the caller has opened the transaction, owns
+     * commit/rollback and (when $hierarchyLocked) already took lockHierarchy().
+     * With $skipUnchanged, values equal to the locked row are not rewritten, so an
+     * atomic multi-field edit cannot overwrite a concurrent change to a field the
+     * caller did not actually modify.
+     *
+     * @return array<string,mixed>
+     */
+    private function updateAccountLocked(int $spaceId, int $accountId, ?string $name, ?bool $active, array $bankDetails,
+        bool $hierarchyLocked, bool $skipUnchanged): array {
+        $activationChange = $hierarchyLocked;
+        {
             $q = $this->db->getQueryBuilder();
             $q->select('id', 'code', 'name', 'class', 'currency', 'is_bank', 'active', 'institution_name', 'institution_code',
             'branch_number', 'account_number', 'account_type', 'iban', 'swift_bic', 'logo_version', 'kind', 'parent_id')
@@ -362,10 +396,9 @@ final class LedgerService {
                 if ($this->hasChildAccounts($spaceId, $accountId, true)) {
                     throw new DomainException('account_has_children');
                 }
-                // At PostgreSQL REPEATABLE READ/SERIALIZABLE the snapshot was fixed at the
-                // hierarchy lock, so a reversal committed meanwhile would be invisible to
-                // the SUM below. Fail closed; READ COMMITTED is unaffected.
-                $this->assertFreshSnapshotAfterLock();
+                // reserve() above wrote the account row: at REPEATABLE READ a posting or
+                // reversal committed after the snapshot raised 40001 there, so this SUM
+                // cannot miss it (every posting path reserves its accounts first).
                 $balance = $this->db->getQueryBuilder();
                 if ($this->db->getDatabaseProvider() === IDBConnection::PLATFORM_SQLITE) {
                     // Raw SUM() raises "integer overflow" on SQLite for an intermediate value
@@ -397,7 +430,15 @@ final class LedgerService {
                 $this->lockParentGroup($spaceId, (int)$existing['parent_id'], (string)$existing['class'], 0);
             }
             $values = $details;
-            if ($name !== null) {
+            if ($skipUnchanged) {
+                foreach ($values as $column => $value) {
+                    if (array_key_exists($column, $existing) && (string)$existing[$column] === (string)$value
+                        && ($existing[$column] === null) === ($value === null)) {
+                        unset($values[$column]);
+                    }
+                }
+            }
+            if ($name !== null && (!$skipUnchanged || $name !== (string)$existing['name'])) {
                 $values['name'] = $name;
             }
             if ($activationChange) {
@@ -407,16 +448,84 @@ final class LedgerService {
                 $this->writer->update('lf_accounts', $values, ['id' => $accountId, 'space_id' => $spaceId]);
                 $this->audit($spaceId, 'account.updated', 'account', $accountId);
             }
-            $this->db->commit();
             return ['id' => $accountId, 'code' => (string)$existing['code'], 'name' => $name ?? (string)$existing['name'],
                 'class' => (string)$existing['class'], 'currency' => (string)$existing['currency'],
                 'is_bank' => (bool)$existing['is_bank'], 'active' => $active,
                 'kind' => (string)($existing['kind'] ?? AccountHierarchy::KIND_LEAF),
                 'parent_id' => $existing['parent_id'] === null ? null : (int)$existing['parent_id'], ...$details];
+        }
+    }
+
+    /**
+     * One atomic account edit (metadata + kind + parent) through the single
+     * authorized update contract. Everything is validated against the locked final
+     * state inside ONE transaction and committed or rolled back together; the
+     * transaction-owned helpers below are the same ones the standalone endpoints use.
+     * Order: activation first (a reactivated account may then move), kind, move,
+     * deactivation last (so its child/balance guards see the final tree).
+     *
+     * @return array<string,mixed>
+     */
+    private function updateAccountAtomic(int $spaceId, int $accountId, ?string $name, ?bool $active, array $bankDetails,
+        ?string $kind, ?int $parentId, bool $parentProvided): array {
+        if ($kind !== null && !in_array($kind, [AccountHierarchy::KIND_LEAF, AccountHierarchy::KIND_GROUP], true)) {
+            throw new DomainException('invalid_account_kind');
+        }
+        if ($parentProvided && $parentId !== null && $parentId < 1) {
+            throw new DomainException('invalid_parent');
+        }
+        $name = $name === null ? null : trim($name);
+        if ($name !== null && ($name === '' || mb_strlen($name) > 150)) {
+            throw new DomainException('invalid_account');
+        }
+        $this->db->beginTransaction();
+        try {
+            $this->lockHierarchy($spaceId);
+            // Reserve the edited account before the first consistent read. In
+            // MariaDB REPEATABLE READ a plain read before reservation would pin
+            // a snapshot that misses a posting committed while acquiring the lock.
+            // Include inactive rows so an explicit reactivation remains possible.
+            $this->accountGuard->reserve($spaceId, $accountId, false, true);
+            $before = $this->accountRow($spaceId, $accountId);
+            if ($before === null) {
+                throw new DomainException('account_not_found');
+            }
+            $activating = $active === true && !$before['active'];
+            $deactivating = $active === false && $before['active'];
+            if ($activating) {
+                $this->updateAccountLocked($spaceId, $accountId, $name, true, $bankDetails, true, true);
+            }
+            if ($kind !== null) {
+                $this->applyKindLocked($spaceId, $accountId, $kind);
+            }
+            if ($parentProvided) {
+                $this->applyMoveLocked($spaceId, $accountId, $parentId);
+            }
+            if (!$activating) {
+                $this->updateAccountLocked($spaceId, $accountId, $name, $deactivating ? false : null,
+                    $bankDetails, true, true);
+            }
+            $q = $this->db->getQueryBuilder();
+            $q->select('id', 'code', 'name', 'class', 'currency', 'is_bank', 'active', 'institution_name', 'institution_code',
+                'branch_number', 'account_number', 'account_type', 'iban', 'swift_bic', 'logo_version', 'kind', 'parent_id')
+                ->from('lf_accounts')
+                ->where($q->expr()->eq('id', $q->createNamedParameter($accountId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)));
+            $final = $q->executeQuery()->fetchAssociative();
+            if ($final === false) {
+                throw new DomainException('account_not_found');
+            }
+            $this->db->commit();
+            return ['id' => (int)$final['id'], 'code' => (string)$final['code'], 'name' => (string)$final['name'],
+                'class' => (string)$final['class'], 'currency' => (string)$final['currency'],
+                'is_bank' => (bool)$final['is_bank'], 'active' => (bool)$final['active'],
+                'kind' => (string)($final['kind'] ?? AccountHierarchy::KIND_LEAF),
+                'parent_id' => $final['parent_id'] === null ? null : (int)$final['parent_id'],
+                'institution_name' => $final['institution_name'], 'institution_code' => $final['institution_code'],
+                'branch_number' => $final['branch_number'], 'account_number' => $final['account_number'],
+                'account_type' => $final['account_type'], 'iban' => $final['iban'], 'swift_bic' => $final['swift_bic']];
         } catch (\Throwable $e) {
             $this->abortTransaction();
-            // The hierarchy lock can time out behind an unrelated writer; nothing was
-            // stored, so report a retryable conflict. Other database errors propagate.
             if ($e instanceof \OCP\DB\Exception && AccountReferenceGuard::isRetryableAccountLock($e)) {
                 throw new DomainException('account_reference_busy', previous: $e);
             }
@@ -511,28 +620,7 @@ final class LedgerService {
             // Common hierarchy lock first (same order as moves and child creation).
             // Locking read only, so blocker queries below read after the leaf lock.
             $this->lockHierarchy($spaceId);
-            // An inactive empty group may still be converted back to a leaf, so that
-            // direction uses a workspace-scoped lock that can read inactive rows.
-            $this->accountGuard->reserve($spaceId, $accountId, false, $kind === AccountHierarchy::KIND_LEAF);
-            $row = $this->accountRow($spaceId, $accountId);
-            if ($row === null) {
-                throw new DomainException('account_not_found');
-            }
-            if ($row['kind'] !== $kind) {
-                if ($kind === AccountHierarchy::KIND_GROUP) {
-                    if ($row['is_bank']) {
-                        throw new DomainException('invalid_group_account');
-                    }
-                    if ($this->accountDeletionBlockers($spaceId, $accountId) !== []) {
-                        throw new DomainException('account_in_use');
-                    }
-                } elseif ($this->hasChildAccounts($spaceId, $accountId, false)) {
-                    throw new DomainException('account_has_children');
-                }
-                $this->writer->update('lf_accounts', ['kind' => $kind],
-                    ['id' => $accountId, 'space_id' => $spaceId]);
-                $this->audit($spaceId, 'account.kind_changed', 'account', $accountId);
-            }
+            $this->applyKindLocked($spaceId, $accountId, $kind);
             $this->db->commit();
             return ['id' => $accountId, 'kind' => $kind];
         } catch (\Throwable $e) {
@@ -541,6 +629,32 @@ final class LedgerService {
                 throw new DomainException('account_reference_busy', previous: $e);
             }
             throw $e;
+        }
+    }
+
+    /** Transaction-owned kind change; the caller holds the hierarchy lock and owns commit/rollback. */
+    private function applyKindLocked(int $spaceId, int $accountId, string $kind): void {
+        // An inactive empty group may still be converted back to a leaf, so that
+        // direction uses a workspace-scoped lock that can read inactive rows.
+        $this->accountGuard->reserve($spaceId, $accountId, false, $kind === AccountHierarchy::KIND_LEAF);
+        $row = $this->accountRow($spaceId, $accountId);
+        if ($row === null) {
+            throw new DomainException('account_not_found');
+        }
+        if ($row['kind'] !== $kind) {
+            if ($kind === AccountHierarchy::KIND_GROUP) {
+                if ($row['is_bank']) {
+                    throw new DomainException('invalid_group_account');
+                }
+                if ($this->accountDeletionBlockers($spaceId, $accountId) !== []) {
+                    throw new DomainException('account_in_use');
+                }
+            } elseif ($this->hasChildAccounts($spaceId, $accountId, false)) {
+                throw new DomainException('account_has_children');
+            }
+            $this->writer->update('lf_accounts', ['kind' => $kind],
+                ['id' => $accountId, 'space_id' => $spaceId]);
+            $this->audit($spaceId, 'account.kind_changed', 'account', $accountId);
         }
     }
 
@@ -567,70 +681,7 @@ final class LedgerService {
             // first (this serializes hierarchy changes), then the tree is read in
             // a later statement so it reflects everything committed before the lock.
             $this->lockHierarchy($spaceId);
-            // PostgreSQL REPEATABLE READ/SERIALIZABLE fixes the snapshot at the first
-            // statement (the lock above), so a child committed while it waited would be
-            // invisible to the depth check. Fail with a retryable conflict instead.
-            $this->assertFreshSnapshotAfterLock();
-            $map = $this->parentMap($spaceId, false);
-            if (!array_key_exists($accountId, $map)) {
-                throw new DomainException('account_not_found');
-            }
-            // An inactive source keeps the documented account_not_found precedence over
-            // any target validation (self-parent, nonexistent or invalid parent).
-            // Read without a row lock: rows are locked later in ascending id order only.
-            $source = $this->accountRow($spaceId, $accountId, false);
-            if ($source === null || !$source['active']) {
-                throw new DomainException('account_not_found');
-            }
-            if ($parentId === $accountId) {
-                throw new DomainException('hierarchy_cycle');
-            }
-            $locks = [$accountId => true];
-            $chain = [];
-            if ($parentId !== null) {
-                $chain = $this->ancestorChain($map, $parentId, $accountId);
-                foreach ($chain as $id) {
-                    $locks[$id] = true;
-                }
-            }
-            $ids = array_keys($locks);
-            sort($ids, SORT_NUMERIC);
-            foreach ($ids as $id) {
-                try {
-                    $this->accountGuard->reserve($spaceId, $id);
-                } catch (DomainException $e) {
-                    // An inactive target parent is an invalid parent, not a missing account.
-                    if ($e->getMessage() === 'account_not_found' && $id !== $accountId) {
-                        throw new DomainException('invalid_parent');
-                    }
-                    throw $e;
-                }
-            }
-            $row = $this->accountRow($spaceId, $accountId);
-            if ($row === null || !$row['active']) {
-                throw new DomainException('account_not_found');
-            }
-            if ($parentId !== null) {
-                $parent = $this->accountRow($spaceId, $parentId);
-                if ($parent === null) {
-                    throw new DomainException('invalid_parent');
-                }
-                $this->assertParentGroup($parent, $row['class']);
-                $children = [];
-                foreach ($map as $id => $parentOf) {
-                    if ($parentOf !== null) {
-                        $children[$parentOf][] = $id;
-                    }
-                }
-                if (count($chain) + $this->subtreeHeight($children, $accountId) > AccountHierarchy::MAX_DEPTH) {
-                    throw new DomainException('hierarchy_too_deep');
-                }
-            }
-            if ($row['parent_id'] !== $parentId) {
-                $this->writer->update('lf_accounts', ['parent_id' => $parentId],
-                    ['id' => $accountId, 'space_id' => $spaceId]);
-                $this->audit($spaceId, 'account.moved', 'account', $accountId);
-            }
+            $this->applyMoveLocked($spaceId, $accountId, $parentId);
             $this->db->commit();
             return ['id' => $accountId, 'parent_id' => $parentId];
         } catch (\Throwable $e) {
@@ -639,6 +690,73 @@ final class LedgerService {
                 throw new DomainException('account_reference_busy', previous: $e);
             }
             throw $e;
+        }
+    }
+
+    /**
+     * Transaction-owned move: the caller holds the hierarchy lock (workspace row) and
+     * owns commit/rollback. The tree is read after that lock, so it is fresh (see lockHierarchy()).
+     */
+    private function applyMoveLocked(int $spaceId, int $accountId, ?int $parentId): void {
+        $map = $this->parentMap($spaceId, false);
+        if (!array_key_exists($accountId, $map)) {
+            throw new DomainException('account_not_found');
+        }
+        // An inactive source keeps the documented account_not_found precedence over
+        // any target validation (self-parent, nonexistent or invalid parent).
+        // Read without a row lock: rows are locked later in ascending id order only.
+        $source = $this->accountRow($spaceId, $accountId, false);
+        if ($source === null || !$source['active']) {
+            throw new DomainException('account_not_found');
+        }
+        if ($parentId === $accountId) {
+            throw new DomainException('hierarchy_cycle');
+        }
+        $locks = [$accountId => true];
+        $chain = [];
+        if ($parentId !== null) {
+            $chain = $this->ancestorChain($map, $parentId, $accountId);
+            foreach ($chain as $id) {
+                $locks[$id] = true;
+            }
+        }
+        $ids = array_keys($locks);
+        sort($ids, SORT_NUMERIC);
+        foreach ($ids as $id) {
+            try {
+                $this->accountGuard->reserve($spaceId, $id);
+            } catch (DomainException $e) {
+                // An inactive target parent is an invalid parent, not a missing account.
+                if ($e->getMessage() === 'account_not_found' && $id !== $accountId) {
+                    throw new DomainException('invalid_parent');
+                }
+                throw $e;
+            }
+        }
+        $row = $this->accountRow($spaceId, $accountId);
+        if ($row === null || !$row['active']) {
+            throw new DomainException('account_not_found');
+        }
+        if ($parentId !== null) {
+            $parent = $this->accountRow($spaceId, $parentId);
+            if ($parent === null) {
+                throw new DomainException('invalid_parent');
+            }
+            $this->assertParentGroup($parent, $row['class']);
+            $children = [];
+            foreach ($map as $id => $parentOf) {
+                if ($parentOf !== null) {
+                    $children[$parentOf][] = $id;
+                }
+            }
+            if (count($chain) + $this->subtreeHeight($children, $accountId) > AccountHierarchy::MAX_DEPTH) {
+                throw new DomainException('hierarchy_too_deep');
+            }
+        }
+        if ($row['parent_id'] !== $parentId) {
+            $this->writer->update('lf_accounts', ['parent_id' => $parentId],
+                ['id' => $accountId, 'space_id' => $spaceId]);
+            $this->audit($spaceId, 'account.moved', 'account', $accountId);
         }
     }
 
@@ -850,9 +968,6 @@ final class LedgerService {
             // so both paths acquire locks in one order. The digest is recomputed
             // under this lock.
             $this->lockHierarchy($spaceId);
-            // Even when every parent group is new (no parent row is locked later), a
-            // PostgreSQL REPEATABLE READ snapshot fixed here could be stale: fail closed.
-            $this->assertFreshSnapshotAfterLock();
         }
         $q = $this->db->getQueryBuilder();
         $q->select('id', 'code', 'name', 'class', 'kind', 'is_bank', 'parent_id', 'active')->from('lf_accounts')
@@ -981,12 +1096,6 @@ final class LedgerService {
         // read a snapshot that a concurrent commit can invalidate (busy upgrade).
         if ($this->db->getDatabaseProvider() !== IDBConnection::PLATFORM_SQLITE) {
             $this->lockHierarchy($spaceId);
-            if ($addedDepth > 0) {
-                // Under PostgreSQL REPEATABLE READ the snapshot may predate a move
-                // committed while the lock was awaited; fail retryably instead of
-                // reading a stale parent map. READ COMMITTED is unaffected.
-                $this->assertFreshSnapshotAfterLock();
-            }
         }
         try {
             $this->accountGuard->reserve($spaceId, $parentId);
@@ -1020,29 +1129,20 @@ final class LedgerService {
         }
         // The workspace row always exists, so the lock also serializes hierarchy
         // changes before the first group exists (a group-row lock would be empty).
-        $l = $this->db->getQueryBuilder();
-        $l->select('id')->from('lf_spaces')
-            ->where($l->expr()->eq('id', $l->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
-            ->forUpdate();
-        $l->executeQuery()->closeCursor();
-    }
-
-    /**
-     * Supported PostgreSQL isolation is READ COMMITTED (the Nextcloud default), where
-     * each statement sees rows committed before the hierarchy lock was granted. At
-     * REPEATABLE READ or SERIALIZABLE the snapshot is fixed at the lock statement and
-     * staleness cannot be re-checked in the same transaction, so hierarchy writes
-     * fail closed with account_reference_busy instead of using a stale tree. This is
-     * a deployment requirement documented in docs/SCHEMA.md, not a retryable state.
-     */
-    private function assertFreshSnapshotAfterLock(): void {
-        if ($this->db->getDatabaseProvider() !== IDBConnection::PLATFORM_POSTGRES) {
-            return;
-        }
-        $level = strtolower((string)$this->db->executeQuery('SHOW transaction_isolation')->fetchOne());
-        if ($level === 'repeatable read' || $level === 'serializable') {
-            throw new DomainException('account_reference_busy');
-        }
+        // A same-value UPDATE (not SELECT ... FOR UPDATE) takes the exclusive row lock
+        // AND writes a new row version. At READ COMMITTED a waiting writer simply
+        // continues with fresh data. At REPEATABLE READ/SERIALIZABLE, a hierarchy
+        // writer that committed after this transaction's snapshot makes the UPDATE fail
+        // with SQLSTATE 40001, which is mapped to the retryable account_reference_busy.
+        // So when this statement succeeds, no hierarchy writer committed after the
+        // snapshot and the later tree reads are provably fresh. Account postings and
+        // reversals reserve their account rows (same-value UPDATE) before writing, so
+        // the balance checks that follow the reservation are covered the same way.
+        $u = $this->db->getQueryBuilder();
+        $u->update('lf_spaces')
+            ->set('currency', $u->createFunction($u->getColumnName('currency')))
+            ->where($u->expr()->eq('id', $u->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)));
+        $u->executeStatement();
     }
 
     /**
@@ -1398,6 +1498,15 @@ final class LedgerService {
                 'created_by' => $this->access->uid(), 'created_at' => time(),
             ]);
             $id = $this->db->lastInsertId('*PREFIX*lf_journals');
+            // Reserve every posted account (ascending id) in this transaction before
+            // writing, so a concurrent deactivation/deletion balance check serializes
+            // with the reversal. Inactive accounts are still locked: a reversal of
+            // existing history stays allowed, exactly as before.
+            $reserveIds = array_values(array_unique(array_map(static fn(array $p): int => (int)$p['account_id'], $posts)));
+            sort($reserveIds, SORT_NUMERIC);
+            foreach ($reserveIds as $reserveId) {
+                $this->accountGuard->reserve($spaceId, $reserveId, false, true);
+            }
             foreach ($posts as $post) {
                 $this->post($spaceId, $id, (int)$post['account_id'],
                     -(int)$post['amount_minor'], (string)$post['currency']);

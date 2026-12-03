@@ -363,6 +363,8 @@ final class AccountController extends ApiController {
      * @param string|null $name Account name, 1 to 150 characters; omission preserves the current name
      * @param bool|null $active Omitted or null preserves the current status; true reactivates and false deactivates (needs a zero balance)
      * @param array{institutionName?: string, institutionCode?: string, branchNumber?: string, accountNumber?: string, accountType?: string, iban?: string, swiftBic?: string} $bankDetails Optional bank identifiers; only for bank accounts
+     * @param string|null $kind Optional leaf or group; applied atomically with the other fields
+     * @param int|null $parentId Optional parent group; omission keeps the parent and an explicit null moves to the root. Applied atomically with the other fields
      * @return JSONResponse<Http::STATUS_OK, LibreFinanceAccountUpdated, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 200: Account updated
@@ -375,10 +377,17 @@ final class AccountController extends ApiController {
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[\OCP\AppFramework\Http\Attribute\NoAdminRequired]
     #[FrontpageRoute(verb: 'PUT', url: '/api/spaces/{spaceId}/accounts/{accountId}')]
-    public function update(int $spaceId, int $accountId, ?string $name = null, ?bool $active = null, array $bankDetails = []): JSONResponse {
+    public function update(int $spaceId, int $accountId, ?string $name = null, ?bool $active = null, array $bankDetails = [], ?string $kind = null, ?int $parentId = null): JSONResponse {
         // An omitted or null `active` preserves the locked row's status (the contract
         // publishes no default); an explicit boolean is a status change.
-        return $this->respond(fn() => $this->ledger->updateAccount($spaceId, $accountId, $name, $active, $bankDetails));
+        // `parentId` omitted keeps the parent; an explicit null moves to the root.
+        // The raw token is validated exactly like the standalone move endpoint.
+        $params = $this->request->getParams();
+        $provided = array_key_exists('parentId', $params);
+        return $this->respond(function () use ($spaceId, $accountId, $name, $active, $bankDetails, $kind, $params, $provided) {
+            $parent = $provided ? self::parentId($params['parentId'] ?? null) : null;
+            return $this->ledger->updateAccount($spaceId, $accountId, $name, $active, $bankDetails, $kind, $parent, $provided);
+        });
     }
 
     /**

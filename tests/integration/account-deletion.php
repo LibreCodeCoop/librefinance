@@ -287,6 +287,60 @@ $t->check('hierarchy http: referenced account cannot become group',$a,'PUT',$bas
 $t->check('hierarchy http: bank account cannot become group',$a,'PUT',$base.'/accounts/'.$hid.'/kind',['kind'=>'group'],422,
     static fn(array $v):bool=>($v['error']??null)==='invalid_group_account');
 
+// Atomic account edit: name/status/kind/parent travel through ONE update and commit or
+// roll back together; a failure leaves the original values and writes no audit rows.
+$atomicCount=static function() use ($sid):int{
+    $q=\OC::$server->get(\OCP\IDBConnection::class)->getQueryBuilder();
+    $q->selectAlias($q->createFunction('COUNT(*)'),'total')->from('lf_audit')
+        ->where($q->expr()->eq('space_id',$q->createNamedParameter($sid,\OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)));
+    return (int)$q->executeQuery()->fetchOne();
+};
+$atomicState=static function(int $id) use ($ledger,$sid):array{
+    return array_values(array_filter($ledger->accounts($sid),static fn(array $x):bool=>(int)$x['id']===$id))[0];
+};
+$agA=$t->check('atomic: create group A',$a,'POST',$base.'/accounts',
+    ['code'=>'AGA_'.$tag,'name'=>'Atomic group A','class'=>'revenue','kind'=>'group'],201);
+$agB=$t->check('atomic: create group B',$a,'POST',$base.'/accounts',
+    ['code'=>'AGB_'.$tag,'name'=>'Atomic group B','class'=>'revenue','kind'=>'group'],201);
+$alf=$t->check('atomic: create leaf under A',$a,'POST',$base.'/accounts',
+    ['code'=>'ALF_'.$tag,'name'=>'Atomic leaf','class'=>'revenue','parentId'=>(int)$agA['id']],201);
+$alfId=(int)$alf['id'];
+$t->check('atomic: combined rename and move succeeds in one request',$a,'PUT',$base.'/accounts/'.$alfId,
+    ['name'=>'Atomic leaf renamed','parentId'=>(int)$agB['id']],200,
+    static fn(array $v):bool=>$v['name']==='Atomic leaf renamed' && $v['parent_id']===(int)$agB['id'] && $v['kind']==='leaf');
+$auditBefore=$atomicCount();
+$t->check('atomic: invalid parent after a valid rename is rejected',$a,'PUT',$base.'/accounts/'.$alfId,
+    ['name'=>'Must not persist','parentId'=>999999999],422,static fn(array $v):bool=>($v['error']??null)==='invalid_parent');
+$state=$atomicState($alfId);
+$t->record('atomic: rejected move leaves name, parent and audit unchanged',
+    $state['name']==='Atomic leaf renamed' && $state['parent_id']===(int)$agB['id'] && $atomicCount()===$auditBefore,'rollback');
+// Force a mutation BEFORE the invalid move: the kind conversion and its audit
+// must also roll back, not merely the later rename.
+$t->check('atomic: invalid move rolls back an earlier kind conversion',$a,'PUT',$base.'/accounts/'.$alfId,
+    ['name'=>'Must not persist','kind'=>'group','parentId'=>999999999],422,
+    static fn(array $v):bool=>($v['error']??null)==='invalid_parent');
+$state=$atomicState($alfId);
+$t->record('atomic: earlier kind conversion and audit rolled back',
+    $state['kind']==='leaf' && $state['parent_id']===(int)$agB['id'] && $state['name']==='Atomic leaf renamed' && $atomicCount()===$auditBefore,'rollback');
+$t->check('atomic: deactivation blocked by an active child rolls back the rename',$a,'PUT',$base.'/accounts/'.(int)$agB['id'],
+    ['name'=>'Must not persist','active'=>false],409,static fn(array $v):bool=>($v['error']??null)==='account_has_children');
+$state=$atomicState((int)$agB['id']);
+$t->record('atomic: failed deactivation leaves name, status, kind and audit unchanged',
+    $state['name']==='Atomic group B' && $state['active']===true && $state['kind']==='group' && $atomicCount()===$auditBefore,'rollback');
+$t->check('atomic: kind change that is blocked rolls back the rename and move',$a,'PUT',$base.'/accounts/'.(int)$agB['id'],
+    ['name'=>'Must not persist','kind'=>'leaf'],409,static fn(array $v):bool=>($v['error']??null)==='account_has_children');
+$t->record('atomic: blocked kind change left the group untouched',
+    $atomicState((int)$agB['id'])['name']==='Atomic group B' && $atomicCount()===$auditBefore,'rollback');
+$t->check('atomic: omitted parentId keeps the parent',$a,'PUT',$base.'/accounts/'.$alfId,['name'=>'Atomic keep'],200,
+    static fn(array $v):bool=>$v['parent_id']===(int)$agB['id']);
+$t->check('atomic: explicit null parentId moves to the root',$a,'PUT',$base.'/accounts/'.$alfId,
+    ['name'=>'Atomic root','parentId'=>null],200,static fn(array $v):bool=>$v['parent_id']===null && $v['name']==='Atomic root');
+$t->check('atomic: fractional parentId token is rejected before any write',$a,'PUT',$base.'/accounts/'.$alfId,
+    ['name'=>'Must not persist','parentId'=>1.5],422,static fn(array $v):bool=>($v['error']??null)==='invalid_parent');
+$t->record('atomic: rejected token kept the name',$atomicState($alfId)['name']==='Atomic root','rollback');
+$t->check('atomic: viewer cannot use the combined edit',$b,'PUT',$base.'/accounts/'.$alfId,
+    ['name'=>'Viewer','parentId'=>(int)$agA['id']],403);
+
 $session->setUser($users->get($b));
 $t->record('hierarchy: viewer cannot create group',
     $denied(fn()=>$ledger->createAccount($sid,'VG_'.$tag,'Viewer group','expense',false,true,[],'group'))==='permission_denied','denied');

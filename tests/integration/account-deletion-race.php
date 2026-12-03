@@ -177,4 +177,33 @@ for ($i = 1; $i <= 4; ++$i) {
     }
 }
 
+// PostgreSQL strict isolation: an uncontended hierarchy write must succeed at
+// REPEATABLE READ and SERIALIZABLE (the workspace-row no-op UPDATE and the account
+// reservations are version-changing writes, so only a real competing writer yields
+// SQLSTATE 40001, mapped to retryable account_reference_busy). This process holds the
+// only session of this disposable database; the session default is restored afterwards.
+// NOT proven here: a deterministic two-session 40001 interleaving.
+$conn = \OC::$server->get(\OCP\IDBConnection::class);
+if ($conn->getDatabaseProvider() === \OCP\IDBConnection::PLATFORM_POSTGRES) {
+    foreach (['REPEATABLE READ', 'SERIALIZABLE'] as $level) {
+        $conn->executeStatement('SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL ' . $level);
+        try {
+            $tagLevel = strtoupper(substr(md5($level), 0, 4));
+            $pgGroup = $ledger->createAccount($sid, 'IG' . $tagLevel . strtoupper($tag), 'Isolation group', 'expense', false, true, [], 'group');
+            $pgLeaf = $ledger->createAccount($sid, 'IL' . $tagLevel . strtoupper($tag), 'Isolation leaf', 'expense');
+            $moved = $ledger->moveAccount($sid, (int)$pgLeaf['id'], (int)$pgGroup['id']);
+            $edited = $ledger->updateAccount($sid, (int)$pgLeaf['id'], 'Isolation edited', null, [], null, null, true);
+            $off = $ledger->updateAccount($sid, (int)$pgLeaf['id'], null, false);
+            $t->record('postgres ' . $level . ': uncontended create, move, atomic edit and deactivation succeed',
+                $moved['parent_id'] === (int)$pgGroup['id'] && $edited['parent_id'] === null && $off['active'] === false,
+                'ok');
+        } catch (\Throwable $e) {
+            $t->record('postgres ' . $level . ': uncontended create, move, atomic edit and deactivation succeed',
+                false, get_class($e) . ': ' . $e->getMessage());
+        } finally {
+            $conn->executeStatement('SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ COMMITTED');
+        }
+    }
+}
+
 $t->finish();

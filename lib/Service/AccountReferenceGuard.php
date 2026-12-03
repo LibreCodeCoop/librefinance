@@ -99,7 +99,11 @@ final class AccountReferenceGuard {
         // PostgreSQL lock_timeout (lock_not_available) is surfaced by DBAL as a
         // generic driver error; recognize only that exact SQLSTATE.
         for ($p = $e; $p !== null; $p = $p->getPrevious()) {
-            if (str_contains($p->getMessage(), 'SQLSTATE[55P03]')) {
+            // 40001 (serialization_failure) is raised at PostgreSQL REPEATABLE READ /
+            // SERIALIZABLE when a competing writer committed after the snapshot; the
+            // whole transaction was rolled back and a fresh attempt can succeed.
+            if (str_contains($p->getMessage(), 'SQLSTATE[55P03]')
+                || str_contains($p->getMessage(), 'SQLSTATE[40001]')) {
                 return true;
             }
         }

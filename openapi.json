@@ -3541,6 +3541,16 @@
                                     "bankDetails": {
                                         "type": "object",
                                         "additionalProperties": true
+                                    },
+                                    "kind": {
+                                        "type": "string"
+                                    },
+                                    "parentId": {
+                                        "type": [
+                                            "integer",
+                                            "null"
+                                        ],
+                                        "minimum": 1
                                     }
                                 },
                                 "required": [],
@@ -6231,11 +6241,7 @@
                                                 "type": "null"
                                             }
                                         ],
-                                        "minimum": 1,
-                                        "type": [
-                                            "integer",
-                                            "null"
-                                        ]
+                                        "minimum": 1
                                     }
                                 },
                                 "required": [
@@ -6705,11 +6711,7 @@
                                                 "type": "null"
                                             }
                                         ],
-                                        "minimum": 1,
-                                        "type": [
-                                            "integer",
-                                            "null"
-                                        ]
+                                        "minimum": 1
                                     },
                                     "effectiveFrom": {
                                         "type": [

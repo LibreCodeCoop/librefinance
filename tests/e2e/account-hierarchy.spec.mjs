@@ -237,3 +237,47 @@ test('account hierarchy: template preview, confirmation, rollup, tree navigation
   await expect(page.getByTestId('account-templates-open')).toHaveCount(0)
   await expect(page.getByRole('button', { name: /Edit|Editar/ })).toHaveCount(0)
 })
+
+// One atomic edit through the existing update contract: all requested fields commit
+// together or none do. Synthetic workspace and codes only.
+test('account hierarchy: combined edit is atomic and failures leave the original account', async ({ page }) => {
+  test.setTimeout(90_000)
+  await login(page)
+  await makeSpace(page)
+  const spaceId = new URL(page.url()).searchParams.get('spaceId')
+  const headers = { requesttoken: await page.evaluate(() => OC.requestToken) }
+  const api = '/index.php/apps/librefinance/api/spaces/' + spaceId
+  const accountsOf = async () => (await (await page.request.get(api + '/accounts', { headers })).json()).accounts
+  const create = async data => {
+    const response = await page.request.post(api + '/accounts', { headers, data: { class: 'expense', ...data } })
+    expect(response.status()).toBe(201)
+    return (await response.json())
+  }
+  const groupA = await create({ code: 'ATM-GROUP-A', name: 'Atomic group A', kind: 'group' })
+  const groupB = await create({ code: 'ATM-GROUP-B', name: 'Atomic group B', kind: 'group' })
+  const leaf = await create({ code: 'ATM-LEAF', name: 'Atomic leaf', parentId: groupA.id })
+  const put = (id, data) => page.request.put(api + '/accounts/' + id, { headers, data })
+  const stored = async code => (await accountsOf()).find(a => a.code === code)
+
+  const combined = await put(leaf.id, { name: 'Atomic leaf renamed', parentId: groupB.id })
+  expect(combined.status()).toBe(200)
+  expect(await stored('ATM-LEAF')).toMatchObject({ name: 'Atomic leaf renamed', parent_id: groupB.id, kind: 'leaf', active: true })
+
+  // A valid rename followed by an invalid parent changes nothing.
+  const badParent = await put(leaf.id, { name: 'Must not persist', parentId: 999999999 })
+  expect(badParent.status()).toBe(422)
+  expect((await badParent.json()).error).toBe('invalid_parent')
+  expect(await stored('ATM-LEAF')).toMatchObject({ name: 'Atomic leaf renamed', parent_id: groupB.id, active: true })
+
+  // A rename followed by a blocked deactivation (active child) changes nothing.
+  const blocked = await put(groupB.id, { name: 'Must not persist', active: false })
+  expect(blocked.status()).toBe(409)
+  expect((await blocked.json()).error).toBe('account_has_children')
+  expect(await stored('ATM-GROUP-B')).toMatchObject({ name: 'Atomic group B', active: true, kind: 'group' })
+
+  // Omitted parentId keeps the parent; an explicit null moves to the root.
+  expect((await put(leaf.id, { name: 'Atomic keep' })).status()).toBe(200)
+  expect((await stored('ATM-LEAF')).parent_id).toBe(groupB.id)
+  expect((await put(leaf.id, { parentId: null })).status()).toBe(200)
+  expect((await stored('ATM-LEAF')).parent_id ?? null).toBeNull()
+})

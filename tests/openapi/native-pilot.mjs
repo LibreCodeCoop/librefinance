@@ -528,7 +528,8 @@ try {
       [['spaceId', true], ['templateId', true]], [['previewHash', true], ['confirmed', true]]],
     'librefinance.account.update': ['200', ['401', '403', '404', '409', '422'],
       ['id', 'code', 'name', 'class', 'currency', 'is_bank', 'active'],
-      [['spaceId', true], ['accountId', true]], [['name', false], ['active', false], ['bankDetails', false]]],
+      [['spaceId', true], ['accountId', true]],
+      [['name', false], ['active', false], ['bankDetails', false], ['kind', false], ['parentId', false]]],
     'librefinance.account.deletionpreview': ['200', error, ['accountId', 'canDelete', 'reasons'],
       [['spaceId', true], ['accountId', true]], null],
     'librefinance.account.delete': ['200', ['401', '403', '404', '409'], ['id', 'deleted'],
@@ -645,6 +646,36 @@ try {
   const nativeRequiredBlocked = []
   let blockedSummary = ''
   let legacyCompared = 0
+  // Dimension parentId regression: the legacy generator's account parentId override
+  // (integer|null) must never leak into the dimension anyOf (positive integer,
+  // canonical decimal string or null), which DimensionController accepts.
+  {
+    const accepts = (schema, value) => {
+      if (schema.anyOf) return schema.anyOf.some(s => accepts(s, value))
+      const types = Array.isArray(schema.type) ? schema.type : [schema.type]
+      const kind = value === null ? 'null' : Number.isInteger(value) ? 'integer' : typeof value
+      if (!types.includes(kind)) return false
+      if (kind === 'integer' && schema.minimum !== undefined && value < schema.minimum) return false
+      if (kind === 'string' && schema.pattern !== undefined && !new RegExp(schema.pattern).test(value)) return false
+      return true
+    }
+    for (const [path, verb] of [
+      ['/librefinance/api/spaces/{spaceId}/dimensions/{definitionId}/values', 'post'],
+      ['/librefinance/api/spaces/{spaceId}/dimension-values/{valueId}', 'put'],
+    ]) {
+      const operation = legacy.paths[path]?.[verb]
+      assert(operation, 'legacy dimension operation missing: ' + verb + ' ' + path)
+      const parent = operation.requestBody.content['application/json'].schema.properties.parentId
+      assert(Array.isArray(parent.anyOf) && parent.type === undefined,
+        verb + ' ' + path + ': dimension parentId keeps its anyOf without an account integer override')
+      for (const accepted of [7, '7', '123456789012345678', null]) {
+        assert(accepts(parent, accepted), verb + ' ' + path + ': parentId accepts ' + JSON.stringify(accepted))
+      }
+      for (const rejected of ['abc', '0', '07', '-1', -1, 0, 1.5]) {
+        assert(!accepts(parent, rejected), verb + ' ' + path + ': parentId rejects ' + JSON.stringify(rejected))
+      }
+    }
+  }
   for (const route of routes) {
     const key = keyOf(route)
     const op = operations.get(key)
@@ -681,7 +712,7 @@ try {
       const requiredOf = name => route.route === 'librefinance.account.move' && name === 'parentId'
         ? false : (schema.required ?? []).includes(name)
       assert.deepEqual(sorted(Object.keys(schema.properties).map(name => [name, requiredOf(name)])), sorted(body), key)
-      if (route.route === 'librefinance.account.create') {
+      if (route.route === 'librefinance.account.create' || route.route === 'librefinance.account.update') {
         // Omitting parentId stays valid (optional); a present field must accept null.
         nullableInteger(schema.properties.parentId, key + ' parentId')
       }
@@ -806,6 +837,7 @@ try {
   const knownBlocked = [
     'PUT /apps/librefinance/api/spaces/{spaceId}/accounts/{accountId}/parent parentId',
     'POST /apps/librefinance/api/spaces/{spaceId}/accounts parentId',
+    'PUT /apps/librefinance/api/spaces/{spaceId}/accounts/{accountId} parentId',
     'GET ' + base + 'accounts 200 accounts[].parent_id',
     'POST ' + base + 'accounts 201 parent_id',
     'PUT ' + base + 'accounts/{accountId}/parent 200 parent_id',

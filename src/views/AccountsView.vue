@@ -441,9 +441,6 @@ async function submit() {
   if (working.value || logoBusy.value) return
   problem.value = ''
   working.value = true
-  let movedBeforeFailure = false
-  let kindChangedBeforeFailure = false
-  let accountSavedBeforeFailure = false
   let deactivationAttempted = false
   // One workspace and one logo for the whole save: a workspace switch or another
   // dialog edit while requests are pending must not redirect later writes.
@@ -499,12 +496,26 @@ async function submit() {
           .filter(([key, value]) => value !== (originalDetails[key] ?? '')))
         if (Object.keys(changedDetails).length) payload.bankDetails = changedDetails
         if (selected.active !== selected.originalActive) payload.active = selected.active
+        // Hierarchy fields travel in the same request; an omitted parentId keeps the
+        // parent, an explicit null moves to the root.
+        if (!props.bankOnly && group !== selected.originalGroup) payload.kind = group ? 'group' : 'leaf'
+        if (!props.bankOnly && selected.parentId !== selected.originalParentId) {
+          payload.parentId = selected.parentId === '0' ? null : Number(selected.parentId)
+        }
         if (!Object.keys(payload).length) return
         const saved = await financeApi('librefinance', spaceId, '/accounts/' + accountId, 'PUT', payload)
-        accountSavedBeforeFailure = true
+        // The edit is atomic: on success every field is stored; on failure none is,
+        // so the draft is kept and no "partially saved" message applies.
+        if (payload.kind !== undefined) {
+          selected.originalGroup = group
+          live.originalGroup = group
+        }
+        if (payload.parentId !== undefined) {
+          selected.originalParentId = selected.parentId
+          live.originalParentId = selected.parentId
+        }
         // Record the server-acknowledged status (the PUT response, not the submitted
-        // value) so a retry after a partial failure keeps the conversion-before-
-        // deactivation ordering and a concurrently disabled account is not moved.
+        // value) so a retry never overwrites a concurrently changed status.
         const acknowledgedActive = typeof saved?.active === 'boolean' ? saved.active : selected.active
         // The visible status follows the server only if the user did not edit it meanwhile.
         if (live.active === selected.active) live.active = acknowledgedActive
@@ -513,36 +524,12 @@ async function submit() {
         live.originalName = selected.name.trim()
         live.originalDetails = JSON.stringify(selected.bankDetails)
       }
-      // Reactivate first; deactivate only after hierarchy changes (inactive accounts cannot be changed).
-      // A parent-only or kind-only save must not resend a stale `active` (the account may
-      // have been disabled elsewhere while the dialog was open). Deliberate reactivation
-      // changes `active` and still saves first; an unchanged save keeps saving.
-      const metadataChanged = selected.name.trim() !== selected.originalName
-        || selected.active !== selected.originalActive
-        || (usesBankDetails && JSON.stringify(selected.bankDetails) !== selected.originalDetails)
-      const hierarchyChanged = !props.bankOnly
-        && (group !== selected.originalGroup || selected.parentId !== selected.originalParentId)
-      if (!deactivating && (metadataChanged || !hierarchyChanged)) await saveAccount()
-      // The server re-checks references, class, cycles and depth for each change.
-      if (!props.bankOnly && group !== selected.originalGroup) {
-        await financeApi('librefinance', spaceId, '/accounts/' + accountId + '/kind', 'PUT',
-          { kind: group ? 'group' : 'leaf' })
-        selected.originalGroup = group
-        live.originalGroup = group
-        kindChangedBeforeFailure = true
-      }
-      if (!props.bankOnly && selected.parentId !== selected.originalParentId) {
-        const sentParent = selected.parentId
-        await financeApi('librefinance', spaceId, '/accounts/' + accountId + '/parent', 'PUT',
-          { parentId: sentParent === '0' ? null : Number(sentParent) })
-        selected.originalParentId = sentParent
-        live.originalParentId = sentParent
-        movedBeforeFailure = true
-      }
-      if (deactivating) {
-        deactivationAttempted = true
-        await saveAccount()
-      }
+      // `active` is sent only on an explicit status change, so a stale dialog never
+      // resends it. One atomic request: the server validates the final state (eligibility, parent,
+      // cycles, depth, references, balance) and commits or rolls back every requested
+      // field together, so a failure never leaves a half-applied edit.
+      if (deactivating) deactivationAttempted = true
+      await saveAccount()
     } else {
       const created = await financeApi('librefinance', spaceId, '/accounts', 'POST', {
         code: selected.code.trim(), name: selected.name.trim(),
@@ -608,16 +595,8 @@ async function submit() {
       // The group stays a group here; the blocker is its active child accounts.
       message = t('librefinance', 'Disable or move the active child accounts of this group before disabling it.')
     }
-    if (kindChangedBeforeFailure && !movedBeforeFailure) {
-      message = t('librefinance', 'The account type change was saved, but another change was not: {error}', { error: message }, { escape: false, sanitize: false })
-    } else if (movedBeforeFailure) {
-      // Requests are separate: say which change is already stored and which failed.
-      message = t('librefinance', 'The group change was saved, but another change was not: {error}', { error: message }, { escape: false, sanitize: false })
-    } else if (accountSavedBeforeFailure) {
-      message = t('librefinance', 'The name or status change was saved, but another change was not: {error}', { error: message }, { escape: false, sanitize: false })
-    }
     if (owns()) problem.value = message
-    // A partial multi-step edit may already be stored; show the real state.
+    // A lost response may follow a committed atomic edit; show the real state.
     const before = accounts.value
     await refreshCurrent({ preserveView: true }).catch(() => {})
     // Reconcile only when the accounts request returned fresh data and this
