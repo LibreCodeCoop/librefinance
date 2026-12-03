@@ -168,7 +168,19 @@ if [ "$saas_flow" = yes ]; then
   printf '%s\n' "$before" | grep -q '^lf_audit|'
   export LF_UPGRADE_CORE_SOURCE="$root"
   compose up -d --no-deps --force-recreate nextcloud
-  compose exec -T --user www-data nextcloud php occ upgrade
+  # A previous occ run may have left maintenance mode set; occ upgrade refuses to start then.
+  # The recreated container's entrypoint may still be running its own upgrade (which holds
+  # maintenance mode): retry with maintenance forced off instead of failing on that race.
+  upgraded=no
+  for attempt in 1 2 3 4 5 6; do
+    compose exec -T --user www-data nextcloud php occ maintenance:mode --off || true
+    compose exec -T --user www-data nextcloud php occ config:system:set maintenance --value=false --type=boolean || true
+    if compose exec -T --user www-data nextcloud php occ upgrade; then upgraded=yes; break; fi
+    echo "occ upgrade attempt $attempt did not complete; retrying after the container settles" >&2
+    sleep 10
+  done
+  test "$upgraded" = yes
+  compose exec -T --user www-data nextcloud php occ maintenance:mode --off || true
   compose exec -T -e LF_SYNTHETIC_LEDGER_INDEX=yes nextcloud php \
     /var/www/html/custom_apps/librefinance/tests/ci/check-ledger-index.php
   after="$(snapshot_saas after)"
@@ -422,6 +434,8 @@ echo 'PASS: seeded pre-migration Import schema, audit, source balance and refere
 # The historical app code is absent from the runtime. Never uninstall it from an existing instance.
 export LF_UPGRADE_CORE_SOURCE="$root"
 compose up -d --no-deps --force-recreate nextcloud
+# A previous occ run may have left maintenance mode set; occ upgrade refuses to start then.
+compose exec -T --user www-data nextcloud php occ maintenance:mode --off || true
 compose exec -T --user www-data nextcloud php occ upgrade
 compose exec -T -e LF_SYNTHETIC_LEDGER_INDEX=yes nextcloud php \
   /var/www/html/custom_apps/librefinance/tests/ci/check-ledger-index.php
