@@ -193,8 +193,8 @@ observed synthetic export before any mapping is marked supported.
 
 The fixture's `observed.classification` records one classification per matrix
 resource using the [mapping vocabulary](MIGRATION-MAPPING-V1.md)
-(`complete`, `preserve-only`, `unavailable`, `excluded`, `unresolved`). It adds
-no mapping authority: **no resource is `complete`**, because that requires a
+(`supported`, `preserve-only`, `unavailable`, `excluded`, `unresolved`). It adds
+no mapping authority: **no resource is `supported`**, because that requires a
 destination planner to verify it. Lifecycle and relation values come only from
 the observed synthetic rows; the test checks that relations equal the
 references the fixture inventory emits. Identity is the namespaced
@@ -255,7 +255,7 @@ the manual spreadsheet export. No parity is claimed for them.
 namespaced identity and neutral resource names, keep unknown fields
 preserve-only, and request a new observation before adding any blocker resource
 above. Destination owners: treat every `unresolved` entry as requiring planner
-verification before `complete`; the operations and non-actions above are
+verification before `supported`; the operations and non-actions above are
 required server-side by workspace capability.
 
 ## Portable financial content

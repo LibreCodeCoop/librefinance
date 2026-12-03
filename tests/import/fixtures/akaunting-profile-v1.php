@@ -292,8 +292,8 @@ return [
             ],
         ],
         // Classification uses the MIGRATION-MAPPING-V1 vocabulary
-        // (complete | preserve-only | unavailable | excluded | unresolved). It adds no mapping authority:
-        // nothing is 'complete' until a destination planner verifies it. Lifecycle and relation values come only
+        // (supported | preserve-only | unavailable | excluded | unresolved). It adds no mapping authority:
+        // nothing is 'supported' until a destination planner verifies it. Lifecycle and relation values come only
         // from the observed synthetic rows below. Identity is 'unresolved' where no native ID was observed.
         'classification' => [
             'companies' => ['classification' => 'preserve-only',

@@ -367,7 +367,7 @@ check('observed controls equal the stated seed-input values per company, never c
     && $obs['instances']['synthetic-alpha:1']['controls']['billOutstandingMinor'] === 550
     && $obs['instances']['synthetic-beta:1']['controls']['billOutstandingMinor'] === 1050);
 // Classification, per-resource operations and the manual-export distinction (#193).
-$vocabulary = ['complete', 'preserve-only', 'unavailable', 'excluded', 'unresolved'];
+$vocabulary = ['supported', 'preserve-only', 'unavailable', 'excluded', 'unresolved'];
 $cls = $obs['classification'];
 check('every matrix resource has exactly one classification from the allowed vocabulary',
     array_keys($cls) === array_keys($obs['matrix'])
