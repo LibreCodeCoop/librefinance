@@ -57,7 +57,10 @@ overlap. Observed `contacts`, `items`, `categories`, `accounts`, `transactions`,
 planner verifies them; `currencies`/`companies` are preserve-only. `invoices`,
 `taxes`, `transfers` and `reconciliations` were observed empty (no layout
 claim); `reports`, attachments, fiscal artifacts and extensions are unverified
-(not `supported`). Amounts stay exact decimal strings, never floats.
+(not `supported`). Amounts stay exact decimal strings, never floats. The
+per-resource classification of this profile (using the vocabulary above, with
+no new mapping authority) is recorded in
+[SOURCE-DISCOVERY](SOURCE-DISCOVERY.md#classification-of-the-observed-332-profile).
 
 For mixed-source allocations use one identity per allocation, one exact
 signed amount and currency/scale, and explicit relation roles. A change in
