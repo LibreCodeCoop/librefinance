@@ -2,7 +2,7 @@
     "openapi": "3.1.0",
     "info": {
         "title": "LibreFinance — native Nextcloud application APIs",
-        "version": "0.18.17",
+        "version": "0.18.18",
         "description": "Original AGPL application contracts. Structural response schemas are provisional and require full OCS/OpenAPI extractor adoption. Every route enforces Nextcloud identity and per-space roles. MCP is read-only; AI is consented."
     },
     "servers": [
@@ -5762,6 +5762,669 @@
                                 "additionalProperties": false
                             }
                         }
+                    }
+                }
+            }
+        },
+        "/librefinance/api/spaces/{spaceId}/dimension-values/{valueId}": {
+            "put": {
+                "operationId": "librefinance_dimension_revise",
+                "tags": [
+                    "librefinance"
+                ],
+                "summary": "dimension revise",
+                "description": "Requires categories.manage. Revision-guarded relabel (label is required) with an optional reparent; the stable ID and code never change and no value can be deleted. Omitting parentId keeps the current parent; moving a value to the top level requires an explicit null parentId in the JSON body. Stale revision returns 409.",
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 1
+                        }
+                    },
+                    {
+                        "name": "valueId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 1
+                        }
+                    }
+                ],
+                "security": [
+                    {
+                        "NextcloudAppPassword": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Successful operation (response schema remains provisional)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/JsonObject"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Authenticated user cannot perform this operation"
+                    },
+                    "404": {
+                        "description": "Company not visible or resource unavailable"
+                    },
+                    "409": {
+                        "description": "State or idempotency conflict"
+                    },
+                    "422": {
+                        "description": "Invalid business inputs"
+                    }
+                },
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "label": {
+                                        "type": "string"
+                                    },
+                                    "expectedRevision": {
+                                        "type": "integer"
+                                    },
+                                    "parentId": {
+                                        "anyOf": [
+                                            {
+                                                "type": "integer",
+                                                "minimum": 1
+                                            },
+                                            {
+                                                "type": "string",
+                                                "pattern": "^[1-9][0-9]{0,17}$"
+                                            },
+                                            {
+                                                "type": "null"
+                                            }
+                                        ]
+                                    }
+                                },
+                                "required": [
+                                    "label",
+                                    "expectedRevision"
+                                ],
+                                "additionalProperties": false
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/librefinance/api/spaces/{spaceId}/dimension-values/{valueId}/archive": {
+            "put": {
+                "operationId": "librefinance_dimension_archive",
+                "tags": [
+                    "librefinance"
+                ],
+                "summary": "dimension archive",
+                "description": "Requires categories.manage. Revision-guarded archive or restore; archived values remain resolvable for referenced historical facts.",
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 1
+                        }
+                    },
+                    {
+                        "name": "valueId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 1
+                        }
+                    }
+                ],
+                "security": [
+                    {
+                        "NextcloudAppPassword": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Successful operation (response schema remains provisional)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/JsonObject"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Authenticated user cannot perform this operation"
+                    },
+                    "404": {
+                        "description": "Company not visible or resource unavailable"
+                    },
+                    "409": {
+                        "description": "State or idempotency conflict"
+                    },
+                    "422": {
+                        "description": "Invalid business inputs"
+                    }
+                },
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "archived": {
+                                        "type": "boolean"
+                                    },
+                                    "expectedRevision": {
+                                        "type": "integer"
+                                    }
+                                },
+                                "required": [
+                                    "archived",
+                                    "expectedRevision"
+                                ],
+                                "additionalProperties": false
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/librefinance/api/spaces/{spaceId}/dimensions": {
+            "get": {
+                "operationId": "librefinance_dimension_index",
+                "tags": [
+                    "librefinance"
+                ],
+                "summary": "dimension index",
+                "description": "Bounded keyset list of organizational dimension definitions (project, cost center, department, funding source, purpose). Requires categories.read; a definition grants no access to records.",
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 1
+                        }
+                    },
+                    {
+                        "name": "afterId",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 0
+                        }
+                    }
+                ],
+                "security": [
+                    {
+                        "NextcloudAppPassword": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Successful operation (response schema remains provisional)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/DimensionDefinitionPage"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Authenticated user cannot perform this operation"
+                    },
+                    "404": {
+                        "description": "Company not visible or resource unavailable"
+                    },
+                    "409": {
+                        "description": "State or idempotency conflict"
+                    },
+                    "422": {
+                        "description": "Invalid business inputs"
+                    }
+                }
+            },
+            "post": {
+                "operationId": "librefinance_dimension_create",
+                "tags": [
+                    "librefinance"
+                ],
+                "summary": "dimension create",
+                "description": "Requires categories.manage. Creates a scoped definition with a stable ID and case-insensitively unique stable code; code and ID never change.",
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 1
+                        }
+                    }
+                ],
+                "security": [
+                    {
+                        "NextcloudAppPassword": []
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Successful operation (response schema remains provisional)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/JsonObject"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Authenticated user cannot perform this operation"
+                    },
+                    "404": {
+                        "description": "Company not visible or resource unavailable"
+                    },
+                    "409": {
+                        "description": "State or idempotency conflict"
+                    },
+                    "422": {
+                        "description": "Invalid business inputs"
+                    }
+                },
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "code": {
+                                        "type": "string"
+                                    },
+                                    "label": {
+                                        "type": "string"
+                                    },
+                                    "spaceId": {
+                                        "type": "integer",
+                                        "minimum": 1
+                                    }
+                                },
+                                "required": [
+                                    "code",
+                                    "label"
+                                ],
+                                "additionalProperties": false
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/librefinance/api/spaces/{spaceId}/dimensions/{definitionId}/archive": {
+            "put": {
+                "operationId": "librefinance_dimension_archiveDefinition",
+                "tags": [
+                    "librefinance"
+                ],
+                "summary": "dimension archiveDefinition",
+                "description": "Requires categories.manage. Revision-guarded archive or restore of a definition; it is never deleted and its values stay resolvable for referenced facts, but values cannot be added or changed and forNewFact validation is rejected (dimension_definition_archived) until restored.",
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 1
+                        }
+                    },
+                    {
+                        "name": "definitionId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 1
+                        }
+                    }
+                ],
+                "security": [
+                    {
+                        "NextcloudAppPassword": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Successful operation (response schema remains provisional)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/JsonObject"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Authenticated user cannot perform this operation"
+                    },
+                    "404": {
+                        "description": "Company not visible or resource unavailable"
+                    },
+                    "409": {
+                        "description": "State or idempotency conflict"
+                    },
+                    "422": {
+                        "description": "Invalid business inputs"
+                    }
+                },
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "archived": {
+                                        "type": "boolean"
+                                    },
+                                    "expectedRevision": {
+                                        "type": "integer"
+                                    }
+                                },
+                                "required": [
+                                    "archived",
+                                    "expectedRevision"
+                                ],
+                                "additionalProperties": false
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/librefinance/api/spaces/{spaceId}/dimensions/{definitionId}/values": {
+            "get": {
+                "operationId": "librefinance_dimension_values",
+                "tags": [
+                    "librefinance"
+                ],
+                "summary": "dimension values",
+                "description": "Bounded keyset lookup of one definition's values with stable string IDs and display labels. Archived values are omitted unless includeArchived is true. Requires categories.read.",
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 1
+                        }
+                    },
+                    {
+                        "name": "definitionId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 1
+                        }
+                    },
+                    {
+                        "name": "afterId",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 0
+                        }
+                    },
+                    {
+                        "name": "includeArchived",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "boolean"
+                        }
+                    }
+                ],
+                "security": [
+                    {
+                        "NextcloudAppPassword": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Successful operation (response schema remains provisional)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/DimensionValuePage"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Authenticated user cannot perform this operation"
+                    },
+                    "404": {
+                        "description": "Company not visible or resource unavailable"
+                    },
+                    "409": {
+                        "description": "State or idempotency conflict"
+                    },
+                    "422": {
+                        "description": "Invalid business inputs"
+                    }
+                }
+            },
+            "post": {
+                "operationId": "librefinance_dimension_createValue",
+                "tags": [
+                    "librefinance"
+                ],
+                "summary": "dimension createValue",
+                "description": "Requires categories.manage. Creates a value with optional parent and inclusive effective dates; rejects cycles, duplicate stable codes, archived parents and parents of another definition or workspace.",
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 1
+                        }
+                    },
+                    {
+                        "name": "definitionId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 1
+                        }
+                    }
+                ],
+                "security": [
+                    {
+                        "NextcloudAppPassword": []
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Successful operation (response schema remains provisional)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/JsonObject"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Authenticated user cannot perform this operation"
+                    },
+                    "404": {
+                        "description": "Company not visible or resource unavailable"
+                    },
+                    "409": {
+                        "description": "State or idempotency conflict"
+                    },
+                    "422": {
+                        "description": "Invalid business inputs"
+                    }
+                },
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "code": {
+                                        "type": "string"
+                                    },
+                                    "label": {
+                                        "type": "string"
+                                    },
+                                    "parentId": {
+                                        "anyOf": [
+                                            {
+                                                "type": "integer",
+                                                "minimum": 1
+                                            },
+                                            {
+                                                "type": "string",
+                                                "pattern": "^[1-9][0-9]{0,17}$"
+                                            },
+                                            {
+                                                "type": "null"
+                                            }
+                                        ]
+                                    },
+                                    "effectiveFrom": {
+                                        "type": [
+                                            "string",
+                                            "null"
+                                        ]
+                                    },
+                                    "effectiveTo": {
+                                        "type": [
+                                            "string",
+                                            "null"
+                                        ]
+                                    }
+                                },
+                                "required": [
+                                    "code",
+                                    "label"
+                                ],
+                                "additionalProperties": false
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/librefinance/api/spaces/{spaceId}/dimensions/{definitionId}/values/{valueId}": {
+            "get": {
+                "operationId": "librefinance_dimension_resolve",
+                "tags": [
+                    "librefinance"
+                ],
+                "summary": "dimension resolve",
+                "description": "Typed lookup/validation contract for postings, reports and migration. Without forNewFact any existing value resolves, so historical facts stay valid. With forNewFact (requires categories.use) archived, archived-ancestor or ineffective (onDate) values are rejected. Persists nothing; no allocations.",
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 1
+                        }
+                    },
+                    {
+                        "name": "definitionId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 1
+                        }
+                    },
+                    {
+                        "name": "valueId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 1
+                        }
+                    },
+                    {
+                        "name": "forNewFact",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "boolean"
+                        }
+                    },
+                    {
+                        "name": "onDate",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "string",
+                            "format": "date"
+                        }
+                    }
+                ],
+                "security": [
+                    {
+                        "NextcloudAppPassword": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Successful operation (response schema remains provisional)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/JsonObject"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Authenticated user cannot perform this operation"
+                    },
+                    "404": {
+                        "description": "Company not visible or resource unavailable"
+                    },
+                    "409": {
+                        "description": "State or idempotency conflict"
+                    },
+                    "422": {
+                        "description": "Invalid business inputs"
                     }
                 }
             }
@@ -12885,6 +13548,54 @@
                 },
                 "required": [
                     "items",
+                    "nextAfterId"
+                ]
+            },
+            "DimensionDefinitionPage": {
+                "type": "object",
+                "properties": {
+                    "definitions": {
+                        "type": "array",
+                        "maxItems": 50,
+                        "items": {
+                            "type": "object"
+                        }
+                    },
+                    "nextAfterId": {
+                        "type": [
+                            "integer",
+                            "null"
+                        ],
+                        "minimum": 1,
+                        "description": "Pass as afterId to fetch the next page; null means the last page."
+                    }
+                },
+                "required": [
+                    "definitions",
+                    "nextAfterId"
+                ]
+            },
+            "DimensionValuePage": {
+                "type": "object",
+                "properties": {
+                    "values": {
+                        "type": "array",
+                        "maxItems": 50,
+                        "items": {
+                            "type": "object"
+                        }
+                    },
+                    "nextAfterId": {
+                        "type": [
+                            "integer",
+                            "null"
+                        ],
+                        "minimum": 1,
+                        "description": "Pass as afterId to fetch the next page; null means the last page."
+                    }
+                },
+                "required": [
+                    "values",
                     "nextAfterId"
                 ]
             },

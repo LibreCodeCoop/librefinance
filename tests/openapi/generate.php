@@ -73,6 +73,11 @@ $writeForms = [
     'librefinance:account#update' => 'name:s!,active:b,bankDetails:object',
     'librefinance:category#create' => 'code:s!,name:s!,kind:s!,parentId:i,accountId:i,color:s',
     'librefinance:category#update' => 'name:s!,color:s!,active:b',
+    'librefinance:dimension#create' => 'code:s!,label:s!,spaceId:i',
+    'librefinance:dimension#createValue' => 'code:s!,label:s!,parentId:nsid,effectiveFrom:ns,effectiveTo:ns',
+    'librefinance:dimension#revise' => 'label:s!,expectedRevision:i!,parentId:nsid',
+    'librefinance:dimension#archive' => 'archived:b!,expectedRevision:i!',
+    'librefinance:dimension#archiveDefinition' => 'archived:b!,expectedRevision:i!',
      'librefinance:company#create' => 'legalName:s!,country:s!,taxId:s,tradeName:s,municipalRegistration:s,stateRegistration:s,customFields:object,profile:object',
      'librefinance:company#update' => 'legalName:s!,country:s!,taxId:s,tradeName:s,municipalRegistration:s,stateRegistration:s,active:b,customFields:object,profile:object',
     'librefinance:customField#create' => 'key:s!,label:s!,type:s!,required:b,options:array,visible:b,apiVisible:b,help:s,sortOrder:i,columnSpan:i',
@@ -169,6 +174,9 @@ $query = [
     'librefinance:activity#index' => 'cursor:s,direction:s,state:s,accountId:i,search:s,from:date,through:date',
     'librefinance:ai#preview' => 'from:date!,through:date!',
     'librefinance:category#index' => 'afterId:i',
+    'librefinance:dimension#index' => 'afterId:i',
+    'librefinance:dimension#values' => 'afterId:i,includeArchived:b',
+    'librefinance:dimension#resolve' => 'forNewFact:b,onDate:date',
     'librefinance:company#index' => 'afterId:i',
     'librefinance:paymentMethod#index' => 'afterId:i',
     'librefinance:fiscalPeriod#index' => 'afterId:i',
@@ -198,6 +206,14 @@ $query = [
     'librefinance_nfse:draft#index' => 'afterId:i',
 ];
 $descriptions = [
+    'librefinance:dimension#index' => 'Bounded keyset list of organizational dimension definitions (project, cost center, department, funding source, purpose). Requires categories.read; a definition grants no access to records.',
+    'librefinance:dimension#create' => 'Requires categories.manage. Creates a scoped definition with a stable ID and case-insensitively unique stable code; code and ID never change.',
+    'librefinance:dimension#values' => 'Bounded keyset lookup of one definition\'s values with stable string IDs and display labels. Archived values are omitted unless includeArchived is true. Requires categories.read.',
+    'librefinance:dimension#createValue' => 'Requires categories.manage. Creates a value with optional parent and inclusive effective dates; rejects cycles, duplicate stable codes, archived parents and parents of another definition or workspace.',
+    'librefinance:dimension#resolve' => 'Typed lookup/validation contract for postings, reports and migration. Without forNewFact any existing value resolves, so historical facts stay valid. With forNewFact (requires categories.use) archived, archived-ancestor or ineffective (onDate) values are rejected. Persists nothing; no allocations.',
+    'librefinance:dimension#revise' => 'Requires categories.manage. Revision-guarded relabel (label is required) with an optional reparent; the stable ID and code never change and no value can be deleted. Omitting parentId keeps the current parent; moving a value to the top level requires an explicit null parentId in the JSON body. Stale revision returns 409.',
+    'librefinance:dimension#archiveDefinition' => 'Requires categories.manage. Revision-guarded archive or restore of a definition; it is never deleted and its values stay resolvable for referenced facts, but values cannot be added or changed and forNewFact validation is rejected (dimension_definition_archived) until restored.',
+    'librefinance:dimension#archive' => 'Requires categories.manage. Revision-guarded archive or restore; archived values remain resolvable for referenced historical facts.',
     'librefinance:rateHistory#index' => 'Read-only scoped rate history. For dated selection supply sourceCurrency, targetCurrency and asOf together; optional sourceType. Returns all eligible immutable candidates in ID cursor order, never chooses a rate.',
     'librefinance:rateHistory#preview' => 'Read-only conversion using one explicit workspace rate snapshot and stored precisions; optional sourceCurrency, targetCurrency, asOf and sourceType apply the same eligibility predicate as history. A nonqualifying snapshot returns 404; no posting.',
     'librefinance:fiscalPeriod#index' => 'Capability workspace.configure. Cursor-paginated accounting period DEFINITIONS (inclusive Y-m-d bounds). Defining a period does not block posting.',
@@ -286,6 +302,11 @@ $parse = static function (string $schema): array {
             'ns' => ['type' => ['string', 'null']],
             'ni' => ['type' => ['integer', 'null']],
             'sid' => ['type' => ['string', 'integer']],
+            'nsid' => ['anyOf' => [
+                ['type' => 'integer', 'minimum' => 1],
+                ['type' => 'string', 'pattern' => '^[1-9][0-9]{0,17}$'],
+                ['type' => 'null'],
+            ]],
             'b' => ['type' => 'boolean'],
             'date' => ['type' => 'string', 'format' => 'date'],
             'array' => ['type' => 'array', 'items' => ['type' => 'object']],
@@ -418,6 +439,24 @@ $spec = [
                     'nextAfterId' => ['type' => ['integer', 'null'], 'minimum' => 1],
                 ],
                 'required' => ['items', 'nextAfterId'],
+            ],
+            'DimensionDefinitionPage' => [
+                'type' => 'object',
+                'properties' => [
+                    'definitions' => ['type' => 'array', 'maxItems' => 50, 'items' => ['type' => 'object']],
+                    'nextAfterId' => ['type' => ['integer', 'null'], 'minimum' => 1,
+                        'description' => 'Pass as afterId to fetch the next page; null means the last page.'],
+                ],
+                'required' => ['definitions', 'nextAfterId'],
+            ],
+            'DimensionValuePage' => [
+                'type' => 'object',
+                'properties' => [
+                    'values' => ['type' => 'array', 'maxItems' => 50, 'items' => ['type' => 'object']],
+                    'nextAfterId' => ['type' => ['integer', 'null'], 'minimum' => 1,
+                        'description' => 'Pass as afterId to fetch the next page; null means the last page.'],
+                ],
+                'required' => ['values', 'nextAfterId'],
             ],
             'Error' => ['type' => 'object',
                 'properties' => ['error' => ['type' => 'string']],
@@ -674,6 +713,8 @@ $spec['components']['schemas']['GeneralLedgerExportPage'] = $spec['components'][
 $spec['components']['schemas']['GeneralLedgerExportPage']['properties']['rows']['maxItems'] = 250;
 $responseSchemas = [
     'librefinance:contact#index' => 'ContactPage',
+    'librefinance:dimension#index' => 'DimensionDefinitionPage',
+    'librefinance:dimension#values' => 'DimensionValuePage',
     'librefinance:contact#create' => 'ContactRecord',
     'librefinance:contact#update' => 'ContactRecord',
     'librefinance:item#index' => 'ItemPage',
@@ -762,7 +803,11 @@ foreach ($apps as $app) {
             ];
         }
         foreach ($parse($query[$key] ?? '')['properties'] as $variable => $type) {
-            if ($key === 'librefinance:fiscalPeriod#index' && $variable === 'afterId') {
+            if (in_array($key, [
+                'librefinance:fiscalPeriod#index',
+                'librefinance:dimension#index',
+                'librefinance:dimension#values',
+            ], true) && $variable === 'afterId') {
                 $type['minimum'] = 0; // Initial cursor is 0 (controller default).
             }
             $parameters[] = [

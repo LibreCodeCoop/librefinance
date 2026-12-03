@@ -27,10 +27,17 @@ const group187Keys = new Set(group187Routes.map(route => route.request + ' ' + r
 // Controllers of the #184 group (accounts, journals, activity, movements,
 // transfers, payment methods). The shared ResponseDefinitions carries their
 // types, so every isolated run below scans them with it.
+// Organizational dimensions (#167): scanned by every isolated run because the
+// shared ResponseDefinitions carries their types; asserted by their own block.
+const dimensionFiles = ['lib/Controller/DimensionController.php']
+const dimensionPrefix = 'librefinance.dimension.'
+const dimensionRoutes = JSON.parse(readFileSync('tests/ci/routes-expected.json', 'utf8'))
+  .librefinance.filter(route => route.route.startsWith(dimensionPrefix))
+const dimensionKeys = new Set(dimensionRoutes.map(route => route.request + ' ' + route.path))
 const ledgerGroupFiles = ['lib/Controller/AccountController.php',
   'lib/Controller/JournalController.php', 'lib/Controller/ActivityController.php',
   'lib/Controller/MovementController.php', 'lib/Controller/TransferController.php',
-  'lib/Controller/PaymentMethodController.php']
+  'lib/Controller/PaymentMethodController.php', ...dimensionFiles]
 const ledgerGroupPrefixes = ['account', 'journal', 'activity', 'movement', 'transfer', 'paymentmethod']
   .map(name => 'librefinance.' + name + '.')
 const ledgerGroupKeys = new Set(JSON.parse(readFileSync('tests/ci/routes-expected.json', 'utf8'))
@@ -168,7 +175,7 @@ try {
       [method.toUpperCase() + ' ' + path.replace(/^\/index\.php/, ''), item[method]]))
     // The #184 and #187 groups are scanned for their shared types and
     // asserted separately below.
-    .filter(([key]) => !ledgerGroupKeys.has(key) && !group187Keys.has(key)))
+    .filter(([key]) => !ledgerGroupKeys.has(key) && !group187Keys.has(key) && !dimensionKeys.has(key)))
   const keyOf = route => route.request + ' ' + route.path
   assert.equal(routes.length, 22)
   assert.deepEqual([...operations.keys()].sort(), routes.map(keyOf).sort())
@@ -394,6 +401,81 @@ try {
   // The group's operations are exactly its route inventory.
   assert.deepEqual([...operations.keys()].filter(key => ledgerGroupKeys.has(key)).sort(),
     routes.map(keyOf).sort())
+  // Organizational dimensions (#167): the native extractor must produce exactly the
+  // eight declared operations with typed schemas, not a generic object.
+  assert.equal(dimensionRoutes.length, 8)
+  assert.deepEqual([...operations.keys()].filter(key => dimensionKeys.has(key)).sort(),
+    dimensionRoutes.map(keyOf).sort())
+  const dimensionPageFields = {
+    'librefinance.dimension.index': ['definitions', 'nextAfterId'],
+    'librefinance.dimension.values': ['values', 'nextAfterId'],
+    'librefinance.dimension.resolve': ['id', 'code', 'label', 'parentId', 'status', 'revision',
+      'effectiveFrom', 'effectiveTo'],
+  }
+  const typeIs = (schema, type) => schema.type === type
+    || (Array.isArray(schema.type) && schema.type.includes(type))
+    || [...(schema.oneOf ?? []), ...(schema.anyOf ?? [])].some(sub => typeIs(sub, type))
+  const isStringOnly = schema => Boolean(schema) && !schema.oneOf && !schema.anyOf && !schema.allOf
+    && (schema.type === 'string' || (Array.isArray(schema.type) && schema.type.length === 1 && schema.type[0] === 'string'))
+  assert(isStringOnly({ type: 'string' }) && !isStringOnly({ type: ['string', 'number'] })
+    && !isStringOnly({ type: ['string', 'integer'] }) && !isStringOnly({ type: 'integer' }), 'isStringOnly self-check')
+  const allowsNull = schema => schema.nullable === true || typeIs(schema, 'null')
+  for (const route of dimensionRoutes) {
+    const op = operations.get(keyOf(route))
+    assert(op, keyOf(route))
+    assert(op.responses['401'] && op.responses['403'] && op.responses['404'], keyOf(route))
+    // Exact success status: 201 for the two creates, 200 for the other six; the alternate is rejected.
+    const created = route.route === 'librefinance.dimension.create'
+      || route.route === 'librefinance.dimension.createvalue'
+    const expectedStatus = created ? '201' : '200'
+    const otherStatus = created ? '200' : '201'
+    assert(op.responses[expectedStatus], keyOf(route) + ': status ' + expectedStatus)
+    assert(!op.responses[otherStatus], keyOf(route) + ': unexpected status ' + otherStatus)
+    const success = op.responses[expectedStatus]
+    const schema = success.content['application/json'].schema
+    assert.equal(schema.type, 'object', keyOf(route))
+    assert(schema.properties && schema.required, keyOf(route) + ': typed response')
+    for (const field of dimensionPageFields[route.route] || ['id', 'code', 'label', 'status', 'revision']) {
+      assert(schema.required.includes(field) && schema.properties[field], keyOf(route) + ': ' + field)
+      // Stable IDs are decimal strings in every response, never integers.
+      if (field === 'id') assert(isStringOnly(schema.properties.id),
+        keyOf(route) + ': id is a string')
+    }
+    // The archive requests must require both fields in the native contract.
+    if (route.route.endsWith('.archive') || route.route === 'librefinance.dimension.archivedefinition') {
+      const body = op.requestBody?.content?.['application/json']?.schema
+      assert(body && Array.isArray(body.required), keyOf(route) + ': typed request body')
+      for (const field of ['archived', 'expectedRevision']) {
+        assert(body.required.includes(field), keyOf(route) + ': request ' + field + ' required')
+      }
+    }
+    // Record-level shape of the page items: an empty record must not validate.
+    const pageItems = { 'librefinance.dimension.index': ['definitions', ['id', 'code', 'label', 'status', 'revision']],
+      'librefinance.dimension.values': ['values', ['id', 'code', 'label', 'parentId', 'status', 'revision',
+        'effectiveFrom', 'effectiveTo']] }[route.route]
+    if (pageItems) {
+      const item = schema.properties[pageItems[0]].items
+      assert(item && item.type === 'object' && item.properties && Array.isArray(item.required),
+        keyOf(route) + ': typed record items')
+      for (const field of pageItems[1]) {
+        assert(item.required.includes(field) && item.properties[field], keyOf(route) + ': record ' + field)
+      }
+      assert(isStringOnly(item.properties.id),
+        keyOf(route) + ': record id is a string')
+      // nextAfterId is nullable so a final page validates.
+      assert(allowsNull(schema.properties.nextAfterId), keyOf(route) + ': nextAfterId nullable')
+      assert(typeIs(schema.properties.nextAfterId, 'integer'), keyOf(route) + ': nextAfterId integer')
+      {
+        // Exactly integer or null: no additional cursor type may be allowed.
+        const cursor = schema.properties.nextAfterId
+        const branches = cursor.anyOf || cursor.oneOf
+        const types = branches ? branches.flatMap(b => [].concat(b.type)) : [].concat(cursor.type)
+        if (cursor.nullable === true) types.push('null')
+        assert.deepEqual([...new Set(types)].sort(), ['integer', 'null'],
+          keyOf(route) + ': nextAfterId allows only integer or null')
+      }
+    }
+  }
   // Every generated operation (this group and the already-adapted ones) is a
   // real, declared route: nothing is invented by the extractor.
   const declared = new Set(allRoutes.map(keyOf))
@@ -476,10 +558,6 @@ try {
   assert.deepEqual(Object.keys(contracts).sort(), routes.map(route => route.route).sort())
 
   const sorted = list => [...list].sort((a, b) => a[0].localeCompare(b[0]))
-  const typeIs = (schema, type) => schema.type === type
-    || (Array.isArray(schema.type) && schema.type.includes(type))
-    || [...(schema.oneOf ?? []), ...(schema.anyOf ?? [])].some(sub => typeIs(sub, type))
-  const allowsNull = schema => schema.nullable === true || typeIs(schema, 'null')
   let legacyCompared = 0
   for (const route of routes) {
     const key = keyOf(route)
@@ -654,7 +732,7 @@ try {
   // Complete inventory of every scanned controller (this group plus the ones
   // scanned with it for the shared ResponseDefinitions): nothing extracted
   // may be missing or unexpected before the group is selected.
-  const scannedPrefixes = [...group187Prefixes, ...ledgerGroupPrefixes, ...['ratehistory', 'banking', 'import',
+  const scannedPrefixes = [dimensionPrefix, ...group187Prefixes, ...ledgerGroupPrefixes, ...['ratehistory', 'banking', 'import',
     'inventory', 'report', 'savedreport', 'invoice', 'obligation', 'paymentworkflow', 'tax']
     .map(name => 'librefinance.' + name + '.')]
   const scannedKeys = JSON.parse(readFileSync('tests/ci/routes-expected.json', 'utf8'))

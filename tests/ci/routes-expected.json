@@ -186,6 +186,46 @@
       "route": "librefinance.category.update"
     },
     {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/dimensions",
+      "request": "GET",
+      "route": "librefinance.dimension.index"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/dimensions",
+      "request": "POST",
+      "route": "librefinance.dimension.create"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/dimensions/{definitionId}/archive",
+      "request": "PUT",
+      "route": "librefinance.dimension.archivedefinition"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/dimensions/{definitionId}/values",
+      "request": "GET",
+      "route": "librefinance.dimension.values"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/dimensions/{definitionId}/values",
+      "request": "POST",
+      "route": "librefinance.dimension.createvalue"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/dimensions/{definitionId}/values/{valueId}",
+      "request": "GET",
+      "route": "librefinance.dimension.resolve"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/dimension-values/{valueId}",
+      "request": "PUT",
+      "route": "librefinance.dimension.revise"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/dimension-values/{valueId}/archive",
+      "request": "PUT",
+      "route": "librefinance.dimension.archive"
+    },
+    {
       "path": "/apps/librefinance/api/spaces/{spaceId}/contacts",
       "request": "GET",
       "route": "librefinance.contact.index"
