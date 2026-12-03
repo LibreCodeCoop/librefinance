@@ -5,9 +5,10 @@
  */
 declare(strict_types=1);
 
-foreach (['SourceSystem', 'DiscoverySource', 'DiscoveryPage', 'DiscoveryInventory'] as $class) {
+foreach (['SourceSystem', 'DiscoverySource', 'DiscoveryPage', 'DiscoveryInventory', 'AkauntingRestExportSource'] as $class) {
     require_once dirname(__DIR__, 2) . '/lib/Import/Source/' . $class . '.php';
 }
+use OCA\LibreFinance\Import\Source\AkauntingRestExportSource;
 use OCA\LibreFinance\Import\Source\DiscoveryInventory;
 use OCA\LibreFinance\Import\Source\DiscoveryPage;
 use OCA\LibreFinance\Import\Source\DiscoverySource;
@@ -466,6 +467,102 @@ check('observed inventory output excludes money, numbers, names and native refer
     && !str_contains(json_encode($om, JSON_THROW_ON_ERROR), 'SYN-ALPHA')
     && !str_contains(json_encode($om, JSON_THROW_ON_ERROR), 'Synthetic Beta')
     && !str_contains(json_encode($om, JSON_THROW_ON_ERROR), 'synthetic-alpha:1:transactions'));
+// Adapter over the exported REST layout (field names such as category_id), distinct from the
+// normalized fixture values above; its inventory must equal the independently built one.
+$restBundle = static function (int $pageSize) use ($obs): array {
+    $paginate = static function (array $rows) use ($pageSize): array {
+        $chunks = $rows === [] ? [[]] : array_chunk($rows, $pageSize);
+        $pages = [];
+        foreach ($chunks as $i => $chunk) {
+            $pages[] = ['cursor' => $i === 0 ? null : 'p' . $i, 'next' => $i + 1 < count($chunks) ? 'p' . ($i + 1) : null,
+                'total' => count($rows), 'data' => $chunk];
+        }
+        return ['pages' => $pages];
+    };
+    $nullable = static fn(?string $v): ?int => $v === null ? null : (int)$v;
+    $instances = [];
+    foreach ($obs['instances'] as $workspace => $data) {
+        $company = (int)explode(':', $workspace)[1];
+        $base = static fn(string $id): array => ['id' => (int)$id, 'company_id' => $company];
+        $collections = ['invoices' => [], 'taxes' => [], 'transfers' => [], 'reconciliations' => []];
+        foreach ($data['accounts'] as $r) {
+            $collections['accounts'][] = $base($r['id']);
+        }
+        foreach ($data['categories'] as $r) {
+            $collections['categories'][] = $base($r['id']) + ['parent_id' => null];
+        }
+        foreach ($data['items'] as $r) {
+            $collections['items'][] = $base($r['id']) + ['category_id' => $nullable($r['category'])];
+        }
+        foreach ($data['contacts'] as $r) {
+            $collections['contacts'][] = $base($r['id']) + ['type' => $r['type']];
+        }
+        foreach ($data['transactions'] as $r) {
+            $collections['transactions'][] = $base($r['id']) + ['type' => $r['type'],
+                'account_id' => $nullable($r['account']), 'category_id' => $nullable($r['category']),
+                'contact_id' => $nullable($r['contact']), 'document_id' => $nullable($r['document']),
+                'parent_id' => null, 'split_id' => null];
+        }
+        foreach ($data['bills'] as $b) {
+            $collections['bills'][] = $base($b['id']) + ['type' => 'bill', 'category_id' => $nullable($b['category']),
+                'contact_id' => $nullable($b['contact']), 'items' => ['data' => array_map(static fn(array $l): array =>
+                    $base($l['id']) + ['document_id' => (int)$b['id'], 'item_id' => $nullable($l['item'])], $b['lines'])]];
+        }
+        $instances[$workspace] = ['collections' => array_map($paginate, $collections)];
+    }
+    return ['profile' => 'akaunting-3.3.2-public-rest-json', 'sourceVersion' => '3.3.2',
+        'cutoff' => '2026-12-02T23:23:01Z', 'snapshotId' => 'synthetic-rest-snapshot',
+        'unavailable' => ['extension.example'], 'instances' => $instances];
+};
+$inventory2 = static fn(DiscoverySource $s): array => (new DiscoveryInventory(2))->collect($s);
+$restBundleValue = $restBundle(2);
+$adapterManifest = (new DiscoveryInventory(1))->collect(new AkauntingRestExportSource($restBundleValue));
+$supportedResources = array_flip(['accounts', 'categories', 'items', 'contacts', 'transactions', 'bills',
+    'bill_lines', 'invoices', 'taxes', 'transfers', 'reconciliations']);
+$restSubset = static fn(array $m): array => array_map(static fn(array $w): array => ['workspaceId' => $w['workspaceId'],
+    'resources' => array_intersect_key($w['resources'], $supportedResources)], $m['inventory']);
+check('REST adapter inventory equals the independently built inventory (page size independent)',
+    $restSubset($adapterManifest) === $restSubset($om) && $adapterManifest['workspaces'] === $om['workspaces']
+    && $restSubset((new DiscoveryInventory(250))->collect(new AkauntingRestExportSource($restBundle(1))))
+        === $restSubset($om));
+check('REST adapter keeps optional resources unavailable or mapping-required, never complete',
+    !$adapterManifest['complete']
+    && result($adapterManifest, 'synthetic-alpha:1', 'reports')['status'] === 'missing_capability'
+    && result($adapterManifest, 'synthetic-alpha:1', 'payments')['status'] === 'excluded'
+    && result($adapterManifest, 'synthetic-beta:1', 'extension.example')['mappingRequired']
+    && result($adapterManifest, 'synthetic-beta:1', 'invoices')['status'] === 'empty');
+$restMissing = $restBundleValue;
+unset($restMissing['instances']['synthetic-alpha:1']['collections']['contacts']);
+$restPage = $restBundleValue;
+$restPage['instances']['synthetic-alpha:1']['collections']['transactions']['pages'][1]['cursor'] = 'p9';
+$restDuplicate = $restBundleValue;
+$restDuplicate['instances']['synthetic-alpha:1']['collections']['accounts']['pages'][0]['data'][] = ['id' => 1];
+$restForeign = $restBundleValue;
+$restForeign['instances']['synthetic-alpha:1']['collections']['transactions']['pages'][0]['data'][0]['contact_id'] = 2;
+$restForeign['instances']['synthetic-alpha:1']['collections']['contacts'] = ['pages' => [['cursor' => null,
+    'next' => null, 'total' => 1, 'data' => [['id' => 1, 'company_id' => 1, 'type' => 'customer']]]]];
+$restUnsupported = $restBundleValue;
+$restUnsupported['instances']['synthetic-beta:1']['collections']['invoices']['pages'][0]['data'][] = ['id' => 1];
+foreach ([
+    ['missing collection is unavailable, not empty', $restMissing, 'synthetic-alpha:1', 'contacts', 'unavailable'],
+    ['missing continuation page is truncated', $restPage, 'synthetic-alpha:1', 'transactions', 'truncated'],
+    ['duplicate native ID is invalid', $restDuplicate, 'synthetic-alpha:1', 'accounts', 'invalid_response'],
+    ['unsupported invoice layout is not interpreted', $restUnsupported, 'synthetic-beta:1', 'invoices', 'unsupported'],
+] as [$description, $bundleValue, $workspace, $resource, $status]) {
+    $r = result($inventory2(new AkauntingRestExportSource($bundleValue)), $workspace, $resource);
+    check('REST adapter: ' . $description, $r['status'] === $status && $r['count'] === null && $r['sha256'] === null);
+}
+$foreignManifest = $inventory2(new AkauntingRestExportSource($restForeign));
+check('REST adapter: reference to an id that exists only in another instance is unresolved',
+    result($foreignManifest, 'synthetic-alpha:1', 'transactions')['unresolvedReferences'] === 2
+    && result($foreignManifest, 'synthetic-beta:1', 'transactions')['unresolvedReferences'] === 0
+    && !$foreignManifest['complete']);
+try {
+    new AkauntingRestExportSource(['profile' => 'akaunting-unknown'] + $restBundleValue);
+    check('REST adapter rejects an unknown profile', false);
+} catch (InvalidArgumentException $e) {
+    check('REST adapter rejects an unknown profile without guessing', true);
+}
 $leak = new FixtureDiscoverySource();
 $leak->overrides['A/accounts'] = static function () {
     throw new RuntimeException('private-credential-fixture');

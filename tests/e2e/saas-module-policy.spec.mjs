@@ -4,6 +4,14 @@
 import { test, expect } from "@playwright/test"
 import { login, makeSpace, goToView } from "./helpers.mjs"
 
+// Deterministic teardown boundary: the module-list interceptors call route.fetch().
+// Let outstanding requests settle, then wait for in-flight route handlers (errors
+// are still surfaced, not ignored) before the test ends.
+test.afterEach(async ({ page }) => {
+  await page.waitForLoadState("networkidle")
+  await page.unrouteAll({ behavior: "wait" })
+})
+
 test("SaaS module policy explains denial and cannot be overridden by a local toggle", async ({ page }) => {
   await login(page)
   await makeSpace(page, "personal")
@@ -76,11 +84,25 @@ test("native module navigation stays in the authorized app route and exposes no 
   // Follow the native URL the server derived with IURLGenerator::linkToRoute.
   const enabledModule = served.find(module => module.enabled === true && module.blockedByPolicy === false)
   expect(enabledModule).toBeTruthy()
+  // The installed-resources card currently renders no module link (the descriptor
+  // URL is API data only), so there is no rendered anchor to click. Assert that
+  // explicitly instead of silently bypassing the UI, then follow the server URL.
+  const enabledCard = page.locator(`.lf-settings-module[data-module-id="${enabledModule.id}"]`)
+  await expect(enabledCard).toBeVisible()
+  await expect(enabledCard.locator("a[href]")).toHaveCount(0)
   const target = new URL(enabledModule.url, page.url())
   expect(target.origin).toBe(new URL(page.url()).origin)
   expect(target.pathname).toContain("/apps/librefinance")
   await page.goto(target.toString())
   await expect(page).toHaveURL(/\/apps\/librefinance(\/|\?|$)/)
   expect(new URL(page.url()).origin).toBe(target.origin)
+  // The destination must render real app content, not an empty shell.
+  // The mount element is a layout wrapper that may have no box of its own, so
+  // visibility is asserted on the rendered shell it contains (as login() does).
+  const appRoot = page.locator("#librefinance-app")
+  await expect(appRoot).toBeAttached()
+  await expect(page.locator(".lf-product-name")).toHaveText("LibreFinance")
+  await expect(page.locator("[data-testid=\"librefinance-workspace\"]")).toBeVisible()
+  expect(await appRoot.locator("*").count()).toBeGreaterThan(0)
   expect(await page.locator("#librefinance-app [onclick], #librefinance-app script").count()).toBe(0)
 })
