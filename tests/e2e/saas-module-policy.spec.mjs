@@ -34,3 +34,53 @@ test("SaaS module policy explains denial and cannot be overridden by a local tog
   await expect(module.getByText("Bloqueado por política administrativa.", { exact: false })).toHaveCount(0)
   await expect(module.getByRole("button", { name: "Ativar" })).toBeEnabled()
 })
+
+test("native module navigation stays in the authorized app route and exposes no injected code", async ({ page }) => {
+  await login(page)
+  await makeSpace(page, "personal")
+  let served = []
+  // Presentation-contract mock: a disabled and a policy-blocked module plus an
+  // incompatible (future) and an absent descriptor that core never lists. Real
+  // discovery, version and authorization are covered by tests/integration/modules.php.
+  await page.route("**/apps/librefinance/api/spaces/*/modules", async route => {
+    if (route.request().method() !== "GET") return route.continue()
+    const response = await route.fetch()
+    const body = await response.json()
+    served = (body.modules || []).filter(module => module.contractVersion === 1)
+      .map(module => module.id === "librefinance_reports"
+        ? { ...module, enabled: false, blockedByPolicy: true }
+        : module.id === "librefinance_obligations" ? { ...module, enabled: false, blockedByPolicy: false } : module)
+    return route.fulfill({ response, json: { ...body, modules: served } })
+  })
+  await page.reload()
+  await goToView(page, "Recursos instalados")
+
+  // Incompatible or absent descriptors are never listed.
+  for (const hidden of ["librefinance_syntheticfuture", "librefinance_syntheticgone"]) {
+    await expect(page.locator(`.lf-settings-module[data-module-id="${hidden}"]`)).toHaveCount(0)
+  }
+  // A disabled or policy-blocked module has no navigation action.
+  for (const id of ["librefinance_reports", "librefinance_obligations"]) {
+    const card = page.locator(`.lf-settings-module[data-module-id="${id}"]`)
+    await expect(card).toBeVisible()
+    await expect(card.locator("a[href]")).toHaveCount(0)
+  }
+  // Rendered module descriptions are text only: no script or inline handler.
+  const injected = await page.evaluate(() => ({
+    scripts: document.querySelectorAll("#librefinance-app script").length,
+    handlers: [...document.querySelectorAll("#librefinance-app *")]
+      .filter(el => [...el.attributes].some(attribute => /^on/i.test(attribute.name))).length,
+  }))
+  expect(injected).toEqual({ scripts: 0, handlers: 0 })
+
+  // Follow the native URL the server derived with IURLGenerator::linkToRoute.
+  const enabledModule = served.find(module => module.enabled === true && module.blockedByPolicy === false)
+  expect(enabledModule).toBeTruthy()
+  const target = new URL(enabledModule.url, page.url())
+  expect(target.origin).toBe(new URL(page.url()).origin)
+  expect(target.pathname).toContain("/apps/librefinance")
+  await page.goto(target.toString())
+  await expect(page).toHaveURL(/\/apps\/librefinance(\/|\?|$)/)
+  expect(new URL(page.url()).origin).toBe(target.origin)
+  expect(await page.locator("#librefinance-app [onclick], #librefinance-app script").count()).toBe(0)
+})

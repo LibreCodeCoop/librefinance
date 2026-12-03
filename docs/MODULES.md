@@ -164,19 +164,53 @@ registered through the real OCP event dispatcher; the listener is deactivated
 afterwards and the session is restored) cover the unavailable-app, future-version
 and built-in-shadowing rows. The existing NFS-e cases cover the real enabled,
 disabled and policy-blocked paths. Unit tests for version rules live in
-`tests/php/Unit/PublicAPI/ModuleDescriptorTest.php`. These tests were added but
-not run by the author of this change; run the installed-Nextcloud integration
-suite and PHPUnit to verify them.
+`tests/php/Unit/PublicAPI/ModuleDescriptorTest.php`. Run the
+installed-Nextcloud integration suite and PHPUnit to verify them.
 
 Known limits: the integration fixture cannot register an *enabled* app with a
 future version without installing an app, so the incompatible case there also
 has an unavailable app; the version-only rule is covered by the unit test and
 by the `isCompatible()` filter in discovery.
 
-### Remaining optional-app qualification
+### Optional-app qualification and handoff
 
-Not yet delivered: a reusable conformance harness for third-party bank,
-payment, fiscal and specialized apps; a real-browser (Playwright) navigation
-check of app-owned routes; a revocation-preserves-history assertion for an
-optional app; and a formal upgrade/compatibility handoff. Optional apps must
-use only documented core services and must not write core tables.
+Delivered, as test source (execution is done by CI, not claimed here):
+
+- Reusable conformance closures in `tests/integration/modules.php`
+  (`$assertModuleConformance`, `$assertWorkspaceDisabled`) that take a module ID
+  and check: not-enabled and incompatible descriptors are not discovered and
+  answer `module_not_found`; a built-in ID claimed by an extension is ignored;
+  a workspace-disabled module answers `module_disabled`; an app-owned route
+  outside the app namespace is rejected at construction. Listeners are always
+  removed in `finally`.
+- Scoped denial and revocation in the same file: a synthetic Nextcloud group
+  administrator without financial capability is denied by listing,
+  `requireEnabled`, `requireEnabledForCapability` and `toggle`; disabling the
+  module or revoking a member denies later requests; re-enabling restores
+  access; ledger and audit row IDs are identical before and after.
+- Descriptor version boundaries (0, 1, 2, 65535, 65536), route ownership and
+  injection cases in `tests/php/Unit/PublicAPI/ModuleDescriptorTest.php`.
+- Real-browser navigation in `tests/e2e/saas-module-policy.spec.mjs`: the link
+  stays inside `/apps/librefinance`, no script or inline handler is rendered,
+  disabled or policy-blocked modules have no link, and incompatible or absent
+  descriptors are never listed.
+
+#### Compatibility and upgrade handoff for optional apps
+
+1. Declare `contractVersion` 1 (the default). Only version 1 is supported; a
+   newer descriptor is registrable but never discovered or authorized.
+2. Keep `appId` and `routeName` stable across releases. `routeName` must belong
+   to the app (`<appId>.…`, lowercase `[a-z0-9_.]`); only the five built-in
+   domains may use `librefinance.page.index`.
+3. Core builds the navigation URL with `IURLGenerator::linkToRoute()`; an app
+   cannot supply a URL, script or HTML.
+4. Authorize every endpoint through the documented `FinanceApi` and
+   `ModuleService` gates (`requireEnabled`, `requireEnabledForCapability`).
+   Never write core `lf_*`, `lfb_*`, `lfob_*`, `lfi_*` or `lfm_*` tables.
+5. Raise `contractVersion` only together with a core release that supports it;
+   until then the app is invisible and denied, and its history is preserved.
+
+Assumption: these rules describe current `AccessService` semantics and must be
+requalified against the final integrated governance contract before publication.
+The Playwright check uses a mocked module list for presentation states; real
+discovery and authorization are covered by the integration suite.
