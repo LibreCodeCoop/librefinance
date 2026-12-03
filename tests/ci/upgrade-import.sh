@@ -4,7 +4,7 @@
 #
 # Destructive ONLY inside uniquely named, disposable Nextcloud DB volumes.
 # Retain historical Import schema and rows without needing the retired code.
-set -euo pipefail
+set -Eeuo pipefail
 umask 077
 
 root="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -35,8 +35,17 @@ esac
 # restore reuses the saas seed, snapshot and verify unchanged, then rehearses backup/restore.
 saas_flow=no
 restore_rehearsal=no
+restore_chained=no
+case "${LF_UPGRADE_RESTORE:-yes}" in
+  yes|no) ;;
+  *) echo 'Unsupported LF_UPGRADE_RESTORE value (use yes or no)' >&2; exit 2 ;;
+esac
 case "$LF_UPGRADE_SCENARIO" in
-  saas) saas_flow=yes ;;
+  saas)
+    saas_flow=yes
+    # The saas gate chains the restore rehearsal unless LF_UPGRADE_RESTORE=no.
+    if [ "${LF_UPGRADE_RESTORE:-yes}" = yes ]; then restore_rehearsal=yes; restore_chained=yes; fi
+    ;;
   restore) saas_flow=yes; restore_rehearsal=yes ;;
 esac
 export COMPOSE_PROJECT_NAME="lf-${LF_UPGRADE_SCENARIO}-upgrade-$$"
@@ -71,8 +80,15 @@ cleanup() {
   rc=$?
   trap - EXIT INT TERM
   if [ "$rc" -ne 0 ]; then
+    if [ -z "$first_error" ] && [ -s "$first_error_file" ]; then first_error="$(head -n1 "$first_error_file")"; fi
     echo "FAIL: synthetic $LF_UPGRADE_SCENARIO upgrade; inspect the preceding first error." >&2
+    if [ -n "$first_error" ]; then echo "FIRST ERROR: $first_error" >&2; fi
     compose ps || true
+    if [ -n "$restore_project" ]; then
+      echo "DIAGNOSTIC: restore copy state (synthetic, no credentials)" >&2
+      compose_restore ps >&2 || true
+      compose_restore logs --no-color --tail=40 nextcloud >&2 || true
+    fi
   fi
   if [ -n "$restore_project" ]; then
     compose_restore exec -T --user root nextcloud chown -R "$(id -u):$(id -g)" /var/www/html/config >/dev/null 2>&1 || true
@@ -84,8 +100,29 @@ cleanup() {
   if [ -n "$restore_config" ]; then rm -rf -- "$restore_config" || true; fi
   if [ -n "$restore_scratch" ]; then rm -rf -- "$restore_scratch" || true; fi
   rm -rf -- "$LF_UPGRADE_CONFIG_DIR" || true
+  rm -f -- "$first_error_file" || true
   exit "$rc"
 }
+first_error=''
+# The ERR trap also fires inside command substitutions (set -E), whose variable changes are lost
+# to the parent shell: keep the record in a private file so the first failure always survives.
+first_error_file="$(mktemp /tmp/lf-first-error.XXXXXX)"
+# Record the first failing command (line and command text) so the cleanup report can name it.
+# Command text may expand variables only inside already-quoted synthetic arguments; secrets are redacted.
+# The record goes to the file only, never to stdout, so captured snapshots stay unchanged.
+record_first_error() {
+  local rc=$? line="$1" record
+  if [ ! -s "$first_error_file" ]; then
+    record="line $line exited $rc: ${BASH_COMMAND//$LF_TEST_PASSWORD/***}"
+    record="${record//$LF_TEST_DB_ROOT_PASSWORD/***}"
+    record="${record//$LF_TEST_ADMIN_PASSWORD/***}"
+    record="${record//$LF_TEST_USER_PASS/***}"
+    if [ -n "$restore_password" ]; then record="${record//$restore_password/***}"; fi
+    if [ -n "$restore_root_password" ]; then record="${record//$restore_root_password/***}"; fi
+    printf '%s\n' "$record" > "$first_error_file" 2>/dev/null || true
+  fi
+}
+trap 'record_first_error $LINENO' ERR
 trap cleanup EXIT INT TERM
 
 # The official Nextcloud checkout is mounted read-only. Docker cannot create
@@ -159,7 +196,19 @@ if [ "$saas_flow" = yes ]; then
   printf '%s\n' "$before" | grep -q '^lf_audit|'
   export LF_UPGRADE_CORE_SOURCE="$root"
   compose up -d --no-deps --force-recreate nextcloud
-  compose exec -T --user www-data nextcloud php occ upgrade
+  # A previous occ run may have left maintenance mode set; occ upgrade refuses to start then.
+  # The recreated container's entrypoint may still be running its own upgrade (which holds
+  # maintenance mode): retry with maintenance forced off instead of failing on that race.
+  upgraded=no
+  for attempt in 1 2 3 4 5 6; do
+    compose exec -T --user www-data nextcloud php occ maintenance:mode --off || true
+    compose exec -T --user www-data nextcloud php occ config:system:set maintenance --value=false --type=boolean || true
+    if compose exec -T --user www-data nextcloud php occ upgrade; then upgraded=yes; break; fi
+    echo "occ upgrade attempt $attempt did not complete; retrying after the container settles" >&2
+    sleep 10
+  done
+  test "$upgraded" = yes
+  compose exec -T --user www-data nextcloud php occ maintenance:mode --off || true
   compose exec -T -e LF_SYNTHETIC_LEDGER_INDEX=yes nextcloud php \
     /var/www/html/custom_apps/librefinance/tests/ci/check-ledger-index.php
   after="$(snapshot_saas after)"
@@ -184,7 +233,18 @@ if [ "$saas_flow" = yes ]; then
   if [ "$restore_rehearsal" != yes ]; then exit; fi
 
   # ---- LF_UPGRADE_SCENARIO=restore: disposable backup and separate-instance restore rehearsal ----
-  unsupported() { echo "UNSUPPORTED restore combination ($LF_TEST_DATABASE): $1" >&2; exit 3; }
+  # Explicit restore stays strict (exit 3); when chained from saas the already-passed saas gate is kept.
+  unsupported() {
+    local line="UNSUPPORTED restore combination ($LF_TEST_DATABASE): $1"
+    if [ "$restore_chained" = yes ]; then
+      echo "$line" >&2
+      echo "$line"
+      if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then printf '%s\n' "$line" >> "$GITHUB_STEP_SUMMARY" || true; fi
+      exit 0
+    fi
+    echo "$line" >&2
+    exit 3
+  }
   seed_action() { # runner action: sets seed_out, requires every check to pass
     local runner="$1" action="$2"
     if ! seed_out="$("$runner" exec -T -e LF_SYNTHETIC_SAAS_UPGRADE=yes -e LF_UPGRADE_ACTION="$action" \
@@ -214,15 +274,42 @@ if [ "$saas_flow" = yes ]; then
   statement_hash() { printf '%s\n' "$1" | grep '^lfb_transactions|' | sha256sum | cut -d' ' -f1; }
   replay_keys=(upgrade-saas-receipt upgrade-saas-expense upgrade-personal-receipt)
 
+  # Only a probe that ran and reported exit 42 (tool missing) is UNSUPPORTED; any other failure
+  # (container stopped, compose error) is an execution failure and stays fatal, chained or not.
+  probe_tools() { # message, compose args...
+    local msg="$1" probe_rc=0
+    shift
+    "$@" || probe_rc=$?
+    if [ "$probe_rc" -eq 42 ]; then
+      unsupported "$msg"
+    elif [ "$probe_rc" -ne 0 ]; then
+      echo "FAIL: restore prerequisite probe could not run (exit $probe_rc)" >&2
+      exit 3
+    fi
+  }
   case "$LF_TEST_DATABASE" in
-    pgsql) compose exec -T db sh -c 'command -v pg_dump >/dev/null && command -v psql >/dev/null' \
-      || unsupported 'pg_dump/psql not available in the db service' ;;
-    mariadb) compose exec -T mariadb sh -c 'command -v mariadb-dump >/dev/null && command -v mariadb >/dev/null' \
-      || unsupported 'mariadb-dump/mariadb not available in the mariadb service' ;;
-    sqlite) compose exec -T nextcloud test -s /var/www/html/data/nextcloud.db \
-      || unsupported 'SQLite database file not found in the nextcloud service' ;;
+    pgsql) probe_tools 'pg_dump/psql not available in the db service' \
+      compose exec -T db sh -c 'command -v pg_dump >/dev/null && command -v psql >/dev/null || exit 42' ;;
+    mariadb) probe_tools 'mariadb-dump/mariadb not available in the mariadb service' \
+      compose exec -T mariadb sh -c 'command -v mariadb-dump >/dev/null && command -v mariadb >/dev/null || exit 42' ;;
+    sqlite) probe_tools 'SQLite database file not found in the nextcloud service' \
+      compose exec -T nextcloud sh -c 'test -s /var/www/html/data/nextcloud.db || exit 42' ;;
   esac
-  compose exec -T nextcloud sh -c 'command -v tar >/dev/null' || unsupported 'tar not available in the nextcloud service'
+  probe_tools 'tar not available in the nextcloud service' \
+    compose exec -T nextcloud sh -c 'command -v tar >/dev/null || exit 42'
+
+  # Engine and Nextcloud versions for the retained evidence (no credentials involved).
+  case "$LF_TEST_DATABASE" in
+    pgsql) engine_version="$(compose exec -T db pg_dump --version 2>/dev/null | head -n1 | tr -d '\r')" || engine_version='' ;;
+    mariadb) engine_version="$(compose exec -T mariadb mariadb-dump --version 2>/dev/null | head -n1 | tr -d '\r')" || engine_version='' ;;
+    sqlite) engine_version="$(compose exec -T nextcloud sqlite3 --version 2>/dev/null | head -n1 | tr -d '\r')" || engine_version=''
+      if [ -z "$engine_version" ]; then
+        engine_version="sqlite $(compose exec -T nextcloud php -r 'echo SQLite3::version()["versionString"];' 2>/dev/null | tr -d '\r')" || engine_version=''
+      fi ;;
+  esac
+  : "${engine_version:=unknown}"
+  nc_version="$(compose exec -T --user www-data nextcloud php occ status 2>/dev/null | tr -d '\r' | sed -n 's/^ *- versionstring: *//p' | head -n1)" || nc_version=''
+  : "${nc_version:=unknown}"
 
   # (1) pre-backup reference, taken from the upgraded original.
   seed_action compose evidence
@@ -259,11 +346,20 @@ if [ "$saas_flow" = yes ]; then
   restore_project="lf-restore-copy-$$"
   test "$restore_project" != "$COMPOSE_PROJECT_NAME"
   compose_restore up -d --wait
+  # `--wait` returns once the container runs; its entrypoint may still be syncing the source tree and
+  # inspecting config/. Writing the restored files into that window races the entrypoint, so wait
+  # until Apache reports it is serving (the entrypoint has then finished).
+  restore_ready=no
+  for attempt in $(seq 1 30); do
+    if compose_restore logs --no-color nextcloud 2>&1 | grep -q 'resuming normal operations'; then restore_ready=yes; break; fi
+    sleep 2
+  done
+  test "$restore_ready" = yes
   compose_restore exec -T --user root nextcloud chown -R www-data:www-data /var/www/html/config /var/www/html/data
   compose_restore exec -T --user root nextcloud tar -C /var/www/html -xf - < "$restore_scratch/data.tar"
   compose_restore exec -T --user root nextcloud sh -c 'cat > /var/www/html/config/config.php' < "$restore_scratch/config.php"
   case "$LF_TEST_DATABASE" in
-    pgsql) compose_restore exec -T -e PGPASSWORD="$restore_password" db psql -q -U nextcloud -d nextcloud \
+    pgsql) compose_restore exec -T -e PGPASSWORD="$restore_password" db psql -q -o /dev/null -U nextcloud -d nextcloud \
       -v ON_ERROR_STOP=1 < "$restore_scratch/db.sql" ;;
     mariadb) compose_restore exec -T -e MYSQL_PWD="$restore_password" mariadb mariadb -u nextcloud nextcloud \
       < "$restore_scratch/db.sql" ;;
@@ -277,15 +373,72 @@ if [ "$saas_flow" = yes ]; then
 require "/var/www/html/config/config.php";
 $CONFIG["datadirectory"] = "/var/www/html/data";
 $CONFIG["dbname"] = "nextcloud";
+// The archived config was captured while writes were paused; the copy must start writable.
+$CONFIG["maintenance"] = false;
 $engine = getenv("RESTORE_DB_ENGINE");
 if ($engine === "pgsql") { $CONFIG["dbhost"] = "db"; }
 if ($engine === "mariadb") { $CONFIG["dbhost"] = "mariadb"; }
-if ($engine !== "sqlite") { $CONFIG["dbpassword"] = getenv("RESTORE_DB_PASSWORD"); }
+if ($engine !== "sqlite") {
+    // Same role name the isolated database service creates; the password is a fresh secret of the copy.
+    $CONFIG["dbuser"] = "nextcloud";
+    $CONFIG["dbpassword"] = getenv("RESTORE_DB_PASSWORD");
+}
 file_put_contents("/var/www/html/config/config.php",
     "<?php\n\$CONFIG = " . var_export($CONFIG, true) . ";\n");
 '
-  test "$(compose_restore exec -T --user www-data nextcloud php occ config:system:get datadirectory)" = /var/www/html/data
-  compose_restore exec -T --user www-data nextcloud php occ upgrade
+  # A per-database dump carries no cluster roles or credential state: set the restored role's secret
+  # explicitly, then prove a real authenticated connection from the copy before any occ command.
+  case "$LF_TEST_DATABASE" in
+    pgsql) printf "ALTER ROLE nextcloud WITH LOGIN PASSWORD '%s';\n" "$restore_password" \
+      | compose_restore exec -T -e PGPASSWORD="$restore_password" db psql -q -o /dev/null -U nextcloud -d nextcloud -v ON_ERROR_STOP=1 ;;
+    mariadb) printf "ALTER USER 'nextcloud'@'%%' IDENTIFIED BY '%s';\nFLUSH PRIVILEGES;\n" "$restore_password" \
+      | compose_restore exec -T -e MYSQL_PWD="$restore_root_password" mariadb mariadb -u root ;;
+  esac
+  if [ "$LF_TEST_DATABASE" != sqlite ]; then
+    restore_db_ok=no
+    for attempt in $(seq 1 15); do
+      if compose_restore exec -T --user www-data -e RESTORE_DB_ENGINE="$LF_TEST_DATABASE" \
+        -e RESTORE_DB_PASSWORD="$restore_password" nextcloud php -r '
+$e = getenv("RESTORE_DB_ENGINE");
+$dsn = $e === "pgsql" ? "pgsql:host=db;dbname=nextcloud" : "mysql:host=mariadb;dbname=nextcloud";
+try { new PDO($dsn, "nextcloud", getenv("RESTORE_DB_PASSWORD"), [PDO::ATTR_TIMEOUT => 5]); exit(0); }
+catch (Throwable $t) { fwrite(STDERR, "authenticated connection failed (SQLSTATE " . $t->getCode() . ")\n"); exit(1); }'; then
+        restore_db_ok=yes; break
+      fi
+      sleep 2
+    done
+    if [ "$restore_db_ok" != yes ]; then
+      echo 'FAIL: restored instance cannot authenticate to its isolated database' >&2
+      exit 1
+    fi
+    echo 'PASS: restored instance authenticates to its isolated database'
+  fi
+  # occ may print notices before the value (e.g. limited-command warnings); keep only the last line.
+  # Read config.php directly: `occ config:system:get` exits 1 silently on a copy that is still settling.
+  restored_datadir="$(compose_restore exec -T --user www-data nextcloud php -r '
+require "/var/www/html/config/config.php";
+echo $CONFIG["datadirectory"] ?? "";' | tr -d '\r' | tail -n1)" || restored_datadir=''
+  if [ "$restored_datadir" != /var/www/html/data ]; then
+    echo "FAIL: restored copy does not use its own data directory (got: $restored_datadir)" >&2
+    exit 1
+  fi
+  # The restored copy may still be settling (maintenance flag, caches): retry like the saas upgrade does.
+  restore_upgraded=no
+  for attempt in 1 2 3 4 5 6; do
+    compose_restore exec -T --user www-data nextcloud php occ maintenance:mode --off || true
+    if restore_occ_out="$(compose_restore exec -T --user www-data nextcloud php occ upgrade 2>&1)"; then
+      printf '%s\n' "$restore_occ_out"
+      restore_upgraded=yes; break
+    fi
+    # Keep the real failure visible (SQLSTATE, message) while never printing database secrets.
+    restore_occ_out="${restore_occ_out//$restore_password/***}"
+    restore_occ_out="${restore_occ_out//$restore_root_password/***}"
+    restore_occ_out="${restore_occ_out//$LF_TEST_PASSWORD/***}"
+    printf '%s\n' "$restore_occ_out" | grep -Ev '^#[0-9]+ ' | tail -n 15 >&2 || true
+    echo "restored copy: occ upgrade attempt $attempt did not complete; retrying" >&2
+    sleep 10
+  done
+  test "$restore_upgraded" = yes
   compose_restore exec -T --user www-data nextcloud php occ maintenance:mode --off
 
   # (4) independent verification of the restored instance.
@@ -320,7 +473,34 @@ file_put_contents("/var/www/html/config/config.php",
   assert_evidence "$seed_out"
   seed_action compose verify
   echo 'ALL CHECKS PASSED: synthetic backup, separate restore, exact totals, hashes, replay and revocation'
-  exit
+
+  # (6) deterministic retained evidence: synthetic values only, no credentials.
+  ev() { printf '%s\n' "$evidence_restored" | sed -n "s/^EVIDENCE|$1|//p" | head -n1; }
+  evidence_block="$(printf '%s\n' \
+    'RESTORE-EVIDENCE-BEGIN' \
+    "scenario=$LF_UPGRADE_SCENARIO chained_from_saas=$restore_chained" \
+    "database=$LF_TEST_DATABASE" \
+    "engine_version=$engine_version" \
+    "nextcloud_version=$nc_version" \
+    "cash_main=$(ev cash_main)" \
+    "cash_control=$(ev cash_control)" \
+    "invoice_total=$(ev invoice_total)" \
+    "invoice_tax=$(ev invoice_tax)" \
+    "obligation_paid=$(ev obligation_paid)" \
+    "logo_sha256=$(ev logo_sha256)" \
+    "journals_main=$(ev journals_main)" \
+    "journals_control=$(ev journals_control)" \
+    "statement_rows_sha256=$statement_before" \
+    "snapshot_byte_comparison=identical" \
+    "replay_keys=${replay_keys[*]}" \
+    'replay_result=existing records returned, no journals created' \
+    'revocation_result=lfmaintestB revoked on restored copy, original verified unchanged' \
+    'RESTORE-EVIDENCE-END')"
+  printf '%s\n' "$evidence_block"
+  if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+    { printf '### Restore rehearsal (%s)\n\n```\n' "$LF_TEST_DATABASE"; printf '%s\n' "$evidence_block"; printf '```\n'; } >> "$GITHUB_STEP_SUMMARY" || true
+  fi
+  exit 0
 fi
 
 if fixture_out="$(compose exec -T -e LF_UPGRADE_ACTION=seed \
@@ -362,6 +542,8 @@ echo 'PASS: seeded pre-migration Import schema, audit, source balance and refere
 # The historical app code is absent from the runtime. Never uninstall it from an existing instance.
 export LF_UPGRADE_CORE_SOURCE="$root"
 compose up -d --no-deps --force-recreate nextcloud
+# A previous occ run may have left maintenance mode set; occ upgrade refuses to start then.
+compose exec -T --user www-data nextcloud php occ maintenance:mode --off || true
 compose exec -T --user www-data nextcloud php occ upgrade
 compose exec -T -e LF_SYNTHETIC_LEDGER_INDEX=yes nextcloud php \
   /var/www/html/custom_apps/librefinance/tests/ci/check-ledger-index.php
