@@ -316,7 +316,7 @@ try {
     $legacyTable->addColumn('code','string',['length'=>32]);
     $legacyTable->setPrimaryKey(['id']);
     $wrapper=new \OC\DB\SchemaWrapper($conn,$legacySchema);
-    $step=new \OCA\LibreFinance\Migration\Version002300Date20261202233703();
+    $step=new \OCA\LibreFinance\Migration\Version002400Date20261203013140();
     $out=new \OC\Migration\SimpleOutput(\OC::$server->get(\Psr\Log\LoggerInterface::class),'librefinance');
     $first=$step->changeSchema($out,static fn()=>$wrapper,[]);
     $col=$legacyTable->getColumn('kind');
