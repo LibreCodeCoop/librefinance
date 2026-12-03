@@ -67,6 +67,78 @@ final class ModuleDescriptorTest extends TestCase {
         ];
     }
 
+    public static function versionBoundaries(): array {
+        return [
+            'zero is invalid' => [0, false, false],
+            'one is supported' => [1, true, true],
+            'two is registrable but incompatible' => [2, true, false],
+            'maximum is registrable but incompatible' => [65535, true, false],
+            'above maximum is invalid' => [65536, false, false],
+        ];
+    }
+
+    #[DataProvider('versionBoundaries')]
+    public function testVersionBoundaries(int $version, bool $valid, bool $compatible): void {
+        if (!$valid) {
+            $this->expectException(InvalidArgumentException::class);
+            $this->expectExceptionMessage('Invalid module contract version');
+        }
+        $descriptor = new ModuleDescriptor('librefinance_example', 'Example', 'Synthetic module',
+            'librefinance_example.page.index', 'viewer', $version);
+
+        self::assertSame($version, $descriptor->contractVersion);
+        self::assertSame($compatible, $descriptor->isCompatible());
+    }
+
+    public static function routeOwnership(): array {
+        return [
+            'foreign app route' => ['librefinance_example', 'librefinance_other.page.index'],
+            'core page for non-allowlisted app' => ['librefinance_example', 'librefinance.page.index'],
+            'uppercase route' => ['librefinance_example', 'librefinance_example.Page.index'],
+            'script injection in route' => ['librefinance_example', 'librefinance_example.<script>alert(1)'],
+            'path separator in route' => ['librefinance_example', 'librefinance_example.page/index'],
+            'quote in route' => ['librefinance_example', 'librefinance_example.page"onload'],
+            'space in route' => ['librefinance_example', 'librefinance_example.page index'],
+            'bare app prefix without dot' => ['librefinance_example', 'librefinance_examplepage'],
+        ];
+    }
+
+    #[DataProvider('routeOwnership')]
+    public function testRouteOwnershipIsEnforced(string $appId, string $route): void {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('Module route must belong to its app');
+        new ModuleDescriptor($appId, 'Example', 'Synthetic module', $route);
+    }
+
+    public function testAllowlistedBuiltInAppsMayUseCorePage(): void {
+        foreach (['librefinance_reports', 'librefinance_obligations', 'librefinance_banking',
+            'librefinance_invoicing', 'librefinance_import'] as $appId) {
+            $descriptor = new ModuleDescriptor($appId, 'Built-in', 'Synthetic', 'librefinance.page.index');
+            self::assertSame('librefinance.page.index', $descriptor->routeName);
+        }
+    }
+
+    public function testInvalidRoleMessage(): void {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('Invalid module permission');
+        new ModuleDescriptor('librefinance_example', 'Example', 'Synthetic module',
+            'librefinance_example.page.index', 'owner');
+    }
+
+    public function testEveryDocumentedRoleIsAccepted(): void {
+        foreach (['viewer', 'auditor', 'operator', 'manager'] as $role) {
+            $descriptor = new ModuleDescriptor('librefinance_example', 'Example', 'Synthetic module',
+                'librefinance_example.page.index', $role);
+            self::assertSame($role, $descriptor->requiredRole);
+        }
+    }
+
+    // RegisterModulesEvent extends OCP\EventDispatcher\Event, which the pure unit
+    // suite cannot load. Its duplicate-registration (LogicException keeping the
+    // first descriptor) and future-version (registrable, incompatible, ordered)
+    // cases are therefore asserted against the real class in
+    // tests/integration/modules.php instead of being skipped here.
+
     #[DataProvider('invalidDescriptors')]
     public function testRejectsInvalidDescriptor(array $arguments): void {
         $this->expectException(InvalidArgumentException::class);
