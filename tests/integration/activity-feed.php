@@ -9,7 +9,11 @@ require_once __DIR__ . '/TestHarness.php';
 
 use LibreFinance\Tests\Integration\TestHarness;
 
-$t = new TestHarness();
+// Runs inside the basic suite (required by journal-reversal.php) with the
+// shared harness, or standalone with its own harness and completion marker.
+$standalone = !(($t ?? null) instanceof TestHarness);
+$harness = $standalone ? new TestHarness() : $t;
+(static function (TestHarness $t): void {
 $a = 'lfmaintestA'; $b = 'lfmaintestB';
 $nonce = bin2hex(random_bytes(5));
 $space = $t->check('create isolated activity test space', $a, 'POST', '/spaces',
@@ -137,4 +141,7 @@ $t->check('core activity still available without obligations', $a,'GET',
     $base.'/activity?search='.$nonce,null,200,
     static fn(array $v):bool=>count($v['items']??[])===2
       && !in_array('obligation',array_column($v['items'],'source'),true));
-$t->finish();
+})($harness);
+if ($standalone) {
+    $harness->finish();
+}
