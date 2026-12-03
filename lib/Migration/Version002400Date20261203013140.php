@@ -16,7 +16,7 @@ use OCP\Migration\SimpleMigrationStep;
  * Additive account hierarchy. Every existing account becomes a postable leaf
  * without a parent; no row, amount or reference is rewritten.
  */
-final class Version002300Date20261202233703 extends SimpleMigrationStep {
+final class Version002400Date20261203013140 extends SimpleMigrationStep {
     public function changeSchema(IOutput $output, Closure $schemaClosure, array $options): ?ISchemaWrapper {
         $schema = $schemaClosure();
         if (!$schema->hasTable('lf_accounts')) {
