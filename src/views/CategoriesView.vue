@@ -3,7 +3,7 @@ SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
 SPDX-License-Identifier: AGPL-3.0-or-later
 -->
 <script setup>
-import { computed, inject, ref } from 'vue'
+import { computed, inject, ref, watch } from 'vue'
 import { t } from '@nextcloud/l10n'
 import NcButton from '@nextcloud/vue/components/NcButton'
 import NcDialog from '@nextcloud/vue/components/NcDialog'
@@ -48,6 +48,9 @@ const accountsForKind = computed(() => [{value:0,label:t('librefinance', 'Inheri
   ...accounts.value.filter(a=>a.active && a.kind !== 'group' &&
     a.class===(categoryKind.value==='income'?'revenue':'expense'))
     .map(a=>({value:a.id,label:a.code+' · '+a.name}))])
+watch(accountsForKind, options => {
+  if (!options.some(option => String(option.value) === String(categoryAccountId.value))) categoryAccountId.value = null
+})
 function edit(category) {
   editProblem.value = ''
   editForm.value = { id: category.id, name: category.name,
@@ -68,7 +71,7 @@ async function saveEdit() {
   finally { editWorking.value = false }
 }
 async function save() {
-  if (!categoryCode.value.trim() || !categoryName.value.trim()) return
+  if (!categoryCode.value.trim() || !categoryName.value.trim() || categoryAccountId.value === null || categoryAccountId.value === '') return
   await createCategory()
   if (!w.error.value) dialog.value=false
 }
@@ -155,7 +158,7 @@ async function save() {
         </div>
         <div class="lf-form-actions">
           <NcButton variant="tertiary" @click="dialog=false">{{ t('librefinance', 'Cancel') }}</NcButton>
-          <NcButton variant="primary" type="submit" :disabled="busy">{{ t('librefinance', 'Save category') }}</NcButton>
+          <NcButton variant="primary" type="submit" :disabled="busy || categoryAccountId === null || categoryAccountId === ''">{{ t('librefinance', 'Save category') }}</NcButton>
         </div>
       </form>
     </NcDialog>

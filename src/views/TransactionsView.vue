@@ -92,15 +92,17 @@ const entrySummary = computed(() => {
     ? t('librefinance', 'Outflow of {amount} from account {account}. Classification: {classification}.', { amount: money(entryMinor.value), account: selectedBank.value.name, classification: selectedCounterpart.value.label }, { escape: false, sanitize: false })
     : t('librefinance', 'Inflow of {amount} into account {account}. Classification: {classification}.', { amount: money(entryMinor.value), account: selectedBank.value.name, classification: selectedCounterpart.value.label }, { escape: false, sanitize: false })
 })
-// Picking the only valid account is safe; guessing when there are multiple is not.
-watch([dialog, counterpartChoices], ([opened, choices]) => {
+// A sole option is a convenient default only when starting a form or
+// explicitly choosing its direction. A background refresh never replaces it.
+watch([dialog, direction], ([opened]) => {
   if (!opened) return
   entryError.value = ''
-  if (!choices.some(item => Number(item.value) === Number(categoryId.value))) {
-    categoryId.value = choices.length === 1 ? Number(choices[0].value) : 0
-  } else if (!categoryId.value && choices.length === 1) {
-    categoryId.value = Number(choices[0].value)
+  if (!counterpartChoices.value.some(item => Number(item.value) === Number(categoryId.value))) {
+    categoryId.value = counterpartChoices.value.length === 1 ? Number(counterpartChoices.value[0].value) : 0
   }
+})
+watch(counterpartChoices, choices => {
+  if (dialog.value && !choices.some(item => Number(item.value) === Number(categoryId.value))) categoryId.value = 0
 })
 watch([journalOpenRequest, w.activeTab], ([request, view]) => {
   if (!request || view !== 'transactions') return
@@ -119,7 +121,7 @@ async function submit() {
     entryError.value = cause.message
     return
   }
-  if (!bankId.value || !categoryId.value || !date.value || !memo.value.trim()) {
+  if (!selectedBank.value || !selectedCounterpart.value || !date.value || !memo.value.trim()) {
     entryError.value = t('librefinance', 'Enter the financial account, income or expense account, date and description before continuing.')
     return
   }

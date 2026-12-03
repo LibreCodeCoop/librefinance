@@ -3527,7 +3527,10 @@
                                 "type": "object",
                                 "properties": {
                                     "name": {
-                                        "type": "string"
+                                        "type": [
+                                            "string",
+                                            "null"
+                                        ]
                                     },
                                     "active": {
                                         "type": "boolean"
@@ -3537,9 +3540,7 @@
                                         "additionalProperties": true
                                     }
                                 },
-                                "required": [
-                                    "name"
-                                ],
+                                "required": [],
                                 "additionalProperties": false
                             }
                         }

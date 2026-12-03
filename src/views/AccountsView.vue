@@ -3,7 +3,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later -->
 <script setup>
 import { computed, inject, ref, watch } from 'vue'
 import { t } from '@nextcloud/l10n'
-import { ledgerLocale } from '../money.js'
+import { ledgerLocale, resolveMoneyContext } from '../money.js'
 import { generateUrl } from '@nextcloud/router'
 import NcButton from '@nextcloud/vue/components/NcButton'
 import NcDialog from '@nextcloud/vue/components/NcDialog'
@@ -57,7 +57,10 @@ function templateError(e) {
     return t('librefinance', 'The book changed after this preview. Review the template again before applying it.')
   }
   if (code === 'template_code_conflict') {
-    return t('librefinance', 'An account with a code from this template already exists with different settings. Review the preview again.')
+    return t('librefinance', 'An account with a code from this template already exists with different settings. Review the conflicting account in the chart of accounts.')
+  }
+  if (code === 'invalid_parent') {
+    return t('librefinance', 'Enable the required group in the chart of accounts, then preview the template again.')
   }
   if (code === 'confirmation_required') {
     return t('librefinance', 'Confirm the preview before applying the template.')
@@ -66,7 +69,7 @@ function templateError(e) {
 }
 const props = defineProps({ bankOnly: { type: Boolean, default: false } })
 const w = inject('lfWorkspace')
-const { activeId, accounts, naturalBalance, money, manager, refreshCurrent } = w
+const { activeId, accounts, money, manager, refreshCurrent } = w
 const navigate = inject('lfNavigate')
 function openPaymentSettings() {
   navigate('paymentMethods')
@@ -168,7 +171,7 @@ async function selectBankLogo(event) {
   } catch(e) { logoProblem.value = e.message }
 }
 async function removeBankLogo() {
-  if (!form.value.id || logoBusy.value) return
+  if (!form.value.id || logoBusy.value || working.value) return
   logoBusy.value = true
   logoProblem.value = ''
   try {
@@ -245,19 +248,14 @@ const rows = computed(() => {
   roots.forEach(account => walk(account, 0))
   return out
 })
-// In tree mode a column sort only orders siblings under their parent, so the
-// header must not announce a global order.
-// The header still reports the selected direction; the hidden state text below
-// states that in tree mode it applies within each group.
-// "other" is the ARIA value for a sort that is not a total order of the column; the
-// direction among siblings stays in the visually hidden text below.
+// A tree with visible descendants is ordered within sibling sets rather than globally.
+const siblingSort = computed(() => treeMode.value && rows.value.some(row => row.depth > 0))
+const headerActiveColumn = computed(() => localSort.column.value)
 const headerAriaSort = column => {
   const state = localSort.ariaSort(column)
-  return treeMode.value && headerActiveColumn.value === column
+  return siblingSort.value && headerActiveColumn.value === column
     && (state === 'ascending' || state === 'descending') ? 'other' : state
 }
-// The selected column and direction stay visible in tree mode (they order siblings).
-const headerActiveColumn = computed(() => localSort.column.value)
 function toggleBranch(account) {
   collapsed.value = collapsed.value.includes(account.id)
     ? collapsed.value.filter(id => id !== account.id)
@@ -265,24 +263,26 @@ function toggleBranch(account) {
 }
 const parentIds = computed(() => new Set(accounts.value.filter(item => item.parent_id).map(item => item.parent_id)))
 const hasChildren = account => parentIds.value.has(account.id)
-function groupBalance(account) {
+function accountBalance(account) {
   const sign = ['liability', 'equity', 'revenue'].includes(account.class) ? -1 : 1
   const exact = typeof account.rollup_minor_exact === 'string' && /^-?\d+$/.test(account.rollup_minor_exact)
     ? account.rollup_minor_exact : null
   if (exact === null || Number.isSafeInteger(Number(exact))) {
     // `|| 0` normalizes -0 so zero groups never render a minus sign.
-    return money((sign * Number(exact ?? account.rollup_minor ?? 0)) || 0, account)
+    const minor = exact ?? (isGroup(account) ? account.rollup_minor : account.balance_minor)
+    return money(minor == null ? Number.NaN : (sign * Number(minor)) || 0, account)
   }
   // Beyond the browser's safe integer range, format exactly with BigInt.
   // Unsupported currency metadata (null precision) has no known scale: unavailable value.
-  const precision = account.currencyPrecision
-  if (typeof account.currency !== 'string' || !Number.isInteger(precision) || precision < 0 || precision > 3) return money(Number.NaN, account)
+  const context = resolveMoneyContext(w.space.value, account)
+  if (!context) return money(Number.NaN, account)
+  const { currency, precision } = context
   const amount = BigInt(exact) * BigInt(sign)
   const absolute = amount < 0n ? -amount : amount
   const scale = 10n ** BigInt(precision)
   const locale = ledgerLocale()
   const parts = new Intl.NumberFormat(locale, {
-    style: 'currency', currency: account.currency,
+    style: 'currency', currency,
     minimumFractionDigits: precision, maximumFractionDigits: precision,
   }).formatToParts(amount < 0n ? -(absolute / scale) : absolute / scale)
   const fraction = new Intl.NumberFormat(locale, {
@@ -438,7 +438,7 @@ function edit(account) {
   dialog.value = true
 }
 async function submit() {
-  if (working.value) return
+  if (working.value || logoBusy.value) return
   problem.value = ''
   working.value = true
   let movedBeforeFailure = false
@@ -471,6 +471,11 @@ async function submit() {
     if (accountId) {
       const deactivating = !selected.active && selected.originalActive !== false
       const reactivating = selected.active && selected.originalActive === false
+      if (!props.bankOnly && group && !selected.originalGroup
+        && !selected.active && selected.originalActive === false) {
+        problem.value = t('librefinance', 'Enable this account before changing it to a group.')
+        return
+      }
       // An account that stays inactive cannot be moved; keep the pending selection and ask
       // the user to enable it, before any request is sent.
       if (!props.bankOnly && !selected.active && selected.originalActive === false && selected.parentId !== selected.originalParentId) {
@@ -487,8 +492,14 @@ async function submit() {
       const saveAccount = async () => {
         // `active` is sent only for an explicit status change; otherwise the server keeps
         // the locked row's current status (it may have been changed elsewhere).
-        const payload = { name: selected.name.trim(), bankDetails: details }
+        const payload = {}
+        if (selected.name.trim() !== selected.originalName) payload.name = selected.name.trim()
+        const originalDetails = JSON.parse(selected.originalDetails)
+        const changedDetails = Object.fromEntries(Object.entries(details)
+          .filter(([key, value]) => value !== (originalDetails[key] ?? '')))
+        if (Object.keys(changedDetails).length) payload.bankDetails = changedDetails
         if (selected.active !== selected.originalActive) payload.active = selected.active
+        if (!Object.keys(payload).length) return
         const saved = await financeApi('librefinance', spaceId, '/accounts/' + accountId, 'PUT', payload)
         accountSavedBeforeFailure = true
         // Record the server-acknowledged status (the PUT response, not the submitted
@@ -506,8 +517,7 @@ async function submit() {
       // A parent-only or kind-only save must not resend a stale `active` (the account may
       // have been disabled elsewhere while the dialog was open). Deliberate reactivation
       // changes `active` and still saves first; an unchanged save keeps saving.
-      const metadataChanged = props.bankOnly
-        || selected.name.trim() !== selected.originalName
+      const metadataChanged = selected.name.trim() !== selected.originalName
         || selected.active !== selected.originalActive
         || (usesBankDetails && JSON.stringify(selected.bankDetails) !== selected.originalDetails)
       const hierarchyChanged = !props.bankOnly
@@ -721,7 +731,7 @@ async function submit() {
             <LfSortableHeader :label="col.label" :column="col.key"
               :active-column="headerActiveColumn" :direction="localSort.direction.value"
               scope="loaded" @sort="localSort.sort" />
-            <span v-if="treeMode && headerActiveColumn === col.key" class="lf-visually-hidden" data-testid="account-tree-sort-state">
+            <span v-if="siblingSort && headerActiveColumn === col.key" class="lf-visually-hidden" data-testid="account-tree-sort-state">
               {{ localSort.direction.value === 'asc'
                 ? t('librefinance', 'Sorted ascending within each group')
                 : t('librefinance', 'Sorted descending within each group') }}
@@ -765,7 +775,7 @@ async function submit() {
           <td><span :class="account.active ? 'lf-state lf-state-good' : 'lf-state'">
             {{ account.active ? t('librefinance', 'Enabled account') : t('librefinance', 'Disabled account') }}</span></td>
           <td class="lf-numeric" :data-testid="'account-balance-' + account.code">
-            <strong>{{ isGroup(account) ? groupBalance(account) : naturalBalance(account) }}</strong>
+            <strong>{{ accountBalance(account) }}</strong>
             <small v-if="isGroup(account)" class="lf-muted"> {{ t('librefinance', 'Total of accounts inside') }}</small>
           </td>
           <td v-if="manager">
@@ -838,7 +848,7 @@ async function submit() {
             <small v-if="logoData" class="lf-muted">{{ t('librefinance', 'Image selected for saving.') }}</small>
             <small class="lf-muted">{{ t('librefinance', 'PNG, JPG or WebP, up to 512 KB. Private profile image.') }}</small>
             <NcButton v-if="form.id && form.logo_version" variant="tertiary"
-              :disabled="logoBusy" @click.prevent="removeBankLogo">{{ t('librefinance', 'Remove logo') }}</NcButton>
+              :disabled="logoBusy || working" @click.prevent="removeBankLogo">{{ t('librefinance', 'Remove logo') }}</NcButton>
             <NcNoteCard v-if="logoProblem" type="error">{{logoProblem}}</NcNoteCard>
           </div>
         </fieldset>
@@ -847,7 +857,7 @@ async function submit() {
         </NcCheckboxRadioSwitch>
         <NcNoteCard v-if="!props.bankOnly" type="info">{{ t('librefinance', 'An existing account code does not change because it identifies its journal entries. Accounts with a balance or history have restrictions on editing and deletion. Do not enter bank passwords here.') }}</NcNoteCard>
         <div class="lf-form-actions"><NcButton variant="tertiary" @click="dialog=false">{{ t('librefinance', 'Cancel') }}</NcButton>
-          <NcButton type="submit" variant="primary" :disabled="working">{{ t('librefinance', 'Save account') }}</NcButton></div>
+          <NcButton type="submit" variant="primary" :disabled="working || logoBusy">{{ t('librefinance', 'Save account') }}</NcButton></div>
       </form>
     </NcDialog>
     <NcDialog size="normal" content-classes="lf-finance-dialog-content"

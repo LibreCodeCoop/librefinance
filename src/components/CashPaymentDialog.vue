@@ -86,10 +86,10 @@ watch(() => props.open, opened => {
   generateKey()
 }, { immediate: true })
 // A refresh can turn the selected leaf into a group or deactivate it: never keep a
-// selection that is no longer offered; fall back to the sole option, or none.
+// selection that is no longer offered. Never silently post to a replacement.
 watch(counterOptions, options => {
   if (options.some(option => Number(option.value) === Number(counterId.value))) return
-  counterId.value = options.length === 1 ? Number(options[0].value) : 0
+  counterId.value = 0
 })
 watch([bankId, counterId, journalId, amount, date], () => {
   if (!busy.value) generateKey()
@@ -161,7 +161,7 @@ async function recordPayment() {
       <LfSelect id="lf-cash-bank" v-model="bankId"
         :label="t('librefinance', 'Bank or cash account')" :options="bankOptions"
         :disabled="busy" />
-      <LfSelect v-if="!existing && counterOptions.length>1"
+      <LfSelect v-if="!existing && (counterOptions.length>1 || (counterOptions.length === 1 && !counterId))"
         id="lf-cash-counter" v-model="counterId" :label="t('librefinance', 'Movement type')"
         :options="counterOptions" :disabled="busy" />
       <LfSelect v-else-if="existing" id="lf-existing-journal" v-model="journalId"

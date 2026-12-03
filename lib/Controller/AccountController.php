@@ -200,17 +200,21 @@ final class AccountController extends ApiController {
         if (!preg_match('/^(-?)([0-9]+)(?:\.([0-9]+))?(?:[eE]([+-]?[0-9]+))?$/', $token, $m)) {
             return false;
         }
-        $exp = isset($m[4]) && $m[4] !== '' ? (int)$m[4] : 0;
-        if (abs($exp) > 400) {
-            return false;
-        }
         $digits = $m[2] . ($m[3] ?? '');
-        $point = strlen($m[2]) + $exp; // digits before the decimal point
-        $digits = ltrim($digits, '0');
-        if ($digits === '') {
+        $significant = ltrim($digits, '0');
+        if ($significant === '') {
             return true;
         }
-        $lead = strlen($m[2] . ($m[3] ?? '')) - strlen($digits);
+        $exp = isset($m[4]) && $m[4] !== '' ? (int)$m[4] : 0;
+        // A nonzero safe integer cannot need a shift beyond the significand
+        // length plus its maximum 16 whole digits. Bound before adding.
+        $limit = strlen($digits) + 16;
+        if ($exp < -$limit || $exp > $limit) {
+            return false;
+        }
+        $point = strlen($m[2]) + $exp; // digits before the decimal point
+        $lead = strlen($digits) - strlen($significant);
+        $digits = $significant;
         $point -= $lead;
         if ($point < strlen($digits)) {
             // Digits right of the point must all be zero.
@@ -356,7 +360,7 @@ final class AccountController extends ApiController {
      *
      * @param int $spaceId Workspace identifier
      * @param int $accountId Account identifier
-     * @param string $name Account name, 1 to 150 characters
+     * @param string|null $name Account name, 1 to 150 characters; omission preserves the current name
      * @param bool|null $active Omitted or null preserves the current status; true reactivates and false deactivates (needs a zero balance)
      * @param array{institutionName?: string, institutionCode?: string, branchNumber?: string, accountNumber?: string, accountType?: string, iban?: string, swiftBic?: string} $bankDetails Optional bank identifiers; only for bank accounts
      * @return JSONResponse<Http::STATUS_OK, LibreFinanceAccountUpdated, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
@@ -371,7 +375,7 @@ final class AccountController extends ApiController {
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[\OCP\AppFramework\Http\Attribute\NoAdminRequired]
     #[FrontpageRoute(verb: 'PUT', url: '/api/spaces/{spaceId}/accounts/{accountId}')]
-    public function update(int $spaceId, int $accountId, string $name, ?bool $active = null, array $bankDetails = []): JSONResponse {
+    public function update(int $spaceId, int $accountId, ?string $name = null, ?bool $active = null, array $bankDetails = []): JSONResponse {
         // An omitted or null `active` preserves the locked row's status (the contract
         // publishes no default); an explicit boolean is a status change.
         return $this->respond(fn() => $this->ledger->updateAccount($spaceId, $accountId, $name, $active, $bankDetails));

@@ -5,8 +5,7 @@ import { test, expect } from '@playwright/test'
 import { login, makeSpace, goToView } from './helpers.mjs'
 
 // Synthetic fixtures only: a new workspace, built-in template codes and
-// fictitious amounts. New hierarchy labels are asserted through stable test
-// ids because their source strings are not part of the translated catalogs yet.
+// fictitious amounts. Assert both stable row identities and translated labels.
 test('account hierarchy: template preview, confirmation, rollup, tree navigation and permissions', async ({ page }) => {
   test.setTimeout(150_000)
   await login(page)
@@ -46,7 +45,12 @@ test('account hierarchy: template preview, confirmation, rollup, tree navigation
   await expect(row('TPL-ASSETS')).toHaveAttribute('data-depth', '0')
   await expect(row('TPL-CASH')).toHaveAttribute('data-kind', 'leaf')
   await expect(row('TPL-CASH')).toHaveAttribute('data-depth', '1')
-  await expect(row('TPL-CASH').getByTestId('account-kind')).not.toHaveText(await row('TPL-ASSETS').getByTestId('account-kind').innerText())
+  await expect(row('TPL-CASH').getByTestId('account-kind')).toHaveText('Conta que recebe lançamentos')
+  await expect(row('TPL-ASSETS').getByTestId('account-kind')).toHaveText('Grupo (não recebe lançamentos)')
+  const accountColumn = page.getByRole('columnheader', { name: /Conta/ }).first()
+  await accountColumn.getByRole('button').click()
+  await expect(accountColumn).toHaveAttribute('aria-sort', 'other')
+  await expect(accountColumn.getByTestId('account-tree-sort-state')).toHaveText('Em ordem crescente dentro de cada grupo')
 
   // A posting on leaves is rolled up once; a group never receives postings.
   const chart = await accountsOf()
@@ -144,7 +148,11 @@ test('account hierarchy: template preview, confirmation, rollup, tree navigation
   expect((await rawMove(rawOkId, assetsId + '.000')).ok()).toBe(true)
   expect((await accountsOf()).find(a => a.code === 'SYN-RAW-OK').parent_id).toBe(assetsId)
   expect((await rawMove(rawOkId, assetsId + '.9')).status()).toBe(422)
+  expect((await accountsOf()).find(a => a.code === 'SYN-RAW-OK').parent_id).toBe(assetsId)
   expect((await rawMove(rawOkId, '"2abc"')).status()).toBe(422)
+  expect((await accountsOf()).find(a => a.code === 'SYN-RAW-OK').parent_id).toBe(assetsId)
+  expect((await rawMove(rawOkId, String(assetsId) + '0'.repeat(401) + 'e-401')).status()).toBe(200)
+  expect((await accountsOf()).find(a => a.code === 'SYN-RAW-OK').parent_id).toBe(assetsId)
   expect((await rawMove(rawOkId, 'null')).ok()).toBe(true)
   // A body without parentId is rejected and leaves the parent unchanged.
   await rawMove(rawOkId, assetsId)
@@ -160,6 +168,29 @@ test('account hierarchy: template preview, confirmation, rollup, tree navigation
     { headers, data: { parentId: id('TPL-EXPENSES') } })
   expect(mismatch.status()).toBe(422)
   expect((await accountsOf()).find(a => a.code === 'TPL-CASH').parent_id).toBe(id('TPL-ASSETS'))
+
+  // A status-only edit must preserve a name and bank fields saved by another manager.
+  const metaResponse = await page.request.post(api + '/accounts', { headers, data: {
+    code: 'SYN-META', name: 'Synthetic metadata', class: 'asset', isBank: true,
+    parentId: assetsId, bankDetails: { institutionName: 'Synthetic bank', branchNumber: '111' },
+  } })
+  expect(metaResponse.status()).toBe(201)
+  const metaId = (await metaResponse.json()).id
+  const metaPath = api + '/accounts/' + metaId
+  expect((await rawMove(metaId, 'null')).status()).toBe(200)
+  expect((await page.request.put(metaPath, { headers, data: {
+    name: 'Concurrent metadata', bankDetails: { branchNumber: '222' },
+  } })).status()).toBe(200)
+  expect((await page.request.put(metaPath, { headers, data: { active: false } })).status()).toBe(200)
+  let metadata = (await accountsOf()).find(a => a.id === metaId)
+  expect(metadata).toMatchObject({ name: 'Concurrent metadata', institution_name: 'Synthetic bank',
+    branch_number: '222', active: false })
+  expect((await page.request.put(metaPath, { headers, data: {
+    active: true, bankDetails: { institutionName: 'Updated bank' },
+  } })).status()).toBe(200)
+  metadata = (await accountsOf()).find(a => a.id === metaId)
+  expect(metadata).toMatchObject({ name: 'Concurrent metadata', institution_name: 'Updated bank',
+    branch_number: '222', active: true })
 
   // Replaying the template cannot duplicate codes or change history.
   await page.getByTestId('account-templates-open').click()

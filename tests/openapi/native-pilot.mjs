@@ -446,7 +446,7 @@ try {
       [['spaceId', true], ['templateId', true]], [['previewHash', true], ['confirmed', true]]],
     'librefinance.account.update': ['200', ['401', '403', '404', '409', '422'],
       ['id', 'code', 'name', 'class', 'currency', 'is_bank', 'active'],
-      [['spaceId', true], ['accountId', true]], [['name', true], ['active', false], ['bankDetails', false]]],
+      [['spaceId', true], ['accountId', true]], [['name', false], ['active', false], ['bankDetails', false]]],
     'librefinance.account.deletionpreview': ['200', error, ['accountId', 'canDelete', 'reasons'],
       [['spaceId', true], ['accountId', true]], null],
     'librefinance.account.delete': ['200', ['401', '403', '404', '409'], ['id', 'deleted'],

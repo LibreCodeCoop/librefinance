@@ -496,9 +496,15 @@ function start() {
 }
 watch(counterpartOptions, options => {
   if (!options.some(option => Number(option.value)===Number(form.value.categoryId))) {
-    form.value.categoryId = options.length === 1 ? Number(options[0].value) : 0
+    form.value.categoryId = 0
   }
 }, { immediate:true })
+// A deliberate direction change starts a new classification choice; a refresh
+// of the existing direction never substitutes another account.
+watch(kind, () => {
+  form.value.categoryId = counterpartOptions.value.length === 1
+    ? Number(counterpartOptions.value[0].value) : 0
+}, { flush: 'sync' })
 async function save() {
   if (!w.writable.value || formSaving.value) return
   formError.value = ''
@@ -512,7 +518,7 @@ async function save() {
     formError.value = t('librefinance', 'Enter a description and an amount greater than zero.')
     return
   }
-  if (timing.value === 'posted' && (!form.value.accountId || !form.value.categoryId)) {
+  if (timing.value === 'posted' && (!form.value.accountId || !counterpartOptions.value.some(option => Number(option.value) === Number(form.value.categoryId)))) {
     formError.value = t('librefinance', 'Select where the money was received or paid and the category.')
     return
   }
@@ -1022,7 +1028,7 @@ const currency = row => w.money(row.amountMinor, row)
               {{ t('librefinance', 'Add account') }}
             </NcButton>
           </NcNoteCard>
-          <LfSelect v-if="counterpartOptions.length>1" id="lf-activity-category"
+          <LfSelect v-if="counterpartOptions.length>1 || (counterpartOptions.length === 1 && !form.categoryId)" id="lf-activity-category"
             v-model="form.categoryId" :options="counterpartOptions" :label="t('librefinance', 'Category')" />
           <NcNoteCard v-if="!counterpartOptions.length" type="warning">
             {{ kind === 'in' ? t('librefinance', 'No income category is configured yet. Configure one in Manage to record this movement.') : t('librefinance', 'No expense category is configured yet. Configure one in Manage to record this movement.') }}

@@ -298,11 +298,11 @@ final class LedgerService {
      * posting IDs or bank-account semantics. Inactive accounts cannot be posted.
      * The existing balance must be zero before deactivation.
      */
-    public function updateAccount(int $spaceId, int $accountId, string $name, ?bool $active, array $bankDetails = []): array {
+    public function updateAccount(int $spaceId, int $accountId, ?string $name, ?bool $active, array $bankDetails = []): array {
         // A null $active means "not provided": the locked row's status is preserved.
         $this->access->requireFinancialCapability($spaceId, 'accounts.manage');
-        $name = trim($name);
-        if ($name === '' || mb_strlen($name) > 150) {
+        $name = $name === null ? null : trim($name);
+        if ($name !== null && ($name === '' || mb_strlen($name) > 150)) {
             throw new DomainException('invalid_account');
         }
         // The preliminary read happens before the write transaction so it cannot pin a
@@ -396,14 +396,19 @@ final class LedgerService {
                 // Reactivation must not leave an active child under an inactive group.
                 $this->lockParentGroup($spaceId, (int)$existing['parent_id'], (string)$existing['class'], 0);
             }
-            $values = ['name' => $name, ...$details];
+            $values = $details;
+            if ($name !== null) {
+                $values['name'] = $name;
+            }
             if ($activationChange) {
                 $values['active'] = $active ? 1 : 0;
             }
-            $this->writer->update('lf_accounts', $values, ['id' => $accountId, 'space_id' => $spaceId]);
-            $this->audit($spaceId, 'account.updated', 'account', $accountId);
+            if ($values !== []) {
+                $this->writer->update('lf_accounts', $values, ['id' => $accountId, 'space_id' => $spaceId]);
+                $this->audit($spaceId, 'account.updated', 'account', $accountId);
+            }
             $this->db->commit();
-            return ['id' => $accountId, 'code' => (string)$existing['code'], 'name' => $name,
+            return ['id' => $accountId, 'code' => (string)$existing['code'], 'name' => $name ?? (string)$existing['name'],
                 'class' => (string)$existing['class'], 'currency' => (string)$existing['currency'],
                 'is_bank' => (bool)$existing['is_bank'], 'active' => $active,
                 'kind' => (string)($existing['kind'] ?? AccountHierarchy::KIND_LEAF),
