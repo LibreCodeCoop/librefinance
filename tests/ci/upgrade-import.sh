@@ -351,7 +351,10 @@ file_put_contents("/var/www/html/config/config.php",
     "<?php\n\$CONFIG = " . var_export($CONFIG, true) . ";\n");
 '
   # occ may print notices before the value (e.g. limited-command warnings); keep only the last line.
-  restored_datadir="$(compose_restore exec -T --user www-data nextcloud php occ config:system:get datadirectory | tr -d '\r' | tail -n1)"
+  # Read config.php directly: `occ config:system:get` exits 1 silently on a copy that is still settling.
+  restored_datadir="$(compose_restore exec -T --user www-data nextcloud php -r '
+require "/var/www/html/config/config.php";
+echo $CONFIG["datadirectory"] ?? "";' | tr -d '\r' | tail -n1)" || restored_datadir=''
   if [ "$restored_datadir" != /var/www/html/data ]; then
     echo "FAIL: restored copy does not use its own data directory (got: $restored_datadir)" >&2
     exit 1
