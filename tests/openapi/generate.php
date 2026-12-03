@@ -73,7 +73,7 @@ $writeForms = [
     'librefinance:fiscalPeriod#updatePeriod' => 'label:s!,startsOn:date!,endsOn:date!,expectedRevision:i!',
     'librefinance:paymentMethod#create' => 'name:s!,kind:s!,bankAccountId:i',
     'librefinance:paymentMethod#update' => 'name:s!,bankAccountId:i,active:b',
-    'librefinance:account#update' => 'name:ns,active:b,bankDetails:object',
+    'librefinance:account#update' => 'name:ns,active:nb,bankDetails:object',
     'librefinance:category#create' => 'code:s!,name:s!,kind:s!,parentId:i,accountId:i,color:s',
     'librefinance:category#update' => 'name:s!,color:s!,active:b',
     'librefinance:dimension#create' => 'code:s!,label:s!,spaceId:i',
@@ -310,6 +310,7 @@ $parse = static function (string $schema): array {
             'i' => ['type' => 'integer'],
             'ns' => ['type' => ['string', 'null']],
             'ni' => ['type' => ['integer', 'null']],
+            'nb' => ['type' => ['boolean', 'null']],
             'sid' => ['type' => ['string', 'integer']],
             'nsid' => ['anyOf' => [
                 ['type' => 'integer', 'minimum' => 1],

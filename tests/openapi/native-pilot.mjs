@@ -649,6 +649,12 @@ try {
     const key = keyOf(route)
     const op = operations.get(key)
     const [success, errors, fields, parameters, body] = contracts[route.route]
+    if (route.route === 'librefinance.account.update') {
+      const legacyUpdate = legacy.paths[route.path.replace(/^\/apps/, '')]?.[route.request.toLowerCase()]
+      const legacyBody = legacyUpdate.requestBody.content['application/json'].schema
+      assert(!(legacyBody.required ?? []).includes('active'), key + ': active can be omitted')
+      assert.deepEqual(legacyBody.properties.active.type, ['boolean', 'null'], key + ': active accepts booleans and null')
+    }
     if (route.route === 'librefinance.account.move') {
       // The legacy contract: parentId is required and nullable.
       const legacyMove = legacy.paths[route.path.replace(/^\/apps/, '')]?.[route.request.toLowerCase()]
