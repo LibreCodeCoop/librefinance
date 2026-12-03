@@ -81,13 +81,12 @@ final class DimensionService {
             // Recheck on the primary so a membership revoked meanwhile cannot read via a lagging replica.
             $this->access->requireFinancialCapability($spaceId, 'categories.read');
             $rows = $q->executeQuery()->fetchAllAssociative();
-            // Recheck after reading: a grant revoked meanwhile must not release the assembled result.
-            $this->access->requireFinancialCapability($spaceId, 'categories.read');
             $this->db->commit();
         } catch (\Throwable $e) {
             $this->db->rollBack();
             throw $e;
         }
+        $this->requireFreshReadCapability($spaceId, 'categories.read');
         $more = count($rows) > 50;
         $rows = array_slice($rows, 0, 50);
         $out = [];
@@ -231,9 +230,26 @@ final class DimensionService {
         try {
             $this->access->requireFinancialCapability($spaceId, 'categories.read');
             $result = $this->readValuePage($spaceId, $definitionId, $afterId, $includeArchived);
-            $this->access->requireFinancialCapability($spaceId, 'categories.read');
             $this->db->commit();
-            return $result;
+        } catch (\Throwable $e) {
+            $this->db->rollBack();
+            $this->requireFreshReadCapability($spaceId, 'categories.read');
+            throw $e;
+        }
+        $this->requireFreshReadCapability($spaceId, 'categories.read');
+        return $result;
+    }
+
+    /**
+     * Recheck on the primary after releasing the data snapshot. A repeated
+     * read within the original SQLite WAL or repeatable-read transaction
+     * cannot observe a grant revoked after that snapshot was established.
+     */
+    private function requireFreshReadCapability(int $spaceId, string $capability): void {
+        $this->db->beginTransaction();
+        try {
+            $this->access->requireFinancialCapability($spaceId, $capability);
+            $this->db->commit();
         } catch (\Throwable $e) {
             $this->db->rollBack();
             throw $e;
@@ -394,16 +410,21 @@ final class DimensionService {
                     $cursor = $r['parent_id'] === null ? null : (int)$r['parent_id'];
                 }
                 if ($this->definitionState($spaceId, $definitionId) === $before) {
-                    $this->access->requireFinancialCapability($spaceId, $capability);
-                    $this->db->commit();
-                    return [$before['status'], $value, $value !== null && $selectable];
+                    $result = [$before['status'], $value, $value !== null && $selectable];
+                    break;
                 }
             }
-            throw new DomainException('dimension_stale_revision');
+            if (!isset($result)) {
+                throw new DomainException('dimension_stale_revision');
+            }
+            $this->db->commit();
         } catch (\Throwable $e) {
             $this->db->rollBack();
+            $this->requireFreshReadCapability($spaceId, $capability);
             throw $e;
         }
+        $this->requireFreshReadCapability($spaceId, $capability);
+        return $result;
     }
 
     private function mutateValue(int $spaceId, int $valueId, int $expectedRevision, string $action,

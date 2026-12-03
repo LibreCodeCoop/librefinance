@@ -71,6 +71,52 @@ test('organizational dimensions: create, look up, relabel and archive synthetic 
   expect(revisedBody.revision).toBe(2)
   await expect(table).toContainText('Renamed initiative')
 
+  // A stale retry from another relabel dialog cannot alter the next draft.
+  const stalePath = '/api/spaces/' + id + '/dimension-values/' + child.id
+  const lookupPath = '/api/spaces/' + id + '/dimensions/' + definition.id + '/values/' + child.id
+  const staleUpdate = url => url.pathname.endsWith(stalePath)
+  const lookupTarget = url => url.pathname.endsWith(lookupPath)
+  let lookupCount = 0
+  let releaseLookup
+  const blockedLookup = new Promise(resolve => { releaseLookup = resolve })
+  await page.route(staleUpdate, async route => {
+    if (route.request().method() === 'PUT') return route.fulfill({ status: 409, json: { error: 'dimension_stale_revision' } })
+    return route.continue()
+  })
+  await page.route(lookupTarget, async route => {
+    if (++lookupCount === 1) return route.fulfill({ status: 503, json: { error: 'temporary_failure' } })
+    await blockedLookup
+    return route.fulfill({ json: { ...revisedBody, label: 'Previous dialog result', revision: 99 } })
+  })
+  try {
+    await table.getByRole('row').filter({ hasText: 'CHILD_' + tag })
+      .getByRole('button', { name: 'Edit Renamed initiative' }).click()
+    dialog = page.getByRole('dialog', { name: 'Edit record' })
+    await dialog.getByRole('button', { name: 'Save changes', exact: true }).click()
+    const retry = dialog.locator('#lf-dimension-lookup-retry')
+    await expect(retry).toBeEnabled()
+    await retry.click()
+    await expect.poll(() => lookupCount).toBe(2)
+    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+    await table.getByRole('row').filter({ hasText: 'ROOT_' + tag })
+      .getByRole('button', { name: 'Edit Synthetic programme' }).click()
+    const late = page.waitForResponse(response => new URL(response.url()).pathname.endsWith(lookupPath))
+    releaseLookup()
+    await (await late).finished()
+    await expect(dialog.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue(root.label)
+    const nextSave = page.waitForResponse(response => response.url().endsWith('/dimension-values/' + root.id)
+      && response.request().method() === 'PUT')
+    await dialog.getByRole('button', { name: 'Save changes', exact: true }).click()
+    const savedRoot = await nextSave
+    expect(savedRoot.request().postDataJSON()).toEqual({ label: root.label, expectedRevision: root.revision })
+    expect(savedRoot.status()).toBe(200)
+    expect((await savedRoot.json()).parentId).toBeNull()
+  } finally {
+    releaseLookup()
+    await page.unroute(staleUpdate)
+    await page.unroute(lookupTarget)
+  }
+
   // Archive hides the value from lookup but keeps it resolvable by stable ID.
   const archived = page.waitForResponse(r => r.url().includes('/archive') && r.request().method() === 'PUT')
   await table.getByRole('row').filter({ hasText: 'CHILD_' + tag })

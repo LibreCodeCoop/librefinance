@@ -302,7 +302,11 @@ $parse = static function (string $schema): array {
             'ns' => ['type' => ['string', 'null']],
             'ni' => ['type' => ['integer', 'null']],
             'sid' => ['type' => ['string', 'integer']],
-            'nsid' => ['type' => ['string', 'integer', 'null']],
+            'nsid' => ['anyOf' => [
+                ['type' => 'integer', 'minimum' => 1],
+                ['type' => 'string', 'pattern' => '^[1-9][0-9]{0,17}$'],
+                ['type' => 'null'],
+            ]],
             'b' => ['type' => 'boolean'],
             'date' => ['type' => 'string', 'format' => 'date'],
             'array' => ['type' => 'array', 'items' => ['type' => 'object']],

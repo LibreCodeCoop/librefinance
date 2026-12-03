@@ -86,7 +86,7 @@ const dimWorking = ref(false)
 const dimDialog = ref('')
 const dimDefinitionForm = ref({ code: '', label: '' })
 const dimValueForm = ref({ code: '', label: '', parentId: '', effectiveFrom: '', effectiveTo: '' })
-const dimRelabelForm = ref({ id: '', label: '', revision: 1, parentId: '' })
+const dimRelabelForm = ref({ id: '', label: '', revision: 1 })
 const dimServerLabel = ref('')
 const dimLookupProblem = ref('')
 const dimLookupBusy = ref(false)
@@ -263,20 +263,26 @@ async function dimRun(work) {
 // Read-only lookup of the current record for the relabel dialog; saving stays disabled
 // (dimLookupProblem) until it succeeds, and it can be retried without repeating the PUT.
 async function dimLookupCurrent(workspace) {
+  const generation = dimDialogGeneration
+  const valueId = String(dimRelabelForm.value.id)
+  const definitionId = dimSelected.value
+  const isCurrent = () => workspace === dimWorkspaceGeneration
+    && generation === dimDialogGeneration && dimDialog.value === 'relabel'
+    && String(dimRelabelForm.value.id) === valueId && dimSelected.value === definitionId
+  if (!isCurrent() || dimLookupBusy.value) return
   dimLookupProblem.value = ''
   dimLookupBusy.value = true
   try {
     // One bounded single-value lookup (read-only); archived values still resolve.
     const current = await financeApi('librefinance', Number(activeId.value),
-      '/dimensions/' + encodeURIComponent(dimSelected.value) + '/values/' + encodeURIComponent(String(dimRelabelForm.value.id)))
-    if (workspace !== dimWorkspaceGeneration) return
+      '/dimensions/' + encodeURIComponent(definitionId) + '/values/' + encodeURIComponent(valueId))
+    if (!isCurrent()) return
     // Keep the manager's proposed label; show the current server label separately and
     // adopt the refreshed revision so the next explicit save is deliberate.
     dimServerLabel.value = current.label
-    dimRelabelForm.value = { ...dimRelabelForm.value, revision: current.revision,
-      parentId: current.parentId || '' }
+    dimRelabelForm.value = { ...dimRelabelForm.value, revision: current.revision }
   } catch (lookupError) {
-    if (workspace !== dimWorkspaceGeneration) return
+    if (!isCurrent()) return
     if (lookupError?.response?.data?.error === 'dimension_value_not_found') {
       dimDialog.value = ''
       dimRefreshProblem.value = t('librefinance', 'This value is no longer available. It may have been archived by another manager.')
@@ -284,7 +290,7 @@ async function dimLookupCurrent(workspace) {
       dimLookupProblem.value = dimError(lookupError)
     }
   } finally {
-    if (workspace === dimWorkspaceGeneration) dimLookupBusy.value = false
+    if (isCurrent()) dimLookupBusy.value = false
   }
 }
 function openDimensionDefinition() {
@@ -305,8 +311,7 @@ function openDimensionValue() {
 }
 function openDimensionRelabel(value) {
   if (dimWorking.value) return
-  dimRelabelForm.value = { id: value.id, label: value.label, revision: value.revision,
-    parentId: value.parentId || '' }
+  dimRelabelForm.value = { id: value.id, label: value.label, revision: value.revision }
   dimServerLabel.value = ''
   dimLookupProblem.value = ''; dimLookupBusy.value = false
   dimProblem.value = ''
@@ -338,14 +343,17 @@ const saveDimensionValue = () => dimRun(async () => {
     '/dimensions/' + encodeURIComponent(dimValueTargetId || dimSelected.value) + '/values', 'POST', body)
   if (workspace === dimWorkspaceGeneration) await dimReload()
 })
-const saveDimensionRelabel = () => dimRun(async () => {
-  const workspace = dimWorkspaceGeneration
-  const form = dimRelabelForm.value
-  const body = { label: form.label.trim(), expectedRevision: form.revision }
-  if (form.parentId) body.parentId = String(form.parentId)
-  await financeApi('librefinance', Number(activeId.value), '/dimension-values/' + encodeURIComponent(String(form.id)), 'PUT', body)
-  if (workspace === dimWorkspaceGeneration) await dimReload()
-})
+function saveDimensionRelabel() {
+  if (dimLookupBusy.value || dimLookupProblem.value || dimDialog.value !== 'relabel') return
+  return dimRun(async () => {
+    const workspace = dimWorkspaceGeneration
+    const form = dimRelabelForm.value
+    // Relabel is deliberately not a reparent: omission preserves the current hierarchy.
+    const body = { label: form.label.trim(), expectedRevision: form.revision }
+    await financeApi('librefinance', Number(activeId.value), '/dimension-values/' + encodeURIComponent(String(form.id)), 'PUT', body)
+    if (workspace === dimWorkspaceGeneration) await dimReload()
+  })
+}
 const toggleDefinitionArchive = () => dimRun(async () => {
   const workspace = dimWorkspaceGeneration
   const definition = dimSelectedDefinition.value

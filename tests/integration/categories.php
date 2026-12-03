@@ -262,8 +262,14 @@ $t->check('http relabel keeps stable id and code',$a,'PUT',$base.'/dimension-val
 $t->check('http stale revision conflicts',$a,'PUT',$base.'/dimension-values/'.(int)$hKid['id'],
     ['label'=>'Stale','parentId'=>(int)$hRoot['id'],'expectedRevision'=>1],409);
 $hDefsBefore=$t->check('http list definitions before value archive',$a,'GET',$base.'/dimensions',null,200);
-$hRevBefore=0;
-foreach ($hDefsBefore['definitions'] as $candidateDef) { if ($candidateDef['id']===$hdId) { $hRevBefore=(int)$candidateDef['revision']; } }
+$hRevisionOf=static function(array $response) use ($hdId): ?int {
+    foreach ($response['definitions'] ?? [] as $candidateDef) {
+        if ($candidateDef['id']===$hdId) { return (int)$candidateDef['revision']; }
+    }
+    return null;
+};
+$hRevBefore=$hRevisionOf($hDefsBefore);
+$t->record('target definition exists before value archive',$hRevBefore!==null && $hRevBefore>0,'Observed revision');
 $t->check('http archive value',$a,'PUT',$base.'/dimension-values/'.(int)$hKid['id'].'/archive',
     ['archived'=>true,'expectedRevision'=>2],200,static fn(array $v):bool=>$v['status']==='archived');
 $t->check('http archived value resolves for historical facts',$a,'GET',
@@ -305,10 +311,8 @@ $t->check('http value resolve accepts body ids equal to URL',$a,'GET',
     $base.'/dimensions/'.$hdId.'/values/'.(int)$hKid['id'],['valueId'=>(int)$hKid['id']],200,
     static fn(array $v):bool=>$v['id']===$hKid['id']);
 $hDefs=$t->check('http list definitions for revision',$a,'GET',$base.'/dimensions',null,200);
-$hRev=0;
-foreach ($hDefs['definitions'] as $candidateDef) { if ($candidateDef['id']===$hdId) { $hRev=(int)$candidateDef['revision']; } }
-$t->check('value archive advanced the definition revision',$a,'GET',$base.'/dimensions',null,200,
-    static fn(array $v):bool=>$hRev>$hRevBefore);
+$hRev=$hRevisionOf($hDefs);
+$t->record('value archive advanced the target definition revision',$hRev!==null && $hRev>$hRevBefore,'Observed revision');
 $t->check('http stale definition archive conflicts',$a,'PUT',$base.'/dimensions/'.$hdId.'/archive',
     ['archived'=>true,'expectedRevision'=>$hRevBefore],409,
     static fn(array $v):bool=>($v['error']??null)==='dimension_stale_revision');
