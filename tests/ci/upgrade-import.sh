@@ -308,7 +308,7 @@ if [ "$saas_flow" = yes ]; then
   compose_restore exec -T --user root nextcloud tar -C /var/www/html -xf - < "$restore_scratch/data.tar"
   compose_restore exec -T --user root nextcloud sh -c 'cat > /var/www/html/config/config.php' < "$restore_scratch/config.php"
   case "$LF_TEST_DATABASE" in
-    pgsql) compose_restore exec -T -e PGPASSWORD="$restore_password" db psql -q -U nextcloud -d nextcloud \
+    pgsql) compose_restore exec -T -e PGPASSWORD="$restore_password" db psql -q -o /dev/null -U nextcloud -d nextcloud \
       -v ON_ERROR_STOP=1 < "$restore_scratch/db.sql" ;;
     mariadb) compose_restore exec -T -e MYSQL_PWD="$restore_password" mariadb mariadb -u nextcloud nextcloud \
       < "$restore_scratch/db.sql" ;;
@@ -322,6 +322,8 @@ if [ "$saas_flow" = yes ]; then
 require "/var/www/html/config/config.php";
 $CONFIG["datadirectory"] = "/var/www/html/data";
 $CONFIG["dbname"] = "nextcloud";
+// The archived config was captured while writes were paused; the copy must start writable.
+$CONFIG["maintenance"] = false;
 $engine = getenv("RESTORE_DB_ENGINE");
 if ($engine === "pgsql") { $CONFIG["dbhost"] = "db"; }
 if ($engine === "mariadb") { $CONFIG["dbhost"] = "mariadb"; }
