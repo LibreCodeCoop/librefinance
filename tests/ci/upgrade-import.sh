@@ -364,7 +364,11 @@ $CONFIG["maintenance"] = false;
 $engine = getenv("RESTORE_DB_ENGINE");
 if ($engine === "pgsql") { $CONFIG["dbhost"] = "db"; }
 if ($engine === "mariadb") { $CONFIG["dbhost"] = "mariadb"; }
-if ($engine !== "sqlite") { $CONFIG["dbpassword"] = getenv("RESTORE_DB_PASSWORD"); }
+if ($engine !== "sqlite") {
+    // Same role name the isolated database service creates; the password is a fresh secret of the copy.
+    $CONFIG["dbuser"] = "nextcloud";
+    $CONFIG["dbpassword"] = getenv("RESTORE_DB_PASSWORD");
+}
 file_put_contents("/var/www/html/config/config.php",
     "<?php\n\$CONFIG = " . var_export($CONFIG, true) . ";\n");
 '
@@ -408,7 +412,15 @@ echo $CONFIG["datadirectory"] ?? "";' | tr -d '\r' | tail -n1)" || restored_data
   restore_upgraded=no
   for attempt in 1 2 3 4 5 6; do
     compose_restore exec -T --user www-data nextcloud php occ maintenance:mode --off || true
-    if compose_restore exec -T --user www-data nextcloud php occ upgrade; then restore_upgraded=yes; break; fi
+    if restore_occ_out="$(compose_restore exec -T --user www-data nextcloud php occ upgrade 2>&1)"; then
+      printf '%s\n' "$restore_occ_out"
+      restore_upgraded=yes; break
+    fi
+    # Keep the real failure visible (SQLSTATE, message) while never printing database secrets.
+    restore_occ_out="${restore_occ_out//$restore_password/***}"
+    restore_occ_out="${restore_occ_out//$restore_root_password/***}"
+    restore_occ_out="${restore_occ_out//$LF_TEST_PASSWORD/***}"
+    printf '%s\n' "$restore_occ_out" | grep -Ev '^#[0-9]+ ' | tail -n 15 >&2 || true
     echo "restored copy: occ upgrade attempt $attempt did not complete; retrying" >&2
     sleep 10
   done
