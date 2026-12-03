@@ -3143,7 +3143,7 @@
                     }
                 ],
                 "responses": {
-                    "200": {
+                    "201": {
                         "description": "Successful operation (response schema remains provisional)",
                         "content": {
                             "application/json": {
@@ -3164,6 +3164,16 @@
                     },
                     "422": {
                         "description": "Invalid business inputs"
+                    },
+                    "200": {
+                        "description": "Confirmed no-op; every template account already existed",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/JsonObject"
+                                }
+                            }
+                        }
                     }
                 },
                 "requestBody": {

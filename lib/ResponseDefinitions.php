@@ -14,6 +14,28 @@ namespace OCA\LibreFinance;
  *
  * @psalm-type LibreFinanceError = array{error: string}
  *
+ * @psalm-type LibreFinanceOriginIdentity = array{
+ *     id: int,
+ *     sourceNamespace: string,
+ *     sourceCompany: string,
+ *     resource: string,
+ *     sourceRecordId: string,
+ *     invoiceId: int,
+ *     recordedBy: string,
+ *     recordedAt: int,
+ * }
+ *
+ * @psalm-type LibreFinanceOriginIdentityRecorded = array{
+ *     replayed: bool,
+ *     identity: LibreFinanceOriginIdentity,
+ * }
+ *
+ * @psalm-type LibreFinanceOriginIdentityMatch = array{
+ *     status: 'verified',
+ *     invoiceId: int,
+ *     identity: LibreFinanceOriginIdentity,
+ * }
+ *
  * @psalm-type LibreFinanceRateSelection = array{
  *     sourceCurrency: string,
  *     targetCurrency: string,
@@ -1301,6 +1323,358 @@ namespace OCA\LibreFinance;
  * @psalm-type LibreFinancePolicyAudit = array{
  *     events: list<LibreFinancePolicyAuditEvent>,
  *     nextBeforeId: ?int,
+ * }
+ *
+ * @psalm-type LibreFinanceCustomFieldValues = list<empty>|array<string, string|bool|null>
+ *
+ * @psalm-type LibreFinanceTaxRule = array{
+ *     id: int,
+ *     code: string,
+ *     label: string,
+ *     country: string,
+ *     region: ?string,
+ *     kind: string,
+ *     rate_bps: int,
+ *     inclusive: bool,
+ *     valid_from: string,
+ *     valid_through: ?string,
+ *     source_ref: string,
+ * }
+ *
+ * @psalm-type LibreFinanceNullableTaxRule = array{
+ *     id: int,
+ *     code: string,
+ *     label: string,
+ *     country: string,
+ *     region: ?string,
+ *     kind: string,
+ *     rate_bps: int,
+ *     inclusive: bool,
+ *     valid_from: string,
+ *     valid_through: ?string,
+ *     source_ref: string,
+ * }|null
+ *
+ * @psalm-type LibreFinanceTaxRuleList = array{
+ *     rules: list<LibreFinanceTaxRule>,
+ *     nextAfterId: ?int,
+ * }
+ *
+ * @psalm-type LibreFinanceTaxComponent = array{
+ *     position: int,
+ *     ruleId: ?int,
+ *     code: ?string,
+ *     kind: string,
+ *     rateBps: int,
+ *     inclusive: bool,
+ *     taxableBaseMinor: int,
+ *     amountMinor: int,
+ * }
+ *
+ * @psalm-type LibreFinanceTaxSnapshot = array{
+ *     contractVersion: string,
+ *     isFiscalDocument: bool,
+ *     grossMinor: int,
+ *     discountMinor: int,
+ *     rules: list<LibreFinanceTaxRule>,
+ *     components: list<LibreFinanceTaxComponent>,
+ * }
+ *
+ * @psalm-type LibreFinanceInvoiceLineInput = array{
+ *     description: string,
+ *     quantity: int,
+ *     unitPriceMinor: int,
+ *     taxRuleId?: int,
+ *     taxRuleIds?: list<int>,
+ *     discountMinor?: int,
+ * }
+ *
+ * @psalm-type LibreFinanceInvoiceSummary = array{
+ *     id: int,
+ *     number: string,
+ *     kind: string,
+ *     status: string,
+ *     contact_id: ?int,
+ *     currency: string,
+ *     issue_on: string,
+ *     due_on: string,
+ *     country: ?string,
+ *     region: ?string,
+ *     subtotal_minor: int,
+ *     tax_minor: int,
+ *     withheld_minor: int,
+ *     total_minor: int,
+ *     paid_minor: int,
+ *     version: int,
+ *     custom_fields: LibreFinanceCustomFieldValues,
+ *     origin: array{status: string, identities: list<LibreFinanceOriginIdentity>},
+ * }
+ *
+ * @psalm-type LibreFinanceInvoiceList = array{
+ *     invoices: list<LibreFinanceInvoiceSummary>,
+ *     nextAfterId: ?int,
+ * }
+ *
+ * @psalm-type LibreFinanceNullableInvoiceTimestamp = int|null
+ *
+ * @psalm-type LibreFinanceInvoiceHeader = array{
+ *     id: int,
+ *     space_id: int|string,
+ *     number: string,
+ *     kind: string,
+ *     status: string,
+ *     contact_id: ?int,
+ *     currency: string,
+ *     issue_on: string,
+ *     due_on: string,
+ *     country: ?string,
+ *     region: ?string,
+ *     subtotal_minor: int,
+ *     tax_minor: int,
+ *     withheld_minor: int,
+ *     total_minor: int,
+ *     paid_minor: int,
+ *     version: int,
+ *     created_by: string,
+ *     created_at: int|string,
+ *     issued_at: LibreFinanceNullableInvoiceTimestamp|string,
+ *     custom_fields: LibreFinanceCustomFieldValues,
+ *     origin: array{status: string, identities: list<LibreFinanceOriginIdentity>},
+ * }
+ *
+ * @psalm-type LibreFinanceInvoiceLine = array{
+ *     id: int,
+ *     line_no: int,
+ *     description: string,
+ *     quantity: int,
+ *     unit_price_minor: int,
+ *     tax_rule_id: ?int,
+ *     tax_snapshot: LibreFinanceNullableTaxRule|LibreFinanceTaxSnapshot,
+ *     base_minor: int,
+ *     tax_minor: int,
+ *     withheld_minor: int,
+ *     total_minor: int,
+ * }
+ *
+ * @psalm-type LibreFinanceInvoiceAllocation = array{
+ *     id: int,
+ *     bank_account_id: int,
+ *     journal_id: int,
+ *     amount_minor: int,
+ *     created_at: int,
+ * }
+ *
+ * @psalm-type LibreFinanceInvoiceDetail = array{
+ *     invoice: LibreFinanceInvoiceHeader,
+ *     lines: list<LibreFinanceInvoiceLine>,
+ *     allocations: list<LibreFinanceInvoiceAllocation>,
+ *     obligationId: ?int,
+ * }
+ *
+ * @psalm-type LibreFinanceInvoiceDuplicateEvidence = array{
+ *     kind: string,
+ *     contactId: ?int,
+ *     currency: string,
+ *     reference: ?string,
+ *     issueOn: ?string,
+ *     totalMinor: ?int,
+ *     dateToleranceDays: int,
+ * }
+ *
+ * @psalm-type LibreFinanceInvoiceDuplicateCandidate = array{
+ *     id: int,
+ *     reference: string,
+ *     kind: string,
+ *     contactId: int,
+ *     currency: string,
+ *     status: string,
+ *     issueOn: string,
+ *     totalMinor: int,
+ *     matchReasons: list<string>,
+ *     classification: 'possible_duplicate',
+ *     origin: LibreFinanceInvoiceOriginState,
+ * }
+ *
+ * @psalm-type LibreFinanceInvoiceOriginState = array{
+ *     status: 'verified'|'unknown',
+ *     identities: list<LibreFinanceOriginIdentity>,
+ * }
+ *
+ * @psalm-type LibreFinanceInvoiceDuplicateCandidates = array{
+ *     contractVersion: int,
+ *     knownDocumentId: ?int,
+ *     originIdentityStatus: 'verified_exact'|'not_found'|'not_supplied'|'verified'|'unknown',
+ *     originMatch: ?array{invoiceId: int, identity: LibreFinanceOriginIdentity},
+ *     knownDocumentOrigin: ?array{status: 'verified'|'unknown', identities: list<LibreFinanceOriginIdentity>},
+ *     evidence: LibreFinanceInvoiceDuplicateEvidence,
+ *     status: 'candidates'|'no_candidate'|'incomplete_evidence',
+ *     candidates: list<LibreFinanceInvoiceDuplicateCandidate>,
+ *     nextAfterId: int|null,
+ * }
+ *
+ * @psalm-type LibreFinanceInvoiceCreated = array{
+ *     id: int,
+ *     number: string,
+ *     status: string,
+ *     currency: string,
+ *     country: string,
+ *     region: ?string,
+ *     subtotalMinor: int,
+ *     taxMinor: int,
+ *     withheldMinor: int,
+ *     totalMinor: int,
+ * }
+ *
+ * @psalm-type LibreFinanceInvoiceIssued = array{
+ *     id: int,
+ *     status: 'issued',
+ *     isFiscalDocument: bool,
+ * }
+ *
+ * @psalm-type LibreFinanceInvoiceDraftUpdated = array{
+ *     id: int,
+ *     number: string,
+ *     status: 'draft',
+ *     version: int,
+ *     currency: string,
+ *     country: string,
+ *     region: ?string,
+ *     subtotalMinor: int,
+ *     taxMinor: int,
+ *     withheldMinor: int,
+ *     totalMinor: int,
+ * }
+ *
+ * @psalm-type LibreFinanceInvoiceDraftRemoved = array{
+ *     id: int,
+ *     number: string,
+ *     status: 'removed',
+ *     version: int,
+ *     disposition: string,
+ * }
+ *
+ * @psalm-type LibreFinanceInvoiceAllocated = array{
+ *     id: int,
+ *     invoiceId: int,
+ *     status: string,
+ *     paidMinor: int,
+ *     ledgerJournalId: int,
+ * }
+ *
+ * @psalm-type LibreFinanceObligation = array{
+ *     id: int,
+ *     kind: string,
+ *     description: string,
+ *     reference: string,
+ *     contact_id: ?int,
+ *     amount_minor: int,
+ *     paid_minor: int,
+ *     currency: string,
+ *     issued_on: string,
+ *     due_on: string,
+ *     status: string,
+ *     version: int,
+ *     linkedInvoiceId: ?int,
+ *     ledgerPaidMinor: int,
+ *     administrativePaidMinor: int,
+ * }
+ *
+ * @psalm-type LibreFinanceObligationList = array{
+ *     obligations: list<LibreFinanceObligation>,
+ *     nextAfterId: ?int,
+ * }
+ *
+ * @psalm-type LibreFinanceObligationRecord = array{
+ *     id: int,
+ *     space_id: int|string,
+ *     kind: string,
+ *     description: string,
+ *     reference: string,
+ *     contact_id: ?int,
+ *     amount_minor: int,
+ *     paid_minor: int,
+ *     currency: string,
+ *     issued_on: string,
+ *     due_on: string,
+ *     status: string,
+ *     version: int,
+ *     created_by: string,
+ *     created_at: int|string,
+ *     linkedInvoiceId: ?int,
+ *     ledgerPaidMinor: int,
+ *     administrativePaidMinor: int,
+ * }
+ *
+ * @psalm-type LibreFinanceObligationDetail = array{
+ *     obligation: LibreFinanceObligationRecord,
+ * }
+ *
+ * @psalm-type LibreFinanceObligationOccurrence = array{
+ *     issuedOn: string,
+ *     dueOn: string,
+ * }
+ *
+ * @psalm-type LibreFinanceObligationRecurrencePreview = array{
+ *     templateId: int,
+ *     kind: string,
+ *     description: string,
+ *     amountMinor: int,
+ *     currency: string,
+ *     contactId: ?int,
+ *     occurrences: list<LibreFinanceObligationOccurrence>,
+ * }
+ *
+ * @psalm-type LibreFinanceObligationCreated = array{
+ *     id: int,
+ *     reference: string,
+ *     status: string,
+ *     kind: string,
+ *     description: string,
+ *     currency: string,
+ *     amount_minor: int,
+ *     paid_minor: int,
+ *     issued_on: string,
+ *     due_on: string,
+ * }
+ *
+ * @psalm-type LibreFinanceObligationSettled = array{
+ *     id: int,
+ *     obligationId: int,
+ *     status: string,
+ *     paidMinor: int,
+ *     replayed: bool,
+ * }
+ *
+ * @psalm-type LibreFinanceObligationSettlementReplayed = array{
+ *     id: int,
+ *     replayed: bool,
+ * }
+ *
+ * @psalm-type LibreFinanceObligationCancelled = array{
+ *     id: int,
+ *     status: string,
+ * }
+ *
+ * @psalm-type LibreFinanceObligationSettlement = array{
+ *     id: int,
+ *     amount_minor: int,
+ *     paid_on: string,
+ *     journal_id: ?int,
+ *     note: ?string,
+ *     created_by: string,
+ *     created_at: int|string,
+ * }
+ *
+ * @psalm-type LibreFinanceObligationSettlementList = array{
+ *     settlements: list<LibreFinanceObligationSettlement>,
+ *     nextAfterId: ?int,
+ * }
+ *
+ * @psalm-type LibreFinancePaymentRecorded = array{
+ *     replayed: bool,
+ *     journalId: int,
+ *     id: int,
+ *     sourceId: int,
  * }
  */
 final class ResponseDefinitions {

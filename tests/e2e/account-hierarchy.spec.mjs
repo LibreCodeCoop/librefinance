@@ -137,10 +137,10 @@ test('account hierarchy: template preview, confirmation, rollup, tree navigation
   expect(rawOk.parent_id).toBe(assetsId)
   const rawToRoot = await rawMove(rawOkId, 'null')
   expect(rawToRoot.ok()).toBe(true)
-  expect((await accountsOf()).find(a => a.code === 'SYN-RAW-OK').parent_id ?? null).toBeNull()
+  expect((await accountsOf()).find(a => a.code === 'SYN-RAW-OK').parent_id).toBeNull()
   const roundedMove = await rawMove(rawOkId, assetsId + '.0000000000000001')
   expect(roundedMove.status()).toBe(422)
-  expect((await accountsOf()).find(a => a.code === 'SYN-RAW-OK').parent_id ?? null).toBeNull()
+  expect((await accountsOf()).find(a => a.code === 'SYN-RAW-OK').parent_id).toBeNull()
   expect((await rawMove(rawOkId, assetsId + '.000')).ok()).toBe(true)
   expect((await accountsOf()).find(a => a.code === 'SYN-RAW-OK').parent_id).toBe(assetsId)
   expect((await rawMove(rawOkId, assetsId + '.9')).status()).toBe(422)
@@ -155,7 +155,7 @@ test('account hierarchy: template preview, confirmation, rollup, tree navigation
   expect((await accountsOf()).find(a => a.code === 'SYN-RAW-OK').parent_id).toBe(assetsId)
   // An explicit null moves to the root.
   expect((await rawMove(rawOkId, 'null')).status()).toBe(200)
-  expect((await accountsOf()).find(a => a.code === 'SYN-RAW-OK').parent_id ?? null).toBeNull()
+  expect((await accountsOf()).find(a => a.code === 'SYN-RAW-OK').parent_id).toBeNull()
   const mismatch = await page.request.put(api + '/accounts/' + id('TPL-CASH') + '/parent',
     { headers, data: { parentId: id('TPL-EXPENSES') } })
   expect(mismatch.status()).toBe(422)
@@ -177,6 +177,21 @@ test('account hierarchy: template preview, confirmation, rollup, tree navigation
   const replayed = await accountsOf()
   expect(replayed.filter(a => a.code.startsWith('TPL-'))).toHaveLength(14)
   expect(replayed.find(a => a.code === 'TPL-CASH').balance_minor).toBe(1234)
+
+  // Journal selectors must offer postable leaves, never their non-postable groups.
+  await goToView(page, 'Lançamentos contábeis')
+  await page.getByRole('button', { name: 'Registrar entrada ou saída', exact: true }).click()
+  const journal = page.getByRole('dialog', { name: 'Registrar entrada ou saída' })
+  await journal.getByRole('button', { name: /Despesa Dinheiro saiu/ }).click()
+  await journal.locator('#lf-journal-counterpart').click()
+  await expect(page.getByRole('option').filter({ hasText: 'TPL-RENT' })).toBeVisible()
+  await expect(page.getByRole('option').filter({ hasText: 'TPL-EXPENSES' })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await journal.getByRole('button', { name: /Receita Dinheiro entrou/ }).click()
+  await journal.locator('#lf-journal-counterpart').click()
+  await expect(page.getByRole('option').filter({ hasText: 'TPL-SALES' })).toBeVisible()
+  await expect(page.getByRole('option').filter({ hasText: 'TPL-REVENUE' })).toHaveCount(0)
+  await page.keyboard.press('Escape')
 
   // A read-only role sees the tree but no mutation controls.
   await page.route('**/apps/librefinance/api/spaces', async route => {

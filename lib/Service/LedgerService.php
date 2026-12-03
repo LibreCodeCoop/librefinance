@@ -367,11 +367,28 @@ final class LedgerService {
                 // the SUM below. Fail closed; READ COMMITTED is unaffected.
                 $this->assertFreshSnapshotAfterLock();
                 $balance = $this->db->getQueryBuilder();
-                $balance->selectAlias($balance->createFunction('SUM(amount_minor)'), 'amount')
-                    ->from('lf_postings')
+                if ($this->db->getDatabaseProvider() === IDBConnection::PLATFORM_SQLITE) {
+                    // Raw SUM() raises "integer overflow" on SQLite for an intermediate value
+                    // even when the final balance is zero; sum exact base-1e9 parts instead
+                    // (integer division and modulo truncate toward zero, sharing the sign).
+                    $balance->selectAlias($balance->createFunction('COALESCE(SUM(amount_minor / 1000000000), 0)'), 'hi')
+                        ->selectAlias($balance->createFunction('COALESCE(SUM(amount_minor % 1000000000), 0)'), 'lo');
+                } else {
+                    $balance->selectAlias($balance->createFunction('SUM(amount_minor)'), 'amount');
+                }
+                $balance->from('lf_postings')
                     ->where($balance->expr()->eq('space_id', $balance->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
                     ->andWhere($balance->expr()->eq('account_id', $balance->createNamedParameter($accountId, IQueryBuilder::PARAM_INT)));
-                if ((int)($balance->executeQuery()->fetchOne() ?: 0) !== 0) {
+                $sum = $balance->executeQuery()->fetchAssociative();
+                if ($this->db->getDatabaseProvider() === IDBConnection::PLATFORM_SQLITE) {
+                    // hi * 1e9 + lo == 0 exactly iff hi == -lo / 1e9 with lo a multiple of 1e9.
+                    $hi = (int)($sum['hi'] ?? 0);
+                    $lo = (int)($sum['lo'] ?? 0);
+                    $nonZero = $lo % 1000000000 !== 0 || $hi + intdiv($lo, 1000000000) !== 0;
+                } else {
+                    $nonZero = (string)($sum['amount'] ?? '0') !== '0' && (string)($sum['amount'] ?? '') !== '';
+                }
+                if ($nonZero) {
                     throw new DomainException('account_has_balance');
                 }
             }
@@ -539,9 +556,6 @@ final class LedgerService {
         if ($parentId !== null && $parentId < 1) {
             throw new DomainException('invalid_parent');
         }
-        if ($parentId === $accountId) {
-            throw new DomainException('hierarchy_cycle');
-        }
         $this->db->beginTransaction();
         try {
             // One lock order for every move: all workspace rows by ascending id
@@ -555,6 +569,16 @@ final class LedgerService {
             $map = $this->parentMap($spaceId, false);
             if (!array_key_exists($accountId, $map)) {
                 throw new DomainException('account_not_found');
+            }
+            // An inactive source keeps the documented account_not_found precedence over
+            // any target validation (self-parent, nonexistent or invalid parent).
+            // Read without a row lock: rows are locked later in ascending id order only.
+            $source = $this->accountRow($spaceId, $accountId, false);
+            if ($source === null || !$source['active']) {
+                throw new DomainException('account_not_found');
+            }
+            if ($parentId === $accountId) {
+                throw new DomainException('hierarchy_cycle');
             }
             $locks = [$accountId => true];
             $chain = [];
@@ -578,7 +602,7 @@ final class LedgerService {
                 }
             }
             $row = $this->accountRow($spaceId, $accountId);
-            if ($row === null) {
+            if ($row === null || !$row['active']) {
                 throw new DomainException('account_not_found');
             }
             if ($parentId !== null) {
@@ -909,12 +933,12 @@ final class LedgerService {
     }
 
     /** @return array{id:int,class:string,kind:string,parent_id:?int,active:bool,is_bank:bool}|null */
-    private function accountRow(int $spaceId, int $id): ?array {
+    private function accountRow(int $spaceId, int $id, bool $lock = true): ?array {
         $q = $this->db->getQueryBuilder();
         $q->select('id', 'class', 'kind', 'parent_id', 'active', 'is_bank')->from('lf_accounts')
             ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->eq('id', $q->createNamedParameter($id, IQueryBuilder::PARAM_INT)));
-        if ($this->db->getDatabaseProvider() !== IDBConnection::PLATFORM_SQLITE) {
+        if ($lock && $this->db->getDatabaseProvider() !== IDBConnection::PLATFORM_SQLITE) {
             $q->forUpdate();
         }
         $r = $q->executeQuery()->fetchAssociative();
@@ -1256,7 +1280,10 @@ final class LedgerService {
                 // one writer may observe the other as BUSY before the winner
                 // commits. Re-read after rollback using a new snapshot.
                 // Do not turn unrelated failures into a successful response.
-                for ($attempt = 0; $attempt < 20; ++$attempt) {
+                // A busy account lock is not a database error: poll only briefly for a
+                // concurrent same-key winner instead of holding the worker ~570 ms.
+                $maxAttempts = $e instanceof DomainException ? 5 : 20;
+                for ($attempt = 0; $attempt < $maxAttempts; ++$attempt) {
                     try {
                         $existing = $this->findByKey($spaceId, $externalKey);
                     } catch (\OCP\DB\Exception) {
@@ -1269,7 +1296,7 @@ final class LedgerService {
                         }
                         return ['id' => (int)$existing['id'], 'replayed' => true];
                     }
-                    if ($attempt < 19) {
+                    if ($attempt < $maxAttempts - 1) {
                         usleep(30000);
                     }
                 }

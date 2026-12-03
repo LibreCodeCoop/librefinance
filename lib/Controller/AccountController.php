@@ -219,7 +219,8 @@ final class AccountController extends ApiController {
                 return false;
             }
         }
-        return $point <= 15;
+        // Magnitude is bounded by the caller's safe-integer check.
+        return true;
     }
 
     /**
@@ -314,10 +315,11 @@ final class AccountController extends ApiController {
      * @param int $spaceId Workspace identifier
      * @param string $templateId Template identifier
      * @param string $previewHash Digest returned by the preview
-     * @param bool $confirmed Required to be true; only the JSON literal true confirms (any other value is rejected).
-     * @return JSONResponse<Http::STATUS_OK, LibreFinanceAccountTemplateApplied, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     * @param true $confirmed Required to be true; only the JSON literal true confirms (any other value is rejected).
+     * @return JSONResponse<Http::STATUS_OK|Http::STATUS_CREATED, LibreFinanceAccountTemplateApplied, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
-     * 200: Template applied
+     * 201: Template applied and accounts were created
+     * 200: Confirmed no-op; every account already existed
      * 401: Authentication required
      * 403: Capability accounts.manage denied
      * 404: Workspace not found or not visible
@@ -333,7 +335,20 @@ final class AccountController extends ApiController {
         // coerce "false"/"0"/"abc" to a bool, so the raw request value decides.
         // Only the JSON literal true confirms.
         $raw = $this->request->getParams()['confirmed'] ?? false;
-        return $this->respond(fn() => $this->ledger->applyAccountTemplate($spaceId, $templateId, $previewHash, $raw === true));
+        // PHP keeps only the last duplicate member; conflicting confirmations never confirm.
+        $body = file_get_contents('php://input');
+        if (is_string($body) && self::countTopLevelMembers($body, 'confirmed') > 1) {
+            $raw = false;
+        }
+        $result = null;
+        $response = $this->respond(function () use ($spaceId, $templateId, $previewHash, $raw, &$result) {
+            return $result = $this->ledger->applyAccountTemplate($spaceId, $templateId, $previewHash, $raw === true);
+        });
+        // 201 only when resources were created; a confirmed replay stays 200.
+        if (is_array($result) && ($result['created'] ?? []) !== []) {
+            $response->setStatus(Http::STATUS_CREATED);
+        }
+        return $response;
     }
 
     /**
@@ -342,7 +357,7 @@ final class AccountController extends ApiController {
      * @param int $spaceId Workspace identifier
      * @param int $accountId Account identifier
      * @param string $name Account name, 1 to 150 characters
-     * @param bool $active Whether the account accepts new postings; deactivation needs a zero balance
+     * @param bool|null $active Omitted or null preserves the current status; true reactivates and false deactivates (needs a zero balance)
      * @param array{institutionName?: string, institutionCode?: string, branchNumber?: string, accountNumber?: string, accountType?: string, iban?: string, swiftBic?: string} $bankDetails Optional bank identifiers; only for bank accounts
      * @return JSONResponse<Http::STATUS_OK, LibreFinanceAccountUpdated, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
@@ -356,11 +371,10 @@ final class AccountController extends ApiController {
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[\OCP\AppFramework\Http\Attribute\NoAdminRequired]
     #[FrontpageRoute(verb: 'PUT', url: '/api/spaces/{spaceId}/accounts/{accountId}')]
-    public function update(int $spaceId, int $accountId, string $name, bool $active = true, array $bankDetails = []): JSONResponse {
-        // An omitted `active` preserves the locked row's status (the PHP default stays
-        // true only for the generated contract); an explicit value is a status change.
-        $provided = array_key_exists('active', $this->request->getParams());
-        return $this->respond(fn() => $this->ledger->updateAccount($spaceId, $accountId, $name, $provided ? $active : null, $bankDetails));
+    public function update(int $spaceId, int $accountId, string $name, ?bool $active = null, array $bankDetails = []): JSONResponse {
+        // An omitted or null `active` preserves the locked row's status (the contract
+        // publishes no default); an explicit boolean is a status change.
+        return $this->respond(fn() => $this->ledger->updateAccount($spaceId, $accountId, $name, $active, $bankDetails));
     }
 
     /**

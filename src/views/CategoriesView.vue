@@ -45,7 +45,7 @@ const parents = computed(() => [{value:0,label:t('librefinance', 'No parent cate
   ...categoryRecords.value.filter(c => c.kind===categoryKind.value && c.active)
     .map(c=>({value:c.id,label:c.code+' · '+c.name}))])
 const accountsForKind = computed(() => [{value:0,label:t('librefinance', 'Inherit from parent category')},
-  ...accounts.value.filter(a=>a.active &&
+  ...accounts.value.filter(a=>a.active && a.kind !== 'group' &&
     a.class===(categoryKind.value==='income'?'revenue':'expense'))
     .map(a=>({value:a.id,label:a.code+' · '+a.name}))])
 function edit(category) {

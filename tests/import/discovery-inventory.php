@@ -242,6 +242,158 @@ check('inventory output excludes money, names and unknown field values',
     !str_contains(json_encode($pm, JSON_THROW_ON_ERROR), '100.10')
     && !str_contains(json_encode($pm, JSON_THROW_ON_ERROR), 'Synthetic Customer')
     && !str_contains(json_encode($pm, JSON_THROW_ON_ERROR), 'kept-a'));
+// Observed 3.3.2 REST JSON profile (#193): two instances with overlapping native IDs.
+$obs = $profile['observed'];
+check('observed profile declares release, format, hash and public references only',
+    $obs['profile']['sourceVersion'] === '3.3.2'
+    && $obs['profile']['profile'] === 'akaunting-3.3.2-public-rest-json'
+    && str_contains($obs['profile']['exportFormat'], 'not manual spreadsheet export')
+    && preg_match('/^[a-f0-9]{64}$/D', $obs['profile']['observationSha256']) === 1
+    && preg_match('/^[a-f0-9]{64}$/D', $obs['profile']['archiveSha256']) === 1
+    && array_filter($obs['profile']['references'], static fn(string $u): bool =>
+        !str_starts_with($u, 'https://akaunting.com/hc/docs/')) === []
+    && count($obs['profile']['limitations']) === 5);
+check('observed matrix separates rows, empty collections and unverified resources',
+    array_keys(array_filter($obs['matrix'], static fn(array $r): bool => $r['status'] === 'observed-empty'))
+        === ['invoices', 'taxes', 'transfers', 'reconciliations']
+    && array_keys(array_filter($obs['matrix'], static fn(array $r): bool => $r['status'] === 'unverified'))
+        === ['reports', 'attachments', 'fiscal_artifacts', 'extension.example']
+    && array_filter($obs['matrix'], static fn(array $r): bool =>
+        $r['status'] === 'observed-rows' && ($r['endpoint'] === null || ($r['fields'] ?? []) === []
+            && !isset($r['note']))) === []
+    && array_filter($obs['matrix'], static fn(array $r): bool =>
+        $r['status'] !== 'observed-rows' && $r['fields'] !== []) === []);
+check('observed operations list native actions and explicit non-actions',
+    array_filter($obs['operations'], static fn(array $o): bool => $o['non'] === []) === []
+    && $obs['operations']['invoices']['native'] === []
+    && in_array('allocate a payment (explicit user action)', $obs['operations']['transactions']['native'], true));
+$observedSource = static function () use ($obs): FixtureDiscoverySource {
+    $s = new FixtureDiscoverySource();
+    $s->metadata['sourceSystem'] = $obs['profile']['sourceSystem'];
+    $s->metadata['sourceVersion'] = $obs['profile']['sourceVersion'];
+    $s->metadata['resources'] = array_fill_keys(['accounts', 'categories', 'items', 'contacts', 'transactions',
+        'bills', 'bill_lines', 'invoices', 'taxes', 'transfers', 'reconciliations'], 'supported')
+        + ['reports' => 'missing_capability'];
+    $s->metadata['features'] = [];
+    $s->collections = ['workspaces' => []];
+    foreach ($obs['instances'] as $workspace => $data) {
+        $s->collections['workspaces'][] = ['id' => $workspace];
+        $id = static fn(string $resource, string $native): string => $workspace . ':' . $resource . ':' . $native;
+        $ref = static fn(string $resource, ?string $native): array =>
+            $native === null ? [] : [['resource' => $resource, 'id' => $id($resource, $native)]];
+        $rows = ['accounts' => [], 'categories' => [], 'items' => [], 'contacts' => [], 'transactions' => [],
+            'bills' => [], 'bill_lines' => [], 'invoices' => [], 'taxes' => [], 'transfers' => [],
+            'reconciliations' => []];
+        foreach (['accounts', 'categories', 'contacts'] as $r) {
+            foreach ($data[$r] as $row) {
+                $rows[$r][] = ['id' => $id($r, $row['id'])];
+            }
+        }
+        foreach ($data['items'] as $row) {
+            $rows['items'][] = ['id' => $id('items', $row['id']), 'references' => $ref('categories', $row['category'])];
+        }
+        foreach ($data['transactions'] as $row) {
+            $rows['transactions'][] = ['id' => $id('transactions', $row['id']), 'references' => array_merge(
+                $ref('accounts', $row['account']), $ref('categories', $row['category']),
+                $ref('contacts', $row['contact']), $ref('bills', $row['document']))];
+        }
+        foreach ($data['bills'] as $bill) {
+            $rows['bills'][] = ['id' => $id('bills', $bill['id']),
+                'references' => array_merge($ref('categories', $bill['category']), $ref('contacts', $bill['contact']))];
+            foreach ($bill['lines'] as $line) {
+                $rows['bill_lines'][] = ['id' => $id('bill_lines', $line['id']),
+                    'references' => array_merge($ref('bills', $bill['id']), $ref('items', $line['item']))];
+            }
+        }
+        foreach ($rows as $r => $list) {
+            $s->collections[$workspace . '/' . $r] = $list;
+        }
+    }
+    return $s;
+};
+$om = inventory($observedSource());
+check('observed inventory has two namespaced companies despite overlapping native IDs',
+    $om['sourceVersion'] === '3.3.2' && $om['workspaces']['count'] === 2
+    && array_column($om['inventory'], 'workspaceId') === ['synthetic-alpha:1', 'synthetic-beta:1']
+    && array_keys($obs['instances']) === ['synthetic-alpha:1', 'synthetic-beta:1']
+    && $obs['instances']['synthetic-alpha:1']['transactions'][0]['id']
+        === $obs['instances']['synthetic-beta:1']['transactions'][0]['id']);
+check('observed inventory is not complete: reports and unobserved resources remain missing',
+    !$om['complete'] && result($om, 'synthetic-alpha:1', 'reports')['status'] === 'missing_capability'
+    && result($om, 'synthetic-beta:1', 'fiscal_artifacts')['status'] === 'missing_capability');
+foreach ($obs['instances'] as $workspace => $data) {
+    $income = $expense = $linked = $standalone = $billTotal = $sale = 0;
+    foreach ($data['transactions'] as $t) {
+        if ($t['type'] === 'income') {
+            $income += $minor($t['amount']);
+        } else {
+            $expense += $minor($t['amount']);
+            $t['document'] === null ? $standalone += $minor($t['amount']) : $linked += $minor($t['amount']);
+        }
+    }
+    foreach ($data['bills'] as $b) {
+        $billTotal += $minor($b['amount']);
+        $lines = 0;
+        foreach ($b['lines'] as $l) {
+            $lines += $minor($l['total']);
+        }
+        $linesOk = $lines === $minor($b['amount']);
+        if (!$linesOk) {
+            throw new RuntimeException('Bill lines do not sum to bill total');
+        }
+    }
+    foreach ($data['items'] as $i) {
+        $sale += $minor($i['salePrice']);
+    }
+    $c = $data['controls'];
+    $counts = [];
+    foreach ($c !== [] ? array_keys($data['counts']) : [] as $resource) {
+        $counts[$resource] = result($om, $workspace, $resource)['count'];
+    }
+    check($workspace . ' observed counts and independent control totals match',
+        $counts === $data['counts'] && $income === $c['incomeMinor'] && $expense === $c['expenseMinor']
+        && $standalone === $c['standaloneExpenseMinor'] && $linked === $c['linkedPaymentMinor']
+        && $billTotal === $c['billMinor'] && $billTotal - $linked === $c['billOutstandingMinor']
+        && $income - $expense === $c['netMinor'] && $sale === $c['itemSaleMinor']
+        && $expense === $standalone + $linked
+        && result($om, $workspace, 'transactions')['unresolvedReferences'] === 0
+        && result($om, $workspace, 'bill_lines')['unresolvedReferences'] === 0
+        && result($om, $workspace, 'bills')['unresolvedReferences'] === 0
+        && result($om, $workspace, 'invoices')['status'] === 'empty');
+}
+check('observed controls equal the stated seed-input values per company, never combined',
+    $obs['instances']['synthetic-alpha:1']['controls']['netMinor'] === 9500
+    && $obs['instances']['synthetic-beta:1']['controls']['netMinor'] === 7231
+    && $obs['instances']['synthetic-alpha:1']['controls']['billOutstandingMinor'] === 550
+    && $obs['instances']['synthetic-beta:1']['controls']['billOutstandingMinor'] === 1050);
+// Bill-line identity is <instance>:<company>:bill_lines:<native line id>; the bill link stays a reference.
+$lineIdentity = $observedSource();
+foreach ($obs['instances'] as $workspace => $data) {
+    $line = $data['bills'][0]['lines'][0];
+    $rows = $lineIdentity->collections[$workspace . '/bill_lines'];
+    check($workspace . ' bill line uses the documented native identity and keeps the bill reference',
+        count($rows) === 1 && $rows[0]['id'] === $workspace . ':bill_lines:' . $line['id']
+        && $rows[0]['references'][0] === ['resource' => 'bills', 'id' => $workspace . ':bills:' . $data['bills'][0]['id']]);
+}
+$crossInstance = $observedSource();
+$crossInstance->collections['synthetic-alpha:1/transactions'][2]['references'][2] =
+    ['resource' => 'contacts', 'id' => 'synthetic-beta:1:contacts:2'];
+check('same native ID in another instance is an unresolved cross-company reference',
+    result(inventory($crossInstance), 'synthetic-alpha:1', 'transactions')['unresolvedReferences'] === 1);
+$bare = $observedSource();
+$bare->collections['synthetic-alpha:1/transactions'][2]['references'][2] =
+    ['resource' => 'contacts', 'id' => '2'];
+check('un-namespaced native ID does not resolve',
+    result(inventory($bare), 'synthetic-alpha:1', 'transactions')['unresolvedReferences'] === 1);
+$observedUnknown = $observedSource();
+$observedUnknown->collections['synthetic-beta:1/bills'][0]['x_unknown'] = 'kept';
+check('unknown observed field is rejected by the neutral inventory',
+    result(inventory($observedUnknown), 'synthetic-beta:1', 'bills')['status'] === 'invalid_response');
+check('observed inventory output excludes money, numbers, names and native references',
+    !str_contains(json_encode($om, JSON_THROW_ON_ERROR), '123.45')
+    && !str_contains(json_encode($om, JSON_THROW_ON_ERROR), 'SYN-ALPHA')
+    && !str_contains(json_encode($om, JSON_THROW_ON_ERROR), 'Synthetic Beta')
+    && !str_contains(json_encode($om, JSON_THROW_ON_ERROR), 'synthetic-alpha:1:transactions'));
 $leak = new FixtureDiscoverySource();
 $leak->overrides['A/accounts'] = static function () {
     throw new RuntimeException('private-credential-fixture');

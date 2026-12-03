@@ -478,7 +478,7 @@ const form = ref({ description:'', amount:'', date:today(), dueOn:today(),
   accountId:0, categoryId:0, customFields:{} })
 const bankOptions = computed(() => banks.value.map(a => ({value:a.id,label:a.name})))
 const counterpartOptions = computed(() => w.accounts.value
-  .filter(a => a.active && !a.is_bank
+  .filter(a => a.active && a.kind !== 'group' && !a.is_bank
     && a.class === (kind.value==='in' ? 'revenue' : 'expense'))
   .map(a => ({value:a.id,label:a.name})))
 function start() {

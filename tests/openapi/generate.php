@@ -805,7 +805,6 @@ foreach ($apps as $app) {
                 'librefinance:fiscalPeriod#prepareYear',
                 'librefinance:fiscalPeriod#reopenYear',
                 'librefinance:invoice#issue',
-                'librefinance:account#applyTemplate',
             ], true) => '200',
             $method === 'post' && $body !== null => '201',
             default => '200',
@@ -868,6 +867,13 @@ foreach ($apps as $app) {
             // Replay of an identical mapping is a successful 200; creation stays 201.
             $operation['responses']['200'] = [
                 'description' => 'Identical mapping already recorded (replay); nothing created',
+                'content' => $operation['responses'][$resultCode]['content'],
+            ];
+        }
+        if ($key === 'librefinance:account#applyTemplate') {
+            // 201 when accounts were created; a confirmed replay creates nothing and is 200.
+            $operation['responses']['200'] = [
+                'description' => 'Confirmed no-op; every template account already existed',
                 'content' => $operation['responses'][$resultCode]['content'],
             ];
         }

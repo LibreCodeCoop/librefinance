@@ -528,6 +528,7 @@ OC.L10N.register(
     "spending on activities and maintenance" : "gastos com atividades e manutenção",
     "Starter chart for a small organization" : "Plano inicial para uma pequena organização",
     "Starter chart for a household" : "Plano inicial para uma casa",
+    "The workspace changed. Review the template again before applying it." : "O espaço de trabalho mudou. Revise o modelo novamente antes de aplicá-lo.",
     "Enable this account before saving the move to another group." : "Ative esta conta antes de salvar a mudança para outro grupo.",
     "The current group of this account is inactive. Enable that group first, then enable and move the account." : "O grupo atual desta conta está inativo. Ative esse grupo primeiro e depois ative e mova a conta.",
     "Account saved, but the image was not uploaded: {error}" : "Conta salva, mas a imagem não foi enviada: {error}",

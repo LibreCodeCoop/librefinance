@@ -247,7 +247,15 @@ const rows = computed(() => {
 })
 // In tree mode a column sort only orders siblings under their parent, so the
 // header must not announce a global order.
-const headerAriaSort = column => (treeMode.value ? 'none' : localSort.ariaSort(column))
+// The header still reports the selected direction; the hidden state text below
+// states that in tree mode it applies within each group.
+// "other" is the ARIA value for a sort that is not a total order of the column; the
+// direction among siblings stays in the visually hidden text below.
+const headerAriaSort = column => {
+  const state = localSort.ariaSort(column)
+  return treeMode.value && headerActiveColumn.value === column
+    && (state === 'ascending' || state === 'descending') ? 'other' : state
+}
 // The selected column and direction stay visible in tree mode (they order siblings).
 const headerActiveColumn = computed(() => localSort.column.value)
 function toggleBranch(account) {
@@ -328,6 +336,8 @@ const tplError = ref('')
 const tplDone = ref(null)
 // Incremented per dialog session so late preview responses are discarded.
 let tplGeneration = 0
+// Workspace the current preview was computed for.
+let tplPreviewSpaceId = 0
 const tplNames = {
   'starter-business': t('librefinance', 'Starter chart for a small organization'),
   'starter-household': t('librefinance', 'Starter chart for a household'),
@@ -361,11 +371,15 @@ async function previewTemplate() {
   tplConfirm.value = false
   tplDone.value = null
   const requestedId = tplId.value
+  const requestedSpaceId = Number(activeId.value)
   const generation = tplGeneration
   try {
-    const result = await financeApi('librefinance', Number(activeId.value),
+    const result = await financeApi('librefinance', requestedSpaceId,
       '/account-templates/' + encodeURIComponent(requestedId) + '/preview', 'POST')
-    if (generation === tplGeneration && requestedId === tplId.value) tplPreview.value = result
+    if (generation === tplGeneration && requestedId === tplId.value) {
+      tplPreview.value = result
+      tplPreviewSpaceId = requestedSpaceId
+    }
   } catch (e) {
     if (generation === tplGeneration && requestedId === tplId.value) tplError.value = templateError(e)
   } finally {
@@ -374,11 +388,18 @@ async function previewTemplate() {
 }
 async function applyTemplate() {
   if (!tplPreview.value || !tplConfirm.value || tplBusy.value) return
+  // The reviewed preview belongs to the workspace that produced it; never apply it elsewhere.
+  if (tplPreviewSpaceId !== Number(activeId.value)) {
+    tplPreview.value = null
+    tplConfirm.value = false
+    tplError.value = t('librefinance', 'The workspace changed. Review the template again before applying it.')
+    return
+  }
   tplBusy.value = true
   tplError.value = ''
   const generation = tplGeneration
   try {
-    const done = await financeApi('librefinance', Number(activeId.value),
+    const done = await financeApi('librefinance', tplPreviewSpaceId,
       '/account-templates/' + encodeURIComponent(tplId.value) + '/apply', 'POST',
       { previewHash: tplPreview.value.digest, confirmed: true })
     if (generation === tplGeneration) {
@@ -435,6 +456,8 @@ async function submit() {
   // Parent selection at submission time; later edits are tracked against it, not the server baseline.
   const submittedParent = live.parentId
   const submittedActive = live.active
+  const submittedName = live.name.trim()
+  const submittedDetails = { ...live.bankDetails }
   const draftChangedSince = (f, snapshot) => draftOf(f) !== snapshot || logoData.value !== submittedLogo
   try {
     // Snapshot what the user submitted; later edits stay unsaved and confirmed
@@ -606,13 +629,22 @@ async function submit() {
       live.originalGroup = serverGroup
       // A retry must not resend a name or bank details the user did not change:
       // untouched fields follow the server so a concurrent rename is not overwritten.
-      if (live.name.trim() === live.originalName) live.name = current.name
+      // An edit made while the save was pending (even back to the old value) is kept.
+      if (live.name.trim() === live.originalName && live.name.trim() === submittedName) live.name = current.name
       live.originalName = current.name
       const serverDetails = Object.fromEntries(Object.keys(blankDetails()).map(key => {
         const snake = key.replace(/[A-Z]/g, letter => '_' + letter.toLowerCase())
         return [key, current[snake] || '']
       }))
-      if (JSON.stringify(live.bankDetails) === live.originalDetails) live.bankDetails = { ...serverDetails }
+      // Reconcile each field on its own: an edited IBAN must not freeze a refreshed
+      // branch number (which a retry would otherwise overwrite with the stale value).
+      let previousDetails = {}
+      try { previousDetails = JSON.parse(live.originalDetails) ?? {} } catch { previousDetails = {} }
+      live.bankDetails = Object.fromEntries(Object.keys(serverDetails).map(key => {
+        const mine = live.bankDetails[key] ?? ''
+        const untouched = mine === (previousDetails[key] ?? '') && mine === (submittedDetails[key] ?? '')
+        return [key, untouched ? serverDetails[key] : live.bankDetails[key]]
+      }))
       live.originalDetails = JSON.stringify(serverDetails)
       // Same rule for status: only an untouched draft follows the server, so a
       // concurrent disable is not mistaken for a pending reactivation on retry.
@@ -688,7 +720,7 @@ async function submit() {
             :class="{ 'lf-numeric': col.key==='balance' }" :aria-sort="headerAriaSort(col.key)">
             <LfSortableHeader :label="col.label" :column="col.key"
               :active-column="headerActiveColumn" :direction="localSort.direction.value"
-              :scope="treeMode ? 'all' : 'loaded'" @sort="localSort.sort" />
+              scope="loaded" @sort="localSort.sort" />
             <span v-if="treeMode && headerActiveColumn === col.key" class="lf-visually-hidden" data-testid="account-tree-sort-state">
               {{ localSort.direction.value === 'asc'
                 ? t('librefinance', 'Sorted ascending within each group')

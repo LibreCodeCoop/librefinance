@@ -469,6 +469,93 @@ Cada grupo só é considerado pronto quando o teste estrito do extrator
 a comparação com o inventário de rotas passam. O corte final continua
 na issue #188.
 
+#### Grupo nativo: faturas, obrigações, pagamentos e regras de imposto (#185)
+
+`InvoiceController`, `ObligationController`, `PaymentWorkflowController` e
+`TaxController` declaram `#[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]`, PHPDoc
+com parâmetros, status e tipos `LibreFinance<Domínio><Forma>` importados de
+`lib/ResponseDefinitions.php` (`LibreFinanceError` continua sendo o único
+envelope de erro compartilhado). URLs, verbos, nomes de requisição,
+autorização e corpos de resposta não mudaram; o `openapi.json` completo e
+a CI atual permanecem intactos até o corte da #188.
+
+Inventário (22 operações, comparado a `tests/ci/routes-expected.json` por
+`tests/openapi/native-pilot.mjs`, que executa o `generate-spec` travado
+sobre uma cópia isolada dos arquivos do grupo):
+
+| Controller | Operações |
+| --- | --- |
+| `InvoiceController` | `GET invoices`, `GET invoice-duplicate-candidates`, `GET invoices/{invoiceId}`, `POST invoices` (201), `PUT invoices/{invoiceId}` (rascunho revisionado; 409 para revisão defasada), `DELETE invoices/{invoiceId}` (remoção auditada de rascunho), `POST invoices/{invoiceId}/issue` (`expectedVersion` opcional no corpo), `POST invoices/{invoiceId}/allocations` (201), `POST invoices/{invoiceId}/origin-identity` (201; 200 em reexecução idêntica), `GET invoice-origin-identities` |
+| `ObligationController` | `GET obligations`, `GET obligations/{obligationId}`, `GET .../recurrence-preview`, `POST obligations` (201), `POST .../settlements` (201; 200 em reexecução idempotente), `POST .../cancel`, `GET .../settlements` |
+| `PaymentWorkflowController` | `POST invoices/{invoiceId}/cash-payments`, `POST obligations/{obligationId}/cash-payments`, `POST obligations/{obligationId}/existing-journal-payments` (todas 201, inclusive em reexecução) |
+| `TaxController` | `GET tax-rules`, `POST tax-rules` (201) |
+
+Todas sob `/apps/librefinance/api/spaces/{spaceId}/`. Não há rota fora da
+API neste grupo, portanto nenhuma exclusão (`SCOPE_IGNORE`) foi necessária.
+Valores monetários permanecem inteiros em unidades menores, como nas
+respostas atuais; os pagamentos e as obrigações não retornam bytes nem
+cabeçalhos próprios.
+
+Limites reais deste grupo (comportamento atual preservado, não alterado):
+
+- Os erros dos pagamentos vêm de `ApiController::respond`, cujo mapa não
+  inclui `obligation_not_found` nem `invoice_not_found`: esses códigos
+  respondem 422, e assim foram documentados.
+- Os campos `space_id`, `created_at` e `issued_at` do detalhe da fatura,
+  do detalhe da obrigação e das liquidações são lidos sem conversão
+  (`SELECT *`/colunas cruas) e podem ser inteiro ou texto conforme o
+  driver; por isso são tipados `int|string`. O detalhe da obrigação lista
+  as colunas conhecidas das migrações; colunas futuras exigem atualizar o tipo.
+- `custom_fields` é um mapa de identificador do campo para texto, booleano
+  ou nulo; sem valores, o PHP serializa `[]` em vez de `{}`.
+- `tax_snapshot` das linhas é uma regra de imposto legada, o snapshot
+  multicomponente v1 ou nulo.
+- As duas operações de identidade de origem são mais novas que o
+  `openapi.json` completo e existem apenas na especificação nativa até o corte.
+- Os identificadores bancários de `LibreFinanceAccountCreated` e
+  `LibreFinanceAccountUpdated` permanecem opcionais **e anuláveis**
+  (`institution_name?: ?string` etc.), como na `main`: o servidor omite a chave
+  quando não enviada e devolve `null` se enviada vazia. O contrato não foi
+  estreitado para silenciar avisos. O extrator v1.9.1 emite avisos para campos
+  opcionais anuláveis, mas isso não faz a geração falhar.
+- As permissões por capacidade (`invoice.*`, `obligations.*`,
+  `invoices.tax.manage`) continuam aplicadas somente nos serviços; os
+  textos 403 apenas as descrevem.
+- `taxRuleId`, `taxRuleIds` e `discountMinor` de
+  `LibreFinanceInvoiceLineInput` são apenas opcionais
+  (`taxRuleId?: int` etc.); omitir a chave é a forma documentada de não
+  informá-la. Limitação real: o servidor ainda trata um `null` explícito como
+  chave omitida (`??`), mas o contrato não o anuncia, porque o extrator
+  rejeita "nullable e não obrigatório" simultaneamente. O `native-pilot.mjs`
+  (extraído como OpenAPI 3.0.3) afirma que as chaves continuam opcionais,
+  aceitam valores válidos e rejeitam inválidos.
+- Nulabilidade: este grupo é extraído como OpenAPI 3.0.3, dialeto em que
+  `nullable: true` só acrescenta `null` quando o mesmo Schema Object declara
+  `type`. `nextAfterId` é representável (`type` + `nullable`). Em
+  `tax_snapshot` (`LibreFinanceTaxRule|LibreFinanceTaxSnapshot|null`), o extrator
+  emitia `nullable: true` ao lado de um `anyOf` sem `type`, que validadores
+  3.0.3 não aceitam. A declaração agora é
+  `LibreFinanceNullableTaxRule|LibreFinanceTaxSnapshot`, onde
+  `LibreFinanceNullableTaxRule` repete inline o formato de
+  `LibreFinanceTaxRule` seguido de `|null` (um alias referenciado seria
+  embrulhado em `allOf` sem `type`). O extrator emite então `type: object` +
+  `nullable: true` em uma alternativa, e o `native-pilot.mjs` exige aceitação
+  estrita de `null` nos dois campos, sem tratar o marcador `nullable` como
+  prova. O envelope JSON público não muda. Custo: o formato da regra fiscal
+  está duplicado em `LibreFinanceTaxRule` e `LibreFinanceNullableTaxRule` e
+  precisa ser mantido em sincronia. Uma string continua rejeitada em ambos os
+  campos.
+- Contas (`LibreFinanceAccountCreated`/`Updated`): os campos bancários
+  (`iban`, `institution_name`, `institution_code`, `branch_number`,
+  `account_number`, `account_type`, `swift_bic`) só aparecem quando enviados e
+  um valor vazio é normalizado para `null` por `LedgerService`. O contrato os
+  anuncia como `?string` opcional, preservando esse `null`. Limitação real: o
+  extrator v1.9.1 avisa sobre "nullable e opcional" e pode não representar a
+  combinação de forma estrita; isso é registrado, não contornado.
+- Evidência comportamental: os status e corpos vêm das suítes HTTP já
+  instaladas do domínio e do mapa de erros de cada controller. Esta
+  mudança não as reexecutou.
+
 ### Limites
 
 - **Não é garantia de equivalência contábil ou fiscal.** A descrição de
@@ -479,7 +566,10 @@ na issue #188.
   cada saída, respostas OCS versionadas e a adoção do extrator oficial do
   Nextcloud nos demais grupos (somente o histórico de taxas é piloto
   nativo), incluindo validação automática de respostas HTTP reais contra
-  os respectivos esquemas.
+  os respectivos esquemas. Já são nativos o piloto de taxas, o grupo de
+  bancos, relatórios, relatórios salvos, importação e inventário (#186) e
+  o grupo de faturas, obrigações, pagamentos e regras de imposto (#185);
+  esta lista descreve o `openapi.json` legado, ainda publicado até a #188.
 - Não há garantia de estabilidade da API antes de versão 1.0, nem uma
   implementação de todos os endpoints do ERP de origem.
 - O HTTP MCP é apenas o subconjunto stateless 2025-06-18 documentado

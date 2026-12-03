@@ -222,7 +222,7 @@ $t->check('template: viewer cannot apply',$b,'POST',$base.'/account-templates/st
     ['previewHash'=>$prev['digest'],'confirmed'=>true],403);
 $t->check('template: stranger sees no workspace',$b,'GET','/spaces/'.$fid.'/account-templates',null,404);
 $applied=$t->check('template: confirmed apply creates accounts',$a,'POST',$base.'/account-templates/starter-business/apply',
-    ['previewHash'=>$prev['digest'],'confirmed'=>true],200,static fn(array $v):bool=>count($v['created'])===14);
+    ['previewHash'=>$prev['digest'],'confirmed'=>true],201,static fn(array $v):bool=>count($v['created'])===14);
 $t->check('template: replay with stale digest creates nothing',$a,'POST',$base.'/account-templates/starter-business/apply',
     ['previewHash'=>$prev['digest'],'confirmed'=>true],422,static fn(array $v):bool=>($v['error']??null)==='preview_stale');
 $prev2=$t->check('template: replay preview is empty',$a,'POST',$base.'/account-templates/starter-business/preview',null,200,
@@ -316,7 +316,7 @@ try {
     $legacyTable->addColumn('code','string',['length'=>32]);
     $legacyTable->setPrimaryKey(['id']);
     $wrapper=new \OC\DB\SchemaWrapper($conn,$legacySchema);
-    $step=new \OCA\LibreFinance\Migration\Version002300Date20261202222157();
+    $step=new \OCA\LibreFinance\Migration\Version002300Date20261202233703();
     $out=new \OC\Migration\SimpleOutput(\OC::$server->get(\Psr\Log\LoggerInterface::class),'librefinance');
     $first=$step->changeSchema($out,static fn()=>$wrapper,[]);
     $col=$legacyTable->getColumn('kind');
