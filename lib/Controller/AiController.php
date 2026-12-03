@@ -84,8 +84,8 @@ final class AiController extends ApiController {
      * 401: Authentication required
      * 403: Capability reports.analyze denied or module disabled
      * 404: Workspace or module not found
-     * 409: Preview changed since the hash was issued
-     * 422: Consent missing, invalid period or invalid preview hash
+     * 409: Preview changed since the hash was issued or invalid preview hash
+     * 422: Consent missing or invalid period
      * 503: AI provider unavailable
      */
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
