@@ -274,15 +274,29 @@ if [ "$saas_flow" = yes ]; then
   statement_hash() { printf '%s\n' "$1" | grep '^lfb_transactions|' | sha256sum | cut -d' ' -f1; }
   replay_keys=(upgrade-saas-receipt upgrade-saas-expense upgrade-personal-receipt)
 
+  # Only a probe that ran and reported exit 42 (tool missing) is UNSUPPORTED; any other failure
+  # (container stopped, compose error) is an execution failure and stays fatal, chained or not.
+  probe_tools() { # message, compose args...
+    local msg="$1" probe_rc=0
+    shift
+    "$@" || probe_rc=$?
+    if [ "$probe_rc" -eq 42 ]; then
+      unsupported "$msg"
+    elif [ "$probe_rc" -ne 0 ]; then
+      echo "FAIL: restore prerequisite probe could not run (exit $probe_rc)" >&2
+      exit 3
+    fi
+  }
   case "$LF_TEST_DATABASE" in
-    pgsql) compose exec -T db sh -c 'command -v pg_dump >/dev/null && command -v psql >/dev/null' \
-      || unsupported 'pg_dump/psql not available in the db service' ;;
-    mariadb) compose exec -T mariadb sh -c 'command -v mariadb-dump >/dev/null && command -v mariadb >/dev/null' \
-      || unsupported 'mariadb-dump/mariadb not available in the mariadb service' ;;
-    sqlite) compose exec -T nextcloud test -s /var/www/html/data/nextcloud.db \
-      || unsupported 'SQLite database file not found in the nextcloud service' ;;
+    pgsql) probe_tools 'pg_dump/psql not available in the db service' \
+      compose exec -T db sh -c 'command -v pg_dump >/dev/null && command -v psql >/dev/null || exit 42' ;;
+    mariadb) probe_tools 'mariadb-dump/mariadb not available in the mariadb service' \
+      compose exec -T mariadb sh -c 'command -v mariadb-dump >/dev/null && command -v mariadb >/dev/null || exit 42' ;;
+    sqlite) probe_tools 'SQLite database file not found in the nextcloud service' \
+      compose exec -T nextcloud sh -c 'test -s /var/www/html/data/nextcloud.db || exit 42' ;;
   esac
-  compose exec -T nextcloud sh -c 'command -v tar >/dev/null' || unsupported 'tar not available in the nextcloud service'
+  probe_tools 'tar not available in the nextcloud service' \
+    compose exec -T nextcloud sh -c 'command -v tar >/dev/null || exit 42'
 
   # Engine and Nextcloud versions for the retained evidence (no credentials involved).
   case "$LF_TEST_DATABASE" in
