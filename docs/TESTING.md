@@ -283,11 +283,22 @@ Execução em CI: o passo do workflow que roda `LF_UPGRADE_SCENARIO=saas` em
 `ALL CHECKS PASSED`, o mesmo ensaio de restauração, sem alteração de workflow,
 em cada banco da matriz (SQLite, PostgreSQL e MariaDB). Para executar somente a
 verificação de atualização, defina `LF_UPGRADE_RESTORE=no` (o padrão é
-executar o ensaio no `saas`). `LF_UPGRADE_SCENARIO=restore` continua estrito:
-ferramenta ausente encerra com código 3 e a mensagem `UNSUPPORTED restore
-combination`. Quando encadeado a partir do `saas`, uma combinação sem suporte
-imprime a linha `UNSUPPORTED restore combination` de forma explícita e não
-reprova o gate `saas` já aprovado; uma divergência real de dados reprova.
+executar o ensaio no `saas`). Por padrão, tanto `LF_UPGRADE_SCENARIO=restore`
+quanto o `saas` encadeado são estritos: ferramenta ausente encerra com código 3
+e a mensagem `UNSUPPORTED restore combination`, de modo que um job `saas` verde
+significa que aquele motor gerou `RESTORE-EVIDENCE` com
+`snapshot_byte_comparison=identical`. Somente a opção explícita
+`LF_UPGRADE_RESTORE=optional` mantém o comportamento anterior: imprime
+`UNSUPPORTED restore combination` em stderr, stdout e `GITHUB_STEP_SUMMARY` e
+encerra com 0. Uma divergência real de dados sempre reprova. Antes de
+encerrar, o script confere o próprio bloco de evidência (marcadores BEGIN/END,
+`snapshot_byte_comparison=identical`, `engine_version`, `nextcloud_version` e
+valores independentes não vazios, sem linha `UNSUPPORTED`) e reprova se
+estiver incompleto.
+
+Escopo dos registros de mapeamento de importação: no seed `saas` eles aparecem
+apenas como correspondências de extrato; não há outro mapeamento de importação
+no ensaio.
 
 Evidência retida: ao concluir, o ensaio emite o bloco `RESTORE-EVIDENCE`
 (motor e versão, versão do Nextcloud, valores de referência independentes,

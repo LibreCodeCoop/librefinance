@@ -237,9 +237,6 @@ $multi = $ledger->postJournal($spaceId, $today, 'Synthetic JPY receipt to revers
         'originalScale' => 0, 'originalMinor' => 5000, 'rateId' => $revRate],
     ['accountId' => $cash, 'functionalMinor' => -17250, 'kind' => 'conversion'],
 ]);
-$multiReverse = $base . '/journals/' . $multi['id'] . '/reverse';
-$multiReversal = $t->check('reverse the multi-currency journal', $owner, 'POST', $multiReverse, null, 200,
-    static fn(array $v): bool => ($v['replayed'] ?? null) === false);
 $postingRows = static function (int $journalId) use ($db): array {
     $q = $db->getQueryBuilder();
     $q->select('*')->from('lf_postings')
@@ -247,7 +244,15 @@ $postingRows = static function (int $journalId) use ($db): array {
         ->orderBy('account_id', 'ASC');
     return $q->executeQuery()->fetchAllAssociative();
 };
+// Baseline captured before the reversal so any mutation of posted facts is detectable.
+$baselineRows = $postingRows((int)$multi['id']);
+$multiReverse = $base . '/journals/' . $multi['id'] . '/reverse';
+$multiReversal = $t->check('reverse the multi-currency journal', $owner, 'POST', $multiReverse, null, 200,
+    static fn(array $v): bool => ($v['replayed'] ?? null) === false);
 $originalRows = $postingRows((int)$multi['id']);
+$t->record('reversal leaves the original postings immutable', $originalRows === $baselineRows
+    && count($baselineRows) === 2, 'original postings identical before and after reversal',
+    ['before' => $baselineRows, 'after' => $originalRows]);
 $inverseRows = $postingRows((int)$multiReversal['id']);
 $exact = count($originalRows) === 2 && count($inverseRows) === 2;
 foreach ($originalRows as $index => $row) {
