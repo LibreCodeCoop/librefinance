@@ -700,7 +700,8 @@ final class LedgerService {
         $q->select('journal_id', 'account_id', 'amount_minor', 'currency', 'original_currency', 'original_scale',
             'original_minor', 'leg_kind', 'fx_rate_id', 'fx_rate', 'fx_effective_on')->from('lf_postings')
             ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
-            ->andWhere($q->expr()->in('journal_id', $q->createNamedParameter($ids, IQueryBuilder::PARAM_INT_ARRAY)));
+            ->andWhere($q->expr()->in('journal_id', $q->createNamedParameter($ids, IQueryBuilder::PARAM_INT_ARRAY)))
+            ->orderBy('id', 'ASC');
         $postsById = [];
         foreach ($q->executeQuery()->fetchAllAssociative() as $post) {
             $item = [

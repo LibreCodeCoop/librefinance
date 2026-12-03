@@ -276,9 +276,13 @@ $t->check('typed fields are additive in the journal read', $a, 'GET', '/spaces/'
     static function (array $v) use ($posted, $jpyQuote): bool {
         foreach ($v['journals'] as $journal) {
             if ((int)$journal['id'] === (int)$posted['id']) {
-                $p = $journal['postings'][0];
-                return $p['originalMinor'] === 5000 && $p['originalCurrency'] === 'JPY' && $p['fxRateId'] === $jpyQuote
-                    && $p['amountMinor'] === 17250;
+                foreach ($journal['postings'] as $p) {
+                    if (($p['originalCurrency'] ?? null) === 'JPY') {
+                        return ($p['originalMinor'] ?? null) === 5000 && ($p['fxRateId'] ?? null) === $jpyQuote
+                            && $p['amountMinor'] === 17250;
+                    }
+                }
+                return false;
             }
         }
         return false;
