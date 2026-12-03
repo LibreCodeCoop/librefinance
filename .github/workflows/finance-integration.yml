@@ -270,7 +270,7 @@ jobs:
           LF_RUN_BEHAT: '0'
           LF_RUN_PLAYWRIGHT: '1'
           LF_PLAYWRIGHT_SHARD: ${{ matrix.shard }}
-          LF_NAVIGATION_REVIEW_CAPTURE: ${{ github.event_name == 'pull_request' && '1' || '0' }}
+          LF_NAVIGATION_REVIEW_CAPTURE: '1'
         run: bash tests/ci/smoke.sh
       - name: Upload synthetic menu focus review captures
         if: ${{ success() && github.event_name == 'pull_request' }}
@@ -280,6 +280,19 @@ jobs:
           path: |
             test-results/menu-escape-desktop.png
             test-results/menu-escape-mobile.png
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Upload synthetic worklist state captures
+        if: ${{ success() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: worklist-state-review-${{ strategy.job-index }}
+          path: |
+            test-results/states-movements-desktop-light.png
+            test-results/states-movements-desktop-dark.png
+            test-results/states-movements-mobile-light.png
+            test-results/states-movements-mobile-dark.png
+          # Some shards do not run a worklist capture case.
           if-no-files-found: ignore
           retention-days: 7
 
