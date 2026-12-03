@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { test, expect } from '@playwright/test'
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { createHash } from 'node:crypto'
+import { cpSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
+import { runInNewContext } from 'node:vm'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { login, makeSpace } from './helpers.mjs'
@@ -709,7 +709,7 @@ function parsePo(text) {
 
 const keyOf = entry => (entry.msgctxt === undefined ? '' : entry.msgctxt + SEP) + entry.msgid
 const catalogKeyOf = entry => entry.msgid_plural === undefined
-  ? entry.msgid : entry.msgid + '_::_' + entry.msgid_plural
+  ? entry.msgid : '_' + entry.msgid + '_::_' + entry.msgid_plural + '_'
 
 function countKeys(entries) {
   const seen = new Map()
@@ -723,22 +723,27 @@ function tokens(message) {
   return [...named, ...printf].sort()
 }
 
-function isTranslated(entry) {
-  return !entry.fuzzy && entry.msgstr.length > 0 && entry.msgstr.every(form => form !== '')
+function loadCatalogs(appDir = root, language = 'pt_BR') {
+  const json = JSON.parse(readFileSync(join(appDir, 'l10n', language + '.json'), 'utf8'))
+  let js
+  runInNewContext(readFileSync(join(appDir, 'l10n', language + '.js'), 'utf8'), {
+    OC: { L10N: { register: (app, translations, pluralForm) => {
+      expect(app).toBe('librefinance')
+      js = JSON.parse(JSON.stringify({ translations, pluralForm }))
+    } } },
+  }, { timeout: 1000 })
+  return { json, js }
 }
 
-function loadCatalogs() {
-  const po = parsePo(read('translationfiles/pt_BR/librefinance.po'))
-  const pot = parsePo(read('translationfiles/templates/librefinance.pot'))
-  const json = JSON.parse(read('l10n/pt_BR.json'))
-  const jsText = read('l10n/pt_BR.js')
-  const start = jsText.indexOf('{\n', jsText.indexOf('"librefinance"'))
-  const end = jsText.lastIndexOf('\n},')
-  const js = {
-    translations: JSON.parse(jsText.slice(start, end + 2)),
-    pluralForm: unquote(jsText.slice(jsText.indexOf('"nplurals', end), jsText.lastIndexOf('"') + 1)),
-  }
-  return { po, pot, json, js }
+function trackedFiles() {
+  const result = spawnSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 })
+  if (result.error || result.status !== 0) throw new Error('git ls-files failed: ' + (result.error?.message ?? result.stderr))
+  return result.stdout.split('\0').filter(Boolean)
+}
+
+function reportMessages() {
+  return ['src/views/ReportsView.vue', 'src/components/GeneralLedgerReport.vue']
+    .flatMap(path => sourceMessages(path).map(message => ({ ...message, path })))
 }
 
 /** Collect literal first messages (and plural forms) from t()/n() calls, including multi-line calls. */
@@ -776,101 +781,62 @@ function scanMessages(text) {
   return messages
 }
 
-test('catalog: every POT message has exactly one PO entry and no key is duplicated', () => {
-  const { po, pot } = loadCatalogs()
-  for (const [name, entries] of [['PO', po.entries], ['POT', pot.entries]]) {
-    const duplicates = [...countKeys(entries)].filter(([, count]) => count > 1).map(([key]) => key)
-    expect(duplicates, name + ' duplicate msgctxt/msgid keys').toEqual([])
-  }
-  const poByKey = new Map(po.entries.map(entry => [keyOf(entry), entry]))
-  const missing = []
-  const pluralMismatch = []
-  for (const entry of pot.entries) {
-    if (entry.msgid === '') continue
-    const counterpart = poByKey.get(keyOf(entry))
-    if (!counterpart) { missing.push(keyOf(entry)); continue }
-    if (entry.msgid_plural !== counterpart.msgid_plural) pluralMismatch.push(keyOf(entry))
-  }
-  expect(missing, 'POT messages without a PO entry').toEqual([])
-  expect(pluralMismatch, 'msgid_plural differs between POT and PO').toEqual([])
+test('catalog: translation intermediates are not tracked', () => {
+  expect(trackedFiles().filter(path => path.startsWith('translationfiles/') || path.endsWith('.po') || path.endsWith('.pot'))).toEqual([])
 })
 
 test('catalog: named placeholders and printf tokens match in every translated form', () => {
-  const { po } = loadCatalogs()
+  const { json } = loadCatalogs()
   const problems = []
-  for (const entry of po.entries) {
-    if (!isTranslated(entry)) continue
-    if (entry.msgid_plural !== undefined
-      && tokens(entry.msgid_plural).join() !== tokens(entry.msgid).join()) {
-      problems.push('source forms differ: ' + entry.msgid)
+  for (const [key, value] of Object.entries(json.translations)) {
+    const plural = /^_(.*)_::_([\s\S]*)_$/s.exec(key)
+    const source = plural ? plural[1] : key
+    const forms = Array.isArray(value) ? value : [value]
+    if (plural && tokens(plural[2]).join() !== tokens(source).join()) {
+      problems.push('source forms differ: ' + source)
     }
-    entry.msgstr.forEach((form, index) => {
-      if (tokens(form).join() !== tokens(entry.msgid).join()) {
-        problems.push('form ' + index + ' of "' + entry.msgid + '" has tokens ' + tokens(form).join())
+    forms.forEach((form, index) => {
+      if (typeof form !== 'string' || tokens(form).join() !== tokens(source).join()) {
+        problems.push('invalid tokens in form ' + index + ' of ' + source)
       }
     })
   }
   expect(problems).toEqual([])
 })
 
-test('catalog: plural forms follow nplurals=2; plural=(n > 1)', () => {
-  const { po, json, js } = loadCatalogs()
-  expect(po.header.msgstr[0]).toContain('Plural-Forms: ' + PLURAL_FORMS)
+test('catalog: Portuguese plural forms are complete', () => {
+  const { json, js } = loadCatalogs()
   expect(json.pluralForm).toBe(PLURAL_FORMS)
   expect(js.pluralForm).toBe(PLURAL_FORMS)
-  const problems = []
-  for (const entry of po.entries) {
-    const expected = entry.msgid_plural === undefined ? 1 : 2
-    if (entry.msgstr.length !== expected) problems.push(entry.msgid + ' has ' + entry.msgstr.length + ' forms')
-    for (let index = 0; index < expected; index++) {
-      if (!Object.hasOwn(entry.msgstr, index) || typeof entry.msgstr[index] !== 'string') {
-        problems.push(entry.msgid + ' has a missing form ' + index)
-      }
+  for (const [key, value] of Object.entries(json.translations)) {
+    if (/^_.*_::_.*_$/s.test(key)) {
+      expect(Array.isArray(value), key).toBe(true)
+      expect(value, key).toHaveLength(2)
+      expect(value.every(form => typeof form === 'string' && form.length > 0), key).toBe(true)
+    } else {
+      expect(typeof value, key).toBe('string')
+      expect(value.length, key).toBeGreaterThan(0)
     }
-    // A partly translated plural entry would silently show source text for one count.
-    const filled = entry.msgstr.filter(form => form !== '').length
-    if (filled !== 0 && filled !== entry.msgstr.length) problems.push(entry.msgid + ' is partly translated')
   }
-  expect(problems).toEqual([])
 })
 
-test('catalog: translated PO entries equal the runtime JSON and JS catalogs', () => {
-  const { po, json, js } = loadCatalogs()
-  const expected = {}
-  for (const entry of po.entries) {
-    if (!isTranslated(entry)) continue
-    expected[catalogKeyOf(entry)] = entry.msgid_plural === undefined ? entry.msgstr[0] : entry.msgstr
-  }
-  expect(json.translations).toEqual(expected)
-  expect(js.translations).toEqual(expected)
+test('catalog: PHP and browser runtime catalogs match', () => {
+  const { json, js } = loadCatalogs()
+  expect(js).toEqual(json)
 })
 
-test('catalog: Export CSV maps to Exportar CSV in PO, POT, JSON and JS catalogs', () => {
-  const { po, pot, json, js } = loadCatalogs()
-  const find = catalog => catalog.entries.filter(entry => entry.msgid === 'Export CSV')
-  expect(find(po)).toHaveLength(1)
-  expect(find(po)[0].msgstr).toEqual(['Exportar CSV'])
-  expect(find(pot)).toHaveLength(1)
+test('catalog: Export CSV maps to Exportar CSV in both runtime catalogs', () => {
+  const { json, js } = loadCatalogs()
   expect(json.translations['Export CSV']).toBe('Exportar CSV')
   expect(js.translations['Export CSV']).toBe('Exportar CSV')
 })
 
 test('catalog: every user-facing message in the report scope is translated', () => {
-  const { po } = loadCatalogs()
-  const byKey = new Map(po.entries.map(entry => [catalogKeyOf(entry), entry]))
-  const scope = ['src/views/ReportsView.vue', 'src/components/GeneralLedgerReport.vue']
-  const untranslated = []
-  let scanned = 0
-  for (const path of scope) {
-    for (const message of sourceMessages(path)) {
-      scanned++
-      const entry = byKey.get(catalogKeyOf(message))
-      if (!entry || !isTranslated(entry)) untranslated.push(path + ': ' + message.msgid)
-    }
-  }
-  expect(scanned).toBeGreaterThan(40)
-  // The failure message lists every untranslated report string.
-  expect(untranslated, 'Untranslated report messages').toEqual([])
+  const { json } = loadCatalogs()
+  const messages = reportMessages()
+  expect(messages.length).toBeGreaterThan(40)
+  expect(messages.filter(message => !Object.hasOwn(json.translations, catalogKeyOf(message)))
+    .map(message => message.path + ': ' + message.msgid), 'Untranslated report messages').toEqual([])
 })
 
 test('catalog scan accepts both quote styles and whitespace before the parenthesis', () => {
@@ -906,18 +872,7 @@ test('catalog scan understands multi-line and plural calls', () => {
 const PHAR = process.env.LIBREFINANCE_TRANSLATIONTOOL_PHAR
   ? resolve(process.cwd(), process.env.LIBREFINANCE_TRANSLATIONTOOL_PHAR)
   : ''
-const GENERATED = [
-  'translationfiles/templates/librefinance.pot',
-  'translationfiles/pt_BR/librefinance.po',
-  'l10n/pt_BR.json',
-  'l10n/pt_BR.js',
-]
-// The header is assembled from parts so that REUSE does not parse these string
-// literals as license tags of this test file.
-const SPDX_TAG = 'SPDX' + '-License-Identifier:'
-const SPDX_HEADER = '# SPDX' + '-FileCopyrightText: 2026 LibreCode Coop and contributors\n'
-  + '# ' + SPDX_TAG + ' AGPL-3.0-or-later\n'
-const EXCLUDED_TOP = new Set(['.git', 'node_modules', 'vendor', 'test-results', 'playwright-report', 'js'])
+const EXCLUDED_TOP = new Set(['.git', 'node_modules', 'vendor', 'test-results', 'playwright-report', 'js', 'translationfiles'])
 
 const COMMAND_TIMEOUT_MS = 200000
 
@@ -938,59 +893,30 @@ function run(command, args, cwd, label, notes) {
   }
 }
 
-function sha256(path) {
-  return createHash('sha256').update(readFileSync(path)).digest('hex')
-}
-
-function normalizeCatalog(text, appDir, committedDate, isTemplate) {
-  let out = text.split(appDir + '/').join('')
-  out = out.replace(/^"POT-Creation-Date: .*\\n"$/m, '"POT-Creation-Date: ' + committedDate + '\\n"')
-  if (isTemplate && !out.startsWith('# SPDX-FileCopyrightText')) out = SPDX_HEADER + out
-  return out
-}
-
-/** Run the documented pipeline on a fresh copy and return its paths, notes and checksums. */
+/** Validate the official Nextcloud source extraction in a disposable app. */
 function runPipeline(label, outputDir, outputRoot, notes = []) {
   const base = resolve(outputDir, 'l10n-' + label)
-  rmSync(base, { recursive: true, force: true })
   mkdirSync(base, { recursive: true })
   const appDir = join(base, 'librefinance')
-  // Exclude the whole configured output root, not only this test's directory,
-  // so retained output of earlier tests never enters a project copy.
-  const skipped = resolve(outputRoot)
   mkdirSync(appDir, { recursive: true })
-  // Copy only Git-tracked files that still exist in the working tree, so tracked
-  // edits are kept while untracked scratch files never influence the result.
-  // Files under the configured output root are skipped, since that directory may
-  // live inside the repository (Playwright's default test-results).
-  const listed = spawnSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 })
-  if (listed.error || listed.status !== 0) {
-    throw new Error('git ls-files failed: ' + (listed.error?.message ?? 'exit ' + listed.status) + '\n' + (listed.stderr || ''))
-  }
-  for (const relative of listed.stdout.split('\0')) {
-    if (relative === '' || EXCLUDED_TOP.has(relative.split('/')[0])) continue
+  const skipped = resolve(outputRoot)
+  for (const relative of trackedFiles()) {
+    if (EXCLUDED_TOP.has(relative.split('/')[0])) continue
     const from = resolve(root, relative)
-    if (from === skipped || from.startsWith(skipped + '/')) continue
-    if (!existsSync(from)) continue
+    if (from === skipped || from.startsWith(skipped + '/') || !existsSync(from)) continue
     const to = join(appDir, relative)
     mkdirSync(dirname(to), { recursive: true })
     cpSync(from, to)
   }
-  const potPath = join(appDir, GENERATED[0])
-  const poPath = join(appDir, GENERATED[1])
-  const committedPot = read(GENERATED[0])
-  const committedDate = /^"POT-Creation-Date: (.*)\\n"$/m.exec(committedPot)[1]
-
-  run('php', [PHAR, 'create-pot-files'], appDir, 'create-pot-files', notes)
-  const extractedText = readFileSync(potPath, 'utf8')
-  writeFileSync(potPath, normalizeCatalog(extractedText, appDir, committedDate, true))
-  run('msgmerge', ['--update', '--no-fuzzy-matching', '--backup=none', poPath, potPath], appDir, 'msgmerge', notes)
-  writeFileSync(poPath, normalizeCatalog(readFileSync(poPath, 'utf8'), appDir, committedDate, false))
-  run('msgfmt', ['--check', '-o', '/dev/null', poPath], appDir, 'msgfmt --check', notes)
-  run('php', [PHAR, 'convert-po-files'], appDir, 'convert-po-files', notes)
-
-  const checksums = Object.fromEntries(GENERATED.map(file => [file, sha256(join(appDir, file))]))
-  return { appDir, notes, checksums }
+  run('php', [PHAR, 'prepare-source-validation'], appDir, 'prepare-source-validation', notes)
+  const extracted = parsePo(readFileSync(join(appDir, 'translationfiles/templates/librefinance.pot'), 'utf8'))
+  const duplicates = [...countKeys(extracted.entries)].filter(([, count]) => count > 1)
+  expect(duplicates).toEqual([])
+  const messages = extracted.entries.map(entry => keyOf(entry) + '\u0000' + (entry.msgid_plural ?? '')).sort()
+  const { json, js } = loadCatalogs(appDir, 'en_GB')
+  expect(js).toEqual(json)
+  expect(messages.length).toBeGreaterThan(100)
+  return { messages, english: json }
 }
 
 // LF_REQUIRE_NATIVE_L10N=1 turns the opt-in group into a required one: missing
@@ -1022,7 +948,7 @@ test.describe('native translation extraction workflow', () => {
 
   let first = null
 
-  test('catalog: extraction, merge and conversion reproduce the committed catalogs', async ({}, testInfo) => {
+  test('catalog: native extraction and conversion preserve source messages', async ({}, testInfo) => {
     assertNativePrerequisites()
     const notes = []
     try {
@@ -1030,56 +956,28 @@ test.describe('native translation extraction workflow', () => {
     } finally {
       await testInfo.attach('extraction-log', { body: notes.join('\n\n'), contentType: 'text/plain' })
     }
-    const keyWithPlural = entry => keyOf(entry) + '\u0000' + (entry.msgid_plural ?? '')
-    const extracted = parsePo(readFileSync(join(first.appDir, GENERATED[0]), 'utf8'))
-    const committed = loadCatalogs()
-    const idSet = catalog => catalog.entries.filter(entry => entry.msgid !== '').map(keyWithPlural).sort()
-    const before = idSet(committed.pot)
-    const after = idSet(extracted)
+    const inventory = new Set(first.messages)
+    const required = reportMessages().map(entry => keyOf(entry) + '\u0000' + (entry.msgid_plural ?? ''))
+    expect(required.filter(message => !inventory.has(message)), 'Unextracted report messages').toEqual([])
+    expect(Object.hasOwn(first.english.translations, 'Export CSV')).toBe(true)
+    expect(Object.keys(first.english.translations).length).toBeGreaterThan(100)
     await testInfo.attach('msgid-summary', {
-      body: JSON.stringify({
-        committed: before.length,
-        extracted: after.length,
-        added: after.filter(id => !before.includes(id)).map(id => id.replace('\u0000', ' | ')),
-        removed: before.filter(id => !after.includes(id)).map(id => id.replace('\u0000', ' | ')),
-      }, null, 2),
+      body: JSON.stringify({ count: first.messages.length, messages: first.messages }, null, 2),
       contentType: 'application/json',
     })
-    expect(idSet(extracted), 'extracted msgid/msgid_plural/msgctxt set vs committed POT').toEqual(idSet(committed.pot))
-
-    // Merged translations must be unchanged, with Export CSV, placeholders and plurals kept.
-    const merged = parsePo(readFileSync(join(first.appDir, GENERATED[1]), 'utf8'))
-    const translations = catalog => Object.fromEntries(catalog.entries
-      .filter(isTranslated).map(entry => [keyWithPlural(entry), entry.msgstr]))
-    expect(translations(merged)).toEqual(translations(committed.po))
-    const exportCsv = merged.entries.filter(entry => entry.msgid === 'Export CSV')
-    expect(exportCsv).toHaveLength(1)
-    expect(exportCsv[0].msgstr).toEqual(['Exportar CSV'])
-    for (const entry of merged.entries.filter(isTranslated)) {
-      expect(entry.msgstr.length).toBe(entry.msgid_plural === undefined ? 1 : 2)
-      for (const form of entry.msgstr) expect(tokens(form).join()).toBe(tokens(entry.msgid).join())
-    }
-    expect(merged.header.msgstr[0]).toContain('Plural-Forms: ' + PLURAL_FORMS)
-
-    // Regenerated runtime catalogs equal the committed files.
-    expect(readFileSync(join(first.appDir, 'l10n/pt_BR.json'), 'utf8')).toBe(read('l10n/pt_BR.json'))
-    expect(readFileSync(join(first.appDir, 'l10n/pt_BR.js'), 'utf8')).toBe(read('l10n/pt_BR.js'))
   })
 
-  test('catalog: regeneration from a second clean copy is deterministic', async ({}, testInfo) => {
+  test('catalog: extraction from a second clean copy is deterministic', async ({}, testInfo) => {
     assertNativePrerequisites()
-    const baselineNotes = []
-    const secondNotes = []
-    let baseline
-    let second
+    const notes = []
+    let baseline, second
     try {
       const outputRoot = testInfo.project.outputDir ?? testInfo.outputDir
-      baseline = first ?? runPipeline('first', testInfo.outputDir, outputRoot, baselineNotes)
-      second = runPipeline('second', testInfo.outputDir, outputRoot, secondNotes)
+      baseline = first ?? runPipeline('first', testInfo.outputDir, outputRoot, notes)
+      second = runPipeline('second', testInfo.outputDir, outputRoot, notes)
     } finally {
-      await testInfo.attach('extraction-log-second',
-        { body: [...baselineNotes, ...secondNotes].join('\n\n'), contentType: 'text/plain' })
+      await testInfo.attach('extraction-log-second', { body: notes.join('\n\n'), contentType: 'text/plain' })
     }
-    expect(second.checksums).toEqual(baseline.checksums)
+    expect(second).toEqual(baseline)
   })
 })

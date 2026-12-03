@@ -33,3 +33,7 @@ docs/VALIDATION-*.md
 
 tests/e2e-results.json
 .ci-modules/
+
+# Nextcloud translationtool/Transifex intermediates; runtime catalogs stay in l10n/.
+/translationfiles/
+/translationtool.phar
