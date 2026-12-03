@@ -56,13 +56,12 @@ P1 = correctness, safe operation, authorization clarity or accessibility
 before expansion. P2 = next navigation/presentation refinements.
 Do not prioritize visual changes over unimplemented domain contracts.
 
-### Actual synthetic captures
+### Captures
 
-| Desktop/light | Mobile/dark |
-| --- | --- |
-| [Movements](evidence/ux/desktop-light-finance.png) | [Bank evidence empty state](evidence/ux/mobile-dark-banking.png) |
-| [CSV dialog](evidence/ux/desktop-light-csv-dialog.png) | [Report models](evidence/ux/mobile-dark-reports.png) |
-| [Invoice empty state](evidence/ux/desktop-light-documents.png) | [Instance administration (desktop)](evidence/ux/desktop-light-admin.png) |
+The original audit captures are not stored in this repository, and this
+document no longer links to them; the audit findings above stand on their
+own. The retained evidence is the set of synthetic captures described in
+"Verified interaction pattern for worklists and controls" below.
 
 ## Low-fidelity interaction wireframes
 
@@ -217,10 +216,24 @@ synthetic desktop/mobile states and verify exact integrated CI revision.
 
 The pattern below uses only the existing task-based shell and official
 Nextcloud components; no competing navigation or design system was added.
-The "Actual synthetic captures" table above remains the baseline. The
-captures produced by `LF_NAVIGATION_REVIEW_CAPTURE=1` (desktop and 390 px
-mobile, light and dark, `test-results/states-movements-*.png`) are
-synthetic: they render mocked activity rows and contain no real records.
+The old audit is a historical baseline without retained images. The newly
+retained states are captured by the Movements journey in
+`tests/e2e/ux-refactor.spec.mjs` when `LF_NAVIGATION_REVIEW_CAPTURE=1`. They
+are synthetic: they render mocked activity rows and contain no real records.
+Exactly four files are produced, at a 1280 px desktop viewport and a 390 px
+mobile viewport, in light and dark schemes:
+
+- `test-results/states-movements-desktop-light.png`
+- `test-results/states-movements-desktop-dark.png`
+- `test-results/states-movements-mobile-light.png`
+- `test-results/states-movements-mobile-dark.png`
+
+CI uploads these files from each browser shard as the artifact
+`worklist-state-review-<job-index>` (the job index of the shard that ran the
+journey), with seven-day retention. Download them from the workflow run. A
+capture counts as evidence for a revision only when it comes from the exact
+integrated run for that revision, and a reviewer must open the four files in
+that run; a passing test alone does not show how the states look.
 
 - Loading is an announced `role="status"` region (Movements and Reports).
 - Verified empty uses `NcEmptyContent` and appears only after a successful

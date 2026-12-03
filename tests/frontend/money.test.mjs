@@ -4,7 +4,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { t } from '@nextcloud/l10n'
-import { formatLedgerMoney, ledgerLocale, toMinorUnits } from '../../src/money.js'
+import { formatLedgerMoney, journalDebitTotal, ledgerLocale, toMinorUnits } from '../../src/money.js'
 
 test('exact conversion of common Brazilian amounts', () => {
   assert.equal(toMinorUnits('0,01'), 1)
@@ -196,4 +196,17 @@ test('settlement and stale records keep the active workspace scale or are refuse
   }
   assert.equal(formatContextMoney(-1234, jpy, { currency: 'JPY' }, 'en_US'), '-¥1,234')
   assert.equal(formatContextMoney(-1234, jpy, { currency: 'KWD' }, 'en_US'), t('librefinance', 'Unavailable'))
+})
+
+test('journal display uses all balanced functional legs regardless of order', () => {
+  const legs = amounts => amounts.map(amountMinor => ({ amountMinor }))
+  assert.equal(journalDebitTotal(legs([10000, 2000, -12000])), 12000)
+  assert.equal(journalDebitTotal(legs([-12000, 2000, 10000])), 12000)
+  assert.equal(journalDebitTotal(legs([-1234, 1234])), 1234)
+  assert.equal(journalDebitTotal(legs([500, -300, -200])), 500)
+  assert.equal(journalDebitTotal(legs([9000000000000, 9000000000000, -9000000000000, -9000000000000])), 18000000000000)
+  for (const sample of [null, [], legs([1, -2]), legs([0, 0]), legs([1.5, -1.5]),
+    legs([Number.MAX_SAFE_INTEGER, 1, -Number.MAX_SAFE_INTEGER, -1])]) {
+    assert.equal(journalDebitTotal(sample), null)
+  }
 })

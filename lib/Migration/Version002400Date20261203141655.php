@@ -20,7 +20,7 @@ use OCP\Migration\SimpleMigrationStep;
  * functional and original unit and amount equal amount_minor and currency,
  * with no rate. IDs, dates, reversal links and request hashes are untouched.
  */
-final class Version002400Date20261203123555 extends SimpleMigrationStep {
+final class Version002400Date20261203141655 extends SimpleMigrationStep {
     public function changeSchema(IOutput $output, Closure $schemaClosure, array $options): ?ISchemaWrapper {
         $schema = $schemaClosure();
         if (!$schema->hasTable('lf_postings')) {

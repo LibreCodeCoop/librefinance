@@ -344,7 +344,7 @@ financial ledger. This contract creates no new route or currency activation.
 
 #### Typed posting contract (implemented persistence)
 
-Migration `Version002400Date20261203123555` adds only nullable columns and
+Migration `Version002400Date20261203141655` adds only nullable columns and
 the `lf_p_sp_fx (space_id, fx_rate_id)` index to `lf_postings`; no row is
 read or rewritten. `amount_minor`/`currency` remain the booked functional
 amount and unit used by every v1 reader and balance.

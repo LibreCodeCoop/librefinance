@@ -272,6 +272,22 @@ $t->record('original units are grouped by currency, never summed across units',
     $sql('lf_postings', 'SUM(original_minor)', ['space_id' => $typed, 'original_currency' => 'JPY']) === 5000
     && $sql('lf_postings', 'SUM(original_minor)', ['space_id' => $typed, 'original_currency' => 'KWD']) === -12345,
     'JPY 5000 and KWD -12345 minor');
+$balanceOf = static function (int $accountId) use ($ledger, $typed): array {
+    foreach ($ledger->accounts($typed) as $row) {
+        if ((int)$row['id'] === $accountId) {
+            return $row;
+        }
+    }
+    return [];
+};
+$jpyRow = $balanceOf($jpy);
+$kwdRow = $balanceOf($kwd);
+$t->record('legacy account balance stays in the account unit; functional balance is separate',
+    $jpyRow['currency'] === 'JPY' && (int)$jpyRow['balance_minor'] === 5000 && (int)$jpyRow['functional_balance_minor'] === 17250
+    && $kwdRow['currency'] === 'KWD' && (int)$kwdRow['balance_minor'] === -12345
+    && (int)$kwdRow['functional_balance_minor'] === -19505
+    && (int)$balanceOf($income)['balance_minor'] === (int)$balanceOf($income)['functional_balance_minor'],
+    'JPY 5000 / BRL 17250; KWD -12345 / BRL -19505', [$jpyRow, $kwdRow]);
 $t->check('typed fields are additive in the journal read', $a, 'GET', '/spaces/' . $typed . '/journals', null, 200,
     static function (array $v) use ($posted, $jpyQuote): bool {
         foreach ($v['journals'] as $journal) {
@@ -344,16 +360,25 @@ for ($round = 0; $round < 3; ++$round) {
     $accountId = $round === 0 ? $raceId : (int)$t->check('create account for race round ' . $round, $a, 'POST',
         '/spaces/' . $typed . '/accounts', ['code' => 'RACE' . $round . '-' . strtoupper($tag), 'name' => 'Race account',
             'class' => 'asset', 'isBank' => true], 201)['id'];
-    [$post, $delete] = $t->parallel(
-        ['user' => $a, 'method' => 'POST', 'path' => '/spaces/' . $typed . '/journals', 'data' => [
-            'debitId' => $accountId, 'creditId' => $income, 'amountMinor' => 77, 'date' => $today,
-            'memo' => 'Race posting', 'externalKey' => 'typed:' . $tag . ':race:' . $round]],
-        ['user' => $a, 'method' => 'DELETE', 'path' => '/spaces/' . $typed . '/accounts/' . $accountId, 'data' => null],
-    );
+    // A lock conflict on both sides changes nothing, so the same race is retried;
+    // any other outcome must be a valid winner.
+    for ($attempt = 0; $attempt < 3; ++$attempt) {
+        [$post, $delete] = $t->parallel(
+            ['user' => $a, 'method' => 'POST', 'path' => '/spaces/' . $typed . '/journals', 'data' => [
+                'debitId' => $accountId, 'creditId' => $income, 'amountMinor' => 77, 'date' => $today,
+                'memo' => 'Race posting', 'externalKey' => 'typed:' . $tag . ':race:' . $round . ':' . $attempt]],
+            ['user' => $a, 'method' => 'DELETE', 'path' => '/spaces/' . $typed . '/accounts/' . $accountId, 'data' => null],
+        );
+        if (!($post['code'] === 409 && $delete['code'] === 409)) {
+            break;
+        }
+    }
     $exists = $sql('lf_accounts', 'COUNT(*)', ['space_id' => $typed, 'id' => $accountId]) === 1;
     $posted = $sql('lf_postings', 'COUNT(*)', ['space_id' => $typed, 'account_id' => $accountId]);
-    $t->record('account deletion race #' . $round . ' never orphans a posting',
-        ($exists || $posted === 0) && !($post['code'] === 201 && $delete['code'] === 200),
+    $postWins = $post['code'] === 201 && $delete['code'] < 500 && $delete['code'] !== 200 && $exists && $posted === 1;
+    $deleteWins = $delete['code'] === 200 && $post['code'] < 500 && $post['code'] !== 201 && !$exists && $posted === 0;
+    $t->record('account deletion race #' . $round . ' has exactly one valid winner and never orphans a posting',
+        $postWins xor $deleteWins,
         'post ' . $post['code'] . ', delete ' . $delete['code'], ['post' => $post, 'delete' => $delete]);
 }
 $session->setUser(null);

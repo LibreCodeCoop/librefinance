@@ -83,19 +83,38 @@ final class LedgerService {
         $accounts = $qb->executeQuery()->fetchAllAssociative();
 
         $q = $this->db->getQueryBuilder();
-        $q->select('account_id')->selectAlias($q->createFunction('SUM(amount_minor)'), 'balance_minor')
+        $q->select('account_id', 'currency', 'original_currency')
+            ->selectAlias($q->createFunction('SUM(amount_minor)'), 'functional_minor')
+            ->selectAlias($q->createFunction('SUM(original_minor)'), 'original_sum')
             ->from('lf_postings')
             ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
-            ->groupBy('account_id');
-        $balances = [];
+            ->groupBy('account_id', 'currency', 'original_currency');
+        $postingRows = [];
         foreach ($q->executeQuery()->fetchAllAssociative() as $row) {
-            $balances[(int)$row['account_id']] = (int)$row['balance_minor'];
+            $postingRows[(int)$row['account_id']][] = $row;
         }
         foreach ($accounts as &$account) {
             $account['id'] = (int)$account['id'];
             $account['is_bank'] = (bool)$account['is_bank'];
             $account['active'] = (bool)$account['active'];
-            $account['balance_minor'] = $balances[$account['id']] ?? 0;
+            // balance_minor is always in the account's own unit (legacy
+            // semantics); functional_balance_minor is the booked functional sum.
+            // A functional-only leg posted to a foreign-unit account never
+            // contributes to the account-unit balance, so it is not mislabeled.
+            $own = 0;
+            $functional = 0;
+            foreach ($postingRows[$account['id']] ?? [] as $row) {
+                $functional += (int)$row['functional_minor'];
+                if ($row['original_currency'] !== null) {
+                    if ($row['original_currency'] === $account['currency']) {
+                        $own += (int)$row['original_sum'];
+                    }
+                } elseif ($row['currency'] === $account['currency']) {
+                    $own += (int)$row['functional_minor'];
+                }
+            }
+            $account['balance_minor'] = $own;
+            $account['functional_balance_minor'] = $functional;
             $account = [...$account, ...CurrencyMetadata::readMetadata((string)$account['currency'])];
         }
         unset($account);
@@ -393,10 +412,7 @@ final class LedgerService {
             if ($categoryId < 1) {
                 throw new DomainException('category_not_found');
             }
-            $resolvedAccountId = $this->categories->resolveForPosting($spaceId, $categoryId);
-            if (!in_array($resolvedAccountId, array_column($normalized, 'accountId'), true)) {
-                throw new DomainException('category_account_mismatch');
-            }
+            // Mutable category state is resolved after replay detection.
         }
         if (array_filter($normalized, static fn(array $l): bool => $l['rateId'] !== null) !== []) {
             $this->access->requireFinancialCapability($spaceId, 'currency.rates.read');
@@ -409,7 +425,7 @@ final class LedgerService {
         $hash = hash('sha256', json_encode(['journal.v2', self::POLICY_VERSION, $currency, $date, $memo,
             $categoryId, $customFields, $notesMarkdown, $encoded], JSON_THROW_ON_ERROR));
         return $this->commitJournal($spaceId, $date, $memo, $externalKey, $normalized, $hash, null,
-            $categoryId, $customFields, $notesMarkdown, null, $currency, false);
+            $categoryId, $customFields, $notesMarkdown, null, $currency, false, true);
     }
 
     /** @return array<string,mixed> */
@@ -458,7 +474,7 @@ final class LedgerService {
      */
     private function commitJournal(int $spaceId, string $date, string $memo, string $externalKey, array $legs,
         string $hash, ?string $legacyHash, ?int $categoryId, array $customFields, string $notesMarkdown,
-        ?int $paymentMethodId, string $currency, bool $workspaceUnitOnly): array {
+        ?int $paymentMethodId, string $currency, bool $workspaceUnitOnly, bool $resolveCategory = false): array {
         $this->db->beginTransaction();
         try {
             $existing = $this->findByKey($spaceId, $externalKey);
@@ -471,6 +487,12 @@ final class LedgerService {
                 return ['id' => (int)$existing['id'], 'replayed' => true];
             }
 
+            if ($resolveCategory && $categoryId !== null) {
+                $resolvedAccountId = $this->categories->resolveForPosting($spaceId, $categoryId);
+                if (!in_array($resolvedAccountId, array_column($legs, 'accountId'), true)) {
+                    throw new DomainException('category_account_mismatch');
+                }
+            }
             // Acquire account locks in a globally stable order before posting.
             $ids = array_values(array_unique(array_column($legs, 'accountId')));
             sort($ids, SORT_NUMERIC);

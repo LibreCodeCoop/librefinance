@@ -19,7 +19,7 @@ import {
 } from '@mdi/js'
 import LfPageHeader from '../components/LfPageHeader.vue'
 import { financeApi, financeError } from '../services/api.js'
-import { ledgerLocale } from '../money.js'
+import { journalDebitTotal, ledgerLocale } from '../money.js'
 import { formatLedgerDate } from '../date.js'
 
 const store = inject('lfWorkspace')
@@ -437,7 +437,7 @@ function go(view) { navigate(view) }
             <span class="lf-activity-symbol" aria-hidden="true"><NcIconSvgWrapper :path="mdiSwapHorizontal" :size="18" /></span>
             <div class="lf-activity-label"><strong>{{ item.memo || t('librefinance', 'Journal entry') }}</strong>
               <small>{{ formatLedgerDate(item.effective_on) }} · {{ t('librefinance', 'Postings: {count}', { count: item.postings?.length || 0 }, { escape: false, sanitize: false }) }}</small></div>
-            <strong class="lf-activity-value">{{ money(Math.abs(item.postings?.[0]?.amountMinor || 0)) }}</strong>
+            <strong class="lf-activity-value">{{ money(journalDebitTotal(item.postings)) }}</strong>
           </li>
         </ul>
         <NcEmptyContent v-else :name="t('librefinance', 'No journal entries recorded')"
