@@ -4,7 +4,7 @@
 #
 # Destructive ONLY inside uniquely named, disposable Nextcloud DB volumes.
 # Retain historical Import schema and rows without needing the retired code.
-set -euo pipefail
+set -Eeuo pipefail
 umask 077
 
 root="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -81,7 +81,13 @@ cleanup() {
   trap - EXIT INT TERM
   if [ "$rc" -ne 0 ]; then
     echo "FAIL: synthetic $LF_UPGRADE_SCENARIO upgrade; inspect the preceding first error." >&2
+    if [ -n "$first_error" ]; then echo "FIRST ERROR: $first_error" >&2; fi
     compose ps || true
+    if [ -n "$restore_project" ]; then
+      echo "DIAGNOSTIC: restore copy state (synthetic, no credentials)" >&2
+      compose_restore ps >&2 || true
+      compose_restore logs --no-color --tail=40 nextcloud >&2 || true
+    fi
   fi
   if [ -n "$restore_project" ]; then
     compose_restore exec -T --user root nextcloud chown -R "$(id -u):$(id -g)" /var/www/html/config >/dev/null 2>&1 || true
@@ -95,6 +101,19 @@ cleanup() {
   rm -rf -- "$LF_UPGRADE_CONFIG_DIR" || true
   exit "$rc"
 }
+first_error=''
+# Record the first failing command (line and command text) so the cleanup report can name it.
+# Command text may expand variables only inside already-quoted synthetic arguments; secrets are redacted.
+record_first_error() {
+  local rc=$? line="$1"
+  if [ -z "$first_error" ]; then
+    first_error="line $line exited $rc: ${BASH_COMMAND//$LF_TEST_PASSWORD/***}"
+    first_error="${first_error//$LF_TEST_DB_ROOT_PASSWORD/***}"
+    first_error="${first_error//$LF_TEST_ADMIN_PASSWORD/***}"
+    first_error="${first_error//$LF_TEST_USER_PASS/***}"
+  fi
+}
+trap 'record_first_error $LINENO' ERR
 trap cleanup EXIT INT TERM
 
 # The official Nextcloud checkout is mounted read-only. Docker cannot create
@@ -331,7 +350,12 @@ if ($engine !== "sqlite") { $CONFIG["dbpassword"] = getenv("RESTORE_DB_PASSWORD"
 file_put_contents("/var/www/html/config/config.php",
     "<?php\n\$CONFIG = " . var_export($CONFIG, true) . ";\n");
 '
-  test "$(compose_restore exec -T --user www-data nextcloud php occ config:system:get datadirectory)" = /var/www/html/data
+  # occ may print notices before the value (e.g. limited-command warnings); keep only the last line.
+  restored_datadir="$(compose_restore exec -T --user www-data nextcloud php occ config:system:get datadirectory | tr -d '\r' | tail -n1)"
+  if [ "$restored_datadir" != /var/www/html/data ]; then
+    echo "FAIL: restored copy does not use its own data directory (got: $restored_datadir)" >&2
+    exit 1
+  fi
   compose_restore exec -T --user www-data nextcloud php occ upgrade
   compose_restore exec -T --user www-data nextcloud php occ maintenance:mode --off
 
