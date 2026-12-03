@@ -35,8 +35,17 @@ esac
 # restore reuses the saas seed, snapshot and verify unchanged, then rehearses backup/restore.
 saas_flow=no
 restore_rehearsal=no
+restore_chained=no
+case "${LF_UPGRADE_RESTORE:-yes}" in
+  yes|no) ;;
+  *) echo 'Unsupported LF_UPGRADE_RESTORE value (use yes or no)' >&2; exit 2 ;;
+esac
 case "$LF_UPGRADE_SCENARIO" in
-  saas) saas_flow=yes ;;
+  saas)
+    saas_flow=yes
+    # The saas gate chains the restore rehearsal unless LF_UPGRADE_RESTORE=no.
+    if [ "${LF_UPGRADE_RESTORE:-yes}" = yes ]; then restore_rehearsal=yes; restore_chained=yes; fi
+    ;;
   restore) saas_flow=yes; restore_rehearsal=yes ;;
 esac
 export COMPOSE_PROJECT_NAME="lf-${LF_UPGRADE_SCENARIO}-upgrade-$$"
@@ -184,7 +193,18 @@ if [ "$saas_flow" = yes ]; then
   if [ "$restore_rehearsal" != yes ]; then exit; fi
 
   # ---- LF_UPGRADE_SCENARIO=restore: disposable backup and separate-instance restore rehearsal ----
-  unsupported() { echo "UNSUPPORTED restore combination ($LF_TEST_DATABASE): $1" >&2; exit 3; }
+  # Explicit restore stays strict (exit 3); when chained from saas the already-passed saas gate is kept.
+  unsupported() {
+    local line="UNSUPPORTED restore combination ($LF_TEST_DATABASE): $1"
+    if [ "$restore_chained" = yes ]; then
+      echo "$line" >&2
+      echo "$line"
+      if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then printf '%s\n' "$line" >> "$GITHUB_STEP_SUMMARY" || true; fi
+      exit 0
+    fi
+    echo "$line" >&2
+    exit 3
+  }
   seed_action() { # runner action: sets seed_out, requires every check to pass
     local runner="$1" action="$2"
     if ! seed_out="$("$runner" exec -T -e LF_SYNTHETIC_SAAS_UPGRADE=yes -e LF_UPGRADE_ACTION="$action" \
@@ -223,6 +243,19 @@ if [ "$saas_flow" = yes ]; then
       || unsupported 'SQLite database file not found in the nextcloud service' ;;
   esac
   compose exec -T nextcloud sh -c 'command -v tar >/dev/null' || unsupported 'tar not available in the nextcloud service'
+
+  # Engine and Nextcloud versions for the retained evidence (no credentials involved).
+  case "$LF_TEST_DATABASE" in
+    pgsql) engine_version="$(compose exec -T db pg_dump --version 2>/dev/null | head -n1 | tr -d '\r')" || engine_version='' ;;
+    mariadb) engine_version="$(compose exec -T mariadb mariadb-dump --version 2>/dev/null | head -n1 | tr -d '\r')" || engine_version='' ;;
+    sqlite) engine_version="$(compose exec -T nextcloud sqlite3 --version 2>/dev/null | head -n1 | tr -d '\r')" || engine_version=''
+      if [ -z "$engine_version" ]; then
+        engine_version="sqlite $(compose exec -T nextcloud php -r 'echo SQLite3::version()["versionString"];' 2>/dev/null | tr -d '\r')" || engine_version=''
+      fi ;;
+  esac
+  : "${engine_version:=unknown}"
+  nc_version="$(compose exec -T --user www-data nextcloud php occ status 2>/dev/null | tr -d '\r' | sed -n 's/^ *- versionstring: *//p' | head -n1)" || nc_version=''
+  : "${nc_version:=unknown}"
 
   # (1) pre-backup reference, taken from the upgraded original.
   seed_action compose evidence
@@ -320,7 +353,34 @@ file_put_contents("/var/www/html/config/config.php",
   assert_evidence "$seed_out"
   seed_action compose verify
   echo 'ALL CHECKS PASSED: synthetic backup, separate restore, exact totals, hashes, replay and revocation'
-  exit
+
+  # (6) deterministic retained evidence: synthetic values only, no credentials.
+  ev() { printf '%s\n' "$evidence_restored" | sed -n "s/^EVIDENCE|$1|//p" | head -n1; }
+  evidence_block="$(printf '%s\n' \
+    'RESTORE-EVIDENCE-BEGIN' \
+    "scenario=$LF_UPGRADE_SCENARIO chained_from_saas=$restore_chained" \
+    "database=$LF_TEST_DATABASE" \
+    "engine_version=$engine_version" \
+    "nextcloud_version=$nc_version" \
+    "cash_main=$(ev cash_main)" \
+    "cash_control=$(ev cash_control)" \
+    "invoice_total=$(ev invoice_total)" \
+    "invoice_tax=$(ev invoice_tax)" \
+    "obligation_paid=$(ev obligation_paid)" \
+    "logo_sha256=$(ev logo_sha256)" \
+    "journals_main=$(ev journals_main)" \
+    "journals_control=$(ev journals_control)" \
+    "statement_rows_sha256=$statement_before" \
+    "snapshot_byte_comparison=identical" \
+    "replay_keys=${replay_keys[*]}" \
+    'replay_result=existing records returned, no journals created' \
+    'revocation_result=lfmaintestB revoked on restored copy, original verified unchanged' \
+    'RESTORE-EVIDENCE-END')"
+  printf '%s\n' "$evidence_block"
+  if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+    { printf '### Restore rehearsal (%s)\n\n```\n' "$LF_TEST_DATABASE"; printf '%s\n' "$evidence_block"; printf '```\n'; } >> "$GITHUB_STEP_SUMMARY" || true
+  fi
+  exit 0
 fi
 
 if fixture_out="$(compose exec -T -e LF_UPGRADE_ACTION=seed \

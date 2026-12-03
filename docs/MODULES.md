@@ -96,9 +96,13 @@ table names and does not infer or recreate old invoice payment relationships.
 If an upgrade check fails, restore the matched database and original app
 versions, not a partial schema. The disposable restoration rehearsal is
 described in [testing](TESTING.md); it is a qualification runbook with an
-opt-in disposable script (`LF_UPGRADE_SCENARIO=restore` in
-`tests/ci/upgrade-import.sh`), not a production backup procedure or a
-certification.
+disposable script in `tests/ci/upgrade-import.sh`: it runs explicitly with
+`LF_UPGRADE_SCENARIO=restore` and is chained after the `saas` scenario (opt out
+with `LF_UPGRADE_RESTORE=no`) on SQLite, PostgreSQL and MariaDB. An engine
+counts as verified for restore only when its recorded run shows
+`RESTORE-EVIDENCE` (job log and step summary); any other engine is an explicit
+`UNSUPPORTED` combination. It is not a production backup procedure, a
+certification or an activation.
 An issued invoice without a verified
 obligation link must be reconciled before payment allocation.
 
