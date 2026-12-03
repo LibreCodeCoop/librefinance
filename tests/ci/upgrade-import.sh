@@ -80,6 +80,7 @@ cleanup() {
   rc=$?
   trap - EXIT INT TERM
   if [ "$rc" -ne 0 ]; then
+    if [ -z "$first_error" ] && [ -s "$first_error_file" ]; then first_error="$(head -n1 "$first_error_file")"; fi
     echo "FAIL: synthetic $LF_UPGRADE_SCENARIO upgrade; inspect the preceding first error." >&2
     if [ -n "$first_error" ]; then echo "FIRST ERROR: $first_error" >&2; fi
     compose ps || true
@@ -99,18 +100,26 @@ cleanup() {
   if [ -n "$restore_config" ]; then rm -rf -- "$restore_config" || true; fi
   if [ -n "$restore_scratch" ]; then rm -rf -- "$restore_scratch" || true; fi
   rm -rf -- "$LF_UPGRADE_CONFIG_DIR" || true
+  rm -f -- "$first_error_file" || true
   exit "$rc"
 }
 first_error=''
+# The ERR trap also fires inside command substitutions (set -E), whose variable changes are lost
+# to the parent shell: keep the record in a private file so the first failure always survives.
+first_error_file="$(mktemp /tmp/lf-first-error.XXXXXX)"
 # Record the first failing command (line and command text) so the cleanup report can name it.
 # Command text may expand variables only inside already-quoted synthetic arguments; secrets are redacted.
+# The record goes to the file only, never to stdout, so captured snapshots stay unchanged.
 record_first_error() {
-  local rc=$? line="$1"
-  if [ -z "$first_error" ]; then
-    first_error="line $line exited $rc: ${BASH_COMMAND//$LF_TEST_PASSWORD/***}"
-    first_error="${first_error//$LF_TEST_DB_ROOT_PASSWORD/***}"
-    first_error="${first_error//$LF_TEST_ADMIN_PASSWORD/***}"
-    first_error="${first_error//$LF_TEST_USER_PASS/***}"
+  local rc=$? line="$1" record
+  if [ ! -s "$first_error_file" ]; then
+    record="line $line exited $rc: ${BASH_COMMAND//$LF_TEST_PASSWORD/***}"
+    record="${record//$LF_TEST_DB_ROOT_PASSWORD/***}"
+    record="${record//$LF_TEST_ADMIN_PASSWORD/***}"
+    record="${record//$LF_TEST_USER_PASS/***}"
+    if [ -n "$restore_password" ]; then record="${record//$restore_password/***}"; fi
+    if [ -n "$restore_root_password" ]; then record="${record//$restore_root_password/***}"; fi
+    printf '%s\n' "$record" > "$first_error_file" 2>/dev/null || true
   fi
 }
 trap 'record_first_error $LINENO' ERR
@@ -323,6 +332,15 @@ if [ "$saas_flow" = yes ]; then
   restore_project="lf-restore-copy-$$"
   test "$restore_project" != "$COMPOSE_PROJECT_NAME"
   compose_restore up -d --wait
+  # `--wait` returns once the container runs; its entrypoint may still be syncing the source tree and
+  # inspecting config/. Writing the restored files into that window races the entrypoint, so wait
+  # until Apache reports it is serving (the entrypoint has then finished).
+  restore_ready=no
+  for attempt in $(seq 1 30); do
+    if compose_restore logs --no-color nextcloud 2>&1 | grep -q 'resuming normal operations'; then restore_ready=yes; break; fi
+    sleep 2
+  done
+  test "$restore_ready" = yes
   compose_restore exec -T --user root nextcloud chown -R www-data:www-data /var/www/html/config /var/www/html/data
   compose_restore exec -T --user root nextcloud tar -C /var/www/html -xf - < "$restore_scratch/data.tar"
   compose_restore exec -T --user root nextcloud sh -c 'cat > /var/www/html/config/config.php' < "$restore_scratch/config.php"
@@ -350,6 +368,33 @@ if ($engine !== "sqlite") { $CONFIG["dbpassword"] = getenv("RESTORE_DB_PASSWORD"
 file_put_contents("/var/www/html/config/config.php",
     "<?php\n\$CONFIG = " . var_export($CONFIG, true) . ";\n");
 '
+  # A per-database dump carries no cluster roles or credential state: set the restored role's secret
+  # explicitly, then prove a real authenticated connection from the copy before any occ command.
+  case "$LF_TEST_DATABASE" in
+    pgsql) printf "ALTER ROLE nextcloud WITH LOGIN PASSWORD '%s';\n" "$restore_password" \
+      | compose_restore exec -T -e PGPASSWORD="$restore_password" db psql -q -o /dev/null -U nextcloud -d nextcloud -v ON_ERROR_STOP=1 ;;
+    mariadb) printf "ALTER USER 'nextcloud'@'%%' IDENTIFIED BY '%s';\nFLUSH PRIVILEGES;\n" "$restore_password" \
+      | compose_restore exec -T -e MYSQL_PWD="$restore_root_password" mariadb mariadb -u root ;;
+  esac
+  if [ "$LF_TEST_DATABASE" != sqlite ]; then
+    restore_db_ok=no
+    for attempt in $(seq 1 15); do
+      if compose_restore exec -T --user www-data -e RESTORE_DB_ENGINE="$LF_TEST_DATABASE" \
+        -e RESTORE_DB_PASSWORD="$restore_password" nextcloud php -r '
+$e = getenv("RESTORE_DB_ENGINE");
+$dsn = $e === "pgsql" ? "pgsql:host=db;dbname=nextcloud" : "mysql:host=mariadb;dbname=nextcloud";
+try { new PDO($dsn, "nextcloud", getenv("RESTORE_DB_PASSWORD"), [PDO::ATTR_TIMEOUT => 5]); exit(0); }
+catch (Throwable $t) { fwrite(STDERR, "authenticated connection failed (SQLSTATE " . $t->getCode() . ")\n"); exit(1); }'; then
+        restore_db_ok=yes; break
+      fi
+      sleep 2
+    done
+    if [ "$restore_db_ok" != yes ]; then
+      echo 'FAIL: restored instance cannot authenticate to its isolated database' >&2
+      exit 1
+    fi
+    echo 'PASS: restored instance authenticates to its isolated database'
+  fi
   # occ may print notices before the value (e.g. limited-command warnings); keep only the last line.
   # Read config.php directly: `occ config:system:get` exits 1 silently on a copy that is still settling.
   restored_datadir="$(compose_restore exec -T --user www-data nextcloud php -r '
@@ -359,7 +404,15 @@ echo $CONFIG["datadirectory"] ?? "";' | tr -d '\r' | tail -n1)" || restored_data
     echo "FAIL: restored copy does not use its own data directory (got: $restored_datadir)" >&2
     exit 1
   fi
-  compose_restore exec -T --user www-data nextcloud php occ upgrade
+  # The restored copy may still be settling (maintenance flag, caches): retry like the saas upgrade does.
+  restore_upgraded=no
+  for attempt in 1 2 3 4 5 6; do
+    compose_restore exec -T --user www-data nextcloud php occ maintenance:mode --off || true
+    if compose_restore exec -T --user www-data nextcloud php occ upgrade; then restore_upgraded=yes; break; fi
+    echo "restored copy: occ upgrade attempt $attempt did not complete; retrying" >&2
+    sleep 10
+  done
+  test "$restore_upgraded" = yes
   compose_restore exec -T --user www-data nextcloud php occ maintenance:mode --off
 
   # (4) independent verification of the restored instance.
