@@ -189,6 +189,75 @@ totals and references never combine across companies. The extractor and
 destination owners must still verify version-specific behavior against an
 observed synthetic export before any mapping is marked supported.
 
+### Classification of the observed 3.3.2 profile
+
+The fixture's `observed.classification` records one classification per matrix
+resource using the [mapping vocabulary](MIGRATION-MAPPING-V1.md)
+(`complete`, `preserve-only`, `unavailable`, `excluded`, `unresolved`). It adds
+no mapping authority: **no resource is `complete`**, because that requires a
+destination planner to verify it. Lifecycle and relation values come only from
+the observed synthetic rows; the test checks that relations equal the
+references the fixture inventory emits. Identity is the namespaced
+`<instance>:<company>:<resource>:<id>`, or `unresolved` where no native ID was
+observed.
+
+| Resource | Classification | Lifecycle (observed) | Relations | Destination |
+| --- | --- | --- | --- | --- |
+| companies | preserve-only | `enabled` field only | none | workspace identity, no creation |
+| currencies | preserve-only | `enabled` field only | none | #44 |
+| accounts | unresolved | type `bank` | none | accounting core |
+| categories | unresolved | types other/income/expense/item/direct_cost | none | accounting/catalog core |
+| items | unresolved | `enabled` field only | categories | catalog |
+| contacts | unresolved | customer, vendor | none | accounting/catalog core |
+| transactions | unresolved | income, expense | accounts, categories, contacts, bills (`document_id`) | #46/#47 |
+| bills | unresolved | status `partial` | categories, contacts | #46 |
+| bill_lines | unresolved | follows the parent bill | bills, items | #46 |
+| payments | unresolved | expense linked by `document_id` | bills | #46 |
+| invoices | unresolved | none observed (empty; synthetic create returned HTTP 403) | none | #46, no layout claimed |
+| taxes, transfers, reconciliations | unresolved | none observed (empty) | none | no layout claimed |
+| reports, attachments, fiscal_artifacts | unavailable | not observed | none | #48/#67, #49/#61 |
+| extension.example | unresolved | not observed | none | #49/#66, preserve-only |
+
+**Manual export versus REST.** The manual CSV/XLSX export is a different channel
+from the REST JSON above. The fixture keeps it as a separate `manualExport`
+record with `observed: false` and `layoutVerified: false`; REST field names are
+not manual export column names, and no manual layout is claimed.
+
+### Operations and non-actions per resource
+
+Native operations are only those that make sense for an observed resource; an
+empty list means no layout was observed. Every resource has explicit non-actions
+for historical and fiscal data.
+
+| Resource | Native operations | Non-actions |
+| --- | --- | --- |
+| companies | view | no creation/overwrite from source; no change of historical or fiscal identity |
+| currencies | view | no rewrite of historical amounts or rates; no implicit conversion |
+| accounts | view; inspect opening/current balance as evidence | no balance rewrite; no inferred postings |
+| categories | view; correct an authorized draft mapping | no retyping of categories used by posted facts |
+| items | view; correct an authorized draft catalog entry | no price rewrite of historical documents |
+| contacts | view; correct an authorized draft | no automatic counterparty creation |
+| transactions | view; inspect identity; allocate a payment; reconcile evidence | no payment execution; no edit of posted amounts or dates; no inferred postings |
+| bills | view; correct an authorized draft; allocate a payment | no edit of issued/posted data or status history; no fiscal transmission |
+| bill_lines | view; correct an authorized draft | no edit of lines of issued/posted bills; no historical price rewrite |
+| payments | view; allocate a payment; reconcile evidence | no payment execution; no edit of posted amounts or dates |
+| invoices, taxes, transfers, reconciliations | none (no layout observed) | no layout or lifecycle claim; no issuance, recalculation, inferred postings, fiscal transmission or cancellation |
+| reports | none (not observed) | no availability claim; no qualified historical calculations |
+| attachments, fiscal_artifacts, extension.example | none (not observed) | no availability claim; no fiscal transmission, cancellation or signing; no invented module format; no inferred write |
+
+### Blockers (documented, not fabricated)
+
+No observed synthetic export exists for: invoice fields and lifecycle, taxes,
+transfers and reconciliation layouts, reports, attachments, fiscal artifacts, or
+the manual spreadsheet export. No parity is claimed for them.
+
+**Handoff.** Extractor owners: emit only the observed resources with the
+namespaced identity and neutral resource names, keep unknown fields
+preserve-only, and request a new observation before adding any blocker resource
+above. Destination owners: treat every `unresolved` entry as requiring planner
+verification before `complete`; the operations and non-actions above are
+required server-side by workspace capability.
+
 ## Portable financial content
 
 The separate [neutral financial interchange contract](ADR-0006-neutral-financial-interchange.md)

@@ -366,6 +366,78 @@ check('observed controls equal the stated seed-input values per company, never c
     && $obs['instances']['synthetic-beta:1']['controls']['netMinor'] === 7231
     && $obs['instances']['synthetic-alpha:1']['controls']['billOutstandingMinor'] === 550
     && $obs['instances']['synthetic-beta:1']['controls']['billOutstandingMinor'] === 1050);
+// Classification, per-resource operations and the manual-export distinction (#193).
+$vocabulary = ['complete', 'preserve-only', 'unavailable', 'excluded', 'unresolved'];
+$cls = $obs['classification'];
+check('every matrix resource has exactly one classification from the allowed vocabulary',
+    array_keys($cls) === array_keys($obs['matrix'])
+    && array_filter($cls, static fn(array $c): bool => !in_array($c['classification'], $vocabulary, true)) === []);
+check('observed-empty and unverified resources are never supported or complete',
+    array_filter($obs['matrix'], static fn(array $r, string $k): bool => $r['status'] !== 'observed-rows'
+        && (in_array($cls[$k]['classification'], ['complete', 'supported'], true)
+            || !in_array($cls[$k]['classification'], ['unresolved', 'unavailable'], true)
+            || $cls[$k]['identity'] !== 'unresolved' || $cls[$k]['requiredFields'] !== []
+            || $cls[$k]['lifecycle'] !== [] || $cls[$k]['relations'] !== []), ARRAY_FILTER_USE_BOTH) === []
+    && array_filter($cls, static fn(array $c): bool => $c['classification'] === 'complete'
+        || $c['classification'] === 'supported') === []
+    && str_contains($cls['invoices']['evidence'], 'HTTP 403')
+    && str_contains($cls['invoices']['destination'], 'no layout or lifecycle is claimed')
+    && $cls['companies']['classification'] === 'preserve-only'
+    && $cls['currencies']['classification'] === 'preserve-only');
+$emitted = [];
+foreach ($observedSource()->collections as $key => $list) {
+    if (!str_contains($key, '/')) {
+        continue;
+    }
+    $resource = substr($key, strpos($key, '/') + 1);
+    $emitted[$resource] ??= [];
+    foreach ($list as $row) {
+        foreach ($row['references'] ?? [] as $reference) {
+            $emitted[$resource][$reference['resource']] = true;
+        }
+    }
+}
+$resourceFields = static fn(string $r): array => $r === 'payments' ? $obs['matrix']['transactions']['fields']
+    : $obs['matrix'][$r]['fields'];
+$rowsOk = true;
+foreach ($obs['matrix'] as $resource => $m) {
+    if ($m['status'] !== 'observed-rows') {
+        continue;
+    }
+    $c = $cls[$resource];
+    $related = $c['relations'];
+    $expected = array_keys($emitted[$resource] ?? []);
+    sort($related);
+    sort($expected);
+    $rowsOk = $rowsOk && in_array($c['classification'], ['unresolved', 'preserve-only'], true)
+        && $c['requiredFields'] !== [] && array_diff($c['requiredFields'], $resourceFields($resource)) === []
+        && $c['lifecycle'] !== [] && is_array($c['artifacts'])
+        && str_contains($c['identity'], '<instanceLabel>:<nativeCompanyId>:')
+        && str_contains($c['evidence'], 'https://akaunting.com/hc/docs/')
+        && $c['destination'] !== ''
+        && ($resource === 'payments' ? in_array('bills', $related, true) : $related === $expected);
+}
+check('observed-rows resources carry required fields, lifecycle, relations matching the emitted references, and public evidence',
+    $rowsOk && $cls['bills']['lifecycle'] === ['status=partial']
+    && $cls['transactions']['lifecycle'] === ['type=income', 'type=expense']
+    && $cls['payments']['relations'] === ['bills']
+    && in_array('document_id', $obs['matrix']['transactions']['fields'], true));
+check('operations cover every matrix resource with non-empty non-actions',
+    array_diff(array_keys($obs['matrix']), array_keys($obs['operations'])) === []
+    && array_filter($obs['operations'], static fn(array $o): bool => $o['non'] === []) === []
+    && array_filter(['taxes', 'transfers', 'reconciliations', 'reports', 'attachments', 'fiscal_artifacts',
+        'extension.example'], static fn(string $r): bool => $obs['operations'][$r]['native'] !== []) === []);
+check('manual spreadsheet export stays a separate unobserved record',
+    $obs['manualExport']['observed'] === false && $obs['manualExport']['layoutVerified'] === false
+    && $obs['manualExport']['classification'] === 'unresolved'
+    && !isset($obs['matrix']['manualExport']) && !isset($cls['manualExport'])
+    && str_contains($obs['manualExport']['evidence'], 'https://akaunting.com/hc/docs/'));
+check('instances keep separate control totals and zero counts for observed-empty resources',
+    array_keys(array_filter($obs['instances'], static fn(array $d): bool => $d['controls'] === [])) === []
+    && $obs['instances']['synthetic-alpha:1']['controls'] !== $obs['instances']['synthetic-beta:1']['controls']
+    && array_filter($obs['matrix'], static fn(array $r, string $k): bool => $r['status'] === 'observed-empty'
+        && array_filter($obs['instances'], static fn(array $d): bool => $d['counts'][$k] !== 0) !== [],
+        ARRAY_FILTER_USE_BOTH) === []);
 // Bill-line identity is <instance>:<company>:bill_lines:<native line id>; the bill link stays a reference.
 $lineIdentity = $observedSource();
 foreach ($obs['instances'] as $workspace => $data) {
