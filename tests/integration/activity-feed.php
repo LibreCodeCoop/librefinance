@@ -57,6 +57,25 @@ $t->record('only journal affects booked cash', $map['journal']['countsAsCash'] =
         && $map['obligation']['countsAsCash'] === false
         && $map['obligation']['amountMinor'] === 15000,
     'cash != imported evidence != future due');
+// Native OpenAPI contract (#184): source-specific optional fields and
+// nullable links keep exactly the documented types.
+$t->record('activity item scalar types match the documented contract',
+    is_int($map['journal']['sourceId']) && $map['journal']['accountId'] === $bank
+        && $map['journal']['obligationId'] === null && $map['journal']['invoiceId'] === null
+        && $map['journal']['reversal'] === false
+        && !array_key_exists('totalMinor', $map['journal'])
+        && is_int($map['obligation']['obligationId']) && $map['obligation']['accountId'] === null
+        && $map['obligation']['invoiceId'] === null && $map['obligation']['totalMinor'] === 15000
+        && $map['obligation']['paidMinor'] === 0 && is_string($map['obligation']['reference'])
+        && !array_key_exists('reversal', $map['obligation'])
+        && $map['statement']['accountId'] === $bank && $map['statement']['obligationId'] === null
+        && !array_key_exists('reference', $map['statement']),
+    'journal, obligation and statement items', $map);
+$other = $t->check('create second activity workspace', $a, 'POST', '/spaces',
+    ['name' => 'Synthetic activity isolation ' . $nonce, 'kind' => 'personal', 'currency' => 'BRL'], 201);
+$t->check('account of another workspace never leaks activity', $a, 'GET',
+    '/spaces/' . (int)$other['id'] . '/activity?accountId=' . $bank, null, 200,
+    static fn(array $v): bool => ($v['items'] ?? null) === [] && array_key_exists('nextCursor', $v) && $v['nextCursor'] === null);
 $t->check('bank filter excludes unassigned future obligations', $a,'GET',
     $base.'/activity?accountId='.$bank.'&search='.$nonce,null,200,
     static fn(array $v):bool=>count($v['items']??[])===2

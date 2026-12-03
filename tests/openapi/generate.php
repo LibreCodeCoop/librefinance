@@ -73,9 +73,9 @@ $writeForms = [
     'librefinance:account#update' => 'name:s!,active:b,bankDetails:object',
     'librefinance:category#create' => 'code:s!,name:s!,kind:s!,parentId:i,accountId:i,color:s',
     'librefinance:category#update' => 'name:s!,color:s!,active:b',
-    'librefinance:dimension#create' => 'code:s!,label:s!',
-    'librefinance:dimension#createValue' => 'code:s!,label:s!,parentId:nullableId,effectiveFrom:date,effectiveTo:date',
-    'librefinance:dimension#revise' => 'label:s!,expectedRevision:i!,parentId:nullableId',
+    'librefinance:dimension#create' => 'code:s!,label:s!,spaceId:i',
+    'librefinance:dimension#createValue' => 'code:s!,label:s!,parentId:nsid,effectiveFrom:ns,effectiveTo:ns',
+    'librefinance:dimension#revise' => 'label:s!,expectedRevision:i!,parentId:nsid',
     'librefinance:dimension#archive' => 'archived:b!,expectedRevision:i!',
     'librefinance:dimension#archiveDefinition' => 'archived:b!,expectedRevision:i!',
      'librefinance:company#create' => 'legalName:s!,country:s!,taxId:s,tradeName:s,municipalRegistration:s,stateRegistration:s,customFields:object,profile:object',
@@ -106,15 +106,20 @@ $writeForms = [
     'librefinance:tax#create' =>
         'code:s!,label:s!,country:s!,region:s,kind:s!,rateBps:i!,inclusive:b!,validFrom:date!,validThrough:date,sourceRef:s!',
     'librefinance:invoice#create' =>
-        'number:s!,kind:s!,contactId:i!,issueOn:date!,dueOn:date!,country:s!,region:s,lines:array!,customFields:object',
+        'number:s!,kind:s!,contactId:i!,issueOn:date!,dueOn:date!,country:s!,region:ns,lines:array!,customFields:object',
+    'librefinance:invoice#update' =>
+        'expectedVersion:i!,contactId:i!,issueOn:date!,dueOn:date!,country:s!,region:ns,lines:array!,customFields:object',
     'librefinance:paymentWorkflow#invoice' =>
         'bankAccountId:i!,counterAccountId:i!,amountMinor:i!,paidOn:date!,operationKey:s!',
     'librefinance:paymentWorkflow#obligation' =>
         'bankAccountId:i!,counterAccountId:i!,amountMinor:i!,paidOn:date!,operationKey:s!',
     'librefinance:paymentWorkflow#existing' =>
         'bankAccountId:i!,journalId:i!,amountMinor:i!,paidOn:date!,operationKey:s!',
+    'librefinance:invoice#issue' => 'expectedVersion:i',
     'librefinance:invoice#allocate' =>
         'journalId:i!,bankAccountId:i!,amountMinor:i!',
+    'librefinance:invoice#recordOriginIdentity' =>
+        'sourceNamespace:s!,sourceCompany:s!,resource:s!,sourceRecordId:s!',
     'librefinance_nfse:draft#create' =>
         'operationKey:s!,issuerCnpj:s!,municipalityCode:s!,competence:date!,serviceCode:s!,description:s!,amountMinor:i!,companyId:i',
     'librefinance:import#preview' => 'exportJson:s!',
@@ -139,7 +144,6 @@ $noBody = [
     'librefinance:savedReport#deletePermanently',
     'librefinance:journal#reverse',
     'librefinance:obligation#cancel',
-    'librefinance:invoice#issue',
 ];
 $query = [
     'librefinance:saasWorkspace#index' => 'afterId:i',
@@ -195,8 +199,10 @@ $query = [
     'librefinance:banking#index' => 'bankAccountId:i,status:s,afterId:i,from:date,through:date',
     'librefinance:reconciliation#candidates' => 'windowDays:i,afterId:i',
     'librefinance:tax#index' => 'afterId:i',
+    'librefinance:invoice#remove' => 'expectedVersion:i!',
     'librefinance:invoice#index' => 'afterId:i,kind:s,status:s,issueFrom:date,issueThrough:date',
-    'librefinance:invoice#duplicateCandidates' => 'invoiceId:i,kind:s,contactId:i,reference:s,issueOn:date,totalMinor:s,afterId:i',
+    'librefinance:invoice#duplicateCandidates' => 'invoiceId:i,kind:s,contactId:i,reference:s,issueOn:date,totalMinor:s,afterId:i,sourceNamespace:s,sourceCompany:s,resource:s,sourceRecordId:s',
+    'librefinance:invoice#originIdentities' => 'sourceNamespace:s!,sourceCompany:s!,resource:s!,sourceRecordId:s!',
     'librefinance_nfse:draft#index' => 'afterId:i',
 ];
 $descriptions = [
@@ -205,7 +211,7 @@ $descriptions = [
     'librefinance:dimension#values' => 'Bounded keyset lookup of one definition\'s values with stable string IDs and display labels. Archived values are omitted unless includeArchived is true. Requires categories.read.',
     'librefinance:dimension#createValue' => 'Requires categories.manage. Creates a value with optional parent and inclusive effective dates; rejects cycles, duplicate stable codes, archived parents and parents of another definition or workspace.',
     'librefinance:dimension#resolve' => 'Typed lookup/validation contract for postings, reports and migration. Without forNewFact any existing value resolves, so historical facts stay valid. With forNewFact (requires categories.use) archived, archived-ancestor or ineffective (onDate) values are rejected. Persists nothing; no allocations.',
-    'librefinance:dimension#revise' => 'Requires categories.manage. Revision-guarded relabel and/or reparent; the stable ID and code never change and no value can be deleted. Omitting parentId keeps the current parent; moving a value to the top level requires an explicit null parentId in the JSON body. Stale revision returns 409.',
+    'librefinance:dimension#revise' => 'Requires categories.manage. Revision-guarded relabel (label is required) with an optional reparent; the stable ID and code never change and no value can be deleted. Omitting parentId keeps the current parent; moving a value to the top level requires an explicit null parentId in the JSON body. Stale revision returns 409.',
     'librefinance:dimension#archiveDefinition' => 'Requires categories.manage. Revision-guarded archive or restore of a definition; it is never deleted and its values stay resolvable for referenced facts, but values cannot be added or changed and forNewFact validation is rejected (dimension_definition_archived) until restored.',
     'librefinance:dimension#archive' => 'Requires categories.manage. Revision-guarded archive or restore; archived values remain resolvable for referenced historical facts.',
     'librefinance:rateHistory#index' => 'Read-only scoped rate history. For dated selection supply sourceCurrency, targetCurrency and asOf together; optional sourceType. Returns all eligible immutable candidates in ID cursor order, never chooses a rate.',
@@ -258,6 +264,10 @@ $descriptions = [
     'librefinance:ai#analyze' => 'TaskProcessing: only aggregate totals, read-only, requires human consent; provider may be external.',
     'librefinance:invoice#duplicateCandidates' => 'Read-only advisory candidates in an authorized workspace, kind, party and currency. Match an explicit normalized reference or exact total and issue date within three calendar days; use invoiceId alone to derive evidence from an existing document. Never treats a reference as an origin identity or modifies documents. Returns incomplete evidence separately from no candidate.',
     'librefinance:invoice#issue' => 'Internal commercial issue status only. This is NOT a fiscal authorization.',
+    'librefinance:invoice#recordOriginIdentity' => 'Capability invoice.manage. Atomically and idempotently record one verified origin identity (namespace, company, resource, record ID) for a document of this workspace. Replaying the same mapping returns 200; mapping the identity elsewhere is a 409 conflict. Never merges or modifies documents.',
+    'librefinance:invoice#originIdentities' => 'Capability invoice.read. Exact match by the complete origin identity inside this workspace only. A miss returns 404 and never reveals other workspaces.',
+    'librefinance:invoice#update' => 'Draft-only revisioned correction; number, kind and ID never change. Totals are recomputed from validated lines and a stale expectedVersion returns 409 invoice_concurrent_change before any write. Issued documents are refused with invoice_not_draft.',
+    'librefinance:invoice#remove' => 'Draft-only revisioned removal from the active worklist. The row is kept as an audited tombstone (status removed) with its ID and number; nothing is physically deleted. Refused with invoice_not_draft for issued documents and invoice_has_dependents when obligation, allocation, journal or settlement evidence exists.',
     'librefinance:space#rename' => 'Only the owner may rename an active finance space.',
     'librefinance:space#archive' => 'Owner-only reversible archival. Preserves all accounting records and suspends other access.',
     'librefinance:space#restore' => 'Owner-only restore of an archived finance space and its historical records.',
@@ -292,7 +302,7 @@ $parse = static function (string $schema): array {
             'ns' => ['type' => ['string', 'null']],
             'ni' => ['type' => ['integer', 'null']],
             'sid' => ['type' => ['string', 'integer']],
-            'nullableId' => ['type' => ['integer', 'null'], 'minimum' => 1],
+            'nsid' => ['type' => ['string', 'integer', 'null']],
             'b' => ['type' => 'boolean'],
             'date' => ['type' => 'string', 'format' => 'date'],
             'array' => ['type' => 'array', 'items' => ['type' => 'object']],
@@ -303,6 +313,9 @@ $parse = static function (string $schema): array {
         if (in_array($name, ['spaceId', 'accountId', 'journalId', 'amountMinor',
             'beforeId', 'afterId', 'taskId'], true)) {
             $value['minimum'] = $name === 'amountMinor' ? 0 : 1;
+        }
+        if ($name === 'expectedVersion') {
+            $value['minimum'] = 0; // Revision 0 is valid; negatives are 422 invalid_expected_version.
         }
         if (in_array($name, ['salePriceMinor', 'purchasePriceMinor'], true)) {
             $value['minimum'] = 0;
@@ -820,6 +833,7 @@ foreach ($apps as $app) {
                 'librefinance:module#toggle',
                 'librefinance:fiscalPeriod#prepareYear',
                 'librefinance:fiscalPeriod#reopenYear',
+                'librefinance:invoice#issue',
             ], true) => '200',
             $method === 'post' && $body !== null => '201',
             default => '200',
@@ -852,7 +866,7 @@ foreach ($apps as $app) {
         if ($body !== null) {
             $fields = $parse($body);
             $operation['requestBody'] = [
-                'required' => true,
+                'required' => $key !== 'librefinance:invoice#issue',
                 'content' => ['application/json' => [
                     'schema' => ['type' => 'object',
                         'properties' => $fields['properties'],
@@ -877,6 +891,13 @@ foreach ($apps as $app) {
                 'required' => true, 'schema' => ['type' => 'string', 'const' => 'true'],
             ];
             $operation['x-read-only-tools'] = true;
+        }
+        if ($key === 'librefinance:invoice#recordOriginIdentity') {
+            // Replay of an identical mapping is a successful 200; creation stays 201.
+            $operation['responses']['200'] = [
+                'description' => 'Identical mapping already recorded (replay); nothing created',
+                'content' => $operation['responses'][$resultCode]['content'],
+            ];
         }
         if ($key === 'librefinance:ai#analyze') {
             $operation['responses']['503'] = [

@@ -126,11 +126,11 @@ $expect('NUL byte in revised label rejected',
 $expect('boundary NUL byte in definition label rejected',
     static fn()=>$dim->createDimensionDefinition($id,'NULBD_'.$tag,"Project\0"),'dimension_invalid_label');
 $expect('boundary NUL byte in definition code rejected',
-    static fn()=>$dim->createDimensionDefinition($id,"NULBC_".$tag."\0",'Project'),'dimension_invalid_label');
+    static fn()=>$dim->createDimensionDefinition($id,"NULBC_".$tag."\0",'Project'),'dimension_invalid_code');
 $expect('boundary NUL byte in value label rejected',
     static fn()=>$dim->createDimensionValue($id,$defId,'NULBV_'.$tag,"\0Label"),'dimension_invalid_label');
 $expect('boundary NUL byte in value code rejected',
-    static fn()=>$dim->createDimensionValue($id,$defId,"NULBVC_".$tag."\0",'Label'),'dimension_invalid_label');
+    static fn()=>$dim->createDimensionValue($id,$defId,"NULBVC_".$tag."\0",'Label'),'dimension_invalid_code');
 $expect('boundary NUL byte in revised label rejected',
     static fn()=>$dim->reviseDimensionValue($id,(int)$root['id'],"Root\0",null,1),'dimension_invalid_label');
 $t->record('rejected NUL label leaves value revision and label unchanged',
@@ -139,6 +139,11 @@ $t->record('rejected NUL label leaves value revision and label unchanged',
 
 $otherDef=$dim->createDimensionDefinition($id,'FUND_'.$tag,'Funding');
 $otherValue=$dim->createDimensionValue($id,(int)$otherDef['id'],'FUND1_'.$tag,'Fund one');
+$sameCode=$dim->createDimensionValue($id,(int)$otherDef['id'],'ROOT_'.$tag,'Same code, other definition');
+$t->record('same value code allowed under a different definition with a distinct id',
+    $sameCode['code']==='ROOT_'.$tag && $sameCode['id']!==$root['id'],'scoped per definition');
+$expect('duplicate value code within the same other definition rejected',
+    static fn()=>$dim->createDimensionValue($id,(int)$otherDef['id'],'root_'.$tag,'Dup'),'dimension_duplicate_code');
 $expect('parent from another definition rejected',
     static fn()=>$dim->createDimensionValue($id,$defId,'X1_'.$tag,'X',(int)$otherValue['id']),'dimension_foreign_parent');
 $as($b);
@@ -195,6 +200,8 @@ $t->record('restore returns value to selectable',
     $restored['status']==='active' && $dim->resolveDimensionValue($id,$defId,(int)$kid['id'],true)['selectable']===true,'restored');
 $expect('value outside effective range rejected for new facts',
     static fn()=>$dim->resolveDimensionValue($id,$defId,(int)$kid['id'],true,'2027-01-01'),'dimension_value_not_effective');
+$t->record('forNewFact without onDate does not check effectiveness',
+    $dim->resolveDimensionValue($id,$defId,(int)$kid['id'],true)['selectable']===true,'no date, no effectiveness check');
 $expect('invalid cursor rejected',static fn()=>$dim->listDimensionValues($id,$defId,-1),'invalid_cursor');
 $t->record('definition lookup is bounded and scoped',
     count($dim->listDimensionDefinitions($id)['definitions'])===2,'listed');
@@ -229,6 +236,10 @@ $t->check('http definition create rejects body spaceId conflicting with URL',$a,
 $t->check('http definition create accepts body spaceId equal to URL',$a,'POST',$base.'/dimensions',
     ['spaceId'=>$id,'code'=>'HTTPSAME_'.$tag,'label'=>'Same workspace'],201,
     static fn(array $v):bool=>is_string($v['id']??null));
+$t->check('http value create requires code',$a,'POST',$base.'/dimensions/'.$hdId.'/values',
+    ['label'=>'Missing code'],422,static fn(array $v):bool=>($v['error']??null)==='dimension_invalid_code');
+$t->check('http value create requires label',$a,'POST',$base.'/dimensions/'.$hdId.'/values',
+    ['code'=>'HROOT_'.$tag],422,static fn(array $v):bool=>($v['error']??null)==='dimension_invalid_label');
 $hRoot=$t->check('http create root value',$a,'POST',$base.'/dimensions/'.$hdId.'/values',
     ['code'=>'HROOT_'.$tag,'label'=>'Operations'],201);
 $hKid=$t->check('http create child value',$a,'POST',$base.'/dimensions/'.$hdId.'/values',
@@ -243,6 +254,8 @@ $t->check('http reparent cycle rejected',$a,'PUT',$base.'/dimension-values/'.(in
 $t->check('http foreign-definition parent rejected',$a,'POST',$base.'/dimensions/'.$hdId.'/values',
     ['code'=>'HX_'.$tag,'label'=>'X','parentId'=>(int)$otherValue['id']],422,
     static fn(array $v):bool=>($v['error']??null)==='dimension_foreign_parent');
+$t->check('http value revise requires label',$a,'PUT',$base.'/dimension-values/'.(int)$hKid['id'],
+    ['expectedRevision'=>1],422,static fn(array $v):bool=>($v['error']??null)==='dimension_invalid_label');
 $t->check('http relabel keeps stable id and code',$a,'PUT',$base.'/dimension-values/'.(int)$hKid['id'],
     ['label'=>'Renamed logistics','parentId'=>(int)$hRoot['id'],'expectedRevision'=>1],200,
     static fn(array $v):bool=>$v['id']===$hKid['id']&&$v['code']==='HKID_'.$tag&&$v['revision']===2);
@@ -264,6 +277,33 @@ $t->check('http lookup hides archived values',$a,'GET',$base.'/dimensions/'.$hdI
 $t->check('http lookup can include archived values',$a,'GET',
     $base.'/dimensions/'.$hdId.'/values?includeArchived=1',null,200,
     static fn(array $v):bool=>count($v['values']??[])===2);
+$t->check('http includeArchived=False is rejected, not coerced to true',$a,'GET',
+    $base.'/dimensions/'.$hdId.'/values?includeArchived=False',null,422,
+    static fn(array $v):bool=>($v['error']??null)==='dimension_invalid_flag');
+$t->check('http includeArchived=false hides archived values',$a,'GET',
+    $base.'/dimensions/'.$hdId.'/values?includeArchived=false',null,200,
+    static fn(array $v):bool=>count($v['values']??[])===1);
+$t->check('http forNewFact=0 resolves archived value historically',$a,'GET',
+    $base.'/dimensions/'.$hdId.'/values/'.(int)$hKid['id'].'?forNewFact=0',null,200,
+    static fn(array $v):bool=>$v['selectable']===false);
+$t->check('http forNewFact=FALSE is rejected',$a,'GET',
+    $base.'/dimensions/'.$hdId.'/values/'.(int)$hKid['id'].'?forNewFact=FALSE',null,422,
+    static fn(array $v):bool=>($v['error']??null)==='dimension_invalid_flag');
+$t->check('http value resolve rejects body valueId conflicting with URL',$a,'GET',
+    $base.'/dimensions/'.$hdId.'/values/'.(int)$hKid['id'],['valueId'=>(int)$hRoot['id']],422,
+    static fn(array $v):bool=>($v['error']??null)==='dimension_route_parameter_mismatch');
+$t->check('http value resolve rejects body definitionId conflicting with URL',$a,'GET',
+    $base.'/dimensions/'.$hdId.'/values/'.(int)$hKid['id'],['definitionId'=>(int)$hdId+1],422,
+    static fn(array $v):bool=>($v['error']??null)==='dimension_route_parameter_mismatch');
+$t->check('http value list rejects body definitionId conflicting with URL',$a,'GET',
+    $base.'/dimensions/'.$hdId.'/values',['definitionId'=>(int)$hdId+1],422,
+    static fn(array $v):bool=>($v['error']??null)==='dimension_route_parameter_mismatch');
+$t->check('http definition list rejects body spaceId conflicting with URL',$a,'GET',
+    $base.'/dimensions',['spaceId'=>$fid],422,
+    static fn(array $v):bool=>($v['error']??null)==='dimension_route_parameter_mismatch');
+$t->check('http value resolve accepts body ids equal to URL',$a,'GET',
+    $base.'/dimensions/'.$hdId.'/values/'.(int)$hKid['id'],['valueId'=>(int)$hKid['id']],200,
+    static fn(array $v):bool=>$v['id']===$hKid['id']);
 $hDefs=$t->check('http list definitions for revision',$a,'GET',$base.'/dimensions',null,200);
 $hRev=0;
 foreach ($hDefs['definitions'] as $candidateDef) { if ($candidateDef['id']===$hdId) { $hRev=(int)$candidateDef['revision']; } }
@@ -312,7 +352,7 @@ try {
 // Resolve the inner schema-capable connection through the public IDBConnection adapter.
 $connection=\OC::$server->get(\OCP\IDBConnection::class);
 if (method_exists($connection,'getInner')) { $connection=$connection->getInner(); }
-$migration=new \OCA\LibreFinance\Migration\Version002200Date20261202003022();
+$migration=new \OCA\LibreFinance\Migration\Version002300Date20261202235845();
 // Core's own IOutput implementation avoids drift when the interface gains methods.
 $migrationOutput=new \OC\Migration\SimpleOutput(\OC::$server->get(\Psr\Log\LoggerInterface::class),'librefinance');
 $liveSchema=new \OC\DB\SchemaWrapper($connection);
@@ -326,23 +366,42 @@ $columnsOf=static function (\OCP\DB\ISchemaWrapper $s,array $tables): array {
         $table=$s->getTable($n);
         $cols=[];
         foreach ($table->getColumns() as $c) {
-            $cols[$c->getName()]=[$c->getType()->getName(),$c->getNotnull(),$c->getDefault(),$c->getLength(),
-                $c->getPrecision(),$c->getScale(),$c->getAutoincrement()];
+            $type=$c->getType();
+            $cols[$c->getName()]=[$type instanceof \BackedEnum?$type->value:$type->getName(),$c->getNotnull(),$c->getDefault(),$c->getLength(),
+                $c->getPrecision(),$c->getScale(),$c->getAutoincrement(),$c->getUnsigned(),$c->getFixed()];
         }
         ksort($cols);
         $idx=[];
         foreach ($table->getIndexes() as $i) { $idx[]=[$i->getName(),$i->getColumns(),$i->isUnique(),$i->isPrimary()]; }
         sort($idx);
         $fks=[];
-        foreach ($table->getForeignKeys() as $f) { $fks[]=[$f->getLocalColumns(),$f->getForeignTableName(),$f->getForeignColumns()]; }
+        foreach ($table->getForeignKeys() as $f) {
+            // Newer Nextcloud returns wrappers exposing only getName(); read the details from the
+            // underlying DBAL foreign-key constraint they hold.
+            if (!method_exists($f,'getLocalColumns')) {
+                $inner=null;
+                foreach ((new \ReflectionObject($f))->getProperties() as $p) {
+                    $p->setAccessible(true);
+                    $v=$p->isInitialized($f)?$p->getValue($f):null;
+                    if (is_object($v)&&method_exists($v,'getLocalColumns')) { $inner=$v; break; }
+                }
+                if ($inner===null) { throw new \RuntimeException('foreign-key metadata unavailable'); }
+                $f=$inner;
+            }
+            $fks[]=[$f->getName(),$f->getLocalColumns(),$f->getForeignTableName(),$f->getForeignColumns(),
+                method_exists($f,'onDelete')?$f->onDelete():($f->hasOption('onDelete')?$f->getOption('onDelete'):null),
+                method_exists($f,'onUpdate')?$f->onUpdate():($f->hasOption('onUpdate')?$f->getOption('onUpdate'):null)];
+        }
         sort($fks);
         $out[$n]=['columns'=>$cols,'indexes'=>$idx,'foreignKeys'=>$fks];
     }
     ksort($out);
     return $out;
 };
-$allLfTables=array_values(array_filter($liveSchema->getTableNamesWithoutPrefix(),
-    static fn(string $n):bool=>str_starts_with($n,'lf_')));
+// Every financial family (lf, lfr, lfob, lfb, lfi, lfm) plus the two dimension tables.
+$familyTables=static fn(\OCP\DB\ISchemaWrapper $s):array=>array_values(array_filter($s->getTableNamesWithoutPrefix(),
+    static fn(string $n):bool=>preg_match('/^(lf|lfr|lfob|lfb|lfi|lfm)_/',$n)===1));
+$allLfTables=$familyTables($liveSchema);
 $beforeAll=$columnsOf($liveSchema,$allLfTables);
 $before=$columnsOf($liveSchema,$financialTables);
 $t->record('historical financial tables exist alongside dimension tables',
@@ -350,8 +409,32 @@ $t->record('historical financial tables exist alongside dimension tables',
 // Re-running on the current schema is a no-op (idempotent, guarded by hasTable).
 $rerun=$migration->changeSchema($migrationOutput,static fn()=>$liveSchema,[]);
 $t->record('migration is idempotent on an already migrated schema',
-    $rerun!==null&&$columnsOf($rerun,array_values(array_filter($rerun->getTableNamesWithoutPrefix(),
-        static fn(string $n):bool=>str_starts_with($n,'lf_'))))===$beforeAll,'unchanged');
+    $rerun!==null&&$columnsOf($rerun,$familyTables($rerun))===$beforeAll,'unchanged');
+// Negative control: the snapshot must detect an FK re-created with the same name but a different ON DELETE rule.
+// The live schema has no foreign keys, so the control builds its own synthetic self-referencing key
+// in memory (nothing is written to the database).
+$fkTable=$financialTables[0]??null;
+$fkColumn=null;
+if ($fkTable!==null) {
+    $pk=$liveSchema->getTable($fkTable)->getPrimaryKey();
+    $fkColumn=$pk!==null?($pk->getColumns()[0]??null):null;
+}
+$t->record('foreign-key control has a financial table with a primary-key column',$fkTable!==null&&$fkColumn!==null,'present');
+if ($fkTable!==null&&$fkColumn!==null) {
+    $withRule=static function (string $rule) use ($connection,$fkTable,$fkColumn) {
+        $s=new \OC\DB\SchemaWrapper($connection);
+        $tbl=$s->getTable($fkTable);
+        $tbl->addForeignKeyConstraint($tbl->getName(),[$fkColumn],[$fkColumn],['onDelete'=>$rule],'lf_synthetic_fk_ctl');
+        return $s;
+    };
+    $cascadeA=$withRule('CASCADE');
+    $cascadeB=$withRule('CASCADE');
+    $setNull=$withRule('SET NULL');
+    $t->record('foreign-key snapshot detects a changed ON DELETE rule',
+        $columnsOf($setNull,$financialTables)!==$columnsOf($cascadeA,$financialTables),'differs');
+    $t->record('identical synthetic foreign keys give equal snapshots',
+        $columnsOf($cascadeA,$financialTables)===$columnsOf($cascadeB,$financialTables),'equal');
+}
 // Simulate a pre-migration schema by dropping only the dimension tables in memory.
 $historical=new \OC\DB\SchemaWrapper($connection);
 $historical->dropTable('lf_dim_values');

@@ -75,6 +75,7 @@ async function save() {
 
 // ---- Organizational dimensions: stable IDs/codes are identity, labels are display only ----
 const dimDefinitions = ref([])
+const dimPinnedDefinition = ref(null)
 const dimSelected = ref('')
 const dimValues = ref([])
 const dimNextAfterId = ref(null)
@@ -87,16 +88,31 @@ const dimDefinitionForm = ref({ code: '', label: '' })
 const dimValueForm = ref({ code: '', label: '', parentId: '', effectiveFrom: '', effectiveTo: '' })
 const dimRelabelForm = ref({ id: '', label: '', revision: 1, parentId: '' })
 const dimServerLabel = ref('')
-const dimDefinitionOptions = computed(() => dimDefinitions.value
+const dimLookupProblem = ref('')
+const dimLookupBusy = ref(false)
+// A selected record can be outside the loaded keyset pages. Keep its freshly
+// read metadata separate so the ordinary cursor never skips or repeats rows.
+const dimAvailableDefinitions = computed(() => {
+  const pinned = dimPinnedDefinition.value
+  return pinned && !dimDefinitions.value.some(d => d.id === pinned.id)
+    ? [...dimDefinitions.value, pinned] : dimDefinitions.value
+})
+const dimDefinitionOptions = computed(() => dimAvailableDefinitions.value
   .map(d => ({ value: d.id, label: d.label + ' (' + d.code + ')'
     + (d.status === 'archived' ? ' · ' + t('librefinance', 'Archived') : '') })))
-const dimSelectedDefinition = computed(() => dimDefinitions.value.find(d => d.id === dimSelected.value) || null)
+const dimSelectedDefinition = computed(() => dimAvailableDefinitions.value.find(d => d.id === dimSelected.value) || null)
 const dimDefinitionArchived = computed(() => dimSelectedDefinition.value?.status === 'archived')
 const dimParentOptions = computed(() => [{ value: '', label: t('librefinance', 'No parent category') },
   ...dimValues.value.filter(v => v.selectable)
     .map(v => ({ value: v.id, label: v.code + ' · ' + v.label }))])
 // Server codes are identifiers, never user text: map known dimension codes to translated
 // messages and show a generic translated message for anything unmapped.
+// Reads the server error code from the response first; financeError is only the fallback.
+function dimError(e) {
+  const code = e?.response?.data?.error
+  if (typeof code === 'string' && code.startsWith('dimension_')) return dimErrorMessage(code)
+  return dimErrorMessage(financeError(e))
+}
 function dimErrorMessage(code) {
   const text = String(code || '')
   if (!text.startsWith('dimension_')) return text
@@ -116,6 +132,8 @@ function dimErrorMessage(code) {
       return t('librefinance', 'The selected parent record is not valid for this classification.')
     case 'dimension_parent_archived':
       return t('librefinance', 'The selected parent record is archived.')
+    case 'dimension_invalid_code':
+      return t('librefinance', 'The code is not valid. Start with a letter or digit and use only letters, digits, dots, underscores or hyphens, up to 64 characters.')
     case 'dimension_invalid_label':
       return t('librefinance', 'The name is not valid.')
     case 'dimension_invalid_effective_date':
@@ -131,27 +149,42 @@ function dimParentLabel(value) {
 }
 let dimDefinitionRequest = 0
 const dimDefinitionsNextAfterId = ref(null)
-async function loadDimensionDefinitions(more = false) {
+// True while any definition read is pending; pagination is disabled meanwhile so a
+// continuation cannot supersede a post-write refresh or reuse stale revisions.
+const dimDefinitionsLoading = ref(false)
+const dimDefinitionReady = computed(() => !!dimSelectedDefinition.value
+  && !dimDefinitionsLoading.value && !dimRefreshProblem.value)
+async function loadDimensionDefinitions(more = false, wanted = dimSelected.value) {
+  if (more && dimDefinitionsLoading.value) return
   const request = ++dimDefinitionRequest
+  dimDefinitionsLoading.value = true
+  const workspaceId = Number(activeId.value)
+  const fetchPage = after => financeApi('librefinance', workspaceId,
+    '/dimensions' + (after ? '?afterId=' + encodeURIComponent(String(after)) : ''))
   try {
-    // Bounded pages; a remaining cursor is exposed through a "Load more" control.
-    const all = more ? [...dimDefinitions.value] : []
-    let after = more ? dimDefinitionsNextAfterId.value : null
-    for (let page = 0; page < 100; page++) {
-      const data = await financeApi('librefinance', Number(activeId.value),
-        '/dimensions' + (after ? '?afterId=' + Number(after) : ''))
-      if (request !== dimDefinitionRequest) return
-      all.push(...(data.definitions || []))
-      after = data.nextAfterId || null
-      if (!after) break
-    }
+    // One keyset page per request. The continuation cursor always comes from
+    // this page, never from the optional selected-record lookup.
+    const page = await fetchPage(more ? dimDefinitionsNextAfterId.value : null)
     if (request !== dimDefinitionRequest) return
-    dimDefinitions.value = all
-    dimDefinitionsNextAfterId.value = after
-    if (!dimDefinitions.value.some(d => d.id === dimSelected.value)) {
-      dimSelected.value = dimDefinitions.value[0]?.id || ''
+    const all = [...(more ? dimDefinitions.value : []), ...(page.definitions || [])]
+    const after = page.nextAfterId || null
+    let pinned = null
+    if (wanted && after && !all.some(d => d.id === wanted)) {
+      // IDs are decimal strings. Query immediately before the wanted ID;
+      // avoid lossy Number conversion and do not scan intervening pages.
+      const exact = await fetchPage((BigInt(wanted) - 1n).toString())
+      if (request !== dimDefinitionRequest) return
+      pinned = (exact.definitions || []).find(d => d.id === wanted) || null
     }
-  } catch (e) { if (request === dimDefinitionRequest) dimRefreshProblem.value = dimErrorMessage(financeError(e)) }
+    dimDefinitions.value = all
+    dimPinnedDefinition.value = pinned
+    dimDefinitionsNextAfterId.value = after
+    dimSelected.value = all.some(d => d.id === wanted) || pinned ? wanted : all[0]?.id || ''
+  } catch (e) {
+    if (request === dimDefinitionRequest) dimRefreshProblem.value = dimError(e)
+  } finally {
+    if (request === dimDefinitionRequest) dimDefinitionsLoading.value = false
+  }
 }
 let dimValueRequest = 0
 async function loadDimensionValues(more = false) {
@@ -160,22 +193,30 @@ async function loadDimensionValues(more = false) {
   if (!more) { dimValues.value = []; dimNextAfterId.value = null }
   try {
     const query = '?includeArchived=' + (dimIncludeArchived.value ? 1 : 0)
-      + (more && dimNextAfterId.value ? '&afterId=' + Number(dimNextAfterId.value) : '')
+      + (more && dimNextAfterId.value ? '&afterId=' + encodeURIComponent(String(dimNextAfterId.value)) : '')
     const data = await financeApi('librefinance', Number(activeId.value),
       '/dimensions/' + encodeURIComponent(dimSelected.value) + '/values' + query)
     if (request !== dimValueRequest) return
     dimValues.value = more ? [...dimValues.value, ...(data.values || [])] : (data.values || [])
     dimNextAfterId.value = data.nextAfterId || null
-  } catch (e) { if (request === dimValueRequest) dimRefreshProblem.value = dimErrorMessage(financeError(e)) }
+  } catch (e) { if (request === dimValueRequest) dimRefreshProblem.value = dimError(e) }
 }
 // Reloads definitions and values only; never repeats a committed write. A refresh
 // failure stays visible (it is not cleared by later loads) until a reload succeeds.
+let dimPendingSelection = ''
 async function dimReload() {
+  // The reload owns the list: a pending value page must not set an error afterwards.
+  dimValueRequest++
   dimRefreshProblem.value = ''
   const generation = dimWorkspaceGeneration
-  await loadDimensionDefinitions()
+  const selectedBefore = dimSelected.value
+  // A created definition stays the wanted selection until a read succeeds in selecting it.
+  await loadDimensionDefinitions(false, dimPendingSelection || dimSelected.value)
+  if (dimPendingSelection && dimSelected.value === dimPendingSelection) dimPendingSelection = ''
   // A workspace switch during the definition request makes this reload obsolete.
   if (generation !== dimWorkspaceGeneration) return
+  // A changed selection is loaded by the dimSelected watcher; avoid a duplicate first-page request.
+  if (dimSelected.value !== selectedBefore) return
   await loadDimensionValues()
 }
 let dimWorkspaceGeneration = 0
@@ -183,9 +224,12 @@ watch(() => activeId.value, async () => {
   dimWorkspaceGeneration++
   // Invalidate in-flight reads so a previous workspace's response cannot restore stale state.
   dimDefinitionRequest++; dimValueRequest++
-  dimDefinitions.value = []; dimSelected.value = ''; dimValues.value = []
+  dimDefinitions.value = []; dimPinnedDefinition.value = null; dimSelected.value = ''; dimValues.value = []
   dimDefinitionsNextAfterId.value = null; dimNextAfterId.value = null
   dimDialog.value = ''
+  dimProblem.value = ''; dimRefreshProblem.value = ''
+  dimPendingSelection = ''
+  dimDefinitionsLoading.value = false
   if (!Number(activeId.value)) return
   await dimReload()
 }, { immediate: true })
@@ -198,41 +242,50 @@ async function dimRun(work) {
   dimWorking.value = true
   dimProblem.value = ''
   const generation = dimDialogGeneration
+  // A workspace switch makes this mutation's outcome obsolete: it must not touch the new workspace's state.
+  const workspace = dimWorkspaceGeneration
   try {
     await work()
-    if (generation === dimDialogGeneration) dimDialog.value = ''
+    if (generation === dimDialogGeneration && workspace === dimWorkspaceGeneration) dimDialog.value = ''
   } catch (e) {
-    const message = financeError(e)
-    dimProblem.value = dimErrorMessage(message)
-    if (message === 'dimension_stale_revision' || e.response?.data?.error === 'dimension_stale_revision') {
+    if (workspace !== dimWorkspaceGeneration) return
+    dimProblem.value = dimError(e)
+    if (e?.response?.data?.error === 'dimension_stale_revision') {
       // Another manager changed the record: reload so the next open uses the current revision.
       // The failed write is never repeated automatically; the user must review and save again.
-      try { await dimReload() } catch (reloadError) { dimRefreshProblem.value = dimErrorMessage(financeError(reloadError)) }
-      if (dimDialog.value === 'relabel') {
-        const sameValue = v => String(v.id) === String(dimRelabelForm.value.id)
-        // The edited value may be beyond the first page: keep reading pages (read-only, bounded).
-        try {
-          for (let page = 0; page < 100 && !dimValues.value.some(sameValue) && dimNextAfterId.value; page++) {
-            await loadDimensionValues(true)
-            if (dimRefreshProblem.value) break
-          }
-        } catch (pageError) { dimRefreshProblem.value = dimErrorMessage(financeError(pageError)) }
-        const current = dimValues.value.find(sameValue)
-        if (current) {
-          // Keep the manager's proposed label; show the current server label separately and
-          // adopt the refreshed revision so the next explicit save is deliberate.
-          dimServerLabel.value = current.label
-          dimRelabelForm.value = { ...dimRelabelForm.value, revision: current.revision,
-            parentId: current.parentId || '' }
-        } else if (!dimRefreshProblem.value) {
-          // The value left the visible list (for example archived by another manager): never keep a stale revision.
-          dimDialog.value = ''
-          dimRefreshProblem.value = t('librefinance', 'This value is no longer available. It may have been archived by another manager.')
-        }
-      }
+      try { await dimReload() } catch (reloadError) { dimRefreshProblem.value = dimError(reloadError) }
+      if (workspace !== dimWorkspaceGeneration) return
+      if (dimDialog.value === 'relabel') await dimLookupCurrent(workspace)
     }
   }
   finally { dimWorking.value = false }
+}
+// Read-only lookup of the current record for the relabel dialog; saving stays disabled
+// (dimLookupProblem) until it succeeds, and it can be retried without repeating the PUT.
+async function dimLookupCurrent(workspace) {
+  dimLookupProblem.value = ''
+  dimLookupBusy.value = true
+  try {
+    // One bounded single-value lookup (read-only); archived values still resolve.
+    const current = await financeApi('librefinance', Number(activeId.value),
+      '/dimensions/' + encodeURIComponent(dimSelected.value) + '/values/' + encodeURIComponent(String(dimRelabelForm.value.id)))
+    if (workspace !== dimWorkspaceGeneration) return
+    // Keep the manager's proposed label; show the current server label separately and
+    // adopt the refreshed revision so the next explicit save is deliberate.
+    dimServerLabel.value = current.label
+    dimRelabelForm.value = { ...dimRelabelForm.value, revision: current.revision,
+      parentId: current.parentId || '' }
+  } catch (lookupError) {
+    if (workspace !== dimWorkspaceGeneration) return
+    if (lookupError?.response?.data?.error === 'dimension_value_not_found') {
+      dimDialog.value = ''
+      dimRefreshProblem.value = t('librefinance', 'This value is no longer available. It may have been archived by another manager.')
+    } else {
+      dimLookupProblem.value = dimError(lookupError)
+    }
+  } finally {
+    if (workspace === dimWorkspaceGeneration) dimLookupBusy.value = false
+  }
 }
 function openDimensionDefinition() {
   if (dimWorking.value) return
@@ -255,52 +308,59 @@ function openDimensionRelabel(value) {
   dimRelabelForm.value = { id: value.id, label: value.label, revision: value.revision,
     parentId: value.parentId || '' }
   dimServerLabel.value = ''
+  dimLookupProblem.value = ''; dimLookupBusy.value = false
   dimProblem.value = ''
   dimDialogGeneration++
   dimDialog.value = 'relabel'
 }
 const saveDimensionDefinition = () => dimRun(async () => {
   const workspaceAtStart = activeId.value
+  const generation = dimWorkspaceGeneration
   const created = await financeApi('librefinance', Number(workspaceAtStart), '/dimensions', 'POST',
     { code: dimDefinitionForm.value.code.trim(), label: dimDefinitionForm.value.label.trim() })
-  if (workspaceAtStart !== activeId.value) return
+  if (generation !== dimWorkspaceGeneration) return
   dimRefreshProblem.value = ''
-  await loadDimensionDefinitions()
-  if (workspaceAtStart !== activeId.value) return
+  dimPendingSelection = String(created.id)
+  await loadDimensionDefinitions(false, created.id)
+  if (generation !== dimWorkspaceGeneration) return
+  if (dimSelected.value === created.id) dimPendingSelection = ''
   // Select only when the reload resolved the new definition; the POST is never repeated.
-  if (dimDefinitions.value.some(d => d.id === created.id)) dimSelected.value = created.id
-  else if (!dimRefreshProblem.value) dimRefreshProblem.value = t('librefinance', 'Not defined')
+  if (dimSelected.value !== created.id && !dimRefreshProblem.value) dimRefreshProblem.value = t('librefinance', 'The field was created but could not be selected. Reload the list.')
 })
 const saveDimensionValue = () => dimRun(async () => {
+  const workspace = dimWorkspaceGeneration
   const form = dimValueForm.value
   const body = { code: form.code.trim(), label: form.label.trim() }
-  if (form.parentId) body.parentId = Number(form.parentId)
+  if (form.parentId) body.parentId = String(form.parentId)
   if (form.effectiveFrom) body.effectiveFrom = form.effectiveFrom
   if (form.effectiveTo) body.effectiveTo = form.effectiveTo
   await financeApi('librefinance', Number(activeId.value),
     '/dimensions/' + encodeURIComponent(dimValueTargetId || dimSelected.value) + '/values', 'POST', body)
-  await dimReload()
+  if (workspace === dimWorkspaceGeneration) await dimReload()
 })
 const saveDimensionRelabel = () => dimRun(async () => {
+  const workspace = dimWorkspaceGeneration
   const form = dimRelabelForm.value
   const body = { label: form.label.trim(), expectedRevision: form.revision }
-  if (form.parentId) body.parentId = Number(form.parentId)
-  await financeApi('librefinance', Number(activeId.value), '/dimension-values/' + Number(form.id), 'PUT', body)
-  await dimReload()
+  if (form.parentId) body.parentId = String(form.parentId)
+  await financeApi('librefinance', Number(activeId.value), '/dimension-values/' + encodeURIComponent(String(form.id)), 'PUT', body)
+  if (workspace === dimWorkspaceGeneration) await dimReload()
 })
 const toggleDefinitionArchive = () => dimRun(async () => {
+  const workspace = dimWorkspaceGeneration
   const definition = dimSelectedDefinition.value
   if (!definition) return
   await financeApi('librefinance', Number(activeId.value),
     '/dimensions/' + encodeURIComponent(definition.id) + '/archive', 'PUT',
     { archived: definition.status !== 'archived', expectedRevision: definition.revision })
-  await dimReload()
+  if (workspace === dimWorkspaceGeneration) await dimReload()
 })
 const toggleDimensionArchive = value => dimRun(async () => {
+  const workspace = dimWorkspaceGeneration
   await financeApi('librefinance', Number(activeId.value),
-    '/dimension-values/' + Number(value.id) + '/archive', 'PUT',
+    '/dimension-values/' + encodeURIComponent(String(value.id)) + '/archive', 'PUT',
     { archived: value.status !== 'archived', expectedRevision: value.revision })
-  await dimReload()
+  if (workspace === dimWorkspaceGeneration) await dimReload()
 })
 </script>
 <template>
@@ -371,11 +431,11 @@ const toggleDimensionArchive = value => dimRun(async () => {
             {{ t('librefinance', 'New field') }}
           </NcButton>
           <NcButton v-if="manager && dimSelected" id="lf-dimension-archive-definition" variant="tertiary"
-            :disabled="dimWorking" @click="toggleDefinitionArchive">
+            :disabled="dimWorking || !dimDefinitionReady" @click="toggleDefinitionArchive">
             {{ dimDefinitionArchived ? t('librefinance', 'Restore') : t('librefinance', 'Archive') }}
           </NcButton>
           <NcButton v-if="manager && dimSelected && !dimDefinitionArchived" id="lf-dimension-new-value"
-            variant="primary" :disabled="dimWorking" @click="openDimensionValue">
+            variant="primary" :disabled="dimWorking || !dimDefinitionReady" @click="openDimensionValue">
             {{ t('librefinance', 'New record') }}
           </NcButton>
         </template>
@@ -389,10 +449,10 @@ const toggleDimensionArchive = value => dimRun(async () => {
       </NcNoteCard>
       <div v-if="dimDefinitions.length" class="lf-list-filter-toolbar">
         <LfSelect id="lf-dimension-definition" v-model="dimSelected" :label="t('librefinance', 'Classification')"
-          :options="dimDefinitionOptions" />
+          :options="dimDefinitionOptions" :disabled="dimDefinitionsLoading || dimWorking" />
         <NcCheckboxRadioSwitch v-model="dimIncludeArchived" type="checkbox">{{ t('librefinance', 'Archived') }}</NcCheckboxRadioSwitch>
         <NcButton v-if="dimDefinitionsNextAfterId" id="lf-dimension-more-definitions" variant="tertiary"
-          @click="loadDimensionDefinitions(true)">{{ t('librefinance', 'Load more') }}</NcButton>
+          :disabled="dimDefinitionsLoading || dimWorking" @click="loadDimensionDefinitions(true)">{{ t('librefinance', 'Load more') }}</NcButton>
       </div>
       <div v-if="dimValues.length" class="lf-table-scroll">
         <table class="lf-data-table" data-testid="lf-dimension-values">
@@ -406,11 +466,11 @@ const toggleDimensionArchive = value => dimRun(async () => {
             <td>{{ dimParentLabel(value) }}</td>
             <td>{{ value.status === 'archived' ? t('librefinance', 'Archived') : t('librefinance', 'Active') }}</td>
             <td v-if="manager">
-              <NcButton variant="tertiary" :disabled="dimWorking || dimDefinitionArchived" :aria-label="t('librefinance', 'Edit {name}', { name: value.label }, { escape: false, sanitize: false })"
+              <NcButton variant="tertiary" :disabled="dimWorking || !dimDefinitionReady || dimDefinitionArchived" :aria-label="t('librefinance', 'Edit {name}', { name: value.label }, { escape: false, sanitize: false })"
                 @click="openDimensionRelabel(value)">
                 <template #icon><NcIconSvgWrapper :path="mdiPencilOutline" :size="20" /></template>
               </NcButton>
-              <NcButton variant="tertiary" :disabled="dimWorking || dimDefinitionArchived" @click="toggleDimensionArchive(value)">
+              <NcButton variant="tertiary" :disabled="dimWorking || !dimDefinitionReady || dimDefinitionArchived" @click="toggleDimensionArchive(value)">
                 {{ value.status === 'archived' ? t('librefinance', 'Restore') : t('librefinance', 'Archive') }}
               </NcButton>
             </td>
@@ -457,10 +517,15 @@ const toggleDimensionArchive = value => dimRun(async () => {
         <NcNoteCard v-if="dimProblem" type="error" role="alert">{{ dimProblem }}</NcNoteCard>
         <NcTextField v-model="dimRelabelForm.label" :label="t('librefinance', 'Name')" maxlength="200" required />
         <NcNoteCard v-if="dimServerLabel" type="warning">{{ dimServerLabel }}</NcNoteCard>
+        <NcNoteCard v-if="dimLookupProblem" type="error" role="alert">
+          <p>{{ dimLookupProblem }}</p>
+          <NcButton id="lf-dimension-lookup-retry" variant="secondary" :disabled="dimLookupBusy"
+            @click="dimLookupCurrent(dimWorkspaceGeneration)">{{ t('librefinance', 'Try again') }}</NcButton>
+        </NcNoteCard>
         <NcNoteCard type="info">{{ t('librefinance', 'The code and hierarchy remain unchanged to protect previous entries.') }}</NcNoteCard>
         <div class="lf-form-actions">
           <NcButton variant="tertiary" @click="dimDialog=''">{{ t('librefinance', 'Cancel') }}</NcButton>
-          <NcButton variant="primary" type="submit" :disabled="dimWorking">{{ t('librefinance', 'Save changes') }}</NcButton>
+          <NcButton variant="primary" type="submit" :disabled="dimWorking || dimLookupBusy || !!dimLookupProblem">{{ t('librefinance', 'Save changes') }}</NcButton>
         </div>
       </form>
     </NcDialog>

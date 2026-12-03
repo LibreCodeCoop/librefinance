@@ -254,6 +254,10 @@ try {
         static fn(array $r): bool => count($r['companies'] ?? []) === 1
             && (int)($r['companies'][0]['id'] ?? 0) === (int)$companyB['id']
             && ($r['companies'][0]['legal_name'] ?? '') === 'Synthetic Native Company B');
+    $companiesB = $t->check('environment B legal identity baseline before suspension', $aUid,
+        'GET', "$ledgerB/companies", null, 200);
+    $companiesA = $t->check('environment A legal identity baseline before suspension', $bUid,
+        'GET', "$ledger/companies", null, 200);
     $t->check('owner of A cannot read B companies', $bUid, 'GET', "$ledgerB/companies", null, 404);
     $t->check('owner of B cannot read A companies', $aUid, 'GET', "$ledger/companies", null, 404);
     $t->check('owner of A cannot create a company in B', $bUid, 'POST', "$ledgerB/companies",
@@ -279,6 +283,19 @@ try {
         static fn(array $r): bool => ($r['effectiveValue'] ?? null) === true);
     $t->check('book A restriction state is restored', $bUid, 'GET', "$ledger/modules", null, 200,
         $importEnabled(true));
+    // Environment B holds its own effective restriction, kept through A's suspension below.
+    $importPolicyB = "/saas/v1/environments/$eb/policies/imports.enabled";
+    $t->check('native admin B restricts imports only in environment B', $bUid, 'PUT', $importPolicyB,
+        ['valueJson' => 'false', 'expectedRevision' => 0], 200,
+        static fn(array $r): bool => ($r['effectiveValue'] ?? null) === false
+            && ($r['sourceScope'] ?? null) === 'environment');
+    $t->check('effective restriction applies to book B', $aUid, 'GET', "$ledgerB/modules", null, 200,
+        $importEnabled(false));
+    $t->check('environment B restriction is absent from book A', $bUid, 'GET', "$ledger/modules", null, 200,
+        $importEnabled(true));
+    $companyIdentityOf = static fn(array $r): array => array_map(
+        static fn(array $c): array => [(int)($c['id'] ?? 0), $c['legal_name'] ?? null, $c['tax_id'] ?? null],
+        $r['companies'] ?? []);
 
     // Optional fiscal drafts: executed only when the optional app is installed.
     // A skipped run is NOT a pass; the cases below are recorded as not run.
@@ -352,6 +369,18 @@ try {
         static fn(array $r): bool => ($r['replayed'] ?? null) === true && ($r['id'] ?? null) === $postedB['id']);
     $t->check('environment B native admin remains fully functional', $bUid,
         'GET', "$base/$eb/workspaces", null, 200);
+    $t->check('suspended A leaves B legal identity exact and free of A identity', $aUid,
+        'GET', "$ledgerB/companies", null, 200,
+        static fn(array $r): bool => count($r['companies'] ?? []) === 1
+            && (int)$r['companies'][0]['id'] === (int)$companyB['id']
+            && (int)$r['companies'][0]['id'] !== (int)$companyA['id']
+            && $r['companies'][0]['legal_name'] === 'Synthetic Native Company B'
+            && $r['companies'][0]['legal_name'] !== 'Synthetic Native Company A'
+            && $companyIdentityOf($r) === $companyIdentityOf($companiesB));
+    $t->check('suspended A leaves the B effective restriction unchanged', $aUid,
+        'GET', "$ledgerB/modules", null, 200, $importEnabled(false));
+    $t->check('suspended environment conceals A legal identity from its owner', $bUid,
+        'GET', "$ledger/companies", null, 404);
     if ($withNfse) {
         $t->checkModule('suspended environment conceals fiscal draft list', $bUid, $nfse,
             'GET', $draftsA, null, 404);
@@ -380,6 +409,19 @@ try {
         static fn(array $r): bool => ($r['replayed'] ?? null) === true && ($r['id'] ?? null) === $posted['id']);
     $t->check('recovery restores report access for the financial owner', $bUid,
         'GET', $ledger . $reportQuery, null, 200);
+    $t->check('recovery restores the exact A legal identity', $bUid, 'GET', "$ledger/companies", null, 200,
+        static fn(array $r): bool => count($r['companies'] ?? []) === 1
+            && (int)$r['companies'][0]['id'] === (int)$companyA['id']
+            && $r['companies'][0]['legal_name'] === 'Synthetic Native Company A'
+            && $companyIdentityOf($r) === $companyIdentityOf($companiesA)
+            && $companyIdentityOf($r) !== $companyIdentityOf($companiesB));
+    $t->check('recovery of A leaves the B restriction in place', $aUid, 'GET', "$ledgerB/modules", null, 200,
+        $importEnabled(false));
+    $t->check('native admin B clears the environment B restriction', $bUid, 'DELETE',
+        $importPolicyB . '?expectedRevision=1', null, 200,
+        static fn(array $r): bool => ($r['effectiveValue'] ?? null) === true);
+    $t->check('book B restriction state is restored', $aUid, 'GET', "$ledgerB/modules", null, 200,
+        $importEnabled(true));
     if ($withNfse) {
         $t->checkModule('recovery restores the same fiscal draft', $bUid, $nfse, 'GET', $draftsA, null, 200,
             static fn(array $r): bool => $r === $draftListA);
@@ -552,3 +594,6 @@ try {
     $session->setUser(null);
 }
 $t->finish();
+echo 'RESULT|saas-native-subadmin|database=',
+    \OC::$server->get(\OCP\IDBConnection::class)->getDatabaseProvider(true),
+    '|fiscal_draft_cases=', ($withNfse ?? false) ? 'ran' : 'not_run', '|status=passed', PHP_EOL;

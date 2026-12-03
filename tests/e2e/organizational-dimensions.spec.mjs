@@ -80,6 +80,19 @@ test('organizational dimensions: create, look up, relabel and archive synthetic 
   await section.getByText('Archived', { exact: true }).click()
   await expect(table.getByRole('row').filter({ hasText: 'CHILD_' + tag })).toContainText('Archived')
   const token = await page.evaluate(() => OC.requestToken)
+  const dimensionApi = '/index.php/apps/librefinance/api/spaces/' + id + '/dimensions/' + definition.id
+  for (const [data, error] of [
+    [{ label: 'Missing code' }, 'dimension_invalid_code'],
+    [{ code: 'MISSING_LABEL_' + tag }, 'dimension_invalid_label'],
+  ]) {
+    const invalid = await page.request.post(dimensionApi + '/values', { headers: { requesttoken: token }, data })
+    expect(invalid.status()).toBe(422)
+    expect((await invalid.json()).error).toBe(error)
+  }
+  const invalidRevision = await page.request.put('/index.php/apps/librefinance/api/spaces/' + id
+    + '/dimension-values/' + root.id, { headers: { requesttoken: token }, data: { expectedRevision: root.revision } })
+  expect(invalidRevision.status()).toBe(422)
+  expect((await invalidRevision.json()).error).toBe('dimension_invalid_label')
   const base = '/index.php/apps/librefinance/api/spaces/' + id + '/dimensions/' + definition.id + '/values/' + child.id
   const historical = await page.request.get(base, { headers: { requesttoken: token } })
   expect(historical.status()).toBe(200)
@@ -133,4 +146,62 @@ test('organizational dimensions: create, look up, relabel and archive synthetic 
   } finally {
     await context.close()
   }
+
+  // Exercise the UI with a synthetic, contract-shaped paginated API response.
+  // An off-page selection must stay available after a write without walking
+  // intervening keyset pages or advancing the normal continuation cursor.
+  const selectedId = '1001'
+  const fakeDefinitions = Array.from({ length: 50 }, (_, i) => ({
+    id: String(i + 1), code: 'PAGE_' + (i + 1), label: 'Synthetic page ' + (i + 1),
+    status: 'active', revision: 1,
+  }))
+  let offPage = { id: selectedId, code: 'OFF_PAGE', label: 'Synthetic off-page field', status: 'active', revision: 1 }
+  let afterWrite = false
+  const refreshCursors = []
+  const definitionsPath = '/api/spaces/' + id + '/dimensions'
+  await page.route(url => url.pathname.includes(definitionsPath), async intercepted => {
+    const url = new URL(intercepted.request().url())
+    if (url.pathname.endsWith(definitionsPath) && intercepted.request().method() === 'GET') {
+      const cursor = url.searchParams.get('afterId') || '0'
+      if (afterWrite) refreshCursors.push(cursor)
+      const definitions = [...fakeDefinitions, offPage].filter(d => BigInt(d.id) > BigInt(cursor))
+      return intercepted.fulfill({ json: {
+        definitions: definitions.slice(0, 50),
+        nextAfterId: definitions.length > 50 ? Number(definitions[49].id) : null,
+      } })
+    }
+    if (url.pathname.includes(definitionsPath + '/') && url.pathname.endsWith('/values')) {
+      return intercepted.fulfill({ json: { values: [], nextAfterId: null } })
+    }
+    if (url.pathname.endsWith(definitionsPath + '/' + selectedId + '/archive')
+      && intercepted.request().method() === 'PUT') {
+      const body = intercepted.request().postDataJSON()
+      expect(body.expectedRevision).toBe(offPage.revision)
+      offPage = { ...offPage, status: body.archived ? 'archived' : 'active', revision: offPage.revision + 1 }
+      afterWrite = true
+      return intercepted.fulfill({ json: offPage })
+    }
+    return intercepted.continue()
+  })
+  await page.reload()
+  await expect(section.locator('#lf-dimension-more-definitions')).toBeEnabled()
+  await section.locator('#lf-dimension-more-definitions').click()
+  await expect(section.locator('#lf-dimension-more-definitions')).toHaveCount(0)
+  await section.locator('#lf-dimension-definition').click()
+  await page.getByRole('option').filter({ hasText: 'Synthetic off-page field' }).click()
+  await expect(section.locator('#lf-dimension-archive-definition')).toBeEnabled()
+  await section.locator('#lf-dimension-archive-definition').click()
+  await expect(section.locator('#lf-dimension-archive-definition')).toHaveText('Restore')
+  await expect(section.locator('#lf-dimension-archive-definition')).toBeEnabled()
+  await expect(section.getByRole('button', { name: 'New record', exact: true })).toHaveCount(0)
+  expect(refreshCursors).toEqual(['0', '1000'])
+  await expect(section.locator('#lf-dimension-more-definitions')).toBeEnabled()
+  // The continuation cursor is the ordinary page's (50), never the pinned lookup's (1000).
+  await section.locator('#lf-dimension-more-definitions').click()
+  await expect(section.locator('#lf-dimension-more-definitions')).toHaveCount(0)
+  expect(refreshCursors).toEqual(['0', '1000', '50'])
+  await expect(section.locator('#lf-dimension-archive-definition')).toHaveText('Restore')
+  // Restoration uses the newly read revision, not the stale pre-archive metadata.
+  await section.locator('#lf-dimension-archive-definition').click()
+  await expect(section.getByRole('button', { name: 'New record', exact: true })).toBeEnabled()
 })

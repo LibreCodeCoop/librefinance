@@ -29,12 +29,19 @@ export LF_TEST_USER_PASS="$(openssl rand -hex 20)"
 export LF_UPGRADE_CONFIG_DIR="$(mktemp -d /tmp/lf-import-upgrade-config.XXXXXX)"
 export LF_UPGRADE_SCENARIO="${LF_UPGRADE_SCENARIO:-import}"
 case "$LF_UPGRADE_SCENARIO" in
-  import|saas) ;;
+  import|saas|restore) ;;
   *) echo 'Unsupported upgrade fixture' >&2; exit 2 ;;
+esac
+# restore reuses the saas seed, snapshot and verify unchanged, then rehearses backup/restore.
+saas_flow=no
+restore_rehearsal=no
+case "$LF_UPGRADE_SCENARIO" in
+  saas) saas_flow=yes ;;
+  restore) saas_flow=yes; restore_rehearsal=yes ;;
 esac
 export COMPOSE_PROJECT_NAME="lf-${LF_UPGRADE_SCENARIO}-upgrade-$$"
 export LF_UPGRADE_CORE_SOURCE="$LF_UPGRADE_OLD_CORE_SOURCE"
-if [ "$LF_UPGRADE_SCENARIO" = saas ]; then
+if [ "$saas_flow" = yes ]; then
   export LF_UPGRADE_SEED_SOURCE="$root/tests/ci/upgrade-saas-seed.php"
   export LF_UPGRADE_SNAPSHOT_SOURCE="$root/tests/ci/upgrade-saas-snapshot.php"
 else
@@ -50,6 +57,16 @@ compose() {
     docker compose -f tests/ci/compose.yml -f tests/ci/compose-upgrade-import.yml "$@"
   fi
 }
+# Second, fully separate project for the restore rehearsal: own volumes, config dir and DB password.
+restore_project=''
+restore_config=''
+restore_scratch=''
+restore_password=''
+restore_root_password=''
+compose_restore() {
+  COMPOSE_PROJECT_NAME="$restore_project" LF_UPGRADE_CONFIG_DIR="$restore_config" \
+    LF_TEST_PASSWORD="$restore_password" LF_TEST_DB_ROOT_PASSWORD="$restore_root_password" compose "$@"
+}
 cleanup() {
   rc=$?
   trap - EXIT INT TERM
@@ -57,9 +74,16 @@ cleanup() {
     echo "FAIL: synthetic $LF_UPGRADE_SCENARIO upgrade; inspect the preceding first error." >&2
     compose ps || true
   fi
+  if [ -n "$restore_project" ]; then
+    compose_restore exec -T --user root nextcloud chown -R "$(id -u):$(id -g)" /var/www/html/config >/dev/null 2>&1 || true
+    compose_restore down --volumes --remove-orphans >/dev/null 2>&1 || true
+  fi
   compose exec -T --user root nextcloud chown -R "$(id -u):$(id -g)" /var/www/html/config >/dev/null 2>&1 || true
   compose down --volumes --remove-orphans >/dev/null 2>&1 || true
-  rm -rf -- "$LF_UPGRADE_CONFIG_DIR"
+  # Both project teardowns have run; host-directory removal failures must not change the exit status.
+  if [ -n "$restore_config" ]; then rm -rf -- "$restore_config" || true; fi
+  if [ -n "$restore_scratch" ]; then rm -rf -- "$restore_scratch" || true; fi
+  rm -rf -- "$LF_UPGRADE_CONFIG_DIR" || true
   exit "$rc"
 }
 trap cleanup EXIT INT TERM
@@ -110,7 +134,7 @@ compose exec -T --user www-data nextcloud php occ upgrade
 compose exec -T -e OC_PASS="$LF_TEST_USER_PASS" --user www-data nextcloud \
   php occ user:add --password-from-env lfmaintestA
 
-if [ "$LF_UPGRADE_SCENARIO" = saas ]; then
+if [ "$saas_flow" = yes ]; then
   compose exec -T -e OC_PASS="$LF_TEST_USER_PASS" --user www-data nextcloud php occ user:add --password-from-env lfmaintestB
   compose exec -T --user www-data nextcloud php occ group:add lf_synth_legacy_upgrade
   compose exec -T --user www-data nextcloud php occ group:adduser lf_synth_legacy_upgrade lfmaintestB
@@ -157,6 +181,145 @@ if [ "$LF_UPGRADE_SCENARIO" = saas ]; then
   printf '%s\n' "$verify_out" | grep -Fxq 'PASS: administrator sees review requirement, not inferred SaaS ownership'
   test "$after" = "$(snapshot_saas after)"
   echo 'ALL CHECKS PASSED: SaaS legacy upgrade, exact rows, classification and unchanged permissions'
+  if [ "$restore_rehearsal" != yes ]; then exit; fi
+
+  # ---- LF_UPGRADE_SCENARIO=restore: disposable backup and separate-instance restore rehearsal ----
+  unsupported() { echo "UNSUPPORTED restore combination ($LF_TEST_DATABASE): $1" >&2; exit 3; }
+  seed_action() { # runner action: sets seed_out, requires every check to pass
+    local runner="$1" action="$2"
+    if ! seed_out="$("$runner" exec -T -e LF_SYNTHETIC_SAAS_UPGRADE=yes -e LF_UPGRADE_ACTION="$action" \
+      -e LF_TEST_USER_PASS="$LF_TEST_USER_PASS" -e LF_TEST_ADMIN_PASSWORD="$LF_TEST_ADMIN_PASSWORD" \
+      -e LF_UPGRADE_SPACE_ID="$space_id" -e LF_UPGRADE_CONTROL_SPACE_ID="$control_id" \
+      -e LF_BASE_URL="http://127.0.0.1/index.php/apps/librefinance/api" nextcloud php /tmp/upgrade-import-seed.php 2>&1)"; then
+      printf '%s\n' "$seed_out" >&2
+      exit 1
+    fi
+    printf '%s\n' "$seed_out"
+    printf '%s\n' "$seed_out" | grep -Eq '^ALL CHECKS PASSED: [1-9][0-9]*$'
+  }
+  snapshot_on() { # runner
+    "$1" exec -T -e LF_SYNTHETIC_SAAS_UPGRADE=yes -e LF_UPGRADE_PHASE=after nextcloud php /tmp/upgrade-import-snapshot.php
+  }
+  # Independent constants: cents, invoice, tax, obligation, logo digest and journal counts.
+  assert_evidence() {
+    local pair
+    for pair in cash_main=12345 cash_control=6789 invoice_total=12345 invoice_tax=2000 obligation_paid=12345 \
+      logo_sha256=a39ef054ed053763632a8b53c28255db11c7d5fdc1b8615a791ec715e86bfca7 \
+      journals_main=3 journals_control=1; do
+      printf '%s\n' "$1" | grep -Fxq "EVIDENCE|${pair%%=*}|${pair#*=}" \
+        || { echo "FAIL: independent evidence mismatch for ${pair%%=*}" >&2; exit 1; }
+    done
+  }
+  # SHA-256 over the stored statement rows (ordered snapshot lines, not API output).
+  statement_hash() { printf '%s\n' "$1" | grep '^lfb_transactions|' | sha256sum | cut -d' ' -f1; }
+  replay_keys=(upgrade-saas-receipt upgrade-saas-expense upgrade-personal-receipt)
+
+  case "$LF_TEST_DATABASE" in
+    pgsql) compose exec -T db sh -c 'command -v pg_dump >/dev/null && command -v psql >/dev/null' \
+      || unsupported 'pg_dump/psql not available in the db service' ;;
+    mariadb) compose exec -T mariadb sh -c 'command -v mariadb-dump >/dev/null && command -v mariadb >/dev/null' \
+      || unsupported 'mariadb-dump/mariadb not available in the mariadb service' ;;
+    sqlite) compose exec -T nextcloud test -s /var/www/html/data/nextcloud.db \
+      || unsupported 'SQLite database file not found in the nextcloud service' ;;
+  esac
+  compose exec -T nextcloud sh -c 'command -v tar >/dev/null' || unsupported 'tar not available in the nextcloud service'
+
+  # (1) pre-backup reference, taken from the upgraded original.
+  seed_action compose evidence
+  evidence_before="$seed_out"
+  assert_evidence "$evidence_before"
+  statement_before="$(statement_hash "$after")"
+  test -n "$statement_before"
+  test "$(printf '%s\n' "$after" | grep -c '^lfb_transactions|')" -eq 2
+
+  # (2) engine-native backup of the running original, writes paused by maintenance mode.
+  scratch_base="$HOME/projects/.tmp/agent-tmp"
+  mkdir -p "$scratch_base"
+  restore_scratch="$(mktemp -d "$scratch_base/lf-restore.XXXXXX")"
+  compose exec -T --user www-data nextcloud php occ maintenance:mode --on
+  case "$LF_TEST_DATABASE" in
+    pgsql) compose exec -T -e PGPASSWORD="$LF_TEST_PASSWORD" db pg_dump -U nextcloud -d nextcloud \
+      --no-owner --no-privileges > "$restore_scratch/db.sql" ;;
+    mariadb) compose exec -T -e MYSQL_PWD="$LF_TEST_PASSWORD" mariadb mariadb-dump -u nextcloud \
+      --single-transaction nextcloud > "$restore_scratch/db.sql" ;;
+    sqlite) compose exec -T nextcloud cat /var/www/html/data/nextcloud.db > "$restore_scratch/nextcloud.db" ;;
+  esac
+  compose exec -T --user root nextcloud tar -C /var/www/html -cf - data > "$restore_scratch/data.tar"
+  compose exec -T nextcloud cat /var/www/html/config/config.php > "$restore_scratch/config.php"
+  compose exec -T --user www-data nextcloud php occ maintenance:mode --off
+  test -s "$restore_scratch/data.tar" && test -s "$restore_scratch/config.php"
+  if [ "$LF_TEST_DATABASE" = sqlite ]; then test -s "$restore_scratch/nextcloud.db"; else test -s "$restore_scratch/db.sql"; fi
+  echo 'PASS: engine-native backup, data directory and config.php archived in the scratch directory'
+
+  # (3) separate compose project: own volumes, config directory and database password.
+  restore_password="$(openssl rand -hex 20)"
+  restore_root_password="$(openssl rand -hex 20)"
+  restore_config="$restore_scratch/config"
+  mkdir -p "$restore_config"
+  restore_project="lf-restore-copy-$$"
+  test "$restore_project" != "$COMPOSE_PROJECT_NAME"
+  compose_restore up -d --wait
+  compose_restore exec -T --user root nextcloud chown -R www-data:www-data /var/www/html/config /var/www/html/data
+  compose_restore exec -T --user root nextcloud tar -C /var/www/html -xf - < "$restore_scratch/data.tar"
+  compose_restore exec -T --user root nextcloud sh -c 'cat > /var/www/html/config/config.php' < "$restore_scratch/config.php"
+  case "$LF_TEST_DATABASE" in
+    pgsql) compose_restore exec -T -e PGPASSWORD="$restore_password" db psql -q -U nextcloud -d nextcloud \
+      -v ON_ERROR_STOP=1 < "$restore_scratch/db.sql" ;;
+    mariadb) compose_restore exec -T -e MYSQL_PWD="$restore_password" mariadb mariadb -u nextcloud nextcloud \
+      < "$restore_scratch/db.sql" ;;
+    sqlite) compose_restore exec -T --user root nextcloud sh -c 'cat > /var/www/html/data/nextcloud.db' \
+      < "$restore_scratch/nextcloud.db" ;;
+  esac
+  compose_restore exec -T --user root nextcloud chown -R www-data:www-data /var/www/html/config /var/www/html/data
+  # Point the copy at its own database, data directory and freshly generated database secret.
+  compose_restore exec -T --user www-data -e RESTORE_DB_ENGINE="$LF_TEST_DATABASE" \
+    -e RESTORE_DB_PASSWORD="$restore_password" nextcloud php -r '
+require "/var/www/html/config/config.php";
+$CONFIG["datadirectory"] = "/var/www/html/data";
+$CONFIG["dbname"] = "nextcloud";
+$engine = getenv("RESTORE_DB_ENGINE");
+if ($engine === "pgsql") { $CONFIG["dbhost"] = "db"; }
+if ($engine === "mariadb") { $CONFIG["dbhost"] = "mariadb"; }
+if ($engine !== "sqlite") { $CONFIG["dbpassword"] = getenv("RESTORE_DB_PASSWORD"); }
+file_put_contents("/var/www/html/config/config.php",
+    "<?php\n\$CONFIG = " . var_export($CONFIG, true) . ";\n");
+'
+  test "$(compose_restore exec -T --user www-data nextcloud php occ config:system:get datadirectory)" = /var/www/html/data
+  compose_restore exec -T --user www-data nextcloud php occ upgrade
+  compose_restore exec -T --user www-data nextcloud php occ maintenance:mode --off
+
+  # (4) independent verification of the restored instance.
+  restored="$(snapshot_on compose_restore)"
+  if [ "$after" != "$restored" ]; then
+    echo 'FAIL: restored rows differ from the pre-backup snapshot' >&2
+    diff -u <(printf '%s\n' "$after") <(printf '%s\n' "$restored") || true
+    exit 1
+  fi
+  echo 'PASS: restored snapshot is byte-identical to the pre-backup snapshot'
+  seed_action compose_restore evidence
+  evidence_restored="$seed_out"
+  assert_evidence "$evidence_restored"
+  test "$(statement_hash "$restored")" = "$statement_before"
+  seed_action compose_restore verify
+  printf '%s\n' "$seed_out" | grep -Fxq 'PASS: administrator sees review requirement, not inferred SaaS ownership'
+  seed_action compose_restore replay
+  for key in "${replay_keys[@]}"; do
+    printf '%s\n' "$seed_out" | grep -Fq "PASS replay saved idempotency key $key" \
+      || { echo "FAIL: replay of $key was not accepted as an existing record" >&2; exit 1; }
+  done
+  printf '%s\n' "$seed_out" | grep -Fxq 'EVIDENCE|journals_main_after_replay|3'
+  printf '%s\n' "$seed_out" | grep -Fxq 'EVIDENCE|journals_control_after_replay|1'
+  test "$restored" = "$(snapshot_on compose_restore)"
+  echo 'PASS: idempotent replay returned existing records and created no journals'
+  seed_action compose_restore revoke
+  echo 'PASS: revocation of lfmaintestB is enforced on the restored copy'
+
+  # (5) the original must be untouched by the restore and by the copy's revocation.
+  test "$after" = "$(snapshot_on compose)"
+  seed_action compose evidence
+  assert_evidence "$seed_out"
+  seed_action compose verify
+  echo 'ALL CHECKS PASSED: synthetic backup, separate restore, exact totals, hashes, replay and revocation'
   exit
 fi
 

@@ -50,10 +50,14 @@ final class DimensionService {
                 'updated_at' => $q->createNamedParameter($now, IQueryBuilder::PARAM_INT),
             ])->executeStatement();
             $id = (int)$this->db->lastInsertId('*PREFIX*lf_dim_defs');
+            // Recheck after the write: a revoked grant rolls the insert back.
+            $this->access->requireFinancialCapability($spaceId, 'categories.manage');
             $this->audit($spaceId, 'dimension.definition.created', 'dimension_definition', $id);
             $this->db->commit();
         } catch (\Throwable $e) {
             $this->db->rollBack();
+            // A revoked caller must get the access error, not a state-dependent conflict.
+            $this->access->requireFinancialCapability($spaceId, 'categories.manage');
             if ($e instanceof \OCP\DB\Exception && $e->getReason() === \OCP\DB\Exception::REASON_UNIQUE_CONSTRAINT_VIOLATION) {
                 throw new DomainException('dimension_code_conflict', previous: $e);
             }
@@ -64,7 +68,6 @@ final class DimensionService {
 
     /** Bounded, keyset-paginated definition lookup (max 50). */
     public function listDefinitions(int $spaceId, int $afterId = 0): array {
-        $this->access->requireFinancialCapability($spaceId, 'categories.read');
         if ($afterId < 0) { throw new DomainException('invalid_cursor'); }
         $q = $this->db->getQueryBuilder();
         $q->select('id', 'code', 'label', 'status', 'revision')->from('lf_dim_defs')
@@ -75,7 +78,11 @@ final class DimensionService {
         // revision after archiving values never receives a stale replica revision.
         $this->db->beginTransaction();
         try {
+            // Recheck on the primary so a membership revoked meanwhile cannot read via a lagging replica.
+            $this->access->requireFinancialCapability($spaceId, 'categories.read');
             $rows = $q->executeQuery()->fetchAllAssociative();
+            // Recheck after reading: a grant revoked meanwhile must not release the assembled result.
+            $this->access->requireFinancialCapability($spaceId, 'categories.read');
             $this->db->commit();
         } catch (\Throwable $e) {
             $this->db->rollBack();
@@ -97,7 +104,10 @@ final class DimensionService {
         self::rejectNul($code, $label);
         $this->db->beginTransaction();
         try {
+            // The write comes first so no read snapshot is opened before it (SQLite BUSY_SNAPSHOT);
+            // the recheck then rolls the write back if the grant was revoked meanwhile.
             $this->lockDefinition($spaceId, $definitionId, true);
+            $this->access->requireFinancialCapability($spaceId, 'categories.manage');
             $tree = $this->loadTree($spaceId, $definitionId);
             $parent = $parentId === null ? null : (string)$parentId;
             if ($parent !== null && $tree->has($parent) && !$tree->isSelectable($parent)) {
@@ -130,6 +140,7 @@ final class DimensionService {
                 'effectiveFrom' => $effectiveFrom, 'effectiveTo' => $effectiveTo];
         } catch (\Throwable $e) {
             $this->db->rollBack();
+            $this->access->requireFinancialCapability($spaceId, 'categories.manage');
             if ($e instanceof \OCP\DB\Exception && $e->getReason() === \OCP\DB\Exception::REASON_UNIQUE_CONSTRAINT_VIOLATION) {
                 throw new DomainException('dimension_code_conflict', previous: $e);
             }
@@ -171,6 +182,11 @@ final class DimensionService {
     public function setDefinitionArchived(int $spaceId, int $definitionId, bool $archived,
         int $expectedRevision): array {
         $this->access->requireFinancialCapability($spaceId, 'categories.manage');
+        // The column is a 32-bit integer: a larger expected revision can never match, so answer
+        // like any other stale revision instead of letting the database reject the comparison.
+        if ($expectedRevision < 0 || $expectedRevision > 2147483647) {
+            throw new DomainException('dimension_stale_revision');
+        }
         $status = $archived ? DimensionHierarchy::STATUS_ARCHIVED : DimensionHierarchy::STATUS_ACTIVE;
         $this->db->beginTransaction();
         try {
@@ -186,6 +202,8 @@ final class DimensionService {
                 throw new DomainException($this->definitionStatus($spaceId, $definitionId) === null
                     ? 'dimension_definition_not_found' : 'dimension_stale_revision');
             }
+            // Recheck after the write: a revoked grant rolls the update back.
+            $this->access->requireFinancialCapability($spaceId, 'categories.manage');
             $this->audit($spaceId, $archived ? 'dimension.definition.archived' : 'dimension.definition.restored',
                 'dimension_definition', $definitionId);
             $q = $this->db->getQueryBuilder();
@@ -198,6 +216,7 @@ final class DimensionService {
                 'status' => $row['status'], 'revision' => (int)$row['revision']];
         } catch (\Throwable $e) {
             $this->db->rollBack();
+            $this->access->requireFinancialCapability($spaceId, 'categories.manage');
             throw $e;
         }
     }
@@ -205,13 +224,14 @@ final class DimensionService {
     /** Bounded keyset lookup of one definition's values; archived values included only on request. */
     public function listValues(int $spaceId, int $definitionId, int $afterId = 0,
         bool $includeArchived = false): array {
-        $this->access->requireFinancialCapability($spaceId, 'categories.read');
         if ($afterId < 0) { throw new DomainException('invalid_cursor'); }
         // A transaction routes every read to the primary, so the page and the ancestors used for
         // `selectable` come from the same committed state and never from a lagging replica.
         $this->db->beginTransaction();
         try {
+            $this->access->requireFinancialCapability($spaceId, 'categories.read');
             $result = $this->readValuePage($spaceId, $definitionId, $afterId, $includeArchived);
+            $this->access->requireFinancialCapability($spaceId, 'categories.read');
             $this->db->commit();
             return $result;
         } catch (\Throwable $e) {
@@ -290,13 +310,20 @@ final class DimensionService {
 
     /**
      * Typed validation contract for postings, reports and migration. With
-     * $forNewFact, archived/ineffective values are rejected; without it any
+     * $forNewFact, an archived definition and an archived value or ancestor are rejected;
+     * effectiveness is checked only when $onDate is supplied, so callers needing the
+     * effective-date guarantee must pass the fact date. Without $forNewFact any
      * existing value in this scope resolves so historical facts stay valid.
      * Persists nothing; allocations are out of scope.
      */
     public function resolveValue(int $spaceId, int $definitionId, int $valueId,
         bool $forNewFact = false, ?string $onDate = null): array {
-        $this->access->requireFinancialCapability($spaceId, $forNewFact ? 'categories.use' : 'categories.read');
+        $capability = $forNewFact ? 'categories.use' : 'categories.read';
+        // Always a primary read (also for historical lookups) so a value committed moments ago is
+        // never missed on a lagging replica; archived values still resolve when not for a new fact.
+        // The capability is enforced inside readTarget() before any dimension row is read, and
+        // before the date is validated, so an unauthorized caller never sees a validation error.
+        [$definitionStatus, $value, $chainSelectable] = $this->readTarget($spaceId, $definitionId, $valueId, $capability);
         if ($onDate !== null) {
             $parsed = preg_match('/^\d{4}-\d{2}-\d{2}$/D', $onDate) === 1
                 ? \DateTimeImmutable::createFromFormat('!Y-m-d', $onDate) : false;
@@ -304,15 +331,12 @@ final class DimensionService {
                 throw new DomainException('dimension_invalid_effective_date');
             }
         }
-        [$definitionStatus, $tree] = $this->readConsistent($spaceId, $definitionId, $forNewFact);
-        $id = (string)$valueId;
-        if (!$tree->has($id)) { throw new DomainException('dimension_value_not_found'); }
-        $value = $tree->get($id);
+        if ($value === null) { throw new DomainException('dimension_value_not_found'); }
         if ($forNewFact) {
             if ($definitionStatus === DimensionHierarchy::STATUS_ARCHIVED) {
                 throw new DomainException('dimension_definition_archived');
             }
-            if (!$tree->isSelectable($id)) { throw new DomainException('dimension_value_archived'); }
+            if (!$chainSelectable) { throw new DomainException('dimension_value_archived'); }
             if ($onDate !== null
                 && (($value['effectiveFrom'] !== null && $onDate < $value['effectiveFrom'])
                     || ($value['effectiveTo'] !== null && $onDate > $value['effectiveTo']))) {
@@ -320,7 +344,66 @@ final class DimensionService {
             }
         }
         return $value + ['definitionId' => (string)$definitionId, 'selectable' => $definitionStatus !== DimensionHierarchy::STATUS_ARCHIVED
-            && $tree->isSelectable($id)];
+            && $chainSelectable];
+    }
+
+    /**
+     * Reads only the target value and its ancestor chain (bounded by MAX_VALUES) on the primary,
+     * guarded by the definition revision so an archive or reparent cannot yield a mixed result.
+     * Whole-tree validation stays on the write and listing paths (loadTree).
+     *
+     * @return array{0:string,1:?array<string,mixed>,2:bool}
+     */
+    private function readTarget(int $spaceId, int $definitionId, int $valueId, string $capability): array {
+        $this->db->beginTransaction();
+        try {
+            // Recheck on the primary before any dimension data is read.
+            $this->access->requireFinancialCapability($spaceId, $capability);
+            for ($attempt = 0; $attempt < 5; $attempt++) {
+                $before = $this->definitionState($spaceId, $definitionId);
+                if ($before === null) { throw new DomainException('dimension_definition_not_found'); }
+                $value = null;
+                $selectable = true;
+                $cursor = $valueId;
+                $seen = [];
+                for ($depth = 0; $cursor !== null; $depth++) {
+                    if ($depth > DimensionHierarchy::MAX_VALUES || isset($seen[$cursor])) {
+                        $selectable = false; // corrupt or cyclic chain: never selectable
+                        break;
+                    }
+                    $seen[$cursor] = true;
+                    $q = $this->db->getQueryBuilder();
+                    $q->select('id', 'code', 'label', 'parent_id', 'status', 'revision', 'effective_from', 'effective_to')
+                        ->from('lf_dim_values')
+                        ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                        ->andWhere($q->expr()->eq('definition_id', $q->createNamedParameter($definitionId, IQueryBuilder::PARAM_INT)))
+                        ->andWhere($q->expr()->eq('id', $q->createNamedParameter($cursor, IQueryBuilder::PARAM_INT)));
+                    $r = $q->executeQuery()->fetchAssociative();
+                    if ($r === false) {
+                        if ($depth === 0) { break; }
+                        $selectable = false; // missing ancestor
+                        break;
+                    }
+                    if ($depth === 0) {
+                        $value = ['id' => (string)$r['id'], 'code' => $r['code'], 'label' => $r['label'],
+                            'parentId' => $r['parent_id'] === null ? null : (string)$r['parent_id'],
+                            'status' => $r['status'], 'revision' => (int)$r['revision'],
+                            'effectiveFrom' => $r['effective_from'], 'effectiveTo' => $r['effective_to']];
+                    }
+                    if ($r['status'] === DimensionHierarchy::STATUS_ARCHIVED) { $selectable = false; }
+                    $cursor = $r['parent_id'] === null ? null : (int)$r['parent_id'];
+                }
+                if ($this->definitionState($spaceId, $definitionId) === $before) {
+                    $this->access->requireFinancialCapability($spaceId, $capability);
+                    $this->db->commit();
+                    return [$before['status'], $value, $value !== null && $selectable];
+                }
+            }
+            throw new DomainException('dimension_stale_revision');
+        } catch (\Throwable $e) {
+            $this->db->rollBack();
+            throw $e;
+        }
     }
 
     private function mutateValue(int $spaceId, int $valueId, int $expectedRevision, string $action,
@@ -344,7 +427,9 @@ final class DimensionService {
         $definitionId = (int)$definitionId;
         $this->db->beginTransaction();
         try {
+            // Write first (no earlier read snapshot), then recheck so a grant revoked meanwhile rolls it back.
             $this->lockDefinition($spaceId, $definitionId, true);
+            $this->access->requireFinancialCapability($spaceId, 'categories.manage');
             $tree = $this->loadTree($spaceId, $definitionId);
             $id = (string)$valueId;
             try {
@@ -372,6 +457,7 @@ final class DimensionService {
             return $next + ['definitionId' => (string)$definitionId];
         } catch (\Throwable $e) {
             $this->db->rollBack();
+            $this->access->requireFinancialCapability($spaceId, 'categories.manage');
             throw $e;
         }
     }
@@ -396,38 +482,6 @@ final class DimensionService {
         $status = $this->definitionStatus($spaceId, $definitionId);
         if ($status === null) { throw new DomainException('dimension_definition_not_found'); }
         return $status;
-    }
-
-    /**
-     * Definition status and value tree from one consistent state. Every tree write and every
-     * archive/restore bumps the definition revision, so an unchanged revision around the tree
-     * read proves status and tree match; otherwise the read is retried.
-     *
-     * @return array{0:string,1:DimensionHierarchy}
-     */
-    private function readConsistent(int $spaceId, int $definitionId, bool $primary = false): array {
-        if ($primary) {
-            // Nextcloud routes reads inside a transaction to the primary, so a new-fact validation
-            // never observes a lagging replica that predates a committed archive.
-            $this->db->beginTransaction();
-            try {
-                $result = $this->readConsistent($spaceId, $definitionId);
-                $this->db->commit();
-                return $result;
-            } catch (\Throwable $e) {
-                $this->db->rollBack();
-                throw $e;
-            }
-        }
-        for ($attempt = 0; $attempt < 5; $attempt++) {
-            $before = $this->definitionState($spaceId, $definitionId);
-            if ($before === null) { throw new DomainException('dimension_definition_not_found'); }
-            $tree = $this->loadTree($spaceId, $definitionId);
-            if ($this->definitionState($spaceId, $definitionId) === $before) {
-                return [$before['status'], $tree];
-            }
-        }
-        throw new DomainException('dimension_stale_revision');
     }
 
     /** @return array{status:string,revision:int}|null */
@@ -484,9 +538,9 @@ final class DimensionService {
 
     /** NUL bytes are not storable in every supported database, so the stored text could differ from the validated one. */
     private static function rejectNul(string ...$texts): void {
-        foreach ($texts as $text) {
-            if (str_contains($text, "\0")) { throw new DomainException('dimension_invalid_label'); }
-        }
+        // One argument is a label; two are (code, label). Each field reports its own error code.
+        if (count($texts) === 2 && str_contains($texts[0], "\0")) { throw new DomainException('dimension_invalid_code'); }
+        if (str_contains($texts[count($texts) - 1] ?? '', "\0")) { throw new DomainException('dimension_invalid_label'); }
     }
 
     private function audit(int $spaceId, string $action, string $entity, int $entityId): void {

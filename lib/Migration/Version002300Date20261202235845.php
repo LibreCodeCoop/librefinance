@@ -18,7 +18,7 @@ use OCP\Migration\SimpleMigrationStep;
  * allocation/posting column is introduced. Values are never deleted by the
  * application: archiving keeps them resolvable for referenced facts.
  */
-final class Version002200Date20261202003022 extends SimpleMigrationStep {
+final class Version002300Date20261202235845 extends SimpleMigrationStep {
     public function changeSchema(IOutput $output, Closure $schemaClosure, array $options): ?ISchemaWrapper {
         $schema = $schemaClosure();
         if (!$schema->hasTable('lf_dim_defs')) {
@@ -34,6 +34,8 @@ final class Version002200Date20261202003022 extends SimpleMigrationStep {
             $table->addColumn('updated_at', 'bigint', ['notnull' => true, 'default' => 0]);
             $table->setPrimaryKey(['id']);
             $table->addUniqueIndex(['space_id', 'code_key'], 'lf_dimdef_code_uq');
+            // Keyset page of definitions inside one workspace: seek by (space_id, id), stop after one page.
+            $table->addIndex(['space_id', 'id'], 'lf_dimdef_scope_idx');
         }
         if (!$schema->hasTable('lf_dim_values')) {
             $table = $schema->createTable('lf_dim_values');
