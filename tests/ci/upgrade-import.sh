@@ -37,14 +37,17 @@ saas_flow=no
 restore_rehearsal=no
 restore_chained=no
 case "${LF_UPGRADE_RESTORE:-yes}" in
-  yes|no) ;;
-  *) echo 'Unsupported LF_UPGRADE_RESTORE value (use yes or no)' >&2; exit 2 ;;
+  yes|no|optional) ;;
+  *) echo 'Unsupported LF_UPGRADE_RESTORE value (use yes, no or optional)' >&2; exit 2 ;;
 esac
+restore_optional=no
 case "$LF_UPGRADE_SCENARIO" in
   saas)
     saas_flow=yes
     # The saas gate chains the restore rehearsal unless LF_UPGRADE_RESTORE=no.
-    if [ "${LF_UPGRADE_RESTORE:-yes}" = yes ]; then restore_rehearsal=yes; restore_chained=yes; fi
+    # An unsupported prerequisite fails (exit 3) unless LF_UPGRADE_RESTORE=optional.
+    if [ "${LF_UPGRADE_RESTORE:-yes}" != no ]; then restore_rehearsal=yes; restore_chained=yes; fi
+    if [ "${LF_UPGRADE_RESTORE:-yes}" = optional ]; then restore_optional=yes; fi
     ;;
   restore) saas_flow=yes; restore_rehearsal=yes ;;
 esac
@@ -233,10 +236,11 @@ if [ "$saas_flow" = yes ]; then
   if [ "$restore_rehearsal" != yes ]; then exit; fi
 
   # ---- LF_UPGRADE_SCENARIO=restore: disposable backup and separate-instance restore rehearsal ----
-  # Explicit restore stays strict (exit 3); when chained from saas the already-passed saas gate is kept.
+  # Strict by default (exit 3), including when chained from saas, so a green job proves the restore ran.
+  # Only the explicit opt-out LF_UPGRADE_RESTORE=optional keeps the already-passed saas gate and exits 0.
   unsupported() {
     local line="UNSUPPORTED restore combination ($LF_TEST_DATABASE): $1"
-    if [ "$restore_chained" = yes ]; then
+    if [ "$restore_optional" = yes ]; then
       echo "$line" >&2
       echo "$line"
       if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then printf '%s\n' "$line" >> "$GITHUB_STEP_SUMMARY" || true; fi
@@ -499,6 +503,23 @@ echo $CONFIG["datadirectory"] ?? "";' | tr -d '\r' | tail -n1)" || restored_data
   printf '%s\n' "$evidence_block"
   if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
     { printf '### Restore rehearsal (%s)\n\n```\n' "$LF_TEST_DATABASE"; printf '%s\n' "$evidence_block"; printf '```\n'; } >> "$GITHUB_STEP_SUMMARY" || true
+  fi
+  # Self-check the retained evidence: a green run must really contain a complete, identical restore result.
+  check_evidence() {
+    local blk="$1" k v
+    printf '%s\n' "$blk" | grep -Fxq 'RESTORE-EVIDENCE-BEGIN' || return 1
+    printf '%s\n' "$blk" | grep -Fxq 'RESTORE-EVIDENCE-END' || return 1
+    printf '%s\n' "$blk" | grep -Fxq 'snapshot_byte_comparison=identical' || return 1
+    if printf '%s\n' "$blk" | grep -q 'UNSUPPORTED'; then return 1; fi
+    for k in engine_version nextcloud_version cash_main cash_control invoice_total invoice_tax \
+      obligation_paid logo_sha256 journals_main journals_control statement_rows_sha256; do
+      v="$(printf '%s\n' "$blk" | sed -n "s/^$k=//p" | head -n1)"
+      if [ -z "${v//[[:space:]]/}" ]; then echo "FAIL: restore evidence field $k is empty" >&2; return 1; fi
+    done
+  }
+  if ! check_evidence "$evidence_block"; then
+    echo 'FAIL: restore evidence block is incomplete' >&2
+    exit 1
   fi
   exit 0
 fi
