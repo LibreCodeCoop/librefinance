@@ -594,17 +594,22 @@ try {
       if (schema.type === undefined) return true
     }
     const types = Array.isArray(schema.type) ? schema.type : [schema.type]
+    for (const type of types) {
+      assert(['null', 'integer', 'number', 'string', 'boolean'].includes(type), 'unsupported scalar type ' + type)
+    }
     return types.some(type => type === 'null' ? value === null
       : type === 'integer' ? Number.isInteger(value)
-        : type === 'string' ? typeof value === 'string'
-          : false)
+        : type === 'number' ? typeof value === 'number' && Number.isFinite(value)
+          : type === 'string' ? typeof value === 'string'
+            : typeof value === 'boolean')
   }
-  const integerOnly = schema => accepts(schema, 7) && !accepts(schema, '7') && !accepts(schema, 7.5)
+  const integerOnly = schema => accepts(schema, 7) && !accepts(schema, '7') && !accepts(schema, 7.5) && !accepts(schema, true)
   const strictNullableInteger = schema => accepts(schema, null) && integerOnly(schema)
   // Controls for the validator itself: the 3.0-style marker must never count as strict 3.1.
   assert(!strictNullableInteger({ type: 'integer', nullable: true }), 'control: nullable keyword is not 3.1 null')
   assert(!accepts({ type: 'integer', nullable: true }, null), 'control: nullable keyword rejects null')
   assert(strictNullableInteger({ type: ['integer', 'null'] }), 'control: type union accepts null')
+  assert(!strictNullableInteger({ type: ['integer', 'number', 'null'] }), 'control: fractional parent IDs must be rejected')
   assert(strictNullableInteger({ oneOf: [{ type: 'integer' }, { type: 'null' }] }), 'control: oneOf accepts null')
   assert(!strictNullableInteger({ type: 'integer' }), 'control: plain integer rejects null')
   assert(!accepts({ oneOf: [{ type: 'integer' }, { type: ['integer', 'null'] }] }, 7), 'control: overlapping oneOf rejects a double match')
@@ -618,9 +623,11 @@ try {
   // behavioral reference. Every schema relying on the marker is listed and reported.
   const extractorNullMarkerOnly = []
   // Null handling is decided by nullableScalar, so a valid nullable string passes typing.
-  const stringOnly = schema => accepts(schema, 'x') && !accepts(schema, 7)
+  const stringOnly = schema => accepts(schema, 'x') && !accepts(schema, 7) && !accepts(schema, true)
+  const booleanOnly = schema => accepts(schema, true) && accepts(schema, false) && !accepts(schema, 7) && !accepts(schema, 'x')
   const nullableScalar = (schema, kind, where) => {
-    const typed = kind === 'integer' ? integerOnly : stringOnly
+    const typed = { integer: integerOnly, string: stringOnly, boolean: booleanOnly }[kind]
+    assert(typed, 'unsupported nullable scalar ' + kind)
     assert(typed({ ...schema, nullable: undefined }), where + ': ' + kind + ' typing')
     if (accepts(schema, null) && typed(schema)) return true
     // Only the exact known marker-only output is isolated; any other shape
@@ -642,6 +649,8 @@ try {
   assert.equal(extractorNullMarkerOnly.length, 0, 'control: strict nullable string is not a blocker')
   assert.equal(nullableScalar({ type: 'string', nullable: true }, 'string', 'control marker string'), false,
     'control: the nullable keyword alone is still reported as blocked')
+  assert.equal(nullableScalar({ type: ['boolean', 'null'] }, 'boolean', 'control nullable boolean'), true)
+  assert.throws(() => nullableScalar({ type: ['boolean', 'number', 'null'] }, 'boolean', 'control invalid boolean union'))
   extractorNullMarkerOnly.length = 0
   const nativeRequiredBlocked = []
   let blockedSummary = ''
@@ -724,6 +733,9 @@ try {
       if (route.route === 'librefinance.account.create' || route.route === 'librefinance.account.update') {
         // Omitting parentId stays valid (optional); a present field must accept null.
         nullableInteger(schema.properties.parentId, key + ' parentId')
+      }
+      if (route.route === 'librefinance.account.update') {
+        nullableScalar(schema.properties.active, 'boolean', key + ' active')
       }
       if (route.route === 'librefinance.account.move') {
         // Clients generated from the native schema must still be able to move to the root.
@@ -829,6 +841,9 @@ try {
     assert(shape.required.includes('parent_id'))
     nullableInteger(shape.properties.parent_id, label)
   }
+  const updated = schemaOf('PUT ' + base + 'accounts/{accountId}')
+  assert(updated.required.includes('parent_id'))
+  nullableInteger(updated.properties.parent_id, 'PUT ' + base + 'accounts/{accountId} 200 parent_id')
   nullableInteger(schemaOf('PUT ' + base + 'accounts/{accountId}/parent').properties.parent_id,
     'PUT ' + base + 'accounts/{accountId}/parent 200 parent_id')
   if (extractorNullMarkerOnly.length > 0) {
@@ -847,6 +862,8 @@ try {
     'PUT /apps/librefinance/api/spaces/{spaceId}/accounts/{accountId}/parent parentId',
     'POST /apps/librefinance/api/spaces/{spaceId}/accounts parentId',
     'PUT /apps/librefinance/api/spaces/{spaceId}/accounts/{accountId} parentId',
+    'PUT /apps/librefinance/api/spaces/{spaceId}/accounts/{accountId} active',
+    'PUT ' + base + 'accounts/{accountId} 200 parent_id',
     'GET ' + base + 'accounts 200 accounts[].parent_id',
     'POST ' + base + 'accounts 201 parent_id',
     'PUT ' + base + 'accounts/{accountId}/parent 200 parent_id',

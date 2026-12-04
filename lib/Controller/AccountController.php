@@ -239,8 +239,8 @@ final class AccountController extends ApiController {
      * 401: Authentication required
      * 403: Capability accounts.manage denied
      * 404: Workspace or account not found in this workspace
-     * 409: Account is referenced or busy
-     * 422: Invalid kind, bank account or account with children
+     * 409: Account is referenced, busy or still has children
+     * 422: Invalid kind or bank account conversion
      */
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[\OCP\AppFramework\Http\Attribute\NoAdminRequired]

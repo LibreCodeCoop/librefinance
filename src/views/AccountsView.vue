@@ -442,6 +442,8 @@ async function submit() {
   problem.value = ''
   working.value = true
   let deactivationAttempted = false
+  let leafConversionAttempted = false
+  let reactivationUnderCurrentParent = false
   // One workspace and one logo for the whole save: a workspace switch or another
   // dialog edit while requests are pending must not redirect later writes.
   const spaceId = Number(activeId.value)
@@ -479,13 +481,11 @@ async function submit() {
         problem.value = t('librefinance', 'Enable this account before saving the move to another group.')
         return
       }
-      if (!props.bankOnly && reactivating && selected.parentId === selected.originalParentId && selected.originalParentId !== '0') {
-        const currentParent = accounts.value.find(item => String(item.id) === selected.originalParentId)
-        if (currentParent && !currentParent.active) {
-          problem.value = t('librefinance', 'The current group of this account is inactive. Enable that group first, then enable and move the account.')
-          return
-        }
-      }
+      // The server validates the locked current parent, not the cached chart.
+      // Another manager may have enabled or moved the parent since this dialog opened.
+      reactivationUnderCurrentParent = !props.bankOnly && reactivating
+        && selected.parentId === selected.originalParentId && selected.originalParentId !== '0'
+      leafConversionAttempted = !props.bankOnly && selected.originalGroup && !group
       const saveAccount = async () => {
         // `active` is sent only for an explicit status change; otherwise the server keeps
         // the locked row's current status (it may have been changed elsewhere).
@@ -518,7 +518,12 @@ async function submit() {
         // value) so a retry never overwrites a concurrently changed status.
         const acknowledgedActive = typeof saved?.active === 'boolean' ? saved.active : selected.active
         // The visible status follows the server only if the user did not edit it meanwhile.
-        if (live.active === selected.active) live.active = acknowledgedActive
+        if (live.active === selected.active) {
+          live.active = acknowledgedActive
+          const snapshot = JSON.parse(submittedDraft)
+          snapshot[4] = acknowledgedActive
+          submittedDraft = JSON.stringify(snapshot)
+        }
         selected.originalActive = acknowledgedActive
         live.originalActive = acknowledgedActive
         live.originalName = selected.name.trim()
@@ -583,6 +588,21 @@ async function submit() {
       const stored = accounts.value.find(item => Number(item.id) === accountId)
       if (stored) live.logo_version = stored.logo_version
     }
+    // Rebase the parent baseline on the refreshed chart even when the PUT
+    // omitted parentId. Preserve a selection edited during the request.
+    if (form.value === live && Number(activeId.value) === spaceId) {
+      const current = accounts.value.find(item => Number(item.id) === accountId)
+      if (current) {
+        const serverParent = current.parent_id ? String(current.parent_id) : '0'
+        if (live.parentId === submittedParent && live.parentId === live.originalParentId) {
+          live.parentId = serverParent
+          const snapshot = JSON.parse(submittedDraft)
+          snapshot[6] = serverParent
+          submittedDraft = JSON.stringify(snapshot)
+        }
+        live.originalParentId = serverParent
+      }
+    }
     const editedWhileSaving = form.value === live && draftChangedSince(live, submittedDraft)
     if (form.value === live && logoData.value === submittedLogo) logoData.value = ''
     // The dialog may now show another account; close only the form that was saved,
@@ -591,9 +611,12 @@ async function submit() {
   } catch (e) {
     const owns = () => form.value === live && Number(activeId.value) === spaceId
     let message = hierarchyError(e)
-    if (deactivationAttempted && e?.response?.data?.error === 'account_has_children') {
+    if (deactivationAttempted && !leafConversionAttempted && e?.response?.data?.error === 'account_has_children') {
       // The group stays a group here; the blocker is its active child accounts.
       message = t('librefinance', 'Disable or move the active child accounts of this group before disabling it.')
+    }
+    if (reactivationUnderCurrentParent && e?.response?.data?.error === 'invalid_parent') {
+      message = t('librefinance', 'The current group of this account is inactive. Enable that group first, then enable and move the account.')
     }
     if (owns()) problem.value = message
     // A lost response may follow a committed atomic edit; show the real state.

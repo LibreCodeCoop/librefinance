@@ -195,7 +195,7 @@ if ($conn->getDatabaseProvider() === \OCP\IDBConnection::PLATFORM_POSTGRES) {
         try {
             $tagLevel = strtoupper(substr(md5($level), 0, 4));
             $pgGroup = $ledger->createAccount($sid, 'IG' . $tagLevel . strtoupper($tag), 'Isolation group', 'expense', false, true, [], 'group');
-            $pgLeaf = $ledger->createAccount($sid, 'IL' . $tagLevel . strtoupper($tag), 'Isolation leaf', 'expense');
+            $pgLeaf = $ledger->createAccount($sid, 'IL' . $tagLevel . strtoupper($tag), 'Isolation leaf', 'expense', false);
             $moved = $ledger->moveAccount($sid, (int)$pgLeaf['id'], (int)$pgGroup['id']);
             $edited = $ledger->updateAccount($sid, (int)$pgLeaf['id'], 'Isolation edited', null, [], null, null, true);
             $off = $ledger->updateAccount($sid, (int)$pgLeaf['id'], null, false);

@@ -1528,7 +1528,7 @@ final class LedgerService {
             $this->db->commit();
             return ['id' => $id, 'replayed' => false];
         } catch (\Throwable $e) {
-            $this->db->rollBack();
+            $this->abortTransaction();
             throw $e;
         }
     }
