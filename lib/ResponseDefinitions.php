@@ -1673,6 +1673,82 @@ namespace OCA\LibreFinance;
  *     id: int,
  *     sourceId: int,
  * }
+ *
+ * @psalm-type LibreFinanceAiCapabilities = array{
+ *     available: bool,
+ *     taskType: string,
+ *     explicitConsentRequired: true,
+ *     readOnly: true,
+ *     providerMayProcessDataOutsideInstance: true,
+ *     dataPolicy: 'aggregated_totals_only',
+ *     automaticFinancialWrites: false,
+ * }
+ *
+ * @psalm-type LibreFinanceAiPreview = array{
+ *     periodStart: string,
+ *     periodEnd: string,
+ *     currency: string,
+ *     revenueMinor: int,
+ *     expenseMinor: int,
+ *     resultMinor: int,
+ *     previewHash: string,
+ * }
+ *
+ * @psalm-type LibreFinanceAiTaskQueued = array{
+ *     taskId: positive-int,
+ *     status: 'scheduled',
+ *     scope: 'aggregated_totals_only',
+ * }
+ *
+ * @psalm-type LibreFinanceAiTaskStatus = array{
+ *     taskId: positive-int,
+ *     status: 'scheduled'|'running'|'successful'|'failed'|'cancelled'|'unknown',
+ *     output?: ?string,
+ * }
+ *
+ * @psalm-type LibreFinanceReconciliationEvidence = array{
+ *     accountId: positive-int,
+ *     amountMinor: int,
+ *     currency: string,
+ *     bookingDate: string,
+ *     sourceReference: string,
+ *     sourceReferenceComparison: 'unavailable',
+ *     windowDays: int<0, 30>,
+ *     from: string,
+ *     through: string,
+ * }
+ *
+ * @psalm-type LibreFinanceReconciliationCandidate = array{
+ *     journalId: positive-int,
+ *     effectiveOn: string,
+ *     description: string,
+ *     accountId: positive-int,
+ *     amountMinor: int,
+ *     currency: string,
+ *     reasons: list<'same_account'|'exact_signed_amount'|'same_booking_date'|'within_date_window'>,
+ * }
+ *
+ * @psalm-type LibreFinanceReconciliationCandidatePage = array{
+ *     contractVersion: 1,
+ *     transactionId: positive-int,
+ *     evidence: LibreFinanceReconciliationEvidence,
+ *     status: 'unique'|'ambiguous'|'no_candidate'|'incomplete_lookup',
+ *     candidateStatus: 'unique'|'ambiguous'|'no_candidate'|'unconfirmed',
+ *     candidates: list<LibreFinanceReconciliationCandidate>,
+ *     nextAfterId: ?positive-int,
+ * }
+ *
+ * @psalm-type LibreFinanceMcpErrorObject = array{
+ *     code: int,
+ *     message: string,
+ * }
+ *
+ * @psalm-type LibreFinanceMcpMessage = array{
+ *     jsonrpc: '2.0',
+ *     id: string|int|null,
+ *     result?: object,
+ *     error?: LibreFinanceMcpErrorObject,
+ * }
  */
 final class ResponseDefinitions {
 }

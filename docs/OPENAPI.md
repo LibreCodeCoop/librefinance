@@ -69,15 +69,60 @@ npm ci --include=dev
 composer openapi:pilot
 ```
 
-O extrator 1.9.1 não oferece filtro de controller. Por isso, somente
-durante a migração, o teste `tests/openapi/native-pilot.mjs` copia o
-controller de taxas, sua classe base, as definições de resposta e o
-manifesto para um diretório temporário descartável do sistema. Executa
-`generate-spec` diretamente, em modo estrito, sem modificar os
-controllers, sem ignorar documentação ausente e sem escrever no
-`openapi.json` público. A CI executa esse teste. O teste valida a
-especificação gerada, a identidade das três operações no inventário
-de rotas, os parâmetros, os status e os campos essenciais dos contratos.
+O teste `tests/openapi/native-pilot.mjs` agora executa o extrator oficial
+sobre o aplicativo completo, não sobre cópias parciais de controllers.
+Em diretórios temporários descartáveis, gera os escopos padrão,
+administração e completo em OpenAPI 3.1.0 e 3.0.3 (este último mantém as
+verificações existentes de nulabilidade do grupo comercial). Em cada
+dialeto, verifica que os escopos são disjuntos e que a especificação
+completa contém exatamente todas as operações de API do inventário
+versionado de rotas instaladas. A única exclusão no núcleo é a página
+HTML. Também compara a identidade das operações com a especificação
+legada e conserva as verificações de cada grupo. O teste não altera o
+`openapi.json` público e não substitui as suítes HTTP instaladas.
+
+#### Cobertura completa de rotas, antes do corte definitivo (#188)
+
+Os controllers de IA, MCP e candidatos à conciliação também possuem
+metadados nativos. A anotação `RequestHeader` documenta os cabeçalhos
+MCP usados no controller, com os mesmos nomes HTTP (sem distinção de
+maiúsculas/minúsculas), protocolo 2025-06-18 e limite de 32768 bytes.
+Não foram alterados autenticação, autorização, parâmetros PHP, regras
+de validação nem os envelopes JSON-RPC.
+
+O teste de inventário completo protege contra rotas perdidas, mas não
+constitui prova de equivalência semântica dos schemas. Antes da troca
+de `composer openapi` e `composer openapi:check`, ainda é necessário:
+
+- Representar o corpo JSON-RPC lido por `IRequest::getParams()`, a
+  obrigatoriedade e o valor aceito do cabeçalho de protocolo MCP, e o
+  contrato de ferramentas somente leitura sem perder a informação
+  legível por clientes. O extrator travado documenta os cabeçalhos por
+  descrição, mas não infere o corpo lido dessa forma.
+- Preservar as restrições de consentimento, fingerprint de 64
+  caracteres hexadecimais, datas, moedas e limites relevantes das
+  respostas. A documentação nativa já declara os literais e intervalos
+  expressáveis pelo PHPDoc; isso não substitui as restrições que a
+  versão travada ainda não representa.
+  Em parâmetros de entrada, `int<min, max>` e aliases como
+  `non-negative-int` também são interpretados pelo dispatcher do Nextcloud:
+  não podem substituir a validação do serviço quando isso muda 422 para
+  400. A janela de conciliação e o cursor mantêm o tipo PHPDoc `int` e
+  documentam os limites e a rejeição 422 na descrição; as restrições dos
+  valores de resposta continuam expressas nos tipos.
+- Qualificar a mudança de caminhos/base URL, IDs das operações,
+  esquemas de autenticação, status reais (em vez dos provisórios do
+  legado) e nulabilidade no dialeto escolhido. O resultado 3.1.0
+  ainda pode usar `nullable`, palavra-chave de 3.0.
+- Verificar as respostas ainda genéricas, por exemplo as do período
+  fiscal, com os contratos efetivamente retornados pelos serviços.
+  Reexecutar os testes de rotas instaladas, compatibilidade com apps
+  opcionais e rejeição deliberada de especificação obsoleta na revisão
+  integrada.
+
+Até comprovar esses requisitos, manter o contrato público existente;
+não modificar o runtime para acomodar limitações de documentação, não
+ignorar erros do extrator e não introduzir um segundo gerador.
 
 A suíte HTTP instalada `tests/integration/currency-rate-history.php`
 continua obrigatória para comprovar comportamento, autorização,

@@ -369,9 +369,19 @@ for ($round = 0; $round < 3; ++$round) {
                 'memo' => 'Race posting', 'externalKey' => 'typed:' . $tag . ':race:' . $round . ':' . $attempt]],
             ['user' => $a, 'method' => 'DELETE', 'path' => '/spaces/' . $typed . '/accounts/' . $accountId, 'data' => null],
         );
-        if (!($post['code'] === 409 && $delete['code'] === 409)) {
+        // Only the documented transient lock error on both sides is retried; any other
+        // response (including idempotency_conflict) ends the loop and fails the round below.
+        $postBusy = $post['code'] === 409 && ($post['body']['error'] ?? null) === 'account_reference_busy';
+        $deleteBusy = $delete['code'] === 409 && ($delete['body']['error'] ?? null) === 'account_reference_busy';
+        if (!($postBusy && $deleteBusy)) {
             break;
         }
+        // A double lock conflict must leave no partial write before the retry.
+        $t->record('double-409 race attempt #' . $round . '.' . $attempt . ' left no partial write',
+            $sql('lf_journals', 'COUNT(*)', ['space_id' => $typed,
+                'external_key' => 'typed:' . $tag . ':race:' . $round . ':' . $attempt]) === 0
+                && $sql('lf_postings', 'COUNT(*)', ['space_id' => $typed, 'account_id' => $accountId]) === 0,
+            'no journal under the key and no postings for the account');
     }
     $exists = $sql('lf_accounts', 'COUNT(*)', ['space_id' => $typed, 'id' => $accountId]) === 1;
     $posted = $sql('lf_postings', 'COUNT(*)', ['space_id' => $typed, 'account_id' => $accountId]);

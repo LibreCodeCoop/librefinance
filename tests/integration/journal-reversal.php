@@ -279,7 +279,18 @@ $q = $db->getQueryBuilder();
 $q->selectAlias($q->createFunction('SUM(original_minor)'), 'v')->from('lf_postings')
     ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
     ->andWhere($q->expr()->eq('original_currency', $q->createNamedParameter('JPY')));
-$t->record('original JPY balance is restored by the reversal', (int)$q->executeQuery()->fetchOne() === 0,
+$jpyNet = $q->executeQuery()->fetchOne();
+$jpyStored = [];
+foreach ([$originalRows, $inverseRows] as $rows) {
+    foreach ($rows as $row) {
+        if ($row['original_currency'] === 'JPY') {
+            $jpyStored[] = $row['original_minor'] === null ? null : (int)$row['original_minor'];
+        }
+    }
+}
+sort($jpyStored);
+$t->record('original JPY balance is restored by the reversal', $jpyNet !== null && (int)$jpyNet === 0
+    && $jpyStored === [-5000, 5000],
     'JPY 5000 and its inverse net to zero');
 $t->check('multi-currency reversal retried replays the same journal', $owner, 'POST', $multiReverse, null, 200,
     static fn(array $v): bool => ($v['replayed'] ?? null) === true && (int)($v['id'] ?? 0) === (int)$multiReversal['id']);

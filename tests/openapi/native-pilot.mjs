@@ -2,71 +2,71 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import Parser from '@apidevtools/swagger-parser'
 
-// Workspace and environment authority, catalogue and related controllers
-// (#187). ResponseDefinitions is shared and the extractor rejects types that
-// no scanned controller uses, so every pilot run scans this group as well.
-// ApiController (the base class) has no routes and is part of every run.
+// Existing domain contract checks share the full extracted application.
 const group187Controllers = ['Category', 'Company', 'CompanyLogo', 'BankAccountLogo',
   'Contact', 'CustomField', 'DashboardLayout', 'Environment', 'Governance', 'Item',
   'Module', 'SaasExternalInvitation', 'SaasPolicyAudit', 'SaasPolicy',
   'SaasWorkspace', 'Search', 'Space']
-const group187Files = group187Controllers.map(name => 'lib/Controller/' + name + 'Controller.php')
 const group187Prefixes = group187Controllers.map(name => 'librefinance.' + name.toLowerCase() + '.')
 const group187Routes = JSON.parse(readFileSync('tests/ci/routes-expected.json', 'utf8'))
   .librefinance.filter(route => group187Prefixes.some(prefix => route.route.startsWith(prefix)))
 const group187Keys = new Set(group187Routes.map(route => route.request + ' ' + route.path))
 
-// The extractor scans every controller. Until #188, isolate this declared
-// group of real source files; do not rewrite controllers or generate a spec
-// ourselves. The published legacy spec remains unchanged.
-// Controllers of the #184 group (accounts, journals, activity, movements,
-// transfers, payment methods). The shared ResponseDefinitions carries their
-// types, so every isolated run below scans them with it.
-// Organizational dimensions (#167): scanned by every isolated run because the
-// shared ResponseDefinitions carries their types; asserted by their own block.
-const dimensionFiles = ['lib/Controller/DimensionController.php']
+// Organizational dimensions (#167) and ledger routes (#184).
 const dimensionPrefix = 'librefinance.dimension.'
 const dimensionRoutes = JSON.parse(readFileSync('tests/ci/routes-expected.json', 'utf8'))
   .librefinance.filter(route => route.route.startsWith(dimensionPrefix))
 const dimensionKeys = new Set(dimensionRoutes.map(route => route.request + ' ' + route.path))
-const ledgerGroupFiles = ['lib/Controller/AccountController.php',
-  'lib/Controller/JournalController.php', 'lib/Controller/ActivityController.php',
-  'lib/Controller/MovementController.php', 'lib/Controller/TransferController.php',
-  'lib/Controller/PaymentMethodController.php', ...dimensionFiles]
 const ledgerGroupPrefixes = ['account', 'journal', 'activity', 'movement', 'transfer', 'paymentmethod']
   .map(name => 'librefinance.' + name + '.')
 const ledgerGroupKeys = new Set(JSON.parse(readFileSync('tests/ci/routes-expected.json', 'utf8'))
   .librefinance.filter(route => ledgerGroupPrefixes.some(prefix => route.route.startsWith(prefix)))
   .map(route => route.request + ' ' + route.path))
 
-const invoicingFiles = ['lib/Controller/InvoiceController.php',
-  'lib/Controller/ObligationController.php', 'lib/Controller/PaymentWorkflowController.php',
-  'lib/Controller/TaxController.php']
 const invoicingPath = path => /\/(invoices|invoice-duplicate-candidates|invoice-origin-identities|obligations|tax-rules)(\/|$)/.test(path)
-const work = mkdtempSync(join(tmpdir(), 'librefinance-openapi-'))
-try {
-  for (const file of ['appinfo/info.xml', 'lib/Controller/ApiController.php',
-    'lib/Controller/RateHistoryController.php', 'lib/ResponseDefinitions.php',
-    // The shared ResponseDefinitions now also carries the types of the #186
-    // group; its controllers must be scanned with it so every type resolves.
-    'lib/Controller/BankingController.php', 'lib/Controller/ImportController.php',
-    'lib/Controller/InventoryController.php', 'lib/Controller/ReportController.php',
-    'lib/Controller/SavedReportController.php', ...ledgerGroupFiles, ...group187Files,
-    // Likewise the invoice, obligation, payment and tax types (#185).
-    ...invoicingFiles]) {
-    const target = join(work, file)
-    mkdirSync(dirname(target), { recursive: true })
-    copyFileSync(file, target)
+const methods = ['get', 'post', 'put', 'patch', 'delete', 'head', 'options', 'trace']
+const operationKeys = (spec, prefix = /^\/index\.php/) => Object.entries(spec.paths).flatMap(([path, item]) =>
+  methods.filter(method => item[method]).map(method => method.toUpperCase() + ' ' + path.replace(prefix, '')))
+const declaredRoutes = JSON.parse(readFileSync('tests/ci/routes-expected.json', 'utf8')).librefinance
+const excludedRoutes = declaredRoutes.filter(route => route.route === 'librefinance.page.index')
+assert.equal(excludedRoutes.length, 1)
+assert.equal(excludedRoutes[0].path, '/apps/librefinance/')
+const expectedKeys = declaredRoutes.filter(route => route.route !== 'librefinance.page.index')
+  .map(route => route.request + ' ' + route.path).sort()
+assert.equal(new Set(expectedKeys).size, expectedKeys.length)
+async function generateNative(version) {
+  const directory = mkdtempSync(join(tmpdir(), 'librefinance-openapi-'))
+  try {
+    const output = join(directory, 'openapi.json')
+    // Run the locked official tool against the real application, not a
+    // projection of selected controllers. Output stays in scratch storage.
+    execFileSync('php', ['vendor-bin/openapi-extractor/vendor/bin/generate-spec',
+      '.', output, '--openapi-version', version], { stdio: 'inherit' })
+    const standard = await Parser.validate(output)
+    const administration = await Parser.validate(join(directory, 'openapi-administration.json'))
+    const full = await Parser.validate(join(directory, 'openapi-full.json'))
+    const scopedKeys = [...operationKeys(standard), ...operationKeys(administration)]
+    assert.equal(new Set(scopedKeys).size, scopedKeys.length, 'native scopes must be disjoint')
+    assert.deepEqual(scopedKeys.sort(), expectedKeys, 'native scopes match the complete installed route inventory')
+    assert.deepEqual(operationKeys(full).sort(), expectedKeys, 'native full spec must contain every supported core operation')
+    return { standard, administration, full }
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
   }
-  const output = join(work, 'openapi.json')
-  execFileSync('php', ['vendor-bin/openapi-extractor/vendor/bin/generate-spec',
-    work, output, '--openapi-version', '3.1.0'], { stdio: 'inherit' })
-  const native = await Parser.validate(output)
+}
+const native31 = await generateNative('3.1.0')
+const native30 = await generateNative('3.0.3')
+const legacySpec = JSON.parse(readFileSync('openapi.json', 'utf8'))
+assert.deepEqual(operationKeys(legacySpec, /^\/librefinance/).map(key =>
+  key.replace(' /api/', ' /apps/librefinance/api/')).sort(), expectedKeys, 'legacy and native route inventories agree')
+console.log('Strict native full application: ' + expectedKeys.length + ' operations in both dialects')
+{
+  const native = native31.standard
   const legacy = JSON.parse(readFileSync('openapi.json', 'utf8'))
   const routes = JSON.parse(readFileSync('tests/ci/routes-expected.json', 'utf8'))
     .librefinance.filter(route => route.route.startsWith('librefinance.ratehistory.'))
@@ -134,53 +134,25 @@ try {
     }
   }
   console.log('Strict native OpenAPI pilot: three rate-history operations verified')
-} finally {
-  rmSync(work, { recursive: true, force: true })
 }
 
-// Native adaptation of the bank import, report, saved-report, source import
-// and inventory controllers (#186). The same official, locked generate-spec
-// runs over an isolated copy of exactly this group. ReconciliationController
-// (reconciliation-candidates) is outside the files of this change and is
-// recorded as excluded, not silently counted. The legacy spec is untouched.
-const groupWork = mkdtempSync(join(tmpdir(), 'librefinance-openapi-group-'))
-try {
-  // ResponseDefinitions is shared: the extractor rejects schemas that no
-  // scanned controller uses, so the rate-history controller (and its base
-  // class) are scanned too. Its operations are excluded from the group
-  // assertions below.
-  for (const file of ['appinfo/info.xml', 'lib/ResponseDefinitions.php',
-    'lib/Controller/ApiController.php', 'lib/Controller/RateHistoryController.php',
-    'lib/Controller/BankingController.php', 'lib/Controller/ImportController.php',
-    'lib/Controller/InventoryController.php', 'lib/Controller/ReportController.php',
-    'lib/Controller/SavedReportController.php', ...ledgerGroupFiles, ...group187Files,
-    ...invoicingFiles]) {
-    const target = join(groupWork, file)
-    mkdirSync(dirname(target), { recursive: true })
-    copyFileSync(file, target)
-  }
-  const output = join(groupWork, 'openapi.json')
-  execFileSync('php', ['vendor-bin/openapi-extractor/vendor/bin/generate-spec',
-    groupWork, output, '--openapi-version', '3.1.0'], { stdio: 'inherit' })
-  const native = await Parser.validate(output)
+// Bank, report, saved-report, import and inventory contract checks (#186).
+{
+  const native = native31.standard
   const legacy = JSON.parse(readFileSync('openapi.json', 'utf8'))
   const prefixes = ['banking', 'import', 'inventory', 'report', 'savedreport']
     .map(name => 'librefinance.' + name + '.')
   const routes = JSON.parse(readFileSync('tests/ci/routes-expected.json', 'utf8'))
     .librefinance.filter(route => prefixes.some(prefix => route.route.startsWith(prefix)))
   const methods = ['get', 'post', 'put', 'patch', 'delete']
-  const operations = new Map(Object.entries(native.paths)
-    .filter(([path]) => !path.includes('/exchange-rates') && !invoicingPath(path)).flatMap(([path, item]) =>
+  const bankKeys = new Set(routes.map(route => route.request + ' ' + route.path))
+  const operations = new Map(Object.entries(native.paths).flatMap(([path, item]) =>
     methods.filter(method => item[method]).map(method =>
       [method.toUpperCase() + ' ' + path.replace(/^\/index\.php/, ''), item[method]]))
-    // The #184 and #187 groups are scanned for their shared types and
-    // asserted separately below.
-    .filter(([key]) => !ledgerGroupKeys.has(key) && !group187Keys.has(key) && !dimensionKeys.has(key)))
+    .filter(([key]) => bankKeys.has(key)))
   const keyOf = route => route.request + ' ' + route.path
   assert.equal(routes.length, 22)
   assert.deepEqual([...operations.keys()].sort(), routes.map(keyOf).sort())
-  // Not part of this group's writable files: reported, never generated here.
-  assert(!operations.has('GET /apps/librefinance/api/spaces/{spaceId}/transactions/{transactionId}/reconciliation-candidates'))
 
   const base = '/apps/librefinance/api/spaces/{spaceId}/'
   // Declared contract per route: [success status, other statuses, required
@@ -362,33 +334,11 @@ try {
   assert(operations.get('POST ' + base + 'saved-reports').responses['201'])
   assert(operations.get('DELETE ' + base + 'saved-reports/{reportId}/permanent').responses['200'])
   console.log('Strict native OpenAPI group: 22 bank, report, saved-report, import and inventory operations verified')
-} finally {
-  rmSync(groupWork, { recursive: true, force: true })
 }
 
-// Native adaptation of accounts, journals, activity, movements, transfers and
-// payment methods (#184). A third isolated run of the same locked
-// generate-spec scans these controllers with the shared ApiController,
-// ResponseDefinitions and the already-adapted groups (whose types live in the
-// same file). Nothing here is a second schema generator; the legacy
-// openapi.json, generate.php and CI stay unchanged until the #188 cutover.
-const ledgerWork = mkdtempSync(join(tmpdir(), 'librefinance-openapi-ledger-'))
-try {
-  for (const file of ['appinfo/info.xml', 'lib/ResponseDefinitions.php',
-    'lib/Controller/ApiController.php', 'lib/Controller/RateHistoryController.php',
-    'lib/Controller/BankingController.php', 'lib/Controller/ImportController.php',
-    'lib/Controller/InventoryController.php', 'lib/Controller/ReportController.php',
-    // #187 types share ResponseDefinitions and must be scanned as well.
-    'lib/Controller/SavedReportController.php', ...ledgerGroupFiles, ...group187Files,
-    ...invoicingFiles]) {
-    const target = join(ledgerWork, file)
-    mkdirSync(dirname(target), { recursive: true })
-    copyFileSync(file, target)
-  }
-  const output = join(ledgerWork, 'openapi.json')
-  execFileSync('php', ['vendor-bin/openapi-extractor/vendor/bin/generate-spec',
-    ledgerWork, output, '--openapi-version', '3.1.0'], { stdio: 'inherit' })
-  const native = await Parser.validate(output)
+// Ledger, account and organizational dimension contract checks (#184, #167).
+{
+  const native = native31.full
   const legacy = JSON.parse(readFileSync('openapi.json', 'utf8'))
   const allRoutes = JSON.parse(readFileSync('tests/ci/routes-expected.json', 'utf8')).librefinance
   const routes = allRoutes.filter(route => ledgerGroupPrefixes.some(prefix => route.route.startsWith(prefix)))
@@ -480,16 +430,9 @@ try {
   // real, declared route: nothing is invented by the extractor.
   const declared = new Set(allRoutes.map(keyOf))
   for (const key of operations.keys()) assert(declared.has(key), key + ': not in routes-expected.json')
-  // Explicitly excluded: routes of controllers that are not part of this
-  // group and whose native adaptation is tracked by their own issue until
-  // #188. They are reported, never silently counted.
   const excluded = allRoutes.filter(route => !operations.has(keyOf(route))).map(route => route.route)
-  assert(excluded.includes('librefinance.page.index')) // HTML page, not an API route
-  assert(excluded.includes('librefinance.reconciliation.candidates')
-    || excluded.some(name => name.startsWith('librefinance.reconciliation.')))
-  for (const name of excluded) {
-    assert(!ledgerGroupPrefixes.some(prefix => name.startsWith(prefix)), name + ': group route excluded')
-  }
+  assert.deepEqual(excluded, ['librefinance.page.index'])
+
 
   const base = '/apps/librefinance/api/spaces/{spaceId}/'
   const error = ['401', '403', '404']
@@ -698,40 +641,13 @@ try {
     assert(operations.get(name).responses['200'] && !operations.get(name).responses['201'], name)
   }
   console.log('Strict native OpenAPI ledger group: 20 account, journal, activity, movement, transfer and payment-method operations verified ('
-    + legacyCompared + ' compared with the legacy specification, ' + excluded.length + ' routes of other controllers excluded)')
-} finally {
-  rmSync(ledgerWork, { recursive: true, force: true })
+    + legacyCompared + ' compared with the legacy specification, ' + excluded.length + ' HTML route excluded)')
 }
 
-// Native adaptation of the workspace and environment authority, catalogue,
-// SaaS, governance, logo and search controllers (#187). The same official,
-// locked generate-spec runs over an isolated copy of every adapted
-// controller. Business rules, URLs, methods and access are unchanged; the
-// installed HTTP suites remain the behavioural evidence and the legacy
-// openapi.json is not replaced. Excluded and not adapted here: the page route
-// (PageController) and the controllers of the other groups, see docs/OPENAPI.md.
-const group187Work = mkdtempSync(join(tmpdir(), 'librefinance-openapi-187-'))
-try {
-  // The shared ResponseDefinitions needs every controller that uses its types.
-  for (const file of ['appinfo/info.xml', 'lib/ResponseDefinitions.php',
-    'lib/Controller/ApiController.php', 'lib/Controller/RateHistoryController.php',
-    'lib/Controller/BankingController.php', 'lib/Controller/ImportController.php',
-    'lib/Controller/InventoryController.php', 'lib/Controller/ReportController.php',
-    'lib/Controller/SavedReportController.php', ...ledgerGroupFiles, ...group187Files,
-    ...invoicingFiles]) {
-    const target = join(group187Work, file)
-    mkdirSync(dirname(target), { recursive: true })
-    copyFileSync(file, target)
-  }
-  const output = join(group187Work, 'openapi.json')
-  execFileSync('php', ['vendor-bin/openapi-extractor/vendor/bin/generate-spec',
-    group187Work, output, '--openapi-version', '3.1.0'], { stdio: 'inherit' })
-  const native = await Parser.validate(output)
-  // GovernanceController /api/admin/... uses the administration scope: the
-  // extractor writes it to its own file, not to the default specification.
-  const adminOutput = join(group187Work, 'openapi-administration.json')
-  assert(existsSync(adminOutput), 'administration scope specification is generated')
-  const admin = await Parser.validate(adminOutput)
+// Workspace authority, catalogue, SaaS and governance contract checks (#187).
+{
+  const native = native31.standard
+  const admin = native31.administration
   const legacy = JSON.parse(readFileSync('openapi.json', 'utf8'))
   const routes = group187Routes
   const methods = ['get', 'post', 'put', 'patch', 'delete']
@@ -739,18 +655,10 @@ try {
     methods.filter(method => item[method]).map(method =>
       [method.toUpperCase() + ' ' + path.replace(/^\/index\.php/, ''), item[method]])))
   const keyOf = route => route.request + ' ' + route.path
-  // Complete inventory of every scanned controller (this group plus the ones
-  // scanned with it for the shared ResponseDefinitions): nothing extracted
-  // may be missing or unexpected before the group is selected.
-  const scannedPrefixes = [dimensionPrefix, ...group187Prefixes, ...ledgerGroupPrefixes, ...['ratehistory', 'banking', 'import',
-    'inventory', 'report', 'savedreport', 'invoice', 'obligation', 'paymentworkflow', 'tax']
-    .map(name => 'librefinance.' + name + '.')]
-  const scannedKeys = JSON.parse(readFileSync('tests/ci/routes-expected.json', 'utf8'))
-    .librefinance.filter(route => scannedPrefixes.some(prefix => route.route.startsWith(prefix)))
-    .map(keyOf)
+  // Complete inventory of the real application (all controller groups).
   const extracted = [...collect(native).keys(), ...collect(admin).keys()]
   assert.equal(new Set(extracted).size, extracted.length, 'no operation in both scopes')
-  assert.deepEqual(extracted.sort(), [...scannedKeys].sort())
+  assert.deepEqual(extracted.sort(), expectedKeys)
   const inGroup = operations => new Map([...operations].filter(([key]) => group187Keys.has(key)))
   const adminNames = ['show', 'configure', 'groups', 'delegates', 'grantdelegate',
     'revokedelegate', 'contexts', 'provision', 'archive', 'restore', 'bind']
@@ -1041,32 +949,11 @@ try {
     assert(!serialized(company.properties.brand_color).includes('null'), key + ': brand_color not nullable')
   }
   console.log('Strict native OpenAPI group: 89 workspace, environment, catalogue, SaaS, governance, logo and search operations verified')
-} finally {
-  rmSync(group187Work, { recursive: true, force: true })
 }
 
-// Native adaptation of the invoice, obligation, settlement, payment-workflow,
-// recurrence-preview and tax-rule controllers (#185). The same official, locked
-// generate-spec runs over an isolated copy of the files of this group plus the
-// shared ResponseDefinitions (and the controllers that use its other types, which
-// the extractor requires). The complete legacy specification is untouched; the
-// installed HTTP suites remain the behavioral evidence for statuses and bodies.
-const invoicingWork = mkdtempSync(join(tmpdir(), 'librefinance-openapi-invoicing-'))
-try {
-  for (const file of ['appinfo/info.xml', 'lib/ResponseDefinitions.php',
-    'lib/Controller/ApiController.php', 'lib/Controller/RateHistoryController.php',
-    'lib/Controller/BankingController.php', 'lib/Controller/ImportController.php',
-    'lib/Controller/InventoryController.php', 'lib/Controller/ReportController.php',
-    'lib/Controller/SavedReportController.php', ...ledgerGroupFiles, ...group187Files,
-    ...invoicingFiles]) {
-    const target = join(invoicingWork, file)
-    mkdirSync(dirname(target), { recursive: true })
-    copyFileSync(file, target)
-  }
-  const output = join(invoicingWork, 'openapi.json')
-  execFileSync('php', ['vendor-bin/openapi-extractor/vendor/bin/generate-spec',
-    invoicingWork, output, '--openapi-version', '3.0.3'], { stdio: 'inherit' })
-  const native = await Parser.validate(output)
+// Commercial and tax contract checks in the established 3.0 dialect (#185).
+{
+  const native = native30.standard
   // The extractor emits `nullable: true` for nullable values. That keyword is only
   // valid in OpenAPI 3.0, so this group is extracted and asserted in that dialect.
   assert.equal(native.openapi, '3.0.3', 'invoicing group is extracted as OpenAPI 3.0.3')
@@ -1363,6 +1250,39 @@ try {
   assert(operations.get(post + 'obligations').responses['201'])
   assert(operations.get(post + 'tax-rules').responses['409'])
   console.log('Strict native OpenAPI group: 22 invoice, obligation, settlement, payment, recurrence and tax-rule operations verified')
-} finally {
-  rmSync(invoicingWork, { recursive: true, force: true })
+}
+
+{
+  const native = native31.standard
+  const base = '/index.php/apps/librefinance/api/spaces/{spaceId}/'
+  const jsonSchema = (path, method, status) => native.paths[path][method].responses[status].content['application/json'].schema
+  const capabilities = jsonSchema(base + 'ai/capabilities', 'get', '200')
+  assert.deepEqual(capabilities.properties.automaticFinancialWrites.enum, [false])
+  assert.deepEqual(capabilities.properties.explicitConsentRequired.enum, [true])
+  const analyze = native.paths[base + 'ai/analyze'].post
+  assert.deepEqual(analyze.requestBody.content['application/json'].schema.properties.consent.enum, [true])
+  assert.deepEqual(jsonSchema(base + 'ai/analyze', 'post', '202').properties.scope.enum, ['aggregated_totals_only'])
+  const reconciliation = native.paths[base + 'transactions/{transactionId}/reconciliation-candidates'].get
+  const window = reconciliation.parameters.find(p => p.name === 'windowDays')
+  assert.equal(window.schema.type, 'integer')
+  assert(window.description.includes('0 to 30') && window.description.includes('422'))
+  // Nextcloud also enforces int ranges in @param at dispatch time (400).
+  // Keep service-level rejection (422) and its existing error envelope.
+  assert.equal(window.schema.minimum, undefined)
+  assert.equal(window.schema.maximum, undefined)
+  const cursor = reconciliation.parameters.find(p => p.name === 'afterId')
+  assert.equal(cursor.schema.type, 'integer')
+  assert(cursor.description.includes('Non-negative') && cursor.description.includes('422'))
+  const page = jsonSchema(base + 'transactions/{transactionId}/reconciliation-candidates', 'get', '200')
+  assert.deepEqual(page.properties.candidateStatus.enum, ['unique', 'ambiguous', 'no_candidate', 'unconfirmed'])
+  assert.equal(page.properties.evidence.properties.windowDays.minimum, 0)
+  assert.equal(page.properties.evidence.properties.windowDays.maximum, 30)
+  const mcp = native.paths['/index.php/apps/librefinance/api/mcp'].post
+  assert(mcp.parameters.some(p => p.name === 'mcp-protocol-version' && p.description.includes('2025-06-18')))
+  assert(mcp.parameters.some(p => p.name === 'origin'))
+  assert(mcp.parameters.some(p => p.name === 'content-length'))
+  assert(!mcp.responses['202'].content, 'MCP notifications have no response body')
+  for (const status of ['200', '400', '403', '404', '413']) assert(mcp.responses[status].content['application/json'])
+  assert.deepEqual(jsonSchema('/index.php/apps/librefinance/api/mcp', 'post', '200').properties.jsonrpc.enum, ['2.0'])
+  console.log('Strict native AI, reconciliation and MCP metadata verified; remaining schema-expression gaps are tracked in docs/OPENAPI.md')
 }

@@ -456,6 +456,9 @@ final class LedgerService {
             if ($value !== null && ($type === 'int' ? !is_int($value) : !is_string($value))) {
                 throw new DomainException('invalid_journal_leg');
             }
+            if (is_string($value) && str_contains($value, "\0")) {
+                throw new DomainException('invalid_journal_leg');
+            }
             $result[$key] = $value;
         }
         if ($result['rateId'] !== null && $result['rateId'] < 1) {
