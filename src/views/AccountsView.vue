@@ -582,16 +582,17 @@ async function submit() {
         return
       }
     }
-    await refreshCurrent({ preserveView: true })
+    const refreshedAccounts = await refreshCurrent({ preserveView: true })
     if (form.value === live && usesBankDetails && submittedLogo) {
       // A form that stays open must show the logo that was just stored.
       const stored = accounts.value.find(item => Number(item.id) === accountId)
       if (stored) live.logo_version = stored.logo_version
     }
-    // Rebase the parent baseline on the refreshed chart even when the PUT
+    // Rebase the parent baseline only from fresh account data, even when the PUT
     // omitted parentId. Preserve a selection edited during the request.
-    if (form.value === live && Number(activeId.value) === spaceId) {
-      const current = accounts.value.find(item => Number(item.id) === accountId)
+    if (refreshedAccounts && refreshedAccounts === accounts.value
+      && form.value === live && Number(activeId.value) === spaceId) {
+      const current = refreshedAccounts.find(item => Number(item.id) === accountId)
       if (current) {
         const serverParent = current.parent_id ? String(current.parent_id) : '0'
         if (live.parentId === submittedParent && live.parentId === live.originalParentId) {

@@ -289,6 +289,7 @@ async function refreshCurrent(options = {}) {
   error.value = failures.length
     ? 'Falha ao carregar: ' + failures.join(', ') + '. Atualize para tentar novamente.'
     : ''
+  return data.accounts ? accounts.value : undefined
 }
 watch(requestSelection, () => {
   // Changing the active workspace invalidates financial screens. Keep the
