@@ -278,16 +278,43 @@ vez; as colunas de perfil de contato aditivas são tratadas no próprio script.
 Os valores esperados (por exemplo 12345 e 345 centavos) vêm do seed e devem
 ser recalculados de forma independente, não lidos do resultado a verificar.
 
-Lacunas conhecidas, **ainda pendentes**: o cenário `restore` não está ligado a
-nenhum workflow de CI (alterar workflows está fora de escopo). Pressupõe
-que os arquivos compose de `tests/ci` isolam dados e configuração por projeto
-(volume nomeado de `data`, diretório `LF_UPGRADE_CONFIG_DIR`) e que não
-publicam portas fixas no host; se isso não valer, o segundo projeto falha
-explicitamente. Nenhum
-ensaio de restauração foi executado por esta alteração, e nenhuma combinação
-de motor de banco (SQLite, PostgreSQL, MariaDB) está declarada como
-verificada para restauração; cada uma deve ser registrada no passo 6 somente
-depois de executada.
+Execução em CI: o passo do workflow que roda `LF_UPGRADE_SCENARIO=saas` em
+`tests/ci/upgrade-import.sh` agora executa, ao final do seu próprio
+`ALL CHECKS PASSED`, o mesmo ensaio de restauração, sem alteração de workflow,
+em cada banco da matriz (SQLite, PostgreSQL e MariaDB). Para executar somente a
+verificação de atualização, defina `LF_UPGRADE_RESTORE=no` (o padrão é
+executar o ensaio no `saas`). Por padrão, tanto `LF_UPGRADE_SCENARIO=restore`
+quanto o `saas` encadeado são estritos: ferramenta ausente encerra com código 3
+e a mensagem `UNSUPPORTED restore combination`, de modo que um job `saas` verde
+significa que aquele motor gerou `RESTORE-EVIDENCE` com
+`snapshot_byte_comparison=identical`. Somente a opção explícita
+`LF_UPGRADE_RESTORE=optional` mantém o comportamento anterior: imprime
+`UNSUPPORTED restore combination` em stderr, stdout e `GITHUB_STEP_SUMMARY` e
+encerra com 0. Uma divergência real de dados sempre reprova. Antes de
+encerrar, o script confere o próprio bloco de evidência (marcadores BEGIN/END,
+`snapshot_byte_comparison=identical`, `engine_version`, `nextcloud_version` e
+valores independentes não vazios, sem linha `UNSUPPORTED`) e reprova se
+estiver incompleto.
+
+Escopo dos registros de mapeamento de importação: no seed `saas` eles aparecem
+apenas como correspondências de extrato; não há outro mapeamento de importação
+no ensaio.
+
+Evidência retida: ao concluir, o ensaio emite o bloco `RESTORE-EVIDENCE`
+(motor e versão, versão do Nextcloud, valores de referência independentes,
+hash das linhas de extrato, resultado da comparação byte a byte do snapshot,
+chaves de repetição e resultado da revogação), sem credenciais. Ele fica
+retido no log do job e no resumo do passo (`GITHUB_STEP_SUMMARY`). Um motor só
+é considerado verificado para restauração quando a execução registrada dele
+mostra `RESTORE-EVIDENCE`; qualquer outro motor é uma combinação
+`UNSUPPORTED` explícita. Nenhuma execução é declarada aqui antes de existir.
+
+Pressupõe que os arquivos compose de `tests/ci` isolam dados e configuração
+por projeto (volume nomeado de `data`, diretório `LF_UPGRADE_CONFIG_DIR`) e que
+não publicam portas fixas no host; se isso não valer, o segundo projeto falha
+explicitamente. O diretório temporário do ensaio fica em
+`$HOME/projects/.tmp/agent-tmp` (criado com `mkdir -p`) e é removido ao final.
+Isto não é backup de produção, não é certificação e não é ativação.
 
 ## Contratos OpenAPI
 

@@ -5,7 +5,11 @@ declare(strict_types=1);
 require_once dirname(__DIR__, 4) . '/lib/base.php';
 require_once __DIR__ . '/TestHarness.php';
 use LibreFinance\Tests\Integration\TestHarness;
-$t = new TestHarness();
+// Runs inside the basic suite (required by journal-reversal.php) with the
+// shared harness, or standalone with its own harness and completion marker.
+$standalone = !(($t ?? null) instanceof TestHarness);
+$harness = $standalone ? new TestHarness() : $t;
+(static function (TestHarness $t): void {
 $a='lfmaintestA'; $b='lfmaintestB'; $tag=bin2hex(random_bytes(5));
 $space=$t->check('create delete-test space', $a, 'POST', '/spaces',
     ['name'=>'Account deletion '.$tag,'kind'=>'organization','currency'=>'BRL'], 201);
@@ -390,4 +394,7 @@ $t->record('fresh chart: default accounts 5000 and 1000 are postable parentless 
         static fn(array $x):bool=>$x['kind']==='leaf' && $x['parent_id']===null && ($x['active']??null)===true))===2,'fresh-chart');
 
 $t->check('revoke viewer',$a,'DELETE',$base.'/members/'.$b,null,200);
-$t->finish();
+})($harness);
+if ($standalone) {
+    $harness->finish();
+}

@@ -221,6 +221,31 @@ também são varridos pelas duas execuções anteriores, porque o arquivo de tip
 (`librefinance.page.index`, HTML) e as rotas dos controllers ainda não
 adaptados, listadas abaixo; nenhuma rota deste grupo é excluída.
 
+**Conclusão do grupo: suíte que prova cada operação e qual runner a executa.**
+Todas as suítes abaixo são scripts PHP executados por `tests/ci/smoke.sh` no
+mesmo runtime do Nextcloud via `assert_integration_complete`, que exige o
+marcador `ALL CHECKS PASSED`.
+
+| Operações | Suíte | Runner |
+| --- | --- | --- |
+| Account (5): GET/POST `/accounts`, PUT/DELETE `/accounts/{accountId}`, GET `/accounts/{accountId}/deletion` | `tests/integration/account-deletion.php` (403/404/409 e tipos de `logo_version`); a corrida de exclusão em `account-deletion-race.php` | `basic.php` (lista da linha 355), que exige `journal-reversal.php`, que por sua vez exige estas suítes com o `TestHarness` compartilhado; elas também continuam executáveis isoladas (harness e marcador próprios) e `account-deletion` e `account-deletion-race` seguem na lista do bloco `LF_WITH_EXTENSIONS` |
+| Journal (3): GET/POST `/journals`, POST `/journals/{journalId}/reverse` | `tests/integration/journal-reversal.php` | `basic.php` (lista da linha 355) |
+| Activity (1): GET `/activity` | `tests/integration/activity-feed.php` (inclui os tipos int/null dos itens) | `basic.php`, via `journal-reversal.php`; seus checks entram no único `ALL CHECKS PASSED: N` do `basic.php` |
+| Movement (4) e Transfer (3) | `tests/integration/domains/import.php` | lista de domínios da linha 359 |
+| PaymentMethod (4) | `tests/integration/payment-methods.php` | lista da linha 355 |
+
+`account-deletion-race.php` usa `TestHarness::parallel()`, isto é, requisições
+`curl_multi` em um único processo, sem `fork` nem `exit` próprio; por isso foi
+ligada da mesma forma. Nenhum controlador, `ResponseDefinitions`,
+`routes-expected.json`, `native-pilot.mjs` ou `generate.php` mudou. Se a
+revisão exigir que `smoke.sh` liste `activity-feed` e `account-deletion`
+explicitamente, é preciso acrescentá-los à lista da linha 355 em
+`tests/ci/smoke.sh`, que não é editável neste escopo.
+
+Rotas excluídas do grupo: `PageController` (`librefinance.page.index`, HTML) e
+as rotas do `ReconciliationController`, que continuam fora deste grupo e são
+tratadas na issue seguinte.
+
 Rotas restantes antes da issue #188 (os controllers de espaço, ambiente e
 cadastros foram adaptados pelo grupo #187 abaixo): `TaxController`,
 `InvoiceController`, `PaymentWorkflowController`, `ObligationController`,

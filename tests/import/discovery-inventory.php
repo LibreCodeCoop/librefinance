@@ -5,9 +5,10 @@
  */
 declare(strict_types=1);
 
-foreach (['SourceSystem', 'DiscoverySource', 'DiscoveryPage', 'DiscoveryInventory'] as $class) {
+foreach (['SourceSystem', 'DiscoverySource', 'DiscoveryPage', 'DiscoveryInventory', 'AkauntingRestExportSource'] as $class) {
     require_once dirname(__DIR__, 2) . '/lib/Import/Source/' . $class . '.php';
 }
+use OCA\LibreFinance\Import\Source\AkauntingRestExportSource;
 use OCA\LibreFinance\Import\Source\DiscoveryInventory;
 use OCA\LibreFinance\Import\Source\DiscoveryPage;
 use OCA\LibreFinance\Import\Source\DiscoverySource;
@@ -366,6 +367,78 @@ check('observed controls equal the stated seed-input values per company, never c
     && $obs['instances']['synthetic-beta:1']['controls']['netMinor'] === 7231
     && $obs['instances']['synthetic-alpha:1']['controls']['billOutstandingMinor'] === 550
     && $obs['instances']['synthetic-beta:1']['controls']['billOutstandingMinor'] === 1050);
+// Classification, per-resource operations and the manual-export distinction (#193).
+$vocabulary = ['supported', 'preserve-only', 'unavailable', 'excluded', 'unresolved'];
+$cls = $obs['classification'];
+check('every matrix resource has exactly one classification from the allowed vocabulary',
+    array_keys($cls) === array_keys($obs['matrix'])
+    && array_filter($cls, static fn(array $c): bool => !in_array($c['classification'], $vocabulary, true)) === []);
+check('observed-empty and unverified resources are never supported or complete',
+    array_filter($obs['matrix'], static fn(array $r, string $k): bool => $r['status'] !== 'observed-rows'
+        && (in_array($cls[$k]['classification'], ['complete', 'supported'], true)
+            || !in_array($cls[$k]['classification'], ['unresolved', 'unavailable'], true)
+            || $cls[$k]['identity'] !== 'unresolved' || $cls[$k]['requiredFields'] !== []
+            || $cls[$k]['lifecycle'] !== [] || $cls[$k]['relations'] !== []), ARRAY_FILTER_USE_BOTH) === []
+    && array_filter($cls, static fn(array $c): bool => $c['classification'] === 'complete'
+        || $c['classification'] === 'supported') === []
+    && str_contains($cls['invoices']['evidence'], 'HTTP 403')
+    && str_contains($cls['invoices']['destination'], 'no layout or lifecycle is claimed')
+    && $cls['companies']['classification'] === 'preserve-only'
+    && $cls['currencies']['classification'] === 'preserve-only');
+$emitted = [];
+foreach ($observedSource()->collections as $key => $list) {
+    if (!str_contains($key, '/')) {
+        continue;
+    }
+    $resource = substr($key, strpos($key, '/') + 1);
+    $emitted[$resource] ??= [];
+    foreach ($list as $row) {
+        foreach ($row['references'] ?? [] as $reference) {
+            $emitted[$resource][$reference['resource']] = true;
+        }
+    }
+}
+$resourceFields = static fn(string $r): array => $r === 'payments' ? $obs['matrix']['transactions']['fields']
+    : $obs['matrix'][$r]['fields'];
+$rowsOk = true;
+foreach ($obs['matrix'] as $resource => $m) {
+    if ($m['status'] !== 'observed-rows') {
+        continue;
+    }
+    $c = $cls[$resource];
+    $related = $c['relations'];
+    $expected = array_keys($emitted[$resource] ?? []);
+    sort($related);
+    sort($expected);
+    $rowsOk = $rowsOk && in_array($c['classification'], ['unresolved', 'preserve-only'], true)
+        && $c['requiredFields'] !== [] && array_diff($c['requiredFields'], $resourceFields($resource)) === []
+        && $c['lifecycle'] !== [] && is_array($c['artifacts'])
+        && str_contains($c['identity'], '<instanceLabel>:<nativeCompanyId>:')
+        && str_contains($c['evidence'], 'https://akaunting.com/hc/docs/')
+        && $c['destination'] !== ''
+        && ($resource === 'payments' ? in_array('bills', $related, true) : $related === $expected);
+}
+check('observed-rows resources carry required fields, lifecycle, relations matching the emitted references, and public evidence',
+    $rowsOk && $cls['bills']['lifecycle'] === ['status=partial']
+    && $cls['transactions']['lifecycle'] === ['type=income', 'type=expense']
+    && $cls['payments']['relations'] === ['bills']
+    && in_array('document_id', $obs['matrix']['transactions']['fields'], true));
+check('operations cover every matrix resource with non-empty non-actions',
+    array_diff(array_keys($obs['matrix']), array_keys($obs['operations'])) === []
+    && array_filter($obs['operations'], static fn(array $o): bool => $o['non'] === []) === []
+    && array_filter(['taxes', 'transfers', 'reconciliations', 'reports', 'attachments', 'fiscal_artifacts',
+        'extension.example'], static fn(string $r): bool => $obs['operations'][$r]['native'] !== []) === []);
+check('manual spreadsheet export stays a separate unobserved record',
+    $obs['manualExport']['observed'] === false && $obs['manualExport']['layoutVerified'] === false
+    && $obs['manualExport']['classification'] === 'unresolved'
+    && !isset($obs['matrix']['manualExport']) && !isset($cls['manualExport'])
+    && str_contains($obs['manualExport']['evidence'], 'https://akaunting.com/hc/docs/'));
+check('instances keep separate control totals and zero counts for observed-empty resources',
+    array_keys(array_filter($obs['instances'], static fn(array $d): bool => $d['controls'] === [])) === []
+    && $obs['instances']['synthetic-alpha:1']['controls'] !== $obs['instances']['synthetic-beta:1']['controls']
+    && array_filter($obs['matrix'], static fn(array $r, string $k): bool => $r['status'] === 'observed-empty'
+        && array_filter($obs['instances'], static fn(array $d): bool => $d['counts'][$k] !== 0) !== [],
+        ARRAY_FILTER_USE_BOTH) === []);
 // Bill-line identity is <instance>:<company>:bill_lines:<native line id>; the bill link stays a reference.
 $lineIdentity = $observedSource();
 foreach ($obs['instances'] as $workspace => $data) {
@@ -394,6 +467,155 @@ check('observed inventory output excludes money, numbers, names and native refer
     && !str_contains(json_encode($om, JSON_THROW_ON_ERROR), 'SYN-ALPHA')
     && !str_contains(json_encode($om, JSON_THROW_ON_ERROR), 'Synthetic Beta')
     && !str_contains(json_encode($om, JSON_THROW_ON_ERROR), 'synthetic-alpha:1:transactions'));
+// Adapter over the exported REST layout (field names such as category_id), distinct from the
+// normalized fixture values above; its inventory must equal the independently built one.
+$restBundle = static function (int $pageSize) use ($obs): array {
+    $paginate = static function (array $rows) use ($pageSize): array {
+        $chunks = $rows === [] ? [[]] : array_chunk($rows, $pageSize);
+        $pages = [];
+        foreach ($chunks as $i => $chunk) {
+            $pages[] = ['cursor' => $i === 0 ? null : 'p' . $i, 'next' => $i + 1 < count($chunks) ? 'p' . ($i + 1) : null,
+                'total' => count($rows), 'data' => $chunk];
+        }
+        return ['pages' => $pages];
+    };
+    $nullable = static fn(?string $v): ?int => $v === null ? null : (int)$v;
+    $instances = [];
+    foreach ($obs['instances'] as $workspace => $data) {
+        $company = (int)explode(':', $workspace)[1];
+        $base = static fn(string $id): array => ['id' => (int)$id, 'company_id' => $company];
+        $collections = ['invoices' => [], 'taxes' => [], 'transfers' => [], 'reconciliations' => []];
+        foreach ($data['accounts'] as $r) {
+            $collections['accounts'][] = $base($r['id']);
+        }
+        foreach ($data['categories'] as $r) {
+            $collections['categories'][] = $base($r['id']) + ['parent_id' => null];
+        }
+        foreach ($data['items'] as $r) {
+            $collections['items'][] = $base($r['id']) + ['category_id' => $nullable($r['category'])];
+        }
+        foreach ($data['contacts'] as $r) {
+            $collections['contacts'][] = $base($r['id']) + ['type' => $r['type']];
+        }
+        foreach ($data['transactions'] as $r) {
+            $collections['transactions'][] = $base($r['id']) + ['type' => $r['type'],
+                'account_id' => $nullable($r['account']), 'category_id' => $nullable($r['category']),
+                'contact_id' => $nullable($r['contact']), 'document_id' => $nullable($r['document']),
+                'parent_id' => null, 'split_id' => null];
+        }
+        foreach ($data['bills'] as $b) {
+            $collections['bills'][] = $base($b['id']) + ['type' => 'bill', 'category_id' => $nullable($b['category']),
+                'contact_id' => $nullable($b['contact']), 'items' => ['data' => array_map(static fn(array $l): array =>
+                    $base($l['id']) + ['document_id' => (int)$b['id'], 'item_id' => $nullable($l['item'])], $b['lines'])]];
+        }
+        $instances[$workspace] = ['collections' => array_map($paginate, $collections)];
+    }
+    return ['profile' => 'akaunting-3.3.2-public-rest-json', 'sourceVersion' => '3.3.2',
+        'cutoff' => '2026-12-02T23:23:01Z', 'snapshotId' => 'synthetic-rest-snapshot',
+        'unavailable' => ['extension.example'], 'instances' => $instances];
+};
+$inventory2 = static fn(DiscoverySource $s): array => (new DiscoveryInventory(2))->collect($s);
+$restBundleValue = $restBundle(2);
+$adapterManifest = (new DiscoveryInventory(1))->collect(new AkauntingRestExportSource($restBundleValue));
+$supportedResources = array_flip(['accounts', 'categories', 'items', 'contacts', 'transactions', 'bills',
+    'bill_lines', 'invoices', 'taxes', 'transfers', 'reconciliations']);
+$restSubset = static fn(array $m): array => array_map(static fn(array $w): array => ['workspaceId' => $w['workspaceId'],
+    'resources' => array_intersect_key($w['resources'], $supportedResources)], $m['inventory']);
+check('REST adapter inventory equals the independently built inventory (page size independent)',
+    $restSubset($adapterManifest) === $restSubset($om) && $adapterManifest['workspaces'] === $om['workspaces']
+    && $restSubset((new DiscoveryInventory(250))->collect(new AkauntingRestExportSource($restBundle(1))))
+        === $restSubset($om));
+check('REST adapter keeps optional resources unavailable or mapping-required, never complete',
+    !$adapterManifest['complete']
+    && result($adapterManifest, 'synthetic-alpha:1', 'reports')['status'] === 'missing_capability'
+    && result($adapterManifest, 'synthetic-alpha:1', 'payments')['status'] === 'excluded'
+    && result($adapterManifest, 'synthetic-beta:1', 'extension.example')['mappingRequired']
+    && result($adapterManifest, 'synthetic-beta:1', 'invoices')['status'] === 'empty');
+$restMissing = $restBundleValue;
+unset($restMissing['instances']['synthetic-alpha:1']['collections']['contacts']);
+$restPage = $restBundleValue;
+$restPage['instances']['synthetic-alpha:1']['collections']['transactions']['pages'][1]['cursor'] = 'p9';
+$restDuplicate = $restBundleValue;
+$restDuplicate['instances']['synthetic-alpha:1']['collections']['accounts']['pages'][0]['data'][] = ['id' => 1];
+$restForeign = $restBundleValue;
+$restForeign['instances']['synthetic-alpha:1']['collections']['transactions']['pages'][0]['data'][0]['contact_id'] = 2;
+$restForeign['instances']['synthetic-alpha:1']['collections']['contacts'] = ['pages' => [['cursor' => null,
+    'next' => null, 'total' => 1, 'data' => [['id' => 1, 'company_id' => 1, 'type' => 'customer']]]]];
+$restUnsupported = $restBundleValue;
+$restUnsupported['instances']['synthetic-beta:1']['collections']['invoices']['pages'][0]['data'][] = ['id' => 1];
+foreach ([
+    ['missing collection is unavailable, not empty', $restMissing, 'synthetic-alpha:1', 'contacts', 'unavailable'],
+    ['missing continuation page is truncated', $restPage, 'synthetic-alpha:1', 'transactions', 'truncated'],
+    ['duplicate native ID is invalid', $restDuplicate, 'synthetic-alpha:1', 'accounts', 'invalid_response'],
+    ['unsupported invoice layout is not interpreted', $restUnsupported, 'synthetic-beta:1', 'invoices', 'unsupported'],
+] as [$description, $bundleValue, $workspace, $resource, $status]) {
+    $r = result($inventory2(new AkauntingRestExportSource($bundleValue)), $workspace, $resource);
+    check('REST adapter: ' . $description, $r['status'] === $status && $r['count'] === null && $r['sha256'] === null);
+}
+$foreignManifest = $inventory2(new AkauntingRestExportSource($restForeign));
+check('REST adapter: reference to an id that exists only in another instance is unresolved',
+    result($foreignManifest, 'synthetic-alpha:1', 'transactions')['unresolvedReferences'] === 2
+    && result($foreignManifest, 'synthetic-beta:1', 'transactions')['unresolvedReferences'] === 0
+    && !$foreignManifest['complete']);
+try {
+    new AkauntingRestExportSource(['profile' => 'akaunting-unknown'] + $restBundleValue);
+    check('REST adapter rejects an unknown profile', false);
+} catch (InvalidArgumentException $e) {
+    check('REST adapter rejects an unknown profile without guessing', true);
+}
+$restFromJson = AkauntingRestExportSource::fromJson(json_encode($restBundleValue, JSON_THROW_ON_ERROR));
+check('REST adapter fromJson accepts the bounded bundle and reports the supported version',
+    $restFromJson->describe()['sourceVersion'] === '3.3.2');
+foreach (['empty' => '', 'truncated' => '{', 'null' => 'null', 'list' => '[]', 'string' => '"text"',
+    'oversize' => str_repeat(' ', AkauntingRestExportSource::MAX_JSON_BYTES + 1)] as $name => $json) {
+    try {
+        AkauntingRestExportSource::fromJson($json);
+        check('REST adapter fromJson rejects ' . $name . ' input', false);
+    } catch (InvalidArgumentException $e) {
+        check('REST adapter fromJson rejects ' . $name . ' input', true);
+    }
+}
+$restObjectData = json_decode(json_encode($restBundleValue, JSON_THROW_ON_ERROR), false, 32, JSON_THROW_ON_ERROR);
+$restObjectData->instances->{'synthetic-alpha:1'}->collections->accounts->pages[0]->data = new stdClass();
+try {
+    AkauntingRestExportSource::fromJson(json_encode($restObjectData, JSON_THROW_ON_ERROR));
+    check('REST adapter rejects a JSON object in place of a page data list', false);
+} catch (InvalidArgumentException $e) {
+    check('REST adapter rejects a JSON object in place of a page data list', true);
+}
+$restFloatId = $restBundleValue;
+$restFloatId['instances']['synthetic-alpha:1']['collections']['accounts']['pages'][0]['data'][0]['id'] = 1.0;
+$restOversizePage = $restBundleValue;
+$restOversizePage['instances']['synthetic-alpha:1']['collections']['accounts'] = ['pages' => [['cursor' => null,
+    'next' => null, 'total' => 251, 'data' => array_map(
+        static fn(int $i): array => ['id' => $i, 'company_id' => 1], range(1, 251))]]];
+foreach ([
+    ['a float id is invalid, not verified', $restFloatId],
+    ['a page above the row bound is invalid, not verified', $restOversizePage],
+] as [$description, $bundleValue]) {
+    $r = result($inventory2(new AkauntingRestExportSource($bundleValue)), 'synthetic-alpha:1', 'accounts');
+    check('REST adapter: ' . $description,
+        $r['status'] === 'invalid_response' && $r['count'] === null && $r['sha256'] === null);
+}
+$restTooMany = $restBundleValue;
+$restTooManyPages = [];
+for ($p = 0; $p < 81; $p++) {
+    $restTooManyPages[] = ['cursor' => $p === 0 ? null : 'p' . $p, 'next' => $p < 80 ? 'p' . ($p + 1) : null,
+        'data' => array_map(static fn(int $i): array => ['id' => $p * 250 + $i, 'company_id' => 1], range(1, 250))];
+}
+$restTooMany['instances']['synthetic-alpha:1']['collections']['accounts'] = ['pages' => $restTooManyPages];
+try {
+    new AkauntingRestExportSource($restTooMany);
+    check('REST adapter rejects an export above the total row bound', false);
+} catch (InvalidArgumentException $e) {
+    check('REST adapter rejects an export above the total row bound', true);
+}
+try {
+    new AkauntingRestExportSource(['cutoff' => "2026-12-02T23:23:01Z\0"] + $restBundleValue);
+    check('REST adapter rejects a cutoff containing a NUL byte', false);
+} catch (InvalidArgumentException $e) {
+    check('REST adapter rejects a cutoff containing a NUL byte', true);
+}
 $leak = new FixtureDiscoverySource();
 $leak->overrides['A/accounts'] = static function () {
     throw new RuntimeException('private-credential-fixture');

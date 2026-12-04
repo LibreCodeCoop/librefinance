@@ -217,3 +217,9 @@ $t->check('viewer cannot post a journal', $manager, 'POST', $base . '/journals',
 $t->check('viewer cannot reverse a journal', $manager, 'POST', $base . '/journals/' . $collisionId . '/reverse',
     null, 403, static fn(array $v): bool => ($v['error'] ?? null) === 'permission_denied');
 $t->check('revoke viewer after capability check', $owner, 'DELETE', $base . '/members/' . $manager, null, 200);
+
+// Native OpenAPI contract (#184): the remaining group suites share this
+// harness so their checks count in the single basic-suite completion marker.
+require __DIR__ . '/activity-feed.php';
+require __DIR__ . '/account-deletion.php';
+require __DIR__ . '/account-deletion-race.php';
