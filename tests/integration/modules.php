@@ -225,6 +225,107 @@ try {
 }
 $t->record('synthetic discovery listener is inactive after conformance case',
     !in_array($unavailableId, array_column($moduleService->listForSpace($id)['modules'], 'id'), true), 'inactive');
+// Reusable conformance assertions for optional bank, payment, fiscal and
+// specialized apps. For one module ID the closure registers a synthetic
+// descriptor through the real OCP dispatcher (listener always deactivated and
+// removed in finally) and asserts, as the finance owner:
+//  - a compatible descriptor whose app is not enabled is not discovered and the
+//    gates answer module_not_found;
+//  - an incompatible contract version is never discovered or authorized;
+//  - a built-in ID claimed by an extension is ignored (role floor and version
+//    stay the built-in ones) when $builtin is true;
+//  - an app-owned route outside the app namespace is rejected at construction.
+// Workspace-disabled behavior (module_disabled) is asserted by
+// $assertWorkspaceDisabled below. No app is installed and no core table is written.
+$assertModuleConformance = static function (string $moduleId, int $version, bool $builtin = false)
+    use ($t, $id, $moduleService, $dispatcher, $expectDomain, $ownerUser): void {
+    $active = true;
+    $listener = static function (\OCP\EventDispatcher\Event $event) use (&$active, $moduleId, $version): void {
+        if ($active && $event instanceof \OCA\LibreFinance\PublicAPI\RegisterModulesEvent) {
+            $event->register(new \OCA\LibreFinance\PublicAPI\ModuleDescriptor(
+                $moduleId, 'Synthetic conformance', 'Synthetic descriptor', $moduleId . '.page.index',
+                'viewer', $version));
+        }
+    };
+    $dispatcher->addListener(\OCA\LibreFinance\PublicAPI\RegisterModulesEvent::class, $listener);
+    try {
+        \OC::$server->get(\OCP\IUserSession::class)->setUser($ownerUser);
+        $label = "$moduleId v$version";
+        $listed = array_values(array_filter($moduleService->listForSpace($id)['modules'],
+            static fn(array $m): bool => $m['id'] === $moduleId));
+        if ($builtin) {
+            $t->record("built-in ID claimed by extension is ignored: $label",
+                count($listed) === 1 && $listed[0]['contractVersion'] === 1
+                    && $listed[0]['requiredRole'] === 'manager',
+                json_encode($listed));
+        } else {
+            $t->record("not-enabled or incompatible descriptor is not discovered: $label",
+                $listed === [], json_encode($listed));
+            $expectDomain("module_not_found from requireEnabled: $label",
+                static fn() => $moduleService->requireEnabled($id, $moduleId, 'viewer'), 'module_not_found');
+            $expectDomain("module_not_found from capability gate: $label",
+                static fn() => $moduleService->requireEnabledForCapability($id, $moduleId, 'workspace.read'), 'module_not_found');
+        }
+        $rejected = false;
+        try {
+            new \OCA\LibreFinance\PublicAPI\ModuleDescriptor(
+                $moduleId, 'Synthetic conformance', 'Synthetic descriptor', 'librefinance_foreignapp.page.index',
+                'viewer', $version);
+        } catch (\InvalidArgumentException $e) {
+            $rejected = $e->getMessage() === 'Module route must belong to its app';
+        }
+        $t->record("route outside the app namespace is rejected at construction: $label", $rejected,
+            $rejected ? 'rejected' : 'accepted');
+    } finally {
+        $active = false;
+        if (method_exists($dispatcher, 'removeListener')) {
+            $dispatcher->removeListener(\OCA\LibreFinance\PublicAPI\RegisterModulesEvent::class, $listener);
+        }
+    }
+};
+// Workspace-disabled module: discovered but denied with module_disabled, and
+// restored in all cases.
+$assertWorkspaceDisabled = static function (string $moduleId) use ($t, $id, $moduleService, $expectDomain, $ownerUser): void {
+    \OC::$server->get(\OCP\IUserSession::class)->setUser($ownerUser);
+    $moduleService->toggle($id, $moduleId, false);
+    try {
+        $expectDomain("workspace-disabled module is denied by requireEnabled: $moduleId",
+            static fn() => $moduleService->requireEnabled($id, $moduleId, 'viewer'), 'module_disabled');
+        $expectDomain("workspace-disabled module is denied by capability gate: $moduleId",
+            static fn() => $moduleService->requireEnabledForCapability($id, $moduleId, 'workspace.read'), 'module_disabled');
+    } finally {
+        $moduleService->toggle($id, $moduleId, true);
+    }
+};
+// Real RegisterModulesEvent (OCP Event) semantics, not loadable in the unit suite:
+// duplicate appId is rejected keeping the first descriptor, and a future-version
+// descriptor is registrable but incompatible, with deterministic ordering.
+$registration = new \OCA\LibreFinance\PublicAPI\RegisterModulesEvent();
+$firstDescriptor = new \OCA\LibreFinance\PublicAPI\ModuleDescriptor(
+    'librefinance_syntheticdup', 'First', 'Synthetic', 'librefinance_syntheticdup.page.index');
+$registration->register($firstDescriptor);
+$duplicateMessage = 'not rejected';
+try {
+    $registration->register(new \OCA\LibreFinance\PublicAPI\ModuleDescriptor(
+        'librefinance_syntheticdup', 'Second', 'Synthetic', 'librefinance_syntheticdup.page.index', 'manager'));
+} catch (\LogicException $e) {
+    $duplicateMessage = $e->getMessage();
+}
+$t->record('duplicate module registration is rejected and keeps the first descriptor',
+    $duplicateMessage === 'Module already registered: librefinance_syntheticdup'
+        && $registration->modules() === ['librefinance_syntheticdup' => $firstDescriptor],
+    $duplicateMessage);
+$registration->register(new \OCA\LibreFinance\PublicAPI\ModuleDescriptor(
+    'librefinance_synthzfuture', 'Future', 'Synthetic', 'librefinance_synthzfuture.page.index', 'viewer', 2));
+$t->record('future descriptor is registrable but incompatible and ordered by ID',
+    array_keys($registration->modules()) === ['librefinance_syntheticdup', 'librefinance_synthzfuture']
+        && $registration->modules()['librefinance_synthzfuture']->isCompatible() === false,
+    implode(',', array_keys($registration->modules())));
+$assertModuleConformance($unavailableId, 1);
+$assertModuleConformance($futureId, 2);
+$assertModuleConformance('librefinance_import', 2, true);
+$assertWorkspaceDisabled($report);
+
 // The public extension seam must enforce the protected domain even if a
 // different enabled module is supplied. No financial writes are needed.
 $api = \OC::$server->get(\OCA\LibreFinance\PublicAPI\FinanceApi::class);
@@ -265,6 +366,110 @@ $t->check('viewer cannot turn module off', $b, 'PUT',
 $t->check('revoke viewer', $a, 'DELETE', $path . '/members/' . $b, null, 200);
 $t->checkModule('revoked viewer denied reports', $b, $report, 'GET',
     $path . '/trial-balance?through=2026-12-31', null, 404);
+
+// Scoped denial and revocation through the public module gates. A synthetic
+// Nextcloud group administrator has no financial membership or capability.
+// History tables are snapshotted: the optional-module path must not write them.
+$historySnapshot = static function () use ($id): array {
+    $db = \OC::$server->get(\OCP\IDBConnection::class);
+    $snapshot = [];
+    foreach (['lf_accounts', 'lf_journals', 'lf_postings', 'lf_audit'] as $table) {
+        $q = $db->getQueryBuilder();
+        $q->select('id')->from($table)
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($id, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+            ->orderBy('id', 'ASC');
+        $snapshot[$table] = array_map('intval', $q->executeQuery()->fetchFirstColumn());
+    }
+    return $snapshot;
+};
+$expectDenied = static function (string $name, callable $operation) use ($t): void {
+    $actual = 'allowed';
+    try {
+        $operation();
+    } catch (\DomainException $e) {
+        $actual = $e->getMessage();
+    }
+    $t->record($name, in_array($actual, ['space_not_found', 'permission_denied'], true), $actual);
+};
+$userManager = \OC::$server->get(\OCP\IUserManager::class);
+$groupManager = \OC::$server->get(\OCP\IGroupManager::class);
+$sessionService = \OC::$server->get(\OCP\IUserSession::class);
+$gadminUid = 'lfsyntheticgadm';
+$gadminGroup = 'lf_synth_modules_grp';
+$gadmin = null;
+$synthGroup = null;
+$historyBefore = $historySnapshot();
+try {
+    $gadmin = $userManager->get($gadminUid) ?? $userManager->createUser($gadminUid, bin2hex(random_bytes(16)));
+    $synthGroup = $groupManager->get($gadminGroup) ?? $groupManager->createGroup($gadminGroup);
+    if ($gadmin === null || $synthGroup === null) {
+        throw new \RuntimeException('Synthetic group administrator could not be provisioned');
+    }
+    $synthGroup->addUser($gadmin);
+    $groupManager->getSubAdmin()->createSubAdmin($gadmin, $synthGroup);
+    $sessionService->setUser($gadmin);
+    $expectDenied('group administrator without financial capability cannot list modules',
+        static fn() => $moduleService->listForSpace($id));
+    $expectDenied('group administrator without financial capability denied requireEnabled',
+        static fn() => $moduleService->requireEnabled($id, $report, 'viewer'));
+    $expectDenied('group administrator without financial capability denied capability gate',
+        static fn() => $moduleService->requireEnabledForCapability($id, $report, 'reports.read'));
+    $expectDenied('group administrator cannot toggle module',
+        static fn() => $moduleService->toggle($id, $report, false));
+} finally {
+    $sessionService->setUser($ownerUser);
+    if ($gadmin !== null && $synthGroup !== null) {
+        $groupManager->getSubAdmin()->deleteSubAdmin($gadmin, $synthGroup);
+        $synthGroup->removeUser($gadmin);
+    }
+    $synthGroup?->delete();
+    $gadmin?->delete();
+}
+
+$asUser = static function (string $uid) use ($userManager, $sessionService): void {
+    $user = $userManager->get($uid);
+    if ($user === null) {
+        throw new \RuntimeException('Synthetic account not found');
+    }
+    $sessionService->setUser($user);
+};
+$t->check('re-grant viewer for revocation scenario', $a, 'POST', $path . '/members',
+    ['uid' => $b, 'role' => 'viewer'], 200);
+$asUser($b);
+$moduleService->requireEnabledForCapability($id, $report, 'reports.read');
+$t->record('member with capability is authorized before disabling', true, 'authorized');
+$asUser($a);
+$moduleService->toggle($id, $report, false);
+try {
+    $asUser($b);
+    $expectDomain('disabled module denies member requireEnabled',
+        static fn() => $moduleService->requireEnabled($id, $report, 'viewer'), 'module_disabled');
+    $expectDomain('disabled module denies member capability gate',
+        static fn() => $moduleService->requireEnabledForCapability($id, $report, 'reports.read'), 'module_disabled');
+} finally {
+    $asUser($a);
+    $moduleService->toggle($id, $report, true);
+}
+$asUser($b);
+$moduleService->requireEnabledForCapability($id, $report, 'reports.read');
+$t->record('re-enabling the module restores member access', true, 'authorized');
+$asUser($a);
+$t->check('owner revokes viewer capability again', $a, 'DELETE', $path . '/members/' . $b, null, 200);
+$asUser($b);
+$expectDenied('revoked member denied later requireEnabled',
+    static fn() => $moduleService->requireEnabled($id, $report, 'viewer'));
+$expectDenied('revoked member denied later capability gate',
+    static fn() => $moduleService->requireEnabledForCapability($id, $report, 'reports.read'));
+$asUser($a);
+$historyAfter = $historySnapshot();
+$t->record('revocation, disabling and group-admin denial preserve ledger rows and IDs',
+    $historyAfter['lf_accounts'] === $historyBefore['lf_accounts']
+        && $historyAfter['lf_journals'] === $historyBefore['lf_journals']
+        && $historyAfter['lf_postings'] === $historyBefore['lf_postings'],
+    json_encode(array_map('count', $historyAfter)));
+$t->record('audit history keeps every prior row ID',
+    array_diff($historyBefore['lf_audit'], $historyAfter['lf_audit']) === [],
+    json_encode(array_map('count', $historyAfter)));
 
 // The external NFS-e draft app uses the core public FinanceApi to authorize
 // requests. A global policy must deny its real HTTP routes before any draft is
