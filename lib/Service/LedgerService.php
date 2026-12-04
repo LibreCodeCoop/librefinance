@@ -323,7 +323,7 @@ final class LedgerService {
         if ($amountMinor <= 0 || $amountMinor > self::MAX_MINOR) {
             throw new DomainException('invalid_amount');
         }
-        $dateValue = \DateTimeImmutable::createFromFormat('!Y-m-d', $date);
+        $dateValue = str_contains($date, "\0") ? false : \DateTimeImmutable::createFromFormat('!Y-m-d', $date);
         if ($dateValue === false || $dateValue->format('Y-m-d') !== $date) {
             throw new DomainException('invalid_date');
         }
@@ -385,7 +385,7 @@ final class LedgerService {
     public function postJournal(int $spaceId, string $date, string $memo, string $externalKey,
         array $legs, ?int $categoryId = null, array $customFields = [], ?string $notesMarkdown = null): array {
         $this->access->requireFinancialCapability($spaceId, 'ledger.post');
-        $dateValue = \DateTimeImmutable::createFromFormat('!Y-m-d', $date);
+        $dateValue = str_contains($date, "\0") ? false : \DateTimeImmutable::createFromFormat('!Y-m-d', $date);
         if ($dateValue === false || $dateValue->format('Y-m-d') !== $date) {
             throw new DomainException('invalid_date');
         }

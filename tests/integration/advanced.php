@@ -339,6 +339,8 @@ $reject('wrong original unit for the account is rejected',
     [array_replace($receipt[0], ['originalCurrency' => 'KWD', 'originalScale' => 3]), $receipt[1]], 'account_currency_mismatch');
 $reject('account of another workspace is rejected', [$identity($cash, 100), $identity($mkAccount($foreign, 'ALT-' . strtoupper($tag), 'BRL'), -100)],
     'account_not_found');
+$reject('date containing a NUL byte is rejected as invalid_date', [$identity($cash, 100), $identity($income, -100)],
+    'invalid_date', "2026-01-01\0");
 $t->record('rejections wrote no journal, posting or audit row',
     $journalCount($typed) === $journalsBefore && $postingCount($typed) === $postingsBefore
         && $sql('lf_audit', 'COUNT(*)', ['space_id' => $typed]) === $auditBefore,
@@ -363,6 +365,7 @@ for ($round = 0; $round < 3; ++$round) {
     // A lock conflict on both sides changes nothing, so the same race is retried;
     // any other outcome must be a valid winner.
     for ($attempt = 0; $attempt < 3; ++$attempt) {
+        $raceAuditBefore = $sql('lf_audit', 'COUNT(*)', ['space_id' => $typed]);
         [$post, $delete] = $t->parallel(
             ['user' => $a, 'method' => 'POST', 'path' => '/spaces/' . $typed . '/journals', 'data' => [
                 'debitId' => $accountId, 'creditId' => $income, 'amountMinor' => 77, 'date' => $today,
@@ -380,8 +383,9 @@ for ($round = 0; $round < 3; ++$round) {
         $t->record('double-409 race attempt #' . $round . '.' . $attempt . ' left no partial write',
             $sql('lf_journals', 'COUNT(*)', ['space_id' => $typed,
                 'external_key' => 'typed:' . $tag . ':race:' . $round . ':' . $attempt]) === 0
-                && $sql('lf_postings', 'COUNT(*)', ['space_id' => $typed, 'account_id' => $accountId]) === 0,
-            'no journal under the key and no postings for the account');
+                && $sql('lf_postings', 'COUNT(*)', ['space_id' => $typed, 'account_id' => $accountId]) === 0
+                && $sql('lf_audit', 'COUNT(*)', ['space_id' => $typed]) === $raceAuditBefore,
+            'no journal under the key, no postings for the account and no audit row');
     }
     $exists = $sql('lf_accounts', 'COUNT(*)', ['space_id' => $typed, 'id' => $accountId]) === 1;
     $posted = $sql('lf_postings', 'COUNT(*)', ['space_id' => $typed, 'account_id' => $accountId]);
