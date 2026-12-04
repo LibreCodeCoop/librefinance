@@ -347,7 +347,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   const operations = new Map(Object.entries(native.paths).flatMap(([path, item]) =>
     methods.filter(method => item[method]).map(method =>
       [method.toUpperCase() + ' ' + path.replace(/^\/index\.php/, ''), item[method]])))
-  assert.equal(routes.length, 20)
+  assert.equal(routes.length, 25)
   // The group's operations are exactly its route inventory.
   assert.deepEqual([...operations.keys()].filter(key => ledgerGroupKeys.has(key)).sort(),
     routes.map(keyOf).sort())
@@ -443,17 +443,36 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   const importBody = [['exportJson', true]]
   const applyBody = [['exportJson', true], ['previewHash', true], ['confirmed', false]]
   const coverageParams = [['spaceId', true], ['sourceCompanyId', true], ['sourceSystem', false]]
-  const accountBank = [['code', true], ['name', true], ['class', true], ['isBank', false], ['bankDetails', false]]
+  const accountBank = [['code', true], ['name', true], ['class', true], ['isBank', false], ['bankDetails', false],
+    ['kind', false], ['parentId', false]]
+  const accountHierarchyErrors = ['401', '403', '404', '409', '422']
   // [success status, other statuses, required response fields, parameters, body].
   // Mirrors the PHP signatures and the controllers' existing error maps.
   const contracts = {
     'librefinance.account.index': ['200', error, ['accounts'], [['spaceId', true]], null],
-    'librefinance.account.create': ['201', ['401', '403', '404', '422'],
-      ['id', 'code', 'name', 'class', 'currency', 'is_bank', 'active', 'balance_minor'],
+    'librefinance.account.create': ['201', ['401', '403', '404', '409', '422'],
+      ['id', 'code', 'name', 'class', 'currency', 'is_bank', 'active', 'balance_minor', 'kind', 'parent_id'],
       [['spaceId', true]], accountBank],
+    'librefinance.account.setkind': ['200', accountHierarchyErrors, ['id', 'kind'],
+      [['spaceId', true], ['accountId', true]], [['kind', true]]],
+    'librefinance.account.move': ['200', accountHierarchyErrors, ['id', 'parent_id'],
+      // Known extractor mismatch (the `false` below is the extractor's view): ?int is
+      // optional in the native schema, but the API contract is required and
+      // nullable, asserted against the legacy operation. A missing parentId is
+      // 422 invalid_parent; an explicit null moves to the root.
+      [['spaceId', true], ['accountId', true]], [['parentId', false]]],
+    'librefinance.account.templates': ['200', error, ['templates'], [['spaceId', true]], null],
+    'librefinance.account.previewtemplate': ['200', ['401', '403', '404', '422'],
+      ['template_id', 'version', 'create', 'unchanged', 'requires_confirmation', 'digest'],
+      [['spaceId', true], ['templateId', true]], null],
+    // 201 when accounts were created, 200 for a confirmed no-op replay.
+    'librefinance.account.applytemplate': [['201', '200'], accountHierarchyErrors,
+      ['templateId', 'version', 'created', 'unchanged'],
+      [['spaceId', true], ['templateId', true]], [['previewHash', true], ['confirmed', true]]],
     'librefinance.account.update': ['200', ['401', '403', '404', '409', '422'],
       ['id', 'code', 'name', 'class', 'currency', 'is_bank', 'active'],
-      [['spaceId', true], ['accountId', true]], [['name', true], ['active', false], ['bankDetails', false]]],
+      [['spaceId', true], ['accountId', true]],
+      [['name', false], ['active', false], ['bankDetails', false], ['kind', false], ['parentId', false]]],
     'librefinance.account.deletionpreview': ['200', error, ['accountId', 'canDelete', 'reasons'],
       [['spaceId', true], ['accountId', true]], null],
     'librefinance.account.delete': ['200', ['401', '403', '404', '409'], ['id', 'deleted'],
@@ -501,11 +520,141 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   assert.deepEqual(Object.keys(contracts).sort(), routes.map(route => route.route).sort())
 
   const sorted = list => [...list].sort((a, b) => a[0].localeCompare(b[0]))
+  // Strict OpenAPI 3.1 (JSON Schema 2020-12) check for the scalar shapes used here,
+  // evaluated on example values. `nullable` is NOT a 3.1 keyword, so null is accepted
+  // only through a real "null" type or a oneOf/anyOf alternative.
+  const accepts = (schema, value) => {
+    // This evaluator covers only type and oneOf/anyOf; refuse constraints it cannot honour.
+    for (const keyword of ['enum', 'const', 'not', 'allOf', 'if', 'pattern', 'minimum', 'maximum', 'minLength', 'maxLength']) {
+      if (keyword in schema) throw new Error('unsupported schema keyword in strict evaluator: ' + keyword)
+    }
+    if (schema.oneOf || schema.anyOf) {
+      // Combinators always apply, also next to `type`. oneOf: exactly one
+      // subschema matches; anyOf: at least one.
+      const one = schema.oneOf ? schema.oneOf.filter(sub => accepts(sub, value)).length === 1 : true
+      const any = schema.anyOf ? schema.anyOf.some(sub => accepts(sub, value)) : true
+      if (!one || !any) return false
+      if (schema.type === undefined) return true
+    }
+    const types = Array.isArray(schema.type) ? schema.type : [schema.type]
+    for (const type of types) {
+      assert(['null', 'integer', 'number', 'string', 'boolean'].includes(type), 'unsupported scalar type ' + type)
+    }
+    return types.some(type => type === 'null' ? value === null
+      : type === 'integer' ? Number.isInteger(value)
+        : type === 'number' ? typeof value === 'number' && Number.isFinite(value)
+          : type === 'string' ? typeof value === 'string'
+            : typeof value === 'boolean')
+  }
+  const integerOnly = schema => accepts(schema, 7) && !accepts(schema, '7') && !accepts(schema, 7.5) && !accepts(schema, true)
+  const strictNullableInteger = schema => accepts(schema, null) && integerOnly(schema)
+  // Controls for the validator itself: the 3.0-style marker must never count as strict 3.1.
+  assert(!strictNullableInteger({ type: 'integer', nullable: true }), 'control: nullable keyword is not 3.1 null')
+  assert(!accepts({ type: 'integer', nullable: true }, null), 'control: nullable keyword rejects null')
+  assert(strictNullableInteger({ type: ['integer', 'null'] }), 'control: type union accepts null')
+  assert(!strictNullableInteger({ type: ['integer', 'number', 'null'] }), 'control: fractional parent IDs must be rejected')
+  assert(strictNullableInteger({ oneOf: [{ type: 'integer' }, { type: 'null' }] }), 'control: oneOf accepts null')
+  assert(!strictNullableInteger({ type: 'integer' }), 'control: plain integer rejects null')
+  assert(!accepts({ oneOf: [{ type: 'integer' }, { type: ['integer', 'null'] }] }, 7), 'control: overlapping oneOf rejects a double match')
+  assert(!strictNullableInteger({ oneOf: [{ type: 'integer' }, { type: ['integer', 'null'] }] }), 'control: overlapping oneOf is not strict nullable')
+  assert(strictNullableInteger({ anyOf: [{ type: 'integer' }, { type: ['integer', 'null'] }] }), 'control: overlapping anyOf accepts')
+  assert(!accepts({ type: ['integer', 'null'], oneOf: [{ type: 'integer' }] }, null), 'control: sibling oneOf rejects null despite type')
+  assert(accepts({ type: ['integer', 'null'], oneOf: [{ type: 'integer' }] }, 7), 'control: sibling oneOf accepts a matching integer')
+  // Extractor limitation: the locked extractor emits `{type:'integer', nullable:true}` even
+  // for 3.1.0. That is recorded here explicitly and is NOT counted as strict 3.1 client
+  // compatibility; the PHP signature (?int) and the legacy `['integer','null']` stay the
+  // behavioral reference. Every schema relying on the marker is listed and reported.
+  const extractorNullMarkerOnly = []
+  // Null handling is decided by nullableScalar, so a valid nullable string passes typing.
+  const stringOnly = schema => accepts(schema, 'x') && !accepts(schema, 7) && !accepts(schema, true)
+  const booleanOnly = schema => accepts(schema, true) && accepts(schema, false) && !accepts(schema, 7) && !accepts(schema, 'x')
+  const nullableScalar = (schema, kind, where) => {
+    const typed = { integer: integerOnly, string: stringOnly, boolean: booleanOnly }[kind]
+    assert(typed, 'unsupported nullable scalar ' + kind)
+    assert(typed({ ...schema, nullable: undefined }), where + ': ' + kind + ' typing')
+    if (accepts(schema, null) && typed(schema)) return true
+    // Only the exact known marker-only output is isolated; any other shape
+    // (enum, bounds, combinators, ...) is not silently classified as the known limitation.
+    const keys = Object.keys(schema).filter(key => !['description', 'default', 'format'].includes(key)).sort()
+    assert.deepEqual(keys, ['nullable', 'type'], where + ': unexpected nullable schema shape ' + JSON.stringify(schema))
+    assert(schema.nullable === true && schema.type === kind, where + ': no null representation')
+    // Marker-only: the schema rejects null under OpenAPI 3.1, so native null
+    // compatibility is BLOCKED (reported below), never counted as satisfied.
+    extractorNullMarkerOnly.push(where)
+    return false
+  }
+  const nullableInteger = (schema, where) => nullableScalar(schema, 'integer', where)
+  assert.throws(() => nullableInteger({ type: 'integer', nullable: true, enum: [7] }, 'control enum'),
+    'control: enum is not isolated as the known marker-only output')
+  assert.throws(() => nullableScalar({ type: 'string' }, 'string', 'control plain string'), 'control: plain string has no null')
+  assert.equal(nullableScalar({ type: ['string', 'null'] }, 'string', 'control nullable string'), true,
+    'control: a strict nullable string is accepted')
+  assert.equal(extractorNullMarkerOnly.length, 0, 'control: strict nullable string is not a blocker')
+  assert.equal(nullableScalar({ type: 'string', nullable: true }, 'string', 'control marker string'), false,
+    'control: the nullable keyword alone is still reported as blocked')
+  assert.equal(nullableScalar({ type: ['boolean', 'null'] }, 'boolean', 'control nullable boolean'), true)
+  assert.throws(() => nullableScalar({ type: ['boolean', 'number', 'null'] }, 'boolean', 'control invalid boolean union'))
+  extractorNullMarkerOnly.length = 0
+  const nativeRequiredBlocked = []
+  let blockedSummary = ''
   let legacyCompared = 0
+  // Dimension parentId regression: the legacy generator's account parentId override
+  // (integer|null) must never leak into the dimension anyOf (positive integer,
+  // canonical decimal string or null), which DimensionController accepts.
+  {
+    const accepts = (schema, value) => {
+      for (const key of Object.keys(schema)) {
+        assert(['anyOf', 'type', 'minimum', 'maximum', 'pattern'].includes(key),
+          'unsupported dimension parent schema keyword ' + key)
+      }
+      if (schema.anyOf && !schema.anyOf.some(s => accepts(s, value))) return false
+      const types = Array.isArray(schema.type) ? schema.type : [schema.type]
+      const kind = value === null ? 'null' : Number.isInteger(value) ? 'integer' : typeof value
+      if (schema.type !== undefined && !types.includes(kind)) return false
+      if (kind === 'integer' && schema.minimum !== undefined && value < schema.minimum) return false
+      if (kind === 'integer' && schema.maximum !== undefined && value > schema.maximum) return false
+      if (kind === 'string' && schema.pattern !== undefined && !new RegExp(schema.pattern).test(value)) return false
+      return true
+    }
+    assert(!accepts({ anyOf: [{ type: 'integer' }], maximum: 2 }, 3),
+      'a matching anyOf branch cannot bypass a sibling maximum')
+    assert(accepts({ anyOf: [{ type: 'integer' }], maximum: 2 }, 2))
+    for (const [path, verb] of [
+      ['/librefinance/api/spaces/{spaceId}/dimensions/{definitionId}/values', 'post'],
+      ['/librefinance/api/spaces/{spaceId}/dimension-values/{valueId}', 'put'],
+    ]) {
+      const operation = legacy.paths[path]?.[verb]
+      assert(operation, 'legacy dimension operation missing: ' + verb + ' ' + path)
+      const parent = operation.requestBody.content['application/json'].schema.properties.parentId
+      assert(Array.isArray(parent.anyOf) && parent.type === undefined,
+        verb + ' ' + path + ': dimension parentId keeps its anyOf without an account integer override')
+      for (const accepted of [7, '7', '123456789012345678', null]) {
+        assert(accepts(parent, accepted), verb + ' ' + path + ': parentId accepts ' + JSON.stringify(accepted))
+      }
+      for (const rejected of ['abc', '0', '07', '-1', -1, 0, 1.5]) {
+        assert(!accepts(parent, rejected), verb + ' ' + path + ': parentId rejects ' + JSON.stringify(rejected))
+      }
+    }
+  }
   for (const route of routes) {
     const key = keyOf(route)
     const op = operations.get(key)
     const [success, errors, fields, parameters, body] = contracts[route.route]
+    if (route.route === 'librefinance.account.update') {
+      const legacyUpdate = legacy.paths[route.path.replace(/^\/apps/, '')]?.[route.request.toLowerCase()]
+      const legacyBody = legacyUpdate.requestBody.content['application/json'].schema
+      assert(!(legacyBody.required ?? []).includes('active'), key + ': active can be omitted')
+      assert.deepEqual(legacyBody.properties.active.type, ['boolean', 'null'], key + ': active accepts booleans and null')
+      assert.deepEqual(legacyBody.properties.kind.type, ['string', 'null'], key + ': kind accepts strings and null')
+    }
+    if (route.route === 'librefinance.account.move') {
+      // The legacy contract: parentId is required and nullable.
+      const legacyMove = legacy.paths[route.path.replace(/^\/apps/, '')]?.[route.request.toLowerCase()]
+      assert(legacyMove, key + ': legacy operation missing')
+      const legacyBody = legacyMove.requestBody.content['application/json'].schema
+      assert((legacyBody.required ?? []).includes('parentId'), key + ': legacy parentId required')
+      assert.deepEqual(legacyBody.properties.parentId.type, ['integer', 'null'], key)
+    }
     // Same documented extractor convention as the earlier runs.
     assert.deepEqual(op.parameters.filter(p => p.in === 'header').map(p => [p.name, p.required, p.schema.type]),
       [['OCS-APIRequest', true, 'boolean']], key)
@@ -519,15 +668,37 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       assert.equal(op.requestBody, undefined, key)
     } else {
       const schema = op.requestBody.content['application/json'].schema
-      assert.deepEqual(sorted(Object.keys(schema.properties).map(name =>
-        [name, (schema.required ?? []).includes(name)])), sorted(body), key)
+      // The move body's parentId requiredness is checked in the move-specific
+      // branch below (optional = BLOCKED, required = correct).
+      const requiredOf = name => route.route === 'librefinance.account.move' && name === 'parentId'
+        ? false : (schema.required ?? []).includes(name)
+      assert.deepEqual(sorted(Object.keys(schema.properties).map(name => [name, requiredOf(name)])), sorted(body), key)
+      if (route.route === 'librefinance.account.create' || route.route === 'librefinance.account.update') {
+        // Omitting parentId stays valid (optional); a present field must accept null.
+        nullableInteger(schema.properties.parentId, key + ' parentId')
+      }
+      if (route.route === 'librefinance.account.update') {
+        nullableScalar(schema.properties.active, 'boolean', key + ' active')
+      }
+      if (route.route === 'librefinance.account.move') {
+        // Clients generated from the native schema must still be able to move to the root.
+        nullableInteger(schema.properties.parentId, key + ' parentId')
+        if (!(schema.required ?? []).includes('parentId')) {
+          // The legacy contract and docs/API.md require parentId; the locked
+          // extractor emits ?int as optional. Blocked, not satisfied.
+          nativeRequiredBlocked.push(key + ' parentId')
+        }
+      }
     }
     // Exactly the declared statuses; the create routes answer 201, never 200.
-    assert.deepEqual(Object.keys(op.responses).sort(), [success, ...errors].sort(), key)
-    const ok = op.responses[success].content['application/json'].schema
-    assert.equal(ok.type, 'object', key)
-    for (const field of fields) {
-      assert(ok.required.includes(field) && ok.properties[field], key + ': ' + field)
+    const successes = Array.isArray(success) ? success : [success]
+    assert.deepEqual(Object.keys(op.responses).sort(), [...successes, ...errors].sort(), key)
+    for (const status of successes) {
+      const ok = op.responses[status].content['application/json'].schema
+      assert.equal(ok.type, 'object', key)
+      for (const field of fields) {
+        assert(ok.required.includes(field) && ok.properties[field], key + ': ' + status + ' ' + field)
+      }
     }
     for (const status of errors) {
       const schema = op.responses[status].content?.['application/json']?.schema
@@ -569,7 +740,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     const old = legacy.paths[route.path.replace(/^\/apps/, '')]?.[route.request.toLowerCase()]
     if (old) {
       ++legacyCompared
-      assert(old.responses[success], key + ': legacy success status')
+      for (const status of successes) assert(old.responses[status], key + ': legacy success status ' + status)
       const legacyPath = old.parameters.filter(p => p.in === 'path').map(p => p.name).sort()
       assert.deepEqual(op.parameters.filter(p => p.in === 'path').map(p => p.name).sort(), legacyPath, key)
     }
@@ -606,6 +777,52 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   }
   const created = schemaOf('POST ' + base + 'accounts', '201')
   assert(created.properties.iban && !created.required.includes('iban'), 'created bank details are optional')
+  // Hierarchy: group/leaf kind and a nullable parent on every account shape.
+  for (const [shape, label] of [[account, 'GET ' + base + 'accounts 200 accounts[].parent_id'],
+    [created, 'POST ' + base + 'accounts 201 parent_id']]) {
+    assert(shape.required.includes('kind') && shape.properties.kind.type === 'string')
+    assert(shape.required.includes('parent_id'))
+    nullableInteger(shape.properties.parent_id, label)
+  }
+  const updated = schemaOf('PUT ' + base + 'accounts/{accountId}')
+  assert(updated.required.includes('parent_id'))
+  nullableInteger(updated.properties.parent_id, 'PUT ' + base + 'accounts/{accountId} 200 parent_id')
+  nullableInteger(schemaOf('PUT ' + base + 'accounts/{accountId}/parent').properties.parent_id,
+    'PUT ' + base + 'accounts/{accountId}/parent 200 parent_id')
+  if (extractorNullMarkerOnly.length > 0) {
+    console.log('BLOCKED native strict 3.1 null compatibility (extractor emits nullable keyword only): ' + [...new Set(extractorNullMarkerOnly)].join('; '))
+  }
+  if (nativeRequiredBlocked.length > 0) {
+    console.log('BLOCKED native required-field fidelity (extractor emits ?int as optional): ' + nativeRequiredBlocked.join('; '))
+  }
+  // The locked extractor cannot emit strict 3.1 null or a required ?int body field
+  // yet (upstream limitation, outside this repository). Only this exact, known set
+  // is tolerated and it is never reported as satisfied: any new or changed blocked
+  // schema fails, and a fixed extractor (empty set) must be reflected here.
+  nullableScalar(schemaOf('POST ' + base + 'account-templates/{templateId}/preview').properties.create.items.properties.parent,
+    'string', 'POST ' + base + 'account-templates/{templateId}/preview 200 create[].parent')
+  const knownBlocked = [
+    'PUT /apps/librefinance/api/spaces/{spaceId}/accounts/{accountId}/parent parentId',
+    'POST /apps/librefinance/api/spaces/{spaceId}/accounts parentId',
+    'PUT /apps/librefinance/api/spaces/{spaceId}/accounts/{accountId} parentId',
+    'PUT /apps/librefinance/api/spaces/{spaceId}/accounts/{accountId} active',
+    'PUT ' + base + 'accounts/{accountId} 200 parent_id',
+    'GET ' + base + 'accounts 200 accounts[].parent_id',
+    'POST ' + base + 'accounts 201 parent_id',
+    'PUT ' + base + 'accounts/{accountId}/parent 200 parent_id',
+    'POST ' + base + 'account-templates/{templateId}/preview 200 create[].parent',
+  ]
+  assert.deepEqual([...extractorNullMarkerOnly].sort(), [...knownBlocked].sort(),
+    'native strict 3.1 null blockers drifted from the known extractor limitation')
+  assert.deepEqual(nativeRequiredBlocked, [knownBlocked[0]],
+    'native required-field blockers drifted from the known extractor limitation')
+  blockedSummary = ' [UNPROVEN native strict 3.1: ' + knownBlocked.length + ' schemas blocked by extractor, not satisfied]'
+  const templatePreview = schemaOf('POST ' + base + 'account-templates/{templateId}/preview')
+  assert.equal(templatePreview.properties.requires_confirmation.type, 'boolean')
+  assert.equal(templatePreview.properties.create.items.properties.kind.type, 'string')
+  assert(allowsNull(templatePreview.properties.create.items.properties.parent))
+  assert.equal(schemaOf('GET ' + base + 'account-templates').properties.templates.items.properties.accountCount.type, 'integer')
+  assert.equal(schemaOf('POST ' + base + 'account-templates/{templateId}/apply').properties.created.items.type, 'string')
   // Activity: source-specific fields are optional, links are nullable.
   const item = schemaOf('GET ' + base + 'activity').properties.items.items
   for (const name of ['totalMinor', 'paidMinor', 'reversal', 'reference']) {
@@ -630,8 +847,8 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   for (const name of ['POST ' + base + 'movement-import', 'POST ' + base + 'transfer-import']) {
     assert(operations.get(name).responses['200'] && !operations.get(name).responses['201'], name)
   }
-  console.log('Strict native OpenAPI ledger group: 20 account, journal, activity, movement, transfer and payment-method operations verified ('
-    + legacyCompared + ' compared with the legacy specification, ' + excluded.length + ' HTML route excluded)')
+  console.log('Strict native OpenAPI ledger group: ' + routes.length + ' account, journal, activity, movement, transfer and payment-method operations checked ('
+    + legacyCompared + ' compared with the legacy specification, ' + excluded.length + ' HTML route excluded)' + blockedSummary)
 }
 
 // Workspace authority, catalogue, SaaS and governance contract checks (#187).

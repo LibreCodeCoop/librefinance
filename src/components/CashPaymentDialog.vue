@@ -36,7 +36,7 @@ const bankOptions = computed(() => w.accounts.value
   .map(account => ({ value: account.id, label: account.name })))
 const expectedClass = computed(() => props.kind === 'receivable' ? 'revenue' : 'expense')
 const counterOptions = computed(() => w.accounts.value.filter(account =>
-  account.active && !account.is_bank
+  account.active && account.kind !== 'group' && !account.is_bank
   && (props.source !== 'invoice' || account.class === expectedClass.value))
   .map(account => ({ value: account.id, label: account.name })))
 const journalOptions = computed(() => {
@@ -65,7 +65,8 @@ const taxed=computed(()=>props.source==='invoice' && !props.existing
 const valid = computed(() => !busy.value && !taxed.value && props.record?.id && bankId.value
   && (props.existing
     ? journalOptions.value.some(row=>row.value===Number(journalId.value))
-    : counterId.value && Number(bankId.value)!==Number(counterId.value))
+    : counterId.value && Number(bankId.value)!==Number(counterId.value)
+      && counterOptions.value.some(option=>Number(option.value)===Number(counterId.value)))
   && minor.value>0 && minor.value<=outstanding.value
   && /^\d{4}-\d{2}-\d{2}$/.test(date.value))
 function generateKey() {
@@ -84,6 +85,12 @@ watch(() => props.open, opened => {
   date.value = new Date().toLocaleDateString('sv-SE')
   generateKey()
 }, { immediate: true })
+// A refresh can turn the selected leaf into a group or deactivate it: never keep a
+// selection that is no longer offered. Never silently post to a replacement.
+watch(counterOptions, options => {
+  if (options.some(option => Number(option.value) === Number(counterId.value))) return
+  counterId.value = 0
+})
 watch([bankId, counterId, journalId, amount, date], () => {
   if (!busy.value) generateKey()
 })
@@ -154,7 +161,7 @@ async function recordPayment() {
       <LfSelect id="lf-cash-bank" v-model="bankId"
         :label="t('librefinance', 'Bank or cash account')" :options="bankOptions"
         :disabled="busy" />
-      <LfSelect v-if="!existing && counterOptions.length>1"
+      <LfSelect v-if="!existing && (counterOptions.length>1 || (counterOptions.length === 1 && !counterId))"
         id="lf-cash-counter" v-model="counterId" :label="t('librefinance', 'Movement type')"
         :options="counterOptions" :disabled="busy" />
       <LfSelect v-else-if="existing" id="lf-existing-journal" v-model="journalId"

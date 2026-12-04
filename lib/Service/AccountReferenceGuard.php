@@ -27,7 +27,11 @@ use OCP\IDBConnection;
 final class AccountReferenceGuard {
     public function __construct(private IDBConnection $db) {}
 
-    public function reserve(int $spaceId, int $accountId, bool $bankOnly = false): string {
+    /**
+     * @param bool $includeInactive lock the row even when inactive (hierarchy
+     *        maintenance only; never use for creating posting references)
+     */
+    public function reserve(int $spaceId, int $accountId, bool $bankOnly = false, bool $includeInactive = false): string {
         if (!$this->db->inTransaction()) {
             throw new LogicException('account_reference_guard_requires_transaction');
         }
@@ -36,11 +40,18 @@ final class AccountReferenceGuard {
         }
 
         $q = $this->db->getQueryBuilder();
-        $q->update('lf_accounts')
-            ->set('active', $q->createNamedParameter(true, IQueryBuilder::PARAM_BOOL))
-            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
-            ->andWhere($q->expr()->eq('id', $q->createNamedParameter($accountId, IQueryBuilder::PARAM_INT)))
-            ->andWhere($q->expr()->eq('active', $q->createNamedParameter(true, IQueryBuilder::PARAM_BOOL)));
+        $q->update('lf_accounts');
+        if ($includeInactive) {
+            // Same-value write: locks the row without reactivating it.
+            $q->set('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT));
+        } else {
+            $q->set('active', $q->createNamedParameter(true, IQueryBuilder::PARAM_BOOL));
+        }
+        $q->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('id', $q->createNamedParameter($accountId, IQueryBuilder::PARAM_INT)));
+        if (!$includeInactive) {
+            $q->andWhere($q->expr()->eq('active', $q->createNamedParameter(true, IQueryBuilder::PARAM_BOOL)));
+        }
         if ($bankOnly) {
             $q->andWhere($q->expr()->eq('is_bank', $q->createNamedParameter(true, IQueryBuilder::PARAM_BOOL)));
         }
@@ -67,7 +78,7 @@ final class AccountReferenceGuard {
             $q->forUpdate();
         }
         $account = $q->executeQuery()->fetchAssociative();
-        if ($account === false || !(bool)$account['active']
+        if ($account === false || (!$includeInactive && !(bool)$account['active'])
             || ($bankOnly && !(bool)$account['is_bank'])) {
             throw new DomainException($bankOnly ? 'bank_account_not_found' : 'account_not_found');
         }
@@ -78,12 +89,23 @@ final class AccountReferenceGuard {
      * Restrict transient handling to recognized locking conditions; do not
      * convert arbitrary SQL errors, missing tables or authorization failures.
      */
-    private static function isRetryableAccountLock(\OCP\DB\Exception $e): bool {
+    public static function isRetryableAccountLock(\OCP\DB\Exception $e): bool {
         if (in_array($e->getReason(), [
             \OCP\DB\Exception::REASON_DEADLOCK,
             \OCP\DB\Exception::REASON_LOCK_WAIT_TIMEOUT,
         ], true)) {
             return true;
+        }
+        // PostgreSQL lock_timeout (lock_not_available) is surfaced by DBAL as a
+        // generic driver error; recognize only that exact SQLSTATE.
+        for ($p = $e; $p !== null; $p = $p->getPrevious()) {
+            // 40001 (serialization_failure) is raised at PostgreSQL REPEATABLE READ /
+            // SERIALIZABLE when a competing writer committed after the snapshot; the
+            // whole transaction was rolled back and a fresh attempt can succeed.
+            if (str_contains($p->getMessage(), 'SQLSTATE[55P03]')
+                || str_contains($p->getMessage(), 'SQLSTATE[40001]')) {
+                return true;
+            }
         }
         // SQLite lock upgrade in an existing read transaction is not
         // necessarily classified as retryable by DBAL/Nextcloud.

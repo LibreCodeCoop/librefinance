@@ -28,7 +28,7 @@ Tabelas no banco do Nextcloud, com prefixo da instalação (por exemplo `oc_`); 
 | lf_group_grants | space_id, group_gid, role | Único por espaço/grupo, grupo real do Nextcloud |
 | lf_environment_spaces | environment_id, space_id, review_state, grants_revision | Vínculo SaaS com ID único por livro; revisão monótona para CAS de concessões internas, default 0 |
 | lf_saas_company_workspaces | space_id, company_id, linked_by, linked_at | Uma identidade jurídica por livro SaaS e um livro por identidade; criação atômica opcional com a gestão, sem separar cadastros históricos |
-| lf_accounts | space_id, code, class, currency, is_bank | Código único por espaço |
+| lf_accounts | space_id, code, class, currency, is_bank, kind, parent_id | Código único por espaço. `kind` é `leaf` (padrão, lançável) ou `group` (sem lançamentos); `parent_id` é nulo na raiz e referencia um grupo do mesmo espaço e classe, que deve estar ativo ao anexar ou reativar um filho (um filho inativo mantém o `parent_id` se o grupo for inativado) (validado na aplicação; sem chave estrangeira). A migração é aditiva: contas existentes viram folhas sem pai e nenhum lançamento é reescrito. |
 | lf_journals | space_id, external_key, request_hash, effective_on, reversed_journal_id, category_id | Chave de idempotência única por espaço, referência opcional à categoria hierárquica persistida |
 | lf_postings | journal_id, account_id, space_id, amount_minor, currency | Lançamentos por partidas dobradas; índice composto (space_id, account_id, journal_id) atende leituras por conta e junções por lançamento |
 | lf_ledger_budget | space_id, slot, starts, window_start, token, lease_until | Contadores de início do razão; até dois slots por gestão, sem dados contábeis. Token e lease_until mantidos apenas por compatibilidade |
@@ -45,6 +45,19 @@ Tabelas no banco do Nextcloud, com prefixo da instalação (por exemplo `oc_`); 
 | lf_journal_claims | space_id, journal_id, module_id, reference | Reclamações duráveis de lançamento por módulo; bloqueiam estorno silencioso |
 
 O isolamento **não** depende de um filtro frontend. Serviço PHP valida ator/empresa antes de acessar entidades. A versão inicial só admite duas pernas de lançamento e uma moeda por espaço; saldo é derivado da soma das postagens em cada conta e nunca editado diretamente. Fechamento de competência e restrições de calendário ainda não estão implementados.
+
+Alterações da hierarquia de contas (criar filho, mover, mudar tipo, inativar/excluir, aplicar modelo e a edição atômica combinada) começam por um `UPDATE` sem mudança de valor na linha do espaço (`lf_spaces`), na mesma ordem de bloqueio em todos os caminhos, e depois reservam as linhas de conta envolvidas (`AccountReferenceGuard`, também um `UPDATE` de mesmo valor). Lançamentos e estornos reservam suas contas na mesma transação antes de gravar. Como esses são escritos que criam nova versão da linha, o comportamento é correto em todos os níveis de isolamento do PostgreSQL: em `READ COMMITTED` (padrão do Nextcloud) o escritor que esperou continua com dados atuais; em `REPEATABLE READ` ou `SERIALIZABLE` um escritor concorrente que confirmou depois do instantâneo causa falha de serialização (SQLSTATE `40001`), mapeada para o conflito repetível `account_reference_busy` (HTTP 409; `concurrent_change` ao aplicar modelo) após reverter a transação. Quando a instrução de bloqueio tem sucesso, nenhum escritor de hierarquia confirmou depois do instantâneo, portanto as leituras seguintes (árvore, filhos, saldo) são atuais; uma inativação sem concorrência tem sucesso em qualquer nível. Nenhuma configuração global ou de sessão do banco é alterada. Repetir a requisição após `account_reference_busy` é adequado: a nova tentativa abre um novo instantâneo. Um grupo com filho ativo retorna `account_has_children` (independente do isolamento): inative ou mova os filhos. MySQL/MariaDB e SQLite não são afetados.
+
+### Limite de atualização e reversão (versão mista)
+
+Gravadores anteriores à hierarquia não conhecem grupos, elegibilidade de lançamento, profundidade nem a regra de ciclos; essas invariantes são aplicadas pela aplicação (PHP) e **não** por gatilhos nem chaves estrangeiras portáveis. Portanto o limite operacional suportado é:
+
+1. Silencie todos os gravadores da versão antiga (web, CLI/`occ` e tarefas em segundo plano) antes de atualizar.
+2. Execute a atualização e as migrações com o app em manutenção (`occ maintenance:mode --on`).
+3. Retome apenas com o código correspondente à versão atualizada; **não há gravadores de versões mistas**.
+4. Depois que existirem dados de hierarquia (grupos, pais ou modelos aplicados) **não há reversão apenas do código**. Para voltar, restaure como uma unidade a cópia de segurança do app e do banco feita antes da atualização.
+
+Isto é uma limitação documentada, não uma prova de que uma implantação mista seja segura: binários antigos não são protegidos pela validação da aplicação.
 
 ## Domínios integrados e integridade
 

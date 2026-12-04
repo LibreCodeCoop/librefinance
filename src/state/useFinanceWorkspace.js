@@ -113,7 +113,7 @@ const selectedModule = computed(() => modules.value.find((module) => module.id =
 const writable = computed(() => ['owner', 'manager', 'operator'].includes(space.value?.role))
 const manager = computed(() => ['owner', 'manager'].includes(space.value?.role))
 const banks = computed(() => accounts.value.filter((a) => a.is_bank && a.active))
-const categories = computed(() => accounts.value.filter((a) => a.active && a.class === (direction.value === 'expense' ? 'expense' : 'revenue')))
+const categories = computed(() => accounts.value.filter((a) => a.active && a.kind !== 'group' && a.class === (direction.value === 'expense' ? 'expense' : 'revenue')))
 const money = (minor, record) => formatContextMoney(minor, space.value, record ?? space.value)
 const amountInput = (minor, record) => formatContextInput(minor, space.value, record ?? space.value)
 const parseMoney = (value, ...records) => {
@@ -289,6 +289,7 @@ async function refreshCurrent(options = {}) {
   error.value = failures.length
     ? 'Falha ao carregar: ' + failures.join(', ') + '. Atualize para tentar novamente.'
     : ''
+  return data.accounts ? accounts.value : undefined
 }
 watch(requestSelection, () => {
   // Changing the active workspace invalidates financial screens. Keep the

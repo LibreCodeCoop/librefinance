@@ -58,7 +58,10 @@ $writeForms = [
     'librefinance:governance#grantDelegate' => 'uid:s!',
     'librefinance:space#share' => 'uid:s!,role:s!,expectedRevision:i',
     'librefinance:space#shareGroup' => 'gid:s!,role:s!',
-    'librefinance:account#create' => 'code:s!,name:s!,class:s!,isBank:b,bankDetails:object',
+    'librefinance:account#create' => 'code:s!,name:s!,class:s!,isBank:b,bankDetails:object,kind:s,parentId:i',
+    'librefinance:account#setKind' => 'kind:s!',
+    'librefinance:account#move' => 'parentId:i!',
+    'librefinance:account#applyTemplate' => 'previewHash:s!,confirmed:b!',
     'librefinance:companyLogo#upload' => 'imageBase64:s!',
     'librefinance:bankAccountLogo#upload' => 'imageBase64:s!',
     'librefinance:rateHistory#record' => 'sourceCurrency:s!,targetCurrency:s!,rate:s!,effectiveOn:date!,sourceType:s!,sourceRef:s!',
@@ -70,7 +73,7 @@ $writeForms = [
     'librefinance:fiscalPeriod#updatePeriod' => 'label:s!,startsOn:date!,endsOn:date!,expectedRevision:i!',
     'librefinance:paymentMethod#create' => 'name:s!,kind:s!,bankAccountId:i',
     'librefinance:paymentMethod#update' => 'name:s!,bankAccountId:i,active:b',
-    'librefinance:account#update' => 'name:s!,active:b,bankDetails:object',
+    'librefinance:account#update' => 'name:ns,active:nb,bankDetails:object,kind:ns,parentId:i',
     'librefinance:category#create' => 'code:s!,name:s!,kind:s!,parentId:i,accountId:i,color:s',
     'librefinance:category#update' => 'name:s!,color:s!,active:b',
     'librefinance:dimension#create' => 'code:s!,label:s!,spaceId:i',
@@ -138,6 +141,7 @@ $noBody = [
     'librefinance:space#restore',
     'librefinance:dashboardLayout#reset',
     'librefinance:account#delete',
+    'librefinance:account#previewTemplate',
     'librefinance:companyLogo#delete',
     'librefinance:bankAccountLogo#delete',
     'librefinance:paymentMethod#delete',
@@ -272,6 +276,11 @@ $descriptions = [
     'librefinance:space#archive' => 'Owner-only reversible archival. Preserves all accounting records and suspends other access.',
     'librefinance:space#restore' => 'Owner-only restore of an archived finance space and its historical records.',
     'librefinance:space#archived' => 'Only workspaces owned by the authenticated caller that are archived.',
+    'librefinance:account#setKind' => 'Requires accounts.manage. Converts only an unreferenced active leaf to a non-postable group, or an empty group back to a leaf; a bank account is never converted (422 invalid_group_account, checked before references); any journal, bank-statement, category or import reference on a non-bank leaf blocks leaf-to-group (409 account_in_use).',
+    'librefinance:account#move' => 'Requires accounts.manage. The account being moved must be active (an inactive child returns 404 account_not_found; reactivate it first and, if necessary, its current parent). Moves an account under an active same-workspace, same-class group, or to the root with an explicit parentId null; a missing parentId is rejected (422 invalid_parent). Rejects cycles, leaf parents, other workspaces and excessive depth; never changes postings.',
+    'librefinance:account#templates' => 'Requires accounts.read. Built-in synthetic starting charts; no statutory or source-specific meaning.',
+    'librefinance:account#previewTemplate' => 'Requires accounts.manage. Read-only preview of the accounts a template would create and the codes already present; returns a digest for explicit confirmation; send that digest as previewHash when applying the template. Identical existing codes are unchanged; conflicting class/kind/bank semantics reject with 422 template_code_conflict.',
+    'librefinance:account#applyTemplate' => 'Requires accounts.manage and confirmed=true with the preview digest. Recomputed in the write transaction (422 preview_stale if the book changed). Only creates missing accounts and never touches postings. An apply that creates accounts makes the same previewHash stale (422 preview_stale) because the book changed; a no-op apply creates nothing, so the digest stays valid while the book is unchanged. The digest covers only the template accounts that already exist and their ancestors, not the whole book: unrelated account changes (for example a new root account) do not invalidate it, while structural changes within that scope (for example deactivating or moving a parent) yield preview_stale. Renaming an existing account does not, because names are not part of the digest. The planner may return 422 template_code_conflict before the digest is checked.',
     'librefinance:paymentWorkflow#invoice' => 'One atomic, idempotent cash journal and allocation to a confirmed invoice, with explicit cash-basis revenue/expense classification. No remote bank transfer.',
     'librefinance:paymentWorkflow#obligation' => 'One atomic, idempotent cash journal and settlement to a standalone obligation. The posted journal is claimed and cannot be silently reversed.',
     'librefinance:paymentWorkflow#existing' => 'Claims and links a pre-existing posted bank journal to a standalone obligation, without creating a second cash journal. Effective dates must match.',
@@ -301,6 +310,7 @@ $parse = static function (string $schema): array {
             'i' => ['type' => 'integer'],
             'ns' => ['type' => ['string', 'null']],
             'ni' => ['type' => ['integer', 'null']],
+            'nb' => ['type' => ['boolean', 'null']],
             'sid' => ['type' => ['string', 'integer']],
             'nsid' => ['anyOf' => [
                 ['type' => 'integer', 'minimum' => 1],
@@ -315,7 +325,7 @@ $parse = static function (string $schema): array {
             default => throw new RuntimeException('Unknown schema type ' . $kind),
         };
         if (in_array($name, ['spaceId', 'accountId', 'journalId', 'amountMinor',
-            'beforeId', 'afterId', 'taskId'], true)) {
+            'beforeId', 'afterId', 'taskId', 'parentId'], true)) {
             $value['minimum'] = $name === 'amountMinor' ? 0 : 1;
         }
         if ($name === 'expectedVersion') {
@@ -324,6 +334,11 @@ $parse = static function (string $schema): array {
         if (in_array($name, ['salePriceMinor', 'purchasePriceMinor'], true)) {
             $value['minimum'] = 0;
             $value['maximum'] = 9000000000000;
+        }
+        if ($name === 'parentId' && $kind === 'i') {
+            // Only the plain integer account/category parent: the dimension `nsid`
+            // anyOf (integer | canonical decimal string | null) must stay untouched.
+            $value['type'] = ['integer', 'null'];
         }
         if ($name === 'previewHash') {
             $value['pattern'] = '^[0-9a-f]{64}$';
@@ -795,7 +810,7 @@ foreach ($apps as $app) {
         $parameters = [];
         preg_match_all('/\\{([a-zA-Z][a-zA-Z0-9]*)\\}/', $url, $matches);
         foreach ($matches[1] as $variable) {
-            $isText = in_array($variable, ['uid', 'gid', 'moduleId', 'sourceId', 'environmentId'], true);
+            $isText = in_array($variable, ['uid', 'gid', 'moduleId', 'sourceId', 'environmentId', 'templateId'], true);
             $parameters[] = [
                 'name' => $variable, 'in' => 'path', 'required' => true,
                 'schema' => $isText ? ['type' => 'string']
@@ -900,6 +915,13 @@ foreach ($apps as $app) {
             // Replay of an identical mapping is a successful 200; creation stays 201.
             $operation['responses']['200'] = [
                 'description' => 'Identical mapping already recorded (replay); nothing created',
+                'content' => $operation['responses'][$resultCode]['content'],
+            ];
+        }
+        if ($key === 'librefinance:account#applyTemplate') {
+            // 201 when accounts were created; a confirmed replay creates nothing and is 200.
+            $operation['responses']['200'] = [
+                'description' => 'Confirmed no-op; every template account already existed',
                 'content' => $operation['responses'][$resultCode]['content'],
             ];
         }
