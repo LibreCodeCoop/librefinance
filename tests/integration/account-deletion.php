@@ -190,6 +190,18 @@ $ledger->updateAccount($sid,(int)$rgChild['id'],'React child',false);
 $ledger->updateAccount($sid,(int)$rgGroup['id'],'React group',false);
 $t->record('hierarchy: child cannot be reactivated under an inactive group',
     $denied(fn()=>$ledger->updateAccount($sid,(int)$rgChild['id'],'React child',true))==='invalid_parent','denied');
+// A standalone move still fails; combined reactivation and root move
+// validates the final tree in the same transaction.
+$t->check('atomic: inactive child cannot move alone',$a,'PUT',$base.'/accounts/'.(int)$rgChild['id'].'/parent',
+    ['parentId'=>null],404,static fn(array $v):bool=>($v['error']??null)==='account_not_found');
+$t->check('atomic: inactive child cannot reactivate under inactive destination',$a,'PUT',$base.'/accounts/'.(int)$rgChild['id'],
+    ['active'=>true,'parentId'=>(int)$rgGroup['id']],422,static fn(array $v):bool=>($v['error']??null)==='invalid_parent');
+$t->check('atomic: reactivate inactive child at root',$a,'PUT',$base.'/accounts/'.(int)$rgChild['id'],
+    ['active'=>true,'parentId'=>null],200,static fn(array $v):bool=>$v['active']===true && $v['parent_id']===null);
+$ledger->updateAccount($sid,(int)$rgGroup['id'],'React group',true);
+$ledger->moveAccount($sid,(int)$rgChild['id'],(int)$rgGroup['id']);
+$ledger->updateAccount($sid,(int)$rgChild['id'],'React child',false);
+$ledger->updateAccount($sid,(int)$rgGroup['id'],'React group',false);
 $t->record('hierarchy: reactivation succeeds in parent-first order and active updates keep lock order',
     $ledger->updateAccount($sid,(int)$rgGroup['id'],'React group',true)['active']===true
     && $ledger->updateAccount($sid,(int)$rgChild['id'],'React child',true)['active']===true

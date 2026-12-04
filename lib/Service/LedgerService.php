@@ -361,7 +361,7 @@ final class LedgerService {
      * @return array<string,mixed>
      */
     private function updateAccountLocked(int $spaceId, int $accountId, ?string $name, ?bool $active, array $bankDetails,
-        bool $hierarchyLocked, bool $skipUnchanged): array {
+        bool $hierarchyLocked, bool $skipUnchanged, ?int $activationParentId = null, bool $activationParentProvided = false): array {
         $activationChange = $hierarchyLocked;
         {
             $q = $this->db->getQueryBuilder();
@@ -425,9 +425,11 @@ final class LedgerService {
                     throw new DomainException('account_has_balance');
                 }
             }
-            if ($activationChange && $active && !(bool)$existing['active'] && $existing['parent_id'] !== null) {
-                // Reactivation must not leave an active child under an inactive group.
-                $this->lockParentGroup($spaceId, (int)$existing['parent_id'], (string)$existing['class'], 0);
+            $reactivationParent = $activationParentProvided ? $activationParentId : $existing['parent_id'];
+            if ($activationChange && $active && !(bool)$existing['active'] && $reactivationParent !== null) {
+                // The requested final parent is authoritative during an atomic edit.
+                // The subsequent move validates the complete tree before commit.
+                $this->lockParentGroup($spaceId, (int)$reactivationParent, (string)$existing['class'], 0);
             }
             $values = $details;
             if ($skipUnchanged) {
@@ -493,7 +495,8 @@ final class LedgerService {
             $activating = $active === true && !$before['active'];
             $deactivating = $active === false && $before['active'];
             if ($activating) {
-                $this->updateAccountLocked($spaceId, $accountId, $name, true, $bankDetails, true, true);
+                $this->updateAccountLocked($spaceId, $accountId, $name, true, $bankDetails, true, true,
+                    $parentId, $parentProvided);
             }
             if ($kind !== null) {
                 $this->applyKindLocked($spaceId, $accountId, $kind);
@@ -1418,7 +1421,18 @@ final class LedgerService {
             $this->access->requireFinancialCapability($spaceId, 'ledger.reverse');
             try {
                 return $this->reverseOnce($spaceId, $journalId, $sqlite);
-            } catch (DatabaseException $e) {
+            } catch (DatabaseException|DomainException $e) {
+                // The account guard translates recognized database contention.
+                // Only unwrap that exact domain error; ordinary business denials
+                // must never be retried.
+                if ($e instanceof DomainException) {
+                    $previous = $e->getPrevious();
+                    if ($e->getMessage() !== 'account_reference_busy' || !($previous instanceof DatabaseException)
+                        || !AccountReferenceGuard::isRetryableAccountLock($previous)) {
+                        throw $e;
+                    }
+                    $e = $previous;
+                }
                 // An ordinary posting can take the legacy key after our lookup.
                 $reason = $e->getReason();
                 if (!$retriedKeyConflict && $reason === DatabaseException::REASON_UNIQUE_CONSTRAINT_VIOLATION) {
@@ -1430,8 +1444,7 @@ final class LedgerService {
                 $message = strtolower($e->getMessage());
                 $sqliteBusy = $sqlite && (str_contains($message, 'database is locked')
                     || str_contains($message, 'database is busy'));
-                if (!$sqliteBusy && $reason !== DatabaseException::REASON_DEADLOCK
-                    && $reason !== DatabaseException::REASON_LOCK_WAIT_TIMEOUT) {
+                if (!$sqliteBusy && !AccountReferenceGuard::isRetryableAccountLock($e)) {
                     throw $e;
                 }
                 if ((!$sqlite && $reason === DatabaseException::REASON_LOCK_WAIT_TIMEOUT) || $lockRetries >= 19) {

@@ -651,14 +651,22 @@ try {
   // canonical decimal string or null), which DimensionController accepts.
   {
     const accepts = (schema, value) => {
-      if (schema.anyOf) return schema.anyOf.some(s => accepts(s, value))
+      for (const key of Object.keys(schema)) {
+        assert(['anyOf', 'type', 'minimum', 'maximum', 'pattern'].includes(key),
+          'unsupported dimension parent schema keyword ' + key)
+      }
+      if (schema.anyOf && !schema.anyOf.some(s => accepts(s, value))) return false
       const types = Array.isArray(schema.type) ? schema.type : [schema.type]
       const kind = value === null ? 'null' : Number.isInteger(value) ? 'integer' : typeof value
-      if (!types.includes(kind)) return false
+      if (schema.type !== undefined && !types.includes(kind)) return false
       if (kind === 'integer' && schema.minimum !== undefined && value < schema.minimum) return false
+      if (kind === 'integer' && schema.maximum !== undefined && value > schema.maximum) return false
       if (kind === 'string' && schema.pattern !== undefined && !new RegExp(schema.pattern).test(value)) return false
       return true
     }
+    assert(!accepts({ anyOf: [{ type: 'integer' }], maximum: 2 }, 3),
+      'a matching anyOf branch cannot bypass a sibling maximum')
+    assert(accepts({ anyOf: [{ type: 'integer' }], maximum: 2 }, 2))
     for (const [path, verb] of [
       ['/librefinance/api/spaces/{spaceId}/dimensions/{definitionId}/values', 'post'],
       ['/librefinance/api/spaces/{spaceId}/dimension-values/{valueId}', 'put'],
@@ -685,6 +693,7 @@ try {
       const legacyBody = legacyUpdate.requestBody.content['application/json'].schema
       assert(!(legacyBody.required ?? []).includes('active'), key + ': active can be omitted')
       assert.deepEqual(legacyBody.properties.active.type, ['boolean', 'null'], key + ': active accepts booleans and null')
+      assert.deepEqual(legacyBody.properties.kind.type, ['string', 'null'], key + ': kind accepts strings and null')
     }
     if (route.route === 'librefinance.account.move') {
       // The legacy contract: parentId is required and nullable.

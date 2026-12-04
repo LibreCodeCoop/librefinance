@@ -479,7 +479,7 @@ async function submit() {
         problem.value = t('librefinance', 'Enable this account before saving the move to another group.')
         return
       }
-      if (!props.bankOnly && reactivating && selected.parentId !== selected.originalParentId && selected.originalParentId !== '0') {
+      if (!props.bankOnly && reactivating && selected.parentId === selected.originalParentId && selected.originalParentId !== '0') {
         const currentParent = accounts.value.find(item => String(item.id) === selected.originalParentId)
         if (currentParent && !currentParent.active) {
           problem.value = t('librefinance', 'The current group of this account is inactive. Enable that group first, then enable and move the account.')
