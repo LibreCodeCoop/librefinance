@@ -5,6 +5,7 @@
  */
 declare(strict_types=1);
 
+require_once dirname(__DIR__, 5) . '/lib/base.php';
 require_once dirname(__DIR__) . '/TestHarness.php';
 use LibreFinance\Tests\Integration\TestHarness;
 
@@ -401,7 +402,6 @@ $t->checkModule('bank snapshot invalid cursor cannot bypass authorization',
 //   KWD scale 3: source -12345, ledger -19505 (-12.345 KWD at 15.80), difference null.
 // The units differ by design, so no difference is computed across currencies
 // (null) and nothing is converted or summed.
-require_once dirname(__DIR__, 5) . '/lib/base.php';
 \OC_App::loadApp('librefinance');
 $scaleDb = \OC::$server->get(\OCP\IDBConnection::class);
 $scaleWriter = \OC::$server->get(\OCA\LibreFinance\Service\WriteService::class);
