@@ -126,6 +126,9 @@ final class AkauntingRestBundleConverter {
             // itself is scanned once; the single authoritative decode below is then patched, never repeated.
             $scan = $this->scanJson($json);
             if (!$scan['duplicate']) {
+                if ($scan['pageOverflow']) {
+                    $this->fail('akaunting_collection_invalid_response');
+                }
                 if ($scan['overflow']) {
                     // Rejected from the scan alone: the object tree of such an export is never built.
                     $this->fail('akaunting_field_not_representable');
@@ -154,10 +157,10 @@ final class AkauntingRestBundleConverter {
      * Scans already syntactically valid JSON text for an object that repeats a member name.
      * Names are compared after unescaping, so "a" and "a" collide. The same pass reports list-like objects,
      * big integer tokens outside scalar money fields, and the paths of empty objects inside rows.
-     * @return array{duplicate:bool,listLike:bool,badBig:bool,overflow:bool,empties:list<list<string|int>>}
+     * @return array{duplicate:bool,listLike:bool,badBig:bool,overflow:bool,pageOverflow:bool,empties:list<list<string|int>>}
      */
     private function scanJson(string $json): array {
-        $result = ['duplicate' => false, 'listLike' => false, 'badBig' => false, 'overflow' => false, 'empties' => []];
+        $result = ['duplicate' => false, 'listLike' => false, 'badBig' => false, 'overflow' => false, 'pageOverflow' => false, 'empties' => []];
         $length = strlen($json);
         $stack = [];
         $overflow = false;
@@ -166,7 +169,15 @@ final class AkauntingRestBundleConverter {
         for ($i = 0; $i < $length; ++$i) {
             $char = $json[$i];
             if ($char === '{' || $char === '[') {
-                $stack[] = ['list' => $char === '[', 'keys' => [], 'key' => null, 'index' => 0];
+                $frame = ['list' => $char === '[', 'keys' => [], 'key' => null, 'index' => 0];
+                // Structural pages are bounded by the source adapter. Check
+                // before either decoder allocates potentially millions of objects.
+                if ($char === '[' && count($stack) === 5) {
+                    $path = $this->jsonPath($stack);
+                    $frame['pages'] = $path[0] === 'instances' && $path[2] === 'collections'
+                        && $path[4] === 'pages';
+                }
+                $stack[] = $frame;
                 $expectKey = $char === '{';
             } elseif ($char === '}' || $char === ']') {
                 $frame = array_pop($stack);
@@ -209,6 +220,10 @@ final class AkauntingRestBundleConverter {
                 $top = array_key_last($stack);
                 if ($top !== null && $stack[$top]['list']) {
                     ++$stack[$top]['index'];
+                    if (($stack[$top]['pages'] ?? false)
+                        && $stack[$top]['index'] >= AkauntingRestExportSource::MAX_PAGES_PER_COLLECTION) {
+                        $result['pageOverflow'] = true;
+                    }
                     // A preserved list holds at most 64 entries (the validator's limit). A wider one inside a row
                     // member is rejected from the text alone, before any decoded allocation.
                     if ($stack[$top]['index'] >= 64
@@ -750,10 +765,15 @@ final class AkauntingRestBundleConverter {
         }
         if ($version === null) {
             // Equivalent ID forms (1 and "1") must hash identically: use the normalized identities.
+            // A PHP array copy retains caller-owned reference slots.
+            // Unset before assignment so normalization never mutates input.
+            unset($hashed['id']);
             $hashed['id'] = $native;
             foreach (array_keys($config['refs']) as $refField) {
                 if (($hashed[$refField] ?? null) !== null) {
-                    $hashed[$refField] = $this->native($hashed[$refField]);
+                    $normalized = $this->native($hashed[$refField]);
+                    unset($hashed[$refField]);
+                    $hashed[$refField] = $normalized;
                 }
             }
         }

@@ -220,7 +220,9 @@ roster. A snapshot ID outside the interchange ID format is rejected, not rewritt
   raw empty payment list. `convertJson()` rejects a list-like `data` object as
   `akaunting_field_shape_ambiguous`. An omitted
   amount skips only the amount comparison: a known transaction naming another bill
-  is still rejected. An unknown ID with a consistent or absent `document_id`, or no
+  is still rejected. If the standalone amount is null or unsupported, the
+  amount comparison is also skipped even when the embedded amount is present;
+  the embedded amount remains unverified source evidence. An unknown ID with a consistent or absent `document_id`, or no
   embed, is not compared.
   A supplied embedded `account_id`, `contact_id`, `category_id` or `type` that
   differs from the standalone transaction is rejected with

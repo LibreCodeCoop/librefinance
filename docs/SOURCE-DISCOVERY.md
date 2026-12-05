@@ -248,7 +248,13 @@ name, for example `synthetic-alpha:1:transactions:3` (not `settlements`, even th
 the emitted neutral record is `settlements/3`); `settlements` and any resource
 outside accounts, categories, items, contacts, transactions, bills and bill_lines
 are rejected with `akaunting_artifact_reference_invalid`. Without pinned evidence a version is derived
-deterministically from the observed row.
+deterministically from the observed row. It identifies the source revision, not
+a projection revision. A correction to caller-verified currency/scale evidence
+can produce different neutral money and content hashes for the same source
+revision. Compare against the previous inventory: changed content is an
+explicit conflict, never an unchanged replay or overwrite. Reconcile the
+corrected evidence and create a reviewed replacement conversion plan; do not
+invent a new source revision or bypass the conflict by changing pinned versions.
 
 **Mapping.** Each `<instance label>:<native company id>` key under `instances`
 (for example `synthetic-alpha:1`) is a workspace; the instance label alone is not,

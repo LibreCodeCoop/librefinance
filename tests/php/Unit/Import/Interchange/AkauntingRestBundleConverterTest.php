@@ -123,6 +123,58 @@ final class AkauntingRestBundleConverterTest extends TestCase {
         return (int)$whole * 100 + (int)$fraction;
     }
 
+    public function testIdNormalizationDoesNotMutateCallerReferences(): void {
+        $bundle = self::bundle();
+        $id = $bundle['instances'][self::ALPHA]['collections']['transactions']['pages'][0]['data'][0]['id'];
+        $account = $bundle['instances'][self::ALPHA]['collections']['transactions']['pages'][0]['data'][0]['account_id'];
+        $bundle['instances'][self::ALPHA]['collections']['transactions']['pages'][0]['data'][0]['id'] = &$id;
+        $bundle['instances'][self::ALPHA]['collections']['transactions']['pages'][0]['data'][0]['account_id'] = &$account;
+        $expectedId = $id;
+        $expectedAccount = $account;
+        $before = $this->converter->convert(self::bundle(), self::evidence());
+        $after = $this->converter->convert($bundle, self::evidence());
+        $this->assertSame($expectedId, $id);
+        $this->assertSame($expectedAccount, $account);
+        $this->assertSame($before['inspection']['recordIndex'], $after['inspection']['recordIndex']);
+        // The same protection must hold if conversion subsequently fails.
+        $bundle['instances'][self::ALPHA]['collections']['transactions']['pages'][0]['data'][0]['enabled'] = null;
+        $this->expectCode('akaunting_invalid_state', fn() => $this->converter->convert($bundle, self::evidence()));
+        $this->assertSame($expectedId, $id);
+        $this->assertSame($expectedAccount, $account);
+    }
+
+    public function testRawStructuralPageCountKeepsTheAdapterBoundary(): void {
+        $bundle = self::bundle();
+        $collection = &$bundle['instances'][self::ALPHA]['collections']['contacts'];
+        $rows = $collection['pages'][0]['data'];
+        $collection['pages'] = [];
+        for ($i = 0; $i < 200; ++$i) {
+            $collection['pages'][] = ['cursor' => $i === 0 ? null : 'page-' . $i,
+                'next' => $i === 199 ? null : 'page-' . ($i + 1),
+                'total' => count($rows), 'data' => $i === 0 ? $rows : []];
+        }
+        $this->assertSame('complete', $this->converter->convertJson(
+            json_encode($bundle, JSON_THROW_ON_ERROR), self::evidence())['inspection']['status']);
+        $collection['pages'][199]['next'] = 'page-200';
+        $collection['pages'][] = ['cursor' => 'page-200', 'next' => null,
+            'total' => count($rows), 'data' => []];
+        $this->expectCode('akaunting_collection_invalid_response', fn() => $this->converter->convertJson(
+            json_encode($bundle, JSON_THROW_ON_ERROR), self::evidence()));
+    }
+
+    public function testCorrectedProjectionEvidenceRemainsAConflictAgainstPriorInventory(): void {
+        $before = $this->converter->convert(self::bundle(), self::evidence());
+        $evidence = self::evidence();
+        $evidence['money'][self::ALPHA]['transactions']['scale'] = 3;
+        $after = $this->converter->convert(self::bundle(), $evidence);
+        $key = self::ALPHA . '/settlements/1';
+        $this->assertSame($before['inspection']['recordIndex'][$key]['version'], $after['inspection']['recordIndex'][$key]['version']);
+        $this->assertNotSame($before['inspection']['recordIndex'][$key]['sha256'], $after['inspection']['recordIndex'][$key]['sha256']);
+        $comparison = (new BundleValidator())->inspect($after['manifest'], $after['chunks'], $after['artifacts'], null, $before['inspection']);
+        $this->assertGreaterThan(0, $comparison['conflicts']);
+        $this->assertFalse($comparison['applyAuthorized']);
+    }
+
     public function testIdentityContentIndexAndExactMinorUnits(): void {
         $converted = $this->converter->convert(self::bundle(), self::evidence());
         $inspection = $converted['inspection'];
