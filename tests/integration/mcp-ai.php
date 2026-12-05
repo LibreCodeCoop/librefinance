@@ -38,6 +38,12 @@ $t->check('MCP rejects a boolean identifier without coercing it', $a, 'POST', '/
 $t->check('MCP rejects a request without its identifier', $a, 'POST', '/mcp',
     ['jsonrpc' => '2.0', 'method' => 'ping'], 200,
     static fn(array $v): bool => ($v['error']['code'] ?? null) === -32600);
+$t->check('MCP rejects a notification without jsonrpc instead of accepting it', $a, 'POST', '/mcp',
+    ['method' => 'notifications/initialized'], 200,
+    static fn(array $v): bool => ($v['error']['code'] ?? null) === -32600);
+$t->check('MCP rejects a request without a method', $a, 'POST', '/mcp',
+    ['jsonrpc' => '2.0', 'id' => 5], 200,
+    static fn(array $v): bool => ($v['error']['code'] ?? null) === -32600);
 $t->check('MCP empty request transport error has a null identifier', $a, 'POST', '/mcp', [], 400,
     static fn(array $v): bool => array_key_exists('id', $v) && $v['id'] === null
         && ($v['error']['code'] ?? null) === -32600);

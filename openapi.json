@@ -1684,7 +1684,9 @@
                 "oneOf": [
                     {
                         "type": "array",
-                        "maxItems": 0
+                        "items": {
+                            "type": "string"
+                        }
                     },
                     {
                         "type": "object",
@@ -1720,7 +1722,9 @@
                     },
                     {
                         "type": "array",
-                        "maxItems": 0
+                        "items": {
+                            "type": "string"
+                        }
                     }
                 ]
             },
@@ -4332,7 +4336,9 @@
                             },
                             {
                                 "type": "array",
-                                "maxItems": 0
+                                "items": {
+                                    "type": "string"
+                                }
                             }
                         ]
                     },
@@ -19818,20 +19824,26 @@
                     }
                 ],
                 "requestBody": {
-                    "required": false,
+                    "required": true,
                     "content": {
                         "application/json": {
                             "schema": {
                                 "type": "object",
+                                "required": [
+                                    "jsonrpc",
+                                    "method"
+                                ],
                                 "properties": {
                                     "jsonrpc": {
                                         "type": "string",
-                                        "nullable": true,
-                                        "default": null,
                                         "enum": [
                                             "2.0"
                                         ],
-                                        "description": "JSON-RPC version; must be 2.0 for requests"
+                                        "description": "JSON-RPC version; required, must be 2.0"
+                                    },
+                                    "method": {
+                                        "type": "string",
+                                        "description": "JSON-RPC method; required"
                                     },
                                     "id": {
                                         "nullable": true,
@@ -19846,12 +19858,6 @@
                                                 "type": "string"
                                             }
                                         ]
-                                    },
-                                    "method": {
-                                        "type": "string",
-                                        "nullable": true,
-                                        "default": null,
-                                        "description": "JSON-RPC method"
                                     },
                                     "params": {
                                         "type": "object",

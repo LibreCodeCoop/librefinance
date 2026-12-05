@@ -61,9 +61,11 @@ em execução:
 - O parâmetro de cabeçalho mcp-protocol-version é emitido como opcional e
   o extrator avisa que cabeçalhos personalizados deveriam começar com x-.
   O cabeçalho é obrigatório: sem ele o servidor responde 400 com id nulo.
-- Os esquemas de lista vazia (custom_fields, mapa vazio codificado pelo PHP
-  como []) são emitidos com maxItems 0 e sem items; o extrator não oferece
-  um tipo que produza ambos. O contrato real continua sendo somente [].
+- O mapa vazio de custom_fields, codificado pelo PHP como [], é publicado
+  como array de strings, pois o OpenAPI 3.0.3 exige items em todo array e o
+  extrator não expressa maxItems 0 com items válido. O esquema é mais amplo
+  que o contrato real, que continua sendo somente []; essa exigência é
+  mantida nesta prosa e nos testes HTTP.
 - expectedRevision dos dois DELETE de períodos fiscais é obrigatório no
   esquema oficial. A assinatura aceita null apenas para converter uma
   requisição sem revisão no erro de domínio 422 invalid_revision, tal
@@ -82,7 +84,11 @@ em execução:
   inteiro|string anulável é emitida pelo extrator como oneOf com nullable
   no invólucro, o que não aceita null em OpenAPI 3.0.3; a prioridade é
   manter válido o null (mover ao topo). O servidor aceita também a string
-  decimal devolvida pela API; omitir o campo mantém o pai atual.
+  decimal devolvida pela API (por exemplo "42"); um cliente gerado deve
+  converter o identificador para inteiro até que o extrator consiga emitir
+  inteiro, string e null juntos. Omitir o campo mantém o pai atual.
+- O corpo MCP, jsonrpc e method são obrigatórios no esquema; id e params
+  continuam opcionais (notificações não têm id).
 - Os identificadores de definições e valores de dimensões são strings nas
   respostas, mas os parâmetros de caminho são inteiros no roteamento; o
   cliente deve enviar o valor decimal.

@@ -609,9 +609,9 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   assert(journal.required.includes('custom_fields'))
   const customVariants = [customFields, ...(customFields.oneOf ?? []), ...(customFields.anyOf ?? [])]
   assert(customVariants.some(sub => typeIs(sub, 'object')), 'custom_fields accepts a populated map')
-  assert(customVariants.some(sub => typeIs(sub, 'array') && (sub.maxItems === 0 || sub.items === undefined
-    || sub.items === false || Object.keys(sub.items).length === 0 || sub.items.not !== undefined)),
-  'custom_fields accepts the empty-array representation')
+  // OpenAPI 3.0.3 requires `items` on every array schema; the exact [] is kept in prose and HTTP tests.
+  assert(customVariants.some(sub => typeIs(sub, 'array') && sub.items !== undefined),
+    'custom_fields accepts the empty-array representation with a valid items schema')
   assert(allowsNull(schemaOf('GET ' + base + 'journals').properties.nextBeforeId))
   // Accounts: exact integer balance, nullable bank identifiers.
   const account = schemaOf('GET ' + base + 'accounts').properties.accounts.items
@@ -924,8 +924,8 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   const customFields = body('POST ' + base + 'companies', '201').properties.custom_fields
   const customAlternatives = customFields.anyOf ?? customFields.oneOf ?? [customFields]
   assert(customAlternatives.some(schema => schema.type === 'object'), 'custom_fields accepts a map')
-  assert(customAlternatives.some(schema => schema.type === 'array' && schema.maxItems === 0),
-    'custom_fields accepts the empty list')
+  assert(customAlternatives.some(schema => schema.type === 'array' && schema.items !== undefined),
+    'custom_fields accepts the empty list with a valid items schema')
   assert(operations.get('PUT /apps/librefinance/api/saas/v1/admin/groups/{gid}/enablement').responses['409'])
   assert(operations.get('GET /apps/librefinance/api/saas/v1/policy-audit/environments/{environmentId}').responses['423'])
   assert(serialized(body('DELETE ' + base + 'companies/{companyId}/logo').properties.logoVersion).includes('null'))
@@ -1267,5 +1267,11 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   assert(!mcp.responses['202'].content, 'MCP notifications have no response body')
   for (const status of ['200', '400', '403', '404', '413']) assert(mcp.responses[status].content['application/json'])
   assert.deepEqual(jsonSchema('/index.php/apps/librefinance/api/mcp', 'post', '200').properties.jsonrpc.enum, ['2.0'])
+  assert.equal(mcp.requestBody.required, true, 'MCP request body is required')
+  const mcpRequest = mcp.requestBody.content['application/json'].schema
+  assert(mcpRequest.required.includes('jsonrpc') && mcpRequest.required.includes('method'),
+    'MCP request requires jsonrpc and method')
+  assert(!mcpRequest.required.includes('id') && !mcpRequest.required.includes('params'),
+    'MCP id and params stay optional')
   console.log('Strict native AI, reconciliation and MCP metadata verified; remaining schema-expression gaps are tracked in docs/OPENAPI.md')
 }

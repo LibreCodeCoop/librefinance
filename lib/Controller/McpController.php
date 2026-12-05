@@ -41,12 +41,12 @@ final class McpController extends Controller {
      * are limited to 32768 bytes. The JSON-RPC service validates the raw
      * values and preserves integer and string identifiers without coercion.
      *
-     * @param mixed $jsonrpc JSON-RPC version; must be 2.0 for requests
-     * @psalm-param '2.0'|null $jsonrpc
+     * @param mixed $jsonrpc JSON-RPC version; required, must be 2.0
+     * @psalm-param '2.0' $jsonrpc
+     * @param mixed $method JSON-RPC method; required
+     * @psalm-param string $method
      * @param mixed $id Request identifier; omitted for notifications
      * @psalm-param int|string|null $id
-     * @param mixed $method JSON-RPC method
-     * @psalm-param string|null $method
      * @param mixed $params Method-specific parameters
      * @psalm-param object|null $params
      * @return JSONResponse<Http::STATUS_OK|Http::STATUS_NOT_FOUND, LibreFinanceMcpMessage, array{}>|JSONResponse<Http::STATUS_BAD_REQUEST|Http::STATUS_FORBIDDEN|Http::STATUS_REQUEST_ENTITY_TOO_LARGE, LibreFinanceMcpTransportError, array{}>|Response<Http::STATUS_ACCEPTED, array{}>
@@ -64,7 +64,7 @@ final class McpController extends Controller {
     #[RequestHeader(name: 'content-length', description: 'When supplied, must not exceed 32768 bytes')]
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'POST', url: '/api/mcp')]
-    public function handle(mixed $jsonrpc = null, mixed $id = null, mixed $method = null, mixed $params = null): Response {
+    public function handle(mixed $jsonrpc, mixed $method, mixed $id = null, mixed $params = null): Response {
         // This is not a browser CORS API. Never accept an unrelated Origin.
         $origin = $this->request->getHeader('origin');
         if (is_string($origin) && $origin !== '') {
@@ -99,7 +99,10 @@ final class McpController extends Controller {
             return new JSONResponse(['jsonrpc' => '2.0', 'id' => null,
                 'error' => ['code' => -32600, 'message' => 'Invalid Request']], 400);
         }
-        if (($message['method'] ?? null) === 'notifications/initialized') {
+        // Only a valid JSON-RPC 2.0 notification is accepted without a body;
+        // anything else (e.g. a missing jsonrpc) goes to the service for validation.
+        if (($message['jsonrpc'] ?? null) === '2.0'
+            && ($message['method'] ?? null) === 'notifications/initialized') {
             $response = new Response();
             $response->setStatus(202);
             return $response;
