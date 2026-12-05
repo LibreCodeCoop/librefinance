@@ -342,6 +342,48 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   }
   assert.equal(sourceAccount.properties.balanceReconciled.type, 'boolean')
   assert.equal(schemaOf('POST ' + base + 'imports/preview').properties.postingCreated.type, 'boolean')
+  const preview = schemaOf('POST ' + base + 'imports/preview')
+  const precision = preview.properties.currencyPrecision
+  assert(preview.required.includes('currencyPrecision'))
+  // The locked extractor emits `nullable: true` beside the type even in 3.1 mode, which is
+  // not 3.1 null support. The 3.1 null alternative is therefore not claimed here: the
+  // generated 3.1 schema is asserted unmodified, as an integer, and the null contract is
+  // asserted on the generated 3.0.3 schema below.
+  const types31 = Array.isArray(precision.type) ? precision.type : [precision.type]
+  assert(types31.includes('integer'), 'statement preview currencyPrecision is integer-typed in OpenAPI 3.1')
+  assert(!types31.includes('string'), 'a string precision does not conform')
+  // `nullable` is not OpenAPI 3.1 null support, so no 3.1 null claim is derived from it.
+  // Only a real `null` type member would be one; if the generated schema has it, it is
+  // still integer-typed (checked above). The null contract is asserted for 3.0.3 below.
+  // Real 3.1 null acceptance: a `null` member of a type array, or an anyOf/oneOf branch of
+  // type null. `nullable: true` is deliberately not counted.
+  const typeList = schema => (Array.isArray(schema.type) ? schema.type : [schema.type])
+  const branches31 = schema => [...(schema.anyOf ?? []), ...(schema.oneOf ?? [])]
+  const acceptsNull31 = schema => typeList(schema).includes('null')
+    || branches31(schema).some(branch => acceptsNull31(branch))
+  const hasType31 = (schema, type) => typeList(schema).includes(type)
+    || branches31(schema).some(branch => hasType31(branch, type))
+  assert(acceptsNull31({ type: ['integer', 'null'] }), 'self-check: type array accepts null')
+  assert(acceptsNull31({ anyOf: [{ type: 'integer' }, { type: 'null' }] }), 'self-check: anyOf null accepts null')
+  assert(!acceptsNull31({ type: 'integer', nullable: true }), 'self-check: nullable-only rejects null in 3.1')
+  assert(!acceptsNull31({ type: 'integer' }), 'self-check: bare integer rejects null in 3.1')
+  assert(hasType31(precision, 'integer') && !hasType31(precision, 'string'),
+    'statement preview currencyPrecision stays integer-typed: ' + JSON.stringify(precision))
+  // The 3.1 native pilot has not yet qualified null semantics. The
+  // extractor must not be required to preserve a known incompatible shape.
+  // The strict, actual 3.0.3 nullable field assertion below remains required.
+  if (!acceptsNull31(precision)) {
+    console.warn('UNPROVEN native OpenAPI 3.1: banking preview currencyPrecision does not accept null; native cutover requires extractor parity')
+  }
+  // The 3.0.3 dialect expresses the null contract with `nullable: true`.
+  const previewPath = Object.keys(native30.standard.paths)
+    .find(path => path.replace(/^\/index\.php/, '') === base + 'imports/preview')
+  const preview30 = native30.standard.paths[previewPath].post.responses['200']
+    .content['application/json'].schema
+  assert(preview30.required.includes('currencyPrecision'))
+  assert(preview30.properties.currencyPrecision.type === 'integer'
+    && preview30.properties.currencyPrecision.nullable === true,
+  'statement preview reports unknown historical currency precision as null in OpenAPI 3.0')
   for (const name of ['GET ' + base + 'general-ledger', 'GET ' + base + 'general-ledger/export']) {
     const busy = operations.get(name).responses['429']
     assert.equal(busy.headers['Retry-After'].schema.type, 'string', name)

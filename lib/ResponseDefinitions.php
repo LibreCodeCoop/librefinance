@@ -157,7 +157,7 @@ namespace OCA\LibreFinance;
  *     bankAccountId: int,
  *     format: string,
  *     currency: string,
- *     currencyPrecision: int,
+ *     currencyPrecision: ?int,
  *     counts: ?LibreFinanceBankImportCounts,
  *     rows: list<LibreFinanceBankImportRow>,
  *     fileError: ?LibreFinanceBankImportFileError,

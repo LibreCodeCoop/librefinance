@@ -32,7 +32,11 @@ final class OfxStatementParser {
      *     rows:list<array{id:string,date:string,amount_minor:int,description:string}>
      * }
      */
-    public static function parse(string $source): array {
+    public static function parse(string $source, int $precision = 2, ?string $expectedCurrency = null): array {
+        // The caller supplies the account currency's stored scale; never guess.
+        if ($precision < 0 || $precision > 3) {
+            throw new DomainException('unsupported_currency_precision');
+        }
         if ($source === '' || strlen($source) > self::MAX_BYTES
             || str_contains($source, "\0")) {
             throw new DomainException('invalid_ofx');
@@ -78,6 +82,12 @@ final class OfxStatementParser {
             throw new DomainException('invalid_ofx_currency');
         }
         $normalizedCurrency = $currency !== null ? strtoupper($currency) : null;
+        // A statement in another currency must be diagnosed as such before any
+        // amount is converted with the account's scale.
+        if ($expectedCurrency !== null && $normalizedCurrency !== null
+            && $normalizedCurrency !== $expectedCurrency) {
+            throw new DomainException('bank_import_currency_mismatch');
+        }
 
         // Parse ledger and available balance aggregates
         $balanceBlock = '';
@@ -107,8 +117,8 @@ final class OfxStatementParser {
                 throw new DomainException('invalid_ofx_row');
             }
         }
-        $ledgerBalance = self::parseBalanceAggregate($balanceBlock, 'LEDGERBAL', $normalizedCurrency);
-        $availableBalance = self::parseBalanceAggregate($balanceBlock, 'AVAILBAL', $normalizedCurrency);
+        $ledgerBalance = self::parseBalanceAggregate($balanceBlock, 'LEDGERBAL', $normalizedCurrency, $precision);
+        $availableBalance = self::parseBalanceAggregate($balanceBlock, 'AVAILBAL', $normalizedCurrency, $precision);
 
         $ids = [];
         $rows = [];
@@ -133,7 +143,7 @@ final class OfxStatementParser {
                 }
                 $ids[$id] = true;
                 $rows[] = ['id' => $id, 'date' => $date,
-                    'amount_minor' => self::minor($value, false), 'description' => $memo];
+                    'amount_minor' => self::minor($value, false, $precision), 'description' => $memo];
             } catch (DomainException $e) {
                 throw new StatementParseException($e, count($rows) + 1);
             }
@@ -232,7 +242,7 @@ final class OfxStatementParser {
     }
 
     /** @return ?array{date:string,amount_minor:int,currency:string} */
-    private static function parseBalanceAggregate(string $text, string $tagName, ?string $defaultCurrency): ?array {
+    private static function parseBalanceAggregate(string $text, string $tagName, ?string $defaultCurrency, int $precision): ?array {
         $count = preg_match_all('~<' . $tagName . '(?:\s[^>]*)?>(.*?)</' . $tagName . '\s*>~is', $text, $matches);
         if ($count === false || $count > 1) {
             throw new DomainException('invalid_ofx_row');
@@ -246,12 +256,12 @@ final class OfxStatementParser {
         if ($amtStr === null || $dtStr === null) {
             throw new DomainException('invalid_ofx_row');
         }
-        if ($defaultCurrency === null || CurrencyMetadata::precision($defaultCurrency) !== 2) {
+        if ($defaultCurrency === null || CurrencyMetadata::precision($defaultCurrency) !== $precision) {
             throw new DomainException('invalid_ofx_currency');
         }
         $currency = $defaultCurrency;
         $date = self::parseStrictDate($dtStr);
-        $amountMinor = self::minor($amtStr, true);
+        $amountMinor = self::minor($amtStr, true, $precision);
         return [
             'date' => $date,
             'amount_minor' => $amountMinor,
@@ -259,17 +269,17 @@ final class OfxStatementParser {
         ];
     }
 
-    private static function minor(string $value, bool $allowZero = false): int {
-        if (!preg_match('/^([+-]?)(\d{1,10})(?:[.,](\d{1,6}))?$/D',
+    private static function minor(string $value, bool $allowZero = false, int $precision = 2): int {
+        if (!preg_match('/^([+-]?)(\d{1,13})(?:[.,](\d{1,6}))?$/D',
             trim($value), $m)) {
             throw new DomainException('invalid_ofx_amount');
         }
-        // Preserve the existing two-decimal transaction contract.
-        $fraction = str_pad($m[3] ?? '', 2, '0');
-        if (strlen($fraction) > 2 && trim(substr($fraction, 2), '0') !== '') {
+        // Scale is the account currency's stored precision (BRL stays 2).
+        $fraction = str_pad($m[3] ?? '', $precision, '0');
+        if (strlen($fraction) > $precision && trim(substr($fraction, $precision), '0') !== '') {
             throw new DomainException('invalid_ofx_amount');
         }
-        $minor = (int)$m[2] * 100 + (int)substr($fraction, 0, 2);
+        $minor = (int)$m[2] * (10 ** $precision) + (int)substr($fraction, 0, $precision);
         if ($m[1] === '-') {
             $minor = -$minor;
         }
