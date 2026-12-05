@@ -61,6 +61,7 @@ $writeForms = [
     'librefinance:account#create' => 'code:s!,name:s!,class:s!,isBank:b,bankDetails:object',
     'librefinance:companyLogo#upload' => 'imageBase64:s!',
     'librefinance:bankAccountLogo#upload' => 'imageBase64:s!',
+    'librefinance:evidence#link' => 'fileId:i!,subjectType:s!,subjectId:s!,kind:s,derivativeId:s',
     'librefinance:rateHistory#record' => 'sourceCurrency:s!,targetCurrency:s!,rate:s!,effectiveOn:date!,sourceType:s!,sourceRef:s!',
     'librefinance:fiscalPeriod#createYear' => 'key:s!,label:s!,startsOn:date!,endsOn:date!',
     'librefinance:fiscalPeriod#updateYear' => 'label:s!,startsOn:date!,endsOn:date!,expectedRevision:i!',
@@ -139,6 +140,7 @@ $noBody = [
     'librefinance:dashboardLayout#reset',
     'librefinance:account#delete',
     'librefinance:companyLogo#delete',
+    'librefinance:evidence#revoke',
     'librefinance:bankAccountLogo#delete',
     'librefinance:paymentMethod#delete',
     'librefinance:savedReport#deletePermanently',
@@ -160,6 +162,8 @@ $query = [
     'librefinance:saasPolicyAudit#environment' => 'beforeId:i',
     'librefinance:saasPolicyAudit#workspace' => 'beforeId:i',
     'librefinance:saasPolicyAudit#user' => 'beforeId:i',
+    'librefinance:evidence#read' => 'subjectType:s,subjectId:s',
+    'librefinance:evidence#download' => 'subjectType:s,subjectId:s',
     'librefinance:governance#groups' => 'search:s,offset:i',
     'librefinance:environment#adminGroups' => 'search:s,offset:i',
     'librefinance:environment#audit' => 'beforeId:i',
@@ -254,6 +258,10 @@ $descriptions = [
     'librefinance:saasPolicyAudit#environment' => 'Current qualified environment manager only. Immutable history of one active SaaS environment.',
     'librefinance:saasPolicyAudit#workspace' => 'Financial owner or manager only. Cursor-paginated policy history of an independent ledger.',
     'librefinance:saasPolicyAudit#user' => 'Current financial actor only. History of its own user policy in one permitted workspace.',
+    'librefinance:evidence#link' => 'Capability evidence.link plus native Nextcloud read access to the file. The server computes the SHA-256 and immutable version; no path, name or bytes are stored. A derivative is its own kind and never the original. The file must not exceed 16 MiB (16777216 bytes); a larger file is rejected with 422 evidence_too_large. The 201 is the full reference, or only the redacted core (contractVersion, spaceId, evidenceId, state, status unavailable) when native file access or the active state can no longer be confirmed after the commit; the link exists either way, so do not retry.',
+    'librefinance:evidence#read' => 'Capability evidence.read plus native read access to the file (a view-only share with downloads disabled does not count and yields the redacted response). Bounded metadata and explicit status available or unavailable; never content. An actor with the capability but without native file access (or a deleted, unshared or revoked reference) receives a redacted 200 with only contractVersion, spaceId, evidenceId, state and status, not an access error. A changed, deleted, revoked or unshared file is unavailable. subjectType and subjectId are optional but must be sent together (both nonempty) or both omitted; sending only one returns 422 invalid_evidence_reference.',
+    'librefinance:evidence#revoke' => 'Capability evidence.revoke. Idempotent; the reference stays recorded and reads as unavailable.',
+    'librefinance:evidence#download' => 'Explicit original-content download. Only original evidence can be downloaded: a valid download request (subjectType and subjectId both sent or both omitted) for a derivative reference returns 409 evidence_unavailable (retrying cannot succeed), and its metadata stays readable through read. Capability evidence.read plus native file access (a view-only share with downloads disabled does not count: the recipient gets 409 evidence_unavailable); the exact SHA-256 is re-verified before streaming, otherwise 409 evidence_unavailable. subjectType and subjectId are optional but must be sent together (both nonempty) or both omitted; sending only one returns 422 invalid_evidence_reference.',
     'librefinance:governance#show' => 'Instance-admin only. Read current global provisioning mode.',
     'librefinance:governance#configure' => 'Instance-admin only. Enable or disable managed provisioning.',
     'librefinance:governance#contexts' => 'Instance-admin only. List scoped finance contexts and binding status.',
@@ -687,6 +695,71 @@ $spec = [
                 ],
                 'required' => ['taskId', 'status', 'scope'],
             ],
+            'EvidenceLinked' => [
+                'type' => 'object',
+                'properties' => [
+                    'contractVersion' => ['type' => 'integer', 'const' => 1],
+                    'spaceId' => ['type' => 'integer', 'minimum' => 1],
+                    'evidenceId' => ['type' => 'string', 'minLength' => 1, 'maxLength' => 96],
+                    'subjectType' => ['type' => 'string', 'minLength' => 1, 'maxLength' => 96],
+                    'subjectId' => ['type' => 'string', 'minLength' => 1, 'maxLength' => 96],
+                    'fileId' => ['type' => 'integer', 'format' => 'int64', 'minimum' => 1],
+                    'versionId' => ['type' => 'string', 'minLength' => 1, 'maxLength' => 96],
+                    'sha256' => ['type' => 'string', 'pattern' => '^[0-9a-f]{64}$'],
+                    'kind' => ['type' => 'string', 'enum' => ['original', 'derivative']],
+                    'derivativeId' => ['type' => ['string', 'null'], 'maxLength' => 96],
+                    'state' => ['type' => 'string', 'const' => 'active'],
+                    'status' => ['type' => 'string', 'enum' => ['available', 'unavailable']],
+                    'createdBy' => ['type' => 'string'],
+                    'createdAt' => ['type' => 'integer', 'minimum' => 0],
+                ],
+                'required' => ['contractVersion', 'spaceId', 'evidenceId', 'subjectType', 'subjectId',
+                    'fileId', 'versionId', 'sha256', 'kind', 'derivativeId', 'state', 'status',
+                    'createdBy', 'createdAt'],
+                'additionalProperties' => false,
+                // An original carries null; a derivative always names its original reference.
+                'oneOf' => [
+                    ['properties' => ['kind' => ['const' => 'original'], 'derivativeId' => ['type' => 'null']]],
+                    ['properties' => ['kind' => ['const' => 'derivative'],
+                        'derivativeId' => ['type' => 'string', 'minLength' => 1, 'maxLength' => 96]]],
+                ],
+            ],
+            // Read: the full shape for an actor with native file access and an active reference,
+            // otherwise only the redacted core. Revoke always returns the redacted core.
+            // Exclusive variants: the full shape (an active reference the actor can read natively,
+            // available or unavailable) or the redacted core (any other case, including every
+            // revoked reference). A revoked reference never carries file-derived fields.
+            'EvidenceReference' => [
+                'oneOf' => [
+                    ['$ref' => '#/components/schemas/EvidenceLinked'],
+                    ['$ref' => '#/components/schemas/EvidenceRedacted'],
+                ],
+            ],
+            'EvidenceRedacted' => [
+                'type' => 'object',
+                'properties' => [
+                    'contractVersion' => ['type' => 'integer', 'const' => 1],
+                    'spaceId' => ['type' => 'integer', 'minimum' => 1],
+                    'evidenceId' => ['type' => 'string', 'minLength' => 1, 'maxLength' => 96],
+                    'state' => ['type' => 'string', 'enum' => ['active', 'revoked']],
+                    'status' => ['type' => 'string', 'const' => 'unavailable'],
+                ],
+                'required' => ['contractVersion', 'spaceId', 'evidenceId', 'state', 'status'],
+                'additionalProperties' => false,
+            ],
+            // A successful revoke always yields a revoked reference.
+            'EvidenceRevoked' => [
+                'type' => 'object',
+                'properties' => [
+                    'contractVersion' => ['type' => 'integer', 'const' => 1],
+                    'spaceId' => ['type' => 'integer', 'minimum' => 1],
+                    'evidenceId' => ['type' => 'string', 'minLength' => 1, 'maxLength' => 96],
+                    'state' => ['type' => 'string', 'const' => 'revoked'],
+                    'status' => ['type' => 'string', 'const' => 'unavailable'],
+                ],
+                'required' => ['contractVersion', 'spaceId', 'evidenceId', 'state', 'status'],
+                'additionalProperties' => false,
+            ],
             'JournalPosted' => [
                 'type' => 'object',
                 'properties' => [
@@ -727,6 +800,9 @@ $responseSchemas = [
     'librefinance:journal#create' => 'JournalPosted',
     'librefinance:ai#preview' => 'AiPreview',
     'librefinance:ai#analyze' => 'AiTaskQueued',
+    'librefinance:evidence#link' => 'EvidenceReference',
+    'librefinance:evidence#read' => 'EvidenceReference',
+    'librefinance:evidence#revoke' => 'EvidenceRevoked',
     'librefinance:mcp#handle' => 'McpJsonRpc',
     'librefinance:report#profitLoss' => 'ProfitLoss',
     'librefinance:report#cashFlow' => 'CashFlow',
@@ -795,7 +871,7 @@ foreach ($apps as $app) {
         $parameters = [];
         preg_match_all('/\\{([a-zA-Z][a-zA-Z0-9]*)\\}/', $url, $matches);
         foreach ($matches[1] as $variable) {
-            $isText = in_array($variable, ['uid', 'gid', 'moduleId', 'sourceId', 'environmentId'], true);
+            $isText = in_array($variable, ['uid', 'gid', 'moduleId', 'sourceId', 'environmentId', 'evidenceId'], true);
             $parameters[] = [
                 'name' => $variable, 'in' => 'path', 'required' => true,
                 'schema' => $isText ? ['type' => 'string']
@@ -809,6 +885,12 @@ foreach ($apps as $app) {
                 'librefinance:dimension#values',
             ], true) && $variable === 'afterId') {
                 $type['minimum'] = 0; // Initial cursor is 0 (controller default).
+            }
+            if (in_array($key, ['librefinance:evidence#read', 'librefinance:evidence#download'], true)) {
+                // Optional pair; a supplied value is the same bounded token the link accepts.
+                $type['minLength'] = 1;
+                $type['maxLength'] = 96;
+                $type['pattern'] = '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$';
             }
             $parameters[] = [
                 'name' => $variable, 'in' => 'query',
@@ -867,6 +949,119 @@ foreach ($apps as $app) {
                 'headers' => ['Retry-After' => ['schema' => ['type' => 'integer', 'const' => 5]]],
             ];
         }
+        if ($key === 'librefinance:evidence#download') {
+            // Original bytes, never JSON; error responses keep their descriptions.
+            // Raw bytes of any type: an empty Media Type Object, no string schema.
+            $operation['responses'][$resultCode]['content'] = ['application/octet-stream' => (object)[]];
+            $operation['responses'][$resultCode]['headers'] = [
+                'Cache-Control' => ['required' => true, 'schema' => ['type' => 'string', 'enum' => ['private, no-store']]],
+                'X-Content-Type-Options' => ['required' => true, 'schema' => ['type' => 'string', 'enum' => ['nosniff']]],
+            ];
+            // Unavailable evidence is a JSON error body, not bytes.
+            $operation['responses']['409'] = [
+                'description' => 'Evidence unavailable (changed, deleted, revoked, unshared, hash mismatch or a derivative reference, which is never downloadable)',
+                'content' => ['application/json' => ['schema' => [
+                    'type' => 'object',
+                    'properties' => ['error' => ['type' => 'string', 'enum' => ['evidence_unavailable']]],
+                    'required' => ['error'],
+                    'additionalProperties' => false]]],
+            ];
+        }
+        if (str_starts_with($key, 'librefinance:evidence#')) {
+            // Evidence operations document the framework's unauthenticated rejection.
+            // Framework rejection carries only "message"; the controller path carries "error".
+            $operation['responses']['401'] = [
+                'description' => 'Authentication required',
+                'content' => ['application/json' => ['schema' => ['oneOf' => [
+                    ['type' => 'object',
+                        'properties' => ['message' => ['type' => 'string']],
+                        'required' => ['message'],
+                        'additionalProperties' => false],
+                    ['type' => 'object',
+                        'properties' => ['error' => ['type' => 'string', 'enum' => ['authentication_required']]],
+                        'required' => ['error'],
+                        'additionalProperties' => false],
+                ]]]],
+            ];
+            // Capability denial from the controller (the framework's app-access denial is a 412).
+            $operation['responses']['403'] = [
+                'description' => 'Authenticated user cannot perform this operation',
+                'content' => ['application/json' => ['schema' => [
+                    'type' => 'object',
+                    'properties' => ['error' => ['type' => 'string', 'enum' => ['permission_denied']]],
+                    'required' => ['error'],
+                    'additionalProperties' => false]]],
+            ];
+            // The framework denies an app that is not enabled for the user with 412 before the
+            // controller runs, on every evidence route (the download is exempt from CSRF only).
+            $operation['responses']['412'] = [
+                'description' => 'The app is not enabled for the user (framework denial). API clients receive the JSON message; a browser requesting HTML receives the framework error page.',
+                'content' => [
+                    'application/json' => ['schema' => [
+                        'type' => 'object',
+                        'properties' => ['message' => ['type' => 'string']],
+                        'required' => ['message'],
+                        'additionalProperties' => false]],
+                    'text/html' => ['schema' => ['type' => 'string']],
+                ],
+            ];
+            // Typed validation error body: the codes EvidenceController::failure() can emit.
+            $operation['responses']['422'] = [
+                'description' => 'Invalid business inputs',
+                'content' => ['application/json' => ['schema' => [
+                    'type' => 'object',
+                    'properties' => ['error' => ['type' => 'string', 'enum' => [
+                        'invalid_evidence_reference', 'invalid_evidence_hash',
+                        'invalid_evidence_kind', 'evidence_too_large', 'invalid_request']]],
+                    'required' => ['error'],
+                    'additionalProperties' => false]]],
+            ];
+        }
+        if (str_starts_with($key, 'librefinance:evidence#')) {
+            // Typed 404 body: the codes EvidenceController::failure() maps to 404 for this operation.
+            $operation['responses']['404'] = [
+                'description' => 'Company not visible or resource unavailable',
+                'content' => ['application/json' => ['schema' => [
+                    'type' => 'object',
+                    'properties' => ['error' => ['type' => 'string', 'enum' =>
+                        $key === 'librefinance:evidence#link'
+                            ? ['space_not_found', 'file_not_found', 'evidence_not_found']
+                            : ['space_not_found', 'evidence_not_found']]],
+                    'required' => ['error'],
+                    'additionalProperties' => false]]],
+            ];
+        }
+        if (str_starts_with($key, 'librefinance:evidence#')) {
+            // Browser navigation (HTML Accept) is redirected to sign-in by the framework
+            // before any CSRF check, for every evidence action; other requests get the 401 above.
+            $operation['responses']['303'] = [
+                'description' => $key === 'librefinance:evidence#download'
+                    ? 'Signed-out browser navigation is redirected to the sign-in page; other requests receive 401'
+                    : 'Signed-out browser navigation is redirected to the sign-in page; a signed-in client that fails the strict-cookie check is redirected to the Nextcloud root; other requests receive 401',
+                'headers' => ['Location' => ['schema' => ['type' => 'string']]],
+            ];
+        }
+        if (in_array($key, ['librefinance:evidence#link', 'librefinance:evidence#read',
+            'librefinance:evidence#revoke'], true)) {
+            // CSRF protection stays on: a request with neither OCS-APIRequest nor a valid
+            // request token is rejected by the framework middleware with a JSON message.
+            $operation['responses']['412'] = [
+                'description' => 'The app is not enabled for the user, or the CSRF check failed because neither the OCS-APIRequest header nor a valid request token was sent. API clients receive the JSON message; a signed-in browser requesting HTML receives the framework error page. A failed strict-cookie check may redirect instead.',
+                'content' => [
+                    'application/json' => ['schema' => [
+                        'type' => 'object',
+                        'properties' => ['message' => ['type' => 'string']],
+                        'required' => ['message'],
+                        'additionalProperties' => false]],
+                    'text/html' => ['schema' => ['type' => 'string']],
+                ],
+            ];
+            $operation['parameters'][] = [
+                'name' => 'OCS-APIRequest', 'in' => 'header',
+                'required' => false, 'schema' => ['type' => 'boolean', 'const' => true],
+                'description' => 'Must be sent by app-password (Basic) clients: without it the framework answers 412 before the action runs. A signed-in browser session client may instead send a valid Nextcloud requesttoken header; the server middleware accepts either, so the header is not unconditionally required by the schema. Not used by the explicit download operation.',
+            ];
+        }
         if ($body !== null) {
             $fields = $parse($body);
             $operation['requestBody'] = [
@@ -878,6 +1073,36 @@ foreach ($apps as $app) {
                         'additionalProperties' => false],
                 ]],
             ];
+            if ($key === 'librefinance:evidence#link') {
+                // Exactly the shapes the server accepts: an original (kind absent or
+                // original, no derivativeId) or a derivative (kind and derivativeId).
+                $base = $operation['requestBody']['content']['application/json']['schema'];
+                $base['properties']['fileId']['minimum'] = 1;
+                $base['properties']['fileId']['format'] = 'int64';
+                $base['properties']['fileId']['description'] = 'Resource limits on a JSON number literal, each answered with 422 invalid_evidence_reference before normalization: more than 100000 integer-part digits, more than 100000 fractional digits after trailing fractional zeros are trimmed (excess trailing zeros are trimmed first and do not count), or an exponent of magnitude above 100000.';
+                // Compatibility exception outside the closed schema: the server tolerates and
+                // ignores a body member named spaceId; the workspace of the URL always wins.
+                // Declared so a request validator accepts what the server accepts; never read.
+                $base['properties']['spaceId'] = ['description' =>
+                    'Compatibility member: accepted and ignored; the workspace in the URL always wins.'];
+                // Largest value a native 64-bit PHP integer (and the server's exact conversion) supports.
+                $base['properties']['fileId']['maximum'] = 9223372036854775807;
+                // The same bounded token the server enforces (EvidenceReference::TOKEN).
+                $token = ['type' => 'string', 'minLength' => 1, 'maxLength' => 96,
+                    'pattern' => '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$'];
+                $base['properties']['subjectType'] = $token;
+                $base['properties']['subjectId'] = $token;
+                $original = $base;
+                $original['properties']['kind'] = ['type' => 'string', 'enum' => ['original']];
+                $original['properties']['derivativeId'] = ['type' => 'null'];
+                $derivative = $base;
+                $derivative['properties']['kind'] = ['type' => 'string', 'enum' => ['derivative']];
+                $derivative['properties']['derivativeId'] = $token + ['description' =>
+                    'The evidenceId of an active original reference in the same workspace with the same subjectType and subjectId; it is not a file ID. The actor also needs native read access to that original file. Otherwise the link is rejected with 404 evidence_not_found.'];
+                $derivative['required'] = array_values(array_unique([...$base['required'], 'kind', 'derivativeId']));
+                $operation['requestBody']['content']['application/json']['schema'] =
+                    ['oneOf' => [$original, $derivative]];
+            }
         }
         if (in_array($key, ['librefinance:space#share', 'librefinance:space#unshare'], true)) {
             $operation['responses']['428'] = [

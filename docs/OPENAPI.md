@@ -496,6 +496,50 @@ mesma URL:
 | `BankAccountLogoController` | `/api/spaces/{spaceId}/accounts/{accountId}/logo` | POST (`upload`) | idem ao logo da empresa |
 | `BankAccountLogoController` | idem | DELETE (`delete`) | idem ao logo da empresa |
 | `BankAccountLogoController` | idem | GET (`image`) | idem ao logo da empresa |
+| `EvidenceController` | `/api/evidence/v1/spaces/{spaceId}/evidence` | POST (`link`, corpo `fileId`, `subjectType`, `subjectId`, `kind?`, `derivativeId?`) | `JSONResponse` 201 com `LibreFinanceEvidence` ou, quando o acesso nativo ou o estado ativo não é mais confirmado após o commit, `LibreFinanceEvidenceRedacted` (cinco campos, `status` `unavailable`; o vínculo existe, não repetir); erros 401, 403, 404, 422 |
+| `EvidenceController` | `/api/evidence/v1/spaces/{spaceId}/evidence/{evidenceId}` | GET (`read`, consulta `subjectType?`, `subjectId?`) | `JSONResponse` 200 com `LibreFinanceEvidence` (referência completa, sem conteúdo) ou `LibreFinanceEvidenceRedacted` (`status` sempre `unavailable`, sem campos derivados do arquivo), a segunda quando falta acesso nativo ao arquivo ou a referência não está ativa |
+| `EvidenceController` | `/api/evidence/v1/spaces/{spaceId}/evidence/{evidenceId}/revoke` | POST (`revoke`) | `JSONResponse` 200 com `LibreFinanceEvidenceRevoked` (apenas `contractVersion`, `spaceId`, `evidenceId`, `state` sempre `revoked`, `status` sempre `unavailable`), idempotente |
+| `EvidenceController` | `/api/evidence/v1/spaces/{spaceId}/evidence/{evidenceId}/download` | GET (`download`, `#[NoCSRFRequired]`) | `DataDownloadResponse` 200 `application/octet-stream` com `Cache-Control: private, no-store` e `X-Content-Type-Options: nosniff`; 409 `evidence_unavailable` quando a versão ou o SHA-256 não conferem; os demais erros devolvidos pelo controlador (403, 404, 409, 422) como `JSONResponse` `{error}`. O 401 de uma requisição sem sessão é gerado antes pelo middleware de segurança do Nextcloud, com o campo JSON `message` (não `error`), e não passa pelo controlador |
+
+As quatro rotas de evidência (#189) usam os tipos compartilhados
+`LibreFinanceEvidence`/`LibreFinanceEvidenceRedacted` (`link` e `read`) e
+`LibreFinanceEvidenceRevoked` (`revoke`). O esquema legado de `link` limita `subjectType`, `subjectId` e
+o `derivativeId` do derivado ao token do servidor (1 a 96 caracteres,
+`^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$`) e as quatro operações documentam 401 e o 303 de redirecionamento ao login. Elas entram no grupo estrito de `native-pilot.mjs`. O
+`openapi.json` raiz legado deve ser regenerado pelo coordenador; as tabelas
+mínimas de contrato de `tests/openapi/generate.php` apenas registram o corpo
+de `link` (duas formas aceitas via `oneOf`: original que omite `derivativeId`
+ou o envia como `null` explícito, ou derivado com `kind` e `derivativeId`),
+os parâmetros de consulta e o
+parâmetro de caminho textual `evidenceId`. No contrato legado o download
+declara 200 binário, 409 JSON `{error: evidence_unavailable}` e, além do 401,
+um 303 com `Location` para a navegação de navegador sem sessão (o
+framework redireciona ao login); o `revoke` usa o esquema legado
+`EvidenceRevoked` (`state` sempre `revoked`). As
+descrições de leitura e download dizem que `subjectType` e `subjectId`
+vão juntos ou ambos omitidos (só um retorna 422
+`invalid_evidence_reference`). O extrator nativo gera o corpo de `link`
+plano a partir da assinatura do controlador; a regra de `kind` e
+`derivativeId` é imposta pelo servidor (422 `invalid_evidence_kind`).
+O cabeçalho `OCS-APIRequest` de `link`, `read` e `revoke` é necessário para
+clientes com senha de aplicativo; um cliente de sessão do navegador pode enviar
+em seu lugar um `requesttoken` válido do Nextcloud (o middleware aceita ambos e
+não foi alterado). Por isso o esquema legado o declara com `required: false` e
+a descrição; o extrator nativo mantém a convenção de cabeçalho obrigatório.
+O download serve apenas evidência original: uma requisição válida (`subjectType`
+e `subjectId` juntos ou ambos omitidos) para uma referência `derivative`
+responde 409 `evidence_unavailable` (repetir não adianta), e seus metadados continuam
+legíveis por `read`. `subjectType` e `subjectId` de `read` e `download` não publicam
+valor padrão (o padrão do controlador é `null`); valores vazios enviados
+explicitamente retornam 422 `invalid_evidence_reference`. `fileId` aceita todo
+inteiro exato até 2**63-1, inclusive escrito como `9223372036854774784.0`.
+No esquema legado, `EvidenceLinked` liga `derivativeId` a `kind` (original: `null`;
+derivado: o `evidenceId` do original, não vazio) e `fileId` tem `maximum`
+9223372036854775807 (o maior inteiro nativo de 64 bits). O extrator nativo fixado
+emite a palavra-chave 3.0 `nullable` também no documento 3.1; portanto o esquema
+de resposta 3.1 é inventário das operações, não contrato de rede para um
+`derivativeId` nulo, e o contrato exato é o esquema legado.
+Nenhum modo ou função nova foi adicionada ao gerador legado.
 
 O GET retorna `Response` e é `#[NoCSRFRequired]`. Declarar o tipo binário
 (`@return DataDisplayResponse<Http::STATUS_OK, array{Content-Type:

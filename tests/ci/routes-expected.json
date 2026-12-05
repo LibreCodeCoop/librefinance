@@ -904,6 +904,26 @@
       "path": "/apps/librefinance/api/spaces/{spaceId}/fiscal-periods/{periodId}",
       "request": "DELETE",
       "route": "librefinance.fiscalperiod.deleteperiod"
+    },
+    {
+      "path": "/apps/librefinance/api/evidence/v1/spaces/{spaceId}/evidence",
+      "request": "POST",
+      "route": "librefinance.evidence.link"
+    },
+    {
+      "path": "/apps/librefinance/api/evidence/v1/spaces/{spaceId}/evidence/{evidenceId}",
+      "request": "GET",
+      "route": "librefinance.evidence.read"
+    },
+    {
+      "path": "/apps/librefinance/api/evidence/v1/spaces/{spaceId}/evidence/{evidenceId}/revoke",
+      "request": "POST",
+      "route": "librefinance.evidence.revoke"
+    },
+    {
+      "path": "/apps/librefinance/api/evidence/v1/spaces/{spaceId}/evidence/{evidenceId}/download",
+      "request": "GET",
+      "route": "librefinance.evidence.download"
     }
   ],
   "librefinance_nfse": [

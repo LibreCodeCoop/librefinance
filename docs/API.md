@@ -212,6 +212,129 @@ processos ativos. A saturação global pode causar 429 em outras gestões:
 o limite não garante capacidade reservada por gestão nem um prazo máximo
 de consulta. O orçamento não limita o número total de linhas.
 
+## Evidência financeira (contrato v1)
+
+Referências de evidência ligam um arquivo do Nextcloud Files a um
+assunto explícito (`subjectType`, `subjectId`) de uma gestão. Do arquivo
+são guardados apenas o ID, um identificador de versão imutável (data de
+modificação e etag) e o SHA-256 calculado pelo servidor; nunca caminho,
+nome ou bytes. Além desses valores, o registro mantém o vínculo com o
+assunto (`subjectType`, `subjectId`), o tipo (`kind`, `derivativeId`) e o
+ciclo de vida (`state`, revogação), criados no `link`. Rotas, relativas à base `/api` acima, sob
+`/evidence/v1/spaces/{spaceId}`. Clientes com senha de aplicativo devem
+enviar `OCS-APIRequest: true` em `link`, `read` e `revoke` (a proteção
+CSRF permanece ativa); o `download` explícito não exige esse cabeçalho:
+
+- `POST /evidence` (`evidence.link`): corpo `fileId`, `subjectType`,
+  `subjectId`, `kind` (`original` padrão ou `derivative`) e, para
+  derivados, `derivativeId` (ID da evidência original ativa do mesmo
+  assunto, não um ID de arquivo). O ator precisa de acesso de leitura
+  nativo tanto ao arquivo do derivado quanto ao arquivo da original; sem
+  acesso à original, o `link` responde 404 `evidence_not_found`. Retorna 201 com os metadados e `status`. Se, após o commit,
+  o acesso nativo ao arquivo ou o estado ativo não puder mais ser
+  confirmado, o 201 traz apenas o núcleo redigido (`contractVersion`,
+  `spaceId`, `evidenceId`, `state`, `status` `unavailable`, sem `fileId`,
+  `versionId` nem `sha256`): o vínculo existe e não deve ser repetido.
+- `GET /evidence/{evidenceId}` (`evidence.read`): metadados limitados e
+  `status` `available` ou `unavailable`; nunca o conteúdo. Custo: para
+  manter a garantia byte a byte, cada leitura relê o arquivo (até 16 MiB,
+  duas vezes) para recalcular o SHA-256; consumidores que listam muitas
+  referências devem consultar sob demanda e evitar varreduras
+  frequentes. O `download` repete a verificação sobre os bytes
+  devolvidos. `subjectType`
+  e `subjectId` opcionais permitem ao consumidor afirmar o próprio
+  vínculo: devem ser enviados juntos (ambos não vazios) ou ambos
+  omitidos; enviar só um retorna 422 `invalid_evidence_reference`. O
+  mesmo vale para o download.
+- `POST /evidence/{evidenceId}/revoke` (`evidence.revoke`): idempotente;
+  a referência permanece registrada e passa a `unavailable`.
+- `GET /evidence/{evidenceId}/download` (`evidence.read`): endpoint
+  explícito; reverifica o SHA-256 exato sobre os mesmos bytes enviados.
+  Serve apenas conteúdo original: uma referência `derivative` responde 409
+  `evidence_unavailable` (seus metadados continuam legíveis).
+
+Toda operação (exceto a revogação, abaixo) exige duas verificações no
+servidor: a capacidade vigente na gestão (`evidence.read`: auditor,
+operador, gerente, dono; `evidence.link`: operador, gerente, dono;
+`evidence.revoke`: gerente, dono) e acesso de leitura nativo do próprio
+usuário ao arquivo. Um ID de arquivo ou um link de compartilhamento
+sozinho nunca concede acesso financeiro, e um papel na gestão sozinho
+nunca concede acesso ao arquivo. Nem todo compartilhamento de leitura
+equivale: um compartilhamento somente para visualização (download
+desabilitado) não conta como acesso ao arquivo, e com o mesmo papel o
+destinatário recebe só os metadados reduzidos e HTTP 409 no download.
+A revogação exige apenas a capacidade,
+para permanecer possível depois que o arquivo for apagado ou
+descompartilhado; ela não revela nada sobre o arquivo.
+
+Arquivo substituído, apagado, descompartilhado, versão ou hash
+divergente e evidência revogada resultam em `unavailable`; uma
+referência histórica jamais é reinterpretada como a versão nova (um novo
+`link` registra a nova versão). Derivados têm `kind` próprio e nunca
+substituem o original. Erros são genéricos: 401 (para clientes JSON, com a
+`message` do framework; um navegador não autenticado com `Accept: text/html`
+é redirecionado ao login), 412 em `link`, `read` e `revoke` quando nem o
+cabeçalho `OCS-APIRequest` nem um `requesttoken` válido são enviados (clientes
+de API recebem o corpo JSON `{"message"}` do framework, não `{"error"}`; um
+navegador autenticado que pede HTML recebe a página de erro HTML do framework;
+se a verificação de cookie estrito falhar antes disso, o navegador pode ser
+redirecionado em vez de receber 412; o download é isento de CSRF), 412
+também nas quatro rotas, inclusive no download, quando o framework nega o
+acesso por o app não estar habilitado para o usuário (mesmo corpo
+`{"message"}` ou página HTML), 403
+(`{"error":"permission_denied"}` quando a capacidade é negada), 404
+(`space_not_found`, `evidence_not_found`, `file_not_found`), 409
+(`evidence_unavailable` no download) e 422. Eventos limitados em
+`lf_audit`, só com identificadores e sem conteúdo: `evidence.linked`
+apenas após um `link` bem-sucedido; `evidence.read` em uma leitura
+bem-sucedida, inclusive a que retorna `unavailable`; `evidence.downloaded`
+apenas quando o hash é verificado; `evidence.refused` em um download que
+resulta em `unavailable` ou hash divergente; `evidence.revoked` apenas na
+requisição que de fato muda o estado de `active` para `revoked`. Uma
+revogação repetida é silenciosa, e falhas de autorização,
+`evidence_not_found`, `file_not_found` e validações 422 não gravam
+evento. Metadados do arquivo (`fileId`, `versionId`, `sha256`,
+`subjectType`, `subjectId`, `kind`, `derivativeId`, `createdBy`,
+`createdAt`) só são devolvidos no `link` e na leitura de quem também tem
+acesso nativo ao arquivo e enquanto a referência está ativa. A leitura
+sem acesso ao arquivo, de arquivo apagado ou descompartilhado, ou de
+referência revogada, e a própria revogação, devolvem só `contractVersion`,
+`spaceId`, `evidenceId`, `state` e `status`. O limite
+de arquivo é 16 MiB. O `subjectId` é opaco: o consumidor responde por
+sua existência. A identidade de comparação da versão é construída com a
+data de modificação e o etag do nó e um componente derivado do digest do
+conteúdo verificado (`-h` mais 16 hex do SHA-256) e, em armazenamento de
+objetos que informa a própria geração do objeto, um componente `-g` derivado
+dela. O `versionId` é opaco; a disponibilidade é decidida apenas pelo
+`status` devolvido pelo servidor, nunca pela igualdade de `versionId` entre
+chamadas. Internamente a comparação usa o `versionId` sem o sufixo
+`-r<timestamp>`: a revisão do app Versions, quando disponível, é só
+proveniência e nunca entra na comparação nem na disponibilidade. Os filtros `subjectType` e `subjectId` de leitura
+e download são lidos apenas da query string, nunca de um corpo. O SHA-256 é a verificação autoritativa e o cache de
+arquivos precisa estar atualizado contra o armazenamento, senão a
+evidência fica `unavailable`. `fileId` deve ser um inteiro positivo em
+JSON (também `7.0`, que o esquema OpenAPI trata como inteiro, desde que
+a conversão seja exata; uma string como `"7"` é rejeitada com `Content-Type` JSON).
+A representação publicada no contrato OpenAPI de `POST /evidence` é somente
+JSON, com `fileId` inteiro positivo. Em formulário ou consulta, onde todo
+valor chega como texto, o servidor tolera o decimal canônico (`7`, não
+`07`). Limite de recursos: um literal JSON de `fileId` com mais de 100000
+dígitos na parte inteira, ou cuja parte fracionária, depois de removidos os
+zeros finais, tenha mais de 100000 dígitos, ou com expoente de magnitude
+acima de 100000, retorna 422 antes da normalização; uma parte fracionária
+só de zeros finais (mesmo com mais de 100000 zeros escritos) é removida
+antes da verificação e chega à mesma busca do inteiro simples. Abaixo disso,
+as grafias equivalentes do mesmo inteiro (até 2**63-1) recebem a mesma
+validação. Um membro `spaceId` no corpo JSON do `link` é tolerado e
+ignorado por compatibilidade (o workspace da URL sempre prevalece); os
+demais membros não declarados são rejeitados. Em
+formulário ou consulta há leniência não publicada, fora do contrato OpenAPI, e clientes
+gerados não devem depender dela; booleano, decimal ou texto como `7abc`
+retorna 422. `subjectType`, `subjectId` e `derivativeId` seguem o token
+limitado de 1 a 96 caracteres (`^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$`),
+também no esquema OpenAPI. `link` e `revoke` gravam estado e auditoria na mesma transação; uma
+revogação concorrente perdida não grava um segundo evento.
+
 ## Perfil cadastral de clientes e fornecedores (v1)
 
 As rotas existentes GET/POST /spaces/{spaceId}/contacts e PUT
