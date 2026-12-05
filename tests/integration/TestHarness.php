@@ -94,7 +94,7 @@ final class TestHarness {
      * Native Nextcloud Files/Sharing request (WebDAV or OCS) for synthetic evidence tests.
      * Only loopback and synthetic identities; paths are restricted to plain names.
      *
-     * @return array{code:int,body:string,fileId:int,mtimeAccepted:bool}
+     * @return array{code:int,body:string,ocId:string,mtimeAccepted:bool}
      */
     private function nativeFiles(string $user, string $method, string $route, ?string $body = null,
         bool $ocs = false, array $extraHeaders = []): array {
@@ -105,7 +105,7 @@ final class TestHarness {
         if ($handle === false) {
             throw new \RuntimeException('curl_init failed');
         }
-        $fileId = 0;
+        $ocId = '';
         $mtimeAccepted = false;
         $headers = array_merge($ocs ? ['OCS-APIREQUEST: true', 'Accept: application/json'] : [], $extraHeaders);
         if ($ocs && $body !== null) {
@@ -121,9 +121,10 @@ final class TestHarness {
             CURLOPT_TIMEOUT => 20,
             CURLOPT_FOLLOWLOCATION => false,
             CURLOPT_PROXY => '', // loopback only: never route synthetic credentials through an environment proxy
-            CURLOPT_HEADERFUNCTION => static function (\CurlHandle $h, string $line) use (&$fileId, &$mtimeAccepted): int {
+            CURLOPT_HEADERFUNCTION => static function (\CurlHandle $h, string $line) use (&$ocId, &$mtimeAccepted): int {
                 if (stripos($line, 'OC-FileId:') === 0) {
-                    $fileId = (int)trim(substr($line, strlen('OC-FileId:')));
+                    // Full opaque header (padded ID plus instance ID): never cast, the instance ID may start with digits.
+                    $ocId = trim(substr($line, strlen('OC-FileId:')));
                 }
                 if (stripos($line, 'X-OC-MTime:') === 0) {
                     $mtimeAccepted = strtolower(trim(substr($line, strlen('X-OC-MTime:')))) === 'accepted';
@@ -139,7 +140,7 @@ final class TestHarness {
             throw new \RuntimeException('Test files request failed: ' . curl_error($handle));
         }
         return ['code' => (int)curl_getinfo($handle, CURLINFO_RESPONSE_CODE),
-            'body' => $response, 'fileId' => $fileId, 'mtimeAccepted' => $mtimeAccepted];
+            'body' => $response, 'ocId' => $ocId, 'mtimeAccepted' => $mtimeAccepted];
     }
 
     private static function davName(string $name): string {
@@ -149,12 +150,45 @@ final class TestHarness {
         return $name;
     }
 
-    /** Create or replace a synthetic file in the user's home through native WebDAV. @return array{code:int,fileId:int,mtimeAccepted:bool} */
-    public function davPut(string $user, string $name, string $bytes, ?int $mtime = null): array {
+    /** Create or replace a synthetic file in the user's home through native WebDAV. @return array{code:int,ocId:string,mtimeAccepted:bool} ocId is the full opaque OC-FileId header; compare it with davIdentity()['ocId']. */
+    public function davPut(string $user, string $name, string $bytes, ?int $mtime = null, bool $createOnly = false, ?string $ifMatch = null): array {
+        $headers = $mtime === null ? [] : ['X-OC-Mtime: ' . $mtime];
+        if ($ifMatch !== null) {
+            if (preg_match('/^"?[A-Za-z0-9._:+\\/=-]{1,128}"?$/D', $ifMatch) !== 1) {
+                throw new \InvalidArgumentException('Invalid ETag');
+            }
+            $headers[] = 'If-Match: "' . trim($ifMatch, '"') . '"'; // overwrite only the observed version
+        }
+        if ($createOnly) {
+            $headers[] = 'If-None-Match: *'; // never overwrite an existing file
+        }
         $r = $this->nativeFiles($user, 'PUT',
-            '/remote.php/dav/files/' . $user . '/' . self::davName($name), $bytes, false,
-            $mtime === null ? [] : ['X-OC-Mtime: ' . $mtime]);
-        return ['code' => $r['code'], 'fileId' => $r['fileId'], 'mtimeAccepted' => $r['mtimeAccepted']];
+            '/remote.php/dav/files/' . $user . '/' . self::davName($name), $bytes, false, $headers);
+        return ['code' => $r['code'], 'ocId' => $r['ocId'], 'mtimeAccepted' => $r['mtimeAccepted']];
+    }
+
+    /**
+     * File ID and ETag of a synthetic file through native WebDAV (one PROPFIND), for a
+     * conditional overwrite. Throws unless the answer is conclusive; absence is ['fileId' => 0].
+     *
+     * @return array{fileId:int,etag:string,ocId:string}
+     */
+    public function davIdentity(string $user, string $name): array {
+        $r = $this->nativeFiles($user, 'PROPFIND',
+            '/remote.php/dav/files/' . $user . '/' . self::davName($name),
+            '<?xml version="1.0"?><d:propfind xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">'
+            . '<d:prop><oc:id/><oc:fileid/><d:getetag/></d:prop></d:propfind>', false,
+            ['Depth: 0', 'Content-Type: application/xml']);
+        if ($r['code'] === 404) {
+            return ['fileId' => 0, 'etag' => '', 'ocId' => ''];
+        }
+        if (in_array($r['code'], [200, 207], true)
+            && preg_match('~<oc:id>([^<]+)</oc:id>~', $r['body'], $ocid) === 1
+            && preg_match('~<oc:fileid>(\d+)</oc:fileid>~', $r['body'], $id) === 1
+            && preg_match('~<d:getetag>&quot;?([^<&]+?)&quot;?</d:getetag>|<d:getetag>"?([^<"]+)"?</d:getetag>~', $r['body'], $tag) === 1) {
+            return ['fileId' => (int)$id[1], 'etag' => $tag[1] !== '' ? $tag[1] : ($tag[2] ?? ''), 'ocId' => $ocid[1]];
+        }
+        throw new \RuntimeException('File identity lookup inconclusive: HTTP ' . $r['code']);
     }
 
     /** Resolve the Nextcloud file ID of a synthetic file through native WebDAV. */
@@ -164,7 +198,73 @@ final class TestHarness {
             '<?xml version="1.0"?><d:propfind xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">'
             . '<d:prop><oc:fileid/></d:prop></d:propfind>', false,
             ['Depth: 0', 'Content-Type: application/xml']);
-        return preg_match('~<oc:fileid>(\d+)</oc:fileid>~', $r['body'], $m) === 1 ? (int)$m[1] : 0;
+        if ($r['code'] === 404) {
+            return 0; // the only confirmed absence
+        }
+        if (in_array($r['code'], [200, 207], true)
+            && preg_match('~<oc:fileid>(\d+)</oc:fileid>~', $r['body'], $m) === 1) {
+            return (int)$m[1];
+        }
+        // Any other status, or a successful answer without a file ID, is inconclusive.
+        throw new \RuntimeException('File ID lookup inconclusive: HTTP ' . $r['code']);
+    }
+
+    /**
+     * Resolve the file ID of an incoming share at its actual mount path: the recipient's
+     * share folder may differ from the root, so the path comes from the native share target.
+     */
+    public function incomingShareFileId(string $user, int $shareId): int {
+        $list = $this->nativeFiles($user, 'GET',
+            '/ocs/v2.php/apps/files_sharing/api/v1/shares?format=json&shared_with_me=true', null, true);
+        $entries = json_decode($list['body'], true)['ocs']['data'] ?? null;
+        if ($list['code'] !== 200 || !is_array($entries)) {
+            return 0;
+        }
+        foreach ($entries as $entry) {
+            if (!is_array($entry) || (int)($entry['id'] ?? 0) !== $shareId) {
+                continue;
+            }
+            $target = (string)($entry['file_target'] ?? '');
+            $segments = array_values(array_filter(explode('/', $target), static fn(string $s): bool => $s !== ''));
+            if ($segments === [] || in_array('..', $segments, true) || in_array('.', $segments, true)) {
+                return 0;
+            }
+            $r = $this->nativeFiles($user, 'PROPFIND',
+                '/remote.php/dav/files/' . $user . '/' . implode('/', array_map('rawurlencode', $segments)),
+                '<?xml version="1.0"?><d:propfind xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">'
+                . '<d:prop><oc:fileid/></d:prop></d:propfind>', false,
+                ['Depth: 0', 'Content-Type: application/xml']);
+            return preg_match('~<oc:fileid>(\d+)</oc:fileid>~', $r['body'], $m) === 1 ? (int)$m[1] : 0;
+        }
+        return 0;
+    }
+
+    /**
+     * Native WebDAV GET of an incoming share at its actual mount path (the share target).
+     *
+     * @return array{code:int,body:string}
+     */
+    public function incomingShareContent(string $user, int $shareId): array {
+        $list = $this->nativeFiles($user, 'GET',
+            '/ocs/v2.php/apps/files_sharing/api/v1/shares?format=json&shared_with_me=true', null, true);
+        $entries = json_decode($list['body'], true)['ocs']['data'] ?? null;
+        if ($list['code'] !== 200 || !is_array($entries)) {
+            return ['code' => $list['code'], 'body' => ''];
+        }
+        foreach ($entries as $entry) {
+            if (!is_array($entry) || (int)($entry['id'] ?? 0) !== $shareId) {
+                continue;
+            }
+            $segments = array_values(array_filter(explode('/', (string)($entry['file_target'] ?? '')),
+                static fn(string $s): bool => $s !== ''));
+            if ($segments === [] || in_array('..', $segments, true) || in_array('.', $segments, true)) {
+                break;
+            }
+            $r = $this->nativeFiles($user, 'GET',
+                '/remote.php/dav/files/' . $user . '/' . implode('/', array_map('rawurlencode', $segments)));
+            return ['code' => $r['code'], 'body' => (string)$r['body']];
+        }
+        return ['code' => 0, 'body' => ''];
     }
 
     public function davDelete(string $user, string $name): int {
@@ -173,11 +273,46 @@ final class TestHarness {
     }
 
     /**
+     * Delete a synthetic file only while it is still the recorded file: the current file ID and
+     * ETag are read natively and the DELETE carries the ETag as a server-side If-Match
+     * precondition, so a replacement that took the name in between is refused with 412 instead
+     * of being deleted. Returns the HTTP status; 404 only when the path is confirmed empty,
+     * -404 for a DELETE 404 on a path that had just resolved (inconclusive), and -1 when the
+     * path now resolves to a different file ID (nothing is deleted). Throws when the lookup
+     * itself is inconclusive.
+     */
+    public function davDeleteBound(string $user, string $name, int $fileId): int {
+        if ($fileId <= 0) {
+            throw new \InvalidArgumentException('A recorded file ID is required');
+        }
+        $r = $this->nativeFiles($user, 'PROPFIND',
+            '/remote.php/dav/files/' . $user . '/' . self::davName($name),
+            '<?xml version="1.0"?><d:propfind xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">'
+            . '<d:prop><oc:fileid/><d:getetag/></d:prop></d:propfind>', false,
+            ['Depth: 0', 'Content-Type: application/xml']);
+        if ($r['code'] === 404) {
+            return 404;
+        }
+        if (!in_array($r['code'], [200, 207], true)
+            || preg_match('~<oc:fileid>(\d+)</oc:fileid>~', $r['body'], $id) !== 1
+            || preg_match('~<d:getetag>(.*?)</d:getetag>~s', $r['body'], $etag) !== 1) {
+            throw new \RuntimeException('File lookup before delete inconclusive: HTTP ' . $r['code']);
+        }
+        if ((int)$id[1] !== $fileId) {
+            return -1;
+        }
+        $code = $this->nativeFiles($user, 'DELETE',
+            '/remote.php/dav/files/' . $user . '/' . self::davName($name), null, false,
+            ['If-Match: ' . html_entity_decode($etag[1], ENT_QUOTES | ENT_XML1)])['code'];
+        return $code === 404 ? -404 : $code;
+    }
+
+    /**
      * Native Nextcloud share of a synthetic file: type 0 = user (read only), 3 = public link.
      *
      * @return array{code:int,id:int}
      */
-    public function share(string $user, string $name, int $type, ?string $with = null, bool $viewOnly = false): array {
+    public function share(string $user, string $name, int $type, ?string $with = null, bool $viewOnly = false, int $expectedFileId = 0): array {
         $fields = ['path' => '/' . self::davName($name), 'shareType' => $type, 'permissions' => 1];
         if ($viewOnly) {
             // Native share attribute that disables downloads (view only).
@@ -190,8 +325,45 @@ final class TestHarness {
         $r = $this->nativeFiles($user, 'POST', '/ocs/v2.php/apps/files_sharing/api/v1/shares?format=json',
             http_build_query($fields), true);
         $decoded = json_decode($r['body'], true);
-        return ['code' => $r['code'], 'id' => (int)($decoded['ocs']['data']['id'] ?? 0)];
+        $id = (int)($decoded['ocs']['data']['id'] ?? 0);
+        if ($id > 0) {
+            $this->sharedNames[$user . ':' . $id] = $name;
+            // The file the share was created on: the native share answer names it (item_source).
+            $source = (int)($decoded['ocs']['data']['item_source'] ?? 0);
+            // The native share API only accepts a path. When the caller recorded the fixture file ID,
+            // the share's own item_source must name it; otherwise (including an answer without
+            // item_source) the share may have landed on another file that took the path, so it is
+            // removed at once and reported as not created. This is decided before any DAV lookup,
+            // so a lookup failure can never discard the known share ID.
+            if ($expectedFileId > 0 && $source !== $expectedFileId) {
+                $this->sharedFileIds[$user . ':' . $id] = $source;
+                try {
+                    $removed = $this->unshare($user, $id);
+                } catch (\Throwable) {
+                    // A transport failure proves nothing: keep the ID for cleanup.
+                    $removed = 0;
+                }
+                // Only a confirmed removal drops the ID; otherwise it is kept so cleanup can retry.
+                return ['code' => 409, 'id' => $removed === 200 ? 0 : $id];
+            }
+            if ($source <= 0) {
+                try {
+                    $source = $this->davFileId($user, $name);
+                } catch (\Throwable) {
+                    // Unknown source (0): the share ID stays recorded for cleanup.
+                    $source = 0;
+                }
+            }
+            $this->sharedFileIds[$user . ':' . $id] = $source;
+        }
+        return ['code' => $r['code'], 'id' => $id];
     }
+
+    /** @var array<string,string> Synthetic file name of each share this harness created. */
+    private array $sharedNames = [];
+
+    /** @var array<string,int> File ID each recorded share was created on (0 = unknown). */
+    private array $sharedFileIds = [];
 
     /** Whether native Sharing still answers for the share (a locked deletion also answers 404 to DELETE). */
     public function shareExists(string $user, int $shareId): bool {
@@ -201,16 +373,57 @@ final class TestHarness {
             return true;
         }
         if ($code === 404) {
-            // The share API also answers 404 when a provider lookup or formatting fails, so
-            // absence is proven only by the missing share row of the installed Nextcloud.
-            $q = \OC::$server->get(\OCP\IDBConnection::class)->getQueryBuilder();
-            $row = $q->select('id')->from('share')
-                ->where($q->expr()->eq('id', $q->createNamedParameter($shareId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
-                ->executeQuery()->fetchOne();
-            if ($row !== false) {
-                throw new \RuntimeException('Share ' . $shareId . ' answers 404 but its row still exists');
+            // The share API also answers 404 when a provider lookup or formatting fails, so a
+            // single 404 is not proof. This harness runs over HTTP only (no server bootstrap):
+            // absence is confirmed by the native listing of the user's own shares, which must
+            // answer 200 and must not contain the ID.
+            $list = $this->nativeFiles($user, 'GET',
+                '/ocs/v2.php/apps/files_sharing/api/v1/shares?format=json', null, true);
+            $decoded = json_decode($list['body'], true);
+            $entries = $decoded['ocs']['data'] ?? null;
+            if ($list['code'] !== 200 || !is_array($entries)) {
+                throw new \RuntimeException('Share listing status HTTP ' . $list['code'] . ' cannot confirm absence');
             }
-            return false;
+            foreach ($entries as $entry) {
+                if (is_array($entry) && (int)($entry['id'] ?? 0) === $shareId) {
+                    throw new \RuntimeException('Share ' . $shareId . ' answers 404 but is still listed');
+                }
+            }
+            if (isset($this->deletedShares[$user . ':' . $shareId])) {
+                // A successful DELETE (HTTP 200) for this exact share was observed earlier.
+                return false;
+            }
+            // 404 plus an absent listing entry can also mean the share's file could not be
+            // resolved while the share still exists (or a DELETE succeeded but its response was
+            // lost). Independent check: the recorded file must still resolve to a nonzero ID and
+            // the path-scoped listing must answer 200 without the share; otherwise inconclusive.
+            $name = $this->sharedNames[$user . ':' . $shareId] ?? null;
+            $recordedFileId = $this->sharedFileIds[$user . ':' . $shareId] ?? 0;
+            $currentFileId = $name === null ? 0 : $this->davFileId($user, $name);
+            // The name must still resolve to the very file the share was created on: a different
+            // file now at that path would make the path-scoped listing say nothing about the share.
+            if ($name !== null && $currentFileId > 0 && $recordedFileId > 0 && $currentFileId === $recordedFileId) {
+                $scoped = $this->nativeFiles($user, 'GET',
+                    '/ocs/v2.php/apps/files_sharing/api/v1/shares?format=json&path=' . rawurlencode('/' . $name),
+                    null, true);
+                $scopedEntries = json_decode($scoped['body'], true)['ocs']['data'] ?? null;
+                if ($scoped['code'] === 200 && is_array($scopedEntries)) {
+                    foreach ($scopedEntries as $entry) {
+                        if (is_array($entry) && (int)($entry['id'] ?? 0) === $shareId) {
+                            throw new \RuntimeException('Share ' . $shareId . ' is still listed for its file');
+                        }
+                    }
+                    // The path must still resolve to the recorded file after the listing; a lookup
+                    // that is inconclusive (it throws) or a different ID leaves absence unproven.
+                    if ($this->davFileId($user, $name) === $recordedFileId) {
+                        // Retain the verified absence: the fixture may be deleted next, after
+                        // which this path-scoped check can no longer be repeated.
+                        $this->deletedShares[$user . ':' . $shareId] = true;
+                        return false;
+                    }
+                }
+            }
+            throw new \RuntimeException('Share ' . $shareId . ' absence is inconclusive: 404 without a confirmed deletion');
         }
         // Anything else (for example 503) does not prove the share was removed: fail so the
         // caller or the shutdown cleanup retries instead of recording a false success.
@@ -218,9 +431,103 @@ final class TestHarness {
     }
 
     public function unshare(string $user, int $shareId): int {
-        return $this->nativeFiles($user, 'DELETE',
+        $code = $this->nativeFiles($user, 'DELETE',
             '/ocs/v2.php/apps/files_sharing/api/v1/shares/' . $shareId . '?format=json', null, true)['code'];
+        if ($code === 200) {
+            $this->deletedShares[$user . ':' . $shareId] = true;
+        }
+        return $code;
     }
+
+    /**
+     * IDs of the user's native shares for one synthetic file, listed path-scoped; used to
+     * recover a share whose create response was lost. Throws unless the listing answers 200.
+     *
+     * @return list<int>
+     */
+    public function sharesForFile(string $user, string $name, ?int $onlyFileId = null): array {
+        $r = $this->nativeFiles($user, 'GET',
+            '/ocs/v2.php/apps/files_sharing/api/v1/shares?format=json&path=' . rawurlencode('/' . self::davName($name)),
+            null, true);
+        $entries = json_decode($r['body'], true)['ocs']['data'] ?? null;
+        if ($r['code'] === 404) {
+            // The share API also answers 404 when it cannot lock an existing file: only a native
+            // WebDAV 404 for the fixture proves that no share can be attached to it.
+            $probe = $this->nativeFiles($user, 'PROPFIND',
+                '/remote.php/dav/files/' . $user . '/' . self::davName($name), '<?xml version="1.0"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop></d:propfind>',
+                false, ['Depth: 0', 'Content-Type: application/xml']);
+            // A missing path proves nothing about shares (Sharing is bound to the file ID, and the
+            // fixture may have been renamed or moved): callers recover by ID with sharesForFileId().
+            throw new \RuntimeException('Share listing 404 is inconclusive; fixture path state is HTTP ' . $probe['code']);
+        }
+        if ($r['code'] !== 200 || !is_array($entries)) {
+            throw new \RuntimeException('Share listing for fixture failed: HTTP ' . $r['code']);
+        }
+        $ids = [];
+        foreach ($entries as $entry) {
+            // With $onlyFileId, an entry of a different file (another file now at the path), or one
+            // that does not report its source, is never returned.
+            if (is_array($entry) && (int)($entry['id'] ?? 0) > 0
+                && ($onlyFileId === null || (int)($entry['item_source'] ?? 0) === $onlyFileId)) {
+                $ids[] = (int)$entry['id'];
+                // Lets shareExists() run its path-scoped absence check for a recovered share.
+                $this->sharedNames[$user . ':' . (int)$entry['id']] ??= $name;
+                $listedSource = (int)($entry['item_source'] ?? 0);
+                if ($listedSource > 0) {
+                    // An unknown source (0) is replaced; a conflicting positive ID is kept.
+                    if (($this->sharedFileIds[$user . ':' . (int)$entry['id']] ?? 0) <= 0) {
+                        $this->sharedFileIds[$user . ':' . (int)$entry['id']] = $listedSource;
+                    }
+                }
+            }
+        }
+        return $ids;
+    }
+
+    /**
+     * IDs of the user's native shares whose item_source is the recorded file ID, from the owner's
+     * full native share listing (independent of the current path). Throws unless it answers 200
+     * with an array. The file ID is always recorded; the name only if it still resolves to that ID.
+     *
+     * @return list<int>
+     */
+    public function sharesForFileId(string $user, int $fileId, string $name): array {
+        if ($fileId <= 0) {
+            throw new \InvalidArgumentException('A recorded file ID is required');
+        }
+        $r = $this->nativeFiles($user, 'GET',
+            '/ocs/v2.php/apps/files_sharing/api/v1/shares?format=json', null, true);
+        $entries = json_decode($r['body'], true)['ocs']['data'] ?? null;
+        if ($r['code'] !== 200 || !is_array($entries)) {
+            throw new \RuntimeException('Owner share listing failed: HTTP ' . $r['code']);
+        }
+        $ids = [];
+        foreach ($entries as $entry) {
+            if (is_array($entry) && (int)($entry['id'] ?? 0) > 0 && (int)($entry['item_source'] ?? 0) === $fileId) {
+                $shareId = (int)$entry['id'];
+                $ids[] = $shareId;
+                if (($this->sharedFileIds[$user . ':' . $shareId] ?? 0) <= 0) {
+                    $this->sharedFileIds[$user . ':' . $shareId] = $fileId;
+                }
+                try {
+                    if ($this->davFileId($user, $name) === $fileId) {
+                        $this->sharedNames[$user . ':' . $shareId] ??= $name;
+                    }
+                } catch (\Throwable) {
+                    // The name is optional: the IDs from the successful owner listing are kept.
+                }
+            }
+        }
+        return $ids;
+    }
+
+    /** Whether this share's deletion (HTTP 200, or a verified absence) was already confirmed. */
+    public function shareDeletionConfirmed(string $user, int $shareId): bool {
+        return isset($this->deletedShares[$user . ':' . $shareId]);
+    }
+
+    /** @var array<string,true> Shares whose deletion native Sharing confirmed (DELETE 200 or verified absence). */
+    private array $deletedShares = [];
 
     /** @return array{code:int,body:array<string,mixed>} */
     public function requestModule(string $user, string $appId, string $method, string $path, ?array $data = null): array {

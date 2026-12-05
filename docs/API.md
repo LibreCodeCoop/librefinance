@@ -150,6 +150,35 @@ idempotência existentes sem exigir etapa anterior. A interface nativa
 exige confirmação após a prévia. Alterar arquivo, conta, formato ou
 gestão invalida a prévia visível.
 
+## Relatórios e snapshots de origem: moeda e escala
+
+`GET /spaces/{spaceId}/profit-loss`, `cash-flow`, `trial-balance` e
+`GET /spaces/{spaceId}/source-accounts` retornam a moeda armazenada e sua
+escala (`currencyPrecision`, com `currencyMetadataVersion`). Os valores
+`*Minor` são inteiros exatos em unidades menores da moeda do livro; BRL usa
+2 casas, JPY 0 e KWD 3. Em `trial-balance`, `currency`/`currencyPrecision`
+descrevem a conta e `balanceCurrency`/`balanceCurrencyPrecision` descrevem o
+saldo (soma dos lançamentos funcionais); nenhuma conversão é feita nem
+inferida e moedas distintas nunca são somadas. `currencyPrecision: null`
+significa escala desconhecida (moeda não reconhecida), nunca zero. Em
+`source-accounts`, `currencyScaleVerified` só é verdadeiro quando o snapshot
+está íntegro e a moeda de origem coincide com a da conta; os saldos de origem
+seguem diagnósticos (`balanceReconciled: false`). Sem conta de destino ou sem
+snapshot (`integrity: missing_target_or_snapshot`), escala e saldos são `null`
+e `currencyScaleVerified` é `false`; isso é distinto de saldo zero.
+
+Em `source-accounts`, o saldo do razão está na moeda funcional do espaço.
+`unreconciledDifferenceMinor` (saldo atual de origem menos saldo do razão) só
+é calculado quando `currencyScaleVerified` é verdadeiro e a moeda da conta é a
+moeda do espaço, em qualquer escala registrada (0, 2 ou 3). Para moedas
+distintas, não registradas ou evidência ausente, o valor é `null`; saldo zero
+no razão produz uma diferença real (inclusive `0`), nunca `null`.
+
+Operações ainda não qualificadas: consolidação multimoeda, conversão de moeda,
+ativação de espaços não-BRL, aplicação de pacotes financeiros históricos e
+novas demonstrações formais. A ativação é retida para combinações
+moeda/domínio não suportadas, e escala desconhecida é `null`, nunca zero.
+
 ## Razão contábil por conta
 
 `GET /spaces/{spaceId}/general-ledger?accountId=1&from=2026-01-01&through=2026-12-31`
@@ -216,8 +245,7 @@ de consulta. O orçamento não limita o número total de linhas.
 
 Referências de evidência ligam um arquivo do Nextcloud Files a um
 assunto explícito (`subjectType`, `subjectId`) de uma gestão. Do arquivo
-são guardados apenas o ID, um identificador de versão imutável (data de
-modificação e etag) e o SHA-256 calculado pelo servidor; nunca caminho,
+são guardados apenas o ID, um identificador de versão imutável e opaco (`versionId`; veja a definição detalhada abaixo e não o reconstrua a partir de metadados do arquivo) e o SHA-256 calculado pelo servidor; nunca caminho,
 nome ou bytes. Além desses valores, o registro mantém o vínculo com o
 assunto (`subjectType`, `subjectId`), o tipo (`kind`, `derivativeId`) e o
 ciclo de vida (`state`, revogação), criados no `link`. Rotas, relativas à base `/api` acima, sob
@@ -237,8 +265,9 @@ CSRF permanece ativa); o `download` explícito não exige esse cabeçalho:
   `versionId` nem `sha256`): o vínculo existe e não deve ser repetido.
 - `GET /evidence/{evidenceId}` (`evidence.read`): metadados limitados e
   `status` `available` ou `unavailable`; nunca o conteúdo. Custo: para
-  manter a garantia byte a byte, cada leitura relê o arquivo (até 16 MiB,
-  duas vezes) para recalcular o SHA-256; consumidores que listam muitas
+  manter a garantia byte a byte, cada leitura relê o arquivo até três vezes (16 MiB cada, no máximo 48 MiB;
+   com marcador de geração do backend bastam duas leituras, até 32 MiB
+  no total) para recalcular o SHA-256; consumidores que listam muitas
   referências devem consultar sob demanda e evitar varreduras
   frequentes. O `download` repete a verificação sobre os bytes
   devolvidos. `subjectType`
@@ -253,11 +282,14 @@ CSRF permanece ativa); o `download` explícito não exige esse cabeçalho:
   Serve apenas conteúdo original: uma referência `derivative` responde 409
   `evidence_unavailable` (seus metadados continuam legíveis).
 
-Toda operação (exceto a revogação, abaixo) exige duas verificações no
-servidor: a capacidade vigente na gestão (`evidence.read`: auditor,
-operador, gerente, dono; `evidence.link`: operador, gerente, dono;
-`evidence.revoke`: gerente, dono) e acesso de leitura nativo do próprio
-usuário ao arquivo. Um ID de arquivo ou um link de compartilhamento
+Toda operação (exceto a revogação, abaixo) exige a capacidade vigente na
+gestão (`evidence.read`: auditor, operador, gerente, dono; `evidence.link`:
+operador, gerente, dono; `evidence.revoke`: gerente, dono) e, além dela,
+acesso de leitura nativo do próprio usuário ao arquivo, com uma exceção: a
+leitura (`read`) exige apenas a capacidade `evidence.read`; sem acesso
+nativo ao arquivo ela responde HTTP 200 com os metadados reduzidos, e os
+metadados completos exigem também esse acesso. `link` e `download`
+exigem sempre os dois. Um ID de arquivo ou um link de compartilhamento
 sozinho nunca concede acesso financeiro, e um papel na gestão sozinho
 nunca concede acesso ao arquivo. Nem todo compartilhamento de leitura
 equivale: um compartilhamento somente para visualização (download
@@ -282,7 +314,10 @@ redirecionado em vez de receber 412; o download é isento de CSRF), 412
 também nas quatro rotas, inclusive no download, quando o framework nega o
 acesso por o app não estar habilitado para o usuário (mesmo corpo
 `{"message"}` ou página HTML), 403
-(`{"error":"permission_denied"}` quando a capacidade é negada), 404
+(`{"error":"permission_denied"}` quando a capacidade é negada pelo
+controlador; `{"message":"..."}` quando o Nextcloud rejeita o pedido antes do
+controlador, por exemplo com uma senha de aplicativo sem escopo para o
+LibreFinance), 404
 (`space_not_found`, `evidence_not_found`, `file_not_found`), 409
 (`evidence_unavailable` no download) e 422. Eventos limitados em
 `lf_audit`, só com identificadores e sem conteúdo: `evidence.linked`
@@ -318,7 +353,27 @@ a conversão seja exata; uma string como `"7"` é rejeitada com `Content-Type` J
 A representação publicada no contrato OpenAPI de `POST /evidence` é somente
 JSON, com `fileId` inteiro positivo. Em formulário ou consulta, onde todo
 valor chega como texto, o servidor tolera o decimal canônico (`7`, não
-`07`). Limite de recursos: um literal JSON de `fileId` com mais de 100000
+`07`). Valores de `fileId` acima de 9007199254740991 (2**53-1) devem ser
+lidos das respostas com um decodificador JSON sem perdas antes de serem
+armazenados ou reutilizados (um decodificador padrão, como o `JSON.parse` do
+JavaScript, já arredonda o ID), mantidos como dígitos decimais exatos e
+enviados como token numérico JSON, com
+um serializador sem perdas (por exemplo, escritor JSON com BigInt); a
+conversão por `Number` não é suportada, pois altera o ID, e uma string entre
+aspas continua rejeitada, não sendo alternativa. Em sessão de navegador, o
+Nextcloud distingue dois cookies same-site: a ausência do cookie lax resulta em
+302 com `Location` igual à URI da requisição original; a ausência do cookie
+strict redireciona para a raiz da instância, mas somente em `link`, leitura e
+`revoke`: o `download` está isento da verificação strict e fica sujeito apenas
+ao redirecionamento do cookie lax e ao redirecionamento de login para
+sessão encerrada. Essas verificações não se aplicam
+a um navegador autenticado que usa o fluxo documentado com o cabeçalho
+`OCS-APIRequest: true`: nesse fluxo a ausência de um cookie same-site não
+indica que a ação foi ignorada. Somente quando o redirecionamento descrito é
+recebido, a ação não foi executada; então atualize o cookie e repita a
+requisição original (um redirecionamento automático pode transformar o
+POST de `link` ou `revoke` em GET). O código de status exato desse redirecionamento
+depende do runtime do Nextcloud e não é fixado por este contrato. Limite de recursos: um literal JSON de `fileId` com mais de 100000
 dígitos na parte inteira, ou cuja parte fracionária, depois de removidos os
 zeros finais, tenha mais de 100000 dígitos, ou com expoente de magnitude
 acima de 100000, retorna 422 antes da normalização; uma parte fracionária

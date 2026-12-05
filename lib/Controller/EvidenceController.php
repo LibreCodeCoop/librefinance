@@ -22,14 +22,17 @@ use OCP\IRequest;
 
 /**
  * Versioned (v1) financial evidence contract. Every operation enforces the
- * workspace capability. Link, read and download additionally require native
- * read access to the file node; neither a file ID nor a share link alone
+ * workspace capability. Link and download additionally require native read
+ * access to the file node. Read returns full metadata only with that access;
+ * a caller with the read capability but without it receives the redacted
+ * unavailable reference (200). Neither a file ID nor a share link alone
  * grants access. Revoke requires only its capability, so an authorized actor
  * can revoke a reference whose file is unavailable, deleted or unshared; it
  * reveals nothing about the file. No response carries content except the
  * explicit download route.
  *
  * @psalm-import-type LibreFinanceError from ResponseDefinitions
+ * @psalm-import-type LibreFinanceFrameworkMessage from ResponseDefinitions
  * @psalm-import-type LibreFinanceEvidence from ResponseDefinitions
  * @psalm-import-type LibreFinanceEvidenceRevoked from ResponseDefinitions
  * @psalm-import-type LibreFinanceEvidenceRedacted from ResponseDefinitions
@@ -49,7 +52,7 @@ final class EvidenceController extends ApiController {
      * @param string $subjectId Consumer-defined subject identifier (bounded token)
      * @param string $kind original or derivative
      * @param ?string $derivativeId For a derivative, the evidenceId (not a file ID) of an active original in the same workspace with the same subjectType and subjectId; the actor also needs native read access to that original file, otherwise the link is rejected with 404 evidence_not_found
-     * @return JSONResponse<Http::STATUS_CREATED, LibreFinanceEvidence|LibreFinanceEvidenceRedacted, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     * @return JSONResponse<Http::STATUS_CREATED, LibreFinanceEvidence|LibreFinanceEvidenceRedacted, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED, LibreFinanceFrameworkMessage|LibreFinanceError, array{}>|JSONResponse<Http::STATUS_FORBIDDEN, LibreFinanceFrameworkMessage|LibreFinanceError, array{}>|JSONResponse<Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 201: Evidence linked; the SHA-256 and version were computed by the server. If native file access or the active state can no longer be confirmed after the commit, only the redacted core is returned (the link still exists; do not retry)
      * 401: Authentication required; for JSON clients an unauthenticated request is rejected by the Nextcloud security middleware before the action runs, with the framework's JSON `message` rather than the LibreFinanceError `error` field. An unauthenticated HTML client (Accept: text/html) is redirected to login instead
@@ -73,6 +76,9 @@ final class EvidenceController extends ApiController {
         // value arrives as a string, may also use a canonical decimal string.
         if (($bad = $this->malformedSpace($spaceId)) !== null) {
             return $bad;
+        }
+        if ($this->unsupportedJsonType()) {
+            return $this->failure(new DomainException('invalid_request'));
         }
         $json = $this->isJsonBody();
         $params = $this->request->getParams();
@@ -141,7 +147,7 @@ final class EvidenceController extends ApiController {
      * @param string $evidenceId Evidence identifier
      * @param string|null $subjectType Optional expected subject type (requires subjectId)
      * @param string|null $subjectId Optional expected subject identifier (requires subjectType)
-     * @return JSONResponse<Http::STATUS_OK, LibreFinanceEvidence|LibreFinanceEvidenceRedacted, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceEvidence|LibreFinanceEvidenceRedacted, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED, LibreFinanceFrameworkMessage|LibreFinanceError, array{}>|JSONResponse<Http::STATUS_FORBIDDEN, LibreFinanceFrameworkMessage|LibreFinanceError, array{}>|JSONResponse<Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 200: Metadata and status available or unavailable; never file content. File ID, version, hash and subject are omitted unless the actor also has native access to the file and the reference is active
      * 401: Authentication required; for JSON clients an unauthenticated request is rejected by the Nextcloud security middleware before the action runs, with the framework's JSON `message` rather than the LibreFinanceError `error` field. An unauthenticated HTML client (Accept: text/html) is redirected to login instead
@@ -178,7 +184,7 @@ final class EvidenceController extends ApiController {
      *
      * @param int $spaceId Workspace identifier
      * @param string $evidenceId Evidence identifier
-     * @return JSONResponse<Http::STATUS_OK, LibreFinanceEvidenceRevoked, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceEvidenceRevoked, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED, LibreFinanceFrameworkMessage|LibreFinanceError, array{}>|JSONResponse<Http::STATUS_FORBIDDEN, LibreFinanceFrameworkMessage|LibreFinanceError, array{}>|JSONResponse<Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 200: Evidence revoked (idempotent); only the reference ID, state and status are returned
      * 401: Authentication required; for JSON clients an unauthenticated request is rejected by the Nextcloud security middleware before the action runs, with the framework's JSON `message` rather than the LibreFinanceError `error` field. An unauthenticated HTML client (Accept: text/html) is redirected to login instead
@@ -209,7 +215,7 @@ final class EvidenceController extends ApiController {
      * @param string $evidenceId Evidence identifier
      * @param string|null $subjectType Optional expected subject type (requires subjectId)
      * @param string|null $subjectId Optional expected subject identifier (requires subjectType)
-     * @return DataDownloadResponse<Http::STATUS_OK, 'application/octet-stream', array{Cache-Control: string, X-Content-Type-Options: string}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     * @return DataDownloadResponse<Http::STATUS_OK, 'application/octet-stream', array{Cache-Control: string, Content-Disposition: string, X-Content-Type-Options: string}>|JSONResponse<Http::STATUS_UNAUTHORIZED, LibreFinanceFrameworkMessage|LibreFinanceError, array{}>|JSONResponse<Http::STATUS_FORBIDDEN, LibreFinanceFrameworkMessage|LibreFinanceError, array{}>|JSONResponse<Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 200: Original bytes (Cache-Control private, no-store; X-Content-Type-Options nosniff)
      * 401: Authentication required; for JSON clients an unauthenticated request is rejected by the Nextcloud security middleware before the action runs, with the framework's JSON `message` rather than the LibreFinanceError `error` field. An unauthenticated browser (Accept: text/html) opening the download URL is redirected to login instead
@@ -239,6 +245,7 @@ final class EvidenceController extends ApiController {
                 'application/octet-stream');
             $response->addHeader('Cache-Control', 'private, no-store');
             $response->addHeader('X-Content-Type-Options', 'nosniff');
+            // DownloadResponse already set Content-Disposition: attachment (declared in the contract).
             return $response;
         } catch (DomainException $e) {
             return $this->failure($e);
@@ -282,8 +289,20 @@ final class EvidenceController extends ApiController {
      * private method so it is not advertised as a documented request header.
      */
     private function isJsonBody(): bool {
-        return preg_match('#^application/(?:[a-z0-9.+-]+\+)?json\b#i',
-            trim((string)$this->request->getHeader('Content-Type'))) === 1;
+        return preg_match('#^application/(?:[a-z0-9!\#$&^_.+-]+\+)?json$#iD', $this->mediaType()) === 1;
+    }
+
+    /** Media type without parameters (RFC 6838 restricted-name characters are accepted in subtypes). */
+    private function mediaType(): string {
+        return trim(explode(';', (string)$this->request->getHeader('Content-Type'), 2)[0]);
+    }
+
+    /**
+     * A JSON-like subtype that is not a supported JSON media type is rejected, never read as
+     * a form or query request: a query link must not override or replace a JSON body.
+     */
+    private function unsupportedJsonType(): bool {
+        return !$this->isJsonBody() && stripos($this->mediaType(), 'json') !== false;
     }
 
     /**

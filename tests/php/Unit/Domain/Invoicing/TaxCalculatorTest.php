@@ -14,6 +14,44 @@ use PHPUnit\Framework\TestCase;
 
 final class TaxCalculatorTest extends TestCase {
 
+    /** Independently hand-calculated minor-unit examples at scales 0, 2 and 3. */
+    #[DataProvider('scaleExamplesProvider')]
+    public function testCalculateIsScaleIndependentInMinorUnits(int $quantity, int $unit, array $rule, array $expected): void {
+        self::assertSame($expected, TaxCalculator::calculate($quantity, $unit, $rule));
+    }
+
+    public static function scaleExamplesProvider(): array {
+        $vat = ['rate_bps' => 750, 'kind' => 'vat', 'inclusive' => false];
+        return [
+            'scale0 exact' => [3, 1000, ['rate_bps' => 1000, 'kind' => 'vat', 'inclusive' => false],
+                ['baseMinor' => 3000, 'taxMinor' => 300, 'withheldMinor' => 0, 'totalMinor' => 3300]],
+            'scale2 half-up 74.925' => [3, 333, $vat,
+                ['baseMinor' => 999, 'taxMinor' => 75, 'withheldMinor' => 0, 'totalMinor' => 1074]],
+            'scale3 half-up 749.925' => [3, 3333, $vat,
+                ['baseMinor' => 9999, 'taxMinor' => 750, 'withheldMinor' => 0, 'totalMinor' => 10749]],
+            'scale3 inclusive exact' => [1, 1075, ['rate_bps' => 750, 'kind' => 'vat', 'inclusive' => true],
+                ['baseMinor' => 1000, 'taxMinor' => 75, 'withheldMinor' => 0, 'totalMinor' => 1075]],
+            // Withholding: 999 * 500 / 10000 = 49.95 -> 50; total 999 - 50 = 949.
+            'scale0 withholding half-up 49.95' => [3, 333, ['rate_bps' => 500, 'kind' => 'withholding', 'inclusive' => false],
+                ['baseMinor' => 999, 'taxMinor' => 0, 'withheldMinor' => 50, 'totalMinor' => 949]],
+            // 1990 * 250 / 10000 = 49.75 -> 50; total 1940.
+            'scale2 withholding half-up 49.75' => [1, 1990, ['rate_bps' => 250, 'kind' => 'withholding', 'inclusive' => false],
+                ['baseMinor' => 1990, 'taxMinor' => 0, 'withheldMinor' => 50, 'totalMinor' => 1940]],
+            // 2501 * 1000 / 10000 = 250.1 -> 250; total 2251.
+            'scale3 withholding rounds down 250.1' => [1, 2501, ['rate_bps' => 1000, 'kind' => 'withholding', 'inclusive' => false],
+                ['baseMinor' => 2501, 'taxMinor' => 0, 'withheldMinor' => 250, 'totalMinor' => 2251]],
+            // 7 * 143 = 1001; 1001 * 150 / 10000 = 15.015 -> 15; total 1016.
+            'scale3 exclusive rounds down 15.015' => [7, 143, ['rate_bps' => 150, 'kind' => 'vat', 'inclusive' => false],
+                ['baseMinor' => 1001, 'taxMinor' => 15, 'withheldMinor' => 0, 'totalMinor' => 1016]],
+            // Inclusive 7%: 107 * 700 / 10700 = 7 exactly; base 100.
+            'scale0 inclusive exact' => [1, 107, ['rate_bps' => 700, 'kind' => 'vat', 'inclusive' => true],
+                ['baseMinor' => 100, 'taxMinor' => 7, 'withheldMinor' => 0, 'totalMinor' => 107]],
+            // Inclusive 7%: 1999 * 700 / 10700 = 130.78 -> 131; base 1999 - 131 = 1868.
+            'scale2 inclusive rounds up 130.78' => [1, 1999, ['rate_bps' => 700, 'kind' => 'vat', 'inclusive' => true],
+                ['baseMinor' => 1868, 'taxMinor' => 131, 'withheldMinor' => 0, 'totalMinor' => 1999]],
+        ];
+    }
+
     #[DataProvider('validCalculationsProvider')]
     public function testCalculate(int $quantity, int $unitPriceMinor, ?array $rule, array $expected): void {
         $result = TaxCalculator::calculate($quantity, $unitPriceMinor, $rule);

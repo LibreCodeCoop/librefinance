@@ -259,7 +259,7 @@ $descriptions = [
     'librefinance:saasPolicyAudit#workspace' => 'Financial owner or manager only. Cursor-paginated policy history of an independent ledger.',
     'librefinance:saasPolicyAudit#user' => 'Current financial actor only. History of its own user policy in one permitted workspace.',
     'librefinance:evidence#link' => 'Capability evidence.link plus native Nextcloud read access to the file. The server computes the SHA-256 and immutable version; no path, name or bytes are stored. A derivative is its own kind and never the original. The file must not exceed 16 MiB (16777216 bytes); a larger file is rejected with 422 evidence_too_large. The 201 is the full reference, or only the redacted core (contractVersion, spaceId, evidenceId, state, status unavailable) when native file access or the active state can no longer be confirmed after the commit; the link exists either way, so do not retry.',
-    'librefinance:evidence#read' => 'Capability evidence.read plus native read access to the file (a view-only share with downloads disabled does not count and yields the redacted response). Bounded metadata and explicit status available or unavailable; never content. An actor with the capability but without native file access (or a deleted, unshared or revoked reference) receives a redacted 200 with only contractVersion, spaceId, evidenceId, state and status, not an access error. A changed, deleted, revoked or unshared file is unavailable. subjectType and subjectId are optional but must be sent together (both nonempty) or both omitted; sending only one returns 422 invalid_evidence_reference.',
+    'librefinance:evidence#read' => 'Requires capability evidence.read; only the full metadata response additionally requires native read access to the file (a view-only share with downloads disabled does not count and yields the redacted response). Bounded metadata and explicit status available or unavailable; never content. An actor with the capability but without native file access (or a deleted, unshared or revoked reference) receives a redacted 200 with only contractVersion, spaceId, evidenceId, state and status, not an access error. A changed, deleted, revoked or unshared file is unavailable. subjectType and subjectId are optional but must be sent together (both nonempty) or both omitted; sending only one returns 422 invalid_evidence_reference.',
     'librefinance:evidence#revoke' => 'Capability evidence.revoke. Idempotent; the reference stays recorded and reads as unavailable.',
     'librefinance:evidence#download' => 'Explicit original-content download. Only original evidence can be downloaded: a valid download request (subjectType and subjectId both sent or both omitted) for a derivative reference returns 409 evidence_unavailable (retrying cannot succeed), and its metadata stays readable through read. Capability evidence.read plus native file access (a view-only share with downloads disabled does not count: the recipient gets 409 evidence_unavailable); the exact SHA-256 is re-verified before streaming, otherwise 409 evidence_unavailable. subjectType and subjectId are optional but must be sent together (both nonempty) or both omitted; sending only one returns 422 invalid_evidence_reference.',
     'librefinance:governance#show' => 'Instance-admin only. Read current global provisioning mode.',
@@ -354,7 +354,8 @@ $spec = [
         'title' => 'LibreFinance — native Nextcloud application APIs',
         'version' => $appVersion,
         'description' => 'Original AGPL application contracts. Structural response schemas are provisional and require full OCS/OpenAPI extractor adoption. '
-            . 'Every route enforces Nextcloud identity and per-space roles. MCP is read-only; AI is consented.',
+            . 'Every route enforces Nextcloud identity and per-space roles. MCP is read-only; AI is consented. '
+            . 'The machine-readable security requirements describe app-password (Basic) clients only; signed-in browser session flows (installation-specific cookie names, requesttoken or OCS-APIRequest for CSRF) are outside this machine-readable contract and are described in prose and in docs/OPENAPI.md.',
     ],
     'servers' => [['url' => '/index.php/apps']],
     'security' => [['NextcloudAppPassword' => []]],
@@ -365,6 +366,10 @@ $spec = [
             'NextcloudAppPassword' => [
                 'type' => 'http', 'scheme' => 'basic',
                 'description' => 'Nextcloud app password or authenticated session with Nextcloud CSRF protection.',
+            ],
+            'OcsApiRequest' => [
+                'type' => 'apiKey', 'in' => 'header', 'name' => 'OCS-APIRequest',
+                'description' => 'Send true together with an app password (Basic) on evidence link, read and revoke; the framework answers 412 when this header and a valid request token are both absent. The supported wire value is exactly true. A signed-in browser session (its existing authenticated cookie jar; cookie names are installation-specific and not declared here) may instead send this header or a valid Nextcloud requesttoken header: neither authenticates on its own. The explicit download operation needs no request token and accepts the same already-authenticated cookie jar; it is never anonymous.',
             ],
         ],
         'schemas' => [
@@ -699,10 +704,13 @@ $spec = [
                 'type' => 'object',
                 'properties' => [
                     'contractVersion' => ['type' => 'integer', 'const' => 1],
-                    'spaceId' => ['type' => 'integer', 'minimum' => 1],
+                    'spaceId' => ['type' => 'integer', 'format' => 'int64', 'minimum' => 1],
                     'evidenceId' => ['type' => 'string', 'minLength' => 1, 'maxLength' => 96],
-                    'subjectType' => ['type' => 'string', 'minLength' => 1, 'maxLength' => 96],
-                    'subjectId' => ['type' => 'string', 'minLength' => 1, 'maxLength' => 96],
+                    // The same bounded token as the request (EvidenceReference::TOKEN).
+                    'subjectType' => ['type' => 'string', 'minLength' => 1, 'maxLength' => 96,
+                        'pattern' => '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$'],
+                    'subjectId' => ['type' => 'string', 'minLength' => 1, 'maxLength' => 96,
+                        'pattern' => '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$'],
                     'fileId' => ['type' => 'integer', 'format' => 'int64', 'minimum' => 1],
                     'versionId' => ['type' => 'string', 'minLength' => 1, 'maxLength' => 96],
                     'sha256' => ['type' => 'string', 'pattern' => '^[0-9a-f]{64}$'],
@@ -721,7 +729,8 @@ $spec = [
                 'oneOf' => [
                     ['properties' => ['kind' => ['const' => 'original'], 'derivativeId' => ['type' => 'null']]],
                     ['properties' => ['kind' => ['const' => 'derivative'],
-                        'derivativeId' => ['type' => 'string', 'minLength' => 1, 'maxLength' => 96]]],
+                        'derivativeId' => ['type' => 'string', 'minLength' => 1, 'maxLength' => 96,
+                            'pattern' => '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$']]],
                 ],
             ],
             // Read: the full shape for an actor with native file access and an active reference,
@@ -739,7 +748,7 @@ $spec = [
                 'type' => 'object',
                 'properties' => [
                     'contractVersion' => ['type' => 'integer', 'const' => 1],
-                    'spaceId' => ['type' => 'integer', 'minimum' => 1],
+                    'spaceId' => ['type' => 'integer', 'format' => 'int64', 'minimum' => 1],
                     'evidenceId' => ['type' => 'string', 'minLength' => 1, 'maxLength' => 96],
                     'state' => ['type' => 'string', 'enum' => ['active', 'revoked']],
                     'status' => ['type' => 'string', 'const' => 'unavailable'],
@@ -752,7 +761,7 @@ $spec = [
                 'type' => 'object',
                 'properties' => [
                     'contractVersion' => ['type' => 'integer', 'const' => 1],
-                    'spaceId' => ['type' => 'integer', 'minimum' => 1],
+                    'spaceId' => ['type' => 'integer', 'format' => 'int64', 'minimum' => 1],
                     'evidenceId' => ['type' => 'string', 'minLength' => 1, 'maxLength' => 96],
                     'state' => ['type' => 'string', 'const' => 'revoked'],
                     'status' => ['type' => 'string', 'const' => 'unavailable'],
@@ -872,10 +881,14 @@ foreach ($apps as $app) {
         preg_match_all('/\\{([a-zA-Z][a-zA-Z0-9]*)\\}/', $url, $matches);
         foreach ($matches[1] as $variable) {
             $isText = in_array($variable, ['uid', 'gid', 'moduleId', 'sourceId', 'environmentId', 'evidenceId'], true);
+            $schema = $isText ? ['type' => 'string'] : ['type' => 'integer', 'minimum' => 1];
+            if ($variable === 'spaceId' && str_starts_with($name, 'evidence#')) {
+                $schema['format'] = 'int64';
+                $schema['maximum'] = 9223372036854775807; // the controller's 64-bit workspace ID range
+            }
             $parameters[] = [
                 'name' => $variable, 'in' => 'path', 'required' => true,
-                'schema' => $isText ? ['type' => 'string']
-                    : ['type' => 'integer', 'minimum' => 1],
+                'schema' => $schema,
             ];
         }
         foreach ($parse($query[$key] ?? '')['properties'] as $variable => $type) {
@@ -950,12 +963,17 @@ foreach ($apps as $app) {
             ];
         }
         if ($key === 'librefinance:evidence#download') {
+            // Never anonymous: Basic credentials, or the client's already-authenticated cookie
+            // jar (described in text; no cookie name is declared) without a CSRF token.
+            $operation['security'] = [['NextcloudAppPassword' => []]];
+            $operation['description'] .= ' Authentication: Basic credentials, or the signed-in Nextcloud session carried by the client\'s existing authenticated cookie jar; no request token is needed and the operation is never anonymous.';
             // Original bytes, never JSON; error responses keep their descriptions.
             // Raw bytes of any type: an empty Media Type Object, no string schema.
             $operation['responses'][$resultCode]['content'] = ['application/octet-stream' => (object)[]];
             $operation['responses'][$resultCode]['headers'] = [
-                'Cache-Control' => ['required' => true, 'schema' => ['type' => 'string', 'enum' => ['private, no-store']]],
+                'Cache-Control' => ['required' => true, 'description' => 'Must contain both the private and the no-store directives, in any order.', 'schema' => ['type' => 'string', 'pattern' => '^(?=(?:(?:[^",]|"(?:[^"\\\\]|\\\\.)*")*,)*\s*[Pp][Rr][Ii][Vv][Aa][Tt][Ee]\s*(?:,|$))(?=(?:(?:[^",]|"(?:[^"\\\\]|\\\\.)*")*,)*\s*[Nn][Oo]-[Ss][Tt][Oo][Rr][Ee]\s*(?:,|$)).*$', 'example' => 'private, no-store']],
                 'X-Content-Type-Options' => ['required' => true, 'schema' => ['type' => 'string', 'enum' => ['nosniff']]],
+                'Content-Disposition' => ['required' => true, 'description' => 'Attachment disposition (the file name is not part of the contract)', 'schema' => ['type' => 'string', 'pattern' => '^attachment(;.*)?$']],
             ];
             // Unavailable evidence is a JSON error body, not bytes.
             $operation['responses']['409'] = [
@@ -968,6 +986,11 @@ foreach ($apps as $app) {
             ];
         }
         if (str_starts_with($key, 'librefinance:evidence#')) {
+            // Only the download returns 409 (evidence_unavailable, declared above): link, read and
+            // revoke never answer a conflict, so the generic one is not published for them.
+            if ($key !== 'librefinance:evidence#download') {
+                unset($operation['responses']['409']);
+            }
             // Evidence operations document the framework's unauthenticated rejection.
             // Framework rejection carries only "message"; the controller path carries "error".
             $operation['responses']['401'] = [
@@ -985,12 +1008,17 @@ foreach ($apps as $app) {
             ];
             // Capability denial from the controller (the framework's app-access denial is a 412).
             $operation['responses']['403'] = [
-                'description' => 'Authenticated user cannot perform this operation',
-                'content' => ['application/json' => ['schema' => [
-                    'type' => 'object',
-                    'properties' => ['error' => ['type' => 'string', 'enum' => ['permission_denied']]],
-                    'required' => ['error'],
-                    'additionalProperties' => false]]],
+                'description' => 'Authenticated user cannot perform this operation (controller capability denial, with error), or the framework rejects the request before the controller runs, for example an app password scoped away from this app (JSON message only)',
+                'content' => ['application/json' => ['schema' => ['oneOf' => [
+                    ['type' => 'object',
+                        'properties' => ['error' => ['type' => 'string', 'enum' => ['permission_denied']]],
+                        'required' => ['error'],
+                        'additionalProperties' => false],
+                    ['type' => 'object',
+                        'properties' => ['message' => ['type' => 'string']],
+                        'required' => ['message'],
+                        'additionalProperties' => false],
+                ]]]],
             ];
             // The framework denies an app that is not enabled for the user with 412 before the
             // controller runs, on every evidence route (the download is exempt from CSRF only).
@@ -1035,9 +1063,20 @@ foreach ($apps as $app) {
             // Browser navigation (HTML Accept) is redirected to sign-in by the framework
             // before any CSRF check, for every evidence action; other requests get the 401 above.
             $operation['responses']['303'] = [
-                'description' => $key === 'librefinance:evidence#download'
-                    ? 'Signed-out browser navigation is redirected to the sign-in page; other requests receive 401'
-                    : 'Signed-out browser navigation is redirected to the sign-in page; a signed-in client that fails the strict-cookie check is redirected to the Nextcloud root; other requests receive 401',
+                'description' => 'Two cases. (1) Signed-out browser navigation (Accept includes html) is redirected to the sign-in page; a request that sends a session cookie without the lax same-site cookie is first redirected to the same URL (302) and then follows this rule. Signed-out requests whose Accept header does not include html receive 401.'
+                    . ($key === 'librefinance:evidence#download'
+                        ? ' The download action is exempt from the strict-cookie check, so a signed-in client is not redirected to the Nextcloud root.'
+                        : ' (2) A signed-in client that fails the strict-cookie check is redirected to the Nextcloud root and the action did not run')
+                    . ($key === 'librefinance:evidence#download' ? '' : (in_array($key, ['librefinance:evidence#link', 'librefinance:evidence#revoke'], true)
+                        ? '; a redirect-following client must not treat the root page as success: restore the lax and strict cookies and resend the original POST'
+                        : '; restore the lax and strict cookies and resend the original request')),
+                'headers' => ['Location' => ['schema' => ['type' => 'string']]],
+            ];
+            // A valid request token without the same-site cookie is redirected before the action runs.
+            $operation['responses']['302'] = [
+                'description' => in_array($key, ['librefinance:evidence#link', 'librefinance:evidence#revoke'], true)
+                    ? 'The same-site cookie is missing: the action did not run. A redirect-following client may turn this POST into a GET, so the mutation is not applied; refresh the cookie jar and retry the original request'
+                    : 'The same-site cookie is missing: the action did not run; refresh the cookie jar and retry the original request',
                 'headers' => ['Location' => ['schema' => ['type' => 'string']]],
             ];
         }
@@ -1056,10 +1095,15 @@ foreach ($apps as $app) {
                     'text/html' => ['schema' => ['type' => 'string']],
                 ],
             ];
+            // Basic authentication and the OCS-APIRequest header form one requirement (both
+            // must be sent); the browser-session request token is the separate alternative.
+            $operation['security'] = [
+                ['NextcloudAppPassword' => [], 'OcsApiRequest' => []],
+            ];
             $operation['parameters'][] = [
                 'name' => 'OCS-APIRequest', 'in' => 'header',
                 'required' => false, 'schema' => ['type' => 'boolean', 'const' => true],
-                'description' => 'Must be sent by app-password (Basic) clients: without it the framework answers 412 before the action runs. A signed-in browser session client may instead send a valid Nextcloud requesttoken header; the server middleware accepts either, so the header is not unconditionally required by the schema. Not used by the explicit download operation.',
+                'description' => 'Documented client recipe for app-password (Basic) clients: send OCS-APIRequest: true. The framework CSRF check stays enabled and rejects the request before the action runs only when neither accepted CSRF mechanism is present (this header, or a valid Nextcloud requesttoken header from a signed-in browser session), so the header is not unconditionally required by the schema. Not used by the explicit download operation.',
             ];
         }
         if ($body !== null) {
@@ -1079,7 +1123,7 @@ foreach ($apps as $app) {
                 $base = $operation['requestBody']['content']['application/json']['schema'];
                 $base['properties']['fileId']['minimum'] = 1;
                 $base['properties']['fileId']['format'] = 'int64';
-                $base['properties']['fileId']['description'] = 'Resource limits on a JSON number literal, each answered with 422 invalid_evidence_reference before normalization: more than 100000 integer-part digits, more than 100000 fractional digits after trailing fractional zeros are trimmed (excess trailing zeros are trimmed first and do not count), or an exponent of magnitude above 100000.';
+                $base['properties']['fileId']['description'] = 'Resource limits on a JSON number literal, each answered with 422 invalid_evidence_reference before normalization: more than 100000 integer-part digits, more than 100000 fractional digits after trailing fractional zeros are trimmed (excess trailing zeros are trimmed first and do not count), or an exponent of magnitude above 100000. Clients must parse and serialize file IDs above 9007199254740991 (Number.MAX_SAFE_INTEGER) losslessly, for example with a BigInt-aware or decimal-preserving JSON codec: a client that first converts the ID to an IEEE 754 double sends a different ID, which the server cannot recover.';
                 // Compatibility exception outside the closed schema: the server tolerates and
                 // ignores a body member named spaceId; the workspace of the URL always wins.
                 // Declared so a request validator accepts what the server accepts; never read.

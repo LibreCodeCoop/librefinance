@@ -340,5 +340,53 @@ workspace creation BRL gates and legacy two-leg writer gate until approved
 policy decisions, portable migration/upgrade, concurrency and auth tests,
 PHP/native Nextcloud integration and browser/report controls pass on the
 actual integrated revision. Arithmetic unit tests alone do not qualify a
-financial ledger. This contract creates no new route, schema, journal or
-currency activation.
+financial ledger. This contract creates no new route or currency activation.
+
+#### Typed posting contract (implemented persistence)
+
+Migration `Version002400Date20261204193205` adds only nullable columns and
+the `lf_p_sp_fx (space_id, fx_rate_id)` index to `lf_postings`; no row is
+read or rewritten. `amount_minor`/`currency` remain the booked functional
+amount and unit (BRL). In account reads, `balance_minor` is the balance in the
+account's own currency, and `functional_balance_minor` is the functional (BRL)
+balance summed from `amount_minor`.
+
+| Column | Meaning |
+| --- | --- |
+| `functional_currency`, `functional_scale` | Book unit of `amount_minor` |
+| `original_currency`, `original_scale`, `original_minor` | Signed original movement; the unit equals the account's unit |
+| `leg_kind` | `conversion`, `allocation` (carrying allocation, `leg_evidence` required) or `functional_only` (`leg_reason` and `leg_evidence`, no original amount) |
+| `fx_rate_id` | Immutable `lf_fx_rates` ID selected explicitly by the caller |
+| `fx_rate`, `fx_source_scale`, `fx_target_scale`, `fx_metadata_version`, `fx_effective_on` | Copy of the quote facts used; never recomputed from today's registry |
+| `policy_version` | `LedgerService::POLICY_VERSION` in force when posted |
+
+A row whose new columns are all NULL is legacy: its functional and original
+unit and amount are `currency` and `amount_minor`, with no quote. Plain
+same-unit postings store the explicit identity unit and no quote.
+
+`LedgerService::postJournal()` is the single authoritative boundary. It
+requires `ledger.post` (and `currency.rates.read` when a leg names a quote),
+then in one transaction replays by key, reserves the accounts in sorted
+order, re-reads each account and quote by workspace and ID, runs
+`JournalPostingValidation::validate()` (zero functional sum, bounds, pair,
+scales and `effective_on <= date`) and writes journal, postings with
+snapshots, custom fields and audit atomically. Its idempotency hash is
+`sha256(["journal.v2", policy, functional unit, date, memo, category,
+custom fields, notes, sorted legs])` where each leg carries account, booked
+and original values, kind, quote ID, reason and evidence; a retry with a
+different hash is `idempotency_conflict`. `createJournal()` is an adapter
+that builds two identity legs and keeps its original `request_hash`,
+legacy-hash replay and error codes; it still rejects accounts whose unit
+differs from the workspace unit. Foreign currency is not enabled for
+workspace or account creation.
+
+`reverse()` copies the stored rows with negated `amount_minor` and
+`original_minor`, retaining unit, leg kind and the rate snapshot, without a
+quote lookup; legacy NULL rows reverse exactly as before. `journals()` adds
+`legKind`, `originalCurrency`, `originalScale`, `originalMinor`, `fxRateId`,
+`fxRate` and `fxEffectiveOn` to a posting only for non-identity legs.
+
+Reusable synthetic fixtures live in `tests/integration/advanced.php`
+(`$fixtures`): BRL (2), JPY (0), KWD (3), JPY/BRL 0.0345 and KWD/BRL 15.80
+quotes, a balanced JPY receipt (5000 JPY, +17250/-17250) and a balanced KWD
+transfer with fee (19500 + 252 - 19505 - 247 = 0).

@@ -73,6 +73,24 @@ foreach ($tables as $table) {
                 unset($row[$column]);
             }
         }
+        if ($table === 'lf_postings') {
+            // Additive typed posting columns: historical rows keep NULL (legacy
+            // identity semantics). Nothing may be backfilled or invented; IDs,
+            // amount_minor and currency are still compared verbatim below.
+            foreach (['functional_currency', 'functional_scale', 'original_currency', 'original_scale',
+                'original_minor', 'leg_kind', 'leg_reason', 'leg_evidence', 'fx_rate_id', 'fx_rate',
+                'fx_source_scale', 'fx_target_scale', 'fx_metadata_version', 'fx_effective_on',
+                'policy_version'] as $column) {
+                if (getenv('LF_UPGRADE_PHASE') === 'after'
+                    && (!array_key_exists($column, $row) || $row[$column] !== null)) {
+                    throw new RuntimeException('Missing or invented historical typed posting field: ' . $column);
+                }
+                if (array_key_exists($column, $row) && $row[$column] !== null) {
+                    throw new RuntimeException('Unexpected populated typed posting field in legacy fixture');
+                }
+                unset($row[$column]);
+            }
+        }
         ksort($row,SORT_STRING);
         echo $table, '|', json_encode($row,JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES), PHP_EOL;
     }

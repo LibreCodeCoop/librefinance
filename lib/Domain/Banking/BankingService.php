@@ -8,6 +8,7 @@ declare(strict_types=1);
 namespace OCA\LibreFinance\Domain\Banking;
 
 use DomainException;
+use OCA\LibreFinance\Domain\Currency\CurrencyMetadata;
 use OCA\LibreFinance\PublicAPI\FinanceApi;
 use OCA\LibreFinance\Service\AccountReferenceGuard;
 use OCA\LibreFinance\Service\SaasPolicyRuntimeGate;
@@ -106,17 +107,21 @@ final class BankingService {
 
     /** @return array<string,mixed> */
     private static function parseStatement(string $csv, string $format, string $ofx, string $currency): array {
+        // The account currency's stored precision is authoritative; an
+        // unsupported currency is rejected rather than assumed to be base-100.
+        $precision = $format === 'csv' || $format === 'ofx'
+            ? CurrencyMetadata::precision($currency) : 2;
         if ($format === 'csv') {
             if (strlen($csv) < 1 || strlen($csv) > 262144 || !mb_check_encoding($csv, 'UTF-8')
                 || $ofx !== '') {
                 throw new DomainException('invalid_csv');
             }
-            $statement = ['rows' => self::parse($csv)];
+            $statement = ['rows' => self::parse($csv, $precision)];
         } elseif ($format === 'ofx') {
             if ($csv !== '') {
                 throw new DomainException('invalid_ofx');
             }
-            $statement = OfxStatementParser::parse($ofx);
+            $statement = OfxStatementParser::parse($ofx, $precision, $currency);
             if ($statement['currency'] !== null && $statement['currency'] !== $currency) {
                 throw new DomainException('bank_import_currency_mismatch');
             }
@@ -217,7 +222,7 @@ final class BankingService {
             'bankAccountId' => $bankAccountId,
             'format' => $format,
             'currency' => $context['currency'],
-            'currencyPrecision' => 2, // The existing CSV/OFX import contract.
+            'currencyPrecision' => CurrencyMetadata::precision($context['currency']),
             'counts' => $counts,
             'rows' => $diagnostics,
             'fileError' => null,
@@ -243,10 +248,12 @@ final class BankingService {
             $reason = $e->getMessage();
             return [
                 'contractVersion' => 1, 'bankAccountId' => $bankAccountId,
-                'format' => $format, 'currency' => $context['currency'], 'currencyPrecision' => 2,
+                'format' => $format, 'currency' => $context['currency'],
+                'currencyPrecision' => CurrencyMetadata::supported()[$context['currency']] ?? null,
                 'counts' => null, 'rows' => [], 'ready' => false, 'previewHash' => null,
                 'fileError' => ['classification' => in_array($reason, [
                     'unsupported_bank_import_format', 'bank_import_currency_mismatch', 'invalid_ofx_currency',
+                    'unsupported_currency',
                 ], true) ? 'unsupported' : 'malformed', 'code' => $reason,
                     'row' => $e instanceof StatementParseException ? $e->row : null],
                 'postingCreated' => false,
@@ -372,7 +379,7 @@ final class BankingService {
     }
 
     /** @return array<int,array{id:string,date:string,amount_minor:int,description:string}> */
-    private static function parse(string $csv): array {
+    private static function parse(string $csv, int $precision = 2): array {
         $stream = fopen('php://temp', 'w+');
         if ($stream === false) {
             throw new DomainException('invalid_csv');
@@ -416,7 +423,7 @@ final class BankingService {
                         || isset($ids[$id])) {
                         throw new DomainException('invalid_csv_row');
                     }
-                    $minor = self::minor($amount);
+                    $minor = self::minor($amount, $precision);
                     $ids[$id] = true;
                     $rows[] = ['id' => $id, 'date' => $date, 'amount_minor' => $minor, 'description' => $description];
                 } catch (DomainException $e) {
@@ -477,11 +484,13 @@ final class BankingService {
         return $inQuote;
     }
 
-    private static function minor(string $amount): int {
-        if (!preg_match('/^(-?)(\d{1,10})(?:\.(\d{1,2}))?$/', trim($amount), $match)) {
+    private static function minor(string $amount, int $precision = 2): int {
+        $fraction = $precision > 0 ? '(?:\.(\d{1,' . $precision . '}))?' : '';
+        if (!preg_match('/^(-?)(\d{1,13})' . $fraction . '$/', trim($amount), $match)) {
             throw new DomainException('invalid_csv_amount');
         }
-        $minor = (int)$match[2] * 100 + (int)str_pad($match[3] ?? '', 2, '0');
+        $minor = (int)$match[2] * (10 ** $precision)
+            + (int)str_pad($match[3] ?? '', $precision, '0');
         if ($match[1] === '-') {
             $minor = -$minor;
         }

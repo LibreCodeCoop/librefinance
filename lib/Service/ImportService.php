@@ -7,6 +7,7 @@ declare(strict_types=1);
 
 namespace OCA\LibreFinance\Service;
 
+use OCA\LibreFinance\Domain\Currency\CurrencyMetadata;
 use OCA\LibreFinance\Import\Source\SourceSystem;
 
 use DomainException;
@@ -120,7 +121,7 @@ final class ImportService {
         $q->select('m.id', 'm.source_record_id', 'm.target_id',
                 'a.code', 'a.name', 'a.active', 'a.currency',
                 's.kind', 's.bank_name', 's.number_last4',
-                's.opening_balance_minor', 's.current_balance_minor',
+                's.currency AS source_currency', 's.opening_balance_minor', 's.current_balance_minor',
                 's.balance_as_of')
             ->from('lfm_records', 'm')
             ->leftJoin('m', 'lf_accounts', 'a',
@@ -157,18 +158,39 @@ final class ImportService {
                 $ledger[(int)$posting['account_id']] = (int)$posting['balance_minor'];
             }
         }
+        $sc = $this->db->getQueryBuilder();
+        $sc->select('currency')->from('lf_spaces')
+            ->where($sc->expr()->eq('id',
+                $sc->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)));
+        $spaceCurrencyValue = $sc->executeQuery()->fetchOne();
+        $spaceCurrency = $spaceCurrencyValue === false || $spaceCurrencyValue === null
+            ? null : (string)$spaceCurrencyValue;
         $result = [];
         foreach ($found as $row) {
             $id = (int)$row['target_id'];
             $intact = $row['code'] !== null && $row['balance_as_of'] !== null;
             $current = $intact ? (int)$row['current_balance_minor'] : null;
             $balance = $intact ? ($ledger[$id] ?? 0) : null;
+            // Authoritative scale comes from the stored currency, never a
+            // fixed cent assumption. An unrecognized or inconsistent currency
+            // has no known scale (null), which is distinct from zero.
+            // Without target account and snapshot evidence there is no scale
+            // evidence either, so every scale field is null, never zero.
+            $meta = (!$intact || $row['currency'] === null) ? null
+                : CurrencyMetadata::readMetadata((string)$row['currency']);
+            $sourceCurrency = $row['source_currency'] ?? null;
+            $consistent = $intact && $sourceCurrency === $row['currency']
+                && $meta !== null && $meta['currencyPrecision'] !== null;
             $result[] = [
                 'sourceId' => $row['source_record_id'],
                 'targetAccountId' => $id,
                 'code' => $row['code'],
                 'name' => $row['name'],
                 'currency' => $row['currency'],
+                'currencyPrecision' => $meta['currencyPrecision'] ?? null,
+                'currencyMetadataVersion' => $meta['currencyMetadataVersion'] ?? null,
+                'sourceCurrency' => $sourceCurrency,
+                'currencyScaleVerified' => $consistent,
                 'active' => $row['active'] === null ? null : (bool)$row['active'],
                 'kind' => $row['kind'],
                 'bankName' => $row['bank_name'],
@@ -178,7 +200,13 @@ final class ImportService {
                 'sourceCurrentBalanceMinor' => $current,
                 'balanceAsOf' => $row['balance_as_of'],
                 'ledgerBalanceMinor' => $balance,
-                'unreconciledDifferenceMinor' => $intact ? $current - $balance : null,
+                // The ledger balance is in the space functional currency. A
+                // difference exists only when the snapshot is in the same
+                // verified, registered currency as the space; unlike units,
+                // unregistered currency and missing evidence stay null.
+                'unreconciledDifferenceMinor' => ($consistent && $spaceCurrency !== null
+                    && $row['currency'] === $spaceCurrency)
+                    ? $current - $balance : null,
                 'integrity' => $intact ? 'present' : 'missing_target_or_snapshot',
                 'balanceReconciled' => false,
             ];
@@ -189,6 +217,9 @@ final class ImportService {
             'nextAfterId' => $more ? (int)end($found)['id'] : null,
             'sourceInventoryVerified' => false,
             'balanceReconciled' => false,
+            'note' => 'Diagnostic source snapshots only. Scale comes from the stored currency; '
+                . 'null means unknown, not zero. Currency conversion, mixed-currency totals and '
+                . 'non-BRL workspace activation are not qualified by this report.',
         ];
     }
 
@@ -672,6 +703,12 @@ final class ImportService {
                 $status = 'conflict';
                 $issues[] = ['kind' => 'account', 'sourceId' => $row['sourceId'],
                     'reason' => 'account_code_in_use'];
+            }
+            if ($row['currency'] === $spaceCurrency
+                && CurrencyMetadata::readMetadata($spaceCurrency)['currencyPrecision'] === null) {
+                $status = 'conflict';
+                $issues[] = ['kind' => 'account', 'sourceId' => $row['sourceId'],
+                    'reason' => 'unsupported_currency'];
             }
             if ($row['currency'] !== $spaceCurrency) {
                 $status = 'conflict';

@@ -51,7 +51,25 @@ $bytes1='synthetic evidence original '.$tag;
 // Fixture cleanup on success and failure (shutdown also runs after an assertion exit): remove any
 // share still open and both synthetic files. The inline unshare/delete checks below stay as the
 // assertions; repeating them here is harmless (an already-removed fixture just answers 404).
-register_shutdown_function(static function() use ($t,$a,$fileName,&$strangerShare,&$linkShare,&$userShare,&$viewShare):void{
+$cleanupRan=false;
+// File ID recorded when each synthetic fixture was created; cleanup only acts on a path that still
+// resolves to that ID, so a different file that took the name is never unshared or deleted.
+$fixtureIds=[];
+// Fixture names whose creation this test actually attempted (set just before the upload), and file
+// IDs whose deletion was confirmed (HTTP 200/204 for that very ID). Cleanup never touches a path
+// the test did not attempt to create, and an empty old path only proves deletion of a recorded
+// file when its deletion was confirmed.
+$attempted=[];
+$confirmedDeleted=[];
+// Opaque OC-FileId of each successful create-only PUT, saved before the first identity lookup so
+// cleanup can still prove ownership when that lookup failed.
+$putOpaqueIds=[];
+$cleanup=static function() use ($t,$a,$fileName,&$strangerShare,&$linkShare,&$userShare,&$viewShare,&$cleanupRan,&$fixtureIds,&$attempted,&$confirmedDeleted,&$putOpaqueIds):void{
+    // The normal path runs this before the success marker; the shutdown fallback then skips it.
+    if($cleanupRan){
+        return;
+    }
+    $cleanupRan=true;
     // Every cleanup step is attempted; an already-absent fixture (404) is success, anything else
     // is retried once and then reported. Failures never mask an earlier assertion failure (that one
     // already printed FAIL); they add their own FAIL line and a non-zero exit so no pass marker counts.
@@ -60,36 +78,233 @@ register_shutdown_function(static function() use ($t,$a,$fileName,&$strangerShar
         for($try=0;$try<2;$try++){
             try{
                 if(in_array($operation(),$accepted,true)){
+                    // A later success clears an earlier failure recorded under the same stable key.
+                    unset($problems[$label]);
                     return;
                 }
             }catch(\Throwable){
                 // retried once below, then reported
             }
         }
-        $problems[]=$label;
+        $problems[$label]=$label;
     };
+    // A PUT whose first identity lookup failed has no recorded ID: retry the lookup and adopt the
+    // file only when its opaque ID equals the one the PUT returned. Missing or different stays untouched.
+    foreach([$fileName,'earlier-'.$fileName] as $name){
+        if((int)($fixtureIds[$name]??0)>0||($putOpaqueIds[$name]??'')===''){
+            continue;
+        }
+        for($try=0;$try<2;$try++){
+            try{
+                $identity=$t->davIdentity($a,$name);
+                if($identity['fileId']>0&&$identity['ocId']===$putOpaqueIds[$name]){
+                    $fixtureIds[$name]=$identity['fileId'];
+                }
+                // A different opaque ID leaves the file untouched; no further retry is useful.
+                break;
+            }catch(\Throwable){
+                // retried once, then still unconfirmed: reported below as before
+            }
+        }
+    }
     foreach([&$strangerShare,&$linkShare,&$userShare,&$viewShare] as &$share){
         if(is_array($share)&&(int)($share['id']??0)>0){
             $shareId=(int)$share['id'];
+            if($t->shareDeletionConfirmed($a,$shareId)){
+                // Already removed and confirmed inline: nothing pending; an unknown or failed
+                // outcome never reaches this branch and stays in the cleanup below.
+                continue;
+            }
             // A DELETE 404 is ambiguous (absent, or a lock prevented the deletion): it only counts as
             // cleaned up once the share is verified absent; otherwise the attempt is retried.
             $attempt(static function() use ($t,$a,$shareId):int{
                 $code=$t->unshare($a,$shareId);
                 return $code===200||($code===404&&!$t->shareExists($a,$shareId))?200:$code;
-            },[200],'unshare '.$shareId);
+            },[200],'share:'.$shareId);
+        }
+    }
+    // A share whose create response was lost has no recorded ID: recover it by the path-scoped
+    // native listing of each fixture file, before the files are deleted.
+    // Whether the fixture path may be acted on: no recorded ID (creation never completed), an absent
+    // file (nothing to act on) or the very file that was created. A different file at the path is
+    // reported as unresolved and left untouched.
+    $unsafe=[];
+    foreach([$fileName,'earlier-'.$fileName] as $name){
+        $expected=(int)($fixtureIds[$name]??0);
+        if($expected<=0){
+            continue;
+        }
+        try{
+            $current=$t->davFileId($a,$name);
+        }catch(\Throwable){
+            // Inconclusive lookup: not a mismatch. The deletion step retries the lookup and keeps
+            // refusing to delete if it fails again or names a different file.
+            continue;
+        }
+        if($current!==0&&$current!==$expected){
+            $unsafe[$name]=true;
+            $problems['moved:'.$name]='fixture '.$name.' no longer resolves to its file ID';
         }
     }
     foreach([$fileName,'earlier-'.$fileName] as $name){
-        $attempt(static fn():int=>$t->davDelete($a,$name),[200,204,404],'delete '.$name);
+        // Native Sharing is bound to the file ID, not the path: with a recorded ID the owner's full
+        // listing is searched by item_source even when the path no longer resolves (renamed or
+        // moved). The path-scoped listing is only used while the path still resolves to the
+        // recorded ID, or when no ID was recorded and the path currently resolves to a file.
+        $expected=(int)($fixtureIds[$name]??0);
+        if(!isset($attempted[$name])){
+            // The test never tried to create this fixture: whatever sits at the path is not ours.
+            continue;
+        }
+        if($expected<=0){
+            // Creation was attempted but no file ID was ever recorded, so ownership of anything at
+            // the path cannot be proven: nothing is unshared or deleted; an existing file is reported.
+            try{
+                if($t->davFileId($a,$name)>0){
+                    $problems['unconfirmed:'.$name]='fixture '.$name.' exists without a recorded file ID';
+                }elseif(($putOpaqueIds[$name]??'')!==''){
+                    // The create-only PUT returned an opaque ID but identity recovery failed and the
+                    // path is empty: the upload may have moved, so it is reported, never deleted by name.
+                    $problems['unconfirmed:'.$name]='fixture '.$name.' was uploaded but its identity could not be recovered';
+                }
+            }catch(\Throwable){
+                $problems['unconfirmed:'.$name]='fixture '.$name.' state unknown';
+            }
+            continue;
+        }
+        // IDs found are kept across attempts; completion of every required lookup is tracked apart.
+        $found=[];
+        $complete=false;
+        for($try=0;$try<2&&!$complete;$try++){
+            try{
+                if(!isset($attempted['share:'.$name])){
+                    // No share was ever created for this fixture: Sharing API recovery is not needed.
+                    $complete=true;
+                    continue;
+                }
+                $found=array_merge($found,$t->sharesForFileId($a,$expected,$name));
+                if($t->davFileId($a,$name)===$expected){
+                    // Only entries whose item_source is this very file: another file may have taken the path.
+                    $found=array_merge($found,$t->sharesForFile($a,$name,$expected));
+                }
+                $complete=true;
+            }catch(\Throwable){
+                // inconclusive (for example a locked file): retried once, then reported
+            }
+        }
+        $recovered=array_values(array_unique($found));
+        if(!$complete){
+            $problems['listing:'.$name]='share listing '.$name;
+        }else{
+            unset($problems['listing:'.$name]);
+        }
+        if($complete&&$name===$fileName){
+            // The path listing only discovers share IDs. A known failed share is cleared solely by
+            // an ID-based confirmation (its own lookup plus the user's share listing): the fixture
+            // path may have moved, and an empty path listing then proves nothing about the ID.
+            foreach(array_keys($problems) as $key){
+                if(str_starts_with($key,'share:')&&!in_array((int)substr($key,6),$recovered,true)){
+                    try{
+                        if(!$t->shareExists($a,(int)substr($key,6))){
+                            unset($problems[$key]);
+                        }
+                    }catch(\Throwable){
+                        // inconclusive: the failure stays recorded under its share ID
+                    }
+                }
+            }
+        }
+        foreach($recovered as $shareId){
+            if($t->shareDeletionConfirmed($a,$shareId)){
+                continue;
+            }
+            $attempt(static function() use ($t,$a,$shareId):int{
+                $code=$t->unshare($a,$shareId);
+                return $code===200||($code===404&&!$t->shareExists($a,$shareId))?200:$code;
+            },[200],'share:'.$shareId);
+        }
+    }
+    foreach([$fileName,'earlier-'.$fileName] as $name){
+        $expected=(int)($fixtureIds[$name]??0);
+        if(!isset($attempted[$name])||$expected<=0){
+            // Untouched or unrecorded paths are never deleted. A path flagged unsafe by the
+            // preliminary probe is still passed to the bound deletion, whose fresh file ID check
+            // refuses a replacement (-1) and deletes only the recorded fixture.
+            continue;
+        }
+        if(isset($confirmedDeleted[$expected])){
+            // Deletion of this very file ID is already confirmed: a different file may now use the
+            // name, and it is neither probed nor deleted. Shares were handled separately above.
+            unset($problems['moved:'.$name]);
+            continue;
+        }
+        $shareOpen=isset($problems['listing:'.$name]);
+        foreach(array_keys($problems) as $problemKey){
+            if(str_starts_with((string)$problemKey,'share:')){
+                $shareOpen=true;
+            }
+        }
+        if($shareOpen){
+            // A share of this fixture could not be listed or removed: deleting the file now could
+            // remove the only way to discover it, so the file stays for a retry of the cleanup.
+            $problems['retained:'.$name]='fixture '.$name.' (file ID '.$expected.') kept because its share cleanup is unresolved';
+            continue;
+        }
+        // The DELETE is bound to the recorded file on the server: the harness reads the current ID
+        // and ETag and sends the ETag as If-Match, so a replacement that took the name after the
+        // lookup is refused (412, retried with a fresh lookup) rather than deleted. A failed lookup
+        // throws, so only the lookup is retried. A DELETE 404 on a path that had just resolved is
+        // inconclusive (-404, not accepted); 404 means a confirmed empty path.
+        $attempt(static function() use ($t,$a,$name,$expected,&$problems,&$confirmedDeleted):int{
+            $code=$t->davDeleteBound($a,$name,$expected);
+            if($code===404){
+                // An empty path only proves the file is gone when its deletion was confirmed; a
+                // renamed or moved fixture leaves the old path empty too.
+                if(!isset($confirmedDeleted[$expected])){
+                    $problems['moved:'.$name]='fixture '.$name.' path is empty but deletion of its file ID is unconfirmed';
+                }else{
+                    unset($problems['moved:'.$name]);
+                }
+                return 404;
+            }
+            if($code===-1){
+                $problems['moved:'.$name]='fixture '.$name.' no longer resolves to its file ID';
+                return 404;
+            }
+            if($code===200||$code===204){
+                $confirmedDeleted[$expected]=true;
+                unset($problems['moved:'.$name]);
+            }
+            return $code;
+        },[200,204,404],'file:'.$name);
     }
     if($problems!==[]){
         echo 'FAIL fixture cleanup -> '.implode(', ',$problems).PHP_EOL;
         exit(1);
     }
-});
-$put=$t->davPut($a,$fileName,$bytes1);
-$t->record('synthetic file stored through native WebDAV',in_array($put['code'],[201,204],true),'HTTP '.$put['code']);
-$fileId=$t->davFileId($a,$fileName);
+};
+register_shutdown_function($cleanup);
+$attempted[$fileName]=true;
+$put=$t->davPut($a,$fileName,$bytes1,null,true);
+$t->record('synthetic file created through native WebDAV',$put['code']===201,'HTTP '.$put['code']);
+// Cleanup ownership comes from the successful create-only PUT; PROPFIND only confirms the path still resolves to it.
+// The full OC-FileId header is compared with the PROPFIND oc:id of the same path; the internal ID comes from oc:fileid.
+$putOcId=$put['code']===201?$put['ocId']:'';
+if($putOcId!==''){
+    $putOpaqueIds[$fileName]=$putOcId;
+}
+$putIdentity=$putOcId!==''?$t->davIdentity($a,$fileName):['fileId'=>0,'etag'=>'','ocId'=>''];
+$putId=$putIdentity['ocId']===$putOcId?$putIdentity['fileId']:0;
+if($putId>0){
+    $fixtureIds[$fileName]=$putId;
+}
+$fileId=$putId;
+if($putId<=0){
+    // Without a confirmed match between the PUT and PROPFIND identities the file at this path is
+    // not known to be the fixture: stop before any share, link or overwrite touches it.
+    echo 'FAIL fixture identity not confirmed -> HTTP '.$put['code'].PHP_EOL;
+    exit(1);
+}
 $t->record('native file ID resolved',$fileId>0,'file '.$fileId);
 $subject=['subjectType'=>'commercial.invoice','subjectId'=>'inv-'.$tag];
 $linkBody=['fileId'=>$fileId]+$subject;
@@ -107,10 +322,16 @@ $t->check('stranger cannot link evidence',$b,'POST',$evApi,$linkBody,404);
 // A nonmember who DOES hold native read access to the file is still denied by the workspace check
 // (the file check would pass, so only finance access can explain the 404; control: the operator
 // without a share below is refused for the file instead).
-$strangerShare=$t->share($a,$fileName,0,$b);
+$attempted['share:'.$fileName]=true;
+$strangerShare=$t->share($a,$fileName,0,$b,false,(int)($fixtureIds[$fileName]??0));
 $t->record('native read share for a workspace nonmember created',$strangerShare['code']===200&&$strangerShare['id']>0,'HTTP '.$strangerShare['code']);
 $t->record('nonmember resolves the shared file natively under the same file ID',
-    $t->davFileId($b,$fileName)===$fileId,'dav');
+    $t->incomingShareFileId($b,$strangerShare['id'])===$fileId,'dav');
+// Control: the recipient can really read the shared bytes natively, so the finance refusal below is
+// not explained by a missing file read.
+$strangerRead=$t->incomingShareContent($b,$strangerShare['id']);
+$t->record('nonmember reads the exact shared bytes through native WebDAV',
+    $strangerRead['code']===200&&$strangerRead['body']===$bytes1,'HTTP '.$strangerRead['code']);
 $t->check('nonmember with native file access still cannot link evidence',$b,'POST',$evApi,$linkBody,404,
     static fn(array $v):bool=>($v['error']??null)==='space_not_found');
 $t->record('nonmember native read share revoked',$t->unshare($a,$strangerShare['id'])===200,'unshare');
@@ -121,7 +342,8 @@ $t->check('promote B to operator for evidence',$a,'POST',$evBase.'/members',['ui
 // File access denied: a financial role alone, a file ID alone and a public link share never grant access.
 $t->check('operator without native file access cannot link by file ID',$b,'POST',$evApi,$linkBody,404,
     static fn(array $v):bool=>($v['error']??null)==='file_not_found');
-$linkShare=$t->share($a,$fileName,3);
+$attempted['share:'.$fileName]=true;
+$linkShare=$t->share($a,$fileName,3,null,false,(int)($fixtureIds[$fileName]??0));
 $t->record('public link share created',$linkShare['code']===200&&$linkShare['id']>0,'HTTP '.$linkShare['code']);
 $t->check('a share link alone does not let B link financial evidence',$b,'POST',$evApi,$linkBody,404);
 $t->check('invalid file ID is a typed 422',$a,'POST',$evApi,['fileId'=>0]+$subject,422);
@@ -188,7 +410,19 @@ $ev1=$t->check('owner links original evidence',$a,'POST',$evApi,$linkBody,201,
         &&is_string($v['versionId'])&&$v['versionId']!==''&&$noContent($v));
 $ev1Url=$evApi.'/'.$ev1['evidenceId'];
 $t->check('read returns bounded metadata only',$a,'GET',$ev1Url,null,200,
-    static fn(array $v):bool=>$v==$ev1&&$noContent($v));
+    static function(array $v) use ($ev1,$noContent):bool{
+        // Member order is irrelevant; values and their types are compared strictly.
+        $sort=static function(array $x) use (&$sort):array{
+            ksort($x);
+            foreach($x as $k=>$item){
+                if(is_array($item)){
+                    $x[$k]=$sort($item);
+                }
+            }
+            return $x;
+        };
+        return $sort($v)===$sort($ev1)&&$noContent($v);
+    });
 // Consumers (commercial, statement, import, reporting) reuse the same contract.
 foreach (['statement.line'=>'stmt-','import.batch'=>'imp-','reporting.snapshot'=>'rep-'] as $type=>$prefix) {
     $consumer=$t->check('consumer '.$type.' links evidence',$a,'POST',$evApi,
@@ -242,7 +476,7 @@ $t->check('role without file access sees evidence as unavailable',$b,'GET',$ev1U
     static fn(array $v):bool=>$v['status']==='unavailable'&&$noContent($v)&&$redacted($v)
         &&$v['state']==='active'&&!str_contains(json_encode($v),$expectedHash));
 $denied=$t->requestImage($b,$ev1Url.'/download');
-$t->record('role without file access cannot download',$denied['code']===409&&!str_contains($denied['body'],$bytes1),'HTTP '.$denied['code']);
+$t->record('role without file access cannot download',$denied['code']===409&&json_decode($denied['body'],true)===['error'=>'evidence_unavailable']&&!str_contains($denied['body'],$bytes1),'HTTP '.$denied['code']);
 $splitDirectives=static function(string $header):array{
     $out=[];$cur='';$quoted=false;$escaped=false;
     foreach(str_split($header) as $ch){
@@ -273,24 +507,33 @@ $t->record('directive parser ignores no-store inside an escaped-quote extension'
     &&in_array('no-store',array_map(static fn(string $d):string=>strtolower(trim($d)),
         $splitDirectives('private, no-store')),true),'parser control');
 // A native read-only user share grants file access; finance access still comes from the role.
-$userShare=$t->share($a,$fileName,0,$b);
+$attempted['share:'.$fileName]=true;
+$userShare=$t->share($a,$fileName,0,$b,false,(int)($fixtureIds[$fileName]??0));
 $t->record('native user share created',$userShare['code']===200&&$userShare['id']>0,'HTTP '.$userShare['code']);
 $t->check('shared operator with both checks reads available',$b,'GET',$ev1Url,null,200,
     static fn(array $v):bool=>$v['status']==='available');
 $sharedDownload=$t->requestImage($b,$ev1Url.'/download');
 $t->record('shared operator downloads exact bytes',$sharedDownload['code']===200&&$sharedDownload['body']===$bytes1,'HTTP '.$sharedDownload['code']);
+$t->record('shared operator download is non-cacheable',
+    in_array('no-store',array_map(static fn(string $d):string=>strtolower(trim($d)),
+        $splitDirectives(implode(',',$sharedDownload['cacheControl']))),true),$sharedDownload['contentType']);
 $t->check('operator lacks evidence.revoke',$b,'POST',$ev1Url.'/revoke',null,403);
 $t->record('native user share revoked',$t->unshare($a,$userShare['id'])===200,'unshare');
 $t->check('unshared evidence is unavailable and redacted',$b,'GET',$ev1Url,null,200,
     static fn(array $v):bool=>$v['status']==='unavailable'&&$redacted($v));
 $revokedDownload=$t->requestImage($b,$ev1Url.'/download');
-$t->record('unshared download is refused',$revokedDownload['code']===409&&!str_contains($revokedDownload['body'],$bytes1),'HTTP '.$revokedDownload['code']);
+$t->record('unshared download is refused',$revokedDownload['code']===409&&json_decode($revokedDownload['body'],true)===['error'=>'evidence_unavailable']&&!str_contains($revokedDownload['body'],$bytes1),'HTTP '.$revokedDownload['code']);
 // A view-only share (downloads disabled) never releases bytes through evidence; the control
 // above (a normal read share) did.
-$viewShare=$t->share($a,$fileName,0,$b,true);
+$attempted['share:'.$fileName]=true;
+$viewShare=$t->share($a,$fileName,0,$b,true,(int)($fixtureIds[$fileName]??0));
 $t->record('view-only user share created',$viewShare['code']===200&&$viewShare['id']>0,'HTTP '.$viewShare['code']);
+// Control: B really has a mount for the view-only share, so the refusal below is caused by the
+// view-only restriction and not by a missing share.
+$t->record('view-only share resolves to the evidence file for the recipient',
+    $t->incomingShareFileId($b,$viewShare['id'])===$fileId,'dav');
 $viewDownload=$t->requestImage($b,$ev1Url.'/download');
-$t->record('view-only share does not release bytes',$viewDownload['code']===409&&!str_contains($viewDownload['body'],$bytes1),'HTTP '.$viewDownload['code']);
+$t->record('view-only share does not release bytes',$viewDownload['code']===409&&json_decode($viewDownload['body'],true)===['error'=>'evidence_unavailable']&&!str_contains($viewDownload['body'],$bytes1),'HTTP '.$viewDownload['code']);
 $t->check('view-only share keeps evidence unavailable and redacted',$b,'GET',$ev1Url,null,200,
     static fn(array $v):bool=>$v['status']==='unavailable'&&$redacted($v));
 $t->record('view-only share revoked',$t->unshare($a,$viewShare['id'])===200,'unshare');
@@ -344,7 +587,13 @@ $t->check('large integer file ID reaches the file lookup',$a,'POST',$evApi,
     '{"fileId":9007199254740992'.$wireTail,404,static fn(array $v):bool=>($v['error']??null)==='file_not_found');
 $t->check('the same integer written with .0 reaches the file lookup too',$a,'POST',$evApi,
     '{"fileId":9007199254740992.0'.$wireTail,404,static fn(array $v):bool=>($v['error']??null)==='file_not_found');
-$t->check('an exact integer above 2**53 written with .0 is parsed exactly, not rounded',$a,'POST',$evApi,
+// HTTP cannot tell 2**53+1 from its rounded neighbor (neither file exists, so both are a generic
+// not found); the exact-versus-rounded distinction is asserted on the parser's returned integer in
+// saas-image-responses.php. This check only covers the end-to-end route for that literal.
+// The exact ID reaching the lookup is not observable over HTTP (a not-found answer does not echo it):
+// exactness is asserted on the parser in saas-image-responses.php (9007199254740993.0 stays ...993) and
+// the fixture-ID control with a long coefficient below; this check only pins the route's 404 lookup answer.
+$t->check('an integer above 2**53 written with .0 is accepted by the route and answers a file lookup 404',$a,'POST',$evApi,
     '{"fileId":9007199254740993.0'.$wireTail,404,static fn(array $v):bool=>($v['error']??null)==='file_not_found');
 $t->check('a fractional literal that only rounds to that float is rejected',$a,'POST',$evApi,
     '{"fileId":9007199254740992.0000000000000001'.$wireTail,422,static fn(array $v):bool=>($v['error']??null)==='invalid_evidence_reference');
@@ -430,7 +679,10 @@ $t->record('a query fileId does not override the JSON body for either media type
     &&($queryLower['body']['fileId']??null)===$fileId,'HTTP '.$queryLower['code'].'/'.$queryMixed['code']);
 // Historical integrity: a replaced file never reinterprets the approved reference.
 $bytes2='synthetic evidence replacement '.$tag;
-$replace=$t->davPut($a,$fileName,$bytes2);
+// Overwrite only the fixture this test created: the ID must still match and the ETag is a write precondition.
+$before=$t->davIdentity($a,$fileName);
+$replace=$before['fileId']===$fileId
+    ?$t->davPut($a,$fileName,$bytes2,null,false,$before['etag']):['code'=>0,'ocId'=>'','mtimeAccepted'=>false];
 $t->record('file replaced through native Files',in_array($replace['code'],[201,204],true),'HTTP '.$replace['code']);
 $t->check('replaced file makes the old evidence unavailable',$a,'GET',$ev1Url,null,200,
     static fn(array $v):bool=>$v['status']==='unavailable'&&$v['sha256']===$expectedHash
@@ -440,7 +692,9 @@ $t->record('changed version is not downloadable as the old evidence',$stale['cod
 $ev2=$t->check('new link records the new immutable version',$a,'POST',$evApi,$linkBody,201,
     static fn(array $v):bool=>$v['sha256']===hash('sha256',$bytes2)&&$v['versionId']!==$ev1['versionId']
         &&$v['status']==='available');
-$restore=$t->davPut($a,$fileName,$bytes1);
+$beforeRestore=$t->davIdentity($a,$fileName);
+$restore=$beforeRestore['fileId']===$fileId
+    ?$t->davPut($a,$fileName,$bytes1,null,false,$beforeRestore['etag']):['code'=>0,'ocId'=>'','mtimeAccepted'=>false];
 $t->record('original bytes restored as a later file version',in_array($restore['code'],[201,204],true),'HTTP '.$restore['code']);
 $t->check('restored bytes do not revive the old reference',$a,'GET',$ev1Url,null,200,
     static fn(array $v):bool=>$v['status']==='unavailable'&&$v['versionId']===$ev1['versionId']);
@@ -464,7 +718,7 @@ $t->check('reading a revoked reference is redacted even for the owner',$a,'GET',
     static fn(array $v):bool=>$v['state']==='revoked'&&$v['status']==='unavailable'&&$redacted($v));
 $revoked=$t->requestImage($a,$ev3Url.'/download');
 $t->record('revoked evidence is not downloadable',$revoked['code']===409&&!str_contains($revoked['body'],$bytes1)
-    &&(json_decode($revoked['body'],true)['error']??null)==='evidence_unavailable','HTTP '.$revoked['code']);
+    &&json_decode($revoked['body'],true)===['error'=>'evidence_unavailable'],'HTTP '.$revoked['code']);
 // A derivative of a revoked original is refused (the file still exists, so only the
 // original's state can explain the 404); the active-original derivative above is the control.
 $t->check('derivative of a revoked original is not found',$a,'POST',$evApi,
@@ -474,21 +728,45 @@ $ev4=$t->check('link before deletion',$a,'POST',$evApi,$linkBody,201,
 $t->check('relinking leaves the revoked reference revoked and redacted',$a,'GET',$ev3Url,null,200,
     static fn(array $v):bool=>$v['state']==='revoked'&&$v['status']==='unavailable'&&$redacted($v)
         &&$v['evidenceId']===$ev3['evidenceId']);
-$t->record('synthetic file deleted through native Files',in_array($t->davDelete($a,$fileName),[200,204],true),'delete');
+// The public link is revoked while the file still exists, so a lost DELETE response can still be
+// verified through the path-scoped share listing during cleanup.
+$linkUnshare=$t->unshare($a,$linkShare['id']);
+$t->record('public link share revoked',$linkUnshare===200||($linkUnshare===404&&!$t->shareExists($a,(int)$linkShare['id'])),
+    'unshare HTTP '.$linkUnshare);
+// Bound to the recorded file ID and ETag (server-side If-Match), never to the name alone.
+$deleteCode=$fileId>0?$t->davDeleteBound($a,$fileName,$fileId):-1;
+if(in_array($deleteCode,[200,204],true)&&$fileId>0){
+    $confirmedDeleted[$fileId]=true;
+}
+$t->record('synthetic file deleted through native Files',in_array($deleteCode,[200,204],true),'delete');
 $t->check('deleted file makes evidence unavailable and redacted',$a,'GET',$evApi.'/'.$ev4['evidenceId'],null,200,
     static fn(array $v):bool=>$v['status']==='unavailable'&&$redacted($v)&&$v['state']==='active');
 $gone=$t->requestImage($a,$evApi.'/'.$ev4['evidenceId'].'/download');
 $t->record('deleted file is not downloadable',$gone['code']===409&&!str_contains($gone['body'],$bytes1)
-    &&(json_decode($gone['body'],true)['error']??null)==='evidence_unavailable','HTTP '.$gone['code']);
+    &&json_decode($gone['body'],true)===['error'=>'evidence_unavailable'],'HTTP '.$gone['code']);
 $t->check('revoking after deletion stays possible',$a,'POST',$evApi.'/'.$ev4['evidenceId'].'/revoke',null,200,
     static fn(array $v):bool=>$v['state']==='revoked'&&$redacted($v));
 // A client-set earlier mtime (X-OC-Mtime) is not a content change: the file stays linkable
 // and readable with its exact bytes (control: the replaced/restored files above stay unavailable).
 $bytes5='synthetic evidence earlier mtime '.$tag;
-$old=$t->davPut($a,'earlier-'.$fileName,$bytes5,time()-86400*30);
-// The internal file ID comes from native PROPFIND (the OC-FileId header carries the instance ID suffix).
-$oldFileId=$t->davFileId($a,'earlier-'.$fileName);
-$t->record('file uploaded with an earlier client mtime',in_array($old['code'],[201,204],true)&&$oldFileId>0
+$attempted['earlier-'.$fileName]=true;
+$old=$t->davPut($a,'earlier-'.$fileName,$bytes5,time()-86400*30,true);
+// Ownership comes from the create-only PUT; native PROPFIND only confirms the path still resolves to it.
+$oldPutOcId=$old['code']===201?$old['ocId']:'';
+if($oldPutOcId!==''){
+    $putOpaqueIds['earlier-'.$fileName]=$oldPutOcId;
+}
+$oldIdentity=$oldPutOcId!==''?$t->davIdentity($a,'earlier-'.$fileName):['fileId'=>0,'etag'=>'','ocId'=>''];
+$oldPutId=$oldIdentity['ocId']===$oldPutOcId?$oldIdentity['fileId']:0;
+if($oldPutId>0){
+    $fixtureIds['earlier-'.$fileName]=$oldPutId;
+}
+$oldFileId=$oldPutId;
+if($oldPutId<=0){
+    echo 'FAIL earlier fixture identity not confirmed -> HTTP '.$old['code'].PHP_EOL;
+    exit(1);
+}
+$t->record('file uploaded with an earlier client mtime',$old['code']===201&&$oldFileId>0
     &&$old['mtimeAccepted']===true,'HTTP '.$old['code'].' mtime '.($old['mtimeAccepted']?'accepted':'not accepted'));
 $ev5=$t->check('earlier-mtime file links as available',$a,'POST',$evApi,
     ['fileId'=>$oldFileId,'subjectType'=>'commercial.invoice','subjectId'=>'earlier-'.$tag],201,
@@ -497,10 +775,9 @@ $t->check('earlier-mtime evidence stays available on read',$a,'GET',$evApi.'/'.$
     static fn(array $v):bool=>$v['status']==='available');
 $earlier=$t->requestImage($a,$evApi.'/'.$ev5['evidenceId'].'/download');
 $t->record('earlier-mtime evidence downloads exact bytes',$earlier['code']===200&&$earlier['body']===$bytes5,'HTTP '.$earlier['code']);
-$linkUnshare=$t->unshare($a,$linkShare['id']);
-$t->record('public link share revoked',$linkUnshare===200||($linkUnshare===404&&!$t->shareExists($a,(int)$linkShare['id'])),
-    'unshare HTTP '.$linkUnshare);
 // Evidence is additive: financial records created before it remain intact and readable.
 $t->check('pre-existing financial records are untouched by evidence',$a,'GET',$base.'/companies',null,200,
     static fn(array $v):bool=>count($v['companies']??[])===1&&(int)$v['companies'][0]['id']===$id);
+// Cleanup first, so a failed fixture removal is reported before (and instead of) the success marker.
+$cleanup();
 $t->finish();

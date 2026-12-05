@@ -51,6 +51,7 @@ $wasManaged = $governance->enabled();
 $group = null;
 // A failed fixture cleanup is reported after the group and governance teardown completed.
 $evidenceCleanupFailure = null;
+$transactionCleanupFailure = null;
 try {
     $governance->configure(true);
     $group = $groups->createGroup($gid);
@@ -125,10 +126,16 @@ try {
     $session->setUser($owner);
     $evName = 'lf-evidence-seam-' . bin2hex(random_bytes(4)) . '.txt';
     $evBytes = 'synthetic seam evidence ' . bin2hex(random_bytes(4));
-    $put = $t->davPut($ownerUid, $evName, $evBytes);
-    $t->record('seam file stored through native WebDAV', in_array($put['code'], [201, 204], true), 'HTTP ' . $put['code']);
-    $evFileId = $t->davFileId($ownerUid, $evName);
-    $t->record('seam native file ID resolved', $evFileId > 0, 'file ' . $evFileId);
+    // Create-only PUT: the opaque OC-FileId of the response must equal oc:id of the path before the
+    // internal ID is recorded (the same pattern as company-logo.php).
+    $put = $t->davPut($ownerUid, $evName, $evBytes, null, true);
+    $t->record('seam file created through native WebDAV', $put['code'] === 201, 'HTTP ' . $put['code']);
+    // Saved before the first identity lookup so teardown can still prove ownership if it fails.
+    $evPutOcId = $put['code'] === 201 ? (string)$put['ocId'] : '';
+    $putIdentity = $put['code'] === 201 && $put['ocId'] !== ''
+        ? $t->davIdentity($ownerUid, $evName) : ['fileId' => 0, 'etag' => '', 'ocId' => ''];
+    $evFileId = $putIdentity['ocId'] === $put['ocId'] ? $putIdentity['fileId'] : 0;
+    $t->record('seam native file ID confirmed against the PUT identity', $evFileId > 0, 'file ' . $evFileId);
     $thrown = static function (callable $call): string {
         try {
             $call();
@@ -259,9 +266,9 @@ try {
         };
         return new class($storage, $served) extends \OC\Files\Node\File {
             public function __construct(private $store, private string $served) {}
-            public function getStorage() { return $this->store; }
-            public function getId() { return 1; }
-            public function getSize($includeMounts = true) { return strlen($this->served); }
+            public function getStorage(): \OCP\Files\Storage\IStorage { return $this->store; }
+            public function getId(): int { return 1; }
+            public function getSize($includeMounts = true): int { return strlen($this->served); }
             public function fopen($mode) {
                 $h = fopen('php://memory', 'r+');
                 fwrite($h, $this->served);
@@ -501,11 +508,56 @@ try {
     }
     $session->setUser($admin);
 } finally {
+    // A failed assertion can leave a transaction opened by the evidence test. It is closed first,
+    // so the separate DAV request below is not blocked by a held write lock (nothing changes when
+    // the transaction is already closed).
+    if (isset($db)) {
+        for ($open = 0; $open < 8 && $db->inTransaction(); $open++) {
+            try {
+                $db->rollBack();
+            } catch (\Throwable $rollbackFailure) {
+                fwrite(STDERR, 'Evidence transaction rollback failed: ' . $rollbackFailure->getMessage() . PHP_EOL);
+                $transactionCleanupFailure = 'rollback exception';
+                break;
+            }
+        }
+        // Reported after teardown, separately from the DAV result.
+        if ($transactionCleanupFailure === null && $db->inTransaction()) {
+            fwrite(STDERR, 'Evidence transaction is still open after rollback' . PHP_EOL);
+            $transactionCleanupFailure = 'transaction still open';
+        }
+    }
     // The synthetic file is removed even when an assertion failed; a failing DAV delete
     // must not prevent the group cleanup or the governance restoration below.
     if (isset($evName)) {
         try {
-            $deleteStatus = $t->davDelete($ownerUid, $evName);
+            if ((!isset($evFileId) || $evFileId <= 0) && ($evPutOcId ?? '') !== '') {
+                // The first identity lookup failed: retry it and adopt the file only when its opaque
+                // ID equals the one the create-only PUT returned.
+                try {
+                    $retry = $t->davIdentity($ownerUid, $evName);
+                    if ($retry['fileId'] > 0 && $retry['ocId'] === $evPutOcId) {
+                        $evFileId = $retry['fileId'];
+                    }
+                } catch (\Throwable) {
+                    // still unverified: reported below
+                }
+            }
+            if (!isset($evFileId) || $evFileId <= 0) {
+                // No recorded identity (the upload outcome is unknown): never delete by name; an
+                // existing file at the path is reported as unresolved cleanup.
+                // A confirmed PUT (opaque ID returned) whose identity could not be recovered is
+                // unresolved even when the old path is empty: the file may have moved.
+                $deleteStatus = ($t->davFileId($ownerUid, $evName) > 0 || ($evPutOcId ?? '') !== '') ? -1 : 404;
+            } else {
+                // Bound to the recorded file ID and ETag with a server-side If-Match precondition.
+                $deleteStatus = $t->davDeleteBound($ownerUid, $evName, (int)$evFileId);
+                if ($deleteStatus === 404) {
+                    // An empty path does not prove the recorded ID is gone (the file may have moved);
+                    // nothing here deleted it, so it stays reported and any replacement untouched.
+                    $deleteStatus = -404;
+                }
+            }
             // Success or an already absent file are fine. Anything else is remembered and
             // raised as a failed check after the teardown below, because record() throws on a
             // failure and would skip the group and governance restoration.
@@ -537,4 +589,6 @@ try {
 // Teardown has completed: now a failed fixture cleanup fails the suite before the final marker.
 $t->record('synthetic evidence file cleanup succeeded', $evidenceCleanupFailure === null,
     (string)($evidenceCleanupFailure ?? 'ok'));
+$t->record('evidence transaction cleanup succeeded', $transactionCleanupFailure === null,
+    (string)($transactionCleanupFailure ?? 'ok'));
 $t->finish();
