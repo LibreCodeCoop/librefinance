@@ -223,6 +223,105 @@ from the REST JSON above. The fixture keeps it as a separate `manualExport`
 record with `observed: false` and `layoutVerified: false`; REST field names are
 not manual export column names, and no manual layout is claimed.
 
+### Conversion to the neutral interchange format
+
+`AkauntingRestBundleConverter` converts the decoded
+`akaunting-3.3.2-public-rest-json` bundle that `AkauntingRestExportSource`
+accepts into a `librefinance.interchange.v1` manifest, `.chunk.v1` chunks and
+artifacts. It is pure, offline and in-memory: no network, database, ledger or
+filesystem access, no source authorization and no apply authority. All
+structural checks (profile/version, `<instance>:<company>` labels, page chains,
+totals, duplicate IDs, empty-only resources) stay in `AkauntingRestExportSource`;
+the converter neither re-implements nor loosens them.
+
+**Explicit evidence (second argument, never invented):** a stable source
+`instanceId` chosen by the caller (never derived from the workspace roster, so
+inventories of the same source stay comparable when companies are added or
+removed); `snapshotId` and `cutoff` (must equal the bundle's; a snapshot ID
+outside the interchange ID format, such as one containing `/`, is rejected with
+`akaunting_snapshot_id_unsupported` rather than rewritten); per workspace and
+source resource the verified `currency` and `scale` (observed: 2); optionally pinned record
+`versions`; optionally authorized attachment bytes keyed by an explicit
+artifact ID with its workspace, namespaced record reference, role, media type
+and an optional declared SHA-256. Without pinned evidence a version is derived
+deterministically from the observed row.
+
+**Mapping.** Each instance label is a workspace; company totals are never
+combined. `accounts`, `categories`, `items`, `contacts` are `master_data`;
+`bills` and `bill_lines` are `commercial_document`; `transactions` are
+`settlement` records emitted once, always as `settlements/<native id>` so the
+replay identity does not change when a bill link is added or removed; a bill
+payment carries the explicit `parent` reference to its bill and is never counted
+twice. Bill line money has no currency of its own: it must agree with the parent
+bill's `currency_code`, otherwise it is rejected. The record ID is
+the native ID, unique per workspace and resource. State comes only from observed
+`enabled` or `deleted_at` evidence. `created_at`/`updated_at` become UTC `Z`
+only from full ISO-8601 values with an offset, otherwise `null`. Money rows are
+`{role, minor, currency, scale}` computed by string arithmetic; excess
+fractional digits, non-numeric text, JSON floats and a currency mismatch are
+rejected. An absent, `null` or unsupported amount is never emitted as `0`: no
+money row is written and the field is listed under `fields.absent`. References
+use explicit roles: `parent` for `document_id` and bill line to bill;
+`reference` for account, category, contact, item and category parent. A target
+missing from a complete collection is rejected and no link is invented.
+
+**Preserved and unmapped data.** `fields.observed` keeps known descriptive and
+lifecycle values verbatim (for example `status: partial`, with no accounting
+meaning assigned). Every other source key stays verbatim in
+`fields.unmapped = {status, fields}`; `status` is `preserved_unmapped` or
+`none`. Values that break the validator limits (64 keys, depth 6, 4096 bytes,
+no secret-like key, no floats) are rejected explicitly, never dropped.
+
+**Resource status.** `invoices`, `taxes`, `transfers` and `reconciliations` are
+declared `empty` only when the source verified them empty; any row is rejected.
+Never-supplied empty-only collections, `reports`, `attachments`,
+`fiscal_artifacts`, `companies`, `currencies` and declared-unavailable names are
+returned beside the bundle as `unavailable`/`missing_capability`, never as
+empty, and are deliberately not in the manifest so that the validator can report
+`complete` for what was transported. A never-supplied data collection (accounts,
+categories, items, contacts, transactions, bills) fails closed. Every
+classification above stays non-`supported`.
+
+**Artifacts.** Emitted only for caller-authorized bytes: SHA-256 and length are
+computed from the original bytes, untouched, and checked against any declared
+hash. Missing or empty content, a hash mismatch, a bad media type, an
+unreferenced target and a cross-workspace reference are rejected. No attachment
+export profile has been observed; only this generic caller-authorized path
+exists.
+
+The converter then runs `BundleValidator::inspect`, requires `complete` with
+`applyAuthorized` false, and fails closed otherwise. `repartition()` reuses
+`BundleRepacker` unchanged; chunks are split by record count (250) and by encoded
+size, reserving room for the longest repacker chunk ID. Repartitioning keeps all
+records only when the requested layout fits in 256 chunks; otherwise the
+repacker throws `interchange_bundle_limit`. The validator's 16 MiB aggregate
+limit on declared chunk and artifact bytes also applies to the repacked bundle:
+repacked chunk IDs are longer than the converter's, so a bundle that sits exactly
+at the aggregate limit can exceed it after repartitioning even when the chunk
+count is unchanged and below 256; per-chunk headroom does not protect the
+aggregate. Error codes never contain source values.
+
+**Empty and ambiguous shapes.** A decoded empty array is either JSON `{}` or `[]`
+and the original cannot be recovered, so an empty array inside a preserved field
+is rejected with `akaunting_field_shape_ambiguous` rather than silently rewritten.
+A declared `unavailable` name equal to an emitted neutral resource (`settlements`)
+is rejected with `akaunting_unavailable_name_ambiguous`.
+
+**Non-claims.** No ledger mutation, no source authorization, no destination
+mapping, no full financial equivalence. Conversion verifies only transport
+structure and content (identities, hashes, references); `convert()` accepts no
+control totals and does not call `ControlTotalComparator`. Control matching is
+shown only by the separate comparator checks in the synthetic tests, and only for
+the declared controls.
+
+**Remaining blockers:** nonempty invoice, tax, transfer and reconciliation
+layouts; the manual CSV/XLSX export; attachment profiles and binary retrieval;
+fiscal artifacts; and the exact REST amount and date field names and types
+beyond the observed synthetic rows. Amounts must arrive as exact decimal
+strings or integers: an integer amount is accepted with matching money evidence,
+while a JSON float (the REST API returned JSON numbers) is rejected until an
+exact decimal text is supplied.
+
 ### Operations and non-actions per resource
 
 Native operations are only those that make sense for an observed resource; an

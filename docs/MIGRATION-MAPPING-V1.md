@@ -140,6 +140,63 @@ provenance, map accounts, import records or establish migration readiness.
 The owning domain contracts must still define independently reproducible
 control totals and their sign conventions.
 
+## Akaunting REST export conversion
+
+`AkauntingRestBundleConverter` turns the verified `akaunting-3.3.2-public-rest-json`
+export into this neutral format, offline and in memory. It reuses
+`AkauntingRestExportSource` for every structural check, `BundleValidator` on its
+own output (status `complete`, `applyAuthorized` false, otherwise it fails
+closed) and `BundleRepacker` for repartitioning, which keeps all records only
+when the requested layout fits in 256 chunks; otherwise `BundleRepacker::repack`
+throws `interchange_bundle_limit`. The final manifest and chunks must also stay
+within the validator's 16 MiB aggregate limit: repacked IDs are longer, so a
+bundle exactly at the limit can overflow after repartitioning even below 256
+chunks. An empty array in a preserved field (JSON `{}` versus `[]` is
+unrecoverable once decoded) and a declared unavailable name equal to an emitted
+resource are rejected. It is not a mapping. The caller supplies a
+stable source `instanceId` as evidence; it is never derived from the workspace
+roster. A snapshot ID outside the interchange ID format is rejected, not rewritten.
+
+| Source resource | Neutral resource | Kind |
+| --- | --- | --- |
+| accounts, categories, items, contacts | same name | `master_data` |
+| bills, bill_lines | same name | `commercial_document` |
+| transactions (a bill payment carries a `parent` reference to its bill) | `settlements`, always, so replay identity survives a link change | `settlement` |
+| invoices, taxes, transfers, reconciliations | declared `empty` only when verified empty; any row rejected | none |
+
+- Workspace is the `<instance>:<company>` label; record ID is the native ID.
+  Same IDs in two companies never collide and totals are never combined.
+- Money is `{role, minor, currency, scale}` with exact decimal-string
+  arithmetic and caller-verified currency and scale. Absent, `null` or
+  unsupported amounts produce no money row (recorded in `fields.absent`), never
+  `0`; excess precision, non-numeric text, floats and currency mismatch are
+  rejected. Amounts must be exact decimal strings or integers. Bill line money
+  must agree with the parent bill's currency.
+- References carry explicit roles: `parent` (payment/line to bill) and
+  `reference` (account, category, contact, item, category parent). Missing
+  targets are rejected.
+- Lifecycle values (for example `status: partial`) and unknown source fields
+  are preserved verbatim under `fields.observed` and `fields.unmapped`; limit
+  violations and secret-like keys are rejected explicitly.
+- A missing required data collection (accounts, categories, items, contacts,
+  transactions, bills) stops conversion with a `akaunting_collection_*` code.
+  Only never-supplied empty-only collections (invoices, taxes, transfers,
+  reconciliations) and resources the profile cannot supply (reports,
+  attachments, fiscal artifacts, companies, currencies) are returned as
+  `unavailable`/`missing_capability`, never `empty`. Artifact bytes exist only
+  when the caller supplies authorized bytes
+  for an explicit reference; no attachment profile was observed.
+
+The synthetic two-company fixture is recomputed independently (alpha income
+123.45, expense 28.45, net 95.00; beta income 87.65, expense 15.34, net 72.31,
+USD) and compared with `ControlTotalComparator` per company and currency. The
+match is limited to the declared controls. This is neither ledger mutation,
+source authorization, destination mapping nor a claim of full financial
+equivalence. Every resource classification remains non-`supported` until a
+destination planner promotes it. Blockers: nonempty invoice/tax/transfer/
+reconciliation layouts, manual CSV/XLSX export, attachment and fiscal artifact
+profiles, and exact REST amount and date field names beyond the observed rows.
+
 ## Handoff to historical migration (#66)
 
 Review the actual authorized source inventory against this vocabulary and
