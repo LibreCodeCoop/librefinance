@@ -11,12 +11,16 @@ namespace OCA\LibreFinance\Service;
 
 use DomainException;
 use OCA\LibreFinance\Domain\Currency\CurrencyMetadata;
+use OCA\LibreFinance\Domain\Currency\JournalPostingValidation;
+use OCA\LibreFinance\Domain\Currency\RateQuote;
 use OCP\DB\Exception as DatabaseException;
 use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\IDBConnection;
 
 final class LedgerService {
     private const MAX_MINOR = 9000000000000;
+    /** Version of the typed posting/snapshot rules stored with each rate-bearing posting. */
+    public const POLICY_VERSION = 1;
 
     public function __construct(private IDBConnection $db,
         private WriteService $writer, private AccessService $access,
@@ -79,19 +83,38 @@ final class LedgerService {
         $accounts = $qb->executeQuery()->fetchAllAssociative();
 
         $q = $this->db->getQueryBuilder();
-        $q->select('account_id')->selectAlias($q->createFunction('SUM(amount_minor)'), 'balance_minor')
+        $q->select('account_id', 'currency', 'original_currency')
+            ->selectAlias($q->createFunction('SUM(amount_minor)'), 'functional_minor')
+            ->selectAlias($q->createFunction('SUM(original_minor)'), 'original_sum')
             ->from('lf_postings')
             ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
-            ->groupBy('account_id');
-        $balances = [];
+            ->groupBy('account_id', 'currency', 'original_currency');
+        $postingRows = [];
         foreach ($q->executeQuery()->fetchAllAssociative() as $row) {
-            $balances[(int)$row['account_id']] = (int)$row['balance_minor'];
+            $postingRows[(int)$row['account_id']][] = $row;
         }
         foreach ($accounts as &$account) {
             $account['id'] = (int)$account['id'];
             $account['is_bank'] = (bool)$account['is_bank'];
             $account['active'] = (bool)$account['active'];
-            $account['balance_minor'] = $balances[$account['id']] ?? 0;
+            // balance_minor is always in the account's own unit (legacy
+            // semantics); functional_balance_minor is the booked functional sum.
+            // A functional-only leg posted to a foreign-unit account never
+            // contributes to the account-unit balance, so it is not mislabeled.
+            $own = 0;
+            $functional = 0;
+            foreach ($postingRows[$account['id']] ?? [] as $row) {
+                $functional += (int)$row['functional_minor'];
+                if ($row['original_currency'] !== null) {
+                    if ($row['original_currency'] === $account['currency']) {
+                        $own += (int)$row['original_sum'];
+                    }
+                } elseif ($row['currency'] === $account['currency']) {
+                    $own += (int)$row['functional_minor'];
+                }
+            }
+            $account['balance_minor'] = $own;
+            $account['functional_balance_minor'] = $functional;
             $account = [...$account, ...CurrencyMetadata::readMetadata((string)$account['currency'])];
         }
         unset($account);
@@ -300,7 +323,7 @@ final class LedgerService {
         if ($amountMinor <= 0 || $amountMinor > self::MAX_MINOR) {
             throw new DomainException('invalid_amount');
         }
-        $dateValue = \DateTimeImmutable::createFromFormat('!Y-m-d', $date);
+        $dateValue = str_contains($date, "\0") ? false : \DateTimeImmutable::createFromFormat('!Y-m-d', $date);
         if ($dateValue === false || $dateValue->format('Y-m-d') !== $date) {
             throw new DomainException('invalid_date');
         }
@@ -339,6 +362,122 @@ final class LedgerService {
             [$debitId, $creditId, $amountMinor, $date, $memo, $currency],
             JSON_THROW_ON_ERROR,
         )) : null;
+        // Thin adapter: the two legacy legs are identity legs in the
+        // workspace unit. The request_hash and error codes stay unchanged.
+        $legs = [
+            self::leg($debitId, $amountMinor, 'conversion'),
+            self::leg($creditId, -$amountMinor, 'conversion'),
+        ];
+        return $this->commitJournal($spaceId, $date, $memo, $externalKey, $legs, $hash, $legacyHash,
+            $categoryId, $customFields, $notesMarkdown, $paymentMethodId, $currency, true);
+    }
+
+    /**
+     * Authoritative multi-line journal boundary. Legs use the keys accountId,
+     * functionalMinor, kind and, per kind, originalCurrency, originalScale,
+     * originalMinor, rateId, reason and evidence (docs/SCHEMA.md). Account
+     * identity, quote scope/pair/date, bounds and the zero functional sum are
+     * revalidated in the posting transaction. A changed retry is a conflict.
+     *
+     * @param list<array<string,mixed>> $legs
+     * @return array<string,mixed>
+     */
+    public function postJournal(int $spaceId, string $date, string $memo, string $externalKey,
+        array $legs, ?int $categoryId = null, array $customFields = [], ?string $notesMarkdown = null): array {
+        $this->access->requireFinancialCapability($spaceId, 'ledger.post');
+        $dateValue = str_contains($date, "\0") ? false : \DateTimeImmutable::createFromFormat('!Y-m-d', $date);
+        if ($dateValue === false || $dateValue->format('Y-m-d') !== $date) {
+            throw new DomainException('invalid_date');
+        }
+        $memo = trim($memo);
+        if ($memo === '' || mb_strlen($memo) > 255) {
+            throw new DomainException('invalid_memo');
+        }
+        $notesMarkdown = trim($notesMarkdown ?? '');
+        if (mb_strlen($notesMarkdown) > 5000 || preg_match('/[\x00-\x08\x0B\x0C\x0E-\x1F]/', $notesMarkdown)) {
+            throw new DomainException('invalid_notes_markdown');
+        }
+        if (!preg_match('/^[A-Za-z0-9_.:-]{12,64}$/', $externalKey)) {
+            throw new DomainException('invalid_idempotency_key');
+        }
+        if (!array_is_list($legs) || count($legs) < 2 || count($legs) > JournalPostingValidation::MAX_LEGS) {
+            throw new DomainException('invalid_journal_legs');
+        }
+        $normalized = [];
+        foreach ($legs as $leg) {
+            $normalized[] = self::normalizeLeg($leg);
+        }
+        $currency = $this->spaceCurrency($spaceId);
+        if ($categoryId !== null) {
+            if ($categoryId < 1) {
+                throw new DomainException('category_not_found');
+            }
+            // Mutable category state is resolved after replay detection.
+        }
+        if (array_filter($normalized, static fn(array $l): bool => $l['rateId'] !== null) !== []) {
+            $this->access->requireFinancialCapability($spaceId, 'currency.rates.read');
+        }
+        ksort($customFields, SORT_NATURAL);
+        // Order-insensitive fingerprint of the complete intent, including the
+        // policy version, unit, original/booked values, quote IDs and basis.
+        $encoded = array_map(static fn(array $l): string => json_encode(array_values($l), JSON_THROW_ON_ERROR), $normalized);
+        sort($encoded, SORT_STRING);
+        $hash = hash('sha256', json_encode(['journal.v2', self::POLICY_VERSION, $currency, $date, $memo,
+            $categoryId, $customFields, $notesMarkdown, $encoded], JSON_THROW_ON_ERROR));
+        return $this->commitJournal($spaceId, $date, $memo, $externalKey, $normalized, $hash, null,
+            $categoryId, $customFields, $notesMarkdown, null, $currency, false, true);
+    }
+
+    /** @return array<string,mixed> */
+    private static function leg(int $accountId, int $functionalMinor, string $kind): array {
+        return ['accountId' => $accountId, 'functionalMinor' => $functionalMinor, 'kind' => $kind,
+            'originalCurrency' => null, 'originalScale' => null, 'originalMinor' => null,
+            'rateId' => null, 'reason' => null, 'evidence' => null];
+    }
+
+    /** @return array<string,mixed> */
+    private static function normalizeLeg(mixed $leg): array {
+        $allowed = ['accountId', 'functionalMinor', 'kind', 'originalCurrency', 'originalScale',
+            'originalMinor', 'rateId', 'reason', 'evidence'];
+        if (!is_array($leg) || array_diff(array_keys($leg), $allowed) !== []
+            || !isset($leg['accountId'], $leg['functionalMinor'], $leg['kind'])) {
+            throw new DomainException('invalid_journal_leg');
+        }
+        if (!is_int($leg['accountId']) || $leg['accountId'] < 1) {
+            throw new DomainException('invalid_account');
+        }
+        if (!is_int($leg['functionalMinor']) || !is_string($leg['kind'])) {
+            throw new DomainException('invalid_journal_leg');
+        }
+        $result = self::leg($leg['accountId'], $leg['functionalMinor'], $leg['kind']);
+        foreach (['originalCurrency' => 'string', 'originalScale' => 'int', 'originalMinor' => 'int',
+            'rateId' => 'int', 'reason' => 'string', 'evidence' => 'string'] as $key => $type) {
+            $value = $leg[$key] ?? null;
+            if ($value !== null && ($type === 'int' ? !is_int($value) : !is_string($value))) {
+                throw new DomainException('invalid_journal_leg');
+            }
+            if (is_string($value) && str_contains($value, "\0")) {
+                throw new DomainException('invalid_journal_leg');
+            }
+            $result[$key] = $value;
+        }
+        if ($result['rateId'] !== null && $result['rateId'] < 1) {
+            throw new DomainException('invalid_rate_quote');
+        }
+        return $result;
+    }
+
+    /**
+     * One transaction: replay by key, ordered account reservation, account and
+     * quote revalidation, pure validation, then journal, typed postings with
+     * immutable snapshots, custom fields and audit.
+     *
+     * @param list<array<string,mixed>> $legs
+     * @return array<string,mixed>
+     */
+    private function commitJournal(int $spaceId, string $date, string $memo, string $externalKey, array $legs,
+        string $hash, ?string $legacyHash, ?int $categoryId, array $customFields, string $notesMarkdown,
+        ?int $paymentMethodId, string $currency, bool $workspaceUnitOnly, bool $resolveCategory = false): array {
         $this->db->beginTransaction();
         try {
             $existing = $this->findByKey($spaceId, $externalKey);
@@ -351,22 +490,55 @@ final class LedgerService {
                 return ['id' => (int)$existing['id'], 'replayed' => true];
             }
 
+            if ($resolveCategory && $categoryId !== null) {
+                $resolvedAccountId = $this->categories->resolveForPosting($spaceId, $categoryId);
+                if (!in_array($resolvedAccountId, array_column($legs, 'accountId'), true)) {
+                    throw new DomainException('category_account_mismatch');
+                }
+            }
             // Acquire account locks in a globally stable order before posting.
-            $ids = [$debitId, $creditId];
+            $ids = array_values(array_unique(array_column($legs, 'accountId')));
             sort($ids, SORT_NUMERIC);
             foreach ($ids as $id) {
                 $this->accountGuard->reserve($spaceId, $id);
             }
             $custom = $this->customFields->validateValues($spaceId, $customFields, true, 0, 'journal');
             if ($paymentMethodId !== null) {
-                $this->paymentMethods->validateForJournal($spaceId,$paymentMethodId,$debitId,$creditId);
+                $this->paymentMethods->validateForJournal($spaceId, $paymentMethodId,
+                    (int)$legs[0]['accountId'], (int)$legs[1]['accountId']);
             }
-            $debit = $this->findAccount($spaceId, $debitId);
-            $credit = $this->findAccount($spaceId, $creditId);
-            if (!$debit || !$credit || !$debit['active'] || !$credit['active'] ||
-                $debit['currency'] !== $currency || $credit['currency'] !== $currency) {
-                throw new DomainException('account_not_found');
+            $accounts = [];
+            foreach ($ids as $id) {
+                $account = $this->findAccount($spaceId, $id);
+                if (!$account || !$account['active']
+                    || ($workspaceUnitOnly && $account['currency'] !== $currency)) {
+                    throw new DomainException('account_not_found');
+                }
+                $accounts[$id] = $account;
             }
+            $quotes = [];
+            $rows = [];
+            foreach (array_values(array_unique(array_filter(array_column($legs, 'rateId')))) as $rateId) {
+                [$quotes[$rateId], $rows[$rateId]] = $this->loadQuote($spaceId, (int)$rateId, $currency);
+            }
+            $checked = [];
+            foreach ($legs as $leg) {
+                $accountCurrency = (string)$accounts[$leg['accountId']]['currency'];
+                $input = ['accountId' => $leg['accountId'], 'spaceId' => $spaceId,
+                    'accountCurrency' => $accountCurrency,
+                    'accountScale' => CurrencyMetadata::precision($accountCurrency),
+                    'functionalMinor' => $leg['functionalMinor'], 'kind' => $leg['kind']];
+                foreach (['originalCurrency', 'originalScale', 'originalMinor', 'reason', 'evidence'] as $key) {
+                    if ($leg[$key] !== null) {
+                        $input[$key] = $leg[$key];
+                    }
+                }
+                if ($leg['rateId'] !== null) {
+                    $input['quote'] = $quotes[$leg['rateId']];
+                }
+                $checked[] = $input;
+            }
+            JournalPostingValidation::validate($spaceId, $currency, $date, $checked);
 
             $this->writer->insert('lf_journals', [
                 'space_id' => $spaceId, 'effective_on' => $date, 'memo' => $memo,
@@ -377,8 +549,11 @@ final class LedgerService {
                 'created_by' => $this->access->uid(), 'created_at' => time(),
             ]);
             $id = $this->db->lastInsertId('*PREFIX*lf_journals');
-            $this->post($spaceId, $id, $debitId, $amountMinor, $currency);
-            $this->post($spaceId, $id, $creditId, -$amountMinor, $currency);
+            $fScale = CurrencyMetadata::precision($currency);
+            foreach ($legs as $index => $leg) {
+                $this->postTyped($spaceId, $id, $leg, $checked[$index], $currency, $fScale,
+                    $leg['rateId'] === null ? null : $rows[$leg['rateId']]);
+            }
             $this->customFields->saveValues($spaceId, (int)$id, $custom, 'journal');
             $this->audit($spaceId, 'journal.posted', 'journal', $id);
             $this->db->commit();
@@ -484,7 +659,10 @@ final class LedgerService {
                 $key = 'reverse/' . $journalId;
             }
             $q = $this->db->getQueryBuilder();
-            $q->select('account_id', 'amount_minor', 'currency')->from('lf_postings')
+            $q->select('account_id', 'amount_minor', 'currency', 'functional_currency', 'functional_scale',
+                'original_currency', 'original_scale', 'original_minor', 'leg_kind', 'leg_reason', 'leg_evidence',
+                'fx_rate_id', 'fx_rate', 'fx_source_scale', 'fx_target_scale', 'fx_metadata_version',
+                'fx_effective_on', 'policy_version')->from('lf_postings')
                 ->where($q->expr()->eq('journal_id', $q->createNamedParameter($journalId, IQueryBuilder::PARAM_INT)))
                 ->andWhere($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)));
             $posts = $q->executeQuery()->fetchAllAssociative();
@@ -501,8 +679,20 @@ final class LedgerService {
             ]);
             $id = $this->db->lastInsertId('*PREFIX*lf_journals');
             foreach ($posts as $post) {
-                $this->post($spaceId, $id, (int)$post['account_id'],
-                    -(int)$post['amount_minor'], (string)$post['currency']);
+                // Exact inverse of the stored facts: negate functional and
+                // original amounts, retain unit, leg kind and the immutable
+                // rate snapshot. No quote is looked up. NULL legacy columns stay NULL.
+                $copy = ['space_id' => $spaceId, 'journal_id' => (int)$id, 'account_id' => (int)$post['account_id'],
+                    'amount_minor' => -(int)$post['amount_minor'], 'currency' => (string)$post['currency']];
+                foreach ($post as $column => $value) {
+                    if ($value === null || isset($copy[$column])) {
+                        continue;
+                    }
+                    $copy[$column] = $column === 'original_minor' ? -(int)$value
+                        : (in_array($column, ['functional_scale', 'original_scale', 'fx_rate_id', 'fx_source_scale',
+                            'fx_target_scale', 'fx_metadata_version', 'policy_version'], true) ? (int)$value : (string)$value);
+                }
+                $this->writer->insert('lf_postings', $copy);
             }
             $this->audit($spaceId, 'journal.reversed', 'journal', $journalId);
             $this->db->commit();
@@ -532,15 +722,35 @@ final class LedgerService {
         }
         $ids = array_map(static fn(array $r): int => (int)$r['id'], $rows);
         $q = $this->db->getQueryBuilder();
-        $q->select('journal_id', 'account_id', 'amount_minor')->from('lf_postings')
+        $q->select('journal_id', 'account_id', 'amount_minor', 'currency', 'original_currency', 'original_scale',
+            'original_minor', 'leg_kind', 'fx_rate_id', 'fx_rate', 'fx_effective_on')->from('lf_postings')
             ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
-            ->andWhere($q->expr()->in('journal_id', $q->createNamedParameter($ids, IQueryBuilder::PARAM_INT_ARRAY)));
+            ->andWhere($q->expr()->in('journal_id', $q->createNamedParameter($ids, IQueryBuilder::PARAM_INT_ARRAY)))
+            ->orderBy('id', 'ASC');
         $postsById = [];
         foreach ($q->executeQuery()->fetchAllAssociative() as $post) {
-            $postsById[(int)$post['journal_id']][] = [
+            $item = [
                 'accountId' => (int)$post['account_id'],
                 'amountMinor' => (int)$post['amount_minor'],
             ];
+            // Additive optional typed facts only for non-identity legs; legacy
+            // and plain same-unit postings keep the exact v1 shape.
+            $typed = $post['fx_rate_id'] !== null || in_array($post['leg_kind'], ['functional_only', 'allocation'], true)
+                || ($post['original_currency'] !== null && $post['original_currency'] !== $post['currency']);
+            if ($typed) {
+                $item['legKind'] = $post['leg_kind'];
+                if ($post['original_currency'] !== null) {
+                    $item['originalCurrency'] = (string)$post['original_currency'];
+                    $item['originalScale'] = (int)$post['original_scale'];
+                    $item['originalMinor'] = (int)$post['original_minor'];
+                }
+                if ($post['fx_rate_id'] !== null) {
+                    $item['fxRateId'] = (int)$post['fx_rate_id'];
+                    $item['fxRate'] = (string)$post['fx_rate'];
+                    $item['fxEffectiveOn'] = (string)$post['fx_effective_on'];
+                }
+            }
+            $postsById[(int)$post['journal_id']][] = $item;
         }
         $customById = $this->customFields->valuesForEntities($spaceId, 'journal', $ids);
         foreach ($rows as &$row) {
@@ -585,11 +795,68 @@ final class LedgerService {
         return $q->executeQuery()->fetchAssociative() ?: null;
     }
 
-    private function post(int $spaceId, int $journalId, int $accountId, int $amount, string $currency): void {
-        $this->writer->insert('lf_postings', [
-            'space_id' => $spaceId, 'journal_id' => $journalId,
-            'account_id' => $accountId, 'amount_minor' => $amount, 'currency' => $currency,
-        ]);
+    /**
+     * Re-read one immutable quote by workspace and ID inside the posting
+     * transaction; stored scales and metadata version must still agree.
+     *
+     * @return array{0:RateQuote,1:array<string,mixed>}
+     */
+    private function loadQuote(int $spaceId, int $rateId, string $functionalCurrency): array {
+        $q = $this->db->getQueryBuilder();
+        $q->select('*')->from('lf_fx_rates')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('id', $q->createNamedParameter($rateId, IQueryBuilder::PARAM_INT)));
+        $row = $q->executeQuery()->fetchAssociative();
+        if ($row === false) {
+            throw new DomainException('exchange_rate_not_found');
+        }
+        $quote = new RateQuote($spaceId, (string)$row['source_currency'], (string)$row['target_currency'],
+            (string)$row['rate'], (string)$row['effective_on'], (string)$row['source_type'], (string)$row['source_ref']);
+        if ((int)$row['metadata_version'] !== CurrencyMetadata::VERSION
+            || (int)$row['source_precision'] !== $quote->sourcePrecision
+            || (int)$row['target_precision'] !== $quote->targetPrecision
+            || $quote->targetCurrency !== $functionalCurrency) {
+            throw new DomainException('rate_pair_mismatch');
+        }
+        return [$quote, $row];
+    }
+
+    /**
+     * Insert one typed posting. NULL snapshot columns mean "no rate". Identity
+     * legs store the explicit workspace unit as their original unit.
+     *
+     * @param array<string,mixed> $leg normalized request leg
+     * @param array<string,mixed> $checked validated leg
+     * @param array<string,mixed>|null $rate stored quote row
+     */
+    private function postTyped(int $spaceId, int|string $journalId, array $leg, array $checked,
+        string $currency, int $scale, ?array $rate): void {
+        $kind = (string)$leg['kind'];
+        $values = [
+            'space_id' => $spaceId, 'journal_id' => (int)$journalId, 'account_id' => (int)$leg['accountId'],
+            'amount_minor' => (int)$leg['functionalMinor'], 'currency' => $currency,
+            'functional_currency' => $currency, 'functional_scale' => $scale,
+            'leg_kind' => $kind, 'policy_version' => self::POLICY_VERSION,
+        ];
+        if ($kind === 'functional_only') {
+            $values['leg_reason'] = (string)$leg['reason'];
+            $values['leg_evidence'] = (string)$leg['evidence'];
+        } else {
+            $identity = $leg['originalCurrency'] === null && $leg['originalScale'] === null
+                && $leg['originalMinor'] === null;
+            $values['original_currency'] = $identity ? $checked['accountCurrency'] : (string)$leg['originalCurrency'];
+            $values['original_scale'] = $identity ? $scale : (int)$leg['originalScale'];
+            $values['original_minor'] = $identity ? (int)$leg['functionalMinor'] : (int)$leg['originalMinor'];
+            if ($kind === 'allocation') {
+                $values['leg_evidence'] = (string)$leg['evidence'];
+            }
+        }
+        if ($rate !== null) {
+            $values += ['fx_rate_id' => (int)$rate['id'], 'fx_rate' => (string)$rate['rate'],
+                'fx_source_scale' => (int)$rate['source_precision'], 'fx_target_scale' => (int)$rate['target_precision'],
+                'fx_metadata_version' => (int)$rate['metadata_version'], 'fx_effective_on' => (string)$rate['effective_on']];
+        }
+        $this->writer->insert('lf_postings', $values);
     }
 
     private function audit(int $spaceId, string $action, string $entity, int $entityId): void {

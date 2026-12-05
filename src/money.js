@@ -116,6 +116,21 @@ function exactInteger(minor) {
   return Number.isSafeInteger(value) ? value : null
 }
 
+/** Total debits in the functional unit of a balanced journal, independent of leg order. */
+export function journalDebitTotal(postings) {
+  if (!Array.isArray(postings) || postings.length < 2) return null
+  let debit = 0
+  let credit = 0
+  for (const posting of postings) {
+    const amount = exactInteger(posting?.amountMinor)
+    if (amount === null) return null
+    if (amount > 0) debit += amount
+    if (amount < 0) credit -= amount
+    if (!Number.isSafeInteger(debit) || !Number.isSafeInteger(credit)) return null
+  }
+  return debit > 0 && debit === credit ? debit : null
+}
+
 export function formatContextMoney(minor, workspace, record = workspace, locale = getLocale()) {
   const context = resolveMoneyContext(workspace, record)
   const value = exactInteger(minor)

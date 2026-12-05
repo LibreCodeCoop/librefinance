@@ -120,6 +120,13 @@ final class JournalPostingValidationTest extends TestCase {
         $this->expectRejection([self::brl(1, 5, ['kind' => 'allocation'] + $orig), self::brl(2, -5)], 'missing_evidence');
     }
 
+    public function testRejectsUnstorableLegText(): void {
+        $this->expectRejection([self::brl(1, 5, ['reason' => 'alternative quote']), self::brl(2, -5)], 'unexpected_leg_text');
+        $this->expectRejection([self::brl(1, 5, ['evidence' => 'ref-1']), self::brl(2, -5)], 'unexpected_leg_text');
+        $r = V::validate(1, 'BRL', '2026-02-01', [self::brl(1, 5), self::brl(2, -5)]);
+        self::assertSame(2, $r['legCount']);
+    }
+
     public function testAllocationRequiresExplicitOriginalFacts(): void {
         $this->expectRejection([self::brl(1, 5, ['kind' => 'allocation', 'evidence' => 'alloc-1']), self::brl(2, -5)], 'missing_original_amount');
         $r = V::validate(1, 'BRL', '2026-02-01', [
