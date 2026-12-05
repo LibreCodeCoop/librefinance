@@ -5,8 +5,15 @@
  */
 declare(strict_types=1);
 
+require_once dirname(__DIR__, 5) . '/lib/base.php';
 require_once dirname(__DIR__) . '/TestHarness.php';
 use LibreFinance\Tests\Integration\TestHarness;
+use OCA\LibreFinance\Domain\Currency\RateQuote;
+use OCA\LibreFinance\Service\LedgerService;
+use OCA\LibreFinance\Service\WriteService;
+use OCP\IDBConnection;
+use OCP\IUserManager;
+use OCP\IUserSession;
 $t = new TestHarness();
 $a = 'lfmaintestA'; $b = 'lfmaintestB';
 $tag = bin2hex(random_bytes(5));
@@ -124,6 +131,98 @@ $t->check('ledger account balance agrees with filtered report', $a, 'GET', $root
     });
 $t->record('filtered report total is not a mixed-currency sum', count($assetReport['accounts']) >= 1,
     'single BRL book, no conversion');
+
+// Typed revenue (JPY, scale 0) and expense (KWD, scale 3) accounts in the BRL
+// book, created in-process like reports-cash-flow.php. Hand calculation:
+// 5000 JPY at 0.0345 = 172.50 BRL = 17250 minor revenue; 12.345 KWD at 15.80
+// = 195.051 BRL, rounded to 19505 minor expense. Cash 1000:
+// 10000 + 17250 - 19505 = 7745. Revenue 12345 + 17250 = 29595; expense
+// 2345 + 19505 = 21850; result 29595 - 21850 = 7745 (equals the asset total).
+\OC_App::loadApp('librefinance');
+$typedDb = \OC::$server->get(IDBConnection::class);
+$typedWriter = \OC::$server->get(WriteService::class);
+$typedLedger = \OC::$server->get(LedgerService::class);
+\OC::$server->get(IUserSession::class)->setUser(\OC::$server->get(IUserManager::class)->get($a));
+$typedAccount = static function (string $code, string $class, string $currency) use ($typedWriter, $typedDb, $spaceId): int {
+    $typedWriter->insert('lf_accounts', ['space_id' => $spaceId, 'code' => $code,
+        'name' => 'Synthetic ' . $currency . ' ' . $class, 'class' => $class,
+        'currency' => $currency, 'is_bank' => 0, 'active' => 1]);
+    return (int)$typedDb->lastInsertId('*PREFIX*lf_accounts');
+};
+$typedQuote = static function (string $source, string $rate) use ($typedWriter, $typedDb, $spaceId, $a, $tag): int {
+    $ref = 'synthetic-saved-' . $source . '-' . $tag;
+    $quote = new RateQuote($spaceId, $source, 'BRL', $rate, '2026-01-10', 'manual', $ref);
+    $typedWriter->insert('lf_fx_rates', [
+        'space_id' => $spaceId, 'metadata_version' => 1, 'source_currency' => $source,
+        'target_currency' => 'BRL', 'source_precision' => $quote->sourcePrecision,
+        'target_precision' => $quote->targetPrecision, 'rate' => $quote->rate,
+        'effective_on' => $quote->effectiveOn, 'source_type' => 'manual', 'source_ref' => $ref,
+        'fingerprint' => $quote->fingerprint(), 'created_by' => $a, 'created_at' => time(),
+    ]);
+    return (int)$typedDb->lastInsertId('*PREFIX*lf_fx_rates');
+};
+$jpyRevenue = $typedAccount('JPYR-' . strtoupper($tag), 'revenue', 'JPY');
+$kwdExpense = $typedAccount('KWDE-' . strtoupper($tag), 'expense', 'KWD');
+$jpyQuote = $typedQuote('JPY', '0.0345');
+$kwdQuote = $typedQuote('KWD', '15.80');
+$typedLedger->postJournal($spaceId, '2026-11-15', 'Synthetic JPY revenue scale control', 'typed:' . $tag . ':jpy', [
+    ['accountId' => $ids['1000'], 'functionalMinor' => 17250, 'kind' => 'conversion'],
+    ['accountId' => $jpyRevenue, 'functionalMinor' => -17250, 'kind' => 'conversion',
+        'originalCurrency' => 'JPY', 'originalScale' => 0, 'originalMinor' => -5000, 'rateId' => $jpyQuote],
+]);
+$typedLedger->postJournal($spaceId, '2026-11-16', 'Synthetic KWD expense scale control', 'typed:' . $tag . ':kwd', [
+    ['accountId' => $kwdExpense, 'functionalMinor' => 19505, 'kind' => 'conversion',
+        'originalCurrency' => 'KWD', 'originalScale' => 3, 'originalMinor' => 12345, 'rateId' => $kwdQuote],
+    ['accountId' => $ids['1000'], 'functionalMinor' => -19505, 'kind' => 'conversion'],
+]);
+$typedResult = $t->checkModule('profit and loss with typed accounts reports exact book result', $a, $app, 'GET',
+    $root . '/profit-loss?from=2026-11-01&through=2026-11-30', null, 200,
+    static fn(array $v): bool => $v['currency'] === 'BRL' && $v['currencyPrecision'] === 2
+        && $v['revenueMinor'] === 29595 && $v['expenseMinor'] === 21850 && $v['resultMinor'] === 7745);
+$typedAssets = $t->checkModule('filtered asset trial balance after typed postings matches hand total', $a, $app, 'GET',
+    $root . '/trial-balance?through=2026-11-30&accountClass=asset', null, 200,
+    static function(array $v) use ($ids): bool {
+        $sum = 0;
+        foreach ($v['accounts'] as $row) {
+            if ($row['class'] !== 'asset' || $row['currency'] !== 'BRL' || $row['currencyPrecision'] !== 2
+                || $row['balanceCurrency'] !== 'BRL' || $row['balanceCurrencyPrecision'] !== 2) { return false; }
+            $sum += $row['balanceMinor'];
+            if ((int)$row['id'] === $ids['1000'] && $row['balanceMinor'] !== 7745) { return false; }
+        }
+        return $sum === 7745;
+    });
+$t->checkModule('revenue trial balance states JPY scale 0 beside exact book minor', $a, $app, 'GET',
+    $root . '/trial-balance?through=2026-11-30&accountClass=revenue', null, 200,
+    static function(array $v) use ($jpyRevenue): bool {
+        $found = false;
+        foreach ($v['accounts'] as $row) {
+            if ($row['class'] !== 'revenue') { return false; }
+            if ((int)$row['id'] === $jpyRevenue) {
+                $found = $row['currency'] === 'JPY' && $row['currencyPrecision'] === 0
+                    && $row['balanceMinor'] === -17250 && $row['balanceCurrency'] === 'BRL'
+                    && $row['balanceCurrencyPrecision'] === 2;
+            }
+        }
+        return $found;
+    });
+$t->checkModule('expense trial balance states KWD scale 3 beside exact book minor', $a, $app, 'GET',
+    $root . '/trial-balance?through=2026-11-30&accountClass=expense', null, 200,
+    static function(array $v) use ($kwdExpense): bool {
+        $found = false;
+        foreach ($v['accounts'] as $row) {
+            if ($row['class'] !== 'expense') { return false; }
+            if ((int)$row['id'] === $kwdExpense) {
+                $found = $row['currency'] === 'KWD' && $row['currencyPrecision'] === 3
+                    && $row['balanceMinor'] === 19505 && $row['balanceCurrency'] === 'BRL'
+                    && $row['balanceCurrencyPrecision'] === 2;
+            }
+        }
+        return $found;
+    });
+$t->record('typed result equals asset total and infers no conversion',
+    $typedResult['resultMinor'] === 7745 && !array_key_exists('convertedMinor', $typedResult)
+    && !array_key_exists('rate', $typedResult),
+    'JPY 5000 (scale 0) and KWD 12.345 (scale 3) enter only as posted BRL minor 17250 / 19505');
 $t->check('disable report module for this space', $a, 'PUT', $root . '/modules/' . $app,
     ['enabled' => false], 200);
 $t->checkModule('disabled module denies saved catalog even owner', $a, $app, 'GET', $path, null, 403);

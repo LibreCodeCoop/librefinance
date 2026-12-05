@@ -97,6 +97,11 @@ Amounts of unlike currencies are never summed and no conversion is inferred.
 Historical financial bundle application, mixed-currency consolidation and
 non-BRL workspace activation remain unqualified and withheld.
 
+Still-unqualified operations: mixed-currency consolidation, currency
+conversion, non-BRL workspace activation, historical bundle application and
+formal new statements. Activation is withheld for unsupported
+currency/domain combinations, and an unknown scale is `null`, not zero.
+
 ## Lossless transport proof
 
 `BundleRepacker::repack()` revalidates a complete bundle, changes chunk

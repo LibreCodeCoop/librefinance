@@ -163,8 +163,14 @@ inferida e moedas distintas nunca são somadas. `currencyPrecision: null`
 significa escala desconhecida (moeda não reconhecida), nunca zero. Em
 `source-accounts`, `currencyScaleVerified` só é verdadeiro quando o snapshot
 está íntegro e a moeda de origem coincide com a da conta; os saldos de origem
-seguem diagnósticos (`balanceReconciled: false`). Consolidação multimoeda e
-ativação de espaços não-BRL permanecem fora de escopo e não qualificadas.
+seguem diagnósticos (`balanceReconciled: false`). Sem conta de destino ou sem
+snapshot (`integrity: missing_target_or_snapshot`), escala e saldos são `null`
+e `currencyScaleVerified` é `false`; isso é distinto de saldo zero.
+
+Operações ainda não qualificadas: consolidação multimoeda, conversão de moeda,
+ativação de espaços não-BRL, aplicação de pacotes financeiros históricos e
+novas demonstrações formais. A ativação é retida para combinações
+moeda/domínio não suportadas, e escala desconhecida é `null`, nunca zero.
 
 ## Razão contábil por conta
 

@@ -257,6 +257,75 @@ $t->record('JPY account is scale 0 and KWD account is scale 3 beside exact BRL m
 $t->checkModule('typed non-bank accounts leave the realized cash flow unchanged',
     $owner, $reportApp, 'GET', $base . '/cash-flow?from=2026-11-01&through=2026-12-31', null, 200,
     static fn(array $v): bool => $v['closingMinor'] === 15700 && $v['currencyPrecision'] === 2);
+
+// Hand-computed controls after the typed postings. Original facts: JPY +5000
+// minor at scale 0; KWD -12345 minor at scale 3. Book (BRL, scale 2) minor
+// values: 17250 and -19505. Bank cash stays 10400 + 5300 = 15700.
+$typedOriginals = [];
+$originalQuery = $scaleDb->getQueryBuilder();
+$originalQuery->select('account_id', 'original_currency', 'original_scale', 'original_minor', 'amount_minor')
+    ->from('lf_postings')
+    ->where($originalQuery->expr()->eq('space_id',
+        $originalQuery->createNamedParameter($spaceId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+    ->andWhere($originalQuery->expr()->in('account_id', $originalQuery->createNamedParameter(
+        [$jpyAccount, $kwdAccount], \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT_ARRAY)));
+foreach ($originalQuery->executeQuery()->fetchAllAssociative() as $posting) {
+    $typedOriginals[(int)$posting['account_id']] = $posting;
+}
+$t->record('exact original minor amounts are stored beside scale 0 and scale 3',
+    ($typedOriginals[$jpyAccount]['original_currency'] ?? null) === 'JPY'
+    && (int)($typedOriginals[$jpyAccount]['original_scale'] ?? -1) === 0
+    && (int)($typedOriginals[$jpyAccount]['original_minor'] ?? 0) === 5000
+    && (int)($typedOriginals[$jpyAccount]['amount_minor'] ?? 0) === 17250
+    && ($typedOriginals[$kwdAccount]['original_currency'] ?? null) === 'KWD'
+    && (int)($typedOriginals[$kwdAccount]['original_scale'] ?? -1) === 3
+    && (int)($typedOriginals[$kwdAccount]['original_minor'] ?? 0) === -12345
+    && (int)($typedOriginals[$kwdAccount]['amount_minor'] ?? 0) === -19505,
+    'JPY 5000 (scale 0) and KWD -12345 (scale 3) stored exactly');
+$typedCash = $t->checkModule('unfiltered cash flow is unaffected by typed non-bank accounts',
+    $owner, $reportApp, 'GET', $cashPath, null, 200,
+    static fn(array $v): bool => $v['openingMinor'] === 10000 && $v['netMinor'] === 5700
+        && $v['closingMinor'] === 15700 && $v['currency'] === 'BRL' && $v['currencyPrecision'] === 2);
+$typedFirst = $t->checkModule('bank-filtered cash flow unchanged by typed postings (first bank)',
+    $owner, $reportApp, 'GET', $cashPath . '&bankAccountId=' . $accounts['1000'], null, 200,
+    static fn(array $v): bool => $v['closingMinor'] === 10400 && $v['currencyPrecision'] === 2);
+$typedSecond = $t->checkModule('bank-filtered cash flow unchanged by typed postings (second bank)',
+    $owner, $reportApp, 'GET', $cashPath . '&bankAccountId=' . $accounts['1100'], null, 200,
+    static fn(array $v): bool => $v['closingMinor'] === 5300 && $v['currencyPrecision'] === 2);
+$typedTrial = $t->checkModule('typed trial balance lists every asset account with its own scale',
+    $owner, $reportApp, 'GET', $base . '/trial-balance?through=2026-12-31&accountClass=asset', null, 200);
+$perCurrency = [];
+$noConversion = true;
+foreach ($typedTrial['accounts'] ?? [] as $row) {
+    $perCurrency[(string)$row['currency']] = ($perCurrency[(string)$row['currency']] ?? 0) + (int)$row['balanceMinor'];
+    foreach (['convertedMinor', 'rate', 'rateId', 'convertedCurrency'] as $inferred) {
+        if (array_key_exists($inferred, $row)) { $noConversion = false; }
+    }
+}
+$t->record('trial balance groups by original currency and infers no conversion',
+    ($perCurrency['BRL'] ?? null) === 15700 && ($perCurrency['JPY'] ?? null) === 17250
+    && ($perCurrency['KWD'] ?? null) === -19505 && count($perCurrency) === 3 && $noConversion,
+    'BRL 15700 (scale 2), JPY account 17250 BRL-minor (scale 0), KWD account -19505 BRL-minor (scale 3); no conversion fields');
+$t->record('bank trial balance equals filtered and unfiltered cash flow',
+    array_sum(array_map(static fn(array $r): int => $r['currency'] === 'BRL' ? (int)$r['balanceMinor'] : 0,
+        $typedTrial['accounts'] ?? [])) === $typedCash['closingMinor']
+    && $typedFirst['closingMinor'] + $typedSecond['closingMinor'] === $typedCash['closingMinor'],
+    '10400 + 5300 = 15700 on the BRL-original accounts only');
+$typedGlPage = $t->checkModule('general-ledger page after typed postings keeps BRL scale 2',
+    $owner, $reportApp, 'GET', $base . '/general-ledger' . $glQuery, null, 200,
+    static fn(array $v): bool => $v['currency'] === 'BRL' && $v['currencyPrecision'] === 2
+        && $v['openingMinor'] === '10000' && $v['closingMinor'] === '10400');
+$typedGlExport = $t->checkModule('general-ledger export after typed postings agrees with ledger',
+    $owner, $reportApp, 'GET',
+    $base . '/general-ledger/export' . $glQuery . '&snapshot=' . $typedGlPage['snapshot'], null, 200,
+    static fn(array $v): bool => $v['currencyPrecision'] === 2 && $v['closingMinor'] === '10400'
+        && count($v['rows']) === 3);
+$typedExportSum = array_reduce($typedGlExport['rows'], static fn(int $sum, array $r): int => $sum + (int)$r['amountMinor'],
+    (int)$typedGlExport['openingMinor']);
+$t->record('typed postings never leak into BRL export totals',
+    $typedExportSum === 10400 && $typedExportSum === $typedFirst['closingMinor']
+    && $typedExportSum === (int)($scaleRows[$accounts['1000']]['balanceMinor'] ?? -1),
+    'export 10000 + 400 = 10400; JPY/KWD originals are not added to BRL totals');
 $t->check('disable reports in this space',
     $owner, 'PUT', $base . '/modules/' . $reportApp,
     ['enabled' => false], 200);
