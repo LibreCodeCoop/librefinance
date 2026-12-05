@@ -150,6 +150,22 @@ idempotência existentes sem exigir etapa anterior. A interface nativa
 exige confirmação após a prévia. Alterar arquivo, conta, formato ou
 gestão invalida a prévia visível.
 
+## Relatórios e snapshots de origem: moeda e escala
+
+`GET /spaces/{spaceId}/profit-loss`, `cash-flow`, `trial-balance` e
+`GET /spaces/{spaceId}/source-accounts` retornam a moeda armazenada e sua
+escala (`currencyPrecision`, com `currencyMetadataVersion`). Os valores
+`*Minor` são inteiros exatos em unidades menores da moeda do livro; BRL usa
+2 casas, JPY 0 e KWD 3. Em `trial-balance`, `currency`/`currencyPrecision`
+descrevem a conta e `balanceCurrency`/`balanceCurrencyPrecision` descrevem o
+saldo (soma dos lançamentos funcionais); nenhuma conversão é feita nem
+inferida e moedas distintas nunca são somadas. `currencyPrecision: null`
+significa escala desconhecida (moeda não reconhecida), nunca zero. Em
+`source-accounts`, `currencyScaleVerified` só é verdadeiro quando o snapshot
+está íntegro e a moeda de origem coincide com a da conta; os saldos de origem
+seguem diagnósticos (`balanceReconciled: false`). Consolidação multimoeda e
+ativação de espaços não-BRL permanecem fora de escopo e não qualificadas.
+
 ## Razão contábil por conta
 
 `GET /spaces/{spaceId}/general-ledger?accountId=1&from=2026-01-01&through=2026-12-31`

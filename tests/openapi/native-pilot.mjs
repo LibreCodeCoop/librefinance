@@ -324,6 +324,23 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   assert.equal(ledger.properties.rows.items.properties.amountMinor.type, 'string')
   assert.equal(schemaOf('GET ' + base + 'profit-loss').properties.resultMinor.type, 'integer')
   assert.equal(schemaOf('GET ' + base + 'cash-flow').properties.isForecast.type, 'boolean')
+  // Reports and snapshots expose the stored currency and its scale; unknown
+  // precision is null and distinct from zero. No conversion is implied.
+  for (const name of ['profit-loss', 'cash-flow']) {
+    const report = schemaOf('GET ' + base + name)
+    for (const field of ['currency', 'currencyPrecision', 'currencyMetadataVersion']) {
+      assert(report.required.includes(field) && report.properties[field], name + ': ' + field)
+    }
+  }
+  const trialAccount = schemaOf('GET ' + base + 'trial-balance').properties.accounts.items
+  for (const field of ['currencyPrecision', 'currencyMetadataVersion', 'balanceCurrency', 'balanceCurrencyPrecision']) {
+    assert(trialAccount.required.includes(field) && trialAccount.properties[field], 'trial-balance: ' + field)
+  }
+  const sourceAccount = schemaOf('GET ' + base + 'source-accounts').properties.accounts.items
+  for (const field of ['currencyPrecision', 'sourceCurrency', 'currencyScaleVerified']) {
+    assert(sourceAccount.required.includes(field) && sourceAccount.properties[field], 'source-accounts: ' + field)
+  }
+  assert.equal(sourceAccount.properties.balanceReconciled.type, 'boolean')
   assert.equal(schemaOf('POST ' + base + 'imports/preview').properties.postingCreated.type, 'boolean')
   for (const name of ['GET ' + base + 'general-ledger', 'GET ' + base + 'general-ledger/export']) {
     const busy = operations.get(name).responses['429']
