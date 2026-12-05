@@ -169,7 +169,8 @@ final class DimensionController extends ApiController {
      * @param int $definitionId Definition identifier
      * @param string $code Stable code, unique case-insensitively within the definition
      * @param string $label Display label
-     * @param int|null $parentId Parent value ID in the same definition (a decimal string is also accepted on the wire), or null for top level
+     * @param mixed $parentId Parent value ID in the same definition, or null for top level (the server also accepts the decimal string returned by the API)
+     * @psalm-param int|null $parentId
      * @param string|null $effectiveFrom First effective date (YYYY-MM-DD, inclusive)
      * @param string|null $effectiveTo Last effective date (YYYY-MM-DD, inclusive)
      * @return JSONResponse<Http::STATUS_CREATED, LibreFinanceDimensionValue, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
@@ -185,7 +186,7 @@ final class DimensionController extends ApiController {
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/dimensions/{definitionId}/values')]
     public function createValue(int $spaceId, int $definitionId, ?string $code, ?string $label,
-        ?int $parentId = null, ?string $effectiveFrom = null, ?string $effectiveTo = null): JSONResponse {
+        mixed $parentId = null, ?string $effectiveFrom = null, ?string $effectiveTo = null): JSONResponse {
         return $this->run(function () use ($spaceId, $definitionId, $code, $label, $effectiveFrom, $effectiveTo) {
             $this->assertRouteBound(['spaceId' => $spaceId, 'definitionId' => $definitionId]);
             if ($code === null) {
@@ -240,7 +241,8 @@ final class DimensionController extends ApiController {
      * @param int $valueId Value identifier
      * @param string $label New display label
      * @param int $expectedRevision Current value revision
-     * @param int|null $parentId New parent value ID (a decimal string is also accepted on the wire), or null for top level
+     * @param mixed $parentId New parent value ID, or null for top level (the server also accepts the decimal string returned by the API); omit the field to keep the current parent
+     * @psalm-param int|null $parentId
      * @return JSONResponse<Http::STATUS_OK, LibreFinanceDimensionValue, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 200: Value revised
@@ -254,8 +256,8 @@ final class DimensionController extends ApiController {
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'PUT', url: '/api/spaces/{spaceId}/dimension-values/{valueId}')]
     public function revise(int $spaceId, int $valueId, ?string $label, ?int $expectedRevision,
-        ?int $parentId = null): JSONResponse {
-        // `?int $parentId = null` cannot tell an omitted field from an explicit null; omission keeps the parent.
+        mixed $parentId = null): JSONResponse {
+        // `mixed $parentId = null` cannot tell an omitted field from an explicit null; omission keeps the parent.
         $keepParent = !array_key_exists('parentId', $this->request->getParams());
         return $this->run(function () use ($spaceId, $valueId, $label, $keepParent) {
             $this->assertRouteBound(['spaceId' => $spaceId, 'valueId' => $valueId]);

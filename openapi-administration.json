@@ -1511,7 +1511,7 @@
         },
         {
             "name": "governance",
-            "description": "Explicit JSON administration surface. The service checks instance admin for every operation; Nextcloud delegated group admins cannot call these."
+            "description": "Explicit JSON administration surface. The service checks instance admin for the administration operations; Nextcloud delegated group admins cannot call these. The scoped workspace governance lookup instead requires the viewer role of that workspace."
         },
         {
             "name": "inventory",

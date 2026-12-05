@@ -131,12 +131,6 @@ namespace OCA\LibreFinance;
  *     allTransfersReconciled: bool,
  * }
  *
- * @psalm-type LibreFinanceBankImportCounts = array{
- *     new: int,
- *     replayed: int,
- *     conflicting: int,
- * }
- *
  * @psalm-type LibreFinanceBankImportRow = array{
  *     row: int,
  *     externalId: string,
@@ -146,21 +140,15 @@ namespace OCA\LibreFinance;
  *     classification: string,
  * }
  *
- * @psalm-type LibreFinanceBankImportFileError = array{
- *     classification: string,
- *     code: string,
- *     row: ?int,
- * }
- *
  * @psalm-type LibreFinanceBankImportPreview = array{
  *     contractVersion: int,
  *     bankAccountId: int,
  *     format: string,
  *     currency: string,
  *     currencyPrecision: ?int,
- *     counts: ?LibreFinanceBankImportCounts,
+ *     counts: ?array{new: int, replayed: int, conflicting: int},
  *     rows: list<LibreFinanceBankImportRow>,
- *     fileError: ?LibreFinanceBankImportFileError,
+ *     fileError: ?array{classification: string, code: string, row: ?int},
  *     ready: bool,
  *     previewHash: ?string,
  *     postingCreated: bool,
@@ -249,11 +237,6 @@ namespace OCA\LibreFinance;
  *     runningMinor: string,
  * }
  *
- * @psalm-type LibreFinanceLedgerCursor = array{
- *     afterDate: string,
- *     afterId: int,
- * }
- *
  * @psalm-type LibreFinanceLedgerPage = array{
  *     basis: string,
  *     account: LibreFinanceLedgerAccount,
@@ -267,7 +250,7 @@ namespace OCA\LibreFinance;
  *     pageOpeningMinor: string,
  *     rowCount: int,
  *     rows: list<LibreFinanceLedgerRow>,
- *     nextCursor: ?LibreFinanceLedgerCursor,
+ *     nextCursor: ?array{afterDate: string, afterId: int},
  * }
  *
  * @psalm-type LibreFinanceLedgerPosting = array{
@@ -1762,6 +1745,71 @@ namespace OCA\LibreFinance;
  *     id: string|int|null,
  *     result?: object,
  *     error?: LibreFinanceMcpErrorObject,
+ * }
+ *
+ * HTTP 400/403/413 transport errors carry a null identifier because no
+ * request identifier could be read.
+ *
+ * @psalm-type LibreFinanceMcpTransportError = array{
+ *     jsonrpc: '2.0',
+ *     id: null,
+ *     error: LibreFinanceMcpErrorObject,
+ * }
+ *
+ * @psalm-type LibreFinanceFiscalPeriod = array{
+ *     id: int,
+ *     spaceId: int,
+ *     yearId: int,
+ *     key: string,
+ *     label: string,
+ *     startsOn: string,
+ *     endsOn: string,
+ *     revision: int,
+ *     createdBy: string,
+ *     createdAt: int,
+ *     updatedBy: string,
+ *     updatedAt: int,
+ * }
+ *
+ * @psalm-type LibreFinanceFiscalYear = array{
+ *     id: int,
+ *     spaceId: int,
+ *     key: string,
+ *     label: string,
+ *     startsOn: string,
+ *     endsOn: string,
+ *     status: string,
+ *     revision: int,
+ *     createdBy: string,
+ *     createdAt: int,
+ *     updatedBy: string,
+ *     updatedAt: int,
+ *     contiguous?: bool,
+ *     periods?: list<LibreFinanceFiscalPeriod>,
+ * }
+ *
+ * @psalm-type LibreFinanceFiscalYearList = array{
+ *     contractVersion: int,
+ *     postingEnforcement: string,
+ *     years: list<LibreFinanceFiscalYear>,
+ *     nextAfterId: ?int,
+ * }
+ *
+ * @psalm-type LibreFinanceFiscalYearResult = array{
+ *     year: LibreFinanceFiscalYear,
+ * }
+ *
+ * @psalm-type LibreFinanceFiscalLookup = array{
+ *     contractVersion: int,
+ *     date: string,
+ *     year: ?array{id: int, spaceId: int, key: string, label: string, startsOn: string, endsOn: string, status: string, revision: int, createdBy: string, createdAt: int, updatedBy: string, updatedAt: int},
+ *     period: ?array{id: int, spaceId: int, yearId: int, key: string, label: string, startsOn: string, endsOn: string, revision: int, createdBy: string, createdAt: int, updatedBy: string, updatedAt: int},
+ *     postingEnforcement: string,
+ * }
+ *
+ * @psalm-type LibreFinanceFiscalYearDeleted = array{
+ *     deleted: bool,
+ *     id: int,
  * }
  */
 final class ResponseDefinitions {

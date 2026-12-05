@@ -55,6 +55,41 @@ verificam essas condições, incluindo o consentimento explícito. O corpo
 MCP documenta JSON-RPC 2.0, identificadores inteiros ou strings e os
 parâmetros do método. As ferramentas disponíveis são somente de leitura.
 
+Limitações verificadas do extrator oficial, sem alteração do comportamento
+em execução:
+
+- O parâmetro de cabeçalho mcp-protocol-version é emitido como opcional e
+  o extrator avisa que cabeçalhos personalizados deveriam começar com x-.
+  O cabeçalho é obrigatório: sem ele o servidor responde 400 com id nulo.
+- Os esquemas de lista vazia (custom_fields, mapa vazio codificado pelo PHP
+  como []) são emitidos com maxItems 0 e sem items; o extrator não oferece
+  um tipo que produza ambos. O contrato real continua sendo somente [].
+- expectedRevision dos dois DELETE de períodos fiscais é obrigatório no
+  esquema oficial. A assinatura aceita null apenas para converter uma
+  requisição sem revisão no erro de domínio 422 invalid_revision, tal
+  como a revisão 0. O mínimo 1 é documentado; não usar a anotação
+  positive-int, pois o dispatcher rejeitaria valores inválidos antes do
+  serviço e mudaria o contrato HTTP de 422 para 400.
+- O id nulo dos erros de transporte MCP (400, 403, 413) é emitido como
+  nullable sem tipo: o extrator não gera uma restrição somente-nula (enum
+  [null]) a partir de um tipo PHP. A definição de origem permanece id: null;
+  a suíte HTTP verifica o identificador explicitamente nulo em erros 400 e
+  413. O id comum das respostas MCP não muda (inteiro ou string).
+- previewHash e consent de ai/analyze são obrigatórios na prática: a ausência
+  produz 409 ai_preview_changed ou 422. O extrator os marca como opcionais
+  porque a assinatura mantém valores padrão, preservando as respostas.
+- parentId de valores de dimensão é emitido como inteiro anulável. Uma união
+  inteiro|string anulável é emitida pelo extrator como oneOf com nullable
+  no invólucro, o que não aceita null em OpenAPI 3.0.3; a prioridade é
+  manter válido o null (mover ao topo). O servidor aceita também a string
+  decimal devolvida pela API; omitir o campo mantém o pai atual.
+- Os identificadores de definições e valores de dimensões são strings nas
+  respostas, mas os parâmetros de caminho são inteiros no roteamento; o
+  cliente deve enviar o valor decimal.
+- Operações de administração de grupos SaaS e de políticas de instância
+  permanecem no escopo padrão; o acesso exige administrador da instância
+  no serviço, independentemente do escopo da documentação.
+
 Ver [MCP e IA](MCP-AI.md), [contratos HTTP](API.md) e
 [testes](TESTING.md). Uma especificação válida isoladamente não
 comprova autorização nem equivalência contábil. As suítes de integração,

@@ -20,7 +20,9 @@ use OCP\AppFramework\Http\Attribute\OpenAPI;
 
 /**
  * Explicit JSON administration surface. The service checks instance admin
- * for every operation; Nextcloud delegated group admins cannot call these.
+ * for the administration operations; Nextcloud delegated group admins cannot
+ * call these. The scoped workspace governance lookup instead requires the
+ * viewer role of that workspace.
  *
  * @psalm-import-type LibreFinanceError from ResponseDefinitions
  * @psalm-import-type LibreFinanceGovernanceCapabilities from ResponseDefinitions

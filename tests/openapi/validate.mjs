@@ -99,5 +99,14 @@ const idTypes = (mcpBody.id.oneOf ?? mcpBody.id.anyOf ?? [mcpBody.id])
   .map(schema => schema.type)
 assert(idTypes.includes('string') && idTypes.includes('integer'),
   'MCP protocol requires both JSON-RPC string and integer IDs')
+for (const path of [
+  api + '/spaces/{spaceId}/fiscal-years/{yearId}',
+  api + '/spaces/{spaceId}/fiscal-periods/{periodId}',
+]) {
+  const revision = spec.paths[path]?.delete?.parameters?.find(p => p.name === 'expectedRevision')
+  assert.equal(revision?.required, true, path + ': revision is required')
+  assert.equal(revision.schema.type, 'integer')
+  assert(!Object.hasOwn(revision.schema, 'default'), path + ': no successful default revision')
+}
 console.log('Official OpenAPI 3.0.3 validated:', operations.length, 'operations across',
   Object.keys(spec.paths).length, 'paths,', schemaChecks.length, 'typed output contracts')

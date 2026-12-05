@@ -76,8 +76,8 @@ final class AiController extends ApiController {
      * @param int $spaceId Workspace identifier
      * @param string $from First day of the period (YYYY-MM-DD)
      * @param string $through Last day of the period (YYYY-MM-DD)
-     * @param true $consent Explicit consent to share the previewed aggregates with the provider
-     * @param string $previewHash Required 64-character lowercase hexadecimal hash returned by the preview for the same period
+     * @param true $consent Explicit consent to share the previewed aggregates with the provider; REQUIRED: absent or false is rejected
+     * @param string|null $previewHash REQUIRED 64-character lowercase hexadecimal hash returned by the preview for the same period; absent is rejected as a changed preview
      * @return JSONResponse<Http::STATUS_ACCEPTED, LibreFinanceAiTaskQueued, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY|Http::STATUS_SERVICE_UNAVAILABLE, LibreFinanceError, array{}>
      *
      * 202: Task scheduled
@@ -92,9 +92,9 @@ final class AiController extends ApiController {
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/ai/analyze')]
     public function analyze(int $spaceId, string $from, string $through,
-        bool $consent = false, string $previewHash = ''): JSONResponse {
+        bool $consent = false, ?string $previewHash = null): JSONResponse {
         return $this->respond(fn(): array =>
-            $this->ai->analyze($spaceId, $from, $through, $consent, $previewHash), 202);
+            $this->ai->analyze($spaceId, $from, $through, $consent, $previewHash ?? ''), 202);
     }
 
     /**

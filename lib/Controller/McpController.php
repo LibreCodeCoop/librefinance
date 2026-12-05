@@ -22,6 +22,7 @@ use OCP\IRequest;
 
 /**
  * @psalm-import-type LibreFinanceMcpMessage from ResponseDefinitions
+ * @psalm-import-type LibreFinanceMcpTransportError from ResponseDefinitions
  */
 final class McpController extends Controller {
     public function __construct(string $appName, IRequest $request,
@@ -35,7 +36,8 @@ final class McpController extends Controller {
      *
      * No public/shared-token route, no CSRF opt-out, no tool mutation and no external HTTP dependencies.
      *
-     * The mcp-protocol-version header must equal 2025-06-18. Requests
+     * The mcp-protocol-version header is REQUIRED and must equal 2025-06-18;
+     * a request without it receives HTTP 400 with a null id. Requests
      * are limited to 32768 bytes. The JSON-RPC service validates the raw
      * values and preserves integer and string identifiers without coercion.
      *
@@ -47,7 +49,7 @@ final class McpController extends Controller {
      * @psalm-param string|null $method
      * @param mixed $params Method-specific parameters
      * @psalm-param object|null $params
-     * @return JSONResponse<Http::STATUS_OK|Http::STATUS_BAD_REQUEST|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_REQUEST_ENTITY_TOO_LARGE, LibreFinanceMcpMessage, array{}>|Response<Http::STATUS_ACCEPTED, array{}>
+     * @return JSONResponse<Http::STATUS_OK|Http::STATUS_NOT_FOUND, LibreFinanceMcpMessage, array{}>|JSONResponse<Http::STATUS_BAD_REQUEST|Http::STATUS_FORBIDDEN|Http::STATUS_REQUEST_ENTITY_TOO_LARGE, LibreFinanceMcpTransportError, array{}>|Response<Http::STATUS_ACCEPTED, array{}>
      *
      * 200: JSON-RPC result, or a JSON-RPC error other than method-not-found
      * 202: Notification accepted, empty body

@@ -611,49 +611,6 @@
                     }
                 }
             },
-            "BankImportCounts": {
-                "type": "object",
-                "required": [
-                    "new",
-                    "replayed",
-                    "conflicting"
-                ],
-                "properties": {
-                    "new": {
-                        "type": "integer",
-                        "format": "int64"
-                    },
-                    "replayed": {
-                        "type": "integer",
-                        "format": "int64"
-                    },
-                    "conflicting": {
-                        "type": "integer",
-                        "format": "int64"
-                    }
-                }
-            },
-            "BankImportFileError": {
-                "type": "object",
-                "required": [
-                    "classification",
-                    "code",
-                    "row"
-                ],
-                "properties": {
-                    "classification": {
-                        "type": "string"
-                    },
-                    "code": {
-                        "type": "string"
-                    },
-                    "row": {
-                        "type": "integer",
-                        "format": "int64",
-                        "nullable": true
-                    }
-                }
-            },
             "BankImportPreview": {
                 "type": "object",
                 "required": [
@@ -690,12 +647,27 @@
                         "nullable": true
                     },
                     "counts": {
+                        "type": "object",
                         "nullable": true,
-                        "allOf": [
-                            {
-                                "$ref": "#/components/schemas/BankImportCounts"
+                        "required": [
+                            "new",
+                            "replayed",
+                            "conflicting"
+                        ],
+                        "properties": {
+                            "new": {
+                                "type": "integer",
+                                "format": "int64"
+                            },
+                            "replayed": {
+                                "type": "integer",
+                                "format": "int64"
+                            },
+                            "conflicting": {
+                                "type": "integer",
+                                "format": "int64"
                             }
-                        ]
+                        }
                     },
                     "rows": {
                         "type": "array",
@@ -704,12 +676,26 @@
                         }
                     },
                     "fileError": {
+                        "type": "object",
                         "nullable": true,
-                        "allOf": [
-                            {
-                                "$ref": "#/components/schemas/BankImportFileError"
+                        "required": [
+                            "classification",
+                            "code",
+                            "row"
+                        ],
+                        "properties": {
+                            "classification": {
+                                "type": "string"
+                            },
+                            "code": {
+                                "type": "string"
+                            },
+                            "row": {
+                                "type": "integer",
+                                "format": "int64",
+                                "nullable": true
                             }
-                        ]
+                        }
                     },
                     "ready": {
                         "type": "boolean"
@@ -2273,6 +2259,337 @@
                     },
                     "replayed": {
                         "type": "boolean"
+                    }
+                }
+            },
+            "FiscalLookup": {
+                "type": "object",
+                "required": [
+                    "contractVersion",
+                    "date",
+                    "year",
+                    "period",
+                    "postingEnforcement"
+                ],
+                "properties": {
+                    "contractVersion": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "date": {
+                        "type": "string"
+                    },
+                    "year": {
+                        "type": "object",
+                        "nullable": true,
+                        "required": [
+                            "id",
+                            "spaceId",
+                            "key",
+                            "label",
+                            "startsOn",
+                            "endsOn",
+                            "status",
+                            "revision",
+                            "createdBy",
+                            "createdAt",
+                            "updatedBy",
+                            "updatedAt"
+                        ],
+                        "properties": {
+                            "id": {
+                                "type": "integer",
+                                "format": "int64"
+                            },
+                            "spaceId": {
+                                "type": "integer",
+                                "format": "int64"
+                            },
+                            "key": {
+                                "type": "string"
+                            },
+                            "label": {
+                                "type": "string"
+                            },
+                            "startsOn": {
+                                "type": "string"
+                            },
+                            "endsOn": {
+                                "type": "string"
+                            },
+                            "status": {
+                                "type": "string"
+                            },
+                            "revision": {
+                                "type": "integer",
+                                "format": "int64"
+                            },
+                            "createdBy": {
+                                "type": "string"
+                            },
+                            "createdAt": {
+                                "type": "integer",
+                                "format": "int64"
+                            },
+                            "updatedBy": {
+                                "type": "string"
+                            },
+                            "updatedAt": {
+                                "type": "integer",
+                                "format": "int64"
+                            }
+                        }
+                    },
+                    "period": {
+                        "type": "object",
+                        "nullable": true,
+                        "required": [
+                            "id",
+                            "spaceId",
+                            "yearId",
+                            "key",
+                            "label",
+                            "startsOn",
+                            "endsOn",
+                            "revision",
+                            "createdBy",
+                            "createdAt",
+                            "updatedBy",
+                            "updatedAt"
+                        ],
+                        "properties": {
+                            "id": {
+                                "type": "integer",
+                                "format": "int64"
+                            },
+                            "spaceId": {
+                                "type": "integer",
+                                "format": "int64"
+                            },
+                            "yearId": {
+                                "type": "integer",
+                                "format": "int64"
+                            },
+                            "key": {
+                                "type": "string"
+                            },
+                            "label": {
+                                "type": "string"
+                            },
+                            "startsOn": {
+                                "type": "string"
+                            },
+                            "endsOn": {
+                                "type": "string"
+                            },
+                            "revision": {
+                                "type": "integer",
+                                "format": "int64"
+                            },
+                            "createdBy": {
+                                "type": "string"
+                            },
+                            "createdAt": {
+                                "type": "integer",
+                                "format": "int64"
+                            },
+                            "updatedBy": {
+                                "type": "string"
+                            },
+                            "updatedAt": {
+                                "type": "integer",
+                                "format": "int64"
+                            }
+                        }
+                    },
+                    "postingEnforcement": {
+                        "type": "string"
+                    }
+                }
+            },
+            "FiscalPeriod": {
+                "type": "object",
+                "required": [
+                    "id",
+                    "spaceId",
+                    "yearId",
+                    "key",
+                    "label",
+                    "startsOn",
+                    "endsOn",
+                    "revision",
+                    "createdBy",
+                    "createdAt",
+                    "updatedBy",
+                    "updatedAt"
+                ],
+                "properties": {
+                    "id": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "spaceId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "yearId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "key": {
+                        "type": "string"
+                    },
+                    "label": {
+                        "type": "string"
+                    },
+                    "startsOn": {
+                        "type": "string"
+                    },
+                    "endsOn": {
+                        "type": "string"
+                    },
+                    "revision": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "createdBy": {
+                        "type": "string"
+                    },
+                    "createdAt": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "updatedBy": {
+                        "type": "string"
+                    },
+                    "updatedAt": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                }
+            },
+            "FiscalYear": {
+                "type": "object",
+                "required": [
+                    "id",
+                    "spaceId",
+                    "key",
+                    "label",
+                    "startsOn",
+                    "endsOn",
+                    "status",
+                    "revision",
+                    "createdBy",
+                    "createdAt",
+                    "updatedBy",
+                    "updatedAt"
+                ],
+                "properties": {
+                    "id": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "spaceId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "key": {
+                        "type": "string"
+                    },
+                    "label": {
+                        "type": "string"
+                    },
+                    "startsOn": {
+                        "type": "string"
+                    },
+                    "endsOn": {
+                        "type": "string"
+                    },
+                    "status": {
+                        "type": "string"
+                    },
+                    "revision": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "createdBy": {
+                        "type": "string"
+                    },
+                    "createdAt": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "updatedBy": {
+                        "type": "string"
+                    },
+                    "updatedAt": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "contiguous": {
+                        "type": "boolean"
+                    },
+                    "periods": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/FiscalPeriod"
+                        }
+                    }
+                }
+            },
+            "FiscalYearDeleted": {
+                "type": "object",
+                "required": [
+                    "deleted",
+                    "id"
+                ],
+                "properties": {
+                    "deleted": {
+                        "type": "boolean"
+                    },
+                    "id": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                }
+            },
+            "FiscalYearList": {
+                "type": "object",
+                "required": [
+                    "contractVersion",
+                    "postingEnforcement",
+                    "years",
+                    "nextAfterId"
+                ],
+                "properties": {
+                    "contractVersion": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "postingEnforcement": {
+                        "type": "string"
+                    },
+                    "years": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/FiscalYear"
+                        }
+                    },
+                    "nextAfterId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    }
+                }
+            },
+            "FiscalYearResult": {
+                "type": "object",
+                "required": [
+                    "year"
+                ],
+                "properties": {
+                    "year": {
+                        "$ref": "#/components/schemas/FiscalYear"
                     }
                 }
             },
@@ -4281,22 +4598,6 @@
                     }
                 }
             },
-            "LedgerCursor": {
-                "type": "object",
-                "required": [
-                    "afterDate",
-                    "afterId"
-                ],
-                "properties": {
-                    "afterDate": {
-                        "type": "string"
-                    },
-                    "afterId": {
-                        "type": "integer",
-                        "format": "int64"
-                    }
-                }
-            },
             "LedgerJournal": {
                 "type": "object",
                 "required": [
@@ -4390,12 +4691,21 @@
                         }
                     },
                     "nextCursor": {
+                        "type": "object",
                         "nullable": true,
-                        "allOf": [
-                            {
-                                "$ref": "#/components/schemas/LedgerCursor"
+                        "required": [
+                            "afterDate",
+                            "afterId"
+                        ],
+                        "properties": {
+                            "afterDate": {
+                                "type": "string"
+                            },
+                            "afterId": {
+                                "type": "integer",
+                                "format": "int64"
                             }
-                        ]
+                        }
                     }
                 }
             },
@@ -4522,6 +4832,28 @@
                     "result": {
                         "type": "object",
                         "additionalProperties": true
+                    },
+                    "error": {
+                        "$ref": "#/components/schemas/McpErrorObject"
+                    }
+                }
+            },
+            "McpTransportError": {
+                "type": "object",
+                "required": [
+                    "jsonrpc",
+                    "id",
+                    "error"
+                ],
+                "properties": {
+                    "jsonrpc": {
+                        "type": "string",
+                        "enum": [
+                            "2.0"
+                        ]
+                    },
+                    "id": {
+                        "nullable": true
                     },
                     "error": {
                         "$ref": "#/components/schemas/McpErrorObject"
@@ -8321,12 +8653,13 @@
                                         "enum": [
                                             true
                                         ],
-                                        "description": "Explicit consent to share the previewed aggregates with the provider"
+                                        "description": "Explicit consent to share the previewed aggregates with the provider; REQUIRED: absent or false is rejected"
                                     },
                                     "previewHash": {
                                         "type": "string",
-                                        "default": "",
-                                        "description": "Required 64-character lowercase hexadecimal hash returned by the preview for the same period"
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "REQUIRED 64-character lowercase hexadecimal hash returned by the preview for the same period; absent is rejected as a changed preview"
                                     }
                                 }
                             }
@@ -13417,7 +13750,7 @@
                                         "format": "int64",
                                         "nullable": true,
                                         "default": null,
-                                        "description": "Parent value ID in the same definition (a decimal string is also accepted on the wire), or null for top level"
+                                        "description": "Parent value ID in the same definition, or null for top level (the server also accepts the decimal string returned by the API)"
                                     },
                                     "effectiveFrom": {
                                         "type": "string",
@@ -13744,7 +14077,7 @@
                                         "format": "int64",
                                         "nullable": true,
                                         "default": null,
-                                        "description": "New parent value ID (a decimal string is also accepted on the wire), or null for top level"
+                                        "description": "New parent value ID, or null for top level (the server also accepts the decimal string returned by the API); omit the field to keep the current parent"
                                     }
                                 }
                             }
@@ -14806,10 +15139,7 @@
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "type": "object",
-                                    "additionalProperties": {
-                                        "type": "object"
-                                    }
+                                    "$ref": "#/components/schemas/FiscalYearList"
                                 }
                             }
                         }
@@ -14957,10 +15287,7 @@
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "type": "object",
-                                    "additionalProperties": {
-                                        "type": "object"
-                                    }
+                                    "$ref": "#/components/schemas/FiscalYearResult"
                                 }
                             }
                         }
@@ -15121,10 +15448,7 @@
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "type": "object",
-                                    "additionalProperties": {
-                                        "type": "object"
-                                    }
+                                    "$ref": "#/components/schemas/FiscalYearResult"
                                 }
                             }
                         }
@@ -15234,11 +15558,11 @@
                     {
                         "name": "expectedRevision",
                         "in": "query",
-                        "description": "Revision the client last read",
+                        "description": "Required revision the client last read (at least 1); omitting it or sending a non-positive value returns 422 invalid_revision",
+                        "required": true,
                         "schema": {
                             "type": "integer",
-                            "format": "int64",
-                            "default": 0
+                            "format": "int64"
                         }
                     },
                     {
@@ -15258,10 +15582,7 @@
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "type": "object",
-                                    "additionalProperties": {
-                                        "type": "object"
-                                    }
+                                    "$ref": "#/components/schemas/FiscalYearDeleted"
                                 }
                             }
                         }
@@ -15407,10 +15728,7 @@
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "type": "object",
-                                    "additionalProperties": {
-                                        "type": "object"
-                                    }
+                                    "$ref": "#/components/schemas/FiscalYearResult"
                                 }
                             }
                         }
@@ -15556,10 +15874,7 @@
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "type": "object",
-                                    "additionalProperties": {
-                                        "type": "object"
-                                    }
+                                    "$ref": "#/components/schemas/FiscalYearResult"
                                 }
                             }
                         }
@@ -15725,10 +16040,7 @@
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "type": "object",
-                                    "additionalProperties": {
-                                        "type": "object"
-                                    }
+                                    "$ref": "#/components/schemas/FiscalYearResult"
                                 }
                             }
                         }
@@ -15853,10 +16165,7 @@
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "type": "object",
-                                    "additionalProperties": {
-                                        "type": "object"
-                                    }
+                                    "$ref": "#/components/schemas/FiscalLookup"
                                 }
                             }
                         }
@@ -16017,10 +16326,7 @@
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "type": "object",
-                                    "additionalProperties": {
-                                        "type": "object"
-                                    }
+                                    "$ref": "#/components/schemas/FiscalYearResult"
                                 }
                             }
                         }
@@ -16130,11 +16436,11 @@
                     {
                         "name": "expectedRevision",
                         "in": "query",
-                        "description": "Revision the client last read",
+                        "description": "Required revision the client last read (at least 1); omitting it or sending a non-positive value returns 422 invalid_revision",
+                        "required": true,
                         "schema": {
                             "type": "integer",
-                            "format": "int64",
-                            "default": 0
+                            "format": "int64"
                         }
                     },
                     {
@@ -16154,10 +16460,7 @@
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "type": "object",
-                                    "additionalProperties": {
-                                        "type": "object"
-                                    }
+                                    "$ref": "#/components/schemas/FiscalYearResult"
                                 }
                             }
                         }
@@ -18875,22 +19178,28 @@
                                         "description": "Custom-field values keyed by field identifier"
                                     },
                                     "unitCode": {
-                                        "type": "object",
+                                        "type": "string",
+                                        "nullable": true,
                                         "default": null,
                                         "description": "Optional unit code (string, null clears)"
                                     },
                                     "unitLabel": {
-                                        "type": "object",
+                                        "type": "string",
+                                        "nullable": true,
                                         "default": null,
                                         "description": "Optional unit label (string, null clears)"
                                     },
                                     "salePriceMinor": {
-                                        "type": "object",
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "nullable": true,
                                         "default": null,
                                         "description": "Optional sale price in minor units (integer, null clears, 0 means free)"
                                     },
                                     "purchasePriceMinor": {
-                                        "type": "object",
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "nullable": true,
                                         "default": null,
                                         "description": "Optional purchase price in minor units (integer, null clears, 0 means free)"
                                     }
@@ -19063,22 +19372,28 @@
                                         "description": "Custom-field values keyed by field identifier"
                                     },
                                     "unitCode": {
-                                        "type": "object",
+                                        "type": "string",
+                                        "nullable": true,
                                         "default": null,
                                         "description": "Optional unit code (string, null clears)"
                                     },
                                     "unitLabel": {
-                                        "type": "object",
+                                        "type": "string",
+                                        "nullable": true,
                                         "default": null,
                                         "description": "Optional unit label (string, null clears)"
                                     },
                                     "salePriceMinor": {
-                                        "type": "object",
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "nullable": true,
                                         "default": null,
                                         "description": "Optional sale price in minor units (integer, null clears, 0 means free)"
                                     },
                                     "purchasePriceMinor": {
-                                        "type": "object",
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "nullable": true,
                                         "default": null,
                                         "description": "Optional purchase price in minor units (integer, null clears, 0 means free)"
                                     }
@@ -19639,7 +19954,7 @@
             "post": {
                 "operationId": "mcp-handle",
                 "summary": "Authenticated read-only JSON-RPC/MCP entry point",
-                "description": "No public/shared-token route, no CSRF opt-out, no tool mutation and no external HTTP dependencies.\nThe mcp-protocol-version header must equal 2025-06-18. Requests are limited to 32768 bytes. The JSON-RPC service validates the raw values and preserves integer and string identifiers without coercion.",
+                "description": "No public/shared-token route, no CSRF opt-out, no tool mutation and no external HTTP dependencies.\nThe mcp-protocol-version header is REQUIRED and must equal 2025-06-18; a request without it receives HTTP 400 with a null id. Requests are limited to 32768 bytes. The JSON-RPC service validates the raw values and preserves integer and string identifiers without coercion.",
                 "tags": [
                     "mcp"
                 ],
@@ -19746,26 +20061,6 @@
                             }
                         }
                     },
-                    "400": {
-                        "description": "Unsupported protocol version or invalid request",
-                        "content": {
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/McpMessage"
-                                }
-                            }
-                        }
-                    },
-                    "403": {
-                        "description": "Origin not permitted",
-                        "content": {
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/McpMessage"
-                                }
-                            }
-                        }
-                    },
                     "404": {
                         "description": "JSON-RPC method not found",
                         "content": {
@@ -19776,12 +20071,32 @@
                             }
                         }
                     },
+                    "400": {
+                        "description": "Unsupported protocol version or invalid request",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/McpTransportError"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Origin not permitted",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/McpTransportError"
+                                }
+                            }
+                        }
+                    },
                     "413": {
                         "description": "Request too large",
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/McpMessage"
+                                    "$ref": "#/components/schemas/McpTransportError"
                                 }
                             }
                         }
@@ -31882,7 +32197,7 @@
         },
         {
             "name": "governance",
-            "description": "Explicit JSON administration surface. The service checks instance admin for every operation; Nextcloud delegated group admins cannot call these."
+            "description": "Explicit JSON administration surface. The service checks instance admin for the administration operations; Nextcloud delegated group admins cannot call these. The scoped workspace governance lookup instead requires the viewer role of that workspace."
         },
         {
             "name": "inventory",

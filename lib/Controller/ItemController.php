@@ -67,9 +67,13 @@ final class ItemController extends ApiController {
      * @param ?string $description Optional description
      * @param LibreFinanceCustomValues $customFields Custom-field values keyed by field identifier
      * @param mixed $unitCode Optional unit code (string, null clears)
+     * @psalm-param string|null $unitCode
      * @param mixed $unitLabel Optional unit label (string, null clears)
+     * @psalm-param string|null $unitLabel
      * @param mixed $salePriceMinor Optional sale price in minor units (integer, null clears, 0 means free)
+     * @psalm-param int|null $salePriceMinor
      * @param mixed $purchasePriceMinor Optional purchase price in minor units (integer, null clears, 0 means free)
+     * @psalm-param int|null $purchasePriceMinor
      * @return JSONResponse<Http::STATUS_CREATED, LibreFinanceItem, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 201: Item created
@@ -107,9 +111,13 @@ final class ItemController extends ApiController {
      * @param bool $active Whether the item stays active
      * @param LibreFinanceCustomValues $customFields Custom-field values keyed by field identifier
      * @param mixed $unitCode Optional unit code (string, null clears)
+     * @psalm-param string|null $unitCode
      * @param mixed $unitLabel Optional unit label (string, null clears)
+     * @psalm-param string|null $unitLabel
      * @param mixed $salePriceMinor Optional sale price in minor units (integer, null clears, 0 means free)
+     * @psalm-param int|null $salePriceMinor
      * @param mixed $purchasePriceMinor Optional purchase price in minor units (integer, null clears, 0 means free)
+     * @psalm-param int|null $purchasePriceMinor
      * @return JSONResponse<Http::STATUS_OK, LibreFinanceItem, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 200: Item updated
