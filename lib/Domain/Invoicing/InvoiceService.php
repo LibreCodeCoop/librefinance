@@ -698,6 +698,9 @@ final class InvoiceService {
             $inv=$this->find($spaceId,$invoiceId);
             if(!$inv){throw new DomainException('invoice_not_found');}
             if($inv['status']!=='draft'){throw new DomainException('invoice_not_draft');}
+            if((string)$inv['currency']!==$this->finance->currency($spaceId,self::MODULE)){
+                throw new DomainException('invoice_currency_mismatch');
+            }
             if($expectedVersion!==null&&$expectedVersion!==(int)$inv['version']){
                 throw new DomainException('invoice_concurrent_change');
             }
@@ -729,7 +732,11 @@ final class InvoiceService {
             $amount=(int)$inv['paid_minor']+$amountMinor;
             if($amount>(int)$inv['total_minor']){throw new DomainException('invoice_overpayment');}
             $signed=$inv['kind']==='invoice'?$amountMinor:-$amountMinor;
-            $this->finance->reserveBankAccountsForWrite($spaceId, self::MODULE, [$bankAccountId]);
+            $bankCurrencies=$this->finance->reserveBankAccountsForWrite($spaceId, self::MODULE, [$bankAccountId]);
+            if(($bankCurrencies[$bankAccountId]??null)!==(string)$inv['currency']
+                ||(string)$inv['currency']!==$this->finance->currency($spaceId,self::MODULE)){
+                throw new DomainException('payment_currency_mismatch');
+            }
             $this->finance->journalContainsBankPosting($spaceId,self::MODULE,
                 $bankAccountId,$journalId,$signed);
             $this->finance->claimJournal($spaceId, self::MODULE, $journalId,

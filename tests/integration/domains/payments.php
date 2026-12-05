@@ -231,4 +231,126 @@ $t->checkModule('invoice-linked title cannot use standalone payment API',
             'GET', $base.'/invoices/'.$invoiceId, null, 200)['obligationId']
         .'/cash-payments', $manualPayment, 409,
     static fn(array $r):bool=>($r['error']??null)==='invoice_payment_via_allocation');
+
+// Currency coherence: a bank account in a unit other than the document and
+// ledger currency (synthetic JPY, scale 0) must be denied before any effect.
+$writer = \OC::$server->get(\OCA\LibreFinance\Service\WriteService::class);
+$dbc = \OC::$server->get(\OCP\IDBConnection::class);
+$writer->insert('lf_accounts', ['space_id'=>$id,'code'=>'JPYB-'.strtoupper($tag),
+    'name'=>'Synthetic JPY bank','class'=>'asset','currency'=>'JPY','is_bank'=>1,'active'=>1]);
+$jpyBank = (int)$dbc->lastInsertId('*PREFIX*lf_accounts');
+$mismatch = $t->checkModule('prepare obligation for currency mismatch negatives', $a, $oblig,
+    'POST', $base.'/obligations', [
+        'kind'=>'payable','description'=>'Synthetic currency coherence bill',
+        'reference'=>'CCOH-'.$tag,'amountMinor'=>5000,
+        'issuedOn'=>$date,'dueOn'=>'2026-12-21',
+    ], 201);
+$mismatchId = (int)$mismatch['id'];
+$journalsBeforeMismatch = $t->check('count journals before currency mismatch', $a, 'GET',
+    $base.'/journals', null, 200);
+$t->checkModule('bank account in another currency cannot pay an obligation', $a, $oblig,
+    'POST', $base.'/obligations/'.$mismatchId.'/cash-payments', [
+        'bankAccountId'=>$jpyBank,'counterAccountId'=>$chart['5000'],
+        'amountMinor'=>1000,'paidOn'=>$date,'operationKey'=>'workflow:ccoh1:'.$tag,
+    ], 422, static fn(array $r):bool=>($r['error']??null)==='payment_currency_mismatch');
+$t->checkModule('bank account in another currency cannot link an existing journal', $a, $oblig,
+    'POST', $base.'/obligations/'.$mismatchId.'/existing-journal-payments', [
+        'bankAccountId'=>$jpyBank,'journalId'=>(int)$previous['id'],
+        'amountMinor'=>1000,'paidOn'=>$date,'operationKey'=>'workflow:ccoh2:'.$tag,
+    ], 422, static fn(array $r):bool=>($r['error']??null)==='payment_currency_mismatch');
+$t->checkModule('currency mismatch leaves the obligation unpaid', $a, $oblig,
+    'GET', $base.'/obligations/'.$mismatchId, null, 200,
+    static fn(array $r):bool=>($r['obligation']['paid_minor']??null)===0
+        && ($r['obligation']['status']??null)==='open');
+$t->check('currency mismatch posts no journal', $a, 'GET', $base.'/journals', null, 200,
+    static fn(array $r):bool=>count($r['journals']??[])
+        ===count($journalsBeforeMismatch['journals']??[]));
+$billMismatch = $t->checkModule('create bill for currency mismatch', $a, $app, 'POST',
+    $base.'/invoices', array_replace($baseDoc,['number'=>'CCB-'.$tag,'kind'=>'bill']), 201);
+$t->checkModule('issue bill for currency mismatch', $a, $app, 'POST',
+    $base.'/invoices/'.(int)$billMismatch['id'].'/issue', [], 200);
+$t->checkModule('bank account in another currency cannot pay a bill', $a, $app, 'POST',
+    $base.'/invoices/'.(int)$billMismatch['id'].'/cash-payments', [
+        'bankAccountId'=>$jpyBank,'counterAccountId'=>$chart['5000'],
+        'amountMinor'=>1000,'paidOn'=>$date,'operationKey'=>'workflow:ccoh3:'.$tag,
+    ], 422, static fn(array $r):bool=>($r['error']??null)==='payment_currency_mismatch');
+
+// Explicit precision: synthetic qualified books at scale 0 (JPY) and scale 3
+// (KWD). The space and its whole chart are retargeted directly in the
+// database (activation of new workspace currencies is out of scope), then the
+// ordinary HTTP workflows run with independently calculated exact amounts.
+foreach (['JPY'=>0, 'KWD'=>3] as $unit=>$scale) {
+    $sp = $t->check('create synthetic '.$unit.' scale-'.$scale.' book', $a, 'POST', '/spaces',
+        ['name'=>'Synthetic '.$unit.' precision '.$tag,'kind'=>'organization','currency'=>'BRL'], 201);
+    $sid = (int)$sp['id'];
+    $sb = '/spaces/'.$sid;
+    $uq = $dbc->getQueryBuilder();
+    $uq->update('lf_accounts')->set('currency', $uq->createNamedParameter($unit))
+        ->where($uq->expr()->eq('space_id', $uq->createNamedParameter($sid, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+        ->executeStatement();
+    $uq = $dbc->getQueryBuilder();
+    $uq->update('lf_spaces')->set('currency', $uq->createNamedParameter($unit))
+        ->where($uq->expr()->eq('id', $uq->createNamedParameter($sid, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+        ->executeStatement();
+    $ch = [];
+    foreach ($t->check('read '.$unit.' chart', $a, 'GET', $sb.'/accounts', null, 200)['accounts'] as $row) {
+        $ch[$row['code']] = (int)$row['id'];
+    }
+    // Bill: 3 x 333 minor units, no tax => exactly 999 (0.999 at scale 3).
+    $ct = $t->check('create '.$unit.' supplier', $a, 'POST', $sb.'/contacts',
+        ['name'=>'Synthetic supplier '.$unit,'kind'=>'both'], 201);
+    $doc = ['contactId'=>(int)$ct['id'],'issueOn'=>$date,'dueOn'=>'2026-12-21','country'=>'BR',
+        'lines'=>[['description'=>'Synthetic goods','quantity'=>3,'unitPriceMinor'=>333,'taxRuleId'=>null]]];
+    $bl = $t->checkModule('create '.$unit.' bill', $a, $app, 'POST', $sb.'/invoices',
+        $doc+['number'=>'P'.$unit.'-'.$tag,'kind'=>'bill'], 201);
+    $blId = (int)$bl['id'];
+    $t->checkModule('issue '.$unit.' bill', $a, $app, 'POST', $sb.'/invoices/'.$blId.'/issue', [], 200);
+    $blPath = $sb.'/invoices/'.$blId.'/cash-payments';
+    $blPay = ['bankAccountId'=>$ch['1000'],'counterAccountId'=>$ch['5000'],
+        'amountMinor'=>400,'paidOn'=>$date,'operationKey'=>'scale:bill1:'.$unit.':'.$tag];
+    $t->checkModule($unit.' bill first partial payment', $a, $app, 'POST', $blPath, $blPay, 201);
+    $t->checkModule($unit.' bill partial leaves exact remainder 599', $a, $app, 'GET',
+        $sb.'/invoices/'.$blId, null, 200, static fn(array $r):bool=>
+            (int)($r['invoice']['total_minor']??0)===999
+            && (int)($r['invoice']['paid_minor']??0)===400
+            && ($r['invoice']['status']??null)==='partially_paid'
+            && ($r['invoice']['currency']??null)===$unit);
+    $t->checkModule($unit.' bill overpayment by one minor unit is denied', $a, $app, 'POST',
+        $blPath, array_replace($blPay,['amountMinor'=>600,'operationKey'=>'scale:bill2:'.$unit.':'.$tag]), 409,
+        static fn(array $r):bool=>($r['error']??null)==='invoice_overpayment');
+    $t->checkModule($unit.' bill exact remainder closes at zero', $a, $app, 'POST', $blPath,
+        array_replace($blPay,['amountMinor'=>599,'operationKey'=>'scale:bill3:'.$unit.':'.$tag]), 201);
+    $t->checkModule($unit.' bill is paid with zero balance', $a, $app, 'GET', $sb.'/invoices/'.$blId,
+        null, 200, static fn(array $r):bool=>
+            (int)($r['invoice']['paid_minor']??0)===999 && ($r['invoice']['status']??null)==='paid');
+    $t->checkModule($unit.' bill allocations are the two exact amounts', $a, $app, 'GET',
+        $sb.'/invoices/'.$blId, null, 200, static fn(array $r):bool=>
+            array_map('intval', array_column($r['allocations']??[], 'amount_minor')) === [400, 599]
+            || array_map('intval', array_column($r['allocations']??[], 'amount_minor')) === [599, 400]);
+
+    // Standalone obligation 10000 minor, paid 4000 + 6000.
+    $ob = $t->checkModule('create '.$unit.' obligation', $a, $oblig, 'POST', $sb.'/obligations', [
+        'kind'=>'payable','description'=>'Synthetic precision bill','reference'=>'PREC-'.$unit.'-'.$tag,
+        'amountMinor'=>10000,'issuedOn'=>$date,'dueOn'=>'2026-12-21'], 201);
+    $obPath = $sb.'/obligations/'.(int)$ob['id'].'/cash-payments';
+    $obPay = ['bankAccountId'=>$ch['1000'],'counterAccountId'=>$ch['5000'],
+        'amountMinor'=>4000,'paidOn'=>$date,'operationKey'=>'scale:ob1:'.$unit.':'.$tag];
+    $firstOb = $t->checkModule($unit.' obligation first partial payment', $a, $oblig, 'POST', $obPath, $obPay, 201);
+    $t->checkModule($unit.' obligation partial payment replays idempotently', $a, $oblig, 'POST', $obPath,
+        $obPay, 201, static fn(array $r):bool=>($r['replayed']??null)===true
+            && (int)($r['journalId']??0)===(int)$firstOb['journalId']);
+    $t->checkModule($unit.' obligation overpayment is denied', $a, $oblig, 'POST', $obPath,
+        array_replace($obPay,['amountMinor'=>6001,'operationKey'=>'scale:ob2:'.$unit.':'.$tag]), 409);
+    $t->check($unit.' settled journal cannot be silently reversed', $a, 'POST',
+        $sb.'/journals/'.(int)$firstOb['journalId'].'/reverse', [], 409);
+    $t->checkModule($unit.' obligation remainder settles at zero', $a, $oblig, 'POST', $obPath,
+        array_replace($obPay,['amountMinor'=>6000,'operationKey'=>'scale:ob3:'.$unit.':'.$tag]), 201);
+    $t->checkModule($unit.' obligation final state is exact', $a, $oblig, 'GET',
+        $sb.'/obligations/'.(int)$ob['id'], null, 200, static fn(array $r):bool=>
+            ($r['obligation']['paid_minor']??null)===10000
+            && ($r['obligation']['status']??null)==='settled'
+            && ($r['obligation']['currency']??null)===$unit);
+    $t->checkModule('other user cannot pay in the '.$unit.' book', $b, $oblig, 'POST', $obPath,
+        array_replace($obPay,['operationKey'=>'scale:ob4:'.$unit.':'.$tag]), 404);
+}
 $t->finish();
