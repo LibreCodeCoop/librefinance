@@ -5,6 +5,7 @@
  */
 declare(strict_types=1);
 
+require_once dirname(__DIR__, 5) . '/lib/base.php';
 require_once dirname(__DIR__) . '/TestHarness.php';
 
 use LibreFinance\Tests\Integration\TestHarness;
@@ -199,7 +200,6 @@ $t->record('exported ledger total agrees with ledger, trial balance and filtered
 // created in-process exactly like tests/integration/advanced.php; workspace
 // creation stays BRL-only. Hand calculation: 5000 JPY at 0.0345 = 172.50 BRL
 // (17250 minor); -12.345 KWD at 15.80 = -195.051 BRL, rounded to -19505 minor.
-require_once dirname(__DIR__, 5) . '/lib/base.php';
 \OC_App::loadApp('librefinance');
 $scaleDb = \OC::$server->get(IDBConnection::class);
 $scaleWriter = \OC::$server->get(WriteService::class);
