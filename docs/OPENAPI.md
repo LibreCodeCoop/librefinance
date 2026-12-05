@@ -81,7 +81,8 @@ em execução:
   nullable sem tipo: o extrator não gera uma restrição somente-nula (enum
   [null]) a partir de um tipo PHP. A definição de origem permanece id: null;
   a suíte HTTP verifica o identificador explicitamente nulo em erros 400 e
-  413. O id comum das respostas MCP não muda (inteiro ou string).
+  413. O id das respostas MCP comuns é inteiro ou string, ou null nos erros
+  de requisição inválida (por exemplo id booleano), como descrito acima.
 - previewHash e consent de ai/analyze são obrigatórios na prática: a ausência
   produz 409 ai_preview_changed ou 422. O extrator os marca como opcionais
   porque a assinatura mantém valores padrão, preservando as respostas.

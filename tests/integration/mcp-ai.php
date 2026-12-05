@@ -34,7 +34,8 @@ $t->check('MCP preserves an integer JSON-RPC identifier', $a, 'POST', '/mcp',
     static fn(array $v): bool => ($v['id'] ?? null) === 7 && isset($v['result']));
 $t->check('MCP rejects a boolean identifier without coercing it', $a, 'POST', '/mcp',
     ['jsonrpc' => '2.0', 'id' => true, 'method' => 'ping'], 200,
-    static fn(array $v): bool => ($v['error']['code'] ?? null) === -32600);
+    static fn(array $v): bool => ($v['error']['code'] ?? null) === -32600
+        && array_key_exists('id', $v) && $v['id'] === null);
 $t->check('MCP rejects a request without its identifier', $a, 'POST', '/mcp',
     ['jsonrpc' => '2.0', 'method' => 'ping'], 200,
     static fn(array $v): bool => ($v['error']['code'] ?? null) === -32600);
