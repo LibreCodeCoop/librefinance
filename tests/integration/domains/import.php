@@ -557,6 +557,105 @@ $t->record('scale snapshot note states non-BRL activation is not qualified',
     && str_contains($scaleSnapshots['note'], 'not qualified'),
     'diagnostic note withholds qualification');
 
+// Same-currency differences in retargeted synthetic books (space functional
+// currency JPY scale 0 and KWD scale 3). The ledger balance is in the space
+// currency, so a snapshot in that same verified currency is comparable.
+//   JPY: source 5000, ledger 4200, difference 800.
+//   KWD: source -12345, ledger -10000, difference -2345.
+foreach ([
+    ['JPY', 0, 5000, 4200, 800, 'USD'],
+    ['KWD', 3, -12345, -10000, -2345, 'USD'],
+] as [$unit, $unitScale, $unitSource, $unitLedger, $unitDiff, $otherUnit]) {
+    $unitSpace = $t->check('create synthetic ' . $unit . ' source-control book', $a, 'POST', '/spaces',
+        ['name' => 'Synthetic ' . $unit . ' source control ' . $tag, 'kind' => 'organization', 'currency' => 'BRL'], 201);
+    $unitId = (int)$unitSpace['id'];
+    $unitBase = '/spaces/' . $unitId;
+    foreach (['lf_accounts' => 'space_id', 'lf_spaces' => 'id'] as $unitTable => $unitColumn) {
+        $uq = $scaleDb->getQueryBuilder();
+        $uq->update($unitTable)->set('currency', $uq->createNamedParameter($unit))
+            ->where($uq->expr()->eq($unitColumn, $uq->createNamedParameter($unitId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+            ->executeStatement();
+    }
+    $unitRevenue = 0;
+    foreach ($t->check('read ' . $unit . ' source-control chart', $a, 'GET', $unitBase . '/accounts', null, 200)['accounts'] as $row) {
+        if ((string)$row['code'] === '4000') { $unitRevenue = (int)$row['id']; }
+    }
+    $unitCompany = 'unit-ctl-' . strtolower($unit) . '-' . $tag;
+    $unitAccount = static function (string $code) use ($scaleWriter, $scaleDb, $unitId, $unit): int {
+        $scaleWriter->insert('lf_accounts', ['space_id' => $unitId, 'code' => $code,
+            'name' => 'Synthetic ' . $unit . ' bank', 'class' => 'asset',
+            'currency' => $unit, 'is_bank' => 1, 'active' => 1]);
+        return (int)$scaleDb->lastInsertId('*PREFIX*lf_accounts');
+    };
+    $unitMap = static function (string $sourceId, int $target) use ($scaleDb, $unitId, $unitCompany, $a): void {
+        $q = $scaleDb->getQueryBuilder();
+        $q->insert('lfm_records')->values([
+            'space_id' => $q->createNamedParameter($unitId),
+            'source_system' => $q->createNamedParameter('generic'),
+            'source_company_id' => $q->createNamedParameter($unitCompany),
+            'record_kind' => $q->createNamedParameter('account'),
+            'source_record_id' => $q->createNamedParameter($sourceId),
+            'target_id' => $q->createNamedParameter($target),
+            'payload_hash' => $q->createNamedParameter(str_repeat('b', 64)),
+            'created_by' => $q->createNamedParameter($a),
+            'created_at' => $q->createNamedParameter(time()),
+        ])->executeStatement();
+    };
+    $unitOrigin = static function (int $target, string $currency, int $current) use ($scaleDb, $unitId): void {
+        $q = $scaleDb->getQueryBuilder();
+        $q->insert('lfm_liquid_origins')->values([
+            'space_id' => $q->createNamedParameter($unitId),
+            'target_account_id' => $q->createNamedParameter($target),
+            'kind' => $q->createNamedParameter('bank'),
+            'currency' => $q->createNamedParameter($currency),
+            'opening_balance_minor' => $q->createNamedParameter(0),
+            'current_balance_minor' => $q->createNamedParameter($current),
+            'balance_as_of' => $q->createNamedParameter('2026-11-20'),
+            'created_at' => $q->createNamedParameter(time()),
+        ])->executeStatement();
+    };
+    $unitMain = $unitAccount('U1-' . $unit . '-' . strtoupper($tag));
+    $unitForeign = $unitAccount('U2-' . $unit . '-' . strtoupper($tag));
+    $unitEmpty = $unitAccount('U3-' . $unit . '-' . strtoupper($tag));
+    $unitBare = $unitAccount('U4-' . $unit . '-' . strtoupper($tag));
+    $unitMap('u-main', $unitMain); $unitOrigin($unitMain, $unit, $unitSource);
+    $unitMap('u-foreign', $unitForeign); $unitOrigin($unitForeign, $otherUnit, 777);
+    $unitMap('u-empty', $unitEmpty); $unitOrigin($unitEmpty, $unit, 0);
+    $unitMap('u-nosnap', $unitBare);
+    $scaleLedger->postJournal($unitId, '2026-11-20', 'Synthetic ' . $unit . ' source control', 'unitctl:' . $tag . ':' . $unit, [
+        ['accountId' => $unitMain, 'functionalMinor' => $unitLedger, 'kind' => 'conversion'],
+        ['accountId' => $unitRevenue, 'functionalMinor' => -$unitLedger, 'kind' => 'conversion'],
+    ]);
+    $unitView = $t->checkModule($unit . ' source snapshots are readable over HTTP', $a, $app, 'GET',
+        $unitBase . '/source-accounts?sourceCompanyId=' . $unitCompany, null, 200,
+        static fn(array $v): bool => count($v['accounts'] ?? []) === 4);
+    $unitRows = [];
+    foreach ($unitView['accounts'] as $row) { $unitRows[$row['sourceId']] = $row; }
+    $t->record($unit . ' scale ' . $unitScale . ' same-currency difference matches hand calculation',
+        $unitRows['u-main']['currency'] === $unit
+        && $unitRows['u-main']['currencyPrecision'] === $unitScale
+        && $unitRows['u-main']['currencyScaleVerified'] === true
+        && $unitRows['u-main']['sourceCurrentBalanceMinor'] === $unitSource
+        && $unitRows['u-main']['ledgerBalanceMinor'] === $unitLedger
+        && $unitRows['u-main']['unreconciledDifferenceMinor'] === $unitDiff
+        && $unitRows['u-main']['balanceReconciled'] === false,
+        $unitSource . ' - ' . $unitLedger . ' = ' . $unitDiff);
+    $t->record($unit . ' book: unlike-currency snapshot difference is null',
+        $unitRows['u-foreign']['sourceCurrency'] === $otherUnit
+        && $unitRows['u-foreign']['currencyScaleVerified'] === false
+        && $unitRows['u-foreign']['unreconciledDifferenceMinor'] === null,
+        $otherUnit . ' snapshot on a ' . $unit . ' account is never subtracted');
+    $t->record($unit . ' book: zero ledger balance gives 0 difference, not null',
+        $unitRows['u-empty']['ledgerBalanceMinor'] === 0
+        && $unitRows['u-empty']['unreconciledDifferenceMinor'] === 0,
+        'matching zero snapshot and zero ledger');
+    $t->record($unit . ' book: missing snapshot gives null difference',
+        $unitRows['u-nosnap']['integrity'] === 'missing_target_or_snapshot'
+        && $unitRows['u-nosnap']['ledgerBalanceMinor'] === null
+        && $unitRows['u-nosnap']['unreconciledDifferenceMinor'] === null,
+        'missing evidence is null, not zero');
+}
+
 $pageFixture = [
     'format' => 'librefinance.normalized.v1',
     'source' => ['system' => 'generic', 'companyId' => 'pages-' . $tag],

@@ -223,6 +223,47 @@ $t->record('typed result equals asset total and infers no conversion',
     $typedResult['resultMinor'] === 7745 && !array_key_exists('convertedMinor', $typedResult)
     && !array_key_exists('rate', $typedResult),
     'JPY 5000 (scale 0) and KWD 12.345 (scale 3) enter only as posted BRL minor 17250 / 19505');
+// Same-currency books retargeted to JPY (scale 0) and KWD (scale 3) like
+// payments.php. Hand calculation (minor): receipt 12345, expense 2345 on cash
+// 1000: revenue 12345, expense 2345, result 10000, asset total 10000.
+foreach (['JPY' => 0, 'KWD' => 3] as $unit => $unitScale) {
+    $us = $t->check('create synthetic ' . $unit . ' saved-report book', $a, 'POST', '/spaces',
+        ['name' => 'Synthetic ' . $unit . ' saved ' . $tag, 'kind' => 'organization', 'currency' => 'BRL'], 201);
+    $uid = (int)$us['id'];
+    $ub = '/spaces/' . $uid;
+    foreach (['lf_accounts' => 'space_id', 'lf_spaces' => 'id'] as $uTable => $uColumn) {
+        $uq = $typedDb->getQueryBuilder();
+        $uq->update($uTable)->set('currency', $uq->createNamedParameter($unit))
+            ->where($uq->expr()->eq($uColumn, $uq->createNamedParameter($uid, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+            ->executeStatement();
+    }
+    $uIds = [];
+    foreach ($t->check('read ' . $unit . ' chart', $a, 'GET', $ub . '/accounts', null, 200)['accounts'] as $row) {
+        $uIds[(string)$row['code']] = (int)$row['id'];
+    }
+    foreach ([['receipt', $uIds['1000'], $uIds['4000'], 12345], ['expense', $uIds['5000'], $uIds['1000'], 2345]] as [$k, $d, $c, $m]) {
+        $t->check('post ' . $unit . ' journal ' . $k, $a, 'POST', $ub . '/journals',
+            ['debitId' => $d, 'creditId' => $c, 'amountMinor' => $m, 'date' => '2026-11-10',
+                'memo' => 'Synthetic ' . $unit . ' ' . $k, 'externalKey' => 'saved:' . $tag . ':' . $unit . ':' . $k], 201);
+    }
+    $t->checkModule($unit . ' profit and loss equals hand-computed result at scale ' . $unitScale, $a, $app, 'GET',
+        $ub . '/profit-loss?from=2026-11-01&through=2026-11-30', null, 200,
+        static fn(array $v): bool => $v['currency'] === $unit && $v['currencyPrecision'] === $unitScale
+            && $v['revenueMinor'] === 12345 && $v['expenseMinor'] === 2345 && $v['resultMinor'] === 10000);
+    $t->checkModule($unit . ' filtered trial balance states scale and ledger-exact asset total', $a, $app, 'GET',
+        $ub . '/trial-balance?through=2026-11-30&accountClass=asset', null, 200,
+        static function(array $v) use ($unit, $unitScale): bool {
+            $sum = 0;
+            foreach ($v['accounts'] as $row) {
+                if ($row['class'] !== 'asset' || $row['currency'] !== $unit || $row['currencyPrecision'] !== $unitScale
+                    || $row['balanceCurrency'] !== $unit || $row['balanceCurrencyPrecision'] !== $unitScale) { return false; }
+                $sum += $row['balanceMinor'];
+            }
+            return $sum === 10000;
+        });
+    $t->checkModule($unit . ' book denies a user without reports.read', $b, $app, 'GET',
+        $ub . '/profit-loss?from=2026-11-01&through=2026-11-30', null, 404);
+}
 $t->check('disable report module for this space', $a, 'PUT', $root . '/modules/' . $app,
     ['enabled' => false], 200);
 $t->checkModule('disabled module denies saved catalog even owner', $a, $app, 'GET', $path, null, 403);

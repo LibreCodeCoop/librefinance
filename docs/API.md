@@ -167,6 +167,13 @@ seguem diagnósticos (`balanceReconciled: false`). Sem conta de destino ou sem
 snapshot (`integrity: missing_target_or_snapshot`), escala e saldos são `null`
 e `currencyScaleVerified` é `false`; isso é distinto de saldo zero.
 
+Em `source-accounts`, o saldo do razão está na moeda funcional do espaço.
+`unreconciledDifferenceMinor` (saldo atual de origem menos saldo do razão) só
+é calculado quando `currencyScaleVerified` é verdadeiro e a moeda da conta é a
+moeda do espaço, em qualquer escala registrada (0, 2 ou 3). Para moedas
+distintas, não registradas ou evidência ausente, o valor é `null`; saldo zero
+no razão produz uma diferença real (inclusive `0`), nunca `null`.
+
 Operações ainda não qualificadas: consolidação multimoeda, conversão de moeda,
 ativação de espaços não-BRL, aplicação de pacotes financeiros históricos e
 novas demonstrações formais. A ativação é retida para combinações

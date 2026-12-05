@@ -94,6 +94,12 @@ reports `currencyPrecision: null` (unknown, distinct from zero) and
 `currencyScaleVerified: false`; missing target or snapshot evidence is
 reported as `missing_target_or_snapshot` with null amounts, not zero.
 Amounts of unlike currencies are never summed and no conversion is inferred.
+The ledger balance is posted in the space functional currency, so
+`unreconciledDifferenceMinor` (source current minus ledger) is computed only
+when `currencyScaleVerified` is true and the account currency equals the space
+currency, at any registered scale (0, 2 or 3). It is `null` for unlike,
+mismatched or unregistered currency and for missing evidence; a zero ledger
+balance yields a real difference (possibly `0`), never `null`.
 Historical financial bundle application, mixed-currency consolidation and
 non-BRL workspace activation remain unqualified and withheld.
 
