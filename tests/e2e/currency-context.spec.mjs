@@ -166,8 +166,10 @@ test('multi-leg journals display the full functional total and every account', a
 // Real servers books, no response substitution: every enabled currency is
 // created, posted to, displayed and reported at its own exact scale.
 for (const [code, amountMinor, shown, scale] of [
-  ['JPY', 5000, /(?:¥|JPY)\s*5[.,]000/, 0],
-  ['KWD', 12345, /KWD\s*12[.,]345/, 3],
+  // The negative lookahead rejects any extra fraction digits, so a
+  // two-decimal rendering (5.000,00 / 12.345,00) cannot satisfy the match.
+  ['JPY', 5000, /(?<![\d.,])(?:¥|JPY)\s*5[.,]000(?![.,]?\d)/, 0],
+  ['KWD', 12345, /(?<![\d.,])KWD\s*12[.,]345(?![.,]?\d)/, 3],
 ]) {
   test('a real ' + code + ' book posts, displays and reports in its own precision', async ({ page }) => {
     test.setTimeout(120_000)

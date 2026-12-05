@@ -13840,7 +13840,11 @@
                     },
                     "currency": {
                         "type": "string",
-                        "const": "BRL"
+                        "enum": [
+                            "BRL",
+                            "JPY",
+                            "KWD"
+                        ]
                     },
                     "amountMinor": {
                         "$ref": "#/components/schemas/GeneralLedgerMinor"
@@ -13895,7 +13899,11 @@
                             },
                             "currency": {
                                 "type": "string",
-                                "const": "BRL"
+                                "enum": [
+                                    "BRL",
+                                    "JPY",
+                                    "KWD"
+                                ]
                             }
                         },
                         "required": [
@@ -13908,11 +13916,19 @@
                     },
                     "currency": {
                         "type": "string",
-                        "const": "BRL"
+                        "enum": [
+                            "BRL",
+                            "JPY",
+                            "KWD"
+                        ]
                     },
                     "currencyPrecision": {
                         "type": "integer",
-                        "const": 2
+                        "enum": [
+                            0,
+                            2,
+                            3
+                        ]
                     },
                     "from": {
                         "type": "string",
@@ -14326,7 +14342,11 @@
                             },
                             "currency": {
                                 "type": "string",
-                                "const": "BRL"
+                                "enum": [
+                                    "BRL",
+                                    "JPY",
+                                    "KWD"
+                                ]
                             }
                         },
                         "required": [
@@ -14339,11 +14359,19 @@
                     },
                     "currency": {
                         "type": "string",
-                        "const": "BRL"
+                        "enum": [
+                            "BRL",
+                            "JPY",
+                            "KWD"
+                        ]
                     },
                     "currencyPrecision": {
                         "type": "integer",
-                        "const": 2
+                        "enum": [
+                            0,
+                            2,
+                            3
+                        ]
                     },
                     "from": {
                         "type": "string",
