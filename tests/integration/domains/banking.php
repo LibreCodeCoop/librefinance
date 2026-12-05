@@ -5,6 +5,10 @@
  */
 declare(strict_types=1);
 
+// Bootstrap the installed server before the harness prints anything: Nextcloud
+// rejects a config.php read when output has already been emitted. The in-process
+// non-BRL bank fixtures near the end of this file need it.
+require_once dirname(__DIR__, 5) . '/lib/base.php';
 require_once dirname(__DIR__) . '/TestHarness.php';
 
 use LibreFinance\Tests\Integration\TestHarness;
@@ -514,7 +518,6 @@ $t->record('transfer staging posts no journal or balance',
 // fixtures are inserted in-process exactly like the typed-journal fixtures; the
 // statement cases below still run over real HTTP and the transfer cases call the
 // real BankTransferApi with a real authenticated session.
-require_once dirname(__DIR__, 5) . '/lib/base.php';
 $scaleDb = \OC::$server->get(\OCP\IDBConnection::class);
 $scaleWriter = \OC::$server->get(\OCA\LibreFinance\Service\WriteService::class);
 $scaleSession = \OC::$server->get(\OCP\IUserSession::class);
