@@ -5,6 +5,7 @@
  */
 declare(strict_types=1);
 
+require_once dirname(__DIR__, 5) . '/lib/base.php';
 require_once dirname(__DIR__) . '/TestHarness.php';
 
 use LibreFinance\Tests\Integration\TestHarness;
@@ -191,5 +192,71 @@ $t->checkModule('revoked B cannot read obligations', $b, $app, 'GET',
     $t->checkModule('settled obligation template rejected', $a, $app, 'GET',
         $base . '/obligations/' . $obligationId . '/recurrence-preview?count=2&stepMonths=1&endOfMonth=clamp', null, 422,
         static fn(array $v): bool => ($v['error'] ?? null) === 'invalid_recurrence_template');
+
+// Exact multi-step operational settlement at scale 2 (the BRL space above) and
+// at synthetic scale 0 (JPY) and scale 3 (KWD) books. 12345 minor units:
+// 5000 -> 7345 left, 4000 -> 3345 left, one unit too many is denied, 3345 -> 0.
+$dbo = \OC::$server->get(\OCP\IDBConnection::class);
+$setObligationCurrency = static function (int $rowId, string $unit) use ($dbo): void {
+    $uq = $dbo->getQueryBuilder();
+    $uq->update('lfob_obligations')->set('currency', $uq->createNamedParameter($unit))
+        ->where($uq->expr()->eq('id', $uq->createNamedParameter($rowId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+        ->executeStatement();
+};
+$scaleBooks = ['BRL' => $base];
+foreach (['JPY', 'KWD'] as $unit) {
+    $sp = $t->check('create synthetic ' . $unit . ' obligations book', $a, 'POST', '/spaces',
+        ['name' => 'Synthetic ' . $unit . ' obligations ' . $token, 'kind' => 'organization', 'currency' => 'BRL'], 201);
+    $uq = $dbo->getQueryBuilder();
+    $uq->update('lf_spaces')->set('currency', $uq->createNamedParameter($unit))
+        ->where($uq->expr()->eq('id', $uq->createNamedParameter((int)$sp['id'], \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+        ->executeStatement();
+    $scaleBooks[$unit] = '/spaces/' . (int)$sp['id'];
+}
+foreach ($scaleBooks as $unit => $sb) {
+    $ob = $t->checkModule($unit . ' payable snapshot keeps the exact amount', $a, $app, 'POST',
+        $sb . '/obligations', ['kind' => 'payable', 'description' => 'Synthetic scale bill',
+            'amountMinor' => 12345, 'issuedOn' => $issued, 'dueOn' => $due,
+            'reference' => 'SCALE-' . $unit . '-' . $token], 201,
+        static fn(array $v): bool => ($v['amount_minor'] ?? null) === 12345 && ($v['currency'] ?? null) === $unit);
+    $route = $sb . '/obligations/' . (int)$ob['id'] . '/settlements';
+    $pay = ['amountMinor' => 5000, 'paidOn' => '2026-11-20', 'operationKey' => 'scale:s1:' . $unit . ':' . $token];
+    $t->checkModule($unit . ' first settlement leaves 7345', $a, $app, 'POST', $route, $pay, 201,
+        static fn(array $v): bool => ($v['status'] ?? null) === 'partial' && ($v['paidMinor'] ?? null) === 5000);
+    $t->checkModule($unit . ' second settlement leaves 3345', $a, $app, 'POST', $route,
+        array_replace($pay, ['amountMinor' => 4000, 'operationKey' => 'scale:s2:' . $unit . ':' . $token]), 201,
+        static fn(array $v): bool => ($v['status'] ?? null) === 'partial' && ($v['paidMinor'] ?? null) === 9000);
+    $t->checkModule($unit . ' one minor unit over the remainder is denied', $a, $app, 'POST', $route,
+        array_replace($pay, ['amountMinor' => 3346, 'operationKey' => 'scale:s3:' . $unit . ':' . $token]), 409,
+        static fn(array $v): bool => ($v['error'] ?? null) === 'amount_exceeds_balance');
+    $t->checkModule($unit . ' exact remainder settles at zero', $a, $app, 'POST', $route,
+        array_replace($pay, ['amountMinor' => 3345, 'operationKey' => 'scale:s4:' . $unit . ':' . $token]), 201,
+        static fn(array $v): bool => ($v['status'] ?? null) === 'settled' && ($v['paidMinor'] ?? null) === 12345);
+    $t->checkModule($unit . ' settled obligation has exactly the three settlements', $a, $app, 'GET', $route, null, 200,
+        static function (array $v): bool {
+            $got = array_map('intval', array_column($v['settlements'] ?? [], 'amount_minor'));
+            sort($got);
+            return $got === [3345, 4000, 5000];
+        });
+    $t->checkModule('outsider cannot settle in the ' . $unit . ' book', $b, $app, 'POST', $route,
+        array_replace($pay, ['operationKey' => 'scale:s5:' . $unit . ':' . $token]), 404);
+
+    // Currency coherence: a stored currency different from the ledger is denied before any settlement.
+    $bad = $t->checkModule($unit . ' payable for stored-currency mismatch', $a, $app, 'POST',
+        $sb . '/obligations', ['kind' => 'payable', 'description' => 'Synthetic mismatched bill',
+            'amountMinor' => 12345, 'issuedOn' => $issued, 'dueOn' => $due,
+            'reference' => 'SCALEBAD-' . $unit . '-' . $token], 201);
+    $setObligationCurrency((int)$bad['id'], 'USD');
+    $badRoute = $sb . '/obligations/' . (int)$bad['id'] . '/settlements';
+    $t->checkModule($unit . ' settlement with a mismatched currency is denied', $a, $app, 'POST', $badRoute,
+        array_replace($pay, ['operationKey' => 'scale:s6:' . $unit . ':' . $token]), 422,
+        static fn(array $v): bool => ($v['error'] ?? null) === 'obligation_currency_mismatch');
+    $t->checkModule($unit . ' mismatched obligation stays unpaid with no settlement', $a, $app, 'GET',
+        $badRoute, null, 200, static fn(array $v): bool => ($v['settlements'] ?? null) === []);
+    $t->checkModule($unit . ' mismatched obligation detail remains open', $a, $app, 'GET',
+        $sb . '/obligations/' . (int)$bad['id'], null, 200,
+        static fn(array $v): bool => (int)($v['obligation']['paid_minor'] ?? -1) === 0
+            && ($v['obligation']['status'] ?? null) === 'open');
+}
 
 $t->finish();
