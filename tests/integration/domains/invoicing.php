@@ -1042,7 +1042,16 @@ foreach (['JPY', 'KWD'] as $unit) {
             $sb.'/tax-rules', $rule, 201)['id'];
     }
     $scaleChecks($sb, $unit, (int)$ct['id'], $rules);
+    $outsiderDraft = $t->checkModule('create '.$unit.' draft for outsider issue denial', $a, $app, 'POST',
+        $sb.'/invoices', [
+            'number'=>'SC-OUT-'.$unit.'-'.$tag,'kind'=>'invoice','contactId'=>(int)$ct['id'],
+            'issueOn'=>$date,'dueOn'=>'2026-12-20','country'=>'GB',
+            'lines'=>[['description'=>'Synthetic outsider line','quantity'=>1,
+                'unitPriceMinor'=>500,'taxRuleId'=>null]]], 201);
     $t->checkModule('B cannot issue in the '.$unit.' book', $b, $app, 'POST',
-        $sb.'/invoices/1/issue', [], 404);
+        $sb.'/invoices/'.(int)$outsiderDraft['id'].'/issue', [], 404);
+    $t->checkModule('outsider issue denial leaves the '.$unit.' draft unissued', $a, $app, 'GET',
+        $sb.'/invoices/'.(int)$outsiderDraft['id'], null, 200,
+        static fn(array $v):bool=>($v['invoice']['status']??null)==='draft');
 }
 $t->finish();
