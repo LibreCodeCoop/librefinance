@@ -968,4 +968,81 @@ $t->checkModule('issue with the current revision succeeds', $a, $app, 'POST',
     $base . '/invoices/' . $bid . '/issue', ['expectedVersion' => 1], 200,
     static fn(array $v): bool => $v['status'] === 'issued');
 $t->record('revision-bound issue creates exactly one obligation', $linkedFor($bid) === 1, 'linked');
+
+// Exact tax/total snapshots per scale. The amounts are minor units, so 999 is
+// JPY 999 at scale 0, R$ 9.99 at scale 2 and KWD 0.999 at scale 3. Expected
+// values are hand-calculated:
+//   20% exclusive VAT: 999 * 0.20 = 199.8 -> 200, total 1199
+//   5% withholding:    999 * 0.05 = 49.95 -> 50 withheld, total 949
+//   20% inclusive VAT: gross 1200 -> base 1000, tax 200, total 1200
+$dbi = \OC::$server->get(\OCP\IDBConnection::class);
+$scaleChecks = static function (string $sb, string $unit, int $contact, array $rules) use ($t, $a, $app, $tag, $date, $dbi): void {
+    $cases = [
+        ['vat', 'GB', 3, 333, 'vat', 999, 200, 0, 1199],
+        ['wht', 'BR', 3, 333, 'wht', 999, 0, 50, 949],
+        ['incl', 'GB', 1, 1200, 'incl', 1000, 200, 0, 1200],
+    ];
+    foreach ($cases as [$label, $country, $qty, $price, $ruleKey, $base0, $tax0, $held0, $total0]) {
+        $payload = ['number'=>'SC-'.strtoupper($label).'-'.$unit.'-'.$tag,'kind'=>'invoice','contactId'=>$contact,
+            'issueOn'=>$date,'dueOn'=>'2026-12-20','country'=>$country,
+            'lines'=>[['description'=>'Synthetic scale line','quantity'=>$qty,
+                'unitPriceMinor'=>$price,'taxRuleId'=>$rules[$ruleKey]]]];
+        $draft = $t->checkModule($unit.' '.$label.' draft totals are exact', $a, $app, 'POST',
+            $sb.'/invoices', $payload, 201, static fn(array $v):bool=>
+                ($v['totalMinor']??null)===$total0 && ($v['taxMinor']??null)===$tax0);
+        $docId = (int)$draft['id'];
+        $exact = static fn(array $v):bool=>
+            (int)$v['invoice']['tax_minor']===$tax0 && (int)$v['invoice']['withheld_minor']===$held0
+            && (int)$v['invoice']['total_minor']===$total0
+            && (int)$v['lines'][0]['base_minor']===$base0 && (int)$v['lines'][0]['tax_minor']===$tax0
+            && (int)$v['lines'][0]['withheld_minor']===$held0 && (int)$v['lines'][0]['total_minor']===$total0;
+        $before = $t->checkModule($unit.' '.$label.' stored snapshot is exact', $a, $app, 'GET',
+            $sb.'/invoices/'.$docId, null, 200, $exact);
+        $t->checkModule($unit.' '.$label.' issues', $a, $app, 'POST',
+            $sb.'/invoices/'.$docId.'/issue', [], 200);
+        $t->checkModule($unit.' '.$label.' issued snapshot and totals are unchanged', $a, $app, 'GET',
+            $sb.'/invoices/'.$docId, null, 200, static fn(array $v):bool=>
+                $exact($v) && $v['lines'][0]['tax_snapshot'] === $before['lines'][0]['tax_snapshot']
+                && ($v['invoice']['currency']??null)===$unit);
+    }
+    // A draft whose stored currency differs from the ledger cannot be issued.
+    $bad = $t->checkModule($unit.' draft for currency mismatch', $a, $app, 'POST', $sb.'/invoices', [
+        'number'=>'SC-MM-'.$unit.'-'.$tag,'kind'=>'invoice','contactId'=>$contact,'issueOn'=>$date,
+        'dueOn'=>'2026-12-20','country'=>'GB','lines'=>[['description'=>'Synthetic scale line',
+            'quantity'=>1,'unitPriceMinor'=>500,'taxRuleId'=>null]]], 201);
+    $uq = $dbi->getQueryBuilder();
+    $uq->update('lfi_invoices')->set('currency', $uq->createNamedParameter('USD'))
+        ->where($uq->expr()->eq('id', $uq->createNamedParameter((int)$bad['id'], \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+        ->executeStatement();
+    $t->checkModule($unit.' issue with a mismatched document currency is denied', $a, $app, 'POST',
+        $sb.'/invoices/'.(int)$bad['id'].'/issue', [], 422,
+        static fn(array $v):bool=>($v['error']??null)==='invoice_currency_mismatch');
+    $t->checkModule($unit.' denied issue leaves a draft with no obligation', $a, $app, 'GET',
+        $sb.'/invoices/'.(int)$bad['id'], null, 200, static fn(array $v):bool=>
+            $v['invoice']['status']==='draft' && $v['obligationId']===null);
+};
+$scaleChecks($base, 'BRL', $cId, ['vat'=>(int)$vat['id'],'wht'=>(int)$withholding['id'],'incl'=>(int)$inclusive['id']]);
+foreach (['JPY', 'KWD'] as $unit) {
+    $sp = $t->check('create synthetic '.$unit.' invoicing book', $a, 'POST', '/spaces',
+        ['name'=>'Synthetic '.$unit.' invoicing '.$tag,'kind'=>'organization','currency'=>'BRL'], 201);
+    $sb = '/spaces/'.(int)$sp['id'];
+    $uq = $dbi->getQueryBuilder();
+    $uq->update('lf_spaces')->set('currency', $uq->createNamedParameter($unit))
+        ->where($uq->expr()->eq('id', $uq->createNamedParameter((int)$sp['id'], \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+        ->executeStatement();
+    $ct = $t->check('create '.$unit.' invoicing contact', $a, 'POST', $sb.'/contacts',
+        ['name'=>'Synthetic '.$unit.' contact','kind'=>'both'], 201);
+    $rules = [];
+    foreach ([
+        'vat'=>array_replace($baseTax, ['code'=>'V_'.$unit]),
+        'wht'=>array_replace($baseTax, ['code'=>'W_'.$unit,'country'=>'BR','kind'=>'withholding','rateBps'=>500]),
+        'incl'=>array_replace($baseTax, ['code'=>'I_'.$unit,'inclusive'=>true]),
+    ] as $key => $rule) {
+        $rules[$key] = (int)$t->checkModule('create '.$unit.' '.$key.' rule', $a, $app, 'POST',
+            $sb.'/tax-rules', $rule, 201)['id'];
+    }
+    $scaleChecks($sb, $unit, (int)$ct['id'], $rules);
+    $t->checkModule('B cannot issue in the '.$unit.' book', $b, $app, 'POST',
+        $sb.'/invoices/1/issue', [], 404);
+}
 $t->finish();
