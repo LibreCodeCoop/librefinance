@@ -5,6 +5,7 @@
  */
 declare(strict_types=1);
 
+require_once dirname(__DIR__, 5) . '/lib/base.php';
 require_once dirname(__DIR__) . '/TestHarness.php';
 use LibreFinance\Tests\Integration\TestHarness;
 
@@ -392,6 +393,268 @@ $t->checkModule('malformed source bank account identifier rejected',
     ['exportJson' => json_encode($badAccountNumber, JSON_THROW_ON_ERROR)], 422);
 $t->checkModule('bank snapshot invalid cursor cannot bypass authorization',
     $a, $app, 'GET', $bankPath . '&afterId=-1', null, 422);
+
+// Scale and evidence controls with synthetic typed accounts created in-process,
+// the same way reports-cash-flow.php does (workspace creation stays BRL-only).
+// Hand calculations (source snapshot vs ledger functional BRL minor):
+//   BRL scale 2: source 23456, ledger 20000, difference 3456.
+//   JPY scale 0: source 5000, ledger 17250 (5000 JPY at 0.0345), difference null.
+//   KWD scale 3: source -12345, ledger -19505 (-12.345 KWD at 15.80), difference null.
+// The units differ by design, so no difference is computed across currencies
+// (null) and nothing is converted or summed.
+\OC_App::loadApp('librefinance');
+$scaleDb = \OC::$server->get(\OCP\IDBConnection::class);
+$scaleWriter = \OC::$server->get(\OCA\LibreFinance\Service\WriteService::class);
+$scaleLedger = \OC::$server->get(\OCA\LibreFinance\Service\LedgerService::class);
+\OC::$server->get(\OCP\IUserSession::class)->setUser(\OC::$server->get(\OCP\IUserManager::class)->get($a));
+$scaleCompany = 'scale-ctl-' . $tag;
+$scaleChart = $t->check('read chart for scale controls', $a, 'GET', $base . '/accounts', null, 200);
+$scaleRevenue = 0;
+foreach ($scaleChart['accounts'] as $row) {
+    if ((string)$row['code'] === '4000') { $scaleRevenue = (int)$row['id']; }
+}
+$scaleAccount = static function (string $code, string $currency) use ($scaleWriter, $scaleDb, $spaceId): int {
+    $scaleWriter->insert('lf_accounts', ['space_id' => $spaceId, 'code' => $code,
+        'name' => 'Synthetic ' . $currency . ' bank', 'class' => 'asset',
+        'currency' => $currency, 'is_bank' => 1, 'active' => 1]);
+    return (int)$scaleDb->lastInsertId('*PREFIX*lf_accounts');
+};
+$scaleMap = static function (string $sourceId, int $target) use ($scaleDb, $spaceId, $scaleCompany, $a): void {
+    $q = $scaleDb->getQueryBuilder();
+    $q->insert('lfm_records')->values([
+        'space_id' => $q->createNamedParameter($spaceId),
+        'source_system' => $q->createNamedParameter('generic'),
+        'source_company_id' => $q->createNamedParameter($scaleCompany),
+        'record_kind' => $q->createNamedParameter('account'),
+        'source_record_id' => $q->createNamedParameter($sourceId),
+        'target_id' => $q->createNamedParameter($target),
+        'payload_hash' => $q->createNamedParameter(str_repeat('a', 64)),
+        'created_by' => $q->createNamedParameter($a),
+        'created_at' => $q->createNamedParameter(time()),
+    ])->executeStatement();
+};
+$scaleOrigin = static function (int $target, string $currency, int $opening, int $current) use ($scaleDb, $spaceId): void {
+    $q = $scaleDb->getQueryBuilder();
+    $q->insert('lfm_liquid_origins')->values([
+        'space_id' => $q->createNamedParameter($spaceId),
+        'target_account_id' => $q->createNamedParameter($target),
+        'kind' => $q->createNamedParameter('bank'),
+        'currency' => $q->createNamedParameter($currency),
+        'opening_balance_minor' => $q->createNamedParameter($opening),
+        'current_balance_minor' => $q->createNamedParameter($current),
+        'balance_as_of' => $q->createNamedParameter('2026-11-20'),
+        'created_at' => $q->createNamedParameter(time()),
+    ])->executeStatement();
+};
+$scaleQuote = static function (string $source, string $rate) use ($scaleWriter, $scaleDb, $spaceId, $a, $tag): int {
+    $ref = 'synthetic-import-' . $source . '-' . $tag;
+    $quote = new \OCA\LibreFinance\Domain\Currency\RateQuote($spaceId, $source, 'BRL', $rate, '2026-01-10', 'manual', $ref);
+    $scaleWriter->insert('lf_fx_rates', [
+        'space_id' => $spaceId, 'metadata_version' => 1, 'source_currency' => $source,
+        'target_currency' => 'BRL', 'source_precision' => $quote->sourcePrecision,
+        'target_precision' => $quote->targetPrecision, 'rate' => $quote->rate,
+        'effective_on' => $quote->effectiveOn, 'source_type' => 'manual', 'source_ref' => $ref,
+        'fingerprint' => $quote->fingerprint(), 'created_by' => $a, 'created_at' => time(),
+    ]);
+    return (int)$scaleDb->lastInsertId('*PREFIX*lf_fx_rates');
+};
+$scaleBrl = $scaleAccount('SBRL-' . strtoupper($tag), 'BRL');
+$scaleJpy = $scaleAccount('SJPY-' . strtoupper($tag), 'JPY');
+$scaleKwd = $scaleAccount('SKWD-' . strtoupper($tag), 'KWD');
+$scaleMismatch = $scaleAccount('SMIS-' . strtoupper($tag), 'BRL');
+$scaleUnknown = $scaleAccount('SXYZ-' . strtoupper($tag), 'XYZ');
+$scaleNoSnapshot = $scaleAccount('SNOS-' . strtoupper($tag), 'BRL');
+foreach ([
+    ['s-brl', $scaleBrl, 'BRL', 12345, 23456], ['s-jpy', $scaleJpy, 'JPY', 100, 5000],
+    ['s-kwd', $scaleKwd, 'KWD', 0, -12345], ['s-mismatch', $scaleMismatch, 'USD', 0, 777],
+    ['s-unknown', $scaleUnknown, 'XYZ', 0, 42],
+] as [$sourceId, $target, $currency, $opening, $current]) {
+    $scaleMap($sourceId, $target);
+    $scaleOrigin($target, $currency, $opening, $current);
+}
+$scaleMap('s-missing-target', 987654321);
+$scaleMap('s-missing-snapshot', $scaleNoSnapshot);
+$scaleJpyRate = $scaleQuote('JPY', '0.0345');
+$scaleKwdRate = $scaleQuote('KWD', '15.80');
+$scaleLedger->postJournal($spaceId, '2026-11-20', 'Synthetic BRL snapshot control', 'snap:' . $tag . ':brl', [
+    ['accountId' => $scaleBrl, 'functionalMinor' => 20000, 'kind' => 'conversion'],
+    ['accountId' => $scaleRevenue, 'functionalMinor' => -20000, 'kind' => 'conversion'],
+]);
+$scaleLedger->postJournal($spaceId, '2026-11-20', 'Synthetic JPY snapshot control', 'snap:' . $tag . ':jpy', [
+    ['accountId' => $scaleJpy, 'functionalMinor' => 17250, 'kind' => 'conversion',
+        'originalCurrency' => 'JPY', 'originalScale' => 0, 'originalMinor' => 5000, 'rateId' => $scaleJpyRate],
+    ['accountId' => $scaleRevenue, 'functionalMinor' => -17250, 'kind' => 'conversion'],
+]);
+$scaleLedger->postJournal($spaceId, '2026-11-20', 'Synthetic KWD snapshot control', 'snap:' . $tag . ':kwd', [
+    ['accountId' => $scaleKwd, 'functionalMinor' => -19505, 'kind' => 'conversion',
+        'originalCurrency' => 'KWD', 'originalScale' => 3, 'originalMinor' => -12345, 'rateId' => $scaleKwdRate],
+    ['accountId' => $scaleRevenue, 'functionalMinor' => 19505, 'kind' => 'conversion'],
+]);
+$scaleSnapshots = $t->checkModule('typed source snapshots are readable over HTTP', $a, $app, 'GET',
+    $base . '/source-accounts?sourceCompanyId=' . $scaleCompany, null, 200,
+    static fn(array $v): bool => count($v['accounts'] ?? []) === 7 && $v['balanceReconciled'] === false);
+$scaleBySource = [];
+foreach ($scaleSnapshots['accounts'] as $row) { $scaleBySource[$row['sourceId']] = $row; }
+$t->record('BRL scale 2 snapshot, ledger and difference agree with hand calculation',
+    ($scaleBySource['s-brl']['currencyPrecision'] ?? null) === 2
+    && $scaleBySource['s-brl']['currencyScaleVerified'] === true
+    && $scaleBySource['s-brl']['openingBalanceMinor'] === 12345
+    && $scaleBySource['s-brl']['sourceCurrentBalanceMinor'] === 23456
+    && $scaleBySource['s-brl']['ledgerBalanceMinor'] === 20000
+    && $scaleBySource['s-brl']['unreconciledDifferenceMinor'] === 3456
+    && $scaleBySource['s-brl']['balanceReconciled'] === false,
+    '23456 - 20000 = 3456 minor at scale 2');
+$t->record('JPY scale 0 snapshot, ledger and difference agree with hand calculation',
+    ($scaleBySource['s-jpy']['currency'] ?? null) === 'JPY'
+    && $scaleBySource['s-jpy']['currencyPrecision'] === 0
+    && $scaleBySource['s-jpy']['sourceCurrency'] === 'JPY'
+    && $scaleBySource['s-jpy']['currencyScaleVerified'] === true
+    && $scaleBySource['s-jpy']['sourceCurrentBalanceMinor'] === 5000
+    && $scaleBySource['s-jpy']['ledgerBalanceMinor'] === 17250
+    && $scaleBySource['s-jpy']['unreconciledDifferenceMinor'] === null
+    && $scaleBySource['s-jpy']['balanceReconciled'] === false,
+    '5000 JPY source vs 17250 BRL-minor ledger are unlike units: difference is null, never subtracted');
+$t->record('KWD scale 3 snapshot, ledger and difference agree with hand calculation',
+    ($scaleBySource['s-kwd']['currency'] ?? null) === 'KWD'
+    && $scaleBySource['s-kwd']['currencyPrecision'] === 3
+    && $scaleBySource['s-kwd']['currencyScaleVerified'] === true
+    && $scaleBySource['s-kwd']['sourceCurrentBalanceMinor'] === -12345
+    && $scaleBySource['s-kwd']['ledgerBalanceMinor'] === -19505
+    && $scaleBySource['s-kwd']['unreconciledDifferenceMinor'] === null
+    && $scaleBySource['s-kwd']['balanceReconciled'] === false,
+    '-12345 KWD (scale 3) vs -19505 BRL-minor ledger are unlike units: difference is null');
+$t->record('account and source currency mismatch is not scale verified',
+    ($scaleBySource['s-mismatch']['currency'] ?? null) === 'BRL'
+    && $scaleBySource['s-mismatch']['sourceCurrency'] === 'USD'
+    && $scaleBySource['s-mismatch']['currencyPrecision'] === 2
+    && $scaleBySource['s-mismatch']['currencyScaleVerified'] === false
+    && $scaleBySource['s-mismatch']['ledgerBalanceMinor'] === 0
+    && $scaleBySource['s-mismatch']['unreconciledDifferenceMinor'] === null
+    && $scaleBySource['s-mismatch']['balanceReconciled'] === false,
+    'BRL account vs USD snapshot: verified=false; zero ledger balance is 0, not null');
+$t->record('unregistered currency has null precision and is not verified',
+    ($scaleBySource['s-unknown']['currency'] ?? null) === 'XYZ'
+    && $scaleBySource['s-unknown']['currencyPrecision'] === null
+    && $scaleBySource['s-unknown']['sourceCurrency'] === 'XYZ'
+    && $scaleBySource['s-unknown']['currencyScaleVerified'] === false
+    && $scaleBySource['s-unknown']['balanceReconciled'] === false,
+    'unknown scale is null, not zero');
+foreach (['s-missing-target', 's-missing-snapshot'] as $missingSource) {
+    $row = $scaleBySource[$missingSource] ?? [];
+    $t->record('missing evidence ' . $missingSource . ' is null and distinct from zero',
+        ($row['integrity'] ?? null) === 'missing_target_or_snapshot'
+        && array_key_exists('currencyPrecision', $row) && $row['currencyPrecision'] === null
+        && $row['currencyScaleVerified'] === false
+        && $row['openingBalanceMinor'] === null && $row['sourceCurrentBalanceMinor'] === null
+        && $row['ledgerBalanceMinor'] === null && $row['unreconciledDifferenceMinor'] === null
+        && $row['balanceAsOf'] === null && $row['balanceReconciled'] === false,
+        'null balances, null scale, scale unverified');
+}
+$t->record('scale snapshot note states non-BRL activation is not qualified',
+    is_string($scaleSnapshots['note'] ?? null)
+    && str_contains($scaleSnapshots['note'], 'null means unknown, not zero')
+    && str_contains($scaleSnapshots['note'], 'non-BRL workspace activation')
+    && str_contains($scaleSnapshots['note'], 'not qualified'),
+    'diagnostic note withholds qualification');
+
+// Same-currency differences in retargeted synthetic books (space functional
+// currency JPY scale 0 and KWD scale 3). The ledger balance is in the space
+// currency, so a snapshot in that same verified currency is comparable.
+//   JPY: source 5000, ledger 4200, difference 800.
+//   KWD: source -12345, ledger -10000, difference -2345.
+foreach ([
+    ['JPY', 0, 5000, 4200, 800, 'USD'],
+    ['KWD', 3, -12345, -10000, -2345, 'USD'],
+] as [$unit, $unitScale, $unitSource, $unitLedger, $unitDiff, $otherUnit]) {
+    $unitSpace = $t->check('create synthetic ' . $unit . ' source-control book', $a, 'POST', '/spaces',
+        ['name' => 'Synthetic ' . $unit . ' source control ' . $tag, 'kind' => 'organization', 'currency' => 'BRL'], 201);
+    $unitId = (int)$unitSpace['id'];
+    $unitBase = '/spaces/' . $unitId;
+    foreach (['lf_accounts' => 'space_id', 'lf_spaces' => 'id'] as $unitTable => $unitColumn) {
+        $uq = $scaleDb->getQueryBuilder();
+        $uq->update($unitTable)->set('currency', $uq->createNamedParameter($unit))
+            ->where($uq->expr()->eq($unitColumn, $uq->createNamedParameter($unitId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+            ->executeStatement();
+    }
+    $unitRevenue = 0;
+    foreach ($t->check('read ' . $unit . ' source-control chart', $a, 'GET', $unitBase . '/accounts', null, 200)['accounts'] as $row) {
+        if ((string)$row['code'] === '4000') { $unitRevenue = (int)$row['id']; }
+    }
+    $unitCompany = 'unit-ctl-' . strtolower($unit) . '-' . $tag;
+    $unitAccount = static function (string $code) use ($scaleWriter, $scaleDb, $unitId, $unit): int {
+        $scaleWriter->insert('lf_accounts', ['space_id' => $unitId, 'code' => $code,
+            'name' => 'Synthetic ' . $unit . ' bank', 'class' => 'asset',
+            'currency' => $unit, 'is_bank' => 1, 'active' => 1]);
+        return (int)$scaleDb->lastInsertId('*PREFIX*lf_accounts');
+    };
+    $unitMap = static function (string $sourceId, int $target) use ($scaleDb, $unitId, $unitCompany, $a): void {
+        $q = $scaleDb->getQueryBuilder();
+        $q->insert('lfm_records')->values([
+            'space_id' => $q->createNamedParameter($unitId),
+            'source_system' => $q->createNamedParameter('generic'),
+            'source_company_id' => $q->createNamedParameter($unitCompany),
+            'record_kind' => $q->createNamedParameter('account'),
+            'source_record_id' => $q->createNamedParameter($sourceId),
+            'target_id' => $q->createNamedParameter($target),
+            'payload_hash' => $q->createNamedParameter(str_repeat('b', 64)),
+            'created_by' => $q->createNamedParameter($a),
+            'created_at' => $q->createNamedParameter(time()),
+        ])->executeStatement();
+    };
+    $unitOrigin = static function (int $target, string $currency, int $current) use ($scaleDb, $unitId): void {
+        $q = $scaleDb->getQueryBuilder();
+        $q->insert('lfm_liquid_origins')->values([
+            'space_id' => $q->createNamedParameter($unitId),
+            'target_account_id' => $q->createNamedParameter($target),
+            'kind' => $q->createNamedParameter('bank'),
+            'currency' => $q->createNamedParameter($currency),
+            'opening_balance_minor' => $q->createNamedParameter(0),
+            'current_balance_minor' => $q->createNamedParameter($current),
+            'balance_as_of' => $q->createNamedParameter('2026-11-20'),
+            'created_at' => $q->createNamedParameter(time()),
+        ])->executeStatement();
+    };
+    $unitMain = $unitAccount('U1-' . $unit . '-' . strtoupper($tag));
+    $unitForeign = $unitAccount('U2-' . $unit . '-' . strtoupper($tag));
+    $unitEmpty = $unitAccount('U3-' . $unit . '-' . strtoupper($tag));
+    $unitBare = $unitAccount('U4-' . $unit . '-' . strtoupper($tag));
+    $unitMap('u-main', $unitMain); $unitOrigin($unitMain, $unit, $unitSource);
+    $unitMap('u-foreign', $unitForeign); $unitOrigin($unitForeign, $otherUnit, 777);
+    $unitMap('u-empty', $unitEmpty); $unitOrigin($unitEmpty, $unit, 0);
+    $unitMap('u-nosnap', $unitBare);
+    $scaleLedger->postJournal($unitId, '2026-11-20', 'Synthetic ' . $unit . ' source control', 'unitctl:' . $tag . ':' . $unit, [
+        ['accountId' => $unitMain, 'functionalMinor' => $unitLedger, 'kind' => 'conversion'],
+        ['accountId' => $unitRevenue, 'functionalMinor' => -$unitLedger, 'kind' => 'conversion'],
+    ]);
+    $unitView = $t->checkModule($unit . ' source snapshots are readable over HTTP', $a, $app, 'GET',
+        $unitBase . '/source-accounts?sourceCompanyId=' . $unitCompany, null, 200,
+        static fn(array $v): bool => count($v['accounts'] ?? []) === 4);
+    $unitRows = [];
+    foreach ($unitView['accounts'] as $row) { $unitRows[$row['sourceId']] = $row; }
+    $t->record($unit . ' scale ' . $unitScale . ' same-currency difference matches hand calculation',
+        $unitRows['u-main']['currency'] === $unit
+        && $unitRows['u-main']['currencyPrecision'] === $unitScale
+        && $unitRows['u-main']['currencyScaleVerified'] === true
+        && $unitRows['u-main']['sourceCurrentBalanceMinor'] === $unitSource
+        && $unitRows['u-main']['ledgerBalanceMinor'] === $unitLedger
+        && $unitRows['u-main']['unreconciledDifferenceMinor'] === $unitDiff
+        && $unitRows['u-main']['balanceReconciled'] === false,
+        $unitSource . ' - ' . $unitLedger . ' = ' . $unitDiff);
+    $t->record($unit . ' book: unlike-currency snapshot difference is null',
+        $unitRows['u-foreign']['sourceCurrency'] === $otherUnit
+        && $unitRows['u-foreign']['currencyScaleVerified'] === false
+        && $unitRows['u-foreign']['unreconciledDifferenceMinor'] === null,
+        $otherUnit . ' snapshot on a ' . $unit . ' account is never subtracted');
+    $t->record($unit . ' book: zero ledger balance gives 0 difference, not null',
+        $unitRows['u-empty']['ledgerBalanceMinor'] === 0
+        && $unitRows['u-empty']['unreconciledDifferenceMinor'] === 0,
+        'matching zero snapshot and zero ledger');
+    $t->record($unit . ' book: missing snapshot gives null difference',
+        $unitRows['u-nosnap']['integrity'] === 'missing_target_or_snapshot'
+        && $unitRows['u-nosnap']['ledgerBalanceMinor'] === null
+        && $unitRows['u-nosnap']['unreconciledDifferenceMinor'] === null,
+        'missing evidence is null, not zero');
+}
 
 $pageFixture = [
     'format' => 'librefinance.normalized.v1',

@@ -240,7 +240,11 @@ $akNet = static function (array $converted, string $workspace): string {
             if ($akMoney['role'] !== 'amount' || $akMoney['currency'] !== 'USD' || $akMoney['scale'] !== 2) {
                 throw new RuntimeException('settlement money row outside the declared control scope');
             }
-            $sum += ($akRecord['fields']['observed']['type'] === 'income' ? 1 : -1) * (int)$akMoney['minor'];
+            $akType = $akRecord['fields']['observed']['type'] ?? null;
+            if (!in_array($akType, ['income', 'expense'], true)) {
+                throw new RuntimeException('settlement direction outside income/expense');
+            }
+            $sum += ($akType === 'income' ? 1 : -1) * (int)$akMoney['minor'];
         }
     }
     return (string)$sum;

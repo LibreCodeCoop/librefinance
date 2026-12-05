@@ -51,6 +51,8 @@ final class AkauntingRestBundleConverter {
     private const MAX_CHUNK_RECORDS = 250;
     private const MAX_CHUNK_BYTES = 1048576;
     private const MAX_ARTIFACT_BYTES = 4194304;
+    /** The validator's 16 MiB aggregate limit; the final inspection still adds chunk and manifest bytes. */
+    private const MAX_ARTIFACT_TOTAL_BYTES = 16777216;
     private const DATA = ['accounts', 'categories', 'items', 'contacts', 'transactions', 'bills'];
     private const EMPTY_ONLY = ['invoices', 'taxes', 'transfers', 'reconciliations'];
     private const ALWAYS_UNAVAILABLE = ['reports', 'attachments', 'fiscal_artifacts', 'companies', 'currencies'];
@@ -85,12 +87,211 @@ final class AkauntingRestBundleConverter {
             'currencyRequired' => true],
     ];
 
+    /** Most empty-object paths retained for one export; more is rejected before memory can be exhausted. */
+    private const MAX_EMPTY_PATHS = 20000;
     private int $versionsSeen = 0;
+    /** Bundle cutoff as a UTC `Z` instant, set by checkEvidence(); bounds fractional-second timestamps. */
+    private ?string $cutoffUtc = null;
+    private bool $shapesKnown = false;
+    /** Running JSON-size estimate of the record being built, reset by record(). */
+    private int $recordBytes = 0;
 
     public function __construct(
         private readonly BundleValidator $validator = new BundleValidator(),
         private readonly BundleRepacker $repacker = new BundleRepacker(new BundleValidator()),
     ) {
+    }
+
+    /**
+     * Converts raw JSON text. The source adapter's JSON shape check runs first, so an object where the
+     * profile defines a list is rejected, and an object whose keys look like a list ({"0":..}) is rejected
+     * because associative decoding would make it indistinguishable from a real list.
+     * @param array<string,mixed> $evidence
+     * @return array{manifest:string,chunks:array<string,string>,artifacts:array<string,string>,
+     *     inspection:array<string,mixed>,unavailable:array<string,array<string,string>>}
+     * @throws DomainException With a stable code and never a source value.
+     */
+    public function convertJson(string $json, array $evidence): array {
+        try {
+            // Byte and syntax checks first, then repeated members, then the decoded profile checks.
+            if ($json === '' || strlen($json) > AkauntingRestExportSource::MAX_JSON_BYTES) {
+                $this->fail('akaunting_export_rejected');
+            }
+            // Syntax and depth only, without building a tree, so an empty-object overflow is rejected
+            // before any decoded allocation.
+            if (!json_validate($json, 32)) {
+                $this->fail('akaunting_export_rejected');
+            }
+            // Decoding collapses repeated member names and loses {} vs [] and big integer tokens, so the text
+            // itself is scanned once; the single authoritative decode below is then patched, never repeated.
+            $scan = $this->scanJson($json);
+            if (!$scan['duplicate']) {
+                if ($scan['overflow']) {
+                    // Rejected from the scan alone: the object tree of such an export is never built.
+                    $this->fail('akaunting_field_not_representable');
+                }
+                AkauntingRestExportSource::fromJson($json);
+                // Integer tokens beyond the native int range keep their digits; the scan has already rejected
+                // every such token outside a scalar money field.
+                $bundle = json_decode($json, true, 32, JSON_THROW_ON_ERROR | JSON_BIGINT_AS_STRING);
+            }
+        } catch (InvalidArgumentException|JsonException) {
+            $this->fail('akaunting_export_rejected');
+        }
+        if ($scan['duplicate']) {
+            $this->fail('akaunting_duplicate_member');
+        }
+        if ($scan['listLike'] || !is_array($bundle)) {
+            $this->fail('akaunting_field_shape_ambiguous');
+        }
+        if ($scan['badBig']) {
+            $this->fail('akaunting_field_not_representable');
+        }
+        return $this->convertBundle($bundle, $evidence, $scan['empties']);
+    }
+
+    /**
+     * Scans already syntactically valid JSON text for an object that repeats a member name.
+     * Names are compared after unescaping, so "a" and "a" collide. The same pass reports list-like objects,
+     * big integer tokens outside scalar money fields, and the paths of empty objects inside rows.
+     * @return array{duplicate:bool,listLike:bool,badBig:bool,overflow:bool,empties:list<list<string|int>>}
+     */
+    private function scanJson(string $json): array {
+        $result = ['duplicate' => false, 'listLike' => false, 'badBig' => false, 'overflow' => false, 'empties' => []];
+        $length = strlen($json);
+        $stack = [];
+        $overflow = false;
+        $retained = 0;
+        $expectKey = false;
+        for ($i = 0; $i < $length; ++$i) {
+            $char = $json[$i];
+            if ($char === '{' || $char === '[') {
+                $stack[] = ['list' => $char === '[', 'keys' => [], 'key' => null, 'index' => 0];
+                $expectKey = $char === '{';
+            } elseif ($char === '}' || $char === ']') {
+                $frame = array_pop($stack);
+                if ($char === '}' && $frame !== null && !$frame['list']) {
+                    if ($frame['keys'] === []) {
+                        // An empty object below a row member must stay an object ({} is not []).
+                        $path = $this->jsonPath($stack);
+                        $located = $this->rowPath($path);
+                        if ($located !== null) {
+                            // A list or object inside a preserved field holds at most 64 entries, so more empty
+                            // objects in one such container can never be valid. A row member itself (depth 0)
+                            // is a separate output key, not an entry of a container, so it is not counted there.
+                            // Retained paths are also capped for the whole export so memory stays bounded.
+                            if (!$overflow) {
+                                // The count lives on the still-open parent frame, so no ancestor path is copied.
+                                $top = array_key_last($stack);
+                                $owned = 0;
+                                if ($located['depth'] > 0 && $top !== null) {
+                                    $owned = ($stack[$top]['empties'] ?? 0) + 1;
+                                    $stack[$top]['empties'] = $owned;
+                                }
+                                if (++$retained > self::MAX_EMPTY_PATHS || $owned > 64) {
+                                    // Keep scanning names so a repeated member is still reported first, but
+                                    // drop all empty-object bookkeeping: the export is rejected anyway.
+                                    $result['badBig'] = true;
+                                    $result['overflow'] = true;
+                                    $result['empties'] = [];
+                                    $overflow = true;
+                                } else {
+                                    $result['empties'][] = $path;
+                                }
+                            }
+                        }
+                    } elseif ($this->isListKeySet(array_keys($frame['keys']))) {
+                        $result['listLike'] = true;
+                    }
+                }
+                $expectKey = false;
+            } elseif ($char === ',') {
+                $top = array_key_last($stack);
+                if ($top !== null && $stack[$top]['list']) {
+                    ++$stack[$top]['index'];
+                    // A preserved list holds at most 64 entries (the validator's limit). A wider one inside a row
+                    // member is rejected from the text alone, before any decoded allocation.
+                    if ($stack[$top]['index'] >= 64
+                        && $this->rowPath($this->jsonPath(array_slice($stack, 0, -1))) !== null) {
+                        $result['overflow'] = true;
+                        $result['empties'] = [];
+                        $overflow = true;
+                    }
+                }
+                $expectKey = $top !== null && !$stack[$top]['list'];
+            } elseif ($char === '"') {
+                $start = $i;
+                for (++$i; $i < $length && $json[$i] !== '"'; ++$i) {
+                    if ($json[$i] === '\\') {
+                        ++$i;
+                    }
+                }
+                if ($expectKey) {
+                    $name = json_decode(substr($json, $start, $i - $start + 1));
+                    $top = array_key_last($stack);
+                    if (!is_string($name) || $top === null || isset($stack[$top]['keys'][$name])) {
+                        $result['duplicate'] = true;
+                        return $result;
+                    }
+                    $stack[$top]['keys'][$name] = true;
+                    $stack[$top]['key'] = $name;
+                    $expectKey = false;
+                }
+            } elseif ($char === '-' || ctype_digit($char)) {
+                preg_match('/-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?/A', $json, $match, 0, $i);
+                $token = $match[0] ?? $char;
+                $digits = ltrim($token, '-');
+                if ($digits !== '' && ctype_digit($digits)) {
+                    $max = $token[0] === '-' ? '9223372036854775808' : '9223372036854775807';
+                    if (strlen($digits) > 19 || (strlen($digits) === 19 && strcmp($digits, $max) > 0)) {
+                        // Only a scalar money field may carry an integer the native int type cannot hold.
+                        $field = $this->rowPath($this->jsonPath($stack));
+                        if ($field === null || $field['depth'] !== 0
+                            || !in_array($field['field'], self::CONFIG[$field['resource']]['money'], true)) {
+                            $result['badBig'] = true;
+                        }
+                    }
+                }
+                $i += strlen($token) - 1;
+            }
+        }
+        return $result;
+    }
+
+    /** True when the member names are exactly 0..n-1, whatever their order (a decoded list-like object). */
+    private function isListKeySet(array $keys): bool {
+        return $keys !== [] && count(array_filter($keys, 'is_int')) === count($keys)
+            && min($keys) === 0 && max($keys) === count($keys) - 1;
+    }
+
+    /** @return list<string|int> Current key/index of every open container. */
+    private function jsonPath(array $stack): array {
+        $path = [];
+        foreach ($stack as $frame) {
+            $path[] = $frame['list'] ? $frame['index'] : $frame['key'];
+        }
+        return $path;
+    }
+
+    /**
+     * Classifies a document path that lies inside a source row (or a bill line): the neutral source resource,
+     * the row member name and how deep below that member the path is. Null for structural locations.
+     * @param list<string|int|null> $p
+     * @return ?array{resource:string,field:string,depth:int}
+     */
+    private function rowPath(array $p): ?array {
+        if (count($p) < 9 || $p[0] !== 'instances' || $p[2] !== 'collections' || $p[4] !== 'pages'
+            || $p[6] !== 'data' || !is_string($p[3]) || $p[3] === 'bill_lines' || !isset(self::CONFIG[$p[3]])
+            || !is_int($p[5]) || !is_int($p[7]) || !is_string($p[8])) {
+            return null;
+        }
+        if ($p[3] === 'bills' && $p[8] === 'items') {
+            if (count($p) < 12 || $p[9] !== 'data' || !is_int($p[10]) || !is_string($p[11])) {
+                return null;
+            }
+            return ['resource' => 'bill_lines', 'field' => $p[11], 'depth' => count($p) - 12];
+        }
+        return ['resource' => $p[3], 'field' => $p[8], 'depth' => count($p) - 9];
     }
 
     /**
@@ -101,12 +302,40 @@ final class AkauntingRestBundleConverter {
      * @throws DomainException With a stable code and never a source value.
      */
     public function convert(array $bundle, array $evidence): array {
+        return $this->convertBundle($bundle, $evidence, null);
+    }
+
+    /**
+     * @param array<string,mixed> $bundle
+     * @param array<string,mixed> $evidence
+     * @param ?list<list<string|int>> $emptyObjects Paths of empty JSON objects inside rows (convertJson only);
+     *     null when the original JSON shapes are unknown.
+     * @return array{manifest:string,chunks:array<string,string>,artifacts:array<string,string>,
+     *     inspection:array<string,mixed>,unavailable:array<string,array<string,string>>}
+     */
+    private function convertBundle(array $bundle, array $evidence, ?array $emptyObjects): array {
         try {
             $source = new AkauntingRestExportSource($bundle);
         } catch (InvalidArgumentException) {
             $this->fail('akaunting_export_rejected');
         }
         $this->versionsSeen = 0;
+        // Only decoded JSON text still knows whether an empty value was {} or []; a bare array does not.
+        $this->shapesKnown = $emptyObjects !== null;
+        // The adapter has validated the plain decode; only now do preserved empty objects become objects.
+        foreach ($emptyObjects ?? [] as $path) {
+            $ref = &$bundle;
+            foreach ($path as $step) {
+                if (!is_array($ref) || !array_key_exists($step, $ref)) {
+                    unset($ref);
+                    $this->fail('akaunting_field_shape_ambiguous');
+                }
+                $ref = &$ref[$step];
+            }
+            $ref = new stdClass();
+            unset($ref);
+        }
+        $rowBundle = $bundle;
         $meta = $source->describe();
         if (!SourceSystem::valid($meta['sourceSystem'])) {
             $this->fail('akaunting_export_rejected');
@@ -133,7 +362,7 @@ final class AkauntingRestBundleConverter {
                 }
                 $rows[$label][$resource] = $resource === 'bill_lines'
                     ? $this->lines($rows[$label]['bills'])
-                    : $this->flatten($bundle, $label, $resource);
+                    : $this->flatten($rowBundle, $label, $resource);
                 foreach ($rows[$label][$resource] as $raw) {
                     $ids[$label][$resource][$this->native($raw['id'] ?? null)] = true;
                 }
@@ -166,17 +395,30 @@ final class AkauntingRestBundleConverter {
         }
         $artifactPlan = $this->artifactPlan($ev['artifacts'], $labels, $ids);
 
+        // Records are encoded as they are built and only the encoded text plus the identity needed for the
+        // cross-check is retained, so the aggregate byte budget is enforced before more copies accumulate.
         $built = [];
+        $budget = 0;
+        foreach ($artifactPlan['entries'] as $entry) {
+            $budget += strlen($entry['bytes']);
+        }
         foreach ($labels as $label) {
             $billCurrency = [];
             foreach ($rows[$label]['bills'] as $bill) {
                 $billCurrency[$this->native($bill['id'])] = $bill['currency_code'] ?? null;
             }
+            $this->assertEmbeddedPaymentsAgree($rows[$label], $ev['money'][$label]['transactions'] ?? null, $label);
             foreach ($rows[$label] as $resource => $list) {
                 foreach ($list as $raw) {
                     [$neutral, $record] = $this->record($label, $resource, $raw, $ids[$label], $ev, $artifactPlan,
                         $billCurrency);
-                    $built[$label][$neutral][] = $record;
+                    $json = $this->encode($record);
+                    $budget += strlen($json);
+                    if ($budget > 16777216) {
+                        $this->fail('akaunting_bundle_too_large');
+                    }
+                    $built[$label][$neutral][] = ['json' => $json, 'id' => $record['id'],
+                        'references' => $record['references']];
                 }
             }
         }
@@ -188,6 +430,10 @@ final class AkauntingRestBundleConverter {
         $workspaces = [];
         $descriptors = [];
         $chunks = [];
+        $retained = 0;
+        foreach ($artifactPlan['entries'] as $entry) {
+            $retained += strlen($entry['bytes']);
+        }
         foreach ($labels as $label) {
             $resources = [];
             foreach (self::ORDER as $neutral) {
@@ -196,8 +442,15 @@ final class AkauntingRestBundleConverter {
                     'count' => count($records)];
                 foreach ($this->partition($records, $label, $neutral) as $part) {
                     $id = sprintf('chunk-%03d', count($descriptors) + 1);
-                    $bytes = $this->encode(['format' => BundleValidator::CHUNK_FORMAT, 'id' => $id,
-                        'workspaceId' => $label, 'resource' => $neutral, 'records' => $part]);
+                    // The compact encoding is additive: the empty envelope without its closing `]}` plus the records.
+                    $prefix = substr($this->encode(['format' => BundleValidator::CHUNK_FORMAT, 'id' => $id,
+                        'workspaceId' => $label, 'resource' => $neutral, 'records' => []]), 0, -2);
+                    $bytes = $prefix . implode(',', array_column($part, 'json')) . ']}';
+                    // Reject before retaining more than the validator's aggregate budget; inspect() enforces the exact limit.
+                    $retained += strlen($bytes);
+                    if ($retained > 16777216) {
+                        $this->fail('akaunting_bundle_too_large');
+                    }
                     $chunks[$id] = $bytes;
                     $descriptors[] = ['id' => $id, 'workspaceId' => $label, 'resource' => $neutral,
                         'count' => count($part), 'bytes' => strlen($bytes), 'sha256' => hash('sha256', $bytes)];
@@ -237,8 +490,8 @@ final class AkauntingRestBundleConverter {
      * Splits records in order so every encoded chunk stays within both the record
      * and the byte limit of the validator. The compact encoding is additive, so the
      * size is the empty envelope plus each record and the separating commas.
-     * @param list<array<string,mixed>> $records
-     * @return list<list<array<string,mixed>>>
+     * @param list<array{json:string,id:string,references:list<array<string,mixed>>}> $records
+     * @return list<list<array{json:string,id:string,references:list<array<string,mixed>>}>>
      */
     private function partition(array $records, string $label, string $neutral): array {
         // Reserve the longest ID BundleRepacker can assign so a later repartition never overflows the limit.
@@ -248,7 +501,7 @@ final class AkauntingRestBundleConverter {
         $current = [];
         $size = $envelope;
         foreach ($records as $record) {
-            $length = strlen($this->encode($record));
+            $length = strlen($record['json']);
             if ($envelope + $length > self::MAX_CHUNK_BYTES) {
                 $this->fail('akaunting_record_too_large');
             }
@@ -289,6 +542,8 @@ final class AkauntingRestBundleConverter {
             || !is_array($evidence['money'] ?? null)) {
             $this->fail('akaunting_invalid_evidence');
         }
+        $this->cutoffUtc = null;
+        $this->cutoffUtc = is_string($bundle['cutoff'] ?? null) ? $this->timestamp($bundle['cutoff']) : null;
         $money = [];
         foreach ($evidence['money'] as $label => $resources) {
             if (!in_array((string)$label, $labels, true) || !is_array($resources)) {
@@ -306,7 +561,7 @@ final class AkauntingRestBundleConverter {
         }
         $versions = [];
         $count = 0;
-        $versionEvidence = $evidence['versions'] ?? [];
+        $versionEvidence = array_key_exists('versions', $evidence) ? $evidence['versions'] : [];
         if (!is_array($versionEvidence)) {
             $this->fail('akaunting_invalid_evidence');
         }
@@ -328,7 +583,7 @@ final class AkauntingRestBundleConverter {
                 }
             }
         }
-        $artifacts = $evidence['artifacts'] ?? [];
+        $artifacts = array_key_exists('artifacts', $evidence) ? $evidence['artifacts'] : [];
         if (!is_array($artifacts)) {
             $this->fail('akaunting_invalid_evidence');
         }
@@ -345,6 +600,12 @@ final class AkauntingRestBundleConverter {
     private function artifactPlan(array $artifacts, array $labels, array $ids): array {
         $entries = [];
         $byRecord = [];
+        $total = 0;
+        $declared = [];
+        // The validator's 256-artifact limit is applied before any sorting or per-entry work.
+        if (count($artifacts) > 256) {
+            $this->fail('akaunting_artifact_too_large');
+        }
         ksort($artifacts, SORT_STRING);
         foreach ($artifacts as $artifactId => $entry) {
             $artifactId = (string)$artifactId;
@@ -372,19 +633,29 @@ final class AkauntingRestBundleConverter {
             if (!is_string($entry['bytes']) || $entry['bytes'] === '') {
                 $this->fail('akaunting_artifact_missing_content');
             }
-            if (strlen($entry['bytes']) > self::MAX_ARTIFACT_BYTES) {
+            // Both budgets are checked before any hashing so oversized sets never cost CPU.
+            $total += strlen($entry['bytes']);
+            if (strlen($entry['bytes']) > self::MAX_ARTIFACT_BYTES || $total > self::MAX_ARTIFACT_TOTAL_BYTES) {
                 $this->fail('akaunting_artifact_too_large');
             }
             if (array_key_exists('sha256', $entry) && $entry['sha256'] !== null) {
-                if (!is_string($entry['sha256']) || preg_match('/^[a-f0-9]{64}$/D', $entry['sha256']) !== 1) {
-                    $this->fail('akaunting_artifact_hash_invalid');
-                }
-                if (!hash_equals($entry['sha256'], hash('sha256', $entry['bytes']))) {
-                    $this->fail('akaunting_artifact_hash_mismatch');
-                }
+                $declared[] = [$entry['sha256'], $entry['bytes']];
+            }
+            // The validator's 16-artifact per-record limit is applied before the reference is appended.
+            if (count($byRecord[$m[1] . '|' . $m[2] . '|' . $m[3]] ?? []) >= 16) {
+                $this->fail('akaunting_artifact_too_large');
             }
             $entries[$artifactId] = ['workspaceId' => $m[1], 'bytes' => $entry['bytes'], 'mediaType' => $entry['mediaType']];
             $byRecord[$m[1] . '|' . $m[2] . '|' . $m[3]][] = ['id' => $artifactId, 'role' => $entry['role']];
+        }
+        // Second pass: declared digests are verified only after every size budget has passed.
+        foreach ($declared as [$sha, $bytes]) {
+            if (!is_string($sha) || preg_match('/^[a-f0-9]{64}$/D', $sha) !== 1) {
+                $this->fail('akaunting_artifact_hash_invalid');
+            }
+            if (!hash_equals($sha, hash('sha256', $bytes))) {
+                $this->fail('akaunting_artifact_hash_mismatch');
+            }
         }
         return ['entries' => $entries, 'byRecord' => $byRecord];
     }
@@ -429,6 +700,7 @@ final class AkauntingRestBundleConverter {
     private function record(string $label, string $resource, array $raw, array $ids, array $ev, array $plan,
         array $billCurrency): array {
         $config = self::CONFIG[$resource];
+        $this->recordBytes = 0;
         $native = $this->native($raw['id']);
         // One stable neutral identity per transaction; a bill link is only the explicit parent reference.
         $neutral = $resource === 'transactions' ? 'settlements' : $resource;
@@ -476,22 +748,36 @@ final class AkauntingRestBundleConverter {
         if ($version !== null) {
             ++$this->versionsSeen;
         }
+        if ($version === null) {
+            // Equivalent ID forms (1 and "1") must hash identically: use the normalized identities.
+            $hashed['id'] = $native;
+            foreach (array_keys($config['refs']) as $refField) {
+                if (($hashed[$refField] ?? null) !== null) {
+                    $hashed[$refField] = $this->native($hashed[$refField]);
+                }
+            }
+        }
         $version ??= 'row-' . substr(hash('sha256', $this->canonical($hashed)), 0, 32);
 
-        $enabled = $raw['enabled'] ?? true;
+        // The default applies only when the key is absent; an explicit null is rejected below.
+        $enabled = array_key_exists('enabled', $raw) ? $raw['enabled'] : true;
         if (!in_array($enabled, [true, false, 1, 0, '1', '0'], true)) {
             $this->fail('akaunting_invalid_state');
         }
         $deleted = $raw['deleted_at'] ?? null;
-        if ($deleted !== null && !is_string($deleted)) {
+        if ($deleted !== null && (!is_string($deleted) || !$this->validDeletionMarker($deleted))) {
             $this->fail('akaunting_invalid_state');
         }
         $state = $deleted !== null ? 'deleted' : (in_array($enabled, [false, 0, '0'], true) ? 'archived' : 'active');
 
+        $createdAt = $this->timestamp($raw['created_at'] ?? null, true);
+        $updatedAt = $this->timestamp($raw['updated_at'] ?? null, true);
+        $this->assertFractionalOrder($this->instant($raw['created_at'] ?? null), $this->instant($raw['updated_at'] ?? null));
+
         return [$neutral, [
             'id' => $native, 'version' => $version, 'kind' => $config['kind'], 'state' => $state,
-            'createdAt' => $this->timestamp($raw['created_at'] ?? null),
-            'updatedAt' => $this->timestamp($raw['updated_at'] ?? null),
+            'createdAt' => $createdAt,
+            'updatedAt' => $updatedAt,
             'money' => $money, 'references' => $references,
             'artifacts' => $plan['byRecord'][$label . '|' . $resource . '|' . $native] ?? [],
             'fields' => (object)['observed' => (object)$observed,
@@ -540,6 +826,158 @@ final class AkauntingRestBundleConverter {
         return [$rows, $absent];
     }
 
+    /**
+     * A bill may embed the payments it links to. The standalone transaction is the only emitted settlement; an
+     * embedded amount that disagrees with it is a record conflict. Nothing is emitted from the embedded copy, and
+     * absent embeds, absent amounts or unknown embedded IDs are skipped.
+     * @param array<string,list<array<string,mixed>>> $rows
+     * @param ?array{currency:string,scale:int} $unit
+     */
+    private function assertEmbeddedPaymentsAgree(array $rows, ?array $unit, string $label): void {
+        // The workspace label is `<instance>:<company>`; an embed inherits the enclosing company.
+        $company = substr($label, (int)strrpos($label, ':') + 1);
+        $standalone = [];
+        foreach ($rows['transactions'] as $transaction) {
+            $standalone[$this->native($transaction['id'])] = [$transaction['amount'] ?? null,
+                $transaction['document_id'] ?? null, $transaction['currency_code'] ?? null,
+                $transaction['account_id'] ?? null, $transaction['type'] ?? null,
+                $transaction['contact_id'] ?? null, $transaction['category_id'] ?? null];
+        }
+        foreach ($rows['bills'] as $bill) {
+            // Read-only view of an array or object container; the preserved value is never modified.
+            $container = $bill['transactions'] ?? null;
+            if ($container === null) {
+                continue;
+            }
+            // The envelope must be an object: a scalar or a list (including []) is rejected before any
+            // stdClass conversion, so an empty object stays valid.
+            if (!($container instanceof stdClass) && (!is_array($container) || array_is_list($container))) {
+                $this->fail('akaunting_payment_amount_conflict');
+            }
+            if ($container instanceof stdClass) {
+                $container = get_object_vars($container);
+            }
+            if (!array_key_exists('data', $container)) {
+                continue;
+            }
+            $embedded = $container['data'];
+            // Akaunting emits a collection here: a supplied value that is not a list is rejected, never skipped.
+            if (!is_array($embedded) || !array_is_list($embedded)) {
+                $this->fail('akaunting_payment_amount_conflict');
+            }
+            $billId = $this->native($bill['id']);
+            foreach ($embedded as $entry) {
+                // A list-shaped entry (including an empty list) is not a row; shape is checked before any
+                // stdClass conversion, so an empty object stays valid.
+                if (is_array($entry) && array_is_list($entry)) {
+                    $this->fail('akaunting_payment_amount_conflict');
+                }
+                // Read-only view; the preserved entry is never modified.
+                if ($entry instanceof stdClass) {
+                    $entry = get_object_vars($entry);
+                }
+                // The embedded collection holds rows: a non-object entry is rejected, never skipped. An object
+                // without an id stays valid.
+                if (!is_array($entry)) {
+                    $this->fail('akaunting_payment_amount_conflict');
+                }
+                // A supplied embedded document_id must name the enclosing bill, even for an unresolved embed
+                // or an entry without a usable id.
+                if (array_key_exists('document_id', $entry)) {
+                    $embeddedDocument = $entry['document_id'];
+                    if (!(is_string($embeddedDocument) || is_int($embeddedDocument))
+                        || (string)$embeddedDocument !== $billId) {
+                        $this->fail('akaunting_payment_amount_conflict');
+                    }
+                }
+                // A supplied embedded company_id must name the enclosing workspace company.
+                if (array_key_exists('company_id', $entry)) {
+                    $embeddedCompany = $entry['company_id'];
+                    if (!(is_string($embeddedCompany) || is_int($embeddedCompany))
+                        || (string)$embeddedCompany !== $company) {
+                        $this->fail('akaunting_payment_amount_conflict');
+                    }
+                }
+                // An unknown or absent transaction ID is preserved unchanged and emits nothing.
+                if (!isset($entry['id']) || !(is_string($entry['id']) || is_int($entry['id']))
+                    || !array_key_exists((string)$entry['id'], $standalone)) {
+                    continue;
+                }
+                [$right, $document, $currency, $account, $type, $contact, $category] = $standalone[(string)$entry['id']];
+                // One transaction pays one bill: the enclosing bill must be the one the transaction names.
+                if (!(is_string($document) || is_int($document)) || (string)$document !== $billId) {
+                    $this->fail('akaunting_payment_amount_conflict');
+                }
+                // A supplied embedded currency must be a string equal to the standalone transaction currency.
+                if (array_key_exists('currency_code', $entry)
+                    && (!is_string($entry['currency_code']) || !is_string($currency)
+                        || $entry['currency_code'] !== $currency)) {
+                    $this->fail('akaunting_payment_amount_conflict');
+                }
+                // A supplied embedded account_id must name the standalone transaction's account (int and string
+                // forms of one ID are equal); a supplied type must equal the standalone direction.
+                if (array_key_exists('account_id', $entry)
+                    && (!(is_string($entry['account_id']) || is_int($entry['account_id']))
+                        || !(is_string($account) || is_int($account))
+                        || (string)$entry['account_id'] !== (string)$account)) {
+                    $this->fail('akaunting_payment_amount_conflict');
+                }
+                if (array_key_exists('type', $entry)
+                    && (!is_string($entry['type']) || !is_string($type) || $entry['type'] !== $type)) {
+                    $this->fail('akaunting_payment_amount_conflict');
+                }
+                // Supplied embedded contact_id and category_id must equal the standalone references; an explicit
+                // null agrees only with an absent or null standalone value. Omitted fields are not compared.
+                foreach (['contact_id' => $contact, 'category_id' => $category] as $field => $standaloneId) {
+                    if (!array_key_exists($field, $entry)) {
+                        continue;
+                    }
+                    $embedded = $entry[$field];
+                    if ($embedded === null || $standaloneId === null) {
+                        if ($embedded !== $standaloneId) {
+                            $this->fail('akaunting_payment_amount_conflict');
+                        }
+                        continue;
+                    }
+                    if (!(is_string($embedded) || is_int($embedded))
+                        || !(is_string($standaloneId) || is_int($standaloneId))
+                        || (string)$embedded !== (string)$standaloneId) {
+                        $this->fail('akaunting_payment_amount_conflict');
+                    }
+                }
+                if (!array_key_exists('amount', $entry) || $unit === null
+                    || !(is_string($right) || is_int($right))) {
+                    continue;
+                }
+                $left = $entry['amount'];
+                // Against a known exact amount, a supplied embedded amount (including null) that is not exact
+                // cannot agree.
+                if (!(is_string($left) || is_int($left))) {
+                    $this->fail('akaunting_payment_amount_conflict');
+                }
+                // The standalone amount is normalized first so its own errors keep their codes; an embedded
+                // amount with more fractional digits than the scale cannot agree and is a payment conflict.
+                $standaloneMinor = $this->minor($right, $unit['scale']);
+                if (preg_match('/^-?[0-9]+\.([0-9]+)$/D', (string)$left, $fm) === 1
+                    && strlen($fm[1]) > $unit['scale']) {
+                    $this->fail('akaunting_payment_amount_conflict');
+                }
+                try {
+                    $embeddedMinor = $this->minor($left, $unit['scale']);
+                } catch (DomainException $e) {
+                    // Only an embedded value outside the representable range is a conflict with the standalone row.
+                    if ($e->getMessage() !== 'akaunting_money_out_of_range') {
+                        throw $e;
+                    }
+                    $this->fail('akaunting_payment_amount_conflict');
+                }
+                if ($embeddedMinor !== $standaloneMinor) {
+                    $this->fail('akaunting_payment_amount_conflict');
+                }
+            }
+        }
+    }
+
     /** Exact decimal string to canonical minor units by string arithmetic only. */
     private function minor(string|int $value, int $scale): string {
         if (preg_match('/^(-?)([0-9]+)(?:\.([0-9]+))?$/D', (string)$value, $m) !== 1) {
@@ -559,17 +997,109 @@ final class AkauntingRestBundleConverter {
         return $m[1] . $digits;
     }
 
-    private function timestamp(mixed $value): ?string {
-        if (!is_string($value)
-            || preg_match('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{2}:\d{2})$/D', $value) !== 1) {
+    private function timestamp(mixed $value, bool $strict = false): ?string {
+        $instant = $this->instant($value);
+        if ($instant === null) {
+            // An offset-qualified layout with an impossible date or offset is rejected for record timestamps;
+            // absent values and zone-free layouts stay unknown (null).
+            if ($strict && is_string($value)
+                && preg_match('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/D', $value) === 1) {
+                // Includes fractions beyond 9 digits: they are never rounded or treated as unknown.
+                $this->fail('akaunting_invalid_timestamp');
+            }
             return null;
         }
-        $normalized = str_ends_with($value, 'Z') ? substr($value, 0, -1) . '+00:00' : $value;
+        // Fractional seconds are never projected (no rounding) but the exact instant must not postdate the cutoff.
+        if ($instant[1] !== '') {
+            $this->assertNotAfterCutoff($instant);
+            return null;
+        }
+        return $instant[0];
+    }
+
+    /**
+     * Exact instant of an offset-qualified ISO-8601 value: UTC whole-second string and the raw fraction digits
+     * (empty when absent). Null when the layout, offset range or calendar date is invalid.
+     * @return ?array{0:string,1:string}
+     */
+    private function instant(mixed $value): ?array {
+        if (!is_string($value)
+            || preg_match('/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?(Z|[+-]\d{2}:\d{2})$/D', $value, $f) !== 1) {
+            return null;
+        }
+        $whole = $this->wholeSecond($f[1] . $f[3]);
+        return $whole === null ? null : [$whole, $f[2]];
+    }
+
+    /** @param array{0:string,1:string} $instant */
+    private function assertNotAfterCutoff(array $instant): void {
+        if ($this->cutoffUtc !== null
+            && ($this->compareUtc($instant[0], $this->cutoffUtc) > 0
+                || ($instant[0] === $this->cutoffUtc && trim($instant[1], '0') !== ''))) {
+            $this->fail('akaunting_timestamp_after_cutoff');
+        }
+    }
+
+    /** Orders two UTC whole-second strings; the year is compared as a number because UTC may reach year 10000. */
+    private function compareUtc(string $a, string $b): int {
+        $year = (int)$a <=> (int)$b;
+        return $year !== 0 ? $year : strcmp(substr($a, (int)strpos($a, '-')), substr($b, (int)strpos($b, '-')));
+    }
+
+    /**
+     * Fractional values are not projected, so the validator cannot order them; reject an update before its creation.
+     * @param ?array{0:string,1:string} $created
+     * @param ?array{0:string,1:string} $updated
+     */
+    private function assertFractionalOrder(?array $created, ?array $updated): void {
+        if ($created === null || $updated === null || ($created[1] === '' && $updated[1] === '')) {
+            return;
+        }
+        $order = $this->compareUtc($created[0], $updated[0]);
+        if ($order > 0 || ($order === 0 && strcmp(str_pad($created[1], 9, '0'), str_pad($updated[1], 9, '0')) > 0)) {
+            $this->fail('akaunting_timestamp_order');
+        }
+    }
+
+    private function wholeSecond(string $value): ?string {
+        if (preg_match('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{2}:\d{2})$/D', $value) !== 1) {
+            return null;
+        }
+        if (preg_match('/([+-])(\d{2}):(\d{2})$/D', $value, $offset) === 1
+            && ((int)$offset[2] > 23 || (int)$offset[3] > 59)) {
+            return null;
+        }
+        // `Z` and `-00:00` (RFC 3339: UTC with unknown local offset) both denote UTC; normalised for parsing only.
+        $normalized = str_ends_with($value, 'Z') ? substr($value, 0, -1) . '+00:00'
+            : (str_ends_with($value, '-00:00') ? substr($value, 0, -6) . '+00:00' : $value);
         $date = DateTimeImmutable::createFromFormat('!Y-m-d\TH:i:sP', $normalized);
         if ($date === false || $date->format('Y-m-d\TH:i:sP') !== $normalized) {
             return null;
         }
         return $date->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d\TH:i:s\Z');
+    }
+
+    /** A deletion marker is a full ISO-8601 timestamp with offset or a plain `Y-m-d H:i:s` / `Y-m-d\TH:i:s` datetime. */
+    private function validDeletionMarker(string $value): bool {
+        // Validity is independent of projection: fractional markers are valid but never rounded. An
+        // offset-qualified marker must not postdate the cutoff; offset-free markers carry no zone and are not compared.
+        $instant = $this->instant($value);
+        if ($instant !== null) {
+            $this->assertNotAfterCutoff($instant);
+            return true;
+        }
+        // Check the offset-free layout before the date parser, which throws on NUL bytes.
+        if (preg_match('/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}$/D', $value) !== 1) {
+            return false;
+        }
+        foreach (['!Y-m-d H:i:s', '!Y-m-d\TH:i:s'] as $format) {
+            // Explicit UTC: the check is calendar-only and must not depend on the PHP default zone (DST gaps).
+            $date = DateTimeImmutable::createFromFormat($format, $value, new DateTimeZone('UTC'));
+            if ($date !== false && $date->format(substr($format, 1)) === $value) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private function fieldKey(string $key): void {
@@ -581,37 +1111,87 @@ final class AkauntingRestBundleConverter {
         }
     }
 
+    /** Charges the per-record byte budget; fails before any oversized nested copy or canonical string is built. */
+    private function charge(int $bytes): void {
+        $this->recordBytes += $bytes;
+        // Only content that cannot fit a chunk at all is stopped early; partition() decides borderline records
+        // from the encoded record and the actual envelope.
+        if ($this->recordBytes > self::MAX_CHUNK_BYTES) {
+            $this->fail('akaunting_record_too_large');
+        }
+    }
+
     /** Verbatim value, or an explicit rejection. Never drops or coerces. */
     private function plain(mixed $value, int $depth): mixed {
         if ($depth > 8) {
             $this->fail('akaunting_field_not_representable');
         }
         if ($value === null || is_bool($value)) {
+            // null and true are 4 bytes, false is 5; separators are charged by the containing object or list.
+            $this->charge($value === false ? 5 : 4);
             return $value;
         }
         if (is_string($value)) {
             if (strlen($value) > 4096) {
                 $this->fail('akaunting_field_not_representable');
             }
+            // Same flags as the wire encoder, so UTF-8 text and slashes are measured at their wire size.
+            $encoded = json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE
+                | JSON_UNESCAPED_LINE_TERMINATORS);
+            if ($encoded === false) {
+                $this->fail('akaunting_field_not_representable');
+            }
+            // Upper bound of the JSON-escaped length, charged before anything is copied.
+            $this->charge(strlen($encoded));
             return $value;
         }
         if (is_int($value)) {
             if ($value < -9007199254740991 || $value > 9007199254740991) {
                 $this->fail('akaunting_field_not_representable');
             }
+            $this->charge(strlen((string)$value));
             return $value;
         }
+        if ($value instanceof stdClass) {
+            // A genuine JSON object keeps its shape; numeric keys are not representable and are rejected.
+            $this->charge(2);
+            $object = new stdClass();
+            $first = true;
+            foreach (get_object_vars($value) as $key => $item) {
+                $this->fieldKey((string)$key);
+                // Quotes and colon, plus a comma on every member after the first.
+                $this->charge(strlen((string)$key) + 3 + ($first ? 0 : 1));
+                $first = false;
+                $object->{(string)$key} = $this->plain($item, $depth + 1);
+            }
+            return $object;
+        }
         if (is_array($value)) {
-            // A decoded empty array is either JSON {} or []; the original shape is unrecoverable, so fail closed.
+            // From convertJson() an empty array is a real JSON []; a bare array may have been {} or [], so fail closed.
+            $this->charge(2);
             if ($value === []) {
-                $this->fail('akaunting_field_shape_ambiguous');
+                if (!$this->shapesKnown) {
+                    $this->fail('akaunting_field_shape_ambiguous');
+                }
+                return [];
             }
             if (array_is_list($value)) {
-                return array_map(fn(mixed $item): mixed => $this->plain($item, $depth + 1), $value);
+                // Items are converted one at a time so the budget stops the copy as soon as it is exceeded.
+                $copy = [];
+                foreach ($value as $item) {
+                    if ($copy !== []) {
+                        $this->charge(1); // comma between list items
+                    }
+                    $copy[] = $this->plain($item, $depth + 1);
+                }
+                return $copy;
             }
             $object = new stdClass();
+            $first = true;
             foreach ($value as $key => $item) {
                 $this->fieldKey((string)$key);
+                $this->charge(strlen((string)$key) + 3 + ($first ? 0 : 1));
+                $first = false;
                 $object->{(string)$key} = $this->plain($item, $depth + 1);
             }
             return $object;
@@ -621,6 +1201,11 @@ final class AkauntingRestBundleConverter {
 
     private function canonical(mixed $value): string {
         $sort = function (mixed $v) use (&$sort): mixed {
+            if ($v instanceof stdClass) {
+                $members = get_object_vars($v);
+                ksort($members, SORT_STRING);
+                return (object)array_map($sort, $members);
+            }
             if (!is_array($v)) {
                 return $v;
             }

@@ -206,8 +206,11 @@ final class AkauntingRestBundleConverterTest extends TestCase {
             $neutralLinked = 0;
             foreach (['settlements'] as $resource) {
                 foreach (self::records($converted, $label, $resource) as $record) {
-                    $this->assertSame('USD', $record['money'][0]['currency']);
+                    $this->assertCount(1, $record['money']);
+                    $this->assertSame(['amount', 'USD', 2], [$record['money'][0]['role'],
+                        $record['money'][0]['currency'], $record['money'][0]['scale']]);
                     $minor = (int)$record['money'][0]['minor'];
+                    $this->assertContains($record['fields']['observed']['type'] ?? null, ['income', 'expense']);
                     if ($record['fields']['observed']['type'] === 'income') {
                         $neutralIncome += $minor;
                     } else {
@@ -218,7 +221,9 @@ final class AkauntingRestBundleConverterTest extends TestCase {
                     }
                 }
             }
-            $neutralBill = (int)self::records($converted, $label, 'bills')[0]['money'][0]['minor'];
+            $billMoney = self::records($converted, $label, 'bills')[0]['money'][0];
+            $this->assertSame(['amount', 'USD', 2], [$billMoney['role'], $billMoney['currency'], $billMoney['scale']]);
+            $neutralBill = (int)$billMoney['minor'];
             $this->assertSame([$f['controls']['incomeMinor'], $f['controls']['expenseMinor'],
                 $f['controls']['billMinor']], [$neutralIncome, $neutralExpense, $neutralBill]);
 
@@ -240,6 +245,83 @@ final class AkauntingRestBundleConverterTest extends TestCase {
         $different = $comparator->compare(self::CUTOFF, $plan, ['cutoff' => self::CUTOFF, 'scopes' => $source],
             ['cutoff' => self::CUTOFF, 'scopes' => $destination]);
         $this->assertSame('different', $different['status']);
+    }
+
+    public function testControlsMatchForTwoCompaniesInDifferentCurrenciesAndScales(): void {
+        $bundle = self::bundle();
+        $evidence = self::evidence();
+        foreach (['accounts', 'transactions', 'bills'] as $resource) {
+            foreach ($bundle['instances'][self::BETA]['collections'][$resource]['pages'][0]['data'] as $i => $row) {
+                $bundle['instances'][self::BETA]['collections'][$resource]['pages'][0]['data'][$i]['currency_code'] = 'EUR';
+            }
+        }
+        foreach (array_keys($evidence['money'][self::BETA]) as $resource) {
+            $evidence['money'][self::BETA][$resource] = ['currency' => 'EUR', 'scale' => 3];
+        }
+        $converted = $this->converter->convert($bundle, $evidence);
+        $units = [self::ALPHA => ['USD', 2, 100], self::BETA => ['EUR', 3, 1000]];
+        $plan = [];
+        $source = [];
+        $destination = [];
+        foreach (self::fixture() as $label => $f) {
+            [$currency, $scale, $factor] = $units[$label];
+            $income = 0;
+            $expense = 0;
+            foreach ($f['transactions'] as $t) {
+                $minor = intdiv(self::cents($t['amount']) * $factor, 100);
+                if ($t['type'] === 'income') {
+                    $income += $minor;
+                } else {
+                    $expense += $minor;
+                }
+            }
+            $neutralIncome = 0;
+            $neutralExpense = 0;
+            foreach (self::records($converted, $label, 'settlements') as $record) {
+                $this->assertSame(['amount', $currency, $scale], [$record['money'][0]['role'],
+                    $record['money'][0]['currency'], $record['money'][0]['scale']]);
+                $this->assertContains($record['fields']['observed']['type'] ?? null, ['income', 'expense']);
+                if ($record['fields']['observed']['type'] === 'income') {
+                    $neutralIncome += (int)$record['money'][0]['minor'];
+                } else {
+                    $neutralExpense += (int)$record['money'][0]['minor'];
+                }
+            }
+            $this->assertSame([$income, $expense], [$neutralIncome, $neutralExpense]);
+            $plan[] = ['sourceWorkspaceId' => $label, 'destinationWorkspaceId' => $label, 'currency' => $currency,
+                'scale' => $scale, 'requiredControls' => ['settlement_net']];
+            $source[] = ['workspaceId' => $label, 'currency' => $currency, 'scale' => $scale,
+                'controls' => [['name' => 'settlement_net', 'minor' => (string)intdiv($f['controls']['netMinor'] * $factor, 100)]]];
+            $destination[] = ['workspaceId' => $label, 'currency' => $currency, 'scale' => $scale,
+                'controls' => [['name' => 'settlement_net', 'minor' => (string)($neutralIncome - $neutralExpense)]]];
+        }
+        $this->assertSame('72310', $source[1]['controls'][0]['minor']);
+        $result = (new ControlTotalComparator())->compare(self::CUTOFF, $plan,
+            ['cutoff' => self::CUTOFF, 'scopes' => $source], ['cutoff' => self::CUTOFF, 'scopes' => $destination]);
+        $this->assertSame(['status' => 'matched', 'diagnostics' => []], $result);
+    }
+
+    public function testExplicitNullEnabledIsRejectedAndAbsentEnabledDefaultsToActive(): void {
+        $bundle = self::bundle();
+        $this->assertSame('active', self::records($this->converter->convert($bundle, self::evidence()),
+            self::ALPHA, 'contacts')[0]['state']);
+        $bundle['instances'][self::ALPHA]['collections']['contacts']['pages'][0]['data'][0]['enabled'] = null;
+        $this->expectCode('akaunting_invalid_state', fn() => $this->converter->convert($bundle, self::evidence()));
+    }
+
+    public function testConvertJsonRejectsObjectShapedListsAndListLikeObjects(): void {
+        $json = json_encode(self::bundle(), JSON_THROW_ON_ERROR);
+        $this->assertSame('complete', $this->converter->convertJson($json, self::evidence())['inspection']['status']);
+        $objectData = str_replace('"invoices":{"pages":[{"cursor":null,"next":null,"total":0,"data":[]}]}',
+            '"invoices":{"pages":[{"cursor":null,"next":null,"total":0,"data":{}}]}', $json);
+        $this->assertNotSame($json, $objectData);
+        $this->expectCode('akaunting_export_rejected', fn() => $this->converter->convertJson($objectData,
+            self::evidence()));
+        $bundle = self::bundle();
+        $bundle['instances'][self::ALPHA]['collections']['contacts']['pages'][0]['data'][0]['x_tags'] = 'MARK';
+        $listLike = str_replace('"MARK"', '{"0":"red","1":"blue"}', json_encode($bundle, JSON_THROW_ON_ERROR));
+        $this->expectCode('akaunting_field_shape_ambiguous', fn() => $this->converter->convertJson($listLike,
+            self::evidence()));
     }
 
     public function testUnknownFieldsLifecycleTimestampsAndAbsentAmountsArePreserved(): void {
@@ -456,6 +538,388 @@ final class AkauntingRestBundleConverterTest extends TestCase {
         $this->assertSame('0', $zero['money'][0]['minor']);
     }
 
+    public function testEmbeddedBillPaymentMustAgreeWithTheStandaloneTransaction(): void {
+        $embed = static function (?string $amount): array {
+            $bundle = self::bundle();
+            $entry = ['id' => 3];
+            if ($amount !== null) {
+                $entry['amount'] = $amount;
+            }
+            $bundle['instances'][self::ALPHA]['collections']['bills']['pages'][0]['data'][0]['transactions']
+                = ['data' => [$entry]];
+            return $bundle;
+        };
+        $this->expectCode('akaunting_payment_amount_conflict',
+            fn() => $this->converter->convert($embed('6.00'), self::evidence()));
+        // Controls: the same value at another notation, an absent embedded amount, an unknown embedded id and
+        // a bill without the key all convert; the settlement is still emitted once at 500 minor units.
+        foreach (['5.00', '5.0', null] as $amount) {
+            $converted = $this->converter->convert($embed($amount), self::evidence());
+            $this->assertSame('complete', $converted['inspection']['status']);
+            $this->assertSame('500', self::records($converted, self::ALPHA, 'settlements')[2]['money'][0]['minor']);
+            $this->assertArrayNotHasKey('synthetic-alpha:1/payments/3', $converted['inspection']['recordIndex']);
+        }
+        // An embed without an amount is preserved even when its id is unresolvable and never validated.
+        $bundle = self::bundle();
+        $bundle['instances'][self::ALPHA]['collections']['bills']['pages'][0]['data'][0]['transactions']
+            = ['data' => [['id' => 'unresolved']]];
+        $this->assertSame('complete', $this->converter->convert($bundle, self::evidence())['inspection']['status']);
+        // An unresolvable id with an amount is preserved, not a source disagreement.
+        $bundle = $embed('6.00');
+        $bundle['instances'][self::ALPHA]['collections']['bills']['pages'][0]['data'][0]['transactions']['data'][0]['id'] = 'unresolved';
+        $this->assertSame('complete', $this->converter->convert($bundle, self::evidence())['inspection']['status']);
+        // Bill A embeds transaction 3 although transaction 3 names bill B with the same amount.
+        $bundle = $embed('5.00');
+        $page = &$bundle['instances'][self::ALPHA]['collections']['bills']['pages'][0];
+        $second = $page['data'][0];
+        $second['id'] = 2;
+        $second['document_number'] = 'SYN-ALPHA-BILL-002';
+        $second['items'] = ['data' => []];
+        unset($second['transactions']);
+        $page['data'][] = $second;
+        $page['total'] = 2;
+        unset($page);
+        $bundle['instances'][self::ALPHA]['collections']['transactions']['pages'][0]['data'][2]['document_id'] = 2;
+        $this->expectCode('akaunting_payment_amount_conflict',
+            fn() => $this->converter->convert($bundle, self::evidence()));
+        $bundle = $embed('6.00');
+        $bundle['instances'][self::ALPHA]['collections']['bills']['pages'][0]['data'][0]['transactions']['data'][0]['id'] = 99;
+        $this->assertSame('complete', $this->converter->convert($bundle, self::evidence())['inspection']['status']);
+        // The other company's transaction 3 is a separate workspace and does not collide.
+        $bundle = $embed('5.00');
+        $bundle['instances'][self::BETA]['collections']['bills']['pages'][0]['data'][0]['transactions']
+            = ['data' => [['id' => 3, 'amount' => '5.00']]];
+        $this->expectCode('akaunting_payment_amount_conflict',
+            fn() => $this->converter->convert($bundle, self::evidence()));
+    }
+
+    public function testEmbeddedPaymentContainerShapesParentCheckWithoutEvidenceAndObjectEntries(): void {
+        // An empty-object container is preserved, not an Error.
+        $bundle = self::bundle();
+        $bundle['instances'][self::ALPHA]['collections']['bills']['pages'][0]['data'][0]['transactions'] = new \stdClass();
+        $converted = $this->converter->convert($bundle, self::evidence());
+        $this->assertSame('complete', $converted['inspection']['status']);
+        // Decoded without associative mode so {} is distinguishable from [].
+        $manifest = json_decode($converted['manifest'], false, 32, JSON_THROW_ON_ERROR);
+        $preserved = null;
+        foreach ($manifest->chunks as $desc) {
+            if ($desc->workspaceId === self::ALPHA && $desc->resource === 'bills') {
+                $chunk = json_decode($converted['chunks'][$desc->id], false, 32, JSON_THROW_ON_ERROR);
+                $preserved = $chunk->records[0]->fields->unmapped->fields->transactions;
+            }
+        }
+        $this->assertInstanceOf(\stdClass::class, $preserved);
+        $this->assertSame([], get_object_vars($preserved));
+        // An object container with a data list is checked like an array container.
+        $objectContainer = static function (string $amount): array {
+            $bundle = self::bundle();
+            $bundle['instances'][self::ALPHA]['collections']['bills']['pages'][0]['data'][0]['transactions']
+                = (object)['data' => [['id' => 3, 'amount' => $amount]]];
+            return $bundle;
+        };
+        $this->assertSame('complete', $this->converter->convert($objectContainer('5.0'), self::evidence())['inspection']['status']);
+        $this->expectCode('akaunting_payment_amount_conflict',
+            fn() => $this->converter->convert($objectContainer('6.00'), self::evidence()));
+        // A non-list `data` value is rejected (an empty PHP array stays ambiguous for convert() and is covered by
+        // the empty-shape test; absent embeds are covered above).
+        $shape = static function (mixed $data): array {
+            $bundle = self::bundle();
+            $bundle['instances'][self::ALPHA]['collections']['bills']['pages'][0]['data'][0]['transactions']
+                = ['data' => $data];
+            return $bundle;
+        };
+        $this->expectCode('akaunting_payment_amount_conflict',
+            fn() => $this->converter->convert($shape(['id' => 3, 'amount' => '6.00']), self::evidence()));
+        // A supplied embedded document_id must name the enclosing bill; an omitted one is accepted.
+        $document = static function (?int $id): array {
+            $entry = ['id' => 3, 'amount' => '5.00'];
+            if ($id !== null) {
+                $entry['document_id'] = $id;
+            }
+            $bundle = self::bundle();
+            $bundle['instances'][self::ALPHA]['collections']['bills']['pages'][0]['data'][0]['transactions']
+                = ['data' => [$entry]];
+            return $bundle;
+        };
+        $this->assertSame('complete', $this->converter->convert($document(1), self::evidence())['inspection']['status']);
+        $this->assertSame('complete', $this->converter->convert($document(null), self::evidence())['inspection']['status']);
+        $this->expectCode('akaunting_payment_amount_conflict',
+            fn() => $this->converter->convert($document(2), self::evidence()));
+        // A currency that disagrees with the standalone transaction is a conflict at an equal amount.
+        $currency = static function (string|int $code): array {
+            $bundle = self::bundle();
+            $bundle['instances'][self::ALPHA]['collections']['bills']['pages'][0]['data'][0]['transactions']
+                = ['data' => [['id' => 3, 'amount' => '5.00', 'currency_code' => $code]]];
+            return $bundle;
+        };
+        $this->assertSame('complete', $this->converter->convert($currency('USD'), self::evidence())['inspection']['status']);
+        $this->expectCode('akaunting_payment_amount_conflict',
+            fn() => $this->converter->convert($currency('EUR'), self::evidence()));
+        // Explicit null/malformed embedded document_id, currency_code and null data are rejected, never skipped.
+        $this->expectCode('akaunting_payment_amount_conflict', function () use ($document): void {
+            $bundle = $document(null);
+            $bundle['instances'][self::ALPHA]['collections']['bills']['pages'][0]['data'][0]['transactions']['data'][0]['document_id'] = null;
+            $this->converter->convert($bundle, self::evidence());
+        });
+        $this->expectCode('akaunting_payment_amount_conflict', fn() => $this->converter->convert($currency(7), self::evidence()));
+        $this->expectCode('akaunting_payment_amount_conflict', function (): void {
+            $bundle = self::bundle();
+            $bundle['instances'][self::ALPHA]['collections']['bills']['pages'][0]['data'][0]['transactions'] = ['data' => null];
+            $this->converter->convert($bundle, self::evidence());
+        });
+        // An unknown transaction ID still has its supplied document_id checked; consistent/absent ones are preserved.
+        $unknown = static function (array $entry, bool $object = false): array {
+            $bundle = self::bundle();
+            $bundle['instances'][self::ALPHA]['collections']['bills']['pages'][0]['data'][0]['transactions']
+                = ['data' => [$object ? (object)$entry : $entry]];
+            return $bundle;
+        };
+        $this->expectCode('akaunting_payment_amount_conflict',
+            fn() => $this->converter->convert($unknown(['id' => 99, 'document_id' => 2]), self::evidence()));
+        $this->expectCode('akaunting_payment_amount_conflict',
+            fn() => $this->converter->convert($unknown(['id' => 99, 'document_id' => null]), self::evidence()));
+        $this->expectCode('akaunting_payment_amount_conflict',
+            fn() => $this->converter->convert($unknown(['id' => 99, 'document_id' => 2], true), self::evidence()));
+        // A supplied embedded company_id must name the enclosing company; an omitted one is inherited.
+        $this->expectCode('akaunting_payment_amount_conflict',
+            fn() => $this->converter->convert($unknown(['id' => 3, 'amount' => '5.00', 'company_id' => 2]), self::evidence()));
+        $this->assertSame('complete', $this->converter->convert(
+            $unknown(['id' => 3, 'amount' => '5.00', 'company_id' => 1]), self::evidence())['inspection']['status']);
+        // A supplied non-exact embedded amount cannot agree with a known exact standalone amount.
+        $this->expectCode('akaunting_payment_amount_conflict',
+            fn() => $this->converter->convert($unknown(['id' => 3, 'amount' => true]), self::evidence()));
+        $this->expectCode('akaunting_payment_amount_conflict',
+            fn() => $this->converter->convert($unknown(['id' => 3, 'amount' => null]), self::evidence()));
+        $this->assertSame('complete', $this->converter->convert(
+            $unknown(['id' => 3, 'amount' => '5.0']), self::evidence())['inspection']['status']);
+        // A non-object embedded entry is rejected; an object without an id stays valid.
+        $this->expectCode('akaunting_payment_amount_conflict', function (): void {
+            $bundle = self::bundle();
+            $bundle['instances'][self::ALPHA]['collections']['bills']['pages'][0]['data'][0]['transactions'] = ['data' => ['x']];
+            $this->converter->convert($bundle, self::evidence());
+        });
+        $this->assertSame('complete', $this->converter->convert(
+            $unknown(['note' => 'no id']), self::evidence())['inspection']['status']);
+        // A preserved list wider than 64 entries is rejected from the text, before the document is decoded.
+        foreach ([64 => 'complete', 65 => null] as $width => $status) {
+            $wide = self::bundle();
+            $wide['instances'][self::ALPHA]['collections']['contacts']['pages'][0]['data'][0]['tags'] = range(1, $width);
+            $json = json_encode($wide, JSON_THROW_ON_ERROR);
+            if ($status === null) {
+                $this->expectCode('akaunting_field_not_representable',
+                    fn() => $this->converter->convertJson($json, self::evidence()));
+            } else {
+                $this->assertSame($status, $this->converter->convertJson($json, self::evidence())['inspection']['status']);
+            }
+        }
+        // An entry without a usable id is still checked for a contradictory bill link.
+        $this->expectCode('akaunting_payment_amount_conflict',
+            fn() => $this->converter->convert($unknown(['document_id' => 2]), self::evidence()));
+        $this->expectCode('akaunting_payment_amount_conflict',
+            fn() => $this->converter->convert($unknown(['id' => null, 'document_id' => 2]), self::evidence()));
+        foreach ([['id' => 99, 'document_id' => 1], ['id' => 99]] as $entry) {
+            $this->assertSame('complete',
+                $this->converter->convert($unknown($entry), self::evidence())['inspection']['status']);
+        }
+        // Stdclass entries are compared like arrays; the preserved entry stays an object on the wire.
+        $withEntry = static function (string $amount): array {
+            $bundle = self::bundle();
+            $bundle['instances'][self::ALPHA]['collections']['bills']['pages'][0]['data'][0]['transactions']
+                = ['data' => [(object)['id' => 3, 'amount' => $amount]]];
+            return $bundle;
+        };
+        $this->assertSame('complete', $this->converter->convert($withEntry('5.00'), self::evidence())['inspection']['status']);
+        $this->expectCode('akaunting_payment_amount_conflict',
+            fn() => $this->converter->convert($withEntry('6.00'), self::evidence()));
+        // The parent check needs no amount evidence: transaction 3 naming bill 2 conflicts with bill 1's embed.
+        $bundle = self::bundle();
+        $page = &$bundle['instances'][self::ALPHA]['collections']['bills']['pages'][0];
+        $second = $page['data'][0];
+        $second['id'] = 2;
+        $second['document_number'] = 'SYN-ALPHA-BILL-002';
+        $second['items'] = ['data' => []];
+        $page['data'][0]['transactions'] = ['data' => [['id' => 3]]];
+        $page['data'][] = $second;
+        $page['total'] = 2;
+        unset($page);
+        $bundle['instances'][self::ALPHA]['collections']['transactions']['pages'][0]['data'][2]['document_id'] = 2;
+        $noEvidence = self::evidence();
+        unset($noEvidence['money'][self::ALPHA]['transactions']);
+        $this->expectCode('akaunting_payment_amount_conflict',
+            fn() => $this->converter->convert($bundle, $noEvidence));
+    }
+
+    public function testEmbeddedPaymentEnvelopeMustBeAnObject(): void {
+        $with = static function (mixed $envelope): array {
+            $bundle = self::bundle();
+            $bundle['instances'][self::ALPHA]['collections']['bills']['pages'][0]['data'][0]['transactions'] = $envelope;
+            return $bundle;
+        };
+        // A list of payment rows (even with a mismatching amount), a scalar and [] are rejected.
+        foreach ([[['id' => 3, 'amount' => '6.00']], 'x', [], 5] as $envelope) {
+            $this->expectCode('akaunting_payment_amount_conflict',
+                fn() => $this->converter->convert($with($envelope), self::evidence()));
+        }
+        // Controls: an omitted embed, a null embed, an empty object and an empty data list still convert.
+        $omitted = self::bundle();
+        $this->assertSame('complete', $this->converter->convert($omitted, self::evidence())['inspection']['status']);
+        $this->assertSame('complete', $this->converter->convert($with(null), self::evidence())['inspection']['status']);
+        $this->assertSame('complete', $this->converter->convert($with(new \stdClass()), self::evidence())['inspection']['status']);
+        // Control: through convertJson() an empty data list is a real [] and is preserved as a list on the wire.
+        $json = json_encode($with('MARK'), JSON_THROW_ON_ERROR);
+        $converted = $this->converter->convertJson(str_replace('"MARK"', '{"data":[]}', $json), self::evidence());
+        $this->assertSame('complete', $converted['inspection']['status']);
+        $this->assertStringContainsString('"data":[]', implode('', $converted['chunks']));
+        // Control: a list-only data field given as {} is rejected.
+        $this->expectCode('akaunting_payment_amount_conflict', fn() => $this->converter->convertJson(
+            str_replace('"MARK"', '{"data":{}}', $json), self::evidence()));
+    }
+
+    public function testEmbeddedPaymentContactAndCategoryMustMatchTheStandaloneTransaction(): void {
+        $base = self::bundle();
+        $standalone = null;
+        foreach ($base['instances'][self::ALPHA]['collections']['transactions']['pages'][0]['data'] as $row) {
+            if ($row['id'] === 3) {
+                $standalone = $row;
+            }
+        }
+        $this->assertNotNull($standalone);
+        $with = static function (array $embed) use ($base): array {
+            $bundle = $base;
+            $bundle['instances'][self::ALPHA]['collections']['bills']['pages'][0]['data'][0]['transactions']
+                = ['data' => [['id' => 3] + $embed]];
+            return $bundle;
+        };
+        // Controls: matching IDs (integer and string forms) and omitted fields convert.
+        foreach ([[], ['contact_id' => $standalone['contact_id'], 'category_id' => $standalone['category_id']],
+            ['contact_id' => (string)$standalone['contact_id'], 'category_id' => (string)$standalone['category_id']]] as $embed) {
+            $this->assertSame('complete', $this->converter->convert($with($embed), self::evidence())['inspection']['status']);
+        }
+        // A different existing contact or category, or an explicit null against a known reference, is rejected.
+        foreach ([['contact_id' => $standalone['contact_id'] + 1], ['category_id' => $standalone['category_id'] + 1],
+            ['contact_id' => null], ['category_id' => null]] as $embed) {
+            $this->expectCode('akaunting_payment_amount_conflict',
+                fn() => $this->converter->convert($with($embed), self::evidence()));
+        }
+    }
+
+    public function testRecordBudgetCountsSeparatorsExactlyForNestedObjects(): void {
+        // 16 nested objects of 63 short members: separators are counted once per member, so a record that
+        // fits the chunk is decided by partition(), while one whose real encoding exceeds it is still rejected.
+        $make = static function (int $members): array {
+            $bundle = self::bundle();
+            $row = &$bundle['instances'][self::ALPHA]['collections']['contacts']['pages'][0]['data'][0];
+            for ($o = 0; $o < 16; ++$o) {
+                $inner = [];
+                for ($m = 0; $m < $members; ++$m) {
+                    $inner['m' . $m] = str_repeat('b', 60);
+                }
+                $row['x_o' . $o] = $inner;
+            }
+            unset($row);
+            return $bundle;
+        };
+        // About 16 x 63 x 70 bytes of exact encoding is far below the chunk limit and converts.
+        $this->assertSame('complete', $this->converter->convert($make(63), self::evidence())['inspection']['status']);
+
+        // Boundary: size one record so its exact wire encoding plus the reserved chunk envelope equals the
+        // 1 MiB chunk limit. Separators counted twice would overshoot it and reject a record that fits.
+        $flags = JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_LINE_TERMINATORS;
+        $build = static function (int $strLen, int $pad): array {
+            $bundle = self::bundle();
+            $row = &$bundle['instances'][self::ALPHA]['collections']['contacts']['pages'][0]['data'][0];
+            for ($o = 0; $o < 16; ++$o) {
+                $inner = [];
+                for ($m = 0; $m < 63; ++$m) {
+                    $inner['m' . $m] = str_repeat('b', $strLen);
+                }
+                $row['x_o' . $o] = $inner;
+            }
+            $row['x_pad'] = str_repeat('p', $pad);
+            unset($row);
+            return $bundle;
+        };
+        $measure = function (int $strLen, int $pad) use ($build, $flags): int {
+            $converted = $this->converter->convert($build($strLen, $pad), self::evidence());
+            foreach ($converted['chunks'] as $chunk) {
+                $decoded = json_decode($chunk, false, 512, JSON_THROW_ON_ERROR);
+                if ($decoded->workspaceId === self::ALPHA && $decoded->resource === 'contacts') {
+                    foreach ($decoded->records as $record) {
+                        if ($record->id === '1') {
+                            return strlen(json_encode($record, $flags));
+                        }
+                    }
+                }
+            }
+            $this->fail('synthetic contact 1 not found in converted chunks');
+        };
+        $envelope = strlen(json_encode(['format' => BundleValidator::CHUNK_FORMAT, 'id' => 'repacked-256',
+            'workspaceId' => self::ALPHA, 'resource' => 'contacts', 'records' => []], $flags));
+        $target = 1048576 - $envelope;
+        $base = $measure(0, 1);
+        // The record grows by exactly 16 x 63 bytes per character of member value and by one per pad character.
+        $this->assertSame($base + 1008, $measure(1, 1));
+        $strLen = intdiv($target - $base, 1008);
+        $pad = 1 + ($target - $base) - 1008 * $strLen;
+        $this->assertLessThanOrEqual(4096, $strLen);
+        $this->assertLessThanOrEqual(4096, $pad);
+        $this->assertSame($target, $measure($strLen, $pad));
+        // Exactly at the limit converts; one byte more is rejected by the exact check.
+        $this->assertSame('complete', $this->converter->convert($build($strLen, $pad), self::evidence())['inspection']['status']);
+        $this->expectCode('akaunting_record_too_large',
+            fn() => $this->converter->convert($build($strLen, $pad + 1), self::evidence()));
+    }
+
+    public function testConvertedContentMatchesFixtureDerivedExpectationsAndDetectsSwappedContent(): void {
+        $check = function (array $bundle): int {
+            $converted = $this->converter->convert($bundle, self::evidence());
+            $wrong = 0;
+            $expectedKeys = [];
+            foreach (self::fixture() as $label => $f) {
+                foreach (['contacts', 'accounts', 'categories', 'items'] as $resource) {
+                    $byId = array_column(self::records($converted, $label, $resource), null, 'id');
+                    foreach ($f[$resource] as $row) {
+                        $expectedKeys[] = $label . '/' . $resource . '/' . $row['id'];
+                        $observed = $byId[(string)$row['id']]['fields']['observed'] ?? [];
+                        foreach (['name', 'type'] as $field) {
+                            if (isset($row[$field]) && ($observed[$field] ?? null) !== $row[$field]) {
+                                ++$wrong;
+                            }
+                        }
+                    }
+                }
+                $settlements = array_column(self::records($converted, $label, 'settlements'), null, 'id');
+                foreach ($f['transactions'] as $row) {
+                    $expectedKeys[] = $label . '/settlements/' . $row['id'];
+                    $minor = (string)self::cents($row['amount']);
+                    if (($settlements[(string)$row['id']]['money'][0]['minor'] ?? null) !== $minor) {
+                        ++$wrong;
+                    }
+                }
+                $bills = array_column(self::records($converted, $label, 'bills'), null, 'id');
+                foreach ($f['bills'] as $row) {
+                    $expectedKeys[] = $label . '/bills/' . $row['id'];
+                    if (($bills[(string)$row['id']]['money'][0]['minor'] ?? null) !== (string)self::cents($row['amount'])) {
+                        ++$wrong;
+                    }
+                    foreach ($row['lines'] as $line) {
+                        $expectedKeys[] = $label . '/bill_lines/' . $line['id'];
+                    }
+                }
+            }
+            $actual = array_keys($converted['inspection']['recordIndex']);
+            sort($actual);
+            sort($expectedKeys);
+            return $wrong + ($actual === $expectedKeys ? 0 : 1);
+        };
+        $this->assertSame(0, $check(self::bundle()));
+        // Negative control: Beta contact 1 carrying Alpha's name is wrong content the index alone cannot show.
+        $bundle = self::bundle();
+        $bundle['instances'][self::BETA]['collections']['contacts']['pages'][0]['data'][0]['name']
+            = self::fixture()[self::ALPHA]['contacts'][0]['name'];
+        $this->assertGreaterThan(0, $check($bundle));
+    }
+
     public function testPrecisionNumericAndCurrencyEvidenceAreEnforced(): void {
         $cases = [
             'akaunting_money_excess_precision' => '12.345',
@@ -648,6 +1112,455 @@ final class AkauntingRestBundleConverterTest extends TestCase {
         $contact = self::records($converted, self::ALPHA, 'contacts')[0];
         $this->assertSame(['a', 'b'], $contact['fields']['unmapped']['fields']['x_list']);
         $this->assertSame(['k' => 'v'], $contact['fields']['unmapped']['fields']['x_obj']);
+    }
+
+    public function testConvertJsonRejectsRepeatedMemberNamesAndAcceptsFormattedUniqueMembers(): void {
+        $bundle = self::bundle();
+        $bundle['instances'][self::ALPHA]['collections']['contacts']['pages'][0]['data'][0]['x_dup'] = 'MARK';
+        $bundle['instances'][self::ALPHA]['collections']['transactions']['pages'][0]['data'][0]['amount'] = 'MARK';
+        $json = json_encode($bundle, JSON_THROW_ON_ERROR);
+        // Control: the same text with unique members, pretty-printed, converts.
+        $unique = str_replace(['"x_dup":"MARK"', '"amount":"MARK"'], ['"x_dup":"a"', '"amount":"1.00"'], $json);
+        $this->assertSame('complete', $this->converter->convertJson(
+            json_encode(json_decode($unique, true, 32, JSON_THROW_ON_ERROR), JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR),
+            self::evidence())['inspection']['status']);
+        $withDupName = str_replace('"x_dup":"MARK"', '"x_dup":"a"', $json);
+        $withAmount = str_replace('"amount":"MARK"', '"amount":"1.00"', $json);
+        $conflicts = [
+            str_replace('"amount":"MARK"', '"amount":"123.45","amount":"1.00"', $withDupName),
+            str_replace('"x_dup":"MARK"', '"x_dup":"a","x_dup":"b"', $withAmount),
+            // The repeated member is spelled with a JSON unicode escape; both names decode to x_dup.
+            str_replace('"x_dup":"MARK"', '"x_dup":"a","' . chr(92) . 'u0078_dup":"b"', $withAmount),
+        ];
+        foreach ($conflicts as $text) {
+            $this->assertNotSame($unique, $text);
+            $this->expectCode('akaunting_duplicate_member', fn() => $this->converter->convertJson($text,
+                self::evidence()), '123.45');
+        }
+    }
+
+    public function testConvertJsonPreservesEmptyObjectAndListShapes(): void {
+        $bundle = self::bundle();
+        $row = &$bundle['instances'][self::ALPHA]['collections']['contacts']['pages'][0]['data'][0];
+        $row['x_meta'] = 'MARK1';
+        $row['x_list'] = 'MARK2';
+        $row['x_nested'] = 'MARK3';
+        unset($row);
+        $json = str_replace(['"MARK1"', '"MARK2"', '"MARK3"'], ['{}', '[]', '{"a":{},"b":[]}'],
+            json_encode($bundle, JSON_THROW_ON_ERROR));
+        $converted = $this->converter->convertJson($json, self::evidence());
+        $this->assertSame('complete', $converted['inspection']['status']);
+        $raw = implode('', $converted['chunks']);
+        $this->assertStringContainsString('"x_meta":{}', $raw);
+        $this->assertStringContainsString('"x_list":[]', $raw);
+        $this->assertStringContainsString('"x_nested":{"a":{},"b":[]}', $raw);
+        // A bare array cannot tell {} from [] and is still rejected.
+        $bare = self::bundle();
+        $bare['instances'][self::ALPHA]['collections']['contacts']['pages'][0]['data'][0]['x_meta'] = [];
+        $this->expectCode('akaunting_field_shape_ambiguous', fn() => $this->converter->convert($bare, self::evidence()));
+    }
+
+    public function testConvertJsonKeepsBigIntegerMoneyDigitsAndRejectsInexactTokens(): void {
+        $bundle = self::bundle();
+        $row = &$bundle['instances'][self::ALPHA]['collections']['transactions']['pages'][0]['data'][0];
+        $row['amount'] = 'MARK';
+        $id = (string)$row['id'];
+        unset($row);
+        $json = json_encode($bundle, JSON_THROW_ON_ERROR);
+        $minor = function (string $token) use ($json, $id): string {
+            $converted = $this->converter->convertJson(str_replace('"MARK"', $token, $json), self::evidence());
+            foreach (self::records($converted, self::ALPHA, 'settlements') as $record) {
+                if ($record['id'] === $id) {
+                    return $record['money'][0]['minor'];
+                }
+            }
+            $this->fail('settlement not found');
+        };
+        $this->assertSame('922337203685477580800', $minor('9223372036854775808'));
+        $this->assertSame('-922337203685477580900', $minor('-9223372036854775809'));
+        $this->assertSame('500', $minor('5')); // Control: native-range integers are unchanged.
+        foreach (['9223372036854775808.5', '1e2', '1.5'] as $token) {
+            $this->expectCode('akaunting_money_inexact', fn() => $this->converter->convertJson(
+                str_replace('"MARK"', $token, $json), self::evidence()));
+        }
+        // Big integers in unrelated preserved fields are rejected, never turned into strings.
+        $other = self::bundle();
+        $other['instances'][self::ALPHA]['collections']['contacts']['pages'][0]['data'][0]['x_big'] = 'MARK';
+        $this->expectCode('akaunting_field_not_representable', fn() => $this->converter->convertJson(
+            str_replace('"MARK"', '9223372036854775808', json_encode($other, JSON_THROW_ON_ERROR)), self::evidence()));
+    }
+
+    public function testDeletionMarkersExplicitNullEvidenceMapsAndNestedBigIntegersAreChecked(): void {
+        foreach (['not-a-date', '2026-13-45 00:00:00', '2026-01-12', ''] as $marker) {
+            $bundle = self::bundle();
+            $bundle['instances'][self::ALPHA]['collections']['contacts']['pages'][0]['data'][0]['deleted_at'] = $marker;
+            $this->expectCode('akaunting_invalid_state', fn() => $this->converter->convert($bundle, self::evidence()));
+        }
+        foreach (['2026-01-12 10:00:00', '2026-01-12T10:00:00', '2026-01-12T10:00:00-03:00'] as $marker) {
+            $bundle = self::bundle();
+            $bundle['instances'][self::ALPHA]['collections']['contacts']['pages'][0]['data'][0]['deleted_at'] = $marker;
+            $this->assertSame('deleted', self::records($this->converter->convert($bundle, self::evidence()),
+                self::ALPHA, 'contacts')[0]['state']);
+        }
+        foreach (['versions', 'artifacts'] as $key) {
+            $this->expectCode('akaunting_invalid_evidence', fn() => $this->converter->convert(self::bundle(),
+                self::evidence([$key => null])));
+            // Control: an omitted or empty map stays valid.
+            $this->assertSame('complete', $this->converter->convert(self::bundle(),
+                self::evidence([$key => []]))['inspection']['status']);
+        }
+        $bundle = self::bundle();
+        $bundle['instances'][self::ALPHA]['collections']['bills']['pages'][0]['data'][0]['amount'] = 'MARK';
+        $json = json_encode($bundle, JSON_THROW_ON_ERROR);
+        $this->expectCode('akaunting_field_not_representable', fn() => $this->converter->convertJson(
+            str_replace('"MARK"', '{"raw":9223372036854775808}', $json), self::evidence()));
+    }
+
+    public function testConvertJsonErrorPrecedenceAndNulBytesInDeletionMarkers(): void {
+        $json = json_encode(self::bundle(), JSON_THROW_ON_ERROR);
+        $profile = '"profile":"akaunting-3.3.2-public-rest-json"';
+        $this->assertStringContainsString($profile, $json);
+        // Repeated members win over the decoded profile check; control: a single unsupported profile is still a rejection.
+        $this->expectCode('akaunting_duplicate_member', fn() => $this->converter->convertJson(
+            str_replace($profile, $profile . ',"profile":"unsupported"', $json), self::evidence()));
+        $this->expectCode('akaunting_export_rejected', fn() => $this->converter->convertJson(
+            str_replace($profile, '"profile":"unsupported"', $json), self::evidence()));
+        $this->expectCode('akaunting_export_rejected', fn() => $this->converter->convertJson('{', self::evidence()));
+        // A scalar row reports the collection status, the same as convert().
+        $bundle = self::bundle();
+        $bundle['instances'][self::ALPHA]['collections']['contacts']['pages'][0]['data'][0] = 7;
+        $this->expectCode('akaunting_collection_invalid_response', fn() => $this->converter->convert($bundle,
+            self::evidence()));
+        $this->expectCode('akaunting_collection_invalid_response', fn() => $this->converter->convertJson(
+            json_encode($bundle, JSON_THROW_ON_ERROR), self::evidence()));
+        // A NUL byte in a deletion marker is a DomainException, never a ValueError.
+        $bundle = self::bundle();
+        $bundle['instances'][self::ALPHA]['collections']['contacts']['pages'][0]['data'][0]['deleted_at']
+            = "2026-01-12 10:00:00\0";
+        $this->expectCode('akaunting_invalid_state', fn() => $this->converter->convert($bundle, self::evidence()));
+    }
+
+    public function testOffsetFreeDeletionMarkersIgnoreTheDefaultTimeZone(): void {
+        $zone = date_default_timezone_get();
+        try {
+            foreach (['UTC', 'America/New_York'] as $name) {
+                date_default_timezone_set($name);
+                $bundle = self::bundle();
+                $bundle['instances'][self::ALPHA]['collections']['contacts']['pages'][0]['data'][0]['deleted_at']
+                    = '2026-03-08 02:30:00'; // Does not exist in America/New_York (DST gap).
+                $this->assertSame('deleted', self::records($this->converter->convert($bundle, self::evidence()),
+                    self::ALPHA, 'contacts')[0]['state']);
+            }
+        } finally {
+            date_default_timezone_set($zone);
+        }
+    }
+
+    public function testConvertJsonBillLineMembersKeepShapesAndBigMoneyDigits(): void {
+        $bundle = self::bundle();
+        $bill = &$bundle['instances'][self::ALPHA]['collections']['bills']['pages'][0]['data'][0];
+        $bill['items']['data'][0]['price'] = 'MARK1';
+        $bill['items']['data'][0]['x_meta'] = 'MARK2';
+        unset($bill);
+        $json = json_encode($bundle, JSON_THROW_ON_ERROR);
+        $converted = $this->converter->convertJson(
+            str_replace(['"MARK1"', '"MARK2"'], ['9223372036854775808', '{}'], $json), self::evidence());
+        $this->assertStringContainsString('"x_meta":{}', implode('', $converted['chunks']));
+        $this->assertStringContainsString('"minor":"922337203685477580800"', implode('', $converted['chunks']));
+        // Control: the same oversized integer in a non-money line member is rejected.
+        $this->expectCode('akaunting_field_not_representable', fn() => $this->converter->convertJson(
+            str_replace(['"MARK1"', '"MARK2"'], ['5', '9223372036854775808'], $json), self::evidence()));
+    }
+
+    public function testEmptyObjectLimitIsPerContainerAndFractionalTimestampsRespectTheCutoff(): void {
+        $bundle = self::bundle();
+        $bundle['instances'][self::ALPHA]['collections']['contacts']['pages'][0]['data'][0]['x_lists'] = 'MARK';
+        $json = json_encode($bundle, JSON_THROW_ON_ERROR);
+        $list = static fn(int $n): string => '[' . implode(',', array_fill(0, $n, '{}')) . ']';
+        // Two lists of 33 empty objects are each within the 64-entry limit.
+        $this->assertSame('complete', $this->converter->convertJson(
+            str_replace('"MARK"', '{"a":' . $list(33) . ',"b":' . $list(33) . '}', $json), self::evidence())['inspection']['status']);
+        // Control: one list of 65 entries is still rejected.
+        $this->expectCode('akaunting_field_not_representable', fn() => $this->converter->convertJson(
+            str_replace('"MARK"', '{"a":' . $list(65) . '}', $json), self::evidence()));
+
+        // A fractional timestamp is never rounded, but it must not postdate the cutoff.
+        $row = &$bundle['instances'][self::ALPHA]['collections']['contacts']['pages'][0]['data'][0];
+        unset($row['x_lists']);
+        $row['updated_at'] = '2026-12-02T10:00:00.125Z';
+        unset($row);
+        $record = self::records($this->converter->convert($bundle, self::evidence()), self::ALPHA, 'contacts')[0];
+        $this->assertNull($record['updatedAt']);
+        $this->assertSame('2026-12-02T10:00:00.125Z', $record['fields']['observed']['updated_at']);
+        $bundle['instances'][self::ALPHA]['collections']['contacts']['pages'][0]['data'][0]['updated_at']
+            = '2026-12-03T00:00:00.125Z';
+        $this->expectCode('akaunting_timestamp_after_cutoff', fn() => $this->converter->convert($bundle, self::evidence()));
+    }
+
+    public function testDeletionMarkersAndTimestampOrderRespectCutoffAndFractions(): void {
+        $convert = function (array $fields): array {
+            $bundle = self::bundle();
+            $row = &$bundle['instances'][self::ALPHA]['collections']['contacts']['pages'][0]['data'][0];
+            unset($row['updated_at'], $row['created_at'], $row['deleted_at']);
+            $row = array_merge($row, $fields);
+            unset($row);
+            return $this->converter->convert($bundle, self::evidence());
+        };
+        $contact = fn(array $fields): array => self::records($convert($fields), self::ALPHA, 'contacts')[0];
+        // A valid fractional deletion marker converts to deleted and stays verbatim.
+        $record = $contact(['deleted_at' => '2026-01-12T10:00:00.125Z']);
+        $this->assertSame('deleted', $record['state']);
+        $this->assertSame('2026-01-12T10:00:00.125Z', $record['fields']['observed']['deleted_at']);
+        // Controls: malformed fractional markers and the offset-free form.
+        foreach (['2026-13-45T10:00:00.1Z', '2026-01-12T10:00:00.1+24:00', '2026-01-12T10:00:00.1234567890Z'] as $bad) {
+            $this->expectCode('akaunting_invalid_state', fn() => $convert(['deleted_at' => $bad]));
+        }
+        $this->assertSame('deleted', $contact(['deleted_at' => '2026-01-12 10:00:00'])['state']);
+        // Offset-qualified markers must not postdate the cutoff (2026-12-02T23:23:01Z).
+        foreach (['2026-12-02T23:23:02Z', '2026-12-02T23:23:01.5Z', '2026-12-03T00:00:00+00:00'] as $late) {
+            $this->expectCode('akaunting_timestamp_after_cutoff', fn() => $convert(['deleted_at' => $late]));
+        }
+        foreach (['2026-12-02T23:23:01Z', '2026-12-02T23:23:00Z', '2026-12-03T01:00:00+02:00'] as $ok) {
+            $this->assertSame('deleted', $contact(['deleted_at' => $ok])['state']);
+        }
+        // An update before its creation is rejected when a fraction hides it from the validator.
+        $this->expectCode('akaunting_timestamp_order', fn() => $convert(
+            ['created_at' => '2026-01-12T10:00:01Z', 'updated_at' => '2026-01-12T10:00:00.125Z']));
+        $this->expectCode('akaunting_timestamp_order', fn() => $convert(
+            ['created_at' => '2026-01-12T10:00:00.5Z', 'updated_at' => '2026-01-12T10:00:00.25Z']));
+        $this->assertNull($contact(['created_at' => '2026-01-12T10:00:01Z',
+            'updated_at' => '2026-01-12T10:00:01.125Z'])['updatedAt']);
+        $this->assertNull($contact(['created_at' => '2026-01-12T10:00:00.25Z',
+            'updated_at' => '2026-01-12T10:00:00.5Z'])['updatedAt']);
+        $this->assertSame('2026-01-12T10:00:00Z', $contact(['created_at' => '2026-01-12T10:00:00Z',
+            'updated_at' => '2026-01-12T10:00:01Z'])['createdAt']);
+        $this->assertNull($contact(['created_at' => '2026-01-12T10:00:00.25Z',
+            'updated_at' => '2026-01-12T10:00:01Z'])['createdAt']);
+    }
+
+    public function testUtcYearTenThousandIsOrderedAfterTheCutoff(): void {
+        $bundle = self::bundle();
+        $row = &$bundle['instances'][self::ALPHA]['collections']['contacts']['pages'][0]['data'][0];
+        unset($row['updated_at'], $row['created_at']);
+        $row['deleted_at'] = '9999-12-31T23:30:00.125-01:00'; // UTC year 10000
+        unset($row);
+        $this->expectCode('akaunting_timestamp_after_cutoff', fn() => $this->converter->convert($bundle, self::evidence()));
+        // Control: the same marker one year before the cutoff year is accepted.
+        $bundle['instances'][self::ALPHA]['collections']['contacts']['pages'][0]['data'][0]['deleted_at']
+            = '2025-12-31T23:30:00.125-01:00';
+        $this->assertSame('deleted', self::records($this->converter->convert($bundle, self::evidence()),
+            self::ALPHA, 'contacts')[0]['state']);
+    }
+
+    public function testRowLevelEmptyObjectsAreNotCountedAsOneContainerAndTotalPathsAreBounded(): void {
+        $bundle = self::bundle();
+        $row = &$bundle['instances'][self::ALPHA]['collections']['contacts']['pages'][0]['data'][0];
+        $row['reference'] = 'MARK';
+        for ($i = 0; $i < 63; ++$i) {
+            $row['x_f' . $i] = 'MARK';
+        }
+        unset($row);
+        // 64 row members holding {} are separate output keys, not one 64+ entry container.
+        $json = str_replace('"MARK"', '{}', json_encode($bundle, JSON_THROW_ON_ERROR));
+        $this->assertSame('complete', $this->converter->convertJson($json, self::evidence())['inspection']['status']);
+        // Control: a single container with more than 64 empty objects is still rejected.
+        $bundle = self::bundle();
+        $bundle['instances'][self::ALPHA]['collections']['contacts']['pages'][0]['data'][0]['x_big'] = 'MARK';
+        $list = '[' . implode(',', array_fill(0, 65, '{}')) . ']';
+        $this->expectCode('akaunting_field_not_representable', fn() => $this->converter->convertJson(
+            str_replace('"MARK"', '{"a":' . $list . '}', json_encode($bundle, JSON_THROW_ON_ERROR)), self::evidence()));
+        // Aggregate bound: otherwise valid rows (every list within 64 entries, every row within the record limits)
+        // are spread over paginated contact rows; exactly 20,000 empty-object paths pass and one more is rejected.
+        $build = function (int $extra): string {
+            $bundle = self::bundle();
+            $data = &$bundle['instances'][self::ALPHA]['collections']['contacts']['pages'][0]['data'];
+            $replace = [];
+            for ($row = 0; $row < 20; ++$row) {
+                $entry = ['id' => 1000 + $row, 'name' => 'Synthetic bulk ' . $row, 'type' => 'vendor'];
+                // 15 lists of 64 empty objects and one list of 40 hold exactly 1,000 paths per row.
+                for ($key = 0; $key < 16; ++$key) {
+                    $entry['x_' . $key] = 'MARK_' . $row . '_' . $key;
+                    $replace['"MARK_' . $row . '_' . $key . '"'] = '['
+                        . implode(',', array_fill(0, $key < 15 ? 64 : 40, '{}')) . ']';
+                }
+                if ($row === 19 && $extra > 0) {
+                    $entry['x_extra'] = 'MARK_EXTRA';
+                    $replace['"MARK_EXTRA"'] = '[' . implode(',', array_fill(0, $extra, '{}')) . ']';
+                }
+                $data[] = $entry;
+            }
+            $bundle['instances'][self::ALPHA]['collections']['contacts']['pages'][0]['total'] = count($data);
+            unset($data);
+            return strtr(json_encode($bundle, JSON_THROW_ON_ERROR), $replace);
+        };
+        $this->assertSame('complete', $this->converter->convertJson($build(0), self::evidence())['inspection']['status']);
+        $this->expectCode('akaunting_field_not_representable', fn() => $this->converter->convertJson(
+            $build(1), self::evidence()));
+    }
+
+    public function testRecordByteBudgetStopsNestedExpansionBeforeAnyCopyIsBuilt(): void {
+        $string = str_repeat('a', 4096);
+        $level = array_fill(0, 64, $string);
+        $bundle = self::bundle();
+        // 64 x 64 x 64 shared 4096-byte strings would expand to about 1 GiB of JSON.
+        $bundle['instances'][self::ALPHA]['collections']['contacts']['pages'][0]['data'][0]['x_big']
+            = array_fill(0, 64, array_fill(0, 64, $level));
+        $this->expectCode('akaunting_record_too_large', fn() => $this->converter->convert($bundle, self::evidence()));
+        // Control: a small preserved list, with escaping and separators counted, still converts.
+        $bundle = self::bundle();
+        $bundle['instances'][self::ALPHA]['collections']['contacts']['pages'][0]['data'][0]['x_big']
+            = array_fill(0, 10, str_repeat('/', 100));
+        $this->assertSame('complete', $this->converter->convert($bundle, self::evidence())['inspection']['status']);
+        // The existing per-string limit is unchanged.
+        $bundle['instances'][self::ALPHA]['collections']['contacts']['pages'][0]['data'][0]['x_big']
+            = str_repeat('a', 4097);
+        $this->expectCode('akaunting_field_not_representable', fn() => $this->converter->convert($bundle, self::evidence()));
+    }
+
+    public function testMalformedOffsetTimestampsAreRejectedAndNegativeZeroOffsetIsUtc(): void {
+        $set = function (array $fields): array {
+            $bundle = self::bundle();
+            $row = &$bundle['instances'][self::ALPHA]['collections']['contacts']['pages'][0]['data'][0];
+            unset($row['created_at'], $row['updated_at']);
+            $row = array_merge($row, $fields);
+            unset($row);
+            return $this->converter->convert($bundle, self::evidence());
+        };
+        foreach (['2026-02-30T10:00:00.125Z', '2026-02-30T10:00:00Z', '2026-01-12T10:00:00+24:00'] as $bad) {
+            $this->expectCode('akaunting_invalid_timestamp', fn() => $set(['updated_at' => $bad]));
+        }
+        // Controls: zone-free layouts and absent values stay unknown.
+        $record = self::records($set(['updated_at' => '2026-02-30 10:00:00']), self::ALPHA, 'contacts')[0];
+        $this->assertNull($record['updatedAt']);
+        // `-00:00` is UTC for parsing and the cutoff (2026-12-02T23:23:01Z).
+        $this->expectCode('akaunting_timestamp_after_cutoff', fn() => $set(['updated_at' => '2026-12-02T23:23:02.5-00:00']));
+        $record = self::records($set(['updated_at' => '2026-01-12T10:00:00-00:00']), self::ALPHA, 'contacts')[0];
+        $this->assertSame('2026-01-12T10:00:00Z', $record['updatedAt']);
+    }
+
+    public function testOverPreciseZonedTimestampsAreRejectedAndArtifactAggregateIsCheckedBeforeHashing(): void {
+        $bundle = self::bundle();
+        $row = &$bundle['instances'][self::ALPHA]['collections']['contacts']['pages'][0]['data'][0];
+        unset($row['created_at']);
+        // Ten fraction digits are neither rounded nor treated as unknown (the instant is after the cutoff).
+        $row['updated_at'] = '2026-12-02T23:23:01.0000000001Z';
+        $this->expectCode('akaunting_invalid_timestamp', fn() => $this->converter->convert($bundle, self::evidence()));
+        // Control: nine digits at the cutoff second are still compared exactly.
+        $row['updated_at'] = '2026-12-02T23:23:01.000000001Z';
+        $this->expectCode('akaunting_timestamp_after_cutoff', fn() => $this->converter->convert($bundle, self::evidence()));
+        // Control: a zone-free value keeps the null fallback.
+        $row['updated_at'] = '2026-12-02 23:23:01.0000000001';
+        $this->assertNull(self::records($this->converter->convert($bundle, self::evidence()),
+            self::ALPHA, 'contacts')[0]['updatedAt']);
+        unset($row);
+
+        // Five 4 MiB artifacts pass the per-entry limit but exceed 16 MiB; the declared hash is deliberately
+        // wrong on the first one, so the aggregate code proves every budget is checked before any hashing.
+        $artifacts = [];
+        for ($i = 1; $i <= 5; ++$i) {
+            $artifacts['agg-' . $i] = ['workspaceId' => self::ALPHA, 'record' => 'synthetic-alpha:1:transactions:1',
+                'role' => 'receipt', 'mediaType' => 'application/octet-stream', 'bytes' => str_repeat('a', 4194304)];
+        }
+        $artifacts['agg-1']['sha256'] = str_repeat('0', 64);
+        $this->expectCode('akaunting_artifact_too_large', fn() => $this->converter->convert(self::bundle(),
+            self::evidence(['artifacts' => $artifacts])));
+        // Control: the same wrong hash alone is a hash mismatch.
+        $this->expectCode('akaunting_artifact_hash_mismatch', fn() => $this->converter->convert(self::bundle(),
+            self::evidence(['artifacts' => ['agg-1' => $artifacts['agg-1']]])));
+    }
+
+    public function testArtifactCountLimitsAreCheckedBeforeBuildingThePlan(): void {
+        $make = static fn(string $id, string $record): array => [$id => ['workspaceId' => self::ALPHA,
+            'record' => $record, 'role' => 'receipt', 'mediaType' => 'application/octet-stream', 'bytes' => 'x']];
+        // Aggregate limit independent of the per-record limit: 17 contacts, never more than 16 artifacts each.
+        $wide = self::bundle();
+        $data = &$wide['instances'][self::ALPHA]['collections']['contacts']['pages'][0]['data'];
+        for ($c = 0; $c < 16; ++$c) {
+            $data[] = ['id' => 3000 + $c, 'name' => 'Synthetic wide ' . $c, 'type' => 'vendor'];
+        }
+        $wide['instances'][self::ALPHA]['collections']['contacts']['pages'][0]['total'] = count($data);
+        unset($data);
+        $targets = ['synthetic-alpha:1:contacts:1'];
+        for ($c = 0; $c < 16; ++$c) {
+            $targets[] = 'synthetic-alpha:1:contacts:' . (3000 + $c);
+        }
+        $artifacts = [];
+        for ($i = 0; $i < 256; ++$i) {
+            $artifacts += $make('a-' . $i, $targets[intdiv($i, 16)]);
+        }
+        // Control: exactly 256 artifacts (16 per record) convert.
+        $this->assertSame('complete', $this->converter->convert($wide,
+            self::evidence(['artifacts' => $artifacts]))['inspection']['status']);
+        // The 257th, on a different record with only one artifact, exceeds the 256-artifact limit.
+        $artifacts += $make('a-256', $targets[16]);
+        $this->expectCode('akaunting_artifact_too_large', fn() => $this->converter->convert($wide,
+            self::evidence(['artifacts' => $artifacts])));
+        $artifacts = [];
+        // 17 artifacts on one record exceed the per-record limit of 16.
+        $artifacts = [];
+        for ($i = 1; $i <= 17; ++$i) {
+            $artifacts += $make('r-' . $i, 'synthetic-alpha:1:contacts:1');
+        }
+        $this->expectCode('akaunting_artifact_too_large', fn() => $this->converter->convert(self::bundle(),
+            self::evidence(['artifacts' => $artifacts])));
+        // Control: 16 artifacts on one record are still converted.
+        $artifacts = array_slice($artifacts, 0, 16, true);
+        $this->assertSame('complete', $this->converter->convert(self::bundle(),
+            self::evidence(['artifacts' => $artifacts]))['inspection']['status']);
+    }
+
+    public function testPreservedUtf8StringsAreMeasuredAtTheirWireSize(): void {
+        $bundle = self::bundle();
+        $text = str_repeat('é', 2048);
+        $row = &$bundle['instances'][self::ALPHA]['collections']['contacts']['pages'][0]['data'][0];
+        $row['x_one'] = array_fill(0, 48, $text);
+        $row['x_two'] = array_fill(0, 48, $text);
+        unset($row);
+        $this->assertSame('complete', $this->converter->convert($bundle, self::evidence())['inspection']['status']);
+    }
+
+    public function testListLikeObjectsAreClassifiedIndependentlyOfOrderAndOverflowSkipsDecoding(): void {
+        $bundle = self::bundle();
+        $bundle['instances'][self::ALPHA]['collections']['contacts']['pages'][0]['data'][0]['x_obj'] = 'MARK';
+        $json = json_encode($bundle, JSON_THROW_ON_ERROR);
+        foreach (['{"0":"a","1":"b"}', '{"1":"b","0":"a"}', '{"2":"c","0":"a","1":"b"}'] as $object) {
+            $this->expectCode('akaunting_field_shape_ambiguous', fn() => $this->converter->convertJson(
+                str_replace('"MARK"', $object, $json), self::evidence()));
+        }
+        // Controls: a named object and a numeric-key set that is not 0..n-1 stay on the key-name path.
+        $this->assertSame('complete', $this->converter->convertJson(
+            str_replace('"MARK"', '{"a":"a","b":"b"}', $json), self::evidence())['inspection']['status']);
+        $this->expectCode('akaunting_field_not_representable', fn() => $this->converter->convertJson(
+            str_replace('"MARK"', '{"1":"b","2":"c"}', $json), self::evidence()));
+
+        // Overflow is rejected from the scan before the export is decoded into objects: even an export
+        // with an unsupported profile reports the overflow code, never the profile rejection.
+        $list = '[' . implode(',', array_fill(0, 65, '{}')) . ']';
+        $overflow = str_replace('"MARK"', '{"a":' . $list . '}', $json);
+        $profile = '"profile":"akaunting-3.3.2-public-rest-json"';
+        $this->expectCode('akaunting_field_not_representable', fn() => $this->converter->convertJson(
+            str_replace($profile, '"profile":"unsupported"', $overflow), self::evidence()));
+        // Control: the same unsupported profile without overflow is still a rejection.
+        $this->expectCode('akaunting_export_rejected', fn() => $this->converter->convertJson(
+            str_replace($profile, '"profile":"unsupported"', $json), self::evidence()));
+    }
+
+    public function testDuplicateMemberStillWinsAfterEmptyObjectOverflow(): void {
+        $bundle = self::bundle();
+        $bundle['instances'][self::ALPHA]['collections']['contacts']['pages'][0]['data'][0]['x_lists'] = 'MARK';
+        $json = json_encode($bundle, JSON_THROW_ON_ERROR);
+        $list = static fn(int $n): string => '[' . implode(',', array_fill(0, $n, '{}')) . ']';
+        $profile = '"profile":"akaunting-3.3.2-public-rest-json"';
+        // The repeated member comes after the overflowing field, so scanning must continue past the overflow.
+        $dup = fn(string $text): string => preg_replace('/\}$/D', ',"snapshotId":"x"}', $text);
+        $this->assertStringContainsString($profile, $json);
+        $this->assertStringContainsString('"snapshotId"', $json);
+        $overflow = str_replace('"MARK"', '{"a":' . $list(65) . '}', $json);
+        $this->expectCode('akaunting_duplicate_member', fn() => $this->converter->convertJson($dup($overflow), self::evidence()));
+        $this->expectCode('akaunting_field_not_representable', fn() => $this->converter->convertJson($overflow, self::evidence()));
+        $edge = str_replace('"MARK"', '{"a":' . $list(64) . '}', $json);
+        $this->expectCode('akaunting_duplicate_member', fn() => $this->converter->convertJson($dup($edge), self::evidence()));
+        $this->assertSame('complete', $this->converter->convertJson($edge, self::evidence())['inspection']['status']);
     }
 
     public function testDeclaredUnavailableNameCannotCollideWithEmittedResource(): void {

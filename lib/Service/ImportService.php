@@ -158,6 +158,13 @@ final class ImportService {
                 $ledger[(int)$posting['account_id']] = (int)$posting['balance_minor'];
             }
         }
+        $sc = $this->db->getQueryBuilder();
+        $sc->select('currency')->from('lf_spaces')
+            ->where($sc->expr()->eq('id',
+                $sc->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)));
+        $spaceCurrencyValue = $sc->executeQuery()->fetchOne();
+        $spaceCurrency = $spaceCurrencyValue === false || $spaceCurrencyValue === null
+            ? null : (string)$spaceCurrencyValue;
         $result = [];
         foreach ($found as $row) {
             $id = (int)$row['target_id'];
@@ -167,7 +174,9 @@ final class ImportService {
             // Authoritative scale comes from the stored currency, never a
             // fixed cent assumption. An unrecognized or inconsistent currency
             // has no known scale (null), which is distinct from zero.
-            $meta = $row['currency'] === null ? null
+            // Without target account and snapshot evidence there is no scale
+            // evidence either, so every scale field is null, never zero.
+            $meta = (!$intact || $row['currency'] === null) ? null
                 : CurrencyMetadata::readMetadata((string)$row['currency']);
             $sourceCurrency = $row['source_currency'] ?? null;
             $consistent = $intact && $sourceCurrency === $row['currency']
@@ -191,7 +200,13 @@ final class ImportService {
                 'sourceCurrentBalanceMinor' => $current,
                 'balanceAsOf' => $row['balance_as_of'],
                 'ledgerBalanceMinor' => $balance,
-                'unreconciledDifferenceMinor' => $intact ? $current - $balance : null,
+                // The ledger balance is in the space functional currency. A
+                // difference exists only when the snapshot is in the same
+                // verified, registered currency as the space; unlike units,
+                // unregistered currency and missing evidence stay null.
+                'unreconciledDifferenceMinor' => ($consistent && $spaceCurrency !== null
+                    && $row['currency'] === $spaceCurrency)
+                    ? $current - $balance : null,
                 'integrity' => $intact ? 'present' : 'missing_target_or_snapshot',
                 'balanceReconciled' => false,
             ];

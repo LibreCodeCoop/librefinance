@@ -258,6 +258,213 @@ check('converted two-company REST export is complete, namespaced and never autho
     && !$akInspect['applyAuthorized'] && !$akInspect['sourceAttested'] && $akInspect['mappingRequired']
     && isset($akInspect['recordIndex']['synthetic-alpha:1/settlements/3'], $akInspect['recordIndex']['synthetic-beta:1/settlements/3'])
     && !isset($akInspect['recordIndex']['synthetic-alpha:1/payments/3']));
+// Fixture-derived expectations: nothing below reads the converter's own index to decide what is right.
+// Returns true when the record's money rows differ from the expected role map (order-independent, row count included).
+$akMoneyMap = static function (array $record, array $expectedMap): bool {
+    $rows = $record['money'] ?? [];
+    $actualMap = [];
+    foreach ($rows as $row) {
+        $actualMap[$row['role']] = [$row['minor'], $row['currency'], $row['scale']];
+    }
+    ksort($actualMap);
+    ksort($expectedMap);
+    return $actualMap !== $expectedMap || count($rows) !== count($expectedMap);
+};
+$akContentWrong = static function (array $converted) use ($akFixture, $akMoneyMap): int {
+    $wrong = 0;
+    $expected = [];
+    $byKey = [];
+    foreach ($converted['chunks'] as $akBytes) {
+        $akChunk = json_decode($akBytes, true, 32, JSON_THROW_ON_ERROR);
+        foreach ($akChunk['records'] as $akRecord) {
+            $byKey[$akChunk['workspaceId'] . '/' . $akChunk['resource'] . '/' . $akRecord['id']] = $akRecord;
+        }
+    }
+    foreach ($akFixture as $akLabel => $akCompany) {
+        foreach (['contacts', 'accounts', 'categories', 'items'] as $akResource) {
+            foreach ($akCompany[$akResource] as $akRow) {
+                $expected[] = $akLabel . '/' . $akResource . '/' . $akRow['id'];
+                $akObserved = $byKey[end($expected)]['fields']['observed'] ?? [];
+                foreach (['name', 'type'] as $akField) {
+                    if (isset($akRow[$akField]) && ($akObserved[$akField] ?? null) !== $akRow[$akField]) {
+                        ++$wrong;
+                    }
+                }
+                if ($akResource === 'items') {
+                    // Sale and purchase prices are compared by role with minor, currency and scale.
+                    $akPrices = [];
+                    $akPriceRows = $byKey[end($expected)]['money'] ?? [];
+                    foreach ($akPriceRows as $akMoneyRow) {
+                        $akPrices[$akMoneyRow['role']] = [$akMoneyRow['minor'], $akMoneyRow['currency'], $akMoneyRow['scale']];
+                    }
+                    $akExpectedPrices = [];
+                    foreach (['sale_price' => 'salePrice', 'purchase_price' => 'purchasePrice'] as $akRole => $akKey) {
+                        [$akWhole, $akFraction] = explode('.', $akRow[$akKey]);
+                        $akExpectedPrices[$akRole] = [(string)((int)$akWhole * 100 + (int)$akFraction), 'USD', 2];
+                    }
+                    // The whole role map must equal the expectation: no extra role and no duplicate role.
+                    ksort($akPrices);
+                    ksort($akExpectedPrices);
+                    if ($akPrices !== $akExpectedPrices || count($akPriceRows) !== count($akExpectedPrices)) {
+                        ++$wrong;
+                    }
+                } elseif ($akMoneyMap($byKey[end($expected)] ?? [], [])) {
+                    // The fixture supplies no amount for other master data, so no money row may appear.
+                    ++$wrong;
+                }
+            }
+        }
+        foreach ($akCompany['transactions'] as $akRow) {
+            $expected[] = $akLabel . '/settlements/' . $akRow['id'];
+            [$akWhole, $akFraction] = explode('.', $akRow['amount']);
+            // The complete role map and row count must equal the fixture: no extra, missing or duplicate role.
+            if ($akMoneyMap($byKey[end($expected)] ?? [], ['amount' => [(string)((int)$akWhole * 100 + (int)$akFraction), 'USD', 2]])) {
+                ++$wrong;
+            }
+        }
+        foreach ($akCompany['bills'] as $akRow) {
+            $expected[] = $akLabel . '/bills/' . $akRow['id'];
+            [$akWhole, $akFraction] = explode('.', $akRow['amount']);
+            // The bill's amount role must match minor units, currency and scale of the verified evidence.
+            if ($akMoneyMap($byKey[end($expected)] ?? [], ['amount' => [(string)((int)$akWhole * 100 + (int)$akFraction), 'USD', 2]])) {
+                ++$wrong;
+            }
+            foreach ($akRow['lines'] as $akLine) {
+                $expected[] = $akLabel . '/bill_lines/' . $akLine['id'];
+                // Each line's price and total must equal the fixture-derived minor units.
+                $akLineExpected = [];
+                foreach (['price', 'total'] as $akLineField) {
+                    [$akWhole, $akFraction] = explode('.', $akLine[$akLineField]);
+                    // minor, currency and scale must all match the verified evidence (USD, scale 2).
+                    $akLineExpected[$akLineField] = [(string)((int)$akWhole * 100 + (int)$akFraction), 'USD', 2];
+                }
+                if ($akMoneyMap($byKey[end($expected)] ?? [], $akLineExpected)) {
+                    ++$wrong;
+                }
+            }
+        }
+    }
+    $actual = array_keys($byKey);
+    sort($actual);
+    sort($expected);
+    return $wrong + ($actual === $expected ? 0 : 1);
+};
+$akSwapped = $akBundle;
+$akSwapped['instances']['synthetic-beta:1']['collections']['contacts']['pages'][0]['data'][0]['name']
+    = $akFixture['synthetic-alpha:1']['contacts'][0]['name'];
+$akSwappedConverted = $akConverter->convert($akSwapped, $akEvidence);
+check('converted content equals fixture-derived expectations and a swapped contact name is detected',
+    $akContentWrong($akConverted) === 0 && $akContentWrong($akSwappedConverted) > 0);
+// Negative control: one changed bill-line amount (beta price 450 -> 451 minor units) is detected.
+$akLineChanged = $akConverted;
+foreach ($akLineChanged['chunks'] as $akName => $akBytes) {
+    $akChunk = json_decode($akBytes, true, 32, JSON_THROW_ON_ERROR);
+    if ($akChunk['workspaceId'] !== 'synthetic-beta:1' || $akChunk['resource'] !== 'bill_lines') {
+        continue;
+    }
+    foreach ($akChunk['records'] as $akIndex => $akRecord) {
+        foreach ($akRecord['money'] as $akMoneyIndex => $akMoneyRow) {
+            if ($akMoneyRow['role'] === 'price') {
+                $akChunk['records'][$akIndex]['money'][$akMoneyIndex]['minor'] = '451';
+            }
+        }
+    }
+    $akLineChanged['chunks'][$akName] = json_encode($akChunk, JSON_THROW_ON_ERROR);
+}
+check('a changed bill-line amount is detected against the fixture-derived minor units',
+    $akContentWrong($akConverted) === 0 && $akContentWrong($akLineChanged) > 0);
+// Negative control: changing only the scale of a bill amount (2 -> 3, same minor) is detected.
+$akBillScale = $akConverted;
+foreach ($akBillScale['chunks'] as $akName => $akBytes) {
+    $akChunk = json_decode($akBytes, true, 32, JSON_THROW_ON_ERROR);
+    if ($akChunk['workspaceId'] !== 'synthetic-beta:1' || $akChunk['resource'] !== 'bills') {
+        continue;
+    }
+    foreach ($akChunk['records'] as $akIndex => $akRecord) {
+        foreach ($akRecord['money'] as $akMoneyIndex => $akMoneyRow) {
+            if ($akMoneyRow['role'] === 'amount') {
+                $akChunk['records'][$akIndex]['money'][$akMoneyIndex]['scale'] = 3;
+            }
+        }
+    }
+    $akBillScale['chunks'][$akName] = json_encode($akChunk, JSON_THROW_ON_ERROR);
+}
+check('a scale-only change of a bill amount is detected against the verified evidence',
+    $akContentWrong($akConverted) === 0 && $akContentWrong($akBillScale) > 0);
+// Negative control: an unexpected extra money role on bills, bill lines and settlements is detected.
+foreach (['bills', 'bill_lines', 'settlements'] as $akExtraResource) {
+    $akExtraRole = $akConverted;
+    foreach ($akExtraRole['chunks'] as $akName => $akBytes) {
+        $akChunk = json_decode($akBytes, true, 32, JSON_THROW_ON_ERROR);
+        if ($akChunk['workspaceId'] !== 'synthetic-beta:1' || $akChunk['resource'] !== $akExtraResource) {
+            continue;
+        }
+        foreach ($akChunk['records'] as $akIndex => $akRecord) {
+            $akChunk['records'][$akIndex]['money'][] = ['role' => 'fee', 'minor' => '1', 'currency' => 'USD', 'scale' => 2];
+        }
+        $akExtraRole['chunks'][$akName] = json_encode($akChunk, JSON_THROW_ON_ERROR);
+    }
+    check('an unexpected extra money role on ' . $akExtraResource . ' is detected without changing expected rows',
+        $akContentWrong($akConverted) === 0 && $akContentWrong($akExtraRole) > 0);
+}
+// Negative control: an invented opening balance on an alpha account (no other field changed) is detected.
+$akBalance = $akConverted;
+foreach ($akBalance['chunks'] as $akName => $akBytes) {
+    $akChunk = json_decode($akBytes, true, 32, JSON_THROW_ON_ERROR);
+    if ($akChunk['workspaceId'] !== 'synthetic-alpha:1' || $akChunk['resource'] !== 'accounts') {
+        continue;
+    }
+    $akChunk['records'][0]['money'][] = ['role' => 'opening_balance', 'minor' => '100', 'currency' => 'USD', 'scale' => 2];
+    $akBalance['chunks'][$akName] = json_encode($akChunk, JSON_THROW_ON_ERROR);
+}
+check('an unexpected money row on a master-data record without fixture amounts is detected',
+    $akContentWrong($akConverted) === 0 && $akContentWrong($akBalance) > 0);
+// Negative control: swapping an item's sale and purchase prices (same keys) is detected.
+$akPriceSwapped = $akConverted;
+foreach ($akPriceSwapped['chunks'] as $akName => $akBytes) {
+    $akChunk = json_decode($akBytes, true, 32, JSON_THROW_ON_ERROR);
+    if ($akChunk['workspaceId'] !== 'synthetic-alpha:1' || $akChunk['resource'] !== 'items') {
+        continue;
+    }
+    foreach ($akChunk['records'] as $akIndex => $akRecord) {
+        foreach ($akRecord['money'] as $akMoneyIndex => $akMoneyRow) {
+            $akChunk['records'][$akIndex]['money'][$akMoneyIndex]['role']
+                = $akMoneyRow['role'] === 'sale_price' ? 'purchase_price' : 'sale_price';
+        }
+    }
+    $akPriceSwapped['chunks'][$akName] = json_encode($akChunk, JSON_THROW_ON_ERROR);
+}
+$akExtraRow = $akConverted;
+foreach ($akExtraRow['chunks'] as $akName => $akBytes) {
+    $akChunk = json_decode($akBytes, true, 32, JSON_THROW_ON_ERROR);
+    if ($akChunk['workspaceId'] !== 'synthetic-alpha:1' || $akChunk['resource'] !== 'items') {
+        continue;
+    }
+    $akChunk['records'][0]['money'][] = ['role' => 'amount', 'minor' => '100', 'currency' => 'USD', 'scale' => 2];
+    $akExtraRow['chunks'][$akName] = json_encode($akChunk, JSON_THROW_ON_ERROR);
+}
+check('an unexpected extra item money row is detected against the fixture',
+    $akContentWrong($akConverted) === 0 && $akContentWrong($akExtraRow) > 0);
+check('swapped item sale and purchase prices are detected against the fixture',
+    $akContentWrong($akConverted) === 0 && $akContentWrong($akPriceSwapped) > 0);
+// Negative control: changing only the scale of a bill-line amount (2 -> 3, same minor) is detected.
+$akScaleChanged = $akConverted;
+foreach ($akScaleChanged['chunks'] as $akName => $akBytes) {
+    $akChunk = json_decode($akBytes, true, 32, JSON_THROW_ON_ERROR);
+    if ($akChunk['workspaceId'] !== 'synthetic-beta:1' || $akChunk['resource'] !== 'bill_lines') {
+        continue;
+    }
+    foreach ($akChunk['records'] as $akIndex => $akRecord) {
+        foreach ($akRecord['money'] as $akMoneyIndex => $akMoneyRow) {
+            if ($akMoneyRow['role'] === 'price') {
+                $akChunk['records'][$akIndex]['money'][$akMoneyIndex]['scale'] = 3;
+            }
+        }
+    }
+    $akScaleChanged['chunks'][$akName] = json_encode($akChunk, JSON_THROW_ON_ERROR);
+}
+check('a scale-only change of a bill-line amount is detected against the verified evidence',
+    $akContentWrong($akConverted) === 0 && $akContentWrong($akScaleChanged) > 0);
 $akRepacked = $akConverter->repartition($akConverted, 1);
 $akAfter = $validator->inspect($akRepacked['manifest'], $akRepacked['chunks'], $akRepacked['artifacts'], null, $akInspect);
 check('converted bundle repartitions losslessly with an identical identity/content index',
@@ -274,7 +481,11 @@ $akNet = static function (array $converted, string $workspace): string {
             if ($akMoney['role'] !== 'amount' || $akMoney['currency'] !== 'USD' || $akMoney['scale'] !== 2) {
                 throw new RuntimeException('settlement money row outside the declared control scope');
             }
-            $sum += ($akRecord['fields']['observed']['type'] === 'income' ? 1 : -1) * (int)$akMoney['minor'];
+            $akType = $akRecord['fields']['observed']['type'] ?? null;
+            if (!in_array($akType, ['income', 'expense'], true)) {
+                throw new RuntimeException('settlement direction outside income/expense');
+            }
+            $sum += ($akType === 'income' ? 1 : -1) * (int)$akMoney['minor'];
         }
     }
     return (string)$sum;
