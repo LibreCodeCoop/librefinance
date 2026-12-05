@@ -66,6 +66,11 @@ em execução:
   extrator não expressa maxItems 0 com items válido. O esquema é mais amplo
   que o contrato real, que continua sendo somente []; essa exigência é
   mantida nesta prosa e nos testes HTTP.
+- Valores nulos em custom_fields (campo limpo, por exemplo {"7":null}) e o
+  id nulo de erros MCP comuns (por exemplo id booleano, HTTP 200 com erro
+  -32600) são representados com null em uma alternativa tipada, via o alias
+  LibreFinanceNullableString (?string), e não com nullable em uma união sem
+  tipo. As demais alternativas (string, inteiro, número, booleano) não mudam.
 - expectedRevision dos dois DELETE de períodos fiscais é obrigatório no
   esquema oficial. A assinatura aceita null apenas para converter uma
   requisição sem revisão no erro de domínio 422 invalid_revision, tal

@@ -1691,10 +1691,9 @@
                     {
                         "type": "object",
                         "additionalProperties": {
-                            "nullable": true,
-                            "oneOf": [
+                            "anyOf": [
                                 {
-                                    "type": "string"
+                                    "$ref": "#/components/schemas/NullableString"
                                 },
                                 {
                                     "type": "boolean"
@@ -1709,10 +1708,9 @@
                     {
                         "type": "object",
                         "additionalProperties": {
-                            "nullable": true,
-                            "oneOf": [
+                            "anyOf": [
                                 {
-                                    "type": "string"
+                                    "$ref": "#/components/schemas/NullableString"
                                 },
                                 {
                                     "type": "boolean"
@@ -4464,10 +4462,9 @@
                             {
                                 "type": "object",
                                 "additionalProperties": {
-                                    "nullable": true,
                                     "anyOf": [
                                         {
-                                            "type": "string"
+                                            "$ref": "#/components/schemas/NullableString"
                                         },
                                         {
                                             "type": "integer",
@@ -4824,10 +4821,9 @@
                         ]
                     },
                     "id": {
-                        "nullable": true,
-                        "oneOf": [
+                        "anyOf": [
                             {
-                                "type": "string"
+                                "$ref": "#/components/schemas/NullableString"
                             },
                             {
                                 "type": "integer",
@@ -5274,6 +5270,10 @@
             "NullableInvoiceTimestamp": {
                 "type": "integer",
                 "format": "int64",
+                "nullable": true
+            },
+            "NullableString": {
+                "type": "string",
                 "nullable": true
             },
             "NullableTaxRule": {

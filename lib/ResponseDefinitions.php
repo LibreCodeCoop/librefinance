@@ -536,7 +536,7 @@ namespace OCA\LibreFinance;
  *     created_at: int,
  *     reversed_journal_id: ?int,
  *     category_id: ?int,
- *     custom_fields: array<string, string|int|float|bool|null>|list<string>,
+ *     custom_fields: array<string, LibreFinanceNullableString|int|float|bool>|list<string>,
  *     postings: list<LibreFinanceJournalPosting>,
  * }
  *
@@ -736,7 +736,9 @@ namespace OCA\LibreFinance;
  * Custom-field values are keyed by the custom-field identifier (as a string).
  * PHP encodes an empty map as `[]`; clients must accept an empty list there.
  *
- * @psalm-type LibreFinanceCustomValues = array<string, string|bool|null>|list<string>
+ * @psalm-type LibreFinanceNullableString = ?string
+  *
+  * @psalm-type LibreFinanceCustomValues = array<string, LibreFinanceNullableString|bool>|list<string>
  *
  * @psalm-type LibreFinanceCategory = array{
  *     id: int,
@@ -1319,7 +1321,7 @@ namespace OCA\LibreFinance;
  *     nextBeforeId: ?int,
  * }
  *
- * @psalm-type LibreFinanceCustomFieldValues = list<string>|array<string, string|bool|null>
+ * @psalm-type LibreFinanceCustomFieldValues = list<string>|array<string, LibreFinanceNullableString|bool>
  *
  * @psalm-type LibreFinanceTaxRule = array{
  *     id: int,
@@ -1742,7 +1744,7 @@ namespace OCA\LibreFinance;
  *
  * @psalm-type LibreFinanceMcpMessage = array{
  *     jsonrpc: '2.0',
- *     id: string|int|null,
+ *     id: LibreFinanceNullableString|int,
  *     result?: object,
  *     error?: LibreFinanceMcpErrorObject,
  * }
