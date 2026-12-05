@@ -390,19 +390,14 @@ foreach (['JPY' => 0, 'KWD' => 3] as $unit => $unitScale) {
         static fn(array $v): bool => $v['currency'] === $unit && $v['currencyPrecision'] === $unitScale
             && $v['revenueMinor'] === 18000 && $v['expenseMinor'] === 2300 && $v['resultMinor'] === 15700);
     $uGlQuery = '?accountId=' . $uAcc['1000'] . '&from=2026-11-01&through=2026-12-31';
-    $uGl = $t->checkModule($unit . ' general ledger page states scale', $owner, $reportApp, 'GET',
-        $ub . '/general-ledger' . $uGlQuery, null, 200,
-        static fn(array $v): bool => $v['currency'] === $unit && $v['currencyPrecision'] === $unitScale
-            && $v['openingMinor'] === '10000' && $v['closingMinor'] === '10400');
-    $uExport = $t->checkModule($unit . ' general-ledger export carries the same scale', $owner, $reportApp, 'GET',
-        $ub . '/general-ledger/export' . $uGlQuery . '&snapshot=' . $uGl['snapshot'], null, 200,
-        static fn(array $v): bool => $v['currencyPrecision'] === $unitScale && count($v['rows']) === 3);
-    $uExportSum = array_reduce($uExport['rows'], static fn(int $s, array $r): int => $s + (int)$r['amountMinor'],
-        (int)$uExport['openingMinor']);
-    $t->record($unit . ' exported total equals ledger, trial balance and filtered cash flow',
-        $uExportSum === 10400 && $uExportSum === $uFirst['closingMinor']
-        && $uExportSum === ($uCashRow['balanceMinor'] ?? null),
-        '10000 + 400 = 10400 at scale ' . $unitScale);
+    // The general ledger and its export are BRL-only and stay withheld for
+    // other currencies (still unqualified): they refuse instead of guessing.
+    $t->checkModule($unit . ' general ledger stays withheld for a non-BRL book', $owner, $reportApp, 'GET',
+        $ub . '/general-ledger' . $uGlQuery, null, 422,
+        static fn(array $v): bool => ($v['error'] ?? null) === 'ledger_currency_mismatch');
+    $t->record($unit . ' ledger total agrees between trial balance and filtered cash flow',
+        $uFirst['closingMinor'] === 10400 && ($uCashRow['balanceMinor'] ?? null) === 10400,
+        '10000 - 2300 - 3300 + 6000 = 10400 at scale ' . $unitScale);
     $t->checkModule($unit . ' book denies a user without reports.read', $outsider, $reportApp, 'GET',
         $uCash, null, 404);
 }
