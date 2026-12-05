@@ -1696,4 +1696,72 @@ final class AkauntingRestBundleConverterTest extends TestCase {
         $this->expectCode('akaunting_artifact_reference_invalid', fn() => $this->converter->convert(self::bundle(),
             self::evidence(['artifacts' => ['bad id!' => $entry]])));
     }
+
+    public function testExportWideRowTotalIsBoundedFromTheTextBeforeDecoding(): void {
+        $bundle = self::bundle();
+        $page = ['data' => array_map(static fn(int $i): array => ['id' => $i], range(1, 250))];
+        $bundle['instances'][self::ALPHA]['collections']['contacts']['pages'] = array_fill(0, 81, $page);
+        // An unsupported profile marker is only seen by the adapter, so the two codes tell the scan from it.
+        $bundle['profile'] = 'unsupported-profile';
+        // 81 pages of 250 rows exceed the export-wide budget of 20000: the scan rejects before any decode.
+        $this->expectCode('akaunting_collection_invalid_response', fn() => $this->converter->convertJson(
+            json_encode($bundle, JSON_THROW_ON_ERROR), self::evidence()));
+        // Control: the same marker within the row budget reaches the adapter and is rejected there.
+        $within = self::bundle();
+        $within['profile'] = 'unsupported-profile';
+        $this->expectCode('akaunting_export_rejected', fn() => $this->converter->convertJson(
+            json_encode($within, JSON_THROW_ON_ERROR), self::evidence()));
+    }
+
+    public function testScanFlagsDecideShapeAndBigIntegerRejectionsWithControls(): void {
+        $text = static function (string $field, string $replacement): string {
+            $bundle = self::bundle();
+            $bundle['instances'][self::ALPHA]['collections']['contacts']['pages'][0]['data'][0][$field] = 'MARK';
+            return str_replace('"MARK"', $replacement, json_encode($bundle, JSON_THROW_ON_ERROR));
+        };
+        $this->expectCode('akaunting_field_shape_ambiguous', fn() => $this->converter->convertJson(
+            $text('x_obj', '{"0":"a","1":"b"}'), self::evidence()));
+        $this->expectCode('akaunting_field_not_representable', fn() => $this->converter->convertJson(
+            $text('x_big', '123456789012345678901234567890'), self::evidence()));
+        // Controls: a small integer and a non-list object convert; a scalar root stays a shape error;
+        // a repeated member still wins over both flags.
+        $this->assertSame('complete', $this->converter->convertJson(
+            $text('x_ok', '{"a":"b","c":12}'), self::evidence())['inspection']['status']);
+        $this->expectCode('akaunting_field_shape_ambiguous', fn() => $this->converter->convertJson(
+            '123456789012345678901234567890', self::evidence()));
+        $this->expectCode('akaunting_duplicate_member', fn() => $this->converter->convertJson(
+            $text('x_obj', '{"0":"a","0":"b"}'), self::evidence()));
+    }
+
+    public function testPreservedObjectMemberCountIsBoundedFromTheTextBeforeDecoding(): void {
+        $withMembers = static function (int $count): string {
+            $bundle = self::bundle();
+            $object = [];
+            for ($i = 0; $i < $count; ++$i) {
+                $object['k' . $i] = 'v';
+            }
+            $bundle['instances'][self::ALPHA]['collections']['contacts']['pages'][0]['data'][0]['x_obj'] = $object;
+            return json_encode($bundle, JSON_THROW_ON_ERROR);
+        };
+        // Control: exactly 64 members convert.
+        $this->assertSame('complete', $this->converter->convertJson($withMembers(64),
+            self::evidence())['inspection']['status']);
+        // A repeated retained name in a 65-member object is still a duplicate; without it the size error stands.
+        $distinct = $withMembers(65);
+        $repeated = str_replace('"k64":"v"}', '"k64":"v","k0":"v"}', $distinct);
+        $this->assertNotSame($distinct, $repeated);
+        $this->expectCode('akaunting_duplicate_member', fn() => $this->converter->convertJson($repeated,
+            self::evidence()));
+        // A repeat of a name beyond the 65th is still a duplicate (bounded retention covers it).
+        $wide = $withMembers(66);
+        $repeatedLate = str_replace('"k65":"v"}', '"k65":"v","k65":"v"}', $wide);
+        $this->assertNotSame($wide, $repeatedLate);
+        $this->expectCode('akaunting_duplicate_member', fn() => $this->converter->convertJson($repeatedLate,
+            self::evidence()));
+        $this->expectCode('akaunting_field_not_representable', fn() => $this->converter->convertJson($wide,
+            self::evidence()));
+        // 65 members are rejected from the scan, before the object tree is built.
+        $this->expectCode('akaunting_field_not_representable', fn() => $this->converter->convertJson($withMembers(65),
+            self::evidence()));
+    }
 }

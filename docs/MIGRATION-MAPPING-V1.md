@@ -155,7 +155,10 @@ control totals and their sign conventions.
 
 `AkauntingRestBundleConverter` turns the verified `akaunting-3.3.2-public-rest-json`
 export into this neutral format, offline and in memory. It reuses
-`AkauntingRestExportSource` for every structural check, `BundleValidator` on its
+`AkauntingRestExportSource` for the structural checks of the decoded bundle (the
+raw JSON shape check of `convertJson()` is the converter's own `scanJson()`,
+which also bounds the export-wide row and bill-line total before decoding),
+`BundleValidator` on its
 own output (status `complete`, `applyAuthorized` false, otherwise it fails
 closed) and `BundleRepacker` for repartitioning. `BundleRepacker` splits each
 existing chunk separately and keeps the original chunk boundaries; it never
@@ -198,7 +201,10 @@ roster. A snapshot ID outside the interchange ID format is rejected, not rewritt
   arithmetic and caller-verified currency and scale. Absent, `null` or
   unsupported amounts produce no money row (recorded in `fields.absent`), never
   `0`; excess precision, non-numeric text, floats and currency mismatch are
-  rejected. Amounts must be exact decimal strings or integers. Bill line money
+  rejected. The currency check applies only to rows that produce a money row;
+  when the amount is absent, `null` or unsupported the check is skipped and any
+  retained `currency_code` stays unverified. Amounts must be exact decimal
+  strings or integers. Bill line money
   must agree with the parent bill's currency.
 - References carry a `type` and a `role`. `type: parent` with `role: bill` links a
   payment or line to its bill (the validator uses `type` for parent ordering);
@@ -228,10 +234,14 @@ roster. A snapshot ID outside the interchange ID format is rejected, not rewritt
   differs from the standalone transaction is rejected with
   `akaunting_payment_amount_conflict` (integer and string forms of one ID are equal;
   omitted fields are not compared).
-- `convertJson()` runs the source adapter's JSON shape check before decoding, so
-  an object-valued list in a structural position (for example an invoice page
-  `data` given as `{"0":{"id":1}}`) is rejected by the adapter as
-  `akaunting_export_rejected`. An object with list-like numeric keys inside a
+- `convertJson()` runs its own raw JSON shape check (`scanJson()` in the
+  converter, not the adapter's `fromJson()`) before decoding and before the
+  adapter is constructed, so an object-valued list in a structural position
+  (for example an invoice page `data` given as `{"0":{"id":1}}`) is rejected
+  as `akaunting_export_rejected`. Pages, page rows and bill lines are bounded
+  by the same scan (`akaunting_collection_invalid_response`). A preserved list
+  or object with more than 64 entries or members is rejected by the scan as
+  `akaunting_field_not_representable`. An object with list-like numeric keys inside a
   preserved unknown field is rejected as `akaunting_field_shape_ambiguous`. An explicit `enabled: null` is rejected; the active
   default applies only when `enabled` is absent.
 - Lifecycle values (for example `status: partial`) and unknown source fields

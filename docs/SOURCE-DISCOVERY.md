@@ -232,7 +232,17 @@ artifacts. It is pure, offline and in-memory: no network, database, ledger or
 filesystem access, no source authorization and no apply authority. All
 structural checks (profile/version, `<instance>:<company>` labels, page chains,
 totals, duplicate IDs, empty-only resources) stay in `AkauntingRestExportSource`;
-the converter neither re-implements nor loosens them.
+the converter neither re-implements nor loosens them. The one exception is the
+raw JSON shape check of `convertJson()`: `scanJson()` in the converter, not the
+adapter's `fromJson()`, rejects an object where the profile defines a list
+(`unavailable`, `pages`, `pages[].data`, a bill's `items.data`) with
+`akaunting_export_rejected`, before the adapter is constructed once from the
+single authoritative decode. The same scan bounds pages, page rows and bill
+lines before decoding (`akaunting_collection_invalid_response`). An object with
+list-like keys inside an unknown preserved field is a different case and is
+rejected as `akaunting_field_shape_ambiguous`. A preserved list or object holds
+at most 64 entries or members (the validator's limit); a wider one is rejected
+from the text as `akaunting_field_not_representable` before it is decoded.
 
 **Explicit evidence (second argument, never invented):** a stable source
 `instanceId` chosen by the caller (never derived from the workspace roster, so
@@ -290,8 +300,8 @@ money row is written and the field is listed under `fields.absent`. References
 carry a `type` and a `role`: `type: parent`, `role: bill` for `document_id` and
 bill line to bill (the validator orders parents by `type`); `type: reference` for
 account, category, contact, item and category parent. An explicit
-`enabled: null` is rejected. `convertJson()` applies the adapter's JSON shape
-check before decoding. A target
+`enabled: null` is rejected. `convertJson()` applies its own raw JSON shape
+check (`scanJson()`) before decoding. A target
 missing from a complete collection is rejected and no link is invented. A bill may
 embed its payments (`transactions.data`); the embed stays verbatim in
 `fields.unmapped` and is never emitted as a second settlement, but an embedded
@@ -398,6 +408,11 @@ limit is a separate check. On the decoded-input path (`convert()`), a preserved
 list of 65 strings is rejected by `BundleValidator` with `invalid_interchange_list`.
 Through `convertJson()` the same list is rejected earlier, by `scanJson()`, with
 `akaunting_field_not_representable`, before it reaches `BundleValidator`. A
+preserved object with more than 64 members is rejected by `scanJson()` with
+`akaunting_field_not_representable`; for such an oversized object the scan remembers
+at most 4096 member names, so a repeated name within that bound is reported first as
+`akaunting_duplicate_member`, while a repeat of a name past the bound is not detected
+and the size rejection stands. A
 list-shaped (non-object) entry in an embedded `transactions.data` is rejected with
 `akaunting_payment_amount_conflict`; `{}` entries stay valid.
 Offset-qualified `created_at`/`updated_at` values
@@ -421,7 +436,8 @@ be rejected with `akaunting_record_too_large`. The running budget above is only 
 early guard.
 Error codes for list-like objects depend on where they sit: an object-valued list in a
 structural position (for example an invoice page `data` given as `{"0":{"id":1}}`)
-is rejected by the source adapter as `akaunting_export_rejected`, while the same
+is rejected by the converter's own raw shape scan (`scanJson()`, before
+`AkauntingRestExportSource` is constructed) as `akaunting_export_rejected`, while the same
 object inside a preserved unknown field is reported as `akaunting_field_shape_ambiguous`.
 A supplied embedded payment `contact_id` or `category_id` that differs from the
 standalone transaction is rejected with `akaunting_payment_amount_conflict`, like
@@ -449,10 +465,12 @@ exact decimal text is supplied. The exact-decimal rule covers every observed or
 preserved numeric field, not only amounts: `currency_rate` is the named example,
 so a producer must emit exact decimal text such as `"1.25"` before any
 floating-point decoding. A JSON float anywhere in a preserved field fails with
-`akaunting_field_not_representable`; `plain()` is not loosened. The one earlier
-exception is an embedded payment `amount` that is not a string or integer (a JSON
-float such as `5.0`, or `null`) next to a known exact standalone amount: it is
-rejected as `akaunting_payment_amount_conflict` before the embed reaches `plain()`.
+`akaunting_field_not_representable` when it reaches `plain()`; `plain()` is not
+loosened. Embedded-payment checks run earlier and can reject first: a known
+embedded payment field that disagrees with the standalone transaction, including
+an `amount` that is not a string or integer (a JSON float such as `5.0`, or
+`null`) or a float reference such as `account_id: 1.0`, is rejected as
+`akaunting_payment_amount_conflict` before the embed reaches `plain()`.
 
 ### Operations and non-actions per resource
 

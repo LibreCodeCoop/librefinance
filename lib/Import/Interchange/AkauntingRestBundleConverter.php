@@ -89,6 +89,10 @@ final class AkauntingRestBundleConverter {
 
     /** Most empty-object paths retained for one export; more is rejected before memory can be exhausted. */
     private const MAX_EMPTY_PATHS = 20000;
+    /** Member names remembered per oversized preserved object for duplicate detection. */
+    private const MAX_OVERFLOW_NAMES = 4096;
+    /** Mirrors the adapter's private per-bill line limit (AkauntingRestExportSource::MAX_LINES_PER_BILL). */
+    private const MAX_LINES_PER_BILL = 100;
     private int $versionsSeen = 0;
     /** Bundle cutoff as a UTC `Z` instant, set by checkEvidence(); bounds fractional-second timestamps. */
     private ?string $cutoffUtc = null;
@@ -133,7 +137,18 @@ final class AkauntingRestBundleConverter {
                     // Rejected from the scan alone: the object tree of such an export is never built.
                     $this->fail('akaunting_field_not_representable');
                 }
-                AkauntingRestExportSource::fromJson($json);
+                if ($scan['objectForList']) {
+                    $this->fail('akaunting_export_rejected');
+                }
+                // A scalar root is rejected after the decode as a shape error, as before.
+                $container = in_array(ltrim($json, " \t\r\n")[0] ?? '', ['{', '['], true);
+                if ($container && $scan['listLike']) {
+                    $this->fail('akaunting_field_shape_ambiguous');
+                }
+                if ($container && $scan['badBig']) {
+                    // Integer tokens beyond the native int range outside a scalar money field: no decode.
+                    $this->fail('akaunting_field_not_representable');
+                }
                 // Integer tokens beyond the native int range keep their digits; the scan has already rejected
                 // every such token outside a scalar money field.
                 $bundle = json_decode($json, true, 32, JSON_THROW_ON_ERROR | JSON_BIGINT_AS_STRING);
@@ -157,14 +172,15 @@ final class AkauntingRestBundleConverter {
      * Scans already syntactically valid JSON text for an object that repeats a member name.
      * Names are compared after unescaping, so "a" and "a" collide. The same pass reports list-like objects,
      * big integer tokens outside scalar money fields, and the paths of empty objects inside rows.
-     * @return array{duplicate:bool,listLike:bool,badBig:bool,overflow:bool,pageOverflow:bool,empties:list<list<string|int>>}
+     * @return array{duplicate:bool,listLike:bool,badBig:bool,overflow:bool,pageOverflow:bool,objectForList:bool,empties:list<list<string|int>>}
      */
     private function scanJson(string $json): array {
-        $result = ['duplicate' => false, 'listLike' => false, 'badBig' => false, 'overflow' => false, 'pageOverflow' => false, 'empties' => []];
+        $result = ['duplicate' => false, 'listLike' => false, 'badBig' => false, 'overflow' => false, 'pageOverflow' => false, 'objectForList' => false, 'empties' => []];
         $length = strlen($json);
         $stack = [];
         $overflow = false;
         $retained = 0;
+        $totalRows = 0;
         $expectKey = false;
         for ($i = 0; $i < $length; ++$i) {
             $char = $json[$i];
@@ -172,15 +188,56 @@ final class AkauntingRestBundleConverter {
                 $frame = ['list' => $char === '[', 'keys' => [], 'key' => null, 'index' => 0];
                 // Structural pages are bounded by the source adapter. Check
                 // before either decoder allocates potentially millions of objects.
-                if ($char === '[' && count($stack) === 5) {
+                // The same bound covers pages[].data rows and a bill's items.data lines.
+                $depth = count($stack);
+                if ($depth === 1 || $depth === 5 || $depth === 7 || $depth === 10) {
                     $path = $this->jsonPath($stack);
-                    $frame['pages'] = $path[0] === 'instances' && $path[2] === 'collections'
-                        && $path[4] === 'pages';
+                    $limit = null;
+                    if ($depth === 1) {
+                        $listLocation = $path[0] === 'unavailable';
+                    } else {
+                        $listLocation = false;
+                        if ($path[0] === 'instances' && $path[2] === 'collections' && $path[4] === 'pages') {
+                            if ($depth === 5) {
+                                $listLocation = true;
+                                $limit = AkauntingRestExportSource::MAX_PAGES_PER_COLLECTION;
+                            } elseif ($depth === 7 && $path[6] === 'data' && is_int($path[5])) {
+                                $listLocation = true;
+                                $limit = AkauntingRestExportSource::MAX_PAGE_ROWS;
+                            } elseif ($depth === 10 && $path[3] === 'bills' && is_int($path[5])
+                                && $path[6] === 'data' && is_int($path[7]) && $path[8] === 'items'
+                                && $path[9] === 'data') {
+                                $listLocation = true;
+                                $limit = self::MAX_LINES_PER_BILL;
+                            }
+                        }
+                    }
+                    if ($listLocation && $char === '{') {
+                        // The profile defines a list here; an object is rejected as the adapter does.
+                        $result['objectForList'] = true;
+                    }
+                    if ($listLocation && $char === '[') {
+                        $frame['limit'] = $limit;
+                        // Rows and bill lines share one export-wide budget in the adapter.
+                        $frame['rows'] = $depth === 7 || $depth === 10;
+                    }
                 }
                 $stack[] = $frame;
                 $expectKey = $char === '{';
             } elseif ($char === '}' || $char === ']') {
                 $frame = array_pop($stack);
+                if ($char === ']' && ($frame['rows'] ?? false)) {
+                    // Entries are commas plus one, unless the list is empty ('[' directly before ']').
+                    $back = $i - 1;
+                    while ($back >= 0 && ($json[$back] === ' ' || $json[$back] === "\t" || $json[$back] === "\n"
+                        || $json[$back] === "\r")) {
+                        --$back;
+                    }
+                    $totalRows += $json[$back] === '[' ? 0 : $frame['index'] + 1;
+                    if ($totalRows > AkauntingRestExportSource::MAX_ROWS) {
+                        $result['pageOverflow'] = true;
+                    }
+                }
                 if ($char === '}' && $frame !== null && !$frame['list']) {
                     if ($frame['keys'] === []) {
                         // An empty object below a row member must stay an object ({} is not []).
@@ -220,8 +277,7 @@ final class AkauntingRestBundleConverter {
                 $top = array_key_last($stack);
                 if ($top !== null && $stack[$top]['list']) {
                     ++$stack[$top]['index'];
-                    if (($stack[$top]['pages'] ?? false)
-                        && $stack[$top]['index'] >= AkauntingRestExportSource::MAX_PAGES_PER_COLLECTION) {
+                    if (isset($stack[$top]['limit']) && $stack[$top]['index'] >= $stack[$top]['limit']) {
                         $result['pageOverflow'] = true;
                     }
                     // A preserved list holds at most 64 entries (the validator's limit). A wider one inside a row
@@ -244,12 +300,41 @@ final class AkauntingRestBundleConverter {
                 if ($expectKey) {
                     $name = json_decode(substr($json, $start, $i - $start + 1));
                     $top = array_key_last($stack);
-                    if (!is_string($name) || $top === null || isset($stack[$top]['keys'][$name])) {
+                    if (!is_string($name) || $top === null) {
+                        $result['duplicate'] = true;
+                        return $result;
+                    }
+                    if ($stack[$top]['full'] ?? false) {
+                        // Already beyond 64 members: the export is rejected, so names are retained only up to a
+                        // fixed bound (memory stays bounded). A repeat of a retained name is reported as a
+                        // duplicate member; names past the bound are counted but not remembered.
+                        if (isset($stack[$top]['keys'][$name])) {
+                            $result['duplicate'] = true;
+                            return $result;
+                        }
+                        if (count($stack[$top]['keys']) < self::MAX_OVERFLOW_NAMES) {
+                            $stack[$top]['keys'][$name] = true;
+                        }
+                        $stack[$top]['key'] = $name;
+                        $expectKey = false;
+                        continue;
+                    }
+                    if (isset($stack[$top]['keys'][$name])) {
                         $result['duplicate'] = true;
                         return $result;
                     }
                     $stack[$top]['keys'][$name] = true;
                     $stack[$top]['key'] = $name;
+                    // A preserved object holds at most 64 members (the validator's limit); the row object itself
+                    // is not a preserved container and is never limited here.
+                    if (count($stack[$top]['keys']) > 64
+                        && $this->rowPath($this->jsonPath(array_slice($stack, 0, -1))) !== null) {
+                        $result['overflow'] = true;
+                        $result['empties'] = [];
+                        $overflow = true;
+                        // Stop retaining names (memory stays bounded); see MAX_OVERFLOW_NAMES.
+                        $stack[$top]['full'] = true;
+                    }
                     $expectKey = false;
                 }
             } elseif ($char === '-' || ctype_digit($char)) {
@@ -546,7 +631,7 @@ final class AkauntingRestBundleConverter {
             $recordsPerChunk);
     }
 
-    /** @return array{money:array<string,array<string,array{currency:string,scale:int}>>,
+    /** @return array{instanceId:string,money:array<string,array<string,array{currency:string,scale:int}>>,
      *     versions:array<string,array<string,array<string,string>>>,artifacts:array<string,mixed>,versionCount:int} */
     private function checkEvidence(array $bundle, array $labels, array $evidence): array {
         if (array_diff(array_keys($evidence), ['instanceId', 'snapshotId', 'cutoff', 'money', 'versions', 'artifacts']) !== []

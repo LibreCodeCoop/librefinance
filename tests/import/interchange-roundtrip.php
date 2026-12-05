@@ -291,6 +291,14 @@ $akContentWrong = static function (array $converted) use ($akFixture, $akMoneyMa
                     }
                 }
                 if ($akResource === 'items') {
+                    // The item's category reference (target, role, type) comes from the fixture.
+                    $akItemRefs = [];
+                    foreach ($byKey[end($expected)]['references'] ?? [] as $akRef) {
+                        $akItemRefs[] = $akRef['resource'] . '|' . $akRef['id'] . '|' . $akRef['role'] . '|' . $akRef['type'];
+                    }
+                    if ($akItemRefs !== ['categories|' . $akRow['category'] . '|category|reference']) {
+                        ++$wrong;
+                    }
                     // Sale and purchase prices are compared by role with minor, currency and scale.
                     $akPrices = [];
                     $akPriceRows = $byKey[end($expected)]['money'] ?? [];
@@ -321,12 +329,49 @@ $akContentWrong = static function (array $converted) use ($akFixture, $akMoneyMa
             if ($akMoneyMap($byKey[end($expected)] ?? [], ['amount' => [(string)((int)$akWhole * 100 + (int)$akFraction), 'USD', 2]])) {
                 ++$wrong;
             }
+            // Relationship roles and types are derived from the fixture, independently of the converter's
+            // target-identity cross-check: a target kept under a different role is a difference.
+            $akExpectedRefs = [
+                'accounts|' . $akRow['account'] . '|account|reference',
+                'categories|' . $akRow['category'] . '|category|reference',
+            ];
+            if ($akRow['contact'] !== null) {
+                $akExpectedRefs[] = 'contacts|' . $akRow['contact'] . '|contact|reference';
+            }
+            if ($akRow['document'] !== null) {
+                $akExpectedRefs[] = 'bills|' . $akRow['document'] . '|bill|parent';
+            }
+            $akActualRefs = [];
+            foreach ($byKey[end($expected)]['references'] ?? [] as $akRef) {
+                $akActualRefs[] = $akRef['resource'] . '|' . $akRef['id'] . '|' . $akRef['role'] . '|' . $akRef['type'];
+            }
+            sort($akExpectedRefs);
+            sort($akActualRefs);
+            if ($akExpectedRefs !== $akActualRefs) {
+                ++$wrong;
+            }
         }
         foreach ($akCompany['bills'] as $akRow) {
             $expected[] = $akLabel . '/bills/' . $akRow['id'];
             [$akWhole, $akFraction] = explode('.', $akRow['amount']);
             // The bill's amount role must match minor units, currency and scale of the verified evidence.
             if ($akMoneyMap($byKey[end($expected)] ?? [], ['amount' => [(string)((int)$akWhole * 100 + (int)$akFraction), 'USD', 2]])) {
+                ++$wrong;
+            }
+            // The source lifecycle status is preserved verbatim in fields.observed and must equal the fixture.
+            if (($byKey[end($expected)]['fields']['observed']['status'] ?? null) !== $akRow['status']) {
+                ++$wrong;
+            }
+            // A bill's category and contact references, with roles and types, come from the fixture.
+            $akBillExpectedRefs = ['categories|' . $akRow['category'] . '|category|reference',
+                'contacts|' . $akRow['contact'] . '|contact|reference'];
+            $akBillActualRefs = [];
+            foreach ($byKey[end($expected)]['references'] ?? [] as $akRef) {
+                $akBillActualRefs[] = $akRef['resource'] . '|' . $akRef['id'] . '|' . $akRef['role'] . '|' . $akRef['type'];
+            }
+            sort($akBillExpectedRefs);
+            sort($akBillActualRefs);
+            if ($akBillExpectedRefs !== $akBillActualRefs) {
                 ++$wrong;
             }
             foreach ($akRow['lines'] as $akLine) {
@@ -339,6 +384,17 @@ $akContentWrong = static function (array $converted) use ($akFixture, $akMoneyMa
                     $akLineExpected[$akLineField] = [(string)((int)$akWhole * 100 + (int)$akFraction), 'USD', 2];
                 }
                 if ($akMoneyMap($byKey[end($expected)] ?? [], $akLineExpected)) {
+                    ++$wrong;
+                }
+                // A line's relationships come from the fixture: parent bill and referenced item, with roles.
+                $akLineExpectedRefs = ['bills|' . $akRow['id'] . '|bill|parent', 'items|' . $akLine['item'] . '|item|reference'];
+                $akLineActualRefs = [];
+                foreach ($byKey[end($expected)]['references'] ?? [] as $akRef) {
+                    $akLineActualRefs[] = $akRef['resource'] . '|' . $akRef['id'] . '|' . $akRef['role'] . '|' . $akRef['type'];
+                }
+                sort($akLineExpectedRefs);
+                sort($akLineActualRefs);
+                if ($akLineExpectedRefs !== $akLineActualRefs) {
                     ++$wrong;
                 }
             }
@@ -355,6 +411,111 @@ $akSwapped['instances']['synthetic-beta:1']['collections']['contacts']['pages'][
 $akSwappedConverted = $akConverter->convert($akSwapped, $akEvidence);
 check('converted content equals fixture-derived expectations and a swapped contact name is detected',
     $akContentWrong($akConverted) === 0 && $akContentWrong($akSwappedConverted) > 0);
+// Negative control: only a reference role changes (beta settlement 3 category -> contact); target, money and
+// every other field stay identical, yet the fixture-derived role check detects it.
+$akRoleChanged = $akConverted;
+$akRoleTouched = 0;
+foreach ($akRoleChanged['chunks'] as $akName => $akBytes) {
+    $akChunk = json_decode($akBytes, true, 32, JSON_THROW_ON_ERROR);
+    if ($akChunk['workspaceId'] !== 'synthetic-beta:1' || $akChunk['resource'] !== 'settlements') {
+        continue;
+    }
+    foreach ($akChunk['records'] as $akIndex => $akRecord) {
+        if ((string)$akRecord['id'] !== '3') {
+            continue;
+        }
+        foreach ($akRecord['references'] as $akRefIndex => $akRef) {
+            if ($akRef['role'] === 'category') {
+                $akChunk['records'][$akIndex]['references'][$akRefIndex]['role'] = 'contact';
+                ++$akRoleTouched;
+            }
+        }
+    }
+    $akRoleChanged['chunks'][$akName] = json_encode($akChunk, JSON_THROW_ON_ERROR);
+}
+check('a role-only change of a settlement reference is detected against fixture-derived roles',
+    $akRoleTouched === 1 && $akContentWrong($akConverted) === 0 && $akContentWrong($akRoleChanged) > 0);
+// Negative control: only the category role of an alpha item changes (category -> item); target stays.
+$akItemRole = $akConverted;
+$akItemRoleTouched = 0;
+foreach ($akItemRole['chunks'] as $akName => $akBytes) {
+    $akChunk = json_decode($akBytes, true, 32, JSON_THROW_ON_ERROR);
+    if ($akChunk['workspaceId'] !== 'synthetic-alpha:1' || $akChunk['resource'] !== 'items') {
+        continue;
+    }
+    foreach ($akChunk['records'] as $akIndex => $akRecord) {
+        foreach ($akRecord['references'] as $akRefIndex => $akRef) {
+            if ($akRef['role'] === 'category' && $akItemRoleTouched === 0) {
+                $akChunk['records'][$akIndex]['references'][$akRefIndex]['role'] = 'item';
+                ++$akItemRoleTouched;
+            }
+        }
+    }
+    $akItemRole['chunks'][$akName] = json_encode($akChunk, JSON_THROW_ON_ERROR);
+}
+check('a role-only change of an item category reference is detected against fixture-derived roles',
+    $akItemRoleTouched === 1 && $akContentWrong($akConverted) === 0 && $akContentWrong($akItemRole) > 0);
+// Negative control: only the contact role of a beta bill changes (contact -> category); targets stay.
+$akBillRole = $akConverted;
+$akBillRoleTouched = 0;
+foreach ($akBillRole['chunks'] as $akName => $akBytes) {
+    $akChunk = json_decode($akBytes, true, 32, JSON_THROW_ON_ERROR);
+    if ($akChunk['workspaceId'] !== 'synthetic-beta:1' || $akChunk['resource'] !== 'bills') {
+        continue;
+    }
+    foreach ($akChunk['records'] as $akIndex => $akRecord) {
+        foreach ($akRecord['references'] as $akRefIndex => $akRef) {
+            if ($akRef['role'] === 'contact' && $akBillRoleTouched === 0) {
+                $akChunk['records'][$akIndex]['references'][$akRefIndex]['role'] = 'category';
+                ++$akBillRoleTouched;
+            }
+        }
+    }
+    $akBillRole['chunks'][$akName] = json_encode($akChunk, JSON_THROW_ON_ERROR);
+}
+check('a role-only change of a bill contact reference is detected against fixture-derived roles',
+    $akBillRoleTouched === 1 && $akContentWrong($akConverted) === 0 && $akContentWrong($akBillRole) > 0);
+// Negative control: only one bill's status changes; amount, references and keys stay identical.
+$akBillStatus = $akConverted;
+$akBillStatusTouched = 0;
+foreach ($akBillStatus['chunks'] as $akName => $akBytes) {
+    $akChunk = json_decode($akBytes, true, 32, JSON_THROW_ON_ERROR);
+    if ($akChunk['workspaceId'] !== 'synthetic-beta:1' || $akChunk['resource'] !== 'bills') {
+        continue;
+    }
+    foreach ($akChunk['records'] as $akIndex => $akRecord) {
+        if ($akBillStatusTouched === 0 && isset($akRecord['fields']['observed']['status'])) {
+            $akChunk['records'][$akIndex]['fields']['observed']['status'] = 'paid';
+            ++$akBillStatusTouched;
+        }
+    }
+    $akBillStatus['chunks'][$akName] = json_encode($akChunk, JSON_THROW_ON_ERROR);
+}
+check('a status-only change of one bill is detected against the fixture status',
+    $akBillStatusTouched === 1 && $akContentWrong($akConverted) === 0 && $akContentWrong($akBillStatus) > 0);
+// Negative control: only the parent role of beta bill line 1 changes (bill -> item); targets and money stay.
+$akLineRole = $akConverted;
+$akLineRoleTouched = 0;
+foreach ($akLineRole['chunks'] as $akName => $akBytes) {
+    $akChunk = json_decode($akBytes, true, 32, JSON_THROW_ON_ERROR);
+    if ($akChunk['workspaceId'] !== 'synthetic-beta:1' || $akChunk['resource'] !== 'bill_lines') {
+        continue;
+    }
+    foreach ($akChunk['records'] as $akIndex => $akRecord) {
+        if ((string)$akRecord['id'] !== '1') {
+            continue;
+        }
+        foreach ($akRecord['references'] as $akRefIndex => $akRef) {
+            if ($akRef['role'] === 'bill') {
+                $akChunk['records'][$akIndex]['references'][$akRefIndex]['role'] = 'item';
+                ++$akLineRoleTouched;
+            }
+        }
+    }
+    $akLineRole['chunks'][$akName] = json_encode($akChunk, JSON_THROW_ON_ERROR);
+}
+check('a role-only change of a bill-line parent reference is detected against fixture-derived roles',
+    $akLineRoleTouched === 1 && $akContentWrong($akConverted) === 0 && $akContentWrong($akLineRole) > 0);
 // Negative control: one changed bill-line amount (beta price 450 -> 451 minor units) is detected.
 $akLineChanged = $akConverted;
 foreach ($akLineChanged['chunks'] as $akName => $akBytes) {
