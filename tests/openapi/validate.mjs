@@ -108,5 +108,21 @@ for (const path of [
   assert.equal(revision.schema.type, 'integer')
   assert(!Object.hasOwn(revision.schema, 'default'), path + ': no successful default revision')
 }
+for (const [route, method] of [
+  ['/spaces/{spaceId}/dimensions/{definitionId}/values', 'post'],
+  ['/spaces/{spaceId}/dimension-values/{valueId}', 'put'],
+]) {
+  const input = spec.paths[api + route][method].requestBody.content['application/json'].schema
+  const parent = input.properties.parentId
+  // OpenAPI 3.0 requires nullable on the same schema as the explicit type.
+  // An outer nullable flag on oneOf does not make its alternatives nullable.
+  assert.equal(parent.nullable, undefined, route)
+  assert.equal(parent.oneOf.length, 2, route)
+  assert.deepEqual(parent.oneOf.find(branch => branch.type === 'integer'),
+    { type: 'integer', format: 'int64', nullable: true }, route)
+  assert.deepEqual(parent.oneOf.find(branch => branch.type === 'string'),
+    { type: 'string' }, route)
+  assert(!input.required.includes('parentId'), route + ': omission remains allowed')
+}
 console.log('Official OpenAPI 3.0.3 validated:', operations.length, 'operations across',
   Object.keys(spec.paths).length, 'paths,', schemaChecks.length, 'typed output contracts')

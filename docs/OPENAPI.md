@@ -80,13 +80,12 @@ em execução:
 - previewHash e consent de ai/analyze são obrigatórios na prática: a ausência
   produz 409 ai_preview_changed ou 422. O extrator os marca como opcionais
   porque a assinatura mantém valores padrão, preservando as respostas.
-- parentId de valores de dimensão é emitido como inteiro anulável. Uma união
-  inteiro|string anulável é emitida pelo extrator como oneOf com nullable
-  no invólucro, o que não aceita null em OpenAPI 3.0.3; a prioridade é
-  manter válido o null (mover ao topo). O servidor aceita também a string
-  decimal devolvida pela API (por exemplo "42"); um cliente gerado deve
-  converter o identificador para inteiro até que o extrator consiga emitir
-  inteiro, string e null juntos. Omitir o campo mantém o pai atual.
+- parentId de valores de dimensão aceita inteiro, string decimal (por
+  exemplo "42") ou null. A anotação PHPDoc (?int)|string mantém nullable
+  na alternativa inteira de oneOf, em vez de no invólucro, preservando
+  os três tipos em OpenAPI 3.0.3 sem transformar a saída do extrator.
+  Omitir o campo na atualização mantém o pai atual; null move ao topo.
+  O servidor valida os limites e o formato decimal do identificador.
 - O corpo MCP, jsonrpc e method são obrigatórios no esquema; id e params
   continuam opcionais (notificações não têm id).
 - Os identificadores de definições e valores de dimensões são strings nas

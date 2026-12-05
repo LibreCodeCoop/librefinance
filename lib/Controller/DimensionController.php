@@ -163,14 +163,14 @@ final class DimensionController extends ApiController {
     /**
      * Create a dimension value
      *
-     * parentId is an integer or null (omitted and null both mean top level).
+     * parentId is a positive integer, its decimal string representation, or null (omitted and null both mean top level).
      *
      * @param int $spaceId Workspace identifier
      * @param int $definitionId Definition identifier
      * @param string $code Stable code, unique case-insensitively within the definition
      * @param string $label Display label
      * @param mixed $parentId Parent value ID in the same definition, or null for top level (the server also accepts the decimal string returned by the API)
-     * @psalm-param int|null $parentId
+     * @psalm-param (?int)|string $parentId
      * @param string|null $effectiveFrom First effective date (YYYY-MM-DD, inclusive)
      * @param string|null $effectiveTo Last effective date (YYYY-MM-DD, inclusive)
      * @return JSONResponse<Http::STATUS_CREATED, LibreFinanceDimensionValue, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
@@ -242,7 +242,7 @@ final class DimensionController extends ApiController {
      * @param string $label New display label
      * @param int $expectedRevision Current value revision
      * @param mixed $parentId New parent value ID, or null for top level (the server also accepts the decimal string returned by the API); omit the field to keep the current parent
-     * @psalm-param int|null $parentId
+     * @psalm-param (?int)|string $parentId
      * @return JSONResponse<Http::STATUS_OK, LibreFinanceDimensionValue, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 200: Value revised

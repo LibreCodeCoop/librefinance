@@ -13571,7 +13571,7 @@
             "post": {
                 "operationId": "dimension-create-value",
                 "summary": "Create a dimension value",
-                "description": "parentId is an integer or null (omitted and null both mean top level).",
+                "description": "parentId is a positive integer, its decimal string representation, or null (omitted and null both mean top level).",
                 "tags": [
                     "dimension"
                 ],
@@ -13603,11 +13603,18 @@
                                         "description": "Display label"
                                     },
                                     "parentId": {
-                                        "type": "integer",
-                                        "format": "int64",
-                                        "nullable": true,
                                         "default": null,
-                                        "description": "Parent value ID in the same definition, or null for top level (the server also accepts the decimal string returned by the API)"
+                                        "description": "Parent value ID in the same definition, or null for top level (the server also accepts the decimal string returned by the API)",
+                                        "oneOf": [
+                                            {
+                                                "type": "integer",
+                                                "format": "int64",
+                                                "nullable": true
+                                            },
+                                            {
+                                                "type": "string"
+                                            }
+                                        ]
                                     },
                                     "effectiveFrom": {
                                         "type": "string",
@@ -13930,11 +13937,18 @@
                                         "description": "Current value revision"
                                     },
                                     "parentId": {
-                                        "type": "integer",
-                                        "format": "int64",
-                                        "nullable": true,
                                         "default": null,
-                                        "description": "New parent value ID, or null for top level (the server also accepts the decimal string returned by the API); omit the field to keep the current parent"
+                                        "description": "New parent value ID, or null for top level (the server also accepts the decimal string returned by the API); omit the field to keep the current parent",
+                                        "oneOf": [
+                                            {
+                                                "type": "integer",
+                                                "format": "int64",
+                                                "nullable": true
+                                            },
+                                            {
+                                                "type": "string"
+                                            }
+                                        ]
                                     }
                                 }
                             }
