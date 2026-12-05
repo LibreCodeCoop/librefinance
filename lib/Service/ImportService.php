@@ -167,7 +167,9 @@ final class ImportService {
             // Authoritative scale comes from the stored currency, never a
             // fixed cent assumption. An unrecognized or inconsistent currency
             // has no known scale (null), which is distinct from zero.
-            $meta = $row['currency'] === null ? null
+            // Without target account and snapshot evidence there is no scale
+            // evidence either, so every scale field is null, never zero.
+            $meta = (!$intact || $row['currency'] === null) ? null
                 : CurrencyMetadata::readMetadata((string)$row['currency']);
             $sourceCurrency = $row['source_currency'] ?? null;
             $consistent = $intact && $sourceCurrency === $row['currency']
@@ -191,7 +193,11 @@ final class ImportService {
                 'sourceCurrentBalanceMinor' => $current,
                 'balanceAsOf' => $row['balance_as_of'],
                 'ledgerBalanceMinor' => $balance,
-                'unreconciledDifferenceMinor' => $intact ? $current - $balance : null,
+                // The ledger balance is functional BRL minor units. A difference
+                // exists only when the source snapshot is in the same verified
+                // currency (BRL); unlike units are never subtracted (null).
+                'unreconciledDifferenceMinor' => ($consistent && $row['currency'] === 'BRL')
+                    ? $current - $balance : null,
                 'integrity' => $intact ? 'present' : 'missing_target_or_snapshot',
                 'balanceReconciled' => false,
             ];
