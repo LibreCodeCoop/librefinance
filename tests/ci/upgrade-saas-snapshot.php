@@ -127,6 +127,37 @@ if (getenv('LF_UPGRADE_PHASE') === 'after') {
     $qb = $db->getQueryBuilder();
     $count = $qb->selectAlias($qb->func()->count('*'), 'count')->from('lfi_origin_identities')->executeQuery()->fetchOne();
     if ((int)$count !== 0) throw new RuntimeException('Upgrade invented origin identities');
+    // Evidence references are additive: the table exists, is empty (no historical
+    // evidence or provenance is fabricated) and has its unique and subject indexes.
+    $qb = $db->getQueryBuilder();
+    $count = $qb->selectAlias($qb->func()->count('*'), 'count')->from('lf_evidence')->executeQuery()->fetchOne();
+    if ((int)$count !== 0) throw new RuntimeException('Upgrade invented financial evidence');
+    // Real schema introspection through the native IDBConnection::createSchema().
+    // createSchema() introspects physical names: configured prefix plus table.
+    $evidenceTable = (string)\OC::$server->get(\OCP\IConfig::class)
+        ->getSystemValueString('dbtableprefix', 'oc_') . 'lf_evidence';
+    $schema = $db->createSchema();
+    if (!$schema->hasTable($evidenceTable)) throw new RuntimeException('Missing evidence table');
+    $evidence = $schema->getTable($evidenceTable);
+    foreach (['space_id', 'evidence_id', 'subject_type', 'subject_id', 'file_id', 'version_id', 'sha256',
+        'kind', 'derivative_id', 'state', 'created_by', 'created_at', 'revoked_at'] as $column) {
+        if (!$evidence->hasColumn($column)) throw new RuntimeException('Missing evidence column: ' . $column);
+    }
+    // The audit record identifies the row by its integer ID: it must be the autoincrement primary key.
+    if (!$evidence->hasColumn('id') || !$evidence->getColumn('id')->getAutoincrement()
+        || !$evidence->hasPrimaryKey()
+        || array_map('strtolower', $evidence->getPrimaryKey()->getColumns()) !== ['id']) {
+        throw new RuntimeException('Evidence id is not the autoincrement primary key');
+    }
+    $unique = false;
+    $subject = false;
+    foreach ($evidence->getIndexes() as $index) {
+        $columns = array_map('strtolower', $index->getColumns());
+        if ($index->isUnique() && !$index->isPrimary() && $columns === ['space_id', 'evidence_id']) $unique = true;
+        if (!$index->isUnique() && $columns === ['space_id', 'subject_type', 'subject_id']) $subject = true;
+    }
+    if (!$unique) throw new RuntimeException('Missing unique evidence index on (space_id, evidence_id)');
+    if (!$subject) throw new RuntimeException('Missing evidence subject lookup index');
     // Period definitions are additive: the tables exist and no definition is invented.
     foreach (['lf_fiscal_years', 'lf_fiscal_periods'] as $table) {
         $qb = $db->getQueryBuilder();

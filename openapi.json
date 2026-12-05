@@ -2,8 +2,8 @@
     "openapi": "3.1.0",
     "info": {
         "title": "LibreFinance — native Nextcloud application APIs",
-        "version": "0.18.19",
-        "description": "Original AGPL application contracts. Structural response schemas are provisional and require full OCS/OpenAPI extractor adoption. Every route enforces Nextcloud identity and per-space roles. MCP is read-only; AI is consented."
+        "version": "0.18.20",
+        "description": "Original AGPL application contracts. Structural response schemas are provisional and require full OCS/OpenAPI extractor adoption. Every route enforces Nextcloud identity and per-space roles. MCP is read-only; AI is consented. The machine-readable security requirements describe app-password (Basic) clients only; signed-in browser session flows (installation-specific cookie names, requesttoken or OCS-APIRequest for CSRF) are outside this machine-readable contract and are described in prose and in docs/OPENAPI.md."
     },
     "servers": [
         {
@@ -621,6 +621,1091 @@
                     },
                     "422": {
                         "description": "Invalid business inputs"
+                    }
+                }
+            }
+        },
+        "/librefinance/api/evidence/v1/spaces/{spaceId}/evidence": {
+            "post": {
+                "operationId": "librefinance_evidence_link",
+                "tags": [
+                    "librefinance"
+                ],
+                "summary": "evidence link",
+                "description": "Capability evidence.link plus native Nextcloud read access to the file. The server computes the SHA-256 and immutable version; no path, name or bytes are stored. A derivative is its own kind and never the original. The file must not exceed 16 MiB (16777216 bytes); a larger file is rejected with 422 evidence_too_large. The 201 is the full reference, or only the redacted core (contractVersion, spaceId, evidenceId, state, status unavailable) when native file access or the active state can no longer be confirmed after the commit; the link exists either way, so do not retry.",
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "format": "int64",
+                            "maximum": 9223372036854775807
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "required": false,
+                        "schema": {
+                            "type": "boolean",
+                            "const": true
+                        },
+                        "description": "Documented client recipe for app-password (Basic) clients: send OCS-APIRequest: true. The framework CSRF check stays enabled and rejects the request before the action runs only when neither accepted CSRF mechanism is present (this header, or a valid Nextcloud requesttoken header from a signed-in browser session), so the header is not unconditionally required by the schema. Not used by the explicit download operation."
+                    }
+                ],
+                "security": [
+                    {
+                        "NextcloudAppPassword": [],
+                        "OcsApiRequest": []
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Successful operation (response schema remains provisional)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/EvidenceReference"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Authenticated user cannot perform this operation (controller capability denial, with error), or the framework rejects the request before the controller runs, for example an app password scoped away from this app (JSON message only)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "oneOf": [
+                                        {
+                                            "type": "object",
+                                            "properties": {
+                                                "error": {
+                                                    "type": "string",
+                                                    "enum": [
+                                                        "permission_denied"
+                                                    ]
+                                                }
+                                            },
+                                            "required": [
+                                                "error"
+                                            ],
+                                            "additionalProperties": false
+                                        },
+                                        {
+                                            "type": "object",
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            },
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "additionalProperties": false
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Company not visible or resource unavailable",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "error": {
+                                            "type": "string",
+                                            "enum": [
+                                                "space_not_found",
+                                                "file_not_found",
+                                                "evidence_not_found"
+                                            ]
+                                        }
+                                    },
+                                    "required": [
+                                        "error"
+                                    ],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid business inputs",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "error": {
+                                            "type": "string",
+                                            "enum": [
+                                                "invalid_evidence_reference",
+                                                "invalid_evidence_hash",
+                                                "invalid_evidence_kind",
+                                                "evidence_too_large",
+                                                "invalid_request"
+                                            ]
+                                        }
+                                    },
+                                    "required": [
+                                        "error"
+                                    ],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "oneOf": [
+                                        {
+                                            "type": "object",
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            },
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "additionalProperties": false
+                                        },
+                                        {
+                                            "type": "object",
+                                            "properties": {
+                                                "error": {
+                                                    "type": "string",
+                                                    "enum": [
+                                                        "authentication_required"
+                                                    ]
+                                                }
+                                            },
+                                            "required": [
+                                                "error"
+                                            ],
+                                            "additionalProperties": false
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "412": {
+                        "description": "The app is not enabled for the user, or the CSRF check failed because neither the OCS-APIRequest header nor a valid request token was sent. API clients receive the JSON message; a signed-in browser requesting HTML receives the framework error page. A failed strict-cookie check may redirect instead.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "message": {
+                                            "type": "string"
+                                        }
+                                    },
+                                    "required": [
+                                        "message"
+                                    ],
+                                    "additionalProperties": false
+                                }
+                            },
+                            "text/html": {
+                                "schema": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    },
+                    "303": {
+                        "description": "Two cases. (1) Signed-out browser navigation (Accept includes html) is redirected to the sign-in page; a request that sends a session cookie without the lax same-site cookie is first redirected to the same URL (302) and then follows this rule. Signed-out requests whose Accept header does not include html receive 401. (2) A signed-in client that fails the strict-cookie check is redirected to the Nextcloud root and the action did not run; a redirect-following client must not treat the root page as success: restore the lax and strict cookies and resend the original POST",
+                        "headers": {
+                            "Location": {
+                                "schema": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    },
+                    "302": {
+                        "description": "The same-site cookie is missing: the action did not run. A redirect-following client may turn this POST into a GET, so the mutation is not applied; refresh the cookie jar and retry the original request",
+                        "headers": {
+                            "Location": {
+                                "schema": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    }
+                },
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "oneOf": [
+                                    {
+                                        "type": "object",
+                                        "properties": {
+                                            "fileId": {
+                                                "type": "integer",
+                                                "minimum": 1,
+                                                "format": "int64",
+                                                "description": "Resource limits on a JSON number literal, each answered with 422 invalid_evidence_reference before normalization: more than 100000 integer-part digits, more than 100000 fractional digits after trailing fractional zeros are trimmed (excess trailing zeros are trimmed first and do not count), or an exponent of magnitude above 100000. Clients must parse and serialize file IDs above 9007199254740991 (Number.MAX_SAFE_INTEGER) losslessly, for example with a BigInt-aware or decimal-preserving JSON codec: a client that first converts the ID to an IEEE 754 double sends a different ID, which the server cannot recover.",
+                                                "maximum": 9223372036854775807
+                                            },
+                                            "subjectType": {
+                                                "type": "string",
+                                                "minLength": 1,
+                                                "maxLength": 96,
+                                                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$"
+                                            },
+                                            "subjectId": {
+                                                "type": "string",
+                                                "minLength": 1,
+                                                "maxLength": 96,
+                                                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$"
+                                            },
+                                            "kind": {
+                                                "type": "string",
+                                                "enum": [
+                                                    "original"
+                                                ]
+                                            },
+                                            "derivativeId": {
+                                                "type": "null"
+                                            },
+                                            "spaceId": {
+                                                "description": "Compatibility member: accepted and ignored; the workspace in the URL always wins."
+                                            }
+                                        },
+                                        "required": [
+                                            "fileId",
+                                            "subjectType",
+                                            "subjectId"
+                                        ],
+                                        "additionalProperties": false
+                                    },
+                                    {
+                                        "type": "object",
+                                        "properties": {
+                                            "fileId": {
+                                                "type": "integer",
+                                                "minimum": 1,
+                                                "format": "int64",
+                                                "description": "Resource limits on a JSON number literal, each answered with 422 invalid_evidence_reference before normalization: more than 100000 integer-part digits, more than 100000 fractional digits after trailing fractional zeros are trimmed (excess trailing zeros are trimmed first and do not count), or an exponent of magnitude above 100000. Clients must parse and serialize file IDs above 9007199254740991 (Number.MAX_SAFE_INTEGER) losslessly, for example with a BigInt-aware or decimal-preserving JSON codec: a client that first converts the ID to an IEEE 754 double sends a different ID, which the server cannot recover.",
+                                                "maximum": 9223372036854775807
+                                            },
+                                            "subjectType": {
+                                                "type": "string",
+                                                "minLength": 1,
+                                                "maxLength": 96,
+                                                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$"
+                                            },
+                                            "subjectId": {
+                                                "type": "string",
+                                                "minLength": 1,
+                                                "maxLength": 96,
+                                                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$"
+                                            },
+                                            "kind": {
+                                                "type": "string",
+                                                "enum": [
+                                                    "derivative"
+                                                ]
+                                            },
+                                            "derivativeId": {
+                                                "type": "string",
+                                                "minLength": 1,
+                                                "maxLength": 96,
+                                                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$",
+                                                "description": "The evidenceId of an active original reference in the same workspace with the same subjectType and subjectId; it is not a file ID. The actor also needs native read access to that original file. Otherwise the link is rejected with 404 evidence_not_found."
+                                            },
+                                            "spaceId": {
+                                                "description": "Compatibility member: accepted and ignored; the workspace in the URL always wins."
+                                            }
+                                        },
+                                        "required": [
+                                            "fileId",
+                                            "subjectType",
+                                            "subjectId",
+                                            "kind",
+                                            "derivativeId"
+                                        ],
+                                        "additionalProperties": false
+                                    }
+                                ]
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/librefinance/api/evidence/v1/spaces/{spaceId}/evidence/{evidenceId}": {
+            "get": {
+                "operationId": "librefinance_evidence_read",
+                "tags": [
+                    "librefinance"
+                ],
+                "summary": "evidence read",
+                "description": "Requires capability evidence.read; only the full metadata response additionally requires native read access to the file (a view-only share with downloads disabled does not count and yields the redacted response). Bounded metadata and explicit status available or unavailable; never content. An actor with the capability but without native file access (or a deleted, unshared or revoked reference) receives a redacted 200 with only contractVersion, spaceId, evidenceId, state and status, not an access error. A changed, deleted, revoked or unshared file is unavailable. subjectType and subjectId are optional but must be sent together (both nonempty) or both omitted; sending only one returns 422 invalid_evidence_reference.",
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "format": "int64",
+                            "maximum": 9223372036854775807
+                        }
+                    },
+                    {
+                        "name": "evidenceId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "subjectType",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 96,
+                            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$"
+                        }
+                    },
+                    {
+                        "name": "subjectId",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 96,
+                            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "required": false,
+                        "schema": {
+                            "type": "boolean",
+                            "const": true
+                        },
+                        "description": "Documented client recipe for app-password (Basic) clients: send OCS-APIRequest: true. The framework CSRF check stays enabled and rejects the request before the action runs only when neither accepted CSRF mechanism is present (this header, or a valid Nextcloud requesttoken header from a signed-in browser session), so the header is not unconditionally required by the schema. Not used by the explicit download operation."
+                    }
+                ],
+                "security": [
+                    {
+                        "NextcloudAppPassword": [],
+                        "OcsApiRequest": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Successful operation (response schema remains provisional)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/EvidenceReference"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Authenticated user cannot perform this operation (controller capability denial, with error), or the framework rejects the request before the controller runs, for example an app password scoped away from this app (JSON message only)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "oneOf": [
+                                        {
+                                            "type": "object",
+                                            "properties": {
+                                                "error": {
+                                                    "type": "string",
+                                                    "enum": [
+                                                        "permission_denied"
+                                                    ]
+                                                }
+                                            },
+                                            "required": [
+                                                "error"
+                                            ],
+                                            "additionalProperties": false
+                                        },
+                                        {
+                                            "type": "object",
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            },
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "additionalProperties": false
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Company not visible or resource unavailable",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "error": {
+                                            "type": "string",
+                                            "enum": [
+                                                "space_not_found",
+                                                "evidence_not_found"
+                                            ]
+                                        }
+                                    },
+                                    "required": [
+                                        "error"
+                                    ],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid business inputs",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "error": {
+                                            "type": "string",
+                                            "enum": [
+                                                "invalid_evidence_reference",
+                                                "invalid_evidence_hash",
+                                                "invalid_evidence_kind",
+                                                "evidence_too_large",
+                                                "invalid_request"
+                                            ]
+                                        }
+                                    },
+                                    "required": [
+                                        "error"
+                                    ],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "oneOf": [
+                                        {
+                                            "type": "object",
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            },
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "additionalProperties": false
+                                        },
+                                        {
+                                            "type": "object",
+                                            "properties": {
+                                                "error": {
+                                                    "type": "string",
+                                                    "enum": [
+                                                        "authentication_required"
+                                                    ]
+                                                }
+                                            },
+                                            "required": [
+                                                "error"
+                                            ],
+                                            "additionalProperties": false
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "412": {
+                        "description": "The app is not enabled for the user, or the CSRF check failed because neither the OCS-APIRequest header nor a valid request token was sent. API clients receive the JSON message; a signed-in browser requesting HTML receives the framework error page. A failed strict-cookie check may redirect instead.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "message": {
+                                            "type": "string"
+                                        }
+                                    },
+                                    "required": [
+                                        "message"
+                                    ],
+                                    "additionalProperties": false
+                                }
+                            },
+                            "text/html": {
+                                "schema": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    },
+                    "303": {
+                        "description": "Two cases. (1) Signed-out browser navigation (Accept includes html) is redirected to the sign-in page; a request that sends a session cookie without the lax same-site cookie is first redirected to the same URL (302) and then follows this rule. Signed-out requests whose Accept header does not include html receive 401. (2) A signed-in client that fails the strict-cookie check is redirected to the Nextcloud root and the action did not run; restore the lax and strict cookies and resend the original request",
+                        "headers": {
+                            "Location": {
+                                "schema": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    },
+                    "302": {
+                        "description": "The same-site cookie is missing: the action did not run; refresh the cookie jar and retry the original request",
+                        "headers": {
+                            "Location": {
+                                "schema": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/librefinance/api/evidence/v1/spaces/{spaceId}/evidence/{evidenceId}/download": {
+            "get": {
+                "operationId": "librefinance_evidence_download",
+                "tags": [
+                    "librefinance"
+                ],
+                "summary": "evidence download",
+                "description": "Explicit original-content download. Only original evidence can be downloaded: a valid download request (subjectType and subjectId both sent or both omitted) for a derivative reference returns 409 evidence_unavailable (retrying cannot succeed), and its metadata stays readable through read. Capability evidence.read plus native file access (a view-only share with downloads disabled does not count: the recipient gets 409 evidence_unavailable); the exact SHA-256 is re-verified before streaming, otherwise 409 evidence_unavailable. subjectType and subjectId are optional but must be sent together (both nonempty) or both omitted; sending only one returns 422 invalid_evidence_reference. Authentication: Basic credentials, or the signed-in Nextcloud session carried by the client's existing authenticated cookie jar; no request token is needed and the operation is never anonymous.",
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "format": "int64",
+                            "maximum": 9223372036854775807
+                        }
+                    },
+                    {
+                        "name": "evidenceId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "subjectType",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 96,
+                            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$"
+                        }
+                    },
+                    {
+                        "name": "subjectId",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 96,
+                            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$"
+                        }
+                    }
+                ],
+                "security": [
+                    {
+                        "NextcloudAppPassword": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Successful operation (response schema remains provisional)",
+                        "content": {
+                            "application/octet-stream": {}
+                        },
+                        "headers": {
+                            "Cache-Control": {
+                                "required": true,
+                                "description": "Must contain both the private and the no-store directives, in any order.",
+                                "schema": {
+                                    "type": "string",
+                                    "pattern": "^(?=(?:(?:[^\",]|\"(?:[^\"\\\\]|\\\\.)*\")*,)*\\s*[Pp][Rr][Ii][Vv][Aa][Tt][Ee]\\s*(?:,|$))(?=(?:(?:[^\",]|\"(?:[^\"\\\\]|\\\\.)*\")*,)*\\s*[Nn][Oo]-[Ss][Tt][Oo][Rr][Ee]\\s*(?:,|$)).*$",
+                                    "example": "private, no-store"
+                                }
+                            },
+                            "X-Content-Type-Options": {
+                                "required": true,
+                                "schema": {
+                                    "type": "string",
+                                    "enum": [
+                                        "nosniff"
+                                    ]
+                                }
+                            },
+                            "Content-Disposition": {
+                                "required": true,
+                                "description": "Attachment disposition (the file name is not part of the contract)",
+                                "schema": {
+                                    "type": "string",
+                                    "pattern": "^attachment(;.*)?$"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Authenticated user cannot perform this operation (controller capability denial, with error), or the framework rejects the request before the controller runs, for example an app password scoped away from this app (JSON message only)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "oneOf": [
+                                        {
+                                            "type": "object",
+                                            "properties": {
+                                                "error": {
+                                                    "type": "string",
+                                                    "enum": [
+                                                        "permission_denied"
+                                                    ]
+                                                }
+                                            },
+                                            "required": [
+                                                "error"
+                                            ],
+                                            "additionalProperties": false
+                                        },
+                                        {
+                                            "type": "object",
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            },
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "additionalProperties": false
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Company not visible or resource unavailable",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "error": {
+                                            "type": "string",
+                                            "enum": [
+                                                "space_not_found",
+                                                "evidence_not_found"
+                                            ]
+                                        }
+                                    },
+                                    "required": [
+                                        "error"
+                                    ],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Evidence unavailable (changed, deleted, revoked, unshared, hash mismatch or a derivative reference, which is never downloadable)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "error": {
+                                            "type": "string",
+                                            "enum": [
+                                                "evidence_unavailable"
+                                            ]
+                                        }
+                                    },
+                                    "required": [
+                                        "error"
+                                    ],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid business inputs",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "error": {
+                                            "type": "string",
+                                            "enum": [
+                                                "invalid_evidence_reference",
+                                                "invalid_evidence_hash",
+                                                "invalid_evidence_kind",
+                                                "evidence_too_large",
+                                                "invalid_request"
+                                            ]
+                                        }
+                                    },
+                                    "required": [
+                                        "error"
+                                    ],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "oneOf": [
+                                        {
+                                            "type": "object",
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            },
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "additionalProperties": false
+                                        },
+                                        {
+                                            "type": "object",
+                                            "properties": {
+                                                "error": {
+                                                    "type": "string",
+                                                    "enum": [
+                                                        "authentication_required"
+                                                    ]
+                                                }
+                                            },
+                                            "required": [
+                                                "error"
+                                            ],
+                                            "additionalProperties": false
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "412": {
+                        "description": "The app is not enabled for the user (framework denial). API clients receive the JSON message; a browser requesting HTML receives the framework error page.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "message": {
+                                            "type": "string"
+                                        }
+                                    },
+                                    "required": [
+                                        "message"
+                                    ],
+                                    "additionalProperties": false
+                                }
+                            },
+                            "text/html": {
+                                "schema": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    },
+                    "303": {
+                        "description": "Two cases. (1) Signed-out browser navigation (Accept includes html) is redirected to the sign-in page; a request that sends a session cookie without the lax same-site cookie is first redirected to the same URL (302) and then follows this rule. Signed-out requests whose Accept header does not include html receive 401. The download action is exempt from the strict-cookie check, so a signed-in client is not redirected to the Nextcloud root.",
+                        "headers": {
+                            "Location": {
+                                "schema": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    },
+                    "302": {
+                        "description": "The same-site cookie is missing: the action did not run; refresh the cookie jar and retry the original request",
+                        "headers": {
+                            "Location": {
+                                "schema": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/librefinance/api/evidence/v1/spaces/{spaceId}/evidence/{evidenceId}/revoke": {
+            "post": {
+                "operationId": "librefinance_evidence_revoke",
+                "tags": [
+                    "librefinance"
+                ],
+                "summary": "evidence revoke",
+                "description": "Capability evidence.revoke. Idempotent; the reference stays recorded and reads as unavailable.",
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "format": "int64",
+                            "maximum": 9223372036854775807
+                        }
+                    },
+                    {
+                        "name": "evidenceId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "required": false,
+                        "schema": {
+                            "type": "boolean",
+                            "const": true
+                        },
+                        "description": "Documented client recipe for app-password (Basic) clients: send OCS-APIRequest: true. The framework CSRF check stays enabled and rejects the request before the action runs only when neither accepted CSRF mechanism is present (this header, or a valid Nextcloud requesttoken header from a signed-in browser session), so the header is not unconditionally required by the schema. Not used by the explicit download operation."
+                    }
+                ],
+                "security": [
+                    {
+                        "NextcloudAppPassword": [],
+                        "OcsApiRequest": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Successful operation (response schema remains provisional)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/EvidenceRevoked"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Authenticated user cannot perform this operation (controller capability denial, with error), or the framework rejects the request before the controller runs, for example an app password scoped away from this app (JSON message only)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "oneOf": [
+                                        {
+                                            "type": "object",
+                                            "properties": {
+                                                "error": {
+                                                    "type": "string",
+                                                    "enum": [
+                                                        "permission_denied"
+                                                    ]
+                                                }
+                                            },
+                                            "required": [
+                                                "error"
+                                            ],
+                                            "additionalProperties": false
+                                        },
+                                        {
+                                            "type": "object",
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            },
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "additionalProperties": false
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Company not visible or resource unavailable",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "error": {
+                                            "type": "string",
+                                            "enum": [
+                                                "space_not_found",
+                                                "evidence_not_found"
+                                            ]
+                                        }
+                                    },
+                                    "required": [
+                                        "error"
+                                    ],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid business inputs",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "error": {
+                                            "type": "string",
+                                            "enum": [
+                                                "invalid_evidence_reference",
+                                                "invalid_evidence_hash",
+                                                "invalid_evidence_kind",
+                                                "evidence_too_large",
+                                                "invalid_request"
+                                            ]
+                                        }
+                                    },
+                                    "required": [
+                                        "error"
+                                    ],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "oneOf": [
+                                        {
+                                            "type": "object",
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            },
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "additionalProperties": false
+                                        },
+                                        {
+                                            "type": "object",
+                                            "properties": {
+                                                "error": {
+                                                    "type": "string",
+                                                    "enum": [
+                                                        "authentication_required"
+                                                    ]
+                                                }
+                                            },
+                                            "required": [
+                                                "error"
+                                            ],
+                                            "additionalProperties": false
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "412": {
+                        "description": "The app is not enabled for the user, or the CSRF check failed because neither the OCS-APIRequest header nor a valid request token was sent. API clients receive the JSON message; a signed-in browser requesting HTML receives the framework error page. A failed strict-cookie check may redirect instead.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "message": {
+                                            "type": "string"
+                                        }
+                                    },
+                                    "required": [
+                                        "message"
+                                    ],
+                                    "additionalProperties": false
+                                }
+                            },
+                            "text/html": {
+                                "schema": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    },
+                    "303": {
+                        "description": "Two cases. (1) Signed-out browser navigation (Accept includes html) is redirected to the sign-in page; a request that sends a session cookie without the lax same-site cookie is first redirected to the same URL (302) and then follows this rule. Signed-out requests whose Accept header does not include html receive 401. (2) A signed-in client that fails the strict-cookie check is redirected to the Nextcloud root and the action did not run; a redirect-following client must not treat the root page as success: restore the lax and strict cookies and resend the original POST",
+                        "headers": {
+                            "Location": {
+                                "schema": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    },
+                    "302": {
+                        "description": "The same-site cookie is missing: the action did not run. A redirect-following client may turn this POST into a GET, so the mutation is not applied; refresh the cookie jar and retry the original request",
+                        "headers": {
+                            "Location": {
+                                "schema": {
+                                    "type": "string"
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -12998,6 +14083,12 @@
                 "type": "http",
                 "scheme": "basic",
                 "description": "Nextcloud app password or authenticated session with Nextcloud CSRF protection."
+            },
+            "OcsApiRequest": {
+                "type": "apiKey",
+                "in": "header",
+                "name": "OCS-APIRequest",
+                "description": "Send true together with an app password (Basic) on evidence link, read and revoke; the framework answers 412 when this header and a valid request token are both absent. The supported wire value is exactly true. A signed-in browser session (its existing authenticated cookie jar; cookie names are installation-specific and not declared here) may instead send this header or a valid Nextcloud requesttoken header: neither authenticates on its own. The explicit download operation needs no request token and accepts the same already-authenticated cookie jar; it is never anonymous."
             }
         },
         "schemas": {
@@ -14252,6 +15343,208 @@
                     "status",
                     "scope"
                 ]
+            },
+            "EvidenceLinked": {
+                "type": "object",
+                "properties": {
+                    "contractVersion": {
+                        "type": "integer",
+                        "const": 1
+                    },
+                    "spaceId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "minimum": 1
+                    },
+                    "evidenceId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 96
+                    },
+                    "subjectType": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 96,
+                        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$"
+                    },
+                    "subjectId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 96,
+                        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$"
+                    },
+                    "fileId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "minimum": 1
+                    },
+                    "versionId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 96
+                    },
+                    "sha256": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{64}$"
+                    },
+                    "kind": {
+                        "type": "string",
+                        "enum": [
+                            "original",
+                            "derivative"
+                        ]
+                    },
+                    "derivativeId": {
+                        "type": [
+                            "string",
+                            "null"
+                        ],
+                        "maxLength": 96
+                    },
+                    "state": {
+                        "type": "string",
+                        "const": "active"
+                    },
+                    "status": {
+                        "type": "string",
+                        "enum": [
+                            "available",
+                            "unavailable"
+                        ]
+                    },
+                    "createdBy": {
+                        "type": "string"
+                    },
+                    "createdAt": {
+                        "type": "integer",
+                        "minimum": 0
+                    }
+                },
+                "required": [
+                    "contractVersion",
+                    "spaceId",
+                    "evidenceId",
+                    "subjectType",
+                    "subjectId",
+                    "fileId",
+                    "versionId",
+                    "sha256",
+                    "kind",
+                    "derivativeId",
+                    "state",
+                    "status",
+                    "createdBy",
+                    "createdAt"
+                ],
+                "additionalProperties": false,
+                "oneOf": [
+                    {
+                        "properties": {
+                            "kind": {
+                                "const": "original"
+                            },
+                            "derivativeId": {
+                                "type": "null"
+                            }
+                        }
+                    },
+                    {
+                        "properties": {
+                            "kind": {
+                                "const": "derivative"
+                            },
+                            "derivativeId": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 96,
+                                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$"
+                            }
+                        }
+                    }
+                ]
+            },
+            "EvidenceReference": {
+                "oneOf": [
+                    {
+                        "$ref": "#/components/schemas/EvidenceLinked"
+                    },
+                    {
+                        "$ref": "#/components/schemas/EvidenceRedacted"
+                    }
+                ]
+            },
+            "EvidenceRedacted": {
+                "type": "object",
+                "properties": {
+                    "contractVersion": {
+                        "type": "integer",
+                        "const": 1
+                    },
+                    "spaceId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "minimum": 1
+                    },
+                    "evidenceId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 96
+                    },
+                    "state": {
+                        "type": "string",
+                        "enum": [
+                            "active",
+                            "revoked"
+                        ]
+                    },
+                    "status": {
+                        "type": "string",
+                        "const": "unavailable"
+                    }
+                },
+                "required": [
+                    "contractVersion",
+                    "spaceId",
+                    "evidenceId",
+                    "state",
+                    "status"
+                ],
+                "additionalProperties": false
+            },
+            "EvidenceRevoked": {
+                "type": "object",
+                "properties": {
+                    "contractVersion": {
+                        "type": "integer",
+                        "const": 1
+                    },
+                    "spaceId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "minimum": 1
+                    },
+                    "evidenceId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 96
+                    },
+                    "state": {
+                        "type": "string",
+                        "const": "revoked"
+                    },
+                    "status": {
+                        "type": "string",
+                        "const": "unavailable"
+                    }
+                },
+                "required": [
+                    "contractVersion",
+                    "spaceId",
+                    "evidenceId",
+                    "state",
+                    "status"
+                ],
+                "additionalProperties": false
             },
             "JournalPosted": {
                 "type": "object",

@@ -49,6 +49,9 @@ if ($groups->get($gid) !== null) {
 $session->setUser($admin);
 $wasManaged = $governance->enabled();
 $group = null;
+// A failed fixture cleanup is reported after the group and governance teardown completed.
+$evidenceCleanupFailure = null;
+$transactionCleanupFailure = null;
 try {
     $governance->configure(true);
     $group = $groups->createGroup($gid);
@@ -112,8 +115,464 @@ try {
         $t->record("owner still receives the exact $kind PNG", $response['code'] === 200 && $response['body'] === $png,
             'HTTP ' . $response['code'] . ', ' . strlen($response['body']) . ' response bytes');
     }
+
+    // ---- Financial evidence (#189): deterministic database and Files seams ----
+    // Real installed Nextcloud, synthetic bytes. The HTTP lifecycle lives in
+    // company-logo.php; these cases need a direct database or storage seam.
+    $evidence = \OC::$server->get(\OCA\LibreFinance\Service\EvidenceService::class);
+    $db = \OC::$server->get(\OCP\IDBConnection::class);
+    $rootFolder = \OC::$server->get(\OCP\Files\IRootFolder::class);
+    $evSpace = (int)$workspace['id'];
+    $session->setUser($owner);
+    $evName = 'lf-evidence-seam-' . bin2hex(random_bytes(4)) . '.txt';
+    $evBytes = 'synthetic seam evidence ' . bin2hex(random_bytes(4));
+    // Create-only PUT: the opaque OC-FileId of the response must equal oc:id of the path before the
+    // internal ID is recorded (the same pattern as company-logo.php).
+    $put = $t->davPut($ownerUid, $evName, $evBytes, null, true);
+    $t->record('seam file created through native WebDAV', $put['code'] === 201, 'HTTP ' . $put['code']);
+    // Saved before the first identity lookup so teardown can still prove ownership if it fails.
+    $evPutOcId = $put['code'] === 201 ? (string)$put['ocId'] : '';
+    $putIdentity = $put['code'] === 201 && $put['ocId'] !== ''
+        ? $t->davIdentity($ownerUid, $evName) : ['fileId' => 0, 'etag' => '', 'ocId' => ''];
+    $evFileId = $putIdentity['ocId'] === $put['ocId'] ? $putIdentity['fileId'] : 0;
+    $t->record('seam native file ID confirmed against the PUT identity', $evFileId > 0, 'file ' . $evFileId);
+    $thrown = static function (callable $call): string {
+        try {
+            $call();
+            return '';
+        } catch (\DomainException $e) {
+            return $e->getMessage();
+        }
+    };
+    $evidenceRow = static function (string $evidenceId) use ($db, $evSpace): int {
+        $q = $db->getQueryBuilder();
+        return (int)$q->select('id')->from('lf_evidence')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($evSpace, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('evidence_id', $q->createNamedParameter($evidenceId)))
+            ->executeQuery()->fetchOne();
+    };
+    $auditCount = static function (string $action, int $rowId) use ($db, $evSpace): int {
+        $q = $db->getQueryBuilder();
+        return (int)$q->select($q->func()->count('*'))->from('lf_audit')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($evSpace, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('action', $q->createNamedParameter($action)))
+            ->andWhere($q->expr()->eq('entity', $q->createNamedParameter('evidence')))
+            ->andWhere($q->expr()->eq('entity_id', $q->createNamedParameter($rowId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+            ->executeQuery()->fetchOne();
+    };
+    $setColumn = static function (string $evidenceId, string $column, string $value) use ($db, $evSpace): void {
+        $q = $db->getQueryBuilder();
+        $q->update('lf_evidence')->set($column, $q->createNamedParameter($value))
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($evSpace, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('evidence_id', $q->createNamedParameter($evidenceId)))
+            ->executeStatement();
+    };
+
+    // Link writes the row and exactly one audit record; the bytes hash exactly.
+    $linked = $evidence->link($evSpace, $evFileId, 'commercial.invoice', 'seam-' . $evFileId);
+    $linkedRow = $evidenceRow($linked['evidenceId']);
+    $t->record('seam link is available with the exact SHA-256',
+        $linked['status'] === 'available' && $linked['sha256'] === hash('sha256', $evBytes),
+        (string)$linked['status']);
+    // The version identity is bound to the hashed bytes, so it can never name other content.
+    $t->record('version identity carries the hash of the observed bytes',
+        str_contains((string)$linked['versionId'], '-h' . substr(hash('sha256', $evBytes), 0, 16)),
+        (string)$linked['versionId']);
+    $t->record('seam link wrote exactly one audit record', $auditCount('evidence.linked', $linkedRow) === 1, 'audit');
+
+    // The raw fileId literal is parsed by exact decimal arithmetic, observable only in process:
+    // an HTTP check cannot tell 9007199254740993 from its rounded float 9007199254740992.
+    $parser = new \ReflectionMethod(\OCA\LibreFinance\Controller\EvidenceController::class, 'parseFileIdLiteral');
+    $controller = \OC::$server->get(\OCA\LibreFinance\Controller\EvidenceController::class);
+    $parse = static fn(string $literal): ?int => $parser->invoke($controller, '{"fileId":' . $literal . '}');
+    $t->record('exact parser keeps 9007199254740993.0 exact, not rounded to ...992',
+        $parse('9007199254740993.0') === 9007199254740993 && $parse('9007199254740993') === 9007199254740993,
+        var_export($parse('9007199254740993.0'), true));
+    $t->record('exact parser rejects fractional and out-of-range literals',
+        $parse('9007199254740992.0000000000000001') === null && $parse('7.0000000000000001') === null
+            && $parse('9223372036854775808') === null && $parse('9223372036854775807') === PHP_INT_MAX
+            && $parse('7' . str_repeat('0', 1000) . 'e-1000') === 7, 'controls');
+
+    // The revision suffix is provenance only: it never changes the comparison identity.
+    $baseVersion = (string)$linked['versionId']; // original stored ID, restored unchanged below
+    $plainVersion = preg_replace('/-r\d+$/D', '', $baseVersion) ?? $baseVersion;
+    $setColumn($linked['evidenceId'], 'version_id', $plainVersion . '-r1767000000');
+    $withRevision = $evidence->read($evSpace, $linked['evidenceId']);
+    $t->record('stored revision suffix keeps unchanged evidence available',
+        $withRevision['status'] === 'available' && $withRevision['versionId'] === $plainVersion . '-r1767000000',
+        (string)$withRevision['status']);
+    $t->record('stored revision suffix still downloads the exact bytes',
+        $evidence->download($evSpace, $linked['evidenceId'])['content'] === $evBytes, 'download');
+    $setColumn($linked['evidenceId'], 'version_id', 'v1-0000000000000000');
+    $t->record('a different base version is unavailable and refused',
+        $evidence->read($evSpace, $linked['evidenceId'])['status'] === 'unavailable'
+            && $thrown(static fn() => $evidence->download($evSpace, $linked['evidenceId'])) === 'evidence_unavailable',
+        'control');
+    $setColumn($linked['evidenceId'], 'version_id', $baseVersion);
+
+    // Revocation audits once, only for the request that changed the row.
+    $revoked = $evidence->revoke($evSpace, $linked['evidenceId']);
+    $evidence->revoke($evSpace, $linked['evidenceId']);
+    $t->record('revocation is recorded once and stays idempotent',
+        $revoked['state'] === 'revoked' && $revoked['status'] === 'unavailable'
+            && $auditCount('evidence.revoked', $linkedRow) === 1, 'audit');
+    $second = $evidence->link($evSpace, $evFileId, 'commercial.invoice', 'seam-second-' . $evFileId);
+    $secondRow = $evidenceRow($second['evidenceId']);
+    // Lost transition: a competing request revokes the row after revoke() observed it as
+    // active but before its guarded update. The seam fires at the transaction start, which
+    // is exactly between those two steps, on the native connection adapter.
+    $adapter = \OCP\Server::get(\OCP\IDBConnection::class);
+    $seamCanDecorate = $adapter instanceof \OC\DB\ConnectionAdapter && !(new \ReflectionClass($adapter))->isFinal();
+    $t->record('lost-revoke seam can decorate the native connection', $seamCanDecorate, get_class($adapter));
+    if ($seamCanDecorate) {
+        $competeOnce = true;
+        $competing = new class($adapter->getInner(), $setColumn, $second['evidenceId'], $competeOnce)
+            extends \OC\DB\ConnectionAdapter {
+            public function __construct(\OC\DB\Connection $inner, private \Closure $compete,
+                private string $evidenceId, private bool &$armed) {
+                parent::__construct($inner);
+            }
+            public function beginTransaction(): void {
+                if ($this->armed) {
+                    $this->armed = false;
+                    ($this->compete)($this->evidenceId, 'state', 'revoked');
+                }
+                parent::beginTransaction();
+            }
+        };
+        $lostEvidence = new \OCA\LibreFinance\Service\EvidenceService($competing,
+            \OC::$server->get(\OCA\LibreFinance\Service\AccessService::class),
+            \OC::$server->get(\OCA\LibreFinance\Service\WriteService::class),
+            $rootFolder, $users, \OC::$server);
+        $lost = $lostEvidence->revoke($evSpace, $second['evidenceId']);
+        $t->record('the lost-transition seam fired after the row was observed active', !$competeOnce, 'fired');
+        $t->record('a revocation that lost the race writes no audit event and stays unavailable',
+            $lost['status'] === 'unavailable' && $lost['state'] === 'revoked'
+                && $auditCount('evidence.revoked', $secondRow) === 0, 'audit');
+        $t->record('control: the winning transition is the only writer, a retry stays silent',
+            $evidence->revoke($evSpace, $second['evidenceId'])['status'] === 'unavailable'
+                && $auditCount('evidence.revoked', $secondRow) === 0, 'audit');
+    }
+    // Object store without a metadata interface (Swift-like): the final probe is the full
+    // comparison of the bytes, never a weaker trailing existence check. The stub node serves
+    // synthetic bytes per read; its storage claims to be an object store but exposes no
+    // object store, so emptyObjectConfirmed() would fail closed if it were (wrongly) called.
+    $probe = new \ReflectionMethod(\OCA\LibreFinance\Service\EvidenceService::class, 'finalObjectProbe');
+    $stubNode = static function (string $served): \OCP\Files\File {
+        $storage = new class([]) extends \OC\Files\Storage\Temporary {
+            public function instanceOfStorage($class): bool {
+                return $class === 'OC\\Files\\ObjectStore\\ObjectStoreStorage' || parent::instanceOfStorage($class);
+            }
+        };
+        return new class($storage, $served) extends \OC\Files\Node\File {
+            public function __construct(private $store, private string $served) {}
+            public function getStorage(): \OCP\Files\Storage\IStorage { return $this->store; }
+            public function getId(): int { return 1; }
+            public function getSize($includeMounts = true): int { return strlen($this->served); }
+            public function fopen($mode) {
+                $h = fopen('php://memory', 'r+');
+                fwrite($h, $this->served);
+                rewind($h);
+                return $h;
+            }
+        };
+    };
+    $probeResult = static fn(string $buffered, string $served): bool =>
+        (bool)$probe->invoke($evidence, $stubNode($served), $buffered === '', null, $buffered);
+    $t->record('object-store fallback: an unchanged nonempty object passes on the full comparison alone',
+        $probeResult('synthetic-AAAA', 'synthetic-AAAA') === true, 'control');
+    $t->record('object-store fallback: a same-size replacement fails the final probe',
+        $probeResult('synthetic-AAAA', 'synthetic-BBBB') === false, 'replacement');
+    $t->record('object-store fallback: an empty buffer against a nonempty object fails',
+        $probeResult('', 'synthetic-BBBB') === false, 'grown');
+
+    // Control: an uncontested revoke of a fresh active row audits exactly once.
+    $third = $evidence->link($evSpace, $evFileId, 'commercial.invoice', 'seam-third-' . $evFileId);
+    $thirdRow = $evidenceRow($third['evidenceId']);
+    $evidence->revoke($evSpace, $third['evidenceId']);
+    $t->record('control: the winning revoke writes exactly one audit event',
+        $auditCount('evidence.revoked', $thirdRow) === 1, 'audit');
+
+    // Link is atomic with its audit record. Seam: a one-shot native Files read listener
+    // ends the session while the bytes are read, so the audit write (which needs the
+    // acting user) fails after the evidence row was inserted inside the transaction.
+    $rollbackSubject = 'seam-rollback-' . $evFileId;
+    $rowsForSubject = static function () use ($db, $evSpace, $rollbackSubject): int {
+        $q = $db->getQueryBuilder();
+        return (int)$q->select($q->func()->count('*'))->from('lf_evidence')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($evSpace, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('subject_id', $q->createNamedParameter($rollbackSubject)))
+            ->executeQuery()->fetchOne();
+    };
+    // Seam at the audit boundary: a decorating session whose user lookup fails only once the
+    // evidence row for this subject is visible inside the open transaction, i.e. exactly at
+    // the audit write that follows the insert. Earlier lookups (capability, file checks) pass.
+    $armed = true;
+    $fired = false;
+    $inTransactionAtFire = null;
+    $failingSession = new class($session, $rowsForSubject, $armed, $fired,
+        static function () use ($db): bool { return $db->inTransaction(); }, $inTransactionAtFire) implements IUserSession {
+        public function __construct(private IUserSession $inner, private \Closure $rows,
+            private bool &$armed, private bool &$fired, private \Closure $inTx,
+            private ?bool &$txAtFire) {}
+        public function login($user, $password) { return $this->inner->login($user, $password); }
+        public function logout() { $this->inner->logout(); }
+        public function setUser($user) { $this->inner->setUser($user); }
+        public function getUser() {
+            if ($this->armed && ($this->rows)() > 0) {
+                $this->armed = false;
+                $this->fired = true;
+                $this->txAtFire = ($this->inTx)();
+                return null;
+            }
+            return $this->inner->getUser();
+        }
+        public function isLoggedIn() { return $this->inner->isLoggedIn(); }
+        public function setVolatileActiveUser(?\OCP\IUser $user): void { $this->inner->setVolatileActiveUser($user); }
+        public function isIncognitoMode(): bool { return $this->inner->isIncognitoMode(); }
+        public function setIncognitoMode(bool $incognitoMode): void { $this->inner->setIncognitoMode($incognitoMode); }
+        public function getImpersonatingUserID(): ?string { return $this->inner->getImpersonatingUserID(); }
+        public function setImpersonatingUserID(bool $useCurrentUser = true): void {
+            $this->inner->setImpersonatingUserID($useCurrentUser);
+        }
+    };
+    $seamEvidence = new \OCA\LibreFinance\Service\EvidenceService($db,
+        new \OCA\LibreFinance\Service\AccessService($db, $failingSession, $groups,
+            $governance, \OC::$server->get(\OCA\LibreFinance\Service\SaasPolicyRuntimeGate::class),
+            \OC::$server->get(\OCP\IRequest::class)),
+        \OC::$server->get(\OCA\LibreFinance\Service\WriteService::class),
+        $rootFolder, $users, \OC::$server);
+    $failure = $thrown(static fn() => $seamEvidence->link($evSpace, $evFileId, 'commercial.invoice', $rollbackSubject));
+    $armed = false;
+    $t->record('audit-failure seam fired with the evidence row present in the transaction', $fired, $fired ? 'fired' : 'not fired');
+    $t->record('the failure is the audit write after the evidence insert',
+        $fired && $failure === 'authentication_required', $failure);
+    $t->record('the audit failure happened inside the open link transaction', $inTransactionAtFire === true,
+        var_export($inTransactionAtFire, true));
+    $t->record('failed audit rolls the evidence row back', $rowsForSubject() === 0, 'rows ' . $rowsForSubject());
+    $t->record('the failed link leaves the shared connection outside any transaction',
+        $db->inTransaction() === false, var_export($db->inTransaction(), true));
+    $retry = $evidence->link($evSpace, $evFileId, 'commercial.invoice', $rollbackSubject);
+    $t->record('the retried link committed and left no open transaction',
+        $db->inTransaction() === false, var_export($db->inTransaction(), true));
+    $t->record('retry after rollback yields exactly one available reference',
+        $retry['status'] === 'available' && $rowsForSubject() === 1
+            && $auditCount('evidence.linked', $evidenceRow($retry['evidenceId'])) === 1, 'rows ' . $rowsForSubject());
+
+    // Revocation committing while the file is observed must not release metadata or bytes.
+    $raceTarget = $evidence->link($evSpace, $evFileId, 'reporting.snapshot', 'seam-race-' . $evFileId);
+    $control = $evidence->read($evSpace, $raceTarget['evidenceId']);
+    $t->record('control: an unraced active reference reads with full metadata',
+        $control['status'] === 'available' && ($control['sha256'] ?? null) === hash('sha256', $evBytes), 'control');
+    $raceArmed = true;
+    \OC::$server->get(\OCP\EventDispatcher\IEventDispatcher::class)->addListener(
+        \OCP\Files\Events\Node\BeforeNodeReadEvent::class,
+        static function () use (&$raceArmed, $setColumn, $raceTarget): void {
+            if ($raceArmed) {
+                $raceArmed = false;
+                $setColumn($raceTarget['evidenceId'], 'state', 'revoked');
+            }
+        });
+    $raced = $evidence->read($evSpace, $raceTarget['evidenceId']);
+    $raceArmed = false;
+    $t->record('revocation during observation yields the redacted unavailable view',
+        $raced['state'] === 'revoked' && $raced['status'] === 'unavailable'
+            && !array_key_exists('sha256', $raced) && !array_key_exists('fileId', $raced)
+            && array_keys($raced) !== [] && (function () use ($raced): bool {
+                $keys = array_keys($raced);
+                sort($keys);
+                return $keys === ['contractVersion', 'evidenceId', 'spaceId', 'state', 'status'];
+            })(), (string)$raced['state']);
+    $t->record('a revoked reference never downloads bytes',
+        $thrown(static fn() => $evidence->download($evSpace, $raceTarget['evidenceId'])) === 'evidence_unavailable',
+        'download');
+    // Revocation committing during the download's own observation: a second active reference.
+    $dlTarget = $evidence->link($evSpace, $evFileId, 'reporting.snapshot', 'seam-dlrace-' . $evFileId);
+    $dlControl = $evidence->download($evSpace, $dlTarget['evidenceId']);
+    $t->record('control: an unraced active reference downloads the exact bytes',
+        $dlControl['content'] === $evBytes, 'control');
+    $dlArmed = true;
+    \OC::$server->get(\OCP\EventDispatcher\IEventDispatcher::class)->addListener(
+        \OCP\Files\Events\Node\BeforeNodeReadEvent::class,
+        static function () use (&$dlArmed, $setColumn, $dlTarget): void {
+            if ($dlArmed) {
+                $dlArmed = false;
+                $setColumn($dlTarget['evidenceId'], 'state', 'revoked');
+            }
+        });
+    $dlResult = $thrown(static fn() => $evidence->download($evSpace, $dlTarget['evidenceId']));
+    $t->record('revocation during the download observation releases no bytes',
+        !$dlArmed && $dlResult === 'evidence_unavailable', (string)$dlResult);
+    $dlArmed = false;
+
+    // Revocation committing after the link transaction but before its final check: the
+    // committed ID is still returned, with the refreshed state and no file/version/hash.
+    $linkRaceSubject = 'seam-linkrace-' . $evFileId;
+    $linkRaceControl = $evidence->link($evSpace, $evFileId, 'reporting.snapshot', 'seam-linkctl-' . $evFileId);
+    $t->record('control: an unraced link returns the full active view',
+        $linkRaceControl['state'] === 'active' && ($linkRaceControl['sha256'] ?? null) === hash('sha256', $evBytes)
+            && ($linkRaceControl['fileId'] ?? null) === $evFileId, 'control');
+    $linkRaceArmed = true;
+    $linkRaceRevokedId = null;
+    \OC::$server->get(\OCP\EventDispatcher\IEventDispatcher::class)->addListener(
+        \OCP\Files\Events\Node\BeforeNodeReadEvent::class,
+        static function () use (&$linkRaceArmed, &$linkRaceRevokedId, $db, $evSpace, $linkRaceSubject): void {
+            // Only after the link transaction committed: inside it the row is visible on this
+            // connection, but revoking there would not be the post-commit race under test.
+            if (!$linkRaceArmed || $db->inTransaction()) {
+                return;
+            }
+            $q = $db->getQueryBuilder();
+            $id = $q->select('evidence_id')->from('lf_evidence')
+                ->where($q->expr()->eq('space_id', $q->createNamedParameter($evSpace, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('subject_id', $q->createNamedParameter($linkRaceSubject)))
+                ->executeQuery()->fetchOne();
+            if ($id !== false) {
+                $linkRaceArmed = false;
+                $linkRaceRevokedId = (string)$id;
+                $u = $db->getQueryBuilder();
+                $u->update('lf_evidence')->set('state', $u->createNamedParameter('revoked'))
+                    ->where($u->expr()->eq('space_id', $u->createNamedParameter($evSpace, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+                    ->andWhere($u->expr()->eq('evidence_id', $u->createNamedParameter((string)$id)))
+                    ->executeStatement();
+            }
+        });
+    $linkRaced = $evidence->link($evSpace, $evFileId, 'reporting.snapshot', $linkRaceSubject);
+    $t->record('link racing a revocation returns the committed ID, refreshed state and no file data',
+        !$linkRaceArmed && $linkRaceRevokedId !== null && ($linkRaced['evidenceId'] ?? '') === $linkRaceRevokedId
+            && $linkRaced['state'] === 'revoked'
+            && $linkRaced['status'] === 'unavailable' && !array_key_exists('sha256', $linkRaced)
+            && !array_key_exists('fileId', $linkRaced) && !array_key_exists('versionId', $linkRaced)
+            && (function () use ($linkRaced): bool {
+                // The complete redacted key set (as in the read race): no subject, kind or creator either.
+                $keys = array_keys($linkRaced);
+                sort($keys);
+                return $keys === ['contractVersion', 'evidenceId', 'spaceId', 'state', 'status'];
+            })(),
+        (string)($linkRaced['state'] ?? ''));
+    $linkRaceArmed = false;
+
+    // A stale filecache (backend changed behind Nextcloud) is never trusted.
+    $current = $evidence->link($evSpace, $evFileId, 'statement.line', 'seam-stale-' . $evFileId);
+    // Control for the object-generation marker: this local-storage lab reports no object
+    // generation, so the identity carries the hash part only and an unchanged file keeps the
+    // same identity and stays available (an object store would add a stable -g part).
+    $t->record('local storage identity has no object generation part and stays stable when unchanged',
+        preg_match('/-h[0-9a-f]{16}(-r\d+)?$/D', (string)$current['versionId']) === 1
+            && !str_contains((string)$current['versionId'], '-g')
+            && $evidence->read($evSpace, $current['evidenceId'])['status'] === 'available', 'control');
+    // The exact integer the link lookup receives: HTTP alone cannot tell 2**53+1 from its rounded
+    // neighbor (both are an unknown file), so the controller's pure literal parser is asserted directly.
+    $literalParser = new \ReflectionMethod(\OCA\LibreFinance\Controller\EvidenceController::class,
+        'parseFileIdLiteral');
+    $literalController = (new \ReflectionClass(\OCA\LibreFinance\Controller\EvidenceController::class))
+        ->newInstanceWithoutConstructor();
+    $parseLiteral = static fn(string $body): ?int => $literalParser->invoke($literalController, $body);
+    $literalTail = ',"subjectType":"commercial.invoice","subjectId":"x"}';
+    $t->record('the integer above 2**53 written with .0 is parsed exactly, not rounded',
+        $parseLiteral('{"fileId":9007199254740993.0' . $literalTail) === 9007199254740993
+            && $parseLiteral('{"fileId":9007199254740993' . $literalTail) === 9007199254740993, 'parser');
+    $t->record('control: its rounded neighbor is a different exact integer',
+        $parseLiteral('{"fileId":9007199254740992.0' . $literalTail) === 9007199254740992
+            && $parseLiteral('{"fileId":9007199254740993.0' . $literalTail)
+                !== $parseLiteral('{"fileId":9007199254740992.0' . $literalTail), 'parser');
+    $t->record('a fractional literal that only rounds to that float has no exact integer',
+        $parseLiteral('{"fileId":9007199254740992.0000000000000001' . $literalTail) === null, 'parser');
+    $node = $rootFolder->getUserFolder($ownerUid)->getById($evFileId)[0] ?? null;
+    $local = $node === null ? false : $node->getStorage()->getLocalFile($node->getInternalPath());
+    $t->record('seam file has a local backend path', is_string($local) && is_writable($local), 'storage');
+    if (is_string($local) && $node !== null) {
+        $tampered = 'synthetic backend change ' . bin2hex(random_bytes(4));
+        file_put_contents($local, $tampered);
+        touch($local, time() + 60);
+        $t->record('stale cache makes link fail with file_not_found',
+            $thrown(static fn() => $evidence->link($evSpace, $evFileId, 'statement.line', 'seam-stale-new')) === 'file_not_found',
+            'link');
+        $t->record('stale cache makes existing evidence unavailable and not downloadable',
+            $evidence->read($evSpace, $current['evidenceId'])['status'] === 'unavailable'
+                && $thrown(static fn() => $evidence->download($evSpace, $current['evidenceId'])) === 'evidence_unavailable',
+            'read');
+        // Control: after a native rescan the new bytes are linkable, the old reference stays unavailable.
+        $node->getStorage()->getScanner()->scanFile($node->getInternalPath());
+        $fresh = $evidence->link($evSpace, $evFileId, 'statement.line', 'seam-fresh-' . $evFileId);
+        $t->record('after a native rescan the new version links with its own hash',
+            $fresh['status'] === 'available' && $fresh['sha256'] === hash('sha256', $tampered)
+                && $fresh['versionId'] !== $current['versionId']
+                && str_contains((string)$fresh['versionId'], '-h' . substr(hash('sha256', $tampered), 0, 16)),
+            (string)$fresh['status']);
+        $historical = $evidence->read($evSpace, $current['evidenceId']);
+        $t->record('the historical reference is never reinterpreted as the new version',
+            $historical['status'] === 'unavailable' && $historical['sha256'] === hash('sha256', $evBytes)
+                && $historical['sha256'] !== $fresh['sha256']
+                && $historical['versionId'] === $current['versionId'], (string)$historical['status']);
+    }
+    $session->setUser($admin);
 } finally {
+    // A failed assertion can leave a transaction opened by the evidence test. It is closed first,
+    // so the separate DAV request below is not blocked by a held write lock (nothing changes when
+    // the transaction is already closed).
+    if (isset($db)) {
+        for ($open = 0; $open < 8 && $db->inTransaction(); $open++) {
+            try {
+                $db->rollBack();
+            } catch (\Throwable $rollbackFailure) {
+                fwrite(STDERR, 'Evidence transaction rollback failed: ' . $rollbackFailure->getMessage() . PHP_EOL);
+                $transactionCleanupFailure = 'rollback exception';
+                break;
+            }
+        }
+        // Reported after teardown, separately from the DAV result.
+        if ($transactionCleanupFailure === null && $db->inTransaction()) {
+            fwrite(STDERR, 'Evidence transaction is still open after rollback' . PHP_EOL);
+            $transactionCleanupFailure = 'transaction still open';
+        }
+    }
+    // The synthetic file is removed even when an assertion failed; a failing DAV delete
+    // must not prevent the group cleanup or the governance restoration below.
+    if (isset($evName)) {
+        try {
+            if ((!isset($evFileId) || $evFileId <= 0) && ($evPutOcId ?? '') !== '') {
+                // The first identity lookup failed: retry it and adopt the file only when its opaque
+                // ID equals the one the create-only PUT returned.
+                try {
+                    $retry = $t->davIdentity($ownerUid, $evName);
+                    if ($retry['fileId'] > 0 && $retry['ocId'] === $evPutOcId) {
+                        $evFileId = $retry['fileId'];
+                    }
+                } catch (\Throwable) {
+                    // still unverified: reported below
+                }
+            }
+            if (!isset($evFileId) || $evFileId <= 0) {
+                // No recorded identity (the upload outcome is unknown): never delete by name; an
+                // existing file at the path is reported as unresolved cleanup.
+                // A confirmed PUT (opaque ID returned) whose identity could not be recovered is
+                // unresolved even when the old path is empty: the file may have moved.
+                $deleteStatus = ($t->davFileId($ownerUid, $evName) > 0 || ($evPutOcId ?? '') !== '') ? -1 : 404;
+            } else {
+                // Bound to the recorded file ID and ETag with a server-side If-Match precondition.
+                $deleteStatus = $t->davDeleteBound($ownerUid, $evName, (int)$evFileId);
+                if ($deleteStatus === 404) {
+                    // An empty path does not prove the recorded ID is gone (the file may have moved);
+                    // nothing here deleted it, so it stays reported and any replacement untouched.
+                    $deleteStatus = -404;
+                }
+            }
+            // Success or an already absent file are fine. Anything else is remembered and
+            // raised as a failed check after the teardown below, because record() throws on a
+            // failure and would skip the group and governance restoration.
+            if (!in_array($deleteStatus, [200, 202, 204, 404], true)) {
+                fwrite(STDERR, 'Synthetic evidence file cleanup returned HTTP ' . $deleteStatus . PHP_EOL);
+                $evidenceCleanupFailure = 'HTTP ' . $deleteStatus;
+            }
+        } catch (\Throwable $cleanupFailure) {
+            fwrite(STDERR, 'Synthetic evidence file cleanup failed: ' . $cleanupFailure->getMessage() . PHP_EOL);
+            $evidenceCleanupFailure = 'exception';
+        }
+    }
     try {
+        // A failed evidence assertion may leave the owner session active; cleanup needs the admin.
+        $session->setUser($admin);
         if ($group !== null) {
             foreach ($subAdmins->getGroupsSubAdmins($group) as $subAdmin) {
                 $subAdmins->deleteSubAdmin($subAdmin, $group);
@@ -127,4 +586,9 @@ try {
         $session->setUser(null);
     }
 }
+// Teardown has completed: now a failed fixture cleanup fails the suite before the final marker.
+$t->record('synthetic evidence file cleanup succeeded', $evidenceCleanupFailure === null,
+    (string)($evidenceCleanupFailure ?? 'ok'));
+$t->record('evidence transaction cleanup succeeded', $transactionCleanupFailure === null,
+    (string)($transactionCleanupFailure ?? 'ok'));
 $t->finish();
