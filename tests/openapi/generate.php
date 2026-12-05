@@ -594,6 +594,12 @@ $spec = [
                 ],
                 'required' => ['basis', 'account', 'currency', 'currencyPrecision', 'from', 'through',
                     'snapshot', 'openingMinor', 'closingMinor', 'pageOpeningMinor', 'rowCount', 'rows', 'nextCursor'],
+                // Each currency is paired with its registry precision.
+                'oneOf' => [
+                    ['properties' => ['currency' => ['const' => 'BRL'], 'currencyPrecision' => ['const' => 2]]],
+                    ['properties' => ['currency' => ['const' => 'JPY'], 'currencyPrecision' => ['const' => 0]]],
+                    ['properties' => ['currency' => ['const' => 'KWD'], 'currencyPrecision' => ['const' => 3]]],
+                ],
             ],
             'GeneralLedgerJournal' => [
                 'type' => 'object',

@@ -13987,6 +13987,38 @@
                     "rowCount",
                     "rows",
                     "nextCursor"
+                ],
+                "oneOf": [
+                    {
+                        "properties": {
+                            "currency": {
+                                "const": "BRL"
+                            },
+                            "currencyPrecision": {
+                                "const": 2
+                            }
+                        }
+                    },
+                    {
+                        "properties": {
+                            "currency": {
+                                "const": "JPY"
+                            },
+                            "currencyPrecision": {
+                                "const": 0
+                            }
+                        }
+                    },
+                    {
+                        "properties": {
+                            "currency": {
+                                "const": "KWD"
+                            },
+                            "currencyPrecision": {
+                                "const": 3
+                            }
+                        }
+                    }
                 ]
             },
             "GeneralLedgerJournal": {
@@ -14430,6 +14462,38 @@
                     "rowCount",
                     "rows",
                     "nextCursor"
+                ],
+                "oneOf": [
+                    {
+                        "properties": {
+                            "currency": {
+                                "const": "BRL"
+                            },
+                            "currencyPrecision": {
+                                "const": 2
+                            }
+                        }
+                    },
+                    {
+                        "properties": {
+                            "currency": {
+                                "const": "JPY"
+                            },
+                            "currencyPrecision": {
+                                "const": 0
+                            }
+                        }
+                    },
+                    {
+                        "properties": {
+                            "currency": {
+                                "const": "KWD"
+                            },
+                            "currencyPrecision": {
+                                "const": 3
+                            }
+                        }
+                    }
                 ]
             }
         }
