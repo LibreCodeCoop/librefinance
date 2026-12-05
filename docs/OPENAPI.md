@@ -518,7 +518,7 @@ muda.
 | `EvidenceController` | `/api/evidence/v1/spaces/{spaceId}/evidence` | POST (`link`, corpo `fileId`, `subjectType`, `subjectId`, `kind?`, `derivativeId?`) | `JSONResponse` 201 com `LibreFinanceEvidence` ou, quando o acesso nativo ou o estado ativo não é mais confirmado após o commit, `LibreFinanceEvidenceRedacted` (cinco campos, `status` `unavailable`; o vínculo existe, não repetir); erros 401, 403, 404, 422 |
 | `EvidenceController` | `/api/evidence/v1/spaces/{spaceId}/evidence/{evidenceId}` | GET (`read`, consulta `subjectType?`, `subjectId?`) | `JSONResponse` 200 com `LibreFinanceEvidence` (referência completa, sem conteúdo) ou `LibreFinanceEvidenceRedacted` (`status` sempre `unavailable`, sem campos derivados do arquivo), a segunda quando falta acesso nativo ao arquivo ou a referência não está ativa |
 | `EvidenceController` | `/api/evidence/v1/spaces/{spaceId}/evidence/{evidenceId}/revoke` | POST (`revoke`) | `JSONResponse` 200 com `LibreFinanceEvidenceRevoked` (apenas `contractVersion`, `spaceId`, `evidenceId`, `state` sempre `revoked`, `status` sempre `unavailable`), idempotente |
-| `EvidenceController` | `/api/evidence/v1/spaces/{spaceId}/evidence/{evidenceId}/download` | GET (`download`, `#[NoCSRFRequired]`) | `DataDownloadResponse` 200 `application/octet-stream` com `Cache-Control: private, no-store` e `X-Content-Type-Options: nosniff`; 409 `evidence_unavailable` quando a versão ou o SHA-256 não conferem; os demais erros devolvidos pelo controlador (403, 404, 409, 422) como `JSONResponse` `{error}`; um 403 gerado antes do controlador pelo framework (por exemplo senha de aplicativo restrita a outros aplicativos) traz apenas `{message}`, e o esquema legado do 403 é um `oneOf` das duas formas. O 401 de uma requisição sem sessão é gerado antes pelo middleware de segurança do Nextcloud, com o campo JSON `message` (não `error`), e não passa pelo controlador |
+| `EvidenceController` | `/api/evidence/v1/spaces/{spaceId}/evidence/{evidenceId}/download` | GET (`download`, `#[NoCSRFRequired]`) | `DataDownloadResponse` 200 `application/octet-stream` com `Cache-Control: private, no-store` e `X-Content-Type-Options: nosniff`; 409 `evidence_unavailable` quando a versão ou o SHA-256 não conferem; os demais erros devolvidos pelo controlador (403, 404, 409, 422) como `JSONResponse` `{error}`; um 403 gerado antes do controlador pelo framework (por exemplo senha de aplicativo restrita a outros aplicativos) tem duas formas: sem corpo quando o `Accept` da requisição inclui `html` e `{message}` em qualquer outro caso (distinto do `{error: permission_denied}` do controlador), e o esquema legado do 403 é um `oneOf` das formas JSON. O 401 de uma requisição sem sessão é gerado antes pelo middleware de segurança do Nextcloud, com o campo JSON `message` (não `error`), e não passa pelo controlador |
 
 As quatro rotas de evidência (#189) usam os tipos compartilhados
 `LibreFinanceEvidence`/`LibreFinanceEvidenceRedacted` (`link` e `read`) e
@@ -538,8 +538,11 @@ os parâmetros de consulta e o
 parâmetro de caminho textual `evidenceId`. No contrato legado o download
 declara 200 binário, 409 JSON `{error: evidence_unavailable}` e, além do 401,
 um 303 com `Location` para a navegação de navegador sem sessão (o
-framework redireciona ao login) e um 302 com `Location` quando falta o cookie
-same-site: a ação não foi executada, e um cliente que segue o redirecionamento
+framework redireciona ao login) e, para uma sessão já autenticada que envia
+`requesttoken` e o cookie lax mas omite o cookie estrito, um 303 que aponta
+para a raiz da instância (não para o login: a sessão continua válida), além de
+um 302 com `Location` pelo middleware do cookie lax quando falta o cookie
+same-site: em todos esses redirecionamentos a ação não foi executada, e um cliente que segue o redirecionamento
 automaticamente pode transformar o POST de `link` ou `revoke` em GET, de modo
 que a mutação não é aplicada; atualize o cookie e repita a requisição original; o `revoke` usa o esquema legado
 `EvidenceRevoked` (`state` sempre `revoked`). As
@@ -550,7 +553,9 @@ plano a partir da assinatura do controlador; a regra de `kind` e
 `derivativeId` é imposta pelo servidor (422 `invalid_evidence_kind`).
 O cabeçalho `OCS-APIRequest` de `link`, `read` e `revoke` é necessário para
 clientes com senha de aplicativo; um cliente de sessão do navegador pode enviar
-em seu lugar um `requesttoken` válido do Nextcloud ou o próprio
+em seu lugar um `requesttoken` válido do Nextcloud, enviado no cabeçalho HTTP
+`requesttoken` (nunca no corpo JSON de `link`, cujo corpo fechado responde 422
+`invalid_request`), ou o próprio
 `OCS-APIRequest: true`, enviado junto com o conjunto de cookies da sessão já
 autenticada (os nomes dos cookies são específicos da instalação e o contrato
 não os fixa nem os declara como esquema de segurança; o token sozinho não
@@ -575,7 +580,7 @@ esse valor já arredondado em `BigInt` não recupera o ID original (use um
 analisador JSON que preserve o literal). Clientes devem preservar IDs acima de
 `Number.MAX_SAFE_INTEGER` (2**53-1):
 serialize o ID como literal numérico JSON exato (sem passar por `Number`, por
-exemplo montando o corpo JSON bruto `{"fileId":9007199254740993,...}` ou com um
+exemplo montando o corpo JSON bruto `{"fileId":9007199254740993,"subjectType":"invoice","subjectId":"INV-123"}` ou com um
 serializador que emita o `BigInt` como número sem aspas; `JSON.stringify`
 lança `TypeError` para `BigInt` e converter o ID em string gera a forma entre
 aspas) e sem aspas; em um corpo JSON, uma string
@@ -583,8 +588,9 @@ entre aspas é rejeitada com 422 `invalid_evidence_reference`. Um ID arredondado
 por `Number` pode ligar outro arquivo legível.
 No esquema legado, `EvidenceLinked` liga `derivativeId` a `kind` (original: `null`;
 derivado: o `evidenceId` do original, não vazio). O `maximum`
-9223372036854775807 (o maior inteiro nativo de 64 bits) de `fileId` está nas duas
-variantes do corpo da requisição de `link`, não em `EvidenceLinked`. O extrator nativo fixado
+9223372036854775807 (o maior inteiro nativo de 64 bits) de `fileId` vale nas duas
+variantes do corpo da requisição de `link` e também em `EvidenceLinked`, de modo que
+o mesmo limite se aplica nas duas direções. O extrator nativo fixado
 emite a palavra-chave 3.0 `nullable` também no documento 3.1; portanto o esquema
 de resposta 3.1 é inventário das operações, não contrato de rede para um
 `derivativeId` nulo, e o contrato exato é o esquema legado. Da mesma forma, o
@@ -596,8 +602,12 @@ garantia de que nenhum campo derivado do arquivo acompanha uma resposta
 redigida está nos esquemas legados fechados (`additionalProperties: false`) e
 na verificação do piloto, que confere apenas que o esquema legado redigido é
 fechado; ela não valida uma resposta real do controlador contra esse esquema.
-Os campos de uma resposta redigida real são afirmados à parte, nas verificações
-HTTP de integração (`tests/integration/company-logo.php`).
+O esquema fechado apenas rejeita campos extras nesse ramo: ele não verifica o
+controle de acesso, e uma referência completa devolvida por engano a uma leitura
+sem acesso nativo ainda seria aceita pelo ramo `EvidenceLinked` de
+`EvidenceReference`. Quem verifica que o controlador escolhe o ramo correto é o
+teste HTTP de integração (`tests/integration/company-logo.php`), que afirma os
+campos de uma resposta redigida real para uma leitura sem acesso nativo.
 Nenhum modo ou função nova foi adicionada ao gerador legado.
 
 

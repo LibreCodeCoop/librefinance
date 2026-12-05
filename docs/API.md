@@ -280,7 +280,17 @@ CSRF permanece ativa); o `download` explícito não exige esse cabeçalho:
 - `GET /evidence/{evidenceId}/download` (`evidence.read`): endpoint
   explícito; reverifica o SHA-256 exato sobre os mesmos bytes enviados.
   Serve apenas conteúdo original: uma referência `derivative` responde 409
-  `evidence_unavailable` (seus metadados continuam legíveis).
+  `evidence_unavailable` (seus metadados continuam legíveis). Por escrever
+  um registro de auditoria, o download de uma sessão de navegador sem o
+  cabeçalho `OCS-APIRequest: true` exige o cookie de sessão estrito
+  (`SameSite=Strict`): uma navegação entre sites que só traga o cookie Lax
+  é recusada antes de qualquer escrita; links do mesmo site funcionam sem
+  token CSRF. Clientes de API que enviam `OCS-APIRequest: true` (por
+  exemplo com Basic) não precisam desse cookie.
+
+Depois das verificações do framework (autenticação e cookie estrito), a ação
+recusa uma requisição `HEAD` à rota `download` com 405 e `Allow: GET`; um
+`HEAD` nunca transfere bytes e nunca grava um evento `evidence.downloaded`.
 
 Toda operação (exceto a revogação, abaixo) exige a capacidade vigente na
 gestão (`evidence.read`: auditor, operador, gerente, dono; `evidence.link`:
@@ -306,7 +316,12 @@ referência histórica jamais é reinterpretada como a versão nova (um novo
 substituem o original. Erros são genéricos: 401 (para clientes JSON, com a
 `message` do framework; um navegador não autenticado com `Accept: text/html`
 é redirecionado ao login), 412 em `link`, `read` e `revoke` quando nem o
-cabeçalho `OCS-APIRequest` nem um `requesttoken` válido são enviados (clientes
+cabeçalho `OCS-APIRequest` nem um `requesttoken` válido são enviados (o token
+do navegador vai no cabeçalho HTTP `requesttoken`, como alternativa a
+`OCS-APIRequest: true`; nunca no corpo JSON de `link`, cujo corpo fechado
+responde 422 `invalid_request`; ao usar o cabeçalho, omita `requesttoken` da
+query string e dos campos de formulário, pois o Nextcloud verifica primeiro o
+token da query e um valor expirado ali retorna 412 antes do controlador; clientes
 de API recebem o corpo JSON `{"message"}` do framework, não `{"error"}`; um
 navegador autenticado que pede HTML recebe a página de erro HTML do framework;
 se a verificação de cookie estrito falhar antes disso, o navegador pode ser
@@ -315,9 +330,10 @@ também nas quatro rotas, inclusive no download, quando o framework nega o
 acesso por o app não estar habilitado para o usuário (mesmo corpo
 `{"message"}` ou página HTML), 403
 (`{"error":"permission_denied"}` quando a capacidade é negada pelo
-controlador; `{"message":"..."}` quando o Nextcloud rejeita o pedido antes do
-controlador, por exemplo com uma senha de aplicativo sem escopo para o
-LibreFinance), 404
+controlador; quando o Nextcloud rejeita o pedido antes do controlador, por
+exemplo com uma senha de aplicativo sem escopo para o LibreFinance, há duas
+formas: com `Accept` que inclui `html` o 403 vem sem corpo, e com qualquer
+outro `Accept` vem `{"message":"..."}`), 404
 (`space_not_found`, `evidence_not_found`, `file_not_found`), 409
 (`evidence_unavailable` no download) e 422. Eventos limitados em
 `lf_audit`, só com identificadores e sem conteúdo: `evidence.linked`
@@ -362,18 +378,30 @@ um serializador sem perdas (por exemplo, escritor JSON com BigInt); a
 conversão por `Number` não é suportada, pois altera o ID, e uma string entre
 aspas continua rejeitada, não sendo alternativa. Em sessão de navegador, o
 Nextcloud distingue dois cookies same-site: a ausência do cookie lax resulta em
-302 com `Location` igual à URI da requisição original; a ausência do cookie
-strict redireciona para a raiz da instância, mas somente em `link`, leitura e
-`revoke`: o `download` está isento da verificação strict e fica sujeito apenas
-ao redirecionamento do cookie lax e ao redirecionamento de login para
+um redirecionamento 302 com `Location` igual à URI da requisição original
+(o contrato OpenAPI publica 302 para este caso); a ausência do cookie
+strict resulta em um redirecionamento 303 para a raiz da instância em todas as ações de evidência,
+inclusive o `download`: ele é isento apenas do token CSRF e exige o cookie
+strict em separado, de modo que uma sessão com somente o cookie lax não
+basta (a ação não é executada nem auditada); restaure os cookies e repita a
+requisição. Também se aplica o redirecionamento de login para
 sessão encerrada. Essas verificações não se aplicam
 a um navegador autenticado que usa o fluxo documentado com o cabeçalho
 `OCS-APIRequest: true`: nesse fluxo a ausência de um cookie same-site não
 indica que a ação foi ignorada. Somente quando o redirecionamento descrito é
 recebido, a ação não foi executada; então atualize o cookie e repita a
 requisição original (um redirecionamento automático pode transformar o
-POST de `link` ou `revoke` em GET). O código de status exato desse redirecionamento
-depende do runtime do Nextcloud e não é fixado por este contrato. Limite de recursos: um literal JSON de `fileId` com mais de 100000
+POST de `link` ou `revoke` em GET). Em qualquer dos dois casos (302 ou 303)
+a página de destino não é um sucesso. Se a mesma sessão e o mesmo
+`requesttoken` continuam válidos (redirecionamento por cookie strict
+ausente), restaure os cookies lax e strict e repita apenas a requisição
+original. Se o redirecionamento levar a um novo login, a sessão é outra e o
+`requesttoken` antigo não vale mais (a repetição pode falhar com 412):
+reconstrua a requisição de `link`, `revoke` ou `read` com o `requesttoken` da
+nova sessão (o `download` não usa token),
+ou use o fluxo documentado com `OCS-APIRequest: true`. O `requesttoken` de
+navegador vai somente no cabeçalho, sem repeti-lo na query nem no formulário.
+Limite de recursos: um literal JSON de `fileId` com mais de 100000
 dígitos na parte inteira, ou cuja parte fracionária, depois de removidos os
 zeros finais, tenha mais de 100000 dígitos, ou com expoente de magnitude
 acima de 100000, retorna 422 antes da normalização; uma parte fracionária

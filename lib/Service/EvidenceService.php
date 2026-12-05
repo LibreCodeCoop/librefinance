@@ -99,11 +99,22 @@ final class EvidenceService {
             // while the write lock is held; the parent's state is still re-checked under the lock.
             // This narrows, but cannot close, a race with a concurrent native share change.
             $originalNow = $this->find($spaceId, $derivativeId);
-            if ($originalNow === null
-                || !$this->liveReadable($this->file($uid, (int)$originalNow['file_id']))) {
+            $originalPre = $originalNow === null ? null : $this->file($uid, (int)$originalNow['file_id']);
+            if ($originalNow === null || !$this->liveReadable($originalPre)) {
                 throw new DomainException('evidence_not_found');
             }
+            // Enumerating share maintenance ran just now, outside the row lock; inside the lock
+            // only the side-effect-free mount check is used, and only a grant that was not
+            // already restricted at this point can be refused by it.
+            $originalMountDenied = $this->mountDownloadDenied($originalPre);
         }
+        // Native access to the linked file itself is resolved again after the storage work, for
+        // originals as well as derivatives, so a share lost meanwhile writes nothing.
+        $nodePre = $this->file($uid, $fileId);
+        if ($nodePre === null) {
+            throw new DomainException('file_not_found');
+        }
+        $nodeMountDenied = $this->mountDownloadDenied($nodePre);
         // The workspace grant is re-checked after the storage work and before anything commits.
         $this->access->requireFinancialCapability($spaceId, 'evidence.link');
         // Row and audit record commit together: a failed audit leaves no active
@@ -127,7 +138,12 @@ final class EvidenceService {
                 $parentRow = $this->find($spaceId, $derivativeId);
                 // The stream read happened before the transaction (see above); under the lock
                 // only the metadata lookup confirms the actor still resolves the node.
-                if ($parentRow === null || $this->file($uid, (int)$parentRow['file_id']) === null) {
+                // No share provider is enumerated while the row lock is held (share maintenance
+                // could delete shares and dispatch events there, delaying a concurrent revoke).
+                $parentLocked = $parentRow === null ? null
+                    : $this->file($uid, (int)$parentRow['file_id'], false);
+                if ($parentLocked === null
+                    || (!$originalMountDenied && $this->mountDownloadDenied($parentLocked))) {
                     throw new DomainException('evidence_not_found');
                 }
                 $current = $this->find($spaceId, $derivativeId);
@@ -137,7 +153,9 @@ final class EvidenceService {
                 }
                 // The lock wait may have outlasted an unshare of the derivative itself: its
                 // native access is re-resolved (metadata only) before anything is written.
-                if ($this->file($uid, $fileId) === null) {
+                $nodeLocked = $this->file($uid, $fileId, false);
+                if ($nodeLocked === null
+                    || (!$nodeMountDenied && $this->mountDownloadDenied($nodeLocked))) {
                     throw new DomainException('file_not_found');
                 }
             }
@@ -196,6 +214,8 @@ final class EvidenceService {
         ?string $subjectId = null): array {
         $this->access->requireFinancialCapability($spaceId, 'evidence.read');
         $uid = $this->access->uid();
+        // An invalid subject pair is a validation error whether or not the ID exists.
+        $this->assertSubjectPair($subjectType, $subjectId);
         $row = $this->require($spaceId, $evidenceId);
         [$status, , $accessible] = $this->resolve($row, $uid, $subjectType, $subjectId, false);
         // The workspace grant is checked again after the storage work, so metadata is never
@@ -222,10 +242,10 @@ final class EvidenceService {
         ?string $subjectId = null): array {
         $this->access->requireFinancialCapability($spaceId, 'evidence.read');
         $uid = $this->access->uid();
-        $row = $this->require($spaceId, $evidenceId);
         // An incomplete or empty subject pair is a validation error (422, no audit event) for
-        // every reference, before the kind decides anything.
+        // every reference, before the lookup and before the kind decides anything.
         $this->assertSubjectPair($subjectType, $subjectId);
+        $row = $this->require($spaceId, $evidenceId);
         // This route serves original content only; a derivative reference (its own file,
         // version and hash) is metadata-readable but never an original download.
         if ($row['kind'] !== EvidenceReference::ORIGINAL) {
@@ -260,8 +280,12 @@ final class EvidenceService {
                 $preGone = !is_string($liveGeneration)
                     || substr(hash('sha256', $liveGeneration), 0, 16) !== $storedGeneration[1];
             } else {
-                [, $freshHash, $freshBytes] = $this->observe($uid, $preNode, true, false);
-                $preGone = !is_string($freshHash) || !is_string($freshBytes)
+                [$freshVersion, $freshHash, $freshBytes] = $this->observe($uid, $preNode, true, false);
+                // The observed version must equal the stored one (only the optional revision
+                // suffix is ignored): a generation marker that appeared meanwhile is a change.
+                $preGone = !is_string($freshVersion) || !is_string($freshHash) || !is_string($freshBytes)
+                    || (preg_replace('/-r\d+$/D', '', $freshVersion) ?? '')
+                        !== (preg_replace('/-r\d+$/D', '', (string)$row['version_id']) ?? '')
                     || !hash_equals((string)$row['sha256'], $freshHash)
                     || !hash_equals($bytes, $freshBytes);
             }
@@ -274,6 +298,16 @@ final class EvidenceService {
         // short transaction (no file or object-store I/O inside it). The guarded no-op update
         // takes the row lock, so a concurrent revoke either committed first (409 here) or waits
         // until this approval and its audit record are committed.
+        // The enumerating native lookup (share maintenance may run in it) completes before the
+        // row lock is taken; inside the lock only the side-effect-free lookup is used.
+        $approvedNode = $this->file($uid, (int)$row['file_id']);
+        if ($approvedNode === null) {
+            $this->audit($spaceId, $row, 'evidence.refused');
+            throw new DomainException('evidence_unavailable');
+        }
+        // Whether the approval relied on another effective share despite a restricted mounted
+        // share: only then may the mounted attribute already be download=false under the lock.
+        $mountDeniedAtApproval = $this->mountDownloadDenied($approvedNode);
         $this->db->beginTransaction();
         try {
             $qb = $this->db->getQueryBuilder();
@@ -294,11 +328,14 @@ final class EvidenceService {
             // Only the filecache-based node resolution runs here; the live backend, version and
             // generation checks were completed just before the transaction (no object-store
             // request may hold the row lock and delay a concurrent revoke).
-            $lockedNode = $this->file($uid, (int)$row['file_id']);
+            $lockedNode = $this->file($uid, (int)$row['file_id'], false);
             // The buffered bytes were approved for the stored version: the node's own mtime/etag
             // identity (no storage request) must still equal it, so a replacement that happened
             // while the guarded update waited is refused. An unchanged readable file passes.
+            // The download grant is re-checked side-effect-free too: a downloadable share turned
+            // view-only during the wait must not release the buffered bytes.
             $fileGone = $lockedNode === null
+                || (!$mountDeniedAtApproval && $this->mountDownloadDenied($lockedNode))
                 || $this->versionOf($uid, $lockedNode, false) !== (preg_replace(
                     '/-h[0-9a-f]{16}(-g[0-9a-f]{16})?(-r\d+)?$/D', '', (string)$row['version_id']) ?? '');
             if (!$revoked && !$fileGone) {
@@ -413,9 +450,60 @@ final class EvidenceService {
         if ($status === EvidenceReference::AVAILABLE && $finalNode !== null && $versionId !== null
             && $this->versionOf($uid, $finalNode, false) !== (preg_replace(
                 '/-h[0-9a-f]{16}(-g[0-9a-f]{16})?(-r\d+)?$/D', '', $versionId) ?? '')) {
-            return [EvidenceReference::UNAVAILABLE, null, $accessible, 'active'];
+            return $this->settle($row, [EvidenceReference::UNAVAILABLE, null,
+                $accessible && $this->file($uid, (int)$row['file_id']) !== null, 'active']);
         }
-        return [$status, $status === EvidenceReference::AVAILABLE ? $bytes : null, $accessible, 'active'];
+        // A generation-bound observation is also compared with the live generation at this
+        // final point: the filecache can keep the same mtime and ETag while the object changed.
+        if ($status === EvidenceReference::AVAILABLE && $finalNode !== null && $versionId !== null
+            && preg_match('/-g([0-9a-f]{16})(-r\d+)?$/D', $versionId, $observedGeneration) === 1) {
+            $liveGeneration = $this->objectGeneration($finalNode);
+            if (!is_string($liveGeneration)
+                || substr(hash('sha256', $liveGeneration), 0, 16) !== $observedGeneration[1]) {
+                if (!is_string($liveGeneration)) {
+                    // The probe could not confirm the object: access is re-established live and
+                    // natively before any full view; otherwise the response is redacted.
+                    $accessible = $this->liveReadable($this->file($uid, (int)$row['file_id']));
+                } else {
+                    $accessible = $accessible && $this->file($uid, (int)$row['file_id']) !== null;
+                }
+                // A revocation can commit during the probe: the state is refreshed before the
+                // full view is chosen, so a revoked reference gets the redacted view.
+                return $this->settle($row, [EvidenceReference::UNAVAILABLE, null, $accessible, 'active']);
+            }
+        }
+        // Native access is the last step, after every backend probe: a share removed while the
+        // probes ran releases neither the full view nor the bytes.
+        $lastNode = $accessible ? $this->file($uid, (int)$row['file_id']) : null;
+        if ($accessible && $lastNode === null) {
+            return $this->settle($row, [EvidenceReference::UNAVAILABLE, null, false, 'active']);
+        }
+        // The node of the last lookup must still carry the stored base version: a native touch
+        // can change the cached mtime after the earlier comparison.
+        if ($status === EvidenceReference::AVAILABLE && $lastNode !== null && $versionId !== null
+            && $this->versionOf($uid, $lastNode, false) !== (preg_replace(
+                '/-h[0-9a-f]{16}(-g[0-9a-f]{16})?(-r\d+)?$/D', '', $versionId) ?? '')) {
+            return $this->settle($row, [EvidenceReference::UNAVAILABLE, null, true, 'active']);
+        }
+        return $this->settle($row,
+            [$status, $status === EvidenceReference::AVAILABLE ? $bytes : null, $accessible, 'active']);
+    }
+
+    /**
+     * The one final workspace-scoped row read of resolve(): a revocation that committed during
+     * the probes yields the redacted tuple with the committed state; otherwise the computed
+     * result is returned unchanged. Never raises, so a committed link stays a response.
+     *
+     * @param array<string,mixed> $row
+     * @param array{0:string,1:?string,2:bool,3:string} $result
+     * @return array{0:string,1:?string,2:bool,3:string}
+     */
+    private function settle(array $row, array $result): array {
+        $latest = $this->find((int)$row['space_id'], (string)$row['evidence_id']);
+        if ($latest === null || $latest['state'] !== 'active') {
+            return [EvidenceReference::UNAVAILABLE, null, false, (string)($latest['state'] ?? 'revoked')];
+        }
+        return $result;
     }
 
     /** Both subject values omitted, or both supplied and nonempty; anything else is invalid. */
@@ -436,10 +524,14 @@ final class EvidenceService {
      * Native node resolution through the acting user's own file view; a file
      * the actor cannot read (never shared, unshared, deleted) is simply absent.
      */
-    private function file(string $uid, int $fileId): ?File {
+    private function file(string $uid, int $fileId, bool $enumerateShares = true): ?File {
         try {
             foreach ($this->root->getUserFolder($uid)->getById($fileId) as $node) {
-                if ($node instanceof File && $node->isReadable() && !$this->downloadDisabled($node)) {
+                // Without share enumeration (used while a row lock is held) the lookup only
+                // confirms the actor's own cached node; the download grant was decided by the
+                // enumerating lookup just before the transaction. No share provider runs here.
+                if ($node instanceof File && $node->isReadable()
+                    && (!$enumerateShares || !$this->downloadDisabled($node))) {
                     return $node;
                 }
             }
@@ -457,6 +549,25 @@ final class EvidenceService {
      */
     private function downloadDisabled(File $node): bool {
         try {
+            if (!$this->mountDownloadDenied($node)) {
+                return false;
+            }
+            // The mounted (merged) share keeps an explicit download=false of a view-only direct
+            // share even when the actor also holds another share of the same file that allows
+            // download. Deny only when every effective share of the actor denies it.
+            return !$this->anotherShareAllowsDownload($node);
+        } catch (\Throwable) {
+            return true;
+        }
+    }
+
+    /**
+     * Side-effect-free check of the mounted share's own download attribute (no share provider
+     * enumeration, so it is safe while the evidence row lock is held). True when the mounted
+     * share denies download or its attributes cannot be determined (fail closed).
+     */
+    private function mountDownloadDenied(File $node): bool {
+        try {
             $storage = $node->getStorage();
             $shared = 'OCA\\Files_Sharing\\SharedStorage';
             if (!$storage->instanceOfStorage($shared)) {
@@ -466,13 +577,7 @@ final class EvidenceService {
             if ($inner === null || !method_exists($inner, 'getShare')) {
                 return true;
             }
-            if ($inner->getShare()->getAttributes()?->getAttribute('permissions', 'download') !== false) {
-                return false;
-            }
-            // The mounted (merged) share keeps an explicit download=false of a view-only direct
-            // share even when the actor also holds another share of the same file that allows
-            // download. Deny only when every effective share of the actor denies it.
-            return !$this->anotherShareAllowsDownload($node);
+            return $inner->getShare()->getAttributes()?->getAttribute('permissions', 'download') === false;
         } catch (\Throwable) {
             return true;
         }
@@ -492,10 +597,29 @@ final class EvidenceService {
         }
         // Every share type that can be mounted for the actor counts, including team (Circle)
         // and Talk shares: an effective grant of any of them permits the download.
+        // Providers match the shared node ID exactly, so a grant on the shared folder that
+        // contains the file is found by evaluating the file and each ancestor inside its mount.
+        $candidates = [$node];
+        try {
+            $mountPath = rtrim($node->getMountPoint()->getMountPoint(), '/');
+            $current = $node;
+            while (strlen(rtrim($current->getPath(), '/')) > strlen($mountPath)) {
+                $current = $current->getParent();
+                $candidates[] = $current;
+            }
+        } catch (\Throwable) {
+            // Only the file itself is evaluated; the result stays fail closed.
+        }
         foreach ([\OCP\Share\IShare::TYPE_USER, \OCP\Share\IShare::TYPE_GROUP,
             \OCP\Share\IShare::TYPE_CIRCLE, \OCP\Share\IShare::TYPE_ROOM] as $type) {
             try {
-                foreach ($manager->getSharedWith($uid, $type, $node, -1, 0) as $share) {
+                $shares = [];
+                foreach ($candidates as $candidate) {
+                    foreach ($manager->getSharedWith($uid, $type, $candidate, -1, 0) as $found) {
+                        $shares[] = $found;
+                    }
+                }
+                foreach ($shares as $share) {
                     // Every share is evaluated, the mounted one included: a merged mount can carry the
                     // ID of a share without attributes, and the explicit download=false check below
                     // already excludes a restricted share without skipping an allowing one.
@@ -521,6 +645,18 @@ final class EvidenceService {
             return false;
         }
         try {
+            // An oversized live object is readable by definition and is never opened here (an
+            // adapter may buffer it whole); the size limit answers later. Unknown size: fail closed.
+            $over = $this->liveSizeOverLimit($node);
+            if ($over === null) {
+                // Stale cached size above the limit on an object store without size metadata: a
+                // backend object that reads to EOF within the limit exists and is readable (the
+                // cache is merely not current), unlike a missing one. Link and download stay closed.
+                return $this->objectMeta($node) === null && $this->liveObjectExceedsLimit($node) === false;
+            }
+            if ($over) {
+                return true;
+            }
             // On primary object storage file_exists()/isReadable() answer from the same
             // filecache entry, so only actually opening the stream proves the object exists.
             $handle = $node->fopen('r');
@@ -600,39 +736,46 @@ final class EvidenceService {
 
     /**
      * Bounded probe used only when the object store reports no size: true only when the stored
-     * object itself yields more than MAX_BYTES bytes. A missing object, an open or read
-     * failure and a stream within the limit are all false (the caller keeps file_not_found).
+     * object itself yields more than MAX_BYTES bytes. Tri-state: true when it exceeds the limit,
+     * false when it was read to EOF within the limit (it exists and is readable), null on a
+     * missing object, an open or read failure, or a storage that is not an object store.
      */
-    private function liveObjectExceedsLimit(File $node): bool {
+    private function liveObjectExceedsLimit(File $node): ?bool {
         try {
             $storage = $node->getStorage();
             if (!$storage->instanceOfStorage('OC\\Files\\ObjectStore\\ObjectStoreStorage')) {
-                return false;
+                return null;
             }
             $candidate = $storage;
             for ($depth = 0; $candidate !== null && $depth < 16; $depth++) {
                 if (method_exists($candidate, 'getObjectStore') && method_exists($candidate, 'getURN')) {
                     $stream = $candidate->getObjectStore()->readObject($candidate->getURN((int)$node->getId()));
                     if (!is_resource($stream)) {
-                        return false;
+                        return null;
                     }
                     $total = 0;
+                    $failed = false;
                     while ($total <= self::MAX_BYTES && !feof($stream)) {
                         $chunk = fread($stream, min(65536, self::MAX_BYTES + 1 - $total));
                         if ($chunk === false || $chunk === '') {
+                            // A failed or stalled read is unknown; only a clean EOF is "within".
+                            $failed = !feof($stream);
                             break;
                         }
                         $total += strlen($chunk);
                     }
                     fclose($stream);
-                    return $total > self::MAX_BYTES;
+                    if ($total > self::MAX_BYTES) {
+                        return true;
+                    }
+                    return $failed ? null : false;
                 }
                 $candidate = method_exists($candidate, 'getWrapperStorage') ? $candidate->getWrapperStorage() : null;
             }
         } catch (\Throwable) {
             // Unknown: never reported as too large.
         }
-        return false;
+        return null;
     }
 
     /**
@@ -823,15 +966,69 @@ final class EvidenceService {
             if ((int)$meta['size'] > self::MAX_BYTES) {
                 $this->overLimit = true;
             }
-        } elseif ($meta !== false && $this->liveObjectExceedsLimit($node)) {
+        } elseif ($meta !== false && $this->liveObjectExceedsLimit($node) === true) {
             // No metadata size (for example Swift): a bounded read of the stored object.
             $this->overLimit = true;
         }
     }
 
-    /** @return array{0:?string,1:?string,2:?string} version, SHA-256 and optionally the bytes */
+    /**
+     * The observation runs under a native shared lock on the node: renames and overwrites of
+     * its path take exclusive locks, so the path cannot be rebound to another file while the
+     * bytes are read twice and the identity is compared (the post-read comparisons stay as
+     * defence in depth). A lock failure fails closed. The optional revision provenance is
+     * looked up after the lock is released and only for an accepted observation, and it must
+     * leave the base identity unchanged.
+     *
+     * @return array{0:?string,1:?string,2:?string} version, SHA-256 and optionally the bytes
+     */
     private function observe(string $uid, File $node, bool $withBytes = false,
         bool $withRevision = true): array {
+        $locked = false;
+        try {
+            $node->lock(\OCP\Lock\ILockingProvider::LOCK_SHARED);
+            $locked = true;
+            $result = $this->observeLocked($uid, $node, $withBytes);
+        } catch (\Throwable) {
+            $this->overLimit = false;
+            return [null, null, null];
+        } finally {
+            if ($locked) {
+                try {
+                    $node->unlock(\OCP\Lock\ILockingProvider::LOCK_SHARED);
+                } catch (\Throwable) {
+                    // A lock that cannot be released is released by the provider's TTL.
+                }
+            }
+        }
+        if (!$withRevision || $result[0] === null) {
+            return $result;
+        }
+        try {
+            $revisioned = $this->versionOf($uid, $node, true);
+            $suffix = preg_match('/-r\d+$/D', $revisioned, $m) === 1 ? $m[0] : '';
+            $observedBase = preg_replace('/-h[0-9a-f]{16}(-g[0-9a-f]{16})?$/D', '', $result[0]) ?? '';
+            if ($this->baseVersion($revisioned) !== $observedBase) {
+                return [null, null, null];
+            }
+            // The revision listing used the cached node; a replacement after the lock was released
+            // could make the new live entry look like the stored revision. The node is resolved
+            // again (metadata only) and its own base identity must still equal the observed one,
+            // otherwise the observation is discarded; an unchanged base keeps the suffix.
+            $fresh = $this->file($uid, (int)$node->getId(), false);
+            if ($fresh === null || $this->versionOf($uid, $fresh, false) !== $observedBase) {
+                return [null, null, null];
+            }
+            $result[0] .= $suffix;
+        } catch (\Throwable) {
+            return [null, null, null];
+        }
+        return $result;
+    }
+
+    /** @return array{0:?string,1:?string,2:?string} version (without revision), SHA-256, bytes */
+    private function observeLocked(string $uid, File $node, bool $withBytes = false): array {
+        $withRevision = false;
         $this->overLimit = false;
         try {
             // The filecache must be current against the backend before the version
@@ -852,7 +1049,9 @@ final class EvidenceService {
                 }
                 return [null, null, null];
             }
-            $versionId = $this->versionOf($uid, $node, $withRevision);
+            // Base identity only: the optional native revision lookup can write version metadata
+            // (legacy backend), so it runs after the bounded read accepted the file.
+            $versionId = $this->versionOf($uid, $node, false);
             // Captured before any byte is read; the final probe must see the same generation.
             $generation = $this->objectGeneration($node);
             if ($generation === false) {
@@ -948,8 +1147,71 @@ final class EvidenceService {
         }
     }
 
+    /**
+     * Live plaintext size from the node's storage (no stream): true above MAX_BYTES, false within
+     * it, null when the size cannot be determined (callers fail closed).
+     */
+    private function liveSizeOverLimit(File $node): ?bool {
+        // On primary object storage filesize() answers from the filecache, which survives a deleted
+        // object: the live object metadata decides there (a missing object fails closed and follows
+        // the not-found path). An object store without a size, or an encrypted object (ciphertext
+        // size), proceeds to the bounded stream read, as before.
+        $meta = $this->objectMeta($node);
+        if ($meta === false) {
+            return null;
+        }
+        if (is_array($meta)) {
+            if ($this->encrypted($node) || !isset($meta['size']) || !is_numeric($meta['size'])) {
+                return false;
+            }
+            return (int)$meta['size'] > self::MAX_BYTES;
+        }
+        try {
+            $size = $node->getStorage()->filesize($node->getInternalPath());
+        } catch (\Throwable) {
+            return null;
+        }
+        if ($size === false || !is_int($size) && !is_float($size) && !(is_string($size) && ctype_digit($size))) {
+            return null;
+        }
+        if ($size > self::MAX_BYTES) {
+            try {
+                $objectStore = $node->getStorage()->instanceOfStorage('OC\\Files\\ObjectStore\\ObjectStoreStorage');
+            } catch (\Throwable) {
+                return null;
+            }
+            // Primary object storage without metadata support (for example Swift): the size came
+            // from the filecache, which survives a deleted object. Oversized is reported only when
+            // a bounded read of the stored object confirms it; otherwise the answer is unknown
+            // (fail closed: file_not_found, and never a readable original).
+            if ($objectStore) {
+                if ($this->encrypted($node)) {
+                    // The cached size of an encrypted object proves neither existence nor the
+                    // plaintext size: the bounded plaintext stream read decides (a missing object
+                    // fails to open and stays file_not_found; an oversized one trips the bound).
+                    return false;
+                }
+                if ($this->liveObjectExceedsLimit($node) !== true) {
+                    // Missing, unreadable or (cache stale) within the limit: unknown here, so
+                    // observation, link and download fail closed. liveReadable() separately
+                    // accepts a readable within-limit object so read() keeps its full view.
+                    return null;
+                }
+            }
+        }
+        return $size > self::MAX_BYTES;
+    }
+
     /** Complete, bounded read of the node's stream; null on any failure or a partial read. */
     private function readAll(File $node): ?string {
+        // The live size is asked from the storage before any stream is opened, so an adapter that
+        // buffers the whole object on open never transfers an oversized file. The cached size is
+        // not trusted (it may be stale); an unknown size fails closed.
+        $over = $this->liveSizeOverLimit($node);
+        if ($over !== false) {
+            $this->overLimit = $over === true;
+            return null;
+        }
         $handle = $node->fopen('r');
         if (!is_resource($handle)) {
             return null;
@@ -984,10 +1246,14 @@ final class EvidenceService {
         return $ended && strlen($bytes) === (int)$node->getSize() ? $bytes : null;
     }
 
-    /** Whether the node's storage is wrapped by Nextcloud server-side encryption (fails closed to true). */
+    /**
+     * Whether this file's own content is stored encrypted (fails closed to true). The cache
+     * entry's encryption state decides, not the mere presence of the encryption wrapper: a
+     * plaintext file on a wrapped storage still has an object size that describes its bytes.
+     */
     private function encrypted(File $node): bool {
         try {
-            return $node->getStorage()->instanceOfStorage('OC\\Files\\Storage\\Wrapper\\Encryption');
+            return $node->isEncrypted();
         } catch (\Throwable) {
             return true;
         }

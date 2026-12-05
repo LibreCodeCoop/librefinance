@@ -704,14 +704,15 @@ $spec = [
                 'type' => 'object',
                 'properties' => [
                     'contractVersion' => ['type' => 'integer', 'const' => 1],
-                    'spaceId' => ['type' => 'integer', 'format' => 'int64', 'minimum' => 1],
+                    'spaceId' => ['type' => 'integer', 'format' => 'int32', 'minimum' => 1, 'maximum' => 2147483647],
                     'evidenceId' => ['type' => 'string', 'minLength' => 1, 'maxLength' => 96],
                     // The same bounded token as the request (EvidenceReference::TOKEN).
                     'subjectType' => ['type' => 'string', 'minLength' => 1, 'maxLength' => 96,
                         'pattern' => '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$'],
                     'subjectId' => ['type' => 'string', 'minLength' => 1, 'maxLength' => 96,
                         'pattern' => '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$'],
-                    'fileId' => ['type' => 'integer', 'format' => 'int64', 'minimum' => 1],
+                    'fileId' => ['type' => 'integer', 'format' => 'int64', 'minimum' => 1,
+                        'maximum' => 9223372036854775807],
                     'versionId' => ['type' => 'string', 'minLength' => 1, 'maxLength' => 96],
                     'sha256' => ['type' => 'string', 'pattern' => '^[0-9a-f]{64}$'],
                     'kind' => ['type' => 'string', 'enum' => ['original', 'derivative']],
@@ -748,7 +749,7 @@ $spec = [
                 'type' => 'object',
                 'properties' => [
                     'contractVersion' => ['type' => 'integer', 'const' => 1],
-                    'spaceId' => ['type' => 'integer', 'format' => 'int64', 'minimum' => 1],
+                    'spaceId' => ['type' => 'integer', 'format' => 'int32', 'minimum' => 1, 'maximum' => 2147483647],
                     'evidenceId' => ['type' => 'string', 'minLength' => 1, 'maxLength' => 96],
                     'state' => ['type' => 'string', 'enum' => ['active', 'revoked']],
                     'status' => ['type' => 'string', 'const' => 'unavailable'],
@@ -761,7 +762,7 @@ $spec = [
                 'type' => 'object',
                 'properties' => [
                     'contractVersion' => ['type' => 'integer', 'const' => 1],
-                    'spaceId' => ['type' => 'integer', 'format' => 'int64', 'minimum' => 1],
+                    'spaceId' => ['type' => 'integer', 'format' => 'int32', 'minimum' => 1, 'maximum' => 2147483647],
                     'evidenceId' => ['type' => 'string', 'minLength' => 1, 'maxLength' => 96],
                     'state' => ['type' => 'string', 'const' => 'revoked'],
                     'status' => ['type' => 'string', 'const' => 'unavailable'],
@@ -883,8 +884,8 @@ foreach ($apps as $app) {
             $isText = in_array($variable, ['uid', 'gid', 'moduleId', 'sourceId', 'environmentId', 'evidenceId'], true);
             $schema = $isText ? ['type' => 'string'] : ['type' => 'integer', 'minimum' => 1];
             if ($variable === 'spaceId' && str_starts_with($name, 'evidence#')) {
-                $schema['format'] = 'int64';
-                $schema['maximum'] = 9223372036854775807; // the controller's 64-bit workspace ID range
+                $schema['format'] = 'int32';
+                $schema['maximum'] = 2147483647; // the workspace ID range the controller accepts
             }
             $parameters[] = [
                 'name' => $variable, 'in' => 'path', 'required' => true,
@@ -973,8 +974,11 @@ foreach ($apps as $app) {
             $operation['responses'][$resultCode]['headers'] = [
                 'Cache-Control' => ['required' => true, 'description' => 'Must contain both the private and the no-store directives, in any order.', 'schema' => ['type' => 'string', 'pattern' => '^(?=(?:(?:[^",]|"(?:[^"\\\\]|\\\\.)*")*,)*\s*[Pp][Rr][Ii][Vv][Aa][Tt][Ee]\s*(?:,|$))(?=(?:(?:[^",]|"(?:[^"\\\\]|\\\\.)*")*,)*\s*[Nn][Oo]-[Ss][Tt][Oo][Rr][Ee]\s*(?:,|$)).*$', 'example' => 'private, no-store']],
                 'X-Content-Type-Options' => ['required' => true, 'schema' => ['type' => 'string', 'enum' => ['nosniff']]],
-                'Content-Disposition' => ['required' => true, 'description' => 'Attachment disposition (the file name is not part of the contract)', 'schema' => ['type' => 'string', 'pattern' => '^attachment(;.*)?$']],
+                'Content-Disposition' => ['required' => true, 'description' => 'Attachment disposition (the file name is not part of the contract)', 'schema' => ['type' => 'string', 'pattern' => '^[Aa][Tt][Tt][Aa][Cc][Hh][Mm][Ee][Nn][Tt]\s*(;.*)?$']],
             ];
+            // HEAD is dispatched to this GET route by the router: described in prose only (it is not a
+            // response of the GET operation).
+            $operation['description'] .= ' Once the framework checks (authentication, strict cookie) pass, the action refuses a HEAD request to this route with 405 and Allow: GET; a HEAD request never transfers bytes and never writes a download audit record.';
             // Unavailable evidence is a JSON error body, not bytes.
             $operation['responses']['409'] = [
                 'description' => 'Evidence unavailable (changed, deleted, revoked, unshared, hash mismatch or a derivative reference, which is never downloadable)',
@@ -994,21 +998,36 @@ foreach ($apps as $app) {
             // Evidence operations document the framework's unauthenticated rejection.
             // Framework rejection carries only "message"; the controller path carries "error".
             $operation['responses']['401'] = [
-                'description' => 'Authentication required',
-                'content' => ['application/json' => ['schema' => ['oneOf' => [
-                    ['type' => 'object',
+                'description' => 'Authentication required: rejected credentials (the framework answers with the JSON message, or with an HTML page for a client that accepts HTML) or the controller authentication_required error',
+                'content' => [
+                    'application/json' => ['schema' => ['oneOf' => [
+                        ['type' => 'object',
+                            'properties' => ['message' => ['type' => 'string']],
+                            'required' => ['message'],
+                            'additionalProperties' => false],
+                        ['type' => 'object',
+                            'properties' => ['error' => ['type' => 'string', 'enum' => ['authentication_required']]],
+                            'required' => ['error'],
+                            'additionalProperties' => false],
+                    ]]],
+                    'text/html' => ['schema' => ['type' => 'string']],
+                ],
+            ];
+            // Authentication throttling happens in the front controller before any action runs.
+            $operation['responses']['429'] = [
+                'description' => 'Authentication throttled: repeated rejected credentials (for example an expired app password) reached the brute-force threshold before the action ran. The front controller answers with a JSON message, or with an HTML error page for a client whose Accept header includes html. Distinct from the 401 contract.',
+                'content' => [
+                    'application/json' => ['schema' => [
+                        'type' => 'object',
                         'properties' => ['message' => ['type' => 'string']],
                         'required' => ['message'],
-                        'additionalProperties' => false],
-                    ['type' => 'object',
-                        'properties' => ['error' => ['type' => 'string', 'enum' => ['authentication_required']]],
-                        'required' => ['error'],
-                        'additionalProperties' => false],
-                ]]]],
+                        'additionalProperties' => false]],
+                    'text/html' => ['schema' => ['type' => 'string']],
+                ],
             ];
             // Capability denial from the controller (the framework's app-access denial is a 412).
             $operation['responses']['403'] = [
-                'description' => 'Authenticated user cannot perform this operation (controller capability denial, with error), or the framework rejects the request before the controller runs, for example an app password scoped away from this app (JSON message only)',
+                'description' => 'Authenticated user cannot perform this operation (controller capability denial, with error), or the framework rejects the request before the controller runs, for example an app password scoped away from this app: a request whose Accept header includes html receives a 403 with no body, any other request receives the JSON message',
                 'content' => ['application/json' => ['schema' => ['oneOf' => [
                     ['type' => 'object',
                         'properties' => ['error' => ['type' => 'string', 'enum' => ['permission_denied']]],
@@ -1063,21 +1082,21 @@ foreach ($apps as $app) {
             // Browser navigation (HTML Accept) is redirected to sign-in by the framework
             // before any CSRF check, for every evidence action; other requests get the 401 above.
             $operation['responses']['303'] = [
-                'description' => 'Two cases. (1) Signed-out browser navigation (Accept includes html) is redirected to the sign-in page; a request that sends a session cookie without the lax same-site cookie is first redirected to the same URL (302) and then follows this rule. Signed-out requests whose Accept header does not include html receive 401.'
+                'description' => 'Two cases. (1) Signed-out browser navigation (Accept includes html) is redirected to the sign-in page; a request that sends a session cookie without the lax same-site cookie is first redirected to the same URL (302) and then follows this rule only if the follow-up request still matches an evidence route (a client may turn a redirected POST into a GET). Signed-out requests whose Accept header does not include html receive 401.'
+                    . ' (2) A signed-in client that fails the strict-cookie check is redirected to the Nextcloud root and the action did not run'
                     . ($key === 'librefinance:evidence#download'
-                        ? ' The download action is exempt from the strict-cookie check, so a signed-in client is not redirected to the Nextcloud root.'
-                        : ' (2) A signed-in client that fails the strict-cookie check is redirected to the Nextcloud root and the action did not run')
-                    . ($key === 'librefinance:evidence#download' ? '' : (in_array($key, ['librefinance:evidence#link', 'librefinance:evidence#revoke'], true)
-                        ? '; a redirect-following client must not treat the root page as success: restore the lax and strict cookies and resend the original POST'
-                        : '; restore the lax and strict cookies and resend the original request')),
-                'headers' => ['Location' => ['schema' => ['type' => 'string']]],
+                        ? ' (the download is exempt from the CSRF token but separately requires the strict cookie for ordinary browser-session requests that do not send OCS-APIRequest: true: such a request that fails that check does not run the action and writes no download audit record; Basic-credential requests carry no session cookie and are not affected); a redirect-following client must not treat the root page as success: restore the lax and strict cookies and resend the original request'
+                        : (in_array($key, ['librefinance:evidence#link', 'librefinance:evidence#revoke'], true)
+                            ? '; a redirect-following client must not treat the root page as success: restore the lax and strict cookies and resend the original POST'
+                            : '; restore the lax and strict cookies and resend the original request')),
+                'headers' => ['Location' => ['required' => true, 'schema' => ['type' => 'string']]],
             ];
             // A valid request token without the same-site cookie is redirected before the action runs.
             $operation['responses']['302'] = [
                 'description' => in_array($key, ['librefinance:evidence#link', 'librefinance:evidence#revoke'], true)
                     ? 'The same-site cookie is missing: the action did not run. A redirect-following client may turn this POST into a GET, so the mutation is not applied; refresh the cookie jar and retry the original request'
                     : 'The same-site cookie is missing: the action did not run; refresh the cookie jar and retry the original request',
-                'headers' => ['Location' => ['schema' => ['type' => 'string']]],
+                'headers' => ['Location' => ['required' => true, 'schema' => ['type' => 'string']]],
             ];
         }
         if (in_array($key, ['librefinance:evidence#link', 'librefinance:evidence#read',
@@ -1103,7 +1122,7 @@ foreach ($apps as $app) {
             $operation['parameters'][] = [
                 'name' => 'OCS-APIRequest', 'in' => 'header',
                 'required' => false, 'schema' => ['type' => 'boolean', 'const' => true],
-                'description' => 'Documented client recipe for app-password (Basic) clients: send OCS-APIRequest: true. The framework CSRF check stays enabled and rejects the request before the action runs only when neither accepted CSRF mechanism is present (this header, or a valid Nextcloud requesttoken header from a signed-in browser session), so the header is not unconditionally required by the schema. Not used by the explicit download operation.',
+                'description' => 'Documented client recipe for app-password (Basic) clients: send OCS-APIRequest: true. The framework CSRF check stays enabled and rejects the request before the action runs when neither accepted mechanism passes (a non-empty OCS-APIRequest header, or a valid Nextcloud requesttoken from a signed-in browser session), so the header is not unconditionally required by the schema. A non-empty OCS-APIRequest passes the check without any token being selected. For a request without OCS-APIRequest the framework validates a single requesttoken, taken in the order query string, form body, then header: a stale query or form token is rejected even when the header token is valid, so such browser clients must omit stale query and form tokens. Not used by the explicit download operation.',
             ];
         }
         if ($body !== null) {

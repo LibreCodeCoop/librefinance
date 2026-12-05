@@ -15,6 +15,7 @@ use OCP\AppFramework\Http\Attribute\FrontpageRoute;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
 use OCP\AppFramework\Http\Attribute\NoCSRFRequired;
 use OCP\AppFramework\Http\Attribute\OpenAPI;
+use OCP\AppFramework\Http\Attribute\StrictCookiesRequired;
 use OCP\AppFramework\Http\DataDownloadResponse;
 use OCP\AppFramework\Http\JSONResponse;
 use OCP\AppFramework\Http\Response;
@@ -90,8 +91,13 @@ final class EvidenceController extends ApiController {
             // A JSON request takes every link field and default from its own body: the merged
             // request parameters also carry query keys, which must never fill a field the body
             // omitted. A malformed or non-object body is rejected, never completed from the query.
-            $decoded = json_decode((string)file_get_contents('php://input'), true);
-            if (!is_array($decoded) || array_is_list($decoded)) {
+            $body = (string)file_get_contents('php://input');
+            // Decoded once in associative mode (object mode would reject a nested member such as
+            // the ignored spaceId carrying a "\u0000" property name). A JSON object is told apart
+            // from the list [1] by its first non-whitespace character, so {"0":1} stays an object
+            // with an undeclared member (rejected by the allowlist below) and arrays are rejected.
+            $decoded = json_decode($body, true);
+            if (!is_array($decoded) || ltrim($body, " \t\r\n")[0] !== '{') {
                 return $this->failure(new DomainException('invalid_evidence_reference'));
             }
             // The published body is closed (additionalProperties false): an unknown member such
@@ -209,7 +215,7 @@ final class EvidenceController extends ApiController {
     }
 
     /**
-     * Download the original bytes after re-verifying the exact SHA-256
+     * Download the original bytes after re-verifying the exact SHA-256 (once the framework checks pass, the action refuses a HEAD request with 405 and Allow: GET; HEAD transfers no bytes and never writes a download audit record)
      *
      * @param int $spaceId Workspace identifier
      * @param string $evidenceId Evidence identifier
@@ -227,8 +233,17 @@ final class EvidenceController extends ApiController {
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[NoAdminRequired]
     #[NoCSRFRequired]
+    #[StrictCookiesRequired]
     #[FrontpageRoute(verb: 'GET', url: '/api/evidence/v1/spaces/{spaceId}/evidence/{evidenceId}/download')]
     public function download($spaceId, $evidenceId, $subjectType = null, $subjectId = null): Response {
+        // The router also dispatches HEAD to a GET route. HEAD transfers no bytes, so it is refused
+        // first (before any route-value check) and never reaches the service, so no download that
+        // never happened is audited.
+        if (strtoupper((string)$this->request->getMethod()) === 'HEAD') {
+            $response = new JSONResponse(['error' => 'method_not_allowed'], Http::STATUS_METHOD_NOT_ALLOWED);
+            $response->addHeader('Allow', 'GET');
+            return $response;
+        }
         if (($bad = $this->malformedSpace($spaceId)) !== null) {
             return $bad;
         }
@@ -320,7 +335,7 @@ final class EvidenceController extends ApiController {
             $raw = (string)$raw;
         }
         if (is_string($raw) && preg_match('/^[1-9][0-9]{0,18}$/D', $raw) === 1
-            && (string)(int)$raw === $raw) {
+            && (string)(int)$raw === $raw && (int)$raw <= 2147483647) {
             $spaceId = (int)$raw;
             return null;
         }

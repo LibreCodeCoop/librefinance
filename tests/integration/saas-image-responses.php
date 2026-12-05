@@ -128,10 +128,18 @@ try {
     $evBytes = 'synthetic seam evidence ' . bin2hex(random_bytes(4));
     // Create-only PUT: the opaque OC-FileId of the response must equal oc:id of the path before the
     // internal ID is recorded (the same pattern as company-logo.php).
+    // Unresolved until the PUT answers definitively (201, or a 4xx proving nothing was created):
+    // a thrown request, a timeout or a 5xx may still be committed after teardown.
+    $evPutUnresolved = true;
     $put = $t->davPut($ownerUid, $evName, $evBytes, null, true);
+    if ($put['code'] === 201 || ($put['code'] >= 400 && $put['code'] < 500 && $put['code'] !== 408 && $put['code'] !== 423)) {
+        $evPutUnresolved = false;
+    }
     $t->record('seam file created through native WebDAV', $put['code'] === 201, 'HTTP ' . $put['code']);
     // Saved before the first identity lookup so teardown can still prove ownership if it fails.
     $evPutOcId = $put['code'] === 201 ? (string)$put['ocId'] : '';
+    // A confirmed creation is tracked apart from the returned opaque ID (it can be absent).
+    $evPutCreated = $put['code'] === 201;
     $putIdentity = $put['code'] === 201 && $put['ocId'] !== ''
         ? $t->davIdentity($ownerUid, $evName) : ['fileId' => 0, 'etag' => '', 'ocId' => ''];
     $evFileId = $putIdentity['ocId'] === $put['ocId'] ? $putIdentity['fileId'] : 0;
@@ -188,6 +196,9 @@ try {
     $t->record('exact parser keeps 9007199254740993.0 exact, not rounded to ...992',
         $parse('9007199254740993.0') === 9007199254740993 && $parse('9007199254740993') === 9007199254740993,
         var_export($parse('9007199254740993.0'), true));
+    $t->record('exact parser keeps 9223372036854775807.0 exact, not rounded to 2**63 or rejected',
+        $parse('9223372036854775807.0') === PHP_INT_MAX && $parse('9223372036854775807') === PHP_INT_MAX,
+        var_export($parse('9223372036854775807.0'), true));
     $t->record('exact parser rejects fractional and out-of-range literals',
         $parse('9007199254740992.0000000000000001') === null && $parse('7.0000000000000001') === null
             && $parse('9223372036854775808') === null && $parse('9223372036854775807') === PHP_INT_MAX
@@ -232,9 +243,39 @@ try {
                 private string $evidenceId, private bool &$armed) {
                 parent::__construct($inner);
             }
+            /** @var int query builders handed out before and after the transaction started */
+            public int $buildersBefore = 0;
+            public int $buildersAfter = 0;
+            private bool $began = false;
+            /** @var list<int> affected-row counts of every executed UPDATE on the evidence table */
+            public array $updates = [];
+            public function getQueryBuilder(): \OCP\DB\QueryBuilder\IQueryBuilder {
+                $this->began ? $this->buildersAfter++ : $this->buildersBefore++;
+                // The native QueryBuilder is reused (constructor arguments resolved by type) and
+                // only records the affected-row count of the statements it really executes.
+                $args = [];
+                foreach ((new \ReflectionClass(\OC\DB\QueryBuilder\QueryBuilder::class))->getConstructor()->getParameters() as $parameter) {
+                    $type = ltrim((string)$parameter->getType(), '?');
+                    $args[] = is_a($this, $type) ? $this : \OC::$server->get($type);
+                }
+                return new class($this->updates, ...$args) extends \OC\DB\QueryBuilder\QueryBuilder {
+                    public function __construct(private array &$sink, ...$rest) {
+                        parent::__construct(...$rest);
+                    }
+                    public function executeStatement(...$arguments): int {
+                        $affected = parent::executeStatement(...$arguments);
+                        $sql = $this->getSQL();
+                        if (stripos($sql, 'UPDATE') === 0 && str_contains($sql, 'lf_evidence')) {
+                            $this->sink[] = (int)$affected;
+                        }
+                        return $affected;
+                    }
+                };
+            }
             public function beginTransaction(): void {
                 if ($this->armed) {
                     $this->armed = false;
+                    $this->began = true;
                     ($this->compete)($this->evidenceId, 'state', 'revoked');
                 }
                 parent::beginTransaction();
@@ -246,6 +287,19 @@ try {
             $rootFolder, $users, \OC::$server);
         $lost = $lostEvidence->revoke($evSpace, $second['evidenceId']);
         $t->record('the lost-transition seam fired after the row was observed active', !$competeOnce, 'fired');
+        // The first lookup ran before the transaction (it saw the row active, the only way to reach
+        // the transaction), and inside it the guarded update plus the re-read were attempted; the
+        // competitor wrote only state, so an untouched revoked_at shows the update changed no row.
+        $rq = $db->getQueryBuilder();
+        $lostRevokedAt = $rq->select('revoked_at')->from('lf_evidence')
+            ->where($rq->expr()->eq('space_id', $rq->createNamedParameter($evSpace, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+            ->andWhere($rq->expr()->eq('evidence_id', $rq->createNamedParameter($second['evidenceId'])))
+            ->executeQuery()->fetchOne();
+        $t->record('the lost revoke saw the row active, attempted the guarded update and changed no row',
+            $competing->buildersBefore >= 1 && $competing->buildersAfter >= 2
+                && $competing->updates !== [] && array_sum($competing->updates) === 0
+                && ($lostRevokedAt === null || $lostRevokedAt === false),
+            'executed updates: ' . json_encode($competing->updates));
         $t->record('a revocation that lost the race writes no audit event and stays unavailable',
             $lost['status'] === 'unavailable' && $lost['state'] === 'revoked'
                 && $auditCount('evidence.revoked', $secondRow) === 0, 'audit');
@@ -260,14 +314,21 @@ try {
     $probe = new \ReflectionMethod(\OCA\LibreFinance\Service\EvidenceService::class, 'finalObjectProbe');
     $stubNode = static function (string $served): \OCP\Files\File {
         $storage = new class([]) extends \OC\Files\Storage\Temporary {
+            /** Live object size the stub reports before any stream is opened. */
+            public string $served = '';
             public function instanceOfStorage($class): bool {
                 return $class === 'OC\\Files\\ObjectStore\\ObjectStoreStorage' || parent::instanceOfStorage($class);
             }
+            public function filesize($path): int|false {
+                return strlen($this->served);
+            }
         };
+        $storage->served = $served;
         return new class($storage, $served) extends \OC\Files\Node\File {
             public function __construct(private $store, private string $served) {}
             public function getStorage(): \OCP\Files\Storage\IStorage { return $this->store; }
             public function getId(): int { return 1; }
+            public function getInternalPath(): string { return 'stub'; }
             public function getSize($includeMounts = true): int { return strlen($this->served); }
             public function fopen($mode) {
                 $h = fopen('php://memory', 'r+');
@@ -285,6 +346,44 @@ try {
         $probeResult('synthetic-AAAA', 'synthetic-BBBB') === false, 'replacement');
     $t->record('object-store fallback: an empty buffer against a nonempty object fails',
         $probeResult('', 'synthetic-BBBB') === false, 'grown');
+    // Bounded open: the live size is asked from the storage before any stream is opened, so an
+    // oversized object is never opened (control above: a small object opens and compares).
+    $opened = 0;
+    $sizedStorage = new class([]) extends \OC\Files\Storage\Temporary {
+        /** @var int live size reported by the storage; sizeCalls counts the live-size questions */
+        public int $liveSize = 0;
+        public int $sizeCalls = 0;
+        public function filesize($path): int|false {
+            $this->sizeCalls++;
+            return $this->liveSize;
+        }
+    };
+    $sizedBytes = 'synthetic in-range bytes';
+    $sizedNode = new class($sizedStorage, $opened, $sizedBytes) extends \OC\Files\Node\File {
+        public function __construct(private $store, private int &$opened, private string $bytes) {}
+        public function getStorage(): \OCP\Files\Storage\IStorage { return $this->store; }
+        public function getInternalPath(): string { return 'stub'; }
+        public function getId(): int { return 1; }
+        public function getSize($includeMounts = true): int { return strlen($this->bytes); }
+        public function fopen($mode) {
+            $this->opened++;
+            $h = fopen('php://memory', 'r+');
+            fwrite($h, $this->bytes);
+            rewind($h);
+            return $h;
+        }
+    };
+    $readAll = new \ReflectionMethod(\OCA\LibreFinance\Service\EvidenceService::class, 'readAll');
+    // Oversized live size with a small stale cached size: the storage is asked, nothing is opened.
+    $sizedStorage->liveSize = \OCA\LibreFinance\Service\EvidenceService::MAX_BYTES + 1;
+    $t->record('an oversized live object is rejected by size and never opened',
+        $readAll->invoke($evidence, $sizedNode) === null && $opened === 0 && $sizedStorage->sizeCalls === 1,
+        'opened ' . $opened . ' size calls ' . $sizedStorage->sizeCalls);
+    // Control on the same stub: an in-range live size opens the stream and returns the exact bytes.
+    $sizedStorage->liveSize = strlen($sizedBytes);
+    $t->record('control: an in-range live object is opened and read exactly',
+        $readAll->invoke($evidence, $sizedNode) === $sizedBytes && $opened === 1 && $sizedStorage->sizeCalls === 2,
+        'opened ' . $opened . ' size calls ' . $sizedStorage->sizeCalls);
 
     // Control: an uncontested revoke of a fresh active row audits exactly once.
     $third = $evidence->link($evSpace, $evFileId, 'commercial.invoice', 'seam-third-' . $evFileId);
@@ -460,7 +559,8 @@ try {
     $t->record('local storage identity has no object generation part and stays stable when unchanged',
         preg_match('/-h[0-9a-f]{16}(-r\d+)?$/D', (string)$current['versionId']) === 1
             && !str_contains((string)$current['versionId'], '-g')
-            && $evidence->read($evSpace, $current['evidenceId'])['status'] === 'available', 'control');
+            && ($stableRead = $evidence->read($evSpace, $current['evidenceId']))['status'] === 'available'
+            && $stableRead['versionId'] === $current['versionId'], 'control');
     // The exact integer the link lookup receives: HTTP alone cannot tell 2**53+1 from its rounded
     // neighbor (both are an unknown file), so the controller's pure literal parser is asserted directly.
     $literalParser = new \ReflectionMethod(\OCA\LibreFinance\Controller\EvidenceController::class,
@@ -483,8 +583,15 @@ try {
     $t->record('seam file has a local backend path', is_string($local) && is_writable($local), 'storage');
     if (is_string($local) && $node !== null) {
         $tampered = 'synthetic backend change ' . bin2hex(random_bytes(4));
-        file_put_contents($local, $tampered);
-        touch($local, time() + 60);
+        // The fixture itself is verified before EvidenceService is called, so a setup failure is
+        // reported as such and never as an evidence defect.
+        $written = file_put_contents($local, $tampered);
+        $touched = $written === strlen($tampered) && touch($local, time() + 60);
+        $t->record('stale-cache fixture written to the local backend', $written === strlen($tampered) && $touched,
+            'fixture setup');
+        if ($written !== strlen($tampered) || !$touched) {
+            throw new RuntimeException('Stale-cache fixture setup failed (write or touch)');
+        }
         $t->record('stale cache makes link fail with file_not_found',
             $thrown(static fn() => $evidence->link($evSpace, $evFileId, 'statement.line', 'seam-stale-new')) === 'file_not_found',
             'link');
@@ -548,10 +655,22 @@ try {
                 // existing file at the path is reported as unresolved cleanup.
                 // A confirmed PUT (opaque ID returned) whose identity could not be recovered is
                 // unresolved even when the old path is empty: the file may have moved.
-                $deleteStatus = ($t->davFileId($ownerUid, $evName) > 0 || ($evPutOcId ?? '') !== '') ? -1 : 404;
+                $deleteStatus = ($t->davFileId($ownerUid, $evName) > 0 || ($evPutOcId ?? '') !== ''
+                    || ($evPutCreated ?? false) || ($evPutUnresolved ?? false)) ? -1 : 404;
             } else {
                 // Bound to the recorded file ID and ETag with a server-side If-Match precondition.
-                $deleteStatus = $t->davDeleteBound($ownerUid, $evName, (int)$evFileId);
+                $deleteStatus = null;
+                try {
+                    $deleteStatus = $t->davDeleteBound($ownerUid, $evName, (int)$evFileId);
+                } catch (\Throwable) {
+                    // transient lookup failure: retried once below
+                }
+                if ($deleteStatus === null || !in_array($deleteStatus, [200, 202, 204, 404], true)) {
+                    // A transient failure (for example a lock still held) is retried once; the retry
+                    // is the same bound delete, so the file ID and ETag checks still apply.
+                    usleep(500000);
+                    $deleteStatus = $t->davDeleteBound($ownerUid, $evName, (int)$evFileId);
+                }
                 if ($deleteStatus === 404) {
                     // An empty path does not prove the recorded ID is gone (the file may have moved);
                     // nothing here deleted it, so it stays reported and any replacement untouched.
@@ -587,8 +706,15 @@ try {
     }
 }
 // Teardown has completed: now a failed fixture cleanup fails the suite before the final marker.
-$t->record('synthetic evidence file cleanup succeeded', $evidenceCleanupFailure === null,
-    (string)($evidenceCleanupFailure ?? 'ok'));
-$t->record('evidence transaction cleanup succeeded', $transactionCleanupFailure === null,
-    (string)($transactionCleanupFailure ?? 'ok'));
+// Both outcomes are evaluated in one check before anything can throw, so a failure of one never
+// hides the other.
+$cleanupFailures = [];
+if ($evidenceCleanupFailure !== null) {
+    $cleanupFailures[] = 'evidence file: ' . (string)$evidenceCleanupFailure;
+}
+if ($transactionCleanupFailure !== null) {
+    $cleanupFailures[] = 'evidence transaction: ' . (string)$transactionCleanupFailure;
+}
+$t->record('synthetic evidence file and transaction cleanup succeeded', $cleanupFailures === [],
+    $cleanupFailures === [] ? 'ok' : implode('; ', $cleanupFailures));
 $t->finish();

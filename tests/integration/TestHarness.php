@@ -85,6 +85,33 @@ final class TestHarness {
         ];
     }
 
+    /**
+     * HEAD request (no body is transferred) for a synthetic identity.
+     *
+     * @return array{code:int,allow:list<string>}
+     */
+    public function requestHead(string $user, string $path): array {
+        if (!in_array($user, ['lfmaintestA', 'lfmaintestB'], true)) {
+            throw new \InvalidArgumentException('Only synthetic test identities are allowed');
+        }
+        $handle = $this->prepareCurl($user, 'HEAD', $path, accept: 'application/json');
+        curl_setopt($handle, CURLOPT_NOBODY, true);
+        $allow = [];
+        curl_setopt($handle, CURLOPT_HEADERFUNCTION, static function (\CurlHandle $handle, string $line)
+            use (&$allow): int {
+            if (str_starts_with($line, 'HTTP/')) {
+                $allow = [];
+            } elseif (stripos($line, 'Allow:') === 0) {
+                $allow[] = trim(substr($line, strlen('Allow:')));
+            }
+            return strlen($line);
+        });
+        if (curl_exec($handle) === false) {
+            throw new \RuntimeException('Test HEAD request failed: ' . curl_error($handle));
+        }
+        return ['code' => (int)curl_getinfo($handle, CURLINFO_RESPONSE_CODE), 'allow' => $allow];
+    }
+
     private function serverRoot(): string {
         $root = substr($this->baseUrl, 0, -strlen('/apps/librefinance/api'));
         return str_ends_with($root, '/index.php') ? substr($root, 0, -strlen('/index.php')) : $root;
@@ -249,6 +276,11 @@ final class TestHarness {
             '/ocs/v2.php/apps/files_sharing/api/v1/shares?format=json&shared_with_me=true', null, true);
         $entries = json_decode($list['body'], true)['ocs']['data'] ?? null;
         if ($list['code'] !== 200 || !is_array($entries)) {
+            if ($list['code'] === 200) {
+                // A 200 listing without an OCS data array is inconclusive: it must never look like a
+                // successful (empty) file response, since no DAV GET was sent.
+                throw new \RuntimeException('Incoming share listing returned no OCS data');
+            }
             return ['code' => $list['code'], 'body' => ''];
         }
         foreach ($entries as $entry) {
@@ -265,6 +297,33 @@ final class TestHarness {
             return ['code' => $r['code'], 'body' => (string)$r['body']];
         }
         return ['code' => 0, 'body' => ''];
+    }
+
+    /**
+     * Whether the recipient's native share entry carries the stored attribute
+     * permissions/download=false (read back from the Sharing API, never inferred from a refusal).
+     */
+    public function incomingShareDownloadDisabled(string $user, int $shareId): bool {
+        $list = $this->nativeFiles($user, 'GET',
+            '/ocs/v2.php/apps/files_sharing/api/v1/shares?format=json&shared_with_me=true', null, true);
+        $entries = json_decode($list['body'], true)['ocs']['data'] ?? null;
+        if ($list['code'] !== 200 || !is_array($entries)) {
+            return false;
+        }
+        foreach ($entries as $entry) {
+            if (!is_array($entry) || (int)($entry['id'] ?? 0) !== $shareId) {
+                continue;
+            }
+            $attributes = $entry['attributes'] ?? null;
+            $decoded = is_string($attributes) ? json_decode($attributes, true) : $attributes;
+            foreach (is_array($decoded) ? $decoded : [] as $attribute) {
+                if (is_array($attribute) && ($attribute['scope'] ?? null) === 'permissions'
+                    && ($attribute['key'] ?? null) === 'download' && ($attribute['value'] ?? null) === false) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     public function davDelete(string $user, string $name): int {
@@ -284,6 +343,14 @@ final class TestHarness {
     public function davDeleteBound(string $user, string $name, int $fileId): int {
         if ($fileId <= 0) {
             throw new \InvalidArgumentException('A recorded file ID is required');
+        }
+        // HTTP-only limit: If-Match compares the ETag of whatever file is at the path now, not its
+        // file ID, and Nextcloud allows distinct files to share an ETag, so the ID check above the
+        // DELETE cannot be made atomic here. Destructive cleanup is therefore confined to the
+        // isolated fixture namespace: create-only synthetic files whose name carries a per-run
+        // random tag that no other actor knows. Any other name is refused.
+        if (preg_match('/^(?:earlier-)?lf-evidence-[A-Za-z0-9._-]*[0-9a-f]{8}[A-Za-z0-9._-]*\.txt$/D', $name) !== 1) {
+            throw new \InvalidArgumentException('Cleanup is limited to isolated synthetic fixtures');
         }
         $r = $this->nativeFiles($user, 'PROPFIND',
             '/remote.php/dav/files/' . $user . '/' . self::davName($name),
@@ -322,11 +389,63 @@ final class TestHarness {
         if ($with !== null) {
             $fields['shareWith'] = $with;
         }
-        $r = $this->nativeFiles($user, 'POST', '/ocs/v2.php/apps/files_sharing/api/v1/shares?format=json',
-            http_build_query($fields), true);
+        if ($expectedFileId > 0) {
+            // The Sharing API accepts only a path: the path is resolved to the recorded file ID
+            // first, and nothing is created when it no longer names that file (or cannot be
+            // resolved). The window between this check and the POST cannot be closed by the API.
+            try {
+                $current = $this->davFileId($user, $name);
+            } catch (\Throwable) {
+                $current = -1;
+            }
+            if ($current !== $expectedFileId) {
+                return ['code' => 409, 'id' => 0];
+            }
+        }
+        // A unique per-call marker travels with the share (native note for user shares, label
+        // for link shares), so a share whose create response is lost can be found and removed
+        // even when the path no longer names the intended file.
+        $marker = 'lf-fixture-' . bin2hex(random_bytes(8));
+        $fields[$type === 3 ? 'label' : 'note'] = $marker;
+        // The field that carries the marker: recovery matches it by exact equality there only.
+        $this->markerFields[$marker] = $type === 3 ? 'label' : 'note';
+        // Registered before the POST and kept until a conclusive outcome, so shutdown cleanup can
+        // still remove a share whose response or immediate recovery was lost.
+        $this->pendingShareMarkers[$marker] = $user;
+        try {
+            $r = $this->nativeFiles($user, 'POST', '/ocs/v2.php/apps/files_sharing/api/v1/shares?format=json',
+                http_build_query($fields), true);
+        } catch (\Throwable $e) {
+            // The POST outcome is unknown: the server may still commit the share, so an empty
+            // listing never clears this marker (not even on the conclusive pass).
+            $this->uncertainShareMarkers[$marker] = true;
+            try {
+                $this->recoverPendingShares();
+            } catch (\Throwable) {
+                // recovery is best effort here; the marker stays pending for shutdown cleanup
+            }
+            throw $e;
+        }
         $decoded = json_decode($r['body'], true);
         $id = (int)($decoded['ocs']['data']['id'] ?? 0);
+        if ($id > 0 && (string)($decoded['ocs']['data'][$type === 3 ? 'label' : 'note'] ?? '') !== $marker) {
+            // The answer does not carry this call's marker: the ID may name a share this call did
+            // not create. It is neither tracked nor removed; the marker stays pending and uncertain
+            // so marker-based recovery still finds any share this call really created.
+            $this->uncertainShareMarkers[$marker] = true;
+            return ['code' => 409, 'id' => 0];
+        }
         if ($id > 0) {
+            // The ID is recorded below; the marker is no longer needed.
+            unset($this->pendingShareMarkers[$marker]);
+        } elseif ($r['code'] < 400 || $r['code'] >= 500 || $r['code'] === 408 || $r['code'] === 403) {
+            // No usable ID without a 4xx that confirms nothing was created (timeout, gateway or
+            // server error, or a success answer without an ID): the share may still exist or appear.
+            // A 403 is not such proof: Sharing can insert the share and then fail in post-create work.
+            $this->uncertainShareMarkers[$marker] = true;
+        }
+        if ($id > 0) {
+            $this->ownedShares[$user . ':' . $id] = true;
             $this->sharedNames[$user . ':' . $id] = $name;
             // The file the share was created on: the native share answer names it (item_source).
             $source = (int)($decoded['ocs']['data']['item_source'] ?? 0);
@@ -357,6 +476,133 @@ final class TestHarness {
             $this->sharedFileIds[$user . ':' . $id] = $source;
         }
         return ['code' => $r['code'], 'id' => $id];
+    }
+
+    /** @var array<string,string> Owner of each share-create marker whose outcome is not yet conclusive. */
+    private array $pendingShareMarkers = [];
+
+    /** @var array<string,true> Shares this harness created (recorded ID) or matched by an exact marker. */
+    private array $ownedShares = [];
+
+    /**
+     * Adopts a listed share for every pending marker of this user whose exact value sits in the
+     * marker's own field. Only associates and records ownership; a marker is cleared solely after
+     * a confirmed deletion by ID.
+     *
+     * @param array<string,mixed> $entry
+     */
+    private function adoptMarkerMatch(string $user, int $shareId, array $entry): void {
+        foreach ($this->pendingShareMarkers as $marker => $markerUser) {
+            if ($markerUser === $user
+                && (string)($entry[$this->markerFields[$marker] ?? 'note'] ?? '') === (string)$marker) {
+                $this->markerShareIds[$marker][$shareId] = $shareId;
+                $this->ownedShares[$user . ':' . $shareId] = true;
+            }
+        }
+    }
+
+    /** Whether any share-create marker still has an unresolved outcome. */
+    public function hasPendingShareMarkers(): bool {
+        return $this->pendingShareMarkers !== [];
+    }
+
+    /** Whether this run created the share; a file-ID match alone never authorizes its deletion. */
+    public function shareOwned(string $user, int $shareId): bool {
+        return isset($this->ownedShares[$user . ':' . $shareId]);
+    }
+
+    /** @var array<string,string> Share field ('note' or 'label') that carries each marker. */
+    private array $markerFields = [];
+
+    /** @var array<string,bool> Markers whose POST threw: the create outcome is unknown. */
+    private array $uncertainShareMarkers = [];
+
+    /** @var array<string,array<int,int>> Share IDs found by each marker (for confirmation by ID). */
+    private array $markerShareIds = [];
+
+    /**
+     * Removes every share carrying a pending marker of this harness (native listing with the OCS
+     * header). A marker is cleared only after the listing completed and each matching share was
+     * removed; a failure leaves it pending for another attempt. Returns the markers still pending.
+     *
+     * @return list<string>
+     */
+    public function recoverPendingShares(bool $conclusive = false): array {
+        foreach ($this->pendingShareMarkers as $marker => $user) {
+            // A share found by this marker earlier and later confirmed deleted by its ID (for
+            // example through the file-ID recovery) resolves the marker; an empty listing alone
+            // never does for a marker that was never matched.
+            $knownIds = $this->markerShareIds[$marker] ?? [];
+            if ($knownIds !== [] && array_reduce($knownIds,
+                function (bool $all, int $id) use ($user): bool {
+                    if (!$all) {
+                        return false;
+                    }
+                    if ($this->shareDeletionConfirmed($user, $id)) {
+                        return true;
+                    }
+                    // A DELETE whose answer was lost: the discovered ID is deleted again by ID (an
+                    // owner listing can omit a share whose node no longer resolves, so absence
+                    // from it is not proof). Only 200, or 404 with a verified absence, confirms.
+                    try {
+                        $code = $this->unshare($user, $id);
+                        return $code === 200 || ($code === 404 && !$this->shareExists($user, $id));
+                    } catch (\Throwable) {
+                        return false;
+                    }
+                }, true)) {
+                unset($this->pendingShareMarkers[$marker], $this->uncertainShareMarkers[$marker], $this->markerShareIds[$marker]);
+                continue;
+            }
+            try {
+                $list = $this->nativeFiles($user, 'GET', '/ocs/v2.php/apps/files_sharing/api/v1/shares?format=json', null, true);
+                $data = json_decode($list['body'], true)['ocs']['data'] ?? null;
+                if ($list['code'] !== 200 || !is_array($data)) {
+                    continue;
+                }
+                // An empty listing right after a failed POST proves nothing (the server may still
+                // commit the share): only a conclusive (final) pass clears a marker without a match.
+                $clean = true;
+                $matched = false;
+                foreach ($data as $candidate) {
+                    // Exact equality in the field the marker was sent in: a longer note or label
+                    // of another share that merely contains the marker is never adopted.
+                    $field = $this->markerFields[$marker] ?? 'note';
+                    if (is_array($candidate) && (string)($candidate[$field] ?? '') === (string)$marker
+                        && (int)($candidate['id'] ?? 0) > 0) {
+                        $matched = true;
+                        $this->ownedShares[$user . ':' . (int)$candidate['id']] = true;
+                        $this->markerShareIds[$marker][(int)$candidate['id']] = (int)$candidate['id'];
+                        // The identity shareExists() needs to confirm absence later (its 404 path is
+                        // scoped by the file ID and name) is saved before the DELETE, in case its
+                        // answer is lost. The name is stored only when the path maps to that ID.
+                        $sourceId = (int)($candidate['item_source'] ?? 0);
+                        $key = $user . ':' . (int)$candidate['id'];
+                        if ($sourceId > 0 && ($this->sharedFileIds[$key] ?? 0) <= 0) {
+                            $this->sharedFileIds[$key] = $sourceId;
+                        }
+                        if ($sourceId > 0 && !isset($this->sharedNames[$key])) {
+                            $listedName = basename((string)($candidate['path'] ?? ''));
+                            try {
+                                if ($listedName !== '' && $this->davFileId($user, $listedName) === $sourceId) {
+                                    $this->sharedNames[$key] = $listedName;
+                                }
+                            } catch (\Throwable) {
+                                // The name stays unknown; the listing-based absence check still applies.
+                            }
+                        }
+                        $code = $this->unshare($user, (int)$candidate['id']);
+                        $clean = $clean && ($code === 200 || ($code === 404 && !$this->shareExists($user, (int)$candidate['id'])));
+                    }
+                }
+                if ($clean && ($matched || ($conclusive && !isset($this->uncertainShareMarkers[$marker])))) {
+                    unset($this->pendingShareMarkers[$marker], $this->uncertainShareMarkers[$marker]);
+                }
+            } catch (\Throwable) {
+                // inconclusive: the marker stays pending
+            }
+        }
+        return array_map('strval', array_keys($this->pendingShareMarkers));
     }
 
     /** @var array<string,string> Synthetic file name of each share this harness created. */
@@ -470,6 +716,8 @@ final class TestHarness {
             if (is_array($entry) && (int)($entry['id'] ?? 0) > 0
                 && ($onlyFileId === null || (int)($entry['item_source'] ?? 0) === $onlyFileId)) {
                 $ids[] = (int)$entry['id'];
+                // Exact marker ownership is recorded for scoped listings too (never from item_source).
+                $this->adoptMarkerMatch($user, (int)$entry['id'], $entry);
                 // Lets shareExists() run its path-scoped absence check for a recovered share.
                 $this->sharedNames[$user . ':' . (int)$entry['id']] ??= $name;
                 $listedSource = (int)($entry['item_source'] ?? 0);
@@ -509,8 +757,18 @@ final class TestHarness {
                 if (($this->sharedFileIds[$user . ':' . $shareId] ?? 0) <= 0) {
                     $this->sharedFileIds[$user . ':' . $shareId] = $fileId;
                 }
+                // Keep the marker-to-ID association when this fallback listing finds a share whose
+                // create response was lost, so confirmed deletion of the ID later clears the marker.
+                $this->adoptMarkerMatch($user, $shareId, $entry);
                 try {
-                    if ($this->davFileId($user, $name) === $fileId) {
+                    // A renamed fixture is still found by item_source: the listed basename is used
+                    // only when it is a plain synthetic name and a DAV probe confirms the recorded
+                    // file ID (a replacement at the old path is never trusted).
+                    $listed = basename((string)($entry['path'] ?? ''));
+                    if ($listed !== '' && $listed !== $name && preg_match('/^[A-Za-z0-9._-]+$/D', $listed) === 1
+                        && $this->davFileId($user, $listed) === $fileId) {
+                        $this->sharedNames[$user . ':' . $shareId] = $listed;
+                    } elseif ($this->davFileId($user, $name) === $fileId) {
                         $this->sharedNames[$user . ':' . $shareId] ??= $name;
                     }
                 } catch (\Throwable) {
