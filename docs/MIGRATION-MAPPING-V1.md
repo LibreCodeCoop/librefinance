@@ -87,6 +87,16 @@ preview/confirm boundary. Neutral snapshots are not accepted by that endpoint
 as operational batches. A complete snapshot, repack or diagnostic is never
 cut-over readiness.
 
+Source balance snapshots (`GET .../source-accounts`) and reports interpret
+minor units with the authoritative scale of the stored currency (BRL 2, JPY
+0, KWD 3), never a fixed cent assumption. A currency absent from the registry
+reports `currencyPrecision: null` (unknown, distinct from zero) and
+`currencyScaleVerified: false`; missing target or snapshot evidence is
+reported as `missing_target_or_snapshot` with null amounts, not zero.
+Amounts of unlike currencies are never summed and no conversion is inferred.
+Historical financial bundle application, mixed-currency consolidation and
+non-BRL workspace activation remain unqualified and withheld.
+
 ## Lossless transport proof
 
 `BundleRepacker::repack()` revalidates a complete bundle, changes chunk

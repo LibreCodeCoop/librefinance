@@ -90,6 +90,40 @@ $t->checkModule('manager deletes unused active model permanently', $a, $app, 'DE
     static fn(array $v): bool => ($v['deleted'] ?? false) === true);
 $t->checkModule('only intended report remains', $a, $app, 'GET', $path, null, 200,
     static fn(array $v): bool => count($v['reports'] ?? []) === 1);
+// Independent hand calculation (BRL scale 2): 12345 receipt - 2345 expense.
+$chart = $t->check('read synthetic chart for scale controls', $a, 'GET', $root . '/accounts', null, 200);
+$ids = [];
+foreach ($chart['accounts'] as $row) { $ids[(string)$row['code']] = (int)$row['id']; }
+foreach ([['receipt', $ids['1000'], $ids['4000'], 12345], ['expense', $ids['5000'], $ids['1000'], 2345]] as [$k, $d, $c, $m]) {
+    $t->check('post scale-control journal ' . $k, $a, 'POST', $root . '/journals',
+        ['debitId' => $d, 'creditId' => $c, 'amountMinor' => $m, 'date' => '2026-11-10',
+            'memo' => 'Synthetic scale control ' . $k, 'externalKey' => 'scale:' . $tag . ':' . $k], 201);
+}
+$assetReport = $t->checkModule('filtered trial balance states scale and ledger-exact asset total', $a, $app, 'GET',
+    $root . '/trial-balance?through=2026-11-30&accountClass=asset', null, 200,
+    static function(array $v) use ($ids): bool {
+        $sum = 0;
+        foreach ($v['accounts'] as $row) {
+            if ($row['class'] !== 'asset' || $row['currencyPrecision'] !== 2 || $row['currency'] !== 'BRL'
+                || $row['balanceCurrency'] !== 'BRL' || $row['balanceCurrencyPrecision'] !== 2) { return false; }
+            $sum += $row['balanceMinor'];
+            if ((int)$row['id'] === $ids['1000'] && $row['balanceMinor'] !== 10000) { return false; }
+        }
+        return $sum === 10000;
+    });
+$t->checkModule('profit and loss states scale and equals hand-computed result', $a, $app, 'GET',
+    $root . '/profit-loss?from=2026-11-01&through=2026-11-30', null, 200,
+    static fn(array $v): bool => $v['currency'] === 'BRL' && $v['currencyPrecision'] === 2
+        && $v['revenueMinor'] === 12345 && $v['expenseMinor'] === 2345 && $v['resultMinor'] === 10000);
+$t->check('ledger account balance agrees with filtered report', $a, 'GET', $root . '/accounts', null, 200,
+    static function(array $v) use ($ids): bool {
+        foreach ($v['accounts'] as $row) {
+            if ((int)$row['id'] === $ids['1000']) { return $row['balance_minor'] === 10000; }
+        }
+        return false;
+    });
+$t->record('filtered report total is not a mixed-currency sum', count($assetReport['accounts']) >= 1,
+    'single BRL book, no conversion');
 $t->check('disable report module for this space', $a, 'PUT', $root . '/modules/' . $app,
     ['enabled' => false], 200);
 $t->checkModule('disabled module denies saved catalog even owner', $a, $app, 'GET', $path, null, 403);

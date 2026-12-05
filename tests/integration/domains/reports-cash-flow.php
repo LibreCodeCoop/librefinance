@@ -8,6 +8,12 @@ declare(strict_types=1);
 require_once dirname(__DIR__) . '/TestHarness.php';
 
 use LibreFinance\Tests\Integration\TestHarness;
+use OCA\LibreFinance\Domain\Currency\RateQuote;
+use OCA\LibreFinance\Service\LedgerService;
+use OCA\LibreFinance\Service\WriteService;
+use OCP\IDBConnection;
+use OCP\IUserManager;
+use OCP\IUserSession;
 
 $t = new TestHarness();
 $owner = 'lfmaintestA';
@@ -76,6 +82,21 @@ $report = $t->checkModule(
             ['month' => '2026-11', 'netMinor' => 3700],
             ['month' => '2026-12', 'netMinor' => 2000],
         ]);
+$t->record('cash-flow states the stored currency scale beside exact minor units',
+    ($report['currencyPrecision'] ?? null) === 2
+    && ($report['currencyMetadataVersion'] ?? null) === 1
+    && $report['closingMinor'] === 15700,
+    'BRL scale 2: 15700 minor = 157.00');
+$trial = $t->checkModule('trial balance reports stored scale and ledger-exact balances',
+    $owner, $reportApp, 'GET', $base . '/trial-balance?through=2026-12-31', null, 200);
+$cashTrial = null;
+foreach ($trial['accounts'] ?? [] as $row) {
+    if ((int)$row['id'] === $accounts['1000']) { $cashTrial = $row; }
+}
+$t->record('trial balance account carries currency scale and unchanged BRL amount',
+    $cashTrial !== null && $cashTrial['currencyPrecision'] === 2
+    && $cashTrial['currency'] === 'BRL' && $cashTrial['balanceMinor'] === 10400,
+    '10400 minor in scale-2 BRL');
 $t->checkModule('cash-flow period excludes movements after its end',
     $owner, $reportApp, 'GET',
     $base . '/cash-flow?from=2026-11-01&through=2026-11-30', null, 200,
@@ -153,6 +174,89 @@ $t->checkModule('finance viewer reads realized cash-flow but cannot modify it',
 $t->checkModule('report viewer can read selected bank cash flow', $outsider, $reportApp, 'GET',
     $cashPath . '&bankAccountId=' . $accounts['1100'], null, 200,
     static fn(array $v): bool => $v['closingMinor'] === 5300);
+// Exported general-ledger totals must equal the ledger, trial balance and
+// filtered cash flow. Hand calculation: opening 10000 - 2300 - 3300 + 6000 = 10400.
+$glQuery = '?accountId=' . $accounts['1000'] . '&from=2026-11-01&through=2026-12-31';
+$glPage = $t->checkModule('general ledger page states scale beside exact bank balances',
+    $owner, $reportApp, 'GET', $base . '/general-ledger' . $glQuery, null, 200,
+    static fn(array $v): bool => $v['currency'] === 'BRL' && $v['currencyPrecision'] === 2
+        && $v['openingMinor'] === '10000' && $v['closingMinor'] === '10400'
+        && $v['rowCount'] === 3);
+$glExport = $t->checkModule('general-ledger export carries the same snapshot and scale',
+    $owner, $reportApp, 'GET',
+    $base . '/general-ledger/export' . $glQuery . '&snapshot=' . $glPage['snapshot'], null, 200,
+    static fn(array $v): bool => $v['currencyPrecision'] === 2 && $v['nextCursor'] === null
+        && count($v['rows']) === 3);
+$exportSum = array_reduce($glExport['rows'], static fn(int $sum, array $r): int => $sum + (int)$r['amountMinor'],
+    (int)$glExport['openingMinor']);
+$t->record('exported ledger total agrees with ledger, trial balance and filtered cash flow',
+    (string)$exportSum === $glExport['closingMinor'] && $exportSum === 10400
+    && $exportSum === $cashTrial['balanceMinor']
+    && $exportSum === $firstBankReport['closingMinor'],
+    'export opening 10000 + movements 400 = 10400 in every report');
+
+// Zero- and three-decimal account units inside the BRL book. Typed accounts are
+// created in-process exactly like tests/integration/advanced.php; workspace
+// creation stays BRL-only. Hand calculation: 5000 JPY at 0.0345 = 172.50 BRL
+// (17250 minor); -12.345 KWD at 15.80 = -195.051 BRL, rounded to -19505 minor.
+require_once dirname(__DIR__, 5) . '/lib/base.php';
+\OC_App::loadApp('librefinance');
+$scaleDb = \OC::$server->get(IDBConnection::class);
+$scaleWriter = \OC::$server->get(WriteService::class);
+$scaleLedger = \OC::$server->get(LedgerService::class);
+\OC::$server->get(IUserSession::class)->setUser(\OC::$server->get(IUserManager::class)->get($owner));
+$scaleAccount = static function (string $code, string $currency) use ($scaleWriter, $scaleDb, $spaceId): int {
+    $scaleWriter->insert('lf_accounts', ['space_id' => $spaceId, 'code' => $code,
+        'name' => 'Synthetic ' . $currency . ' account', 'class' => 'asset',
+        'currency' => $currency, 'is_bank' => 0, 'active' => 1]);
+    return (int)$scaleDb->lastInsertId('*PREFIX*lf_accounts');
+};
+$scaleQuote = static function (string $source, string $rate) use ($scaleWriter, $scaleDb, $spaceId, $owner, $tag): int {
+    $ref = 'synthetic-scale-' . $source . '-' . $tag;
+    $quote = new RateQuote($spaceId, $source, 'BRL', $rate, '2026-01-10', 'manual', $ref);
+    $scaleWriter->insert('lf_fx_rates', [
+        'space_id' => $spaceId, 'metadata_version' => 1, 'source_currency' => $source,
+        'target_currency' => 'BRL', 'source_precision' => $quote->sourcePrecision,
+        'target_precision' => $quote->targetPrecision, 'rate' => $quote->rate,
+        'effective_on' => $quote->effectiveOn, 'source_type' => 'manual', 'source_ref' => $ref,
+        'fingerprint' => $quote->fingerprint(), 'created_by' => $owner, 'created_at' => time(),
+    ]);
+    return (int)$scaleDb->lastInsertId('*PREFIX*lf_fx_rates');
+};
+$jpyAccount = $scaleAccount('JPY-' . strtoupper($tag), 'JPY');
+$kwdAccount = $scaleAccount('KWD-' . strtoupper($tag), 'KWD');
+$jpyRate = $scaleQuote('JPY', '0.0345');
+$kwdRate = $scaleQuote('KWD', '15.80');
+$scaleLedger->postJournal($spaceId, '2026-11-20', 'Synthetic JPY scale control', 'scale:' . $tag . ':jpy', [
+    ['accountId' => $jpyAccount, 'functionalMinor' => 17250, 'kind' => 'conversion',
+        'originalCurrency' => 'JPY', 'originalScale' => 0, 'originalMinor' => 5000, 'rateId' => $jpyRate],
+    ['accountId' => $accounts['4000'], 'functionalMinor' => -17250, 'kind' => 'conversion'],
+]);
+$scaleLedger->postJournal($spaceId, '2026-11-21', 'Synthetic KWD scale control', 'scale:' . $tag . ':kwd', [
+    ['accountId' => $kwdAccount, 'functionalMinor' => -19505, 'kind' => 'conversion',
+        'originalCurrency' => 'KWD', 'originalScale' => 3, 'originalMinor' => -12345, 'rateId' => $kwdRate],
+    ['accountId' => $accounts['5000'], 'functionalMinor' => 19505, 'kind' => 'conversion'],
+]);
+$scaleTrial = $t->checkModule('trial balance separates account scale from book-currency balance',
+    $owner, $reportApp, 'GET', $base . '/trial-balance?through=2026-12-31&accountClass=asset', null, 200);
+$scaleRows = [];
+foreach ($scaleTrial['accounts'] ?? [] as $row) { $scaleRows[(int)$row['id']] = $row; }
+$t->record('JPY account is scale 0 and KWD account is scale 3 beside exact BRL minor balances',
+    ($scaleRows[$jpyAccount]['currency'] ?? null) === 'JPY'
+    && ($scaleRows[$jpyAccount]['currencyPrecision'] ?? null) === 0
+    && ($scaleRows[$jpyAccount]['balanceMinor'] ?? null) === 17250
+    && ($scaleRows[$kwdAccount]['currency'] ?? null) === 'KWD'
+    && ($scaleRows[$kwdAccount]['currencyPrecision'] ?? null) === 3
+    && ($scaleRows[$kwdAccount]['balanceMinor'] ?? null) === -19505
+    && ($scaleRows[$jpyAccount]['balanceCurrency'] ?? null) === 'BRL'
+    && ($scaleRows[$jpyAccount]['balanceCurrencyPrecision'] ?? null) === 2
+    && ($scaleRows[$kwdAccount]['balanceCurrency'] ?? null) === 'BRL'
+    && ($scaleRows[$accounts['1000']]['currencyPrecision'] ?? null) === 2
+    && ($scaleRows[$accounts['1000']]['balanceMinor'] ?? null) === 10400,
+    'JPY 5000 -> BRL 17250; KWD -12.345 -> BRL -19505; unlike units never summed');
+$t->checkModule('typed non-bank accounts leave the realized cash flow unchanged',
+    $owner, $reportApp, 'GET', $base . '/cash-flow?from=2026-11-01&through=2026-12-31', null, 200,
+    static fn(array $v): bool => $v['closingMinor'] === 15700 && $v['currencyPrecision'] === 2);
 $t->check('disable reports in this space',
     $owner, 'PUT', $base . '/modules/' . $reportApp,
     ['enabled' => false], 200);
