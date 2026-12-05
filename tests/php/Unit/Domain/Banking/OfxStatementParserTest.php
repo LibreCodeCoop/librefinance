@@ -8,6 +8,7 @@ declare(strict_types=1);
 namespace OCA\LibreFinance\Tests\Unit\Domain\Banking;
 
 use DomainException;
+use OCA\LibreFinance\Domain\Banking\BankingService;
 use OCA\LibreFinance\Domain\Banking\OfxStatementParser;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -182,6 +183,124 @@ OFX;
         self::assertSame(['date' => '2026-11-22', 'amount_minor' => 0, 'currency' => 'BRL'], $statement['ledgerBalance']);
         self::assertNull($statement['availableBalance']);
         self::assertSame(105, $statement['rows'][0]['amount_minor']);
+    }
+
+    public function testParsesZeroAndThreeDecimalStoredPrecision(): void {
+        $jpy = str_replace(['<CURDEF>BRL', '-25.90', '150,00'], ['<CURDEF>JPY', '-2590', '150'], self::SGML);
+        $rows = OfxStatementParser::parse($jpy, 0)['rows'];
+        self::assertSame([-2590, 150], array_column($rows, 'amount_minor'));
+
+        $kwd = str_replace(['<CURDEF>BRL', '-25.90', '150,00'], ['<CURDEF>KWD', '-25.905', '150,5'], self::SGML);
+        $rows = OfxStatementParser::parse($kwd, 3)['rows'];
+        self::assertSame([-25905, 150500], array_column($rows, 'amount_minor'));
+    }
+
+    public function testCurrencyMismatchIsDiagnosedBeforeAmountScale(): void {
+        $brl = str_replace('-25.90', '-9.35', self::SGML);
+        try {
+            OfxStatementParser::parse($brl, 0, 'JPY');
+            self::fail('A BRL statement must not be accepted for a JPY account.');
+        } catch (DomainException $e) {
+            self::assertSame('bank_import_currency_mismatch', $e->getMessage());
+        }
+        // Control: a matching-currency scale violation stays a malformed amount.
+        $jpy = str_replace(['<CURDEF>BRL', '-25.90'], ['<CURDEF>JPY', '-9.35'], self::SGML);
+        try {
+            OfxStatementParser::parse($jpy, 0, 'JPY');
+            self::fail('A fractional JPY amount must be rejected.');
+        } catch (DomainException $e) {
+            self::assertSame('invalid_ofx_amount', $e->getPrevious()?->getMessage() ?? $e->getMessage());
+        }
+    }
+
+    /** @return array<string,mixed> */
+    private static function parseCsvStatement(string $csv, string $currency): array {
+        $method = new \ReflectionMethod(BankingService::class, 'parseStatement');
+        return $method->invoke(null, $csv, 'csv', '', $currency);
+    }
+
+    public function testCsvUsesStoredPrecisionForZeroTwoAndThreeDecimals(): void {
+        $header = "id,date,amount,description\n";
+        $cases = [
+            'JPY' => ['-2590,150', [-2590, 150]],
+            'BRL' => ['-25.90,150.5', [-2590, 15050]],
+            'KWD' => ['-25.905,150.5', [-25905, 150500]],
+        ];
+        foreach ($cases as $currency => [$amounts, $expected]) {
+            [$first, $second] = explode(',', $amounts, 2);
+            $csv = $header . "a,2026-11-20,$first,Synthetic one\nb,2026-11-21,$second,Synthetic two\n";
+            $rows = self::parseCsvStatement($csv, $currency)['rows'];
+            self::assertSame($expected, array_column($rows, 'amount_minor'), $currency);
+        }
+    }
+
+    public function testCsvAndOfxAcceptExactMaximumAtEveryScale(): void {
+        $header = "id,date,amount,description\n";
+        $cases = [
+            'JPY' => [0, '10000000000', 10000000000],
+            'JPY ' => [0, '9000000000000', 9000000000000],
+            'BRL' => [2, '90000000000.00', 9000000000000],
+            'KWD' => [3, '-9000000000.000', -9000000000000],
+        ];
+        foreach ($cases as $label => [$precision, $amount, $expected]) {
+            $currency = trim($label);
+            $csv = $header . "a,2026-11-20,$amount,Synthetic row\n";
+            self::assertSame([$expected], array_column(self::parseCsvStatement($csv, $currency)['rows'], 'amount_minor'), $label);
+            $ofx = str_replace(['<CURDEF>BRL', '-25.90', '150,00'], ['<CURDEF>' . $currency, $amount, '1'], self::SGML);
+            self::assertSame($expected, OfxStatementParser::parse($ofx, $precision, $currency)['rows'][0]['amount_minor'], $label);
+        }
+    }
+
+    public function testOfxRejectsOneMinorUnitAboveMaximum(): void {
+        $ofx = str_replace(['<CURDEF>BRL', '-25.90', '150,00'], ['<CURDEF>JPY', '9000000000001', '1'], self::SGML);
+        $this->expectException(DomainException::class);
+        $this->expectExceptionMessage('invalid_ofx_amount');
+        OfxStatementParser::parse($ofx, 0, 'JPY');
+    }
+
+    public static function csvScaleViolations(): array {
+        return [
+            'zero-decimal fraction' => ['JPY', '25.5'],
+            'two-decimal third digit' => ['BRL', '25.901'],
+            'three-decimal fourth digit' => ['KWD', '25.9001'],
+            'two-decimal overflow' => ['BRL', '100000000000.00'],
+            'three-decimal overflow' => ['KWD', '9000000000.001'],
+            'zero-decimal overflow' => ['JPY', '9000000000001'],
+            'unsupported currency' => ['XXX', '1.00'],
+        ];
+    }
+
+    #[DataProvider('csvScaleViolations')]
+    public function testCsvRejectsScaleViolationsAndUnsupportedCurrency(string $currency, string $amount): void {
+        $this->expectException(DomainException::class);
+        self::parseCsvStatement("id,date,amount,description\na,2026-11-20,$amount,Synthetic row\n", $currency);
+    }
+
+    public static function scaleViolations(): array {
+        return [
+            'zero-decimal fraction' => [str_replace('-25.90', '-25.5', self::SGML), 0, 'invalid_ofx_amount'],
+            'two-decimal third digit' => [str_replace('-25.90', '-25.901', self::SGML), 2, 'invalid_ofx_amount'],
+            'three-decimal fourth digit' => [str_replace('-25.90', '-25.9001', self::SGML), 3, 'invalid_ofx_amount'],
+            'unsupported scale' => [self::SGML, 4, 'unsupported_currency_precision'],
+            'negative scale' => [self::SGML, -1, 'unsupported_currency_precision'],
+            'three-decimal overflow' => [str_replace('-25.90', '9000000000.001', self::SGML), 3, 'invalid_ofx_amount'],
+        ];
+    }
+
+    #[DataProvider('scaleViolations')]
+    public function testRejectsScaleViolations(string $statement, int $precision, string $error): void {
+        $this->expectException(DomainException::class);
+        $this->expectExceptionMessageMatches('/\A' . preg_quote($error, '/') . '\z/');
+        OfxStatementParser::parse($statement, $precision);
+    }
+
+    public function testBalanceCurrencyMustMatchExplicitPrecision(): void {
+        $balance = '<LEDGERBAL><BALAMT>100</BALAMT><DTASOF>20261130</DTASOF></LEDGERBAL></STMTRS>';
+        $jpy = str_replace(['</STMTRS>', '<CURDEF>BRL'], [$balance, '<CURDEF>JPY'], self::XML);
+        self::assertSame(100, OfxStatementParser::parse(str_replace('1.05', '105', $jpy), 0)['ledgerBalance']['amount_minor']);
+        $this->expectException(DomainException::class);
+        $this->expectExceptionMessage('invalid_ofx_currency');
+        OfxStatementParser::parse(str_replace('1.05', '105', $jpy), 2);
     }
 
     public static function invalidBalanceAndPeriodStatements(): array {
