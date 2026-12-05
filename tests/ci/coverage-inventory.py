@@ -10,10 +10,11 @@ import xml.etree.ElementTree as ET
 ROOT = Path(__file__).resolve().parents[2]
 manifest = ET.parse(ROOT / "appinfo/info.xml").getroot()
 routes = json.loads((ROOT / "tests/ci/routes-expected.json").read_text())
-openapi = json.loads((ROOT / "openapi.json").read_text())
+openapi = json.loads((ROOT / "openapi-full.json").read_text())
 version = manifest.findtext("version")
-if version != openapi["info"]["version"]:
-    raise SystemExit("Manifest and OpenAPI versions disagree")
+# The official extractor versions its document independently of the app.
+if manifest.findtext("id") + "-full" != openapi["info"]["title"]:
+    raise SystemExit("Manifest and OpenAPI application identifiers disagree")
 methods = {"get", "post", "put", "patch", "delete", "head", "options", "trace"}
 operations = sum(len(methods.intersection(path)) for path in openapi["paths"].values())
 core_api_routes = sum("/api/" in row["path"] for row in routes["librefinance"])
