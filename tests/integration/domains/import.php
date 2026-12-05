@@ -322,6 +322,17 @@ $bankSnapshots = $t->checkModule('read bank snapshots with masked account number
 $t->record('account number is not disclosed by any snapshot JSON property',
     !str_contains(json_encode($bankSnapshots, JSON_THROW_ON_ERROR), '00001234-56'),
     'only masked account suffix returned');
+$t->record('bank snapshots expose stored currency scale and stay diagnostic',
+    ($bankSnapshots['accounts'][0]['currency'] ?? null) === 'BRL'
+    && $bankSnapshots['accounts'][0]['currencyPrecision'] === 2
+    && $bankSnapshots['accounts'][0]['sourceCurrency'] === 'BRL'
+    && $bankSnapshots['accounts'][0]['currencyScaleVerified'] === true
+    && $bankSnapshots['accounts'][0]['openingBalanceMinor'] === 12345
+    && $bankSnapshots['accounts'][0]['balanceReconciled'] === false
+    && $bankSnapshots['accounts'][1]['currencyPrecision'] === 2
+    && is_string($bankSnapshots['note'] ?? null)
+    && str_contains($bankSnapshots['note'], 'not qualified'),
+    'BRL scale 2 returned beside exact minor amounts');
 $t->checkModule('bank cursor does not repeat earlier source account',
     $a, $app, 'GET', $bankPath . '&afterId=99999999', null, 200,
     static fn(array $v): bool => $v['accounts'] === []);
@@ -349,6 +360,18 @@ $t->checkModule('foreign currency cannot silently turn into BRL bank balance',
     static fn(array $v): bool => $v['ready'] === false
         && $v['counts']['conflict'] === 1
         && $v['issues'][0]['reason'] === 'currency_mismatch');
+foreach (['JPY', 'KWD', 'XYZ'] as $unsupportedCurrency) {
+    $bankScaleMismatch = $bankWrongCurrency;
+    $bankScaleMismatch['accounts'][0]['sourceId'] = 'scale-' . $unsupportedCurrency;
+    $bankScaleMismatch['accounts'][0]['code'] = 'SC_' . $unsupportedCurrency . '_' . $tag;
+    $bankScaleMismatch['accounts'][0]['currency'] = $unsupportedCurrency;
+    $t->checkModule('source ' . $unsupportedCurrency . ' snapshot is withheld, not read as BRL cents',
+        $a, $app, 'POST', $base . '/preview',
+        ['exportJson' => json_encode($bankScaleMismatch, JSON_THROW_ON_ERROR)], 200,
+        static fn(array $v): bool => $v['ready'] === false
+            && $v['counts']['conflict'] === 1
+            && $v['issues'][0]['reason'] === 'currency_mismatch');
+}
 $bankCollision = $bankFixture;
 $bankCollision['source']['companyId'] = 'collision-' . $tag;
 $bankCollision['accounts'] = [$bankCollision['accounts'][1]];

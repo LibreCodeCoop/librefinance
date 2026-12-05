@@ -181,6 +181,9 @@ namespace OCA\LibreFinance;
  * @psalm-type LibreFinanceReportProfitLoss = array{
  *     from: string,
  *     through: string,
+ *     currency: string,
+ *     currencyPrecision: ?int,
+ *     currencyMetadataVersion: int,
  *     revenueMinor: int,
  *     expenseMinor: int,
  *     resultMinor: int,
@@ -192,7 +195,11 @@ namespace OCA\LibreFinance;
  *     name: string,
  *     class: string,
  *     currency: string,
+ *     currencyPrecision: ?int,
+ *     currencyMetadataVersion: int,
  *     balanceMinor: int,
+ *     balanceCurrency: string,
+ *     balanceCurrencyPrecision: ?int,
  * }
  *
  * @psalm-type LibreFinanceReportTrialBalance = array{
@@ -210,6 +217,8 @@ namespace OCA\LibreFinance;
  *     from: string,
  *     through: string,
  *     currency: string,
+ *     currencyPrecision: ?int,
+ *     currencyMetadataVersion: int,
  *     bankAccountId: int,
  *     openingMinor: int,
  *     months: list<LibreFinanceReportCashFlowMonth>,
@@ -358,6 +367,10 @@ namespace OCA\LibreFinance;
  *     code: ?string,
  *     name: ?string,
  *     currency: ?string,
+ *     currencyPrecision: ?int,
+ *     currencyMetadataVersion: ?int,
+ *     sourceCurrency: ?string,
+ *     currencyScaleVerified: bool,
  *     active: ?bool,
  *     kind: ?string,
  *     bankName: ?string,
@@ -378,6 +391,7 @@ namespace OCA\LibreFinance;
  *     nextAfterId: ?int,
  *     sourceInventoryVerified: bool,
  *     balanceReconciled: bool,
+ *     note: string,
  * }
  *
  * @psalm-type LibreFinanceImportRecord = array{

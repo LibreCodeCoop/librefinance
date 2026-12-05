@@ -350,6 +350,9 @@ final class ObligationService {
             if (!in_array($obligation['status'], ['open', 'partial'], true)) {
                 throw new DomainException('obligation_closed');
             }
+            if ((string)$obligation['currency'] !== $this->finance->currency($spaceId, self::MODULE)) {
+                throw new DomainException('obligation_currency_mismatch');
+            }
             $newPaid = (int)$obligation['paid_minor'] + $amountMinor;
             if ($newPaid > (int)$obligation['amount_minor']) {
                 throw new DomainException('amount_exceeds_balance');
@@ -418,6 +421,11 @@ final class ObligationService {
             }
             if ($this->invoiceIdForObligation($spaceId, $id) !== null) {
                 throw new DomainException('invoice_payment_via_allocation');
+            }
+            $bankCurrency = $this->finance->requireBankAccount($spaceId, self::MODULE, $bankId);
+            if ((string)$obligation['currency'] !== $bankCurrency
+                || $bankCurrency !== $this->finance->currency($spaceId, self::MODULE)) {
+                throw new DomainException('payment_currency_mismatch');
             }
             $signed = $obligation['kind'] === 'receivable' ? $amountMinor : -$amountMinor;
             $this->finance->journalContainsBankPosting($spaceId, self::MODULE,
