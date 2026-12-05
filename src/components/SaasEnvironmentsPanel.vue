@@ -3,7 +3,7 @@ SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
 SPDX-License-Identifier: AGPL-3.0-or-later
 -->
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { t } from '@nextcloud/l10n'
 import axios from '@nextcloud/axios'
 import { generateUrl } from '@nextcloud/router'
@@ -38,6 +38,16 @@ const withCompany = ref(false)
 const legalName = ref('')
 const companyCountry = ref('BR')
 const companyTaxId = ref('')
+const w = inject('lfWorkspace', null)
+const currency = ref('BRL')
+// Only currencies qualified by the server are offered; it re-validates anyway.
+const currencyOptions = computed(() => (w?.creatableCurrencies?.value ?? [])
+  .map(c => ({ value: c.code, label: c.code })))
+watch(currencyOptions, options => {
+  if (options.length && !options.some(o => o.value === currency.value)) {
+    currency.value = options[0].value
+  }
+}, { immediate: true })
 const pending = ref(null)
 const creating = ref(false)
 const claims = createWorkspaceClaimKeys()
@@ -114,6 +124,7 @@ watch(selectedId, () => {
   name.value = ''
   ownerUid.value = ''
   kind.value = 'organization'
+  currency.value = currencyOptions.value[0]?.value ?? 'BRL'
   withCompany.value = false
   legalName.value = ''
   companyCountry.value = 'BR'
@@ -185,7 +196,7 @@ function reviewNewWorkspace() {
     name: name.value.trim(),
     ownerUid: ownerUid.value.trim(),
     kind: kind.value,
-    currency: 'BRL',
+    currency: currency.value,
     color: '#64748B',
     ...(withCompany.value && kind.value === 'organization' ? {
       legalName: legalName.value.trim(),
@@ -228,6 +239,7 @@ async function createWorkspace() {
     name.value = ''
     ownerUid.value = ''
     kind.value = 'organization'
+    currency.value = currencyOptions.value[0]?.value ?? 'BRL'
     withCompany.value = false
     legalName.value = ''
     companyCountry.value = 'BR'
@@ -335,6 +347,12 @@ onBeforeUnmount(() => {
             required maxlength="64" />
           <LfSelect id="lf-saas-new-kind" v-model="kind"
             :label="t('librefinance', 'Workspace type')" :options="kindOptions" />
+          <template v-if="currencyOptions.length">
+            <LfSelect id="lf-saas-new-currency" v-model="currency"
+              :label="t('librefinance', 'Ledger currency')" :options="currencyOptions" />
+            <p class="lf-muted">
+              {{ t('librefinance', 'The currency applies to every account and entry of this new workspace and cannot be changed later.') }}</p>
+          </template>
           <NcCheckboxRadioSwitch v-if="kind==='organization'"
             v-model="withCompany" type="checkbox">
             {{ t('librefinance', 'Register a legal entity together with the new ledger') }}
@@ -366,6 +384,7 @@ onBeforeUnmount(() => {
         <p><strong>{{ t('librefinance', 'Environment:') }}</strong> {{ pending?.environmentName }}</p>
         <p><strong>{{ t('librefinance', 'Workspace:') }}</strong> {{ pending?.name }}</p>
         <p><strong>{{ t('librefinance', 'Owner:') }}</strong> {{ pending?.ownerUid }}</p>
+        <p><strong>{{ t('librefinance', 'Ledger currency') }}:</strong> {{ pending?.currency }}</p>
         <p v-if="pending?.legalName"><strong>{{ t('librefinance', 'Company:') }}</strong>
           {{ pending.legalName }} ({{ pending.companyCountry }})</p>
         <NcNoteCard v-if="workspacesError" type="error" role="alert">

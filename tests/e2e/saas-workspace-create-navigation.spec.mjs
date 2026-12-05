@@ -110,6 +110,73 @@ test('a delayed workspace creation respects a cancelled and reopened dialog', as
   }
 })
 
+test('the creation dialog offers only server-qualified currencies and submits the explicit choice', async ({ page }) => {
+  await login(page)
+  await makeSpace(page, 'personal')
+  await goToView(page, 'Gestões financeiras')
+  await page.getByRole('button', { name: 'Nova gestão', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Criar gestão financeira' })
+  const newName = 'Synthetic JPY book ' + Date.now().toString(36)
+  await dialog.getByRole('textbox', { name: 'Nome da gestão' }).fill(newName)
+  await page.locator('#lf-space-currency-new').click()
+  const options = page.getByRole('option')
+  await expect(options).toHaveText(['BRL', 'JPY', 'KWD'])
+  await options.filter({ hasText: 'JPY' }).click()
+  const posted = page.waitForRequest(request =>
+    request.method() === 'POST' && request.url().endsWith('/api/spaces'))
+  await dialog.getByRole('button', { name: 'Criar gestão independente', exact: true }).click()
+  expect((await posted).postDataJSON().currency).toBe('JPY')
+  await expect(page.locator('.lf-context-identity')).toContainText(newName)
+  if (process.env.LF_WORKSPACE_CREATE_REVIEW_CAPTURE === '1') {
+    await page.locator('.lf-context-identity').screenshot({ path: 'test-results/workspace-create-currency.png' })
+  }
+})
+
+test('managed creation submits the explicit currency, keeps it after a failure and replays the same key', async ({ page }) => {
+  await login(page)
+  await makeSpace(page, 'personal')
+  const env = { id: 'synthetic-currency-environment', name: 'Ambiente M', state: 'active', canManage: true }
+  const creates = []
+  await page.route('**/apps/librefinance/api/saas/v1/environments', route =>
+    route.fulfill({ status: 200, json: { environments: [env], nextCursor: null } }))
+  await page.route('**/apps/librefinance/api/saas/v1/environments/*/policies/effective', route =>
+    route.fulfill({ status: 200, json: { policies: [] } }))
+  await page.route('**/apps/librefinance/api/saas/v1/environments/*/workspaces', route => {
+    const request = route.request()
+    if (request.method() === 'GET') return route.fulfill({ status: 200, json: { workspaces: [] } })
+    if (request.method() !== 'POST') return route.continue()
+    creates.push(request.postDataJSON())
+    if (creates.length === 1) {
+      return route.fulfill({ status: 503, json: { error: 'synthetic_failure' } })
+    }
+    return route.fulfill({ status: 201, json: {
+      id: 911, name: 'Synthetic JPY managed', ownerUid: 'synthetic-owner',
+      kind: 'organization', environmentId: env.id,
+    } })
+  })
+  await goToView(page, 'Gestões financeiras')
+  const panel = page.locator('.lf-saas-workspaces')
+  await panel.getByRole('textbox', { name: 'Nome da gestão' }).fill('Synthetic JPY managed')
+  await panel.getByRole('textbox', { name: 'Usuário Nextcloud do proprietário' }).fill('synthetic-owner')
+  await page.locator('#lf-saas-new-currency').click()
+  await expect(page.getByRole('option')).toHaveText(['BRL', 'JPY', 'KWD'])
+  await page.getByRole('option').filter({ hasText: 'JPY' }).click()
+  await panel.getByRole('button', { name: 'Revisar criação' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Confirmar gestão financeira independente' })
+  await expect(dialog).toContainText('JPY')
+  await dialog.getByRole('button', { name: 'Criar gestão independente' }).click()
+  // Ambiguous failure: the pending JPY choice stays open for a safe retry.
+  await expect(dialog.getByRole('alert')).toBeVisible()
+  await expect(dialog).toContainText('JPY')
+  await dialog.getByRole('button', { name: 'Criar gestão independente' }).click()
+  await expect(dialog).toBeHidden()
+  expect(creates).toHaveLength(2)
+  expect(creates[0].currency).toBe('JPY')
+  expect(creates[1].currency).toBe('JPY')
+  expect(creates[1].idempotencyKey).toBe(creates[0].idempotencyKey)
+  expect(creates[0].idempotencyKey).toMatch(/^[A-Za-z0-9_-]{8,64}$/)
+})
+
 test('a delayed workspace list never advertises a false first-run state', async ({ page }) => {
   await login(page)
   const name = await makeSpace(page, 'personal')

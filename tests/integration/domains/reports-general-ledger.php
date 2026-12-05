@@ -148,4 +148,33 @@ $t->record('all 251 exported posting IDs are unique and exact balances reconcile
     count(array_unique(array_column($exportRows, 'postingId'))) === 251
     && array_reduce($exportRows, static fn(int $sum, array $r): int => $sum + (int)$r['amountMinor'], 10009) === 11507,
     '251 rows across two export pages');
+// Qualified foreign-unit books post and report in their own exact scale and
+// stay financially independent of the BRL book above.
+foreach (['JPY' => [0, 5000, 1234], 'KWD' => [3, 12345, 2001]] as $code => [$scale, $amountA, $amountB]) {
+    $fb = $t->check('create independent ' . $code . ' ledger', $a, 'POST', '/spaces',
+        ['name' => 'Synthetic ' . $code . ' ledger ' . $tag, 'kind' => 'personal', 'currency' => $code], 201);
+    $fBase = '/spaces/' . $fb['id'];
+    $fChart = $t->check('read ' . $code . ' chart', $a, 'GET', $fBase . '/accounts', null, 200);
+    $fAcc = array_column($fChart['accounts'], 'id', 'code');
+    $fCash = (int)$fAcc['1000'];
+    foreach ([[$amountA, 'a', (int)$fAcc['4000']], [$amountB, 'b', (int)$fAcc['4000']]] as [$amt, $sfx, $cr]) {
+        $t->check('post ' . $code . ' journal ' . $sfx, $a, 'POST', $fBase . '/journals',
+            ['debitId' => $fCash, 'creditId' => $cr, 'amountMinor' => $amt,
+             'date' => '2026-03-01', 'memo' => 'Synthetic ' . $code . ' ' . $sfx,
+             'externalKey' => 'gl-' . $code . ':' . $tag . ':' . $sfx], 201);
+    }
+    $total = $amountA + $amountB;
+    $t->checkModule($code . ' general ledger uses book currency, precision and exact totals', $a, $app, 'GET',
+        $fBase . '/general-ledger?accountId=' . $fCash . '&from=2026-01-01&through=2099-12-31', null, 200,
+        static fn(array $v): bool => $v['currency'] === $code && $v['currencyPrecision'] === $scale
+            && $v['openingMinor'] === '0' && $v['closingMinor'] === (string)$total && $v['rowCount'] === 2);
+    $t->checkModule($code . ' trial balance agrees with ledger', $a, $app, 'GET',
+        $fBase . '/trial-balance?through=2099-12-31', null, 200,
+        static fn(array $v): bool => (int)array_column($v['accounts'], 'balanceMinor', 'id')[$fCash] === $total);
+    $t->checkModule($code . ' outside user cannot read the foreign-unit ledger', $b, $app, 'GET',
+        $fBase . '/general-ledger?accountId=' . $fCash . '&from=2026-01-01&through=2099-12-31', null, 404);
+}
+$t->checkModule('BRL book is unchanged by foreign-unit books', $a, $app, 'GET', $reportPath, null, 200,
+    static fn(array $v): bool => $v['currency'] === 'BRL' && $v['currencyPrecision'] === 2
+        && $v['openingMinor'] === '10009' && $v['closingMinor'] === '11507' && $v['rowCount'] === 251);
 $t->finish();

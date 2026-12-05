@@ -162,3 +162,47 @@ test('multi-leg journals display the full functional total and every account', a
   await expect(recent.locator('.lf-activity-value')).toContainText('120,00')
   await page.unrouteAll({ behavior: 'wait' })
 })
+
+// Real servers books, no response substitution: every enabled currency is
+// created, posted to, displayed and reported at its own exact scale.
+for (const [code, amountMinor, shown, scale] of [
+  ['JPY', 5000, /(?:¥|JPY)\s*5[.,]000/, 0],
+  ['KWD', 12345, /KWD\s*12[.,]345/, 3],
+]) {
+  test('a real ' + code + ' book posts, displays and reports in its own precision', async ({ page }) => {
+    test.setTimeout(120_000)
+    await login(page)
+    const headers = { requesttoken: await page.evaluate(() => OC.requestToken) }
+    const root = '/index.php/apps/librefinance/api'
+    const created = await page.request.post(root + '/spaces', { headers, data: {
+      name: 'Synthetic ' + code + ' smoke ' + Date.now().toString(36), kind: 'personal', currency: code,
+    } })
+    expect(created.status()).toBe(201)
+    const spaceId = (await created.json()).id
+    const chart = (await (await page.request.get(root + '/spaces/' + spaceId + '/accounts', { headers })).json()).accounts
+    for (const row of chart) {
+      expect(row.currency).toBe(code)
+      expect(row.currencyPrecision).toBe(scale)
+    }
+    const cash = chart.find(row => row.code === '1000')
+    const posted = await page.request.post(root + '/spaces/' + spaceId + '/journals', { headers, data: {
+      debitId: cash.id, creditId: chart.find(row => row.code === '4000').id, amountMinor,
+      date: new Date().toISOString().slice(0, 10), memo: 'Synthetic ' + code + ' smoke',
+      externalKey: 'currency-smoke-' + code + '-' + spaceId,
+    } })
+    expect(posted.status()).toBe(201)
+    await page.goto('/index.php/apps/librefinance/?spaceId=' + spaceId + '&view=accounts')
+    await expect(page.getByRole('row').filter({ has: page.getByText('1000', { exact: true }) })
+      .locator('.lf-numeric')).toContainText(shown)
+    if (process.env.LF_CURRENCY_CONTEXT_REVIEW_CAPTURE === '1') {
+      await page.screenshot({ path: 'test-results/currency-real-' + code.toLowerCase() + '.png' })
+    }
+    const ledger = await page.request.get(root + '/spaces/' + spaceId + '/general-ledger?accountId='
+      + cash.id + '&from=2000-01-01&through=2099-12-31', { headers })
+    expect(ledger.status()).toBe(200)
+    const report = await ledger.json()
+    expect(report.currency).toBe(code)
+    expect(report.currencyPrecision).toBe(scale)
+    expect(report.closingMinor).toBe(String(amountMinor))
+  })
+}
