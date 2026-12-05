@@ -47,6 +47,12 @@ async function generateNative(version) {
     // projection of selected controllers. Output stays in scratch storage.
     execFileSync('php', ['vendor-bin/openapi-extractor/vendor/bin/generate-spec',
       '.', output, '--openapi-version', version], { stdio: 'inherit' })
+    if (version === '3.0.3') {
+      for (const name of ['openapi.json', 'openapi-administration.json', 'openapi-full.json']) {
+        assert(readFileSync(join(directory, name)).equals(readFileSync(name)),
+          name + ': generated specification is stale; run composer openapi')
+      }
+    }
     const standard = await Parser.validate(output)
     const administration = await Parser.validate(join(directory, 'openapi-administration.json'))
     const full = await Parser.validate(join(directory, 'openapi-full.json'))
@@ -59,15 +65,10 @@ async function generateNative(version) {
     rmSync(directory, { recursive: true, force: true })
   }
 }
-const native31 = await generateNative('3.1.0')
 const native30 = await generateNative('3.0.3')
-const legacySpec = JSON.parse(readFileSync('openapi.json', 'utf8'))
-assert.deepEqual(operationKeys(legacySpec, /^\/librefinance/).map(key =>
-  key.replace(' /api/', ' /apps/librefinance/api/')).sort(), expectedKeys, 'legacy and native route inventories agree')
-console.log('Strict native full application: ' + expectedKeys.length + ' operations in both dialects')
+console.log('Strict native full application: ' + expectedKeys.length + ' operations (OpenAPI 3.0.3)')
 {
-  const native = native31.standard
-  const legacy = JSON.parse(readFileSync('openapi.json', 'utf8'))
+  const native = native30.standard
   const routes = JSON.parse(readFileSync('tests/ci/routes-expected.json', 'utf8'))
     .librefinance.filter(route => route.route.startsWith('librefinance.ratehistory.'))
   const methods = ['get', 'post', 'put', 'patch', 'delete']
@@ -91,28 +92,27 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     const key = route.request + ' ' + route.path
     const op = operations.find(([name]) => name === key)[1]
     const action = route.route.split('.').at(-1)
-    const old = legacy.paths[route.path.replace(/^\/apps/, '')][route.request.toLowerCase()]
-    // The official extractor adds OCS-APIRequest; it is not silently
-    // treated as legacy parity. Pin this known difference until #188.
+    // Assert the actual native header and authentication conventions.
     const header = op.parameters.filter(p => p.in === 'header')
     assert.deepEqual(header.map(p => [p.name, p.required, p.schema.type]),
       [['OCS-APIRequest', true, 'boolean']], key)
-    assert(!old.parameters.some(p => p.in === 'header'), key)
     assert.deepEqual(op.security, [{ bearer_auth: [] }, { basic_auth: [] }], key)
-    assert.deepEqual(old.security, [{ NextcloudAppPassword: [] }], key)
     const contract = parameters => parameters.filter(p => p.in !== 'header')
       .map(p => [p.in + ':' + p.name, p.schema.type, Boolean(p.required)])
       .sort((a, b) => a[0].localeCompare(b[0]))
-    const expected = contract(old.parameters)
-    if (action === 'preview') {
-      const amount = expected.find(p => p[0] === 'query:sourceMinor')
-      assert.equal(amount[2], true)
-      amount[2] = false // PHP default; missing value is rejected by the HTTP service.
+    const parameters = {
+      index: [['path:spaceId', 'integer', true], ['query:afterId', 'integer', false],
+        ['query:sourceCurrency', 'string', false], ['query:targetCurrency', 'string', false],
+        ['query:asOf', 'string', false], ['query:sourceType', 'string', false]],
+      record: [['path:spaceId', 'integer', true]],
+      preview: [['path:spaceId', 'integer', true], ['path:rateId', 'integer', true],
+        ['query:sourceMinor', 'string', false], ['query:sourceCurrency', 'string', false],
+        ['query:targetCurrency', 'string', false], ['query:asOf', 'string', false],
+        ['query:sourceType', 'string', false]],
     }
+    const expected = parameters[action].sort((a, b) => a[0].localeCompare(b[0]))
     assert.deepEqual(contract(op.parameters), expected, key)
     assert.deepEqual(Object.keys(op.responses).sort(), ['200', '401', '403', '404', '409', '422'], key)
-    assert.deepEqual(Object.keys(old.responses).sort(),
-      [action === 'record' ? '201' : '200', '403', '404', '409', '422'], key)
     const schema = op.responses['200'].content['application/json'].schema
     assert.equal(schema.type, 'object', key)
     for (const field of responseFields[action]) {
@@ -120,11 +120,10 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     }
     if (action === 'record') {
       const body = op.requestBody.content['application/json'].schema
-      assert.deepEqual([...body.required].sort(),
-        [...old.requestBody.content['application/json'].schema.required].sort(), key)
+      const fields = ['sourceCurrency', 'targetCurrency', 'rate', 'effectiveOn', 'sourceType', 'sourceRef']
+      assert.deepEqual([...body.required].sort(), fields.sort(), key)
       assert.deepEqual(Object.fromEntries(Object.entries(body.properties).map(([name, p]) => [name, p.type])),
-        Object.fromEntries(Object.entries(old.requestBody.content['application/json'].schema.properties)
-          .map(([name, p]) => [name, p.type])), key)
+        Object.fromEntries(fields.map(name => [name, 'string'])), key)
       assert.equal(body.properties.rate.type, 'string')
     }
     if (action === 'preview') {
@@ -138,8 +137,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
 
 // Bank, report, saved-report, import and inventory contract checks (#186).
 {
-  const native = native31.standard
-  const legacy = JSON.parse(readFileSync('openapi.json', 'utf8'))
+  const native = native30.standard
   const prefixes = ['banking', 'import', 'inventory', 'report', 'savedreport']
     .map(name => 'librefinance.' + name + '.')
   const routes = JSON.parse(readFileSync('tests/ci/routes-expected.json', 'utf8'))
@@ -224,10 +222,6 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     const key = keyOf(route)
     const op = operations.get(key)
     const [success, errors, fields, parameters, body] = contracts[route.route]
-    // The complete legacy specification still describes this exact operation.
-    const old = legacy.paths[route.path.replace(/^\/apps/, '')]?.[route.request.toLowerCase()]
-    assert(old, key + ': legacy operation missing')
-    assert.deepEqual(old.security, [{ NextcloudAppPassword: [] }], key)
     // Known extractor convention, as in the rate-history pilot.
     const header = op.parameters.filter(p => p.in === 'header')
     assert.deepEqual(header.map(p => [p.name, p.required, p.schema.type]),
@@ -345,45 +339,9 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   const preview = schemaOf('POST ' + base + 'imports/preview')
   const precision = preview.properties.currencyPrecision
   assert(preview.required.includes('currencyPrecision'))
-  // The locked extractor emits `nullable: true` beside the type even in 3.1 mode, which is
-  // not 3.1 null support. The 3.1 null alternative is therefore not claimed here: the
-  // generated 3.1 schema is asserted unmodified, as an integer, and the null contract is
-  // asserted on the generated 3.0.3 schema below.
-  const types31 = Array.isArray(precision.type) ? precision.type : [precision.type]
-  assert(types31.includes('integer'), 'statement preview currencyPrecision is integer-typed in OpenAPI 3.1')
-  assert(!types31.includes('string'), 'a string precision does not conform')
-  // `nullable` is not OpenAPI 3.1 null support, so no 3.1 null claim is derived from it.
-  // Only a real `null` type member would be one; if the generated schema has it, it is
-  // still integer-typed (checked above). The null contract is asserted for 3.0.3 below.
-  // Real 3.1 null acceptance: a `null` member of a type array, or an anyOf/oneOf branch of
-  // type null. `nullable: true` is deliberately not counted.
-  const typeList = schema => (Array.isArray(schema.type) ? schema.type : [schema.type])
-  const branches31 = schema => [...(schema.anyOf ?? []), ...(schema.oneOf ?? [])]
-  const acceptsNull31 = schema => typeList(schema).includes('null')
-    || branches31(schema).some(branch => acceptsNull31(branch))
-  const hasType31 = (schema, type) => typeList(schema).includes(type)
-    || branches31(schema).some(branch => hasType31(branch, type))
-  assert(acceptsNull31({ type: ['integer', 'null'] }), 'self-check: type array accepts null')
-  assert(acceptsNull31({ anyOf: [{ type: 'integer' }, { type: 'null' }] }), 'self-check: anyOf null accepts null')
-  assert(!acceptsNull31({ type: 'integer', nullable: true }), 'self-check: nullable-only rejects null in 3.1')
-  assert(!acceptsNull31({ type: 'integer' }), 'self-check: bare integer rejects null in 3.1')
-  assert(hasType31(precision, 'integer') && !hasType31(precision, 'string'),
-    'statement preview currencyPrecision stays integer-typed: ' + JSON.stringify(precision))
-  // The 3.1 native pilot has not yet qualified null semantics. The
-  // extractor must not be required to preserve a known incompatible shape.
-  // The strict, actual 3.0.3 nullable field assertion below remains required.
-  if (!acceptsNull31(precision)) {
-    console.warn('UNPROVEN native OpenAPI 3.1: banking preview currencyPrecision does not accept null; native cutover requires extractor parity')
-  }
-  // The 3.0.3 dialect expresses the null contract with `nullable: true`.
-  const previewPath = Object.keys(native30.standard.paths)
-    .find(path => path.replace(/^\/index\.php/, '') === base + 'imports/preview')
-  const preview30 = native30.standard.paths[previewPath].post.responses['200']
-    .content['application/json'].schema
-  assert(preview30.required.includes('currencyPrecision'))
-  assert(preview30.properties.currencyPrecision.type === 'integer'
-    && preview30.properties.currencyPrecision.nullable === true,
-  'statement preview reports unknown historical currency precision as null in OpenAPI 3.0')
+  assert.equal(precision.type, 'integer')
+  assert.equal(precision.nullable, true,
+    'statement preview reports unknown historical currency precision as null')
   for (const name of ['GET ' + base + 'general-ledger', 'GET ' + base + 'general-ledger/export']) {
     const busy = operations.get(name).responses['429']
     assert.equal(busy.headers['Retry-After'].schema.type, 'string', name)
@@ -397,8 +355,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
 
 // Ledger, account and organizational dimension contract checks (#184, #167).
 {
-  const native = native31.full
-  const legacy = JSON.parse(readFileSync('openapi.json', 'utf8'))
+  const native = native30.full
   const allRoutes = JSON.parse(readFileSync('tests/ci/routes-expected.json', 'utf8')).librefinance
   const routes = allRoutes.filter(route => ledgerGroupPrefixes.some(prefix => route.route.startsWith(prefix)))
   const methods = ['get', 'post', 'put', 'patch', 'delete']
@@ -560,7 +517,6 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   assert.deepEqual(Object.keys(contracts).sort(), routes.map(route => route.route).sort())
 
   const sorted = list => [...list].sort((a, b) => a[0].localeCompare(b[0]))
-  let legacyCompared = 0
   for (const route of routes) {
     const key = keyOf(route)
     const op = operations.get(key)
@@ -623,15 +579,8 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
         }
       }
     }
-    // Compare with the complete legacy specification where it describes the
-    // operation; it is never modified here.
-    const old = legacy.paths[route.path.replace(/^\/apps/, '')]?.[route.request.toLowerCase()]
-    if (old) {
-      ++legacyCompared
-      assert(old.responses[success], key + ': legacy success status')
-      const legacyPath = old.parameters.filter(p => p.in === 'path').map(p => p.name).sort()
-      assert.deepEqual(op.parameters.filter(p => p.in === 'path').map(p => p.name).sort(), legacyPath, key)
-    }
+    const pathNames = [...route.path.matchAll(/\{([^}]+)\}/g)].map(m => m[1]).sort()
+    assert.deepEqual(op.parameters.filter(p => p.in === 'path').map(p => p.name).sort(), pathNames, key)
   }
 
   const schemaOf = (name, status = '200') =>
@@ -700,14 +649,13 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     assert(operations.get(name).responses['200'] && !operations.get(name).responses['201'], name)
   }
   console.log('Strict native OpenAPI ledger group: 20 account, journal, activity, movement, transfer and payment-method operations verified ('
-    + legacyCompared + ' compared with the legacy specification, ' + excluded.length + ' HTML route excluded)')
+    + excluded.length + ' HTML route excluded)')
 }
 
 // Workspace authority, catalogue, SaaS and governance contract checks (#187).
 {
-  const native = native31.standard
-  const admin = native31.administration
-  const legacy = JSON.parse(readFileSync('openapi.json', 'utf8'))
+  const native = native30.standard
+  const admin = native30.administration
   const routes = group187Routes
   const methods = ['get', 'post', 'put', 'patch', 'delete']
   const collect = spec => new Map(Object.entries(spec.paths).flatMap(([path, item]) =>
@@ -877,10 +825,6 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     const [success, errorText, fieldText, parameterText, bodyText] = contracts[route.route]
     const errors = list(errorText)
     const binary = fieldText === null
-    // The complete legacy specification still describes this exact operation.
-    const old = legacy.paths[route.path.replace(/^\/apps/, '')]?.[route.request.toLowerCase()]
-    assert(old, key + ': legacy operation missing')
-    assert.deepEqual(old.security, [{ NextcloudAppPassword: [] }], key)
     // Known extractor convention, as in the previous groups.
     const header = (op.parameters ?? []).filter(p => p.in === 'header')
     // Binary logo reads are #[NoCSRFRequired] (plain browser image requests),
@@ -1016,7 +960,6 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   // The extractor emits `nullable: true` for nullable values. That keyword is only
   // valid in OpenAPI 3.0, so this group is extracted and asserted in that dialect.
   assert.equal(native.openapi, '3.0.3', 'invoicing group is extracted as OpenAPI 3.0.3')
-  const legacy = JSON.parse(readFileSync('openapi.json', 'utf8'))
   const prefixes = ['invoice', 'obligation', 'paymentworkflow', 'tax'].map(name => 'librefinance.' + name + '.')
   const routes = JSON.parse(readFileSync('tests/ci/routes-expected.json', 'utf8'))
     .librefinance.filter(route => prefixes.some(prefix => route.route.startsWith(prefix)))
@@ -1105,25 +1048,10 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     const key = keyOf(route)
     const op = operations.get(key)
     const [success, errors, fields, parameters, body] = contracts[route.route]
-    // The complete legacy specification still describes this exact operation,
-    // with the same request names.
-    // The origin-identity lookup is newer than the legacy specification, which
-    // is intentionally left untouched until cutover: native-only operation.
-    const nativeOnly = ['librefinance.invoice.originidentities',
-      'librefinance.invoice.recordoriginidentity'].includes(route.route)
-    const old = nativeOnly ? { parameters: op.parameters.filter(p => p.in !== 'header') }
-      : legacy.paths[route.path.replace(/^\/apps/, '')]?.[route.request.toLowerCase()]
-    assert(old, key + ': legacy operation missing')
-    if (!nativeOnly) {
-      assert.deepEqual(old.security, [{ NextcloudAppPassword: [] }], key)
-      assert(Object.keys(old.responses).includes(success), key + ': legacy ' + success)
-    }
     const header = op.parameters.filter(p => p.in === 'header')
     assert.deepEqual(header.map(p => [p.name, p.required, p.schema.type]),
       [['OCS-APIRequest', true, 'boolean']], key)
     assert.deepEqual(op.security, [{ bearer_auth: [] }, { basic_auth: [] }], key)
-    const names = list => list.filter(p => p.in !== 'header').map(p => p.in + ':' + p.name).sort()
-    assert.deepEqual(names(op.parameters), names(old.parameters ?? []), key + ': request names')
     assert.deepEqual(sorted(op.parameters.filter(p => p.in !== 'header')
       .map(p => [p.name, Boolean(p.required)])), sorted(parameters), key)
     for (const p of op.parameters.filter(p => p.in === 'path')) {
@@ -1135,10 +1063,6 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       const schema = op.requestBody.content['application/json'].schema
       assert.deepEqual(sorted(Object.keys(schema.properties).map(name =>
         [name, (schema.required ?? []).includes(name)])), sorted(body), key)
-      const legacyBody = old.requestBody?.content?.['application/json']?.schema?.properties
-      if (legacyBody) {
-        assert.deepEqual(Object.keys(schema.properties).sort(), Object.keys(legacyBody).sort(), key + ': body names')
-      }
     }
     // Declared statuses only; the extractor may add 401 for authenticated routes.
     const expected = new Set([success, ...errors])
@@ -1312,7 +1236,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
 }
 
 {
-  const native = native31.standard
+  const native = native30.standard
   const base = '/index.php/apps/librefinance/api/spaces/{spaceId}/'
   const jsonSchema = (path, method, status) => native.paths[path][method].responses[status].content['application/json'].schema
   const capabilities = jsonSchema(base + 'ai/capabilities', 'get', '200')

@@ -4,7 +4,7 @@
 app_name := librefinance
 appstore_build_directory := build/artifacts
 appstore_package_name := $(appstore_build_directory)/$(app_name).tar.gz
-appstore_sources := appinfo lib templates l10n img schemas docs LICENSE LICENSES README.md SECURITY.md composer.json REUSE.toml openapi.json
+appstore_sources := appinfo lib templates l10n img schemas docs LICENSE LICENSES README.md SECURITY.md composer.json REUSE.toml openapi.json openapi-administration.json openapi-full.json
 
 # The shared LibreCode publisher builds the frontend, calls this target,
 # then signs, validates and publishes the archive. No release secrets here.

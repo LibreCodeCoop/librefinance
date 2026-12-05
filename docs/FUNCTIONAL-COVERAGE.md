@@ -44,7 +44,7 @@ production accounting, fiscal or regulatory operation by this matrix.
 | Evidence and document versioning | Partial | Core #49 / #74 | [company logo](../tests/integration/company-logo.php) demonstrates scoped file-like data, not a financial evidence lifecycle | Implement scoped Nextcloud Files evidence links, versions, immutable approved references and revocation. Verify historical references survive replacement. |
 | Restricted-funding and agreement accountability | Planned | Core #74 | No supported grant/agreement lifecycle asserted | Track restricted resources through eligible expenses, evidence, approvals, commitment release and reporting; deny cross-funding access. |
 | Source-independent import, identity and inventory diagnostics | Partial | Core #40 / #66 | [import](../tests/integration/domains/import.php), [historical schema upgrade](../tests/ci/upgrade-import.sh), [source discovery](../tests/import/discovery-inventory.php), [neutral bundle](../tests/import/interchange-bundle.php), [transport round-trip](../tests/import/interchange-roundtrip.php) | Normalized JSON supports six mapped resource families; neutral inspection and repacking preserve scoped source identities, historical links, amounts and artifact bytes without applying them. Full historical extraction, destination document/journal/attachment mapping and financial equivalence are not established. Reconcile IDs, totals, references and balances at a declared cutoff. |
-| Private API, read-only MCP and consented AI | Partial | Core #49 | [OpenAPI generator](../tests/openapi/generate.php), [MCP/AI](../tests/integration/mcp-ai.php) | Versioned complete response contracts and external interoperability, real model qualification and revocation. No AI or MCP write authority is asserted. |
+| Private API, read-only MCP and consented AI | Partial | Core #49 | [Official OpenAPI extraction](OPENAPI.md), [MCP/AI](../tests/integration/mcp-ai.php) | Versioned complete response contracts and external interoperability, real model qualification and revocation. No AI or MCP write authority is asserted. |
 | Versioned extension contracts, domain events and webhooks | Partial | Core #49 | [module integration](../tests/integration/modules.php), [SaaS module policy](../tests/e2e/saas-module-policy.spec.mjs) | Native dispatcher events after committed state changes, durable delivery where necessary, scoped payloads, retry/deduplication and real Nextcloud webhook listener tests. |
 | Asset, inventory and personnel financial workflows | Planned | Core financial records / optional specialized extensions #63, #64, #65 | No complete workflows asserted | Prove depreciation, stock cost and personnel/payroll accounting against the one authoritative ledger; define domain owners before extraction. |
 
@@ -65,7 +65,7 @@ production accounting, fiscal or regulatory operation by this matrix.
 1. Check out the exact candidate revision in a clean worktree. Run
    `python3 tests/ci/coverage-inventory.py` for the manifest, runtime boundaries,
    route/OpenAPI counts, migrations and matrix evidence paths. Run
-   `php tests/openapi/generate.php --check` for the actual API contract.
+   `composer openapi:check` for the actual API contract.
 2. Review the owning code, UI navigation and tests for each affected row. Update
    the existing row rather than adding a parallel capability list. New
    functionality must have a meaningful positive and negative scenario and,

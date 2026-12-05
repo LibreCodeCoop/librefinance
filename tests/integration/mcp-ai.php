@@ -26,6 +26,18 @@ $valid = $t->check('MCP initialize over authenticated Nextcloud',
         && $v['result']['capabilities']['tools'] !== null);
 $t->check('MCP ping', $a, 'POST', '/mcp', $rpc('ping'), 200,
     static fn(array $v): bool => isset($v['result']));
+$t->check('MCP preserves a string JSON-RPC identifier', $a, 'POST', '/mcp',
+    ['jsonrpc' => '2.0', 'id' => '007', 'method' => 'ping'], 200,
+    static fn(array $v): bool => ($v['id'] ?? null) === '007' && isset($v['result']));
+$t->check('MCP preserves an integer JSON-RPC identifier', $a, 'POST', '/mcp',
+    ['jsonrpc' => '2.0', 'id' => 7, 'method' => 'ping'], 200,
+    static fn(array $v): bool => ($v['id'] ?? null) === 7 && isset($v['result']));
+$t->check('MCP rejects a boolean identifier without coercing it', $a, 'POST', '/mcp',
+    ['jsonrpc' => '2.0', 'id' => true, 'method' => 'ping'], 200,
+    static fn(array $v): bool => ($v['error']['code'] ?? null) === -32600);
+$t->check('MCP rejects a request without its identifier', $a, 'POST', '/mcp',
+    ['jsonrpc' => '2.0', 'method' => 'ping'], 200,
+    static fn(array $v): bool => ($v['error']['code'] ?? null) === -32600);
 $tools = $t->check('MCP tools/list read-only capabilities',
     $a, 'POST', '/mcp', $rpc('tools/list'), 200,
     static fn(array $v): bool => count($v['result']['tools'] ?? []) === 5
