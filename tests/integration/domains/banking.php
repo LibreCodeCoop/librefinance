@@ -530,10 +530,20 @@ $mkBank = static function (string $code, string $currency) use ($scaleWriter, $s
 };
 $scaleAccounts = ['JPY' => [$mkBank('BJ1', 'JPY'), $mkBank('BJ2', 'JPY')],
     'KWD' => [$mkBank('BK1', 'KWD'), $mkBank('BK2', 'KWD')]];
+$unknownScaleAccount = $mkBank('BU1', 'XXX');
 $scaleLedgerBefore = $ledgerSnapshot();
 $scaleBalancesBefore = $balanceSnapshot();
 $stmt = static fn(int $account, string $amount, string $id): array => ['bankAccountId' => $account,
     'csv' => "id,date,amount,description\n$id-$tag,2026-11-29,$amount,Synthetic scale row\n"];
+$t->checkModule('unsupported historical account has null precision, no preview or rows', $a, $app, 'POST',
+    $previewPath, $stmt($unknownScaleAccount, '1', 'unknown-scale'), 200,
+    static fn(array $v): bool => $v['currency'] === 'XXX' && array_key_exists('currencyPrecision', $v)
+        && $v['currencyPrecision'] === null && $v['ready'] === false && $v['previewHash'] === null
+        && $v['counts'] === null && $v['rows'] === [] && $v['fileError']['code'] === 'unsupported_currency'
+        && $v['postingCreated'] === false);
+$t->checkModule('unsupported historical account cannot import statement directly', $a, $app, 'POST',
+    $base . '/imports', $stmt($unknownScaleAccount, '1', 'unknown-scale'), 422,
+    static fn(array $v): bool => $v['error'] === 'unsupported_currency');
 foreach (['JPY' => [0, '1234', 1234, '-500', -500, '12.5'], 'KWD' => [3, '12.345', 12345, '-0.5', -500, '12.3456']]
     as $currency => [$precision, $good, $goodMinor, $negative, $negativeMinor, $bad]) {
     $account = $scaleAccounts[$currency][0];

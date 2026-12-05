@@ -325,6 +325,12 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   assert.equal(schemaOf('GET ' + base + 'profit-loss').properties.resultMinor.type, 'integer')
   assert.equal(schemaOf('GET ' + base + 'cash-flow').properties.isForecast.type, 'boolean')
   assert.equal(schemaOf('POST ' + base + 'imports/preview').properties.postingCreated.type, 'boolean')
+  const preview = schemaOf('POST ' + base + 'imports/preview')
+  const precision = preview.properties.currencyPrecision
+  assert(preview.required.includes('currencyPrecision'))
+  assert(precision.type === 'integer' && precision.nullable === true
+    || Array.isArray(precision.type) && [...precision.type].sort().join(',') === 'integer,null',
+  'statement preview reports unknown historical currency precision as null')
   for (const name of ['GET ' + base + 'general-ledger', 'GET ' + base + 'general-ledger/export']) {
     const busy = operations.get(name).responses['429']
     assert.equal(busy.headers['Retry-After'].schema.type, 'string', name)
