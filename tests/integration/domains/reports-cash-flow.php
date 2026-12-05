@@ -390,11 +390,14 @@ foreach (['JPY' => 0, 'KWD' => 3] as $unit => $unitScale) {
         static fn(array $v): bool => $v['currency'] === $unit && $v['currencyPrecision'] === $unitScale
             && $v['revenueMinor'] === 18000 && $v['expenseMinor'] === 2300 && $v['resultMinor'] === 15700);
     $uGlQuery = '?accountId=' . $uAcc['1000'] . '&from=2026-11-01&through=2026-12-31';
-    // The general ledger and its export are BRL-only and stay withheld for
-    // other currencies (still unqualified): they refuse instead of guessing.
-    $t->checkModule($unit . ' general ledger stays withheld for a non-BRL book', $owner, $reportApp, 'GET',
-        $ub . '/general-ledger' . $uGlQuery, null, 422,
-        static fn(array $v): bool => ($v['error'] ?? null) === 'ledger_currency_mismatch');
+    // The general ledger serves the book's own qualified currency at the
+    // book's scale; it never converts or guesses another currency.
+    $t->checkModule($unit . ' general ledger uses the qualified book currency and scale', $owner, $reportApp, 'GET',
+        $ub . '/general-ledger' . $uGlQuery, null, 200,
+        static fn(array $v): bool => ($v['currency'] ?? null) === $unit
+            && ($v['currencyPrecision'] ?? null) === $unitScale
+            && ($v['account']['currency'] ?? null) === $unit
+            && (int)($v['account']['id'] ?? 0) === $uAcc['1000']);
     $t->record($unit . ' ledger total agrees between trial balance and filtered cash flow',
         $uFirst['closingMinor'] === 10400 && ($uCashRow['balanceMinor'] ?? null) === 10400,
         '10000 - 2300 - 3300 + 6000 = 10400 at scale ' . $unitScale);
