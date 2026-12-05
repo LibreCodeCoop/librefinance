@@ -158,6 +158,13 @@ final class ImportService {
                 $ledger[(int)$posting['account_id']] = (int)$posting['balance_minor'];
             }
         }
+        $sc = $this->db->getQueryBuilder();
+        $sc->select('currency')->from('lf_spaces')
+            ->where($sc->expr()->eq('id',
+                $sc->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)));
+        $spaceCurrencyValue = $sc->executeQuery()->fetchOne();
+        $spaceCurrency = $spaceCurrencyValue === false || $spaceCurrencyValue === null
+            ? null : (string)$spaceCurrencyValue;
         $result = [];
         foreach ($found as $row) {
             $id = (int)$row['target_id'];
@@ -193,10 +200,12 @@ final class ImportService {
                 'sourceCurrentBalanceMinor' => $current,
                 'balanceAsOf' => $row['balance_as_of'],
                 'ledgerBalanceMinor' => $balance,
-                // The ledger balance is functional BRL minor units. A difference
-                // exists only when the source snapshot is in the same verified
-                // currency (BRL); unlike units are never subtracted (null).
-                'unreconciledDifferenceMinor' => ($consistent && $row['currency'] === 'BRL')
+                // The ledger balance is in the space functional currency. A
+                // difference exists only when the snapshot is in the same
+                // verified, registered currency as the space; unlike units,
+                // unregistered currency and missing evidence stay null.
+                'unreconciledDifferenceMinor' => ($consistent && $spaceCurrency !== null
+                    && $row['currency'] === $spaceCurrency)
                     ? $current - $balance : null,
                 'integrity' => $intact ? 'present' : 'missing_target_or_snapshot',
                 'balanceReconciled' => false,

@@ -326,6 +326,86 @@ $t->record('typed postings never leak into BRL export totals',
     $typedExportSum === 10400 && $typedExportSum === $typedFirst['closingMinor']
     && $typedExportSum === (int)($scaleRows[$accounts['1000']]['balanceMinor'] ?? -1),
     'export 10000 + 400 = 10400; JPY/KWD originals are not added to BRL totals');
+// Same-currency books retargeted to JPY (scale 0) and KWD (scale 3). The space
+// and its chart are retargeted in the database like payments.php; workspace
+// activation of new currencies stays out of scope. Hand calculation (minor):
+// bank 1000: 10000 - 2300 - 3300 + 6000 = 10400; bank 1100: 3300 + 2000 = 5300;
+// closing 15700; Nov net 3700, Dec net 2000; revenue 10000+6000+2000 = 18000.
+foreach (['JPY' => 0, 'KWD' => 3] as $unit => $unitScale) {
+    $us = $t->check('create synthetic ' . $unit . ' reporting book', $owner, 'POST', '/spaces',
+        ['name' => 'Synthetic ' . $unit . ' reports ' . $tag, 'kind' => 'organization', 'currency' => 'BRL'], 201);
+    $uid = (int)$us['id'];
+    $ub = '/spaces/' . $uid;
+    $uBank2 = $t->check('add ' . $unit . ' second bank', $owner, 'POST', $ub . '/accounts',
+        ['code' => '1100', 'name' => 'Synthetic second bank', 'class' => 'asset', 'isBank' => true], 201);
+    foreach (['lf_accounts' => 'space_id', 'lf_spaces' => 'id'] as $uTable => $uColumn) {
+        $uq = $scaleDb->getQueryBuilder();
+        $uq->update($uTable)->set('currency', $uq->createNamedParameter($unit))
+            ->where($uq->expr()->eq($uColumn, $uq->createNamedParameter($uid, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+            ->executeStatement();
+    }
+    $uAcc = [];
+    foreach ($t->check('read ' . $unit . ' chart', $owner, 'GET', $ub . '/accounts', null, 200)['accounts'] as $row) {
+        $uAcc[(string)$row['code']] = (int)$row['id'];
+    }
+    $uAcc['1100'] = (int)$uBank2['id'];
+    foreach ([
+        ['opening', '2026-10-31', '1000', '4000', 10000], ['expense', '2026-11-02', '5000', '1000', 2300],
+        ['transfer', '2026-11-03', '1100', '1000', 3300], ['rev-nov', '2026-11-04', '1000', '4000', 6000],
+        ['rev-dec', '2026-12-05', '1100', '4000', 2000],
+    ] as [$k, $d, $dr, $cr, $m]) {
+        $t->check('post ' . $unit . ' journal ' . $k, $owner, 'POST', $ub . '/journals',
+            ['debitId' => $uAcc[$dr], 'creditId' => $uAcc[$cr], 'amountMinor' => $m, 'date' => $d,
+                'memo' => 'Synthetic ' . $unit . ' ' . $k, 'externalKey' => 'unit:' . $tag . ':' . $unit . ':' . $k], 201);
+    }
+    $uCash = $ub . '/cash-flow?from=2026-11-01&through=2026-12-31';
+    $uAll = $t->checkModule($unit . ' cash flow opening, months and closing match hand calculation',
+        $owner, $reportApp, 'GET', $uCash, null, 200,
+        static fn(array $v): bool => $v['currency'] === $unit && $v['currencyPrecision'] === $unitScale
+            && $v['openingMinor'] === 10000 && $v['netMinor'] === 5700 && $v['closingMinor'] === 15700
+            && $v['months'] === [['month' => '2026-11', 'netMinor' => 3700], ['month' => '2026-12', 'netMinor' => 2000]]);
+    $uFirst = $t->checkModule($unit . ' bank-filtered cash flow (first bank)', $owner, $reportApp, 'GET',
+        $uCash . '&bankAccountId=' . $uAcc['1000'], null, 200,
+        static fn(array $v): bool => $v['currencyPrecision'] === $unitScale && $v['openingMinor'] === 10000
+            && $v['netMinor'] === 400 && $v['closingMinor'] === 10400);
+    $uSecond = $t->checkModule($unit . ' bank-filtered cash flow (second bank)', $owner, $reportApp, 'GET',
+        $uCash . '&bankAccountId=' . $uAcc['1100'], null, 200,
+        static fn(array $v): bool => $v['currencyPrecision'] === $unitScale && $v['closingMinor'] === 5300);
+    $uTrial = $t->checkModule($unit . ' trial balance states account and balance scale', $owner, $reportApp,
+        'GET', $ub . '/trial-balance?through=2026-12-31&accountClass=asset', null, 200);
+    $uAssetSum = 0; $uScaleOk = count($uTrial['accounts'] ?? []) >= 2; $uCashRow = null;
+    foreach ($uTrial['accounts'] ?? [] as $row) {
+        $uAssetSum += (int)$row['balanceMinor'];
+        $uScaleOk = $uScaleOk && $row['class'] === 'asset' && $row['currency'] === $unit
+            && $row['currencyPrecision'] === $unitScale && $row['balanceCurrency'] === $unit
+            && $row['balanceCurrencyPrecision'] === $unitScale;
+        if ((int)$row['id'] === $uAcc['1000']) { $uCashRow = $row; }
+    }
+    $t->record($unit . ' filtered trial balance equals filtered and unfiltered cash flow',
+        $uScaleOk && $uAssetSum === 15700 && ($uCashRow['balanceMinor'] ?? null) === 10400
+        && $uAll['closingMinor'] === 15700 && $uFirst['closingMinor'] + $uSecond['closingMinor'] === 15700,
+        'scale ' . $unitScale . ': 10400 + 5300 = 15700, no conversion');
+    $t->checkModule($unit . ' profit and loss equals hand-computed result', $owner, $reportApp, 'GET',
+        $ub . '/profit-loss?from=2026-01-01&through=2026-12-31', null, 200,
+        static fn(array $v): bool => $v['currency'] === $unit && $v['currencyPrecision'] === $unitScale
+            && $v['revenueMinor'] === 18000 && $v['expenseMinor'] === 2300 && $v['resultMinor'] === 15700);
+    $uGlQuery = '?accountId=' . $uAcc['1000'] . '&from=2026-11-01&through=2026-12-31';
+    $uGl = $t->checkModule($unit . ' general ledger page states scale', $owner, $reportApp, 'GET',
+        $ub . '/general-ledger' . $uGlQuery, null, 200,
+        static fn(array $v): bool => $v['currency'] === $unit && $v['currencyPrecision'] === $unitScale
+            && $v['openingMinor'] === '10000' && $v['closingMinor'] === '10400');
+    $uExport = $t->checkModule($unit . ' general-ledger export carries the same scale', $owner, $reportApp, 'GET',
+        $ub . '/general-ledger/export' . $uGlQuery . '&snapshot=' . $uGl['snapshot'], null, 200,
+        static fn(array $v): bool => $v['currencyPrecision'] === $unitScale && count($v['rows']) === 3);
+    $uExportSum = array_reduce($uExport['rows'], static fn(int $s, array $r): int => $s + (int)$r['amountMinor'],
+        (int)$uExport['openingMinor']);
+    $t->record($unit . ' exported total equals ledger, trial balance and filtered cash flow',
+        $uExportSum === 10400 && $uExportSum === $uFirst['closingMinor']
+        && $uExportSum === ($uCashRow['balanceMinor'] ?? null),
+        '10000 + 400 = 10400 at scale ' . $unitScale);
+    $t->checkModule($unit . ' book denies a user without reports.read', $outsider, $reportApp, 'GET',
+        $uCash, null, 404);
+}
 $t->check('disable reports in this space',
     $owner, 'PUT', $base . '/modules/' . $reportApp,
     ['enabled' => false], 200);
