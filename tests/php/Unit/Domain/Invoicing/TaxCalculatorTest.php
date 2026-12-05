@@ -14,6 +14,26 @@ use PHPUnit\Framework\TestCase;
 
 final class TaxCalculatorTest extends TestCase {
 
+    /** Independently hand-calculated minor-unit examples at scales 0, 2 and 3. */
+    #[DataProvider('scaleExamplesProvider')]
+    public function testCalculateIsScaleIndependentInMinorUnits(int $quantity, int $unit, array $rule, array $expected): void {
+        self::assertSame($expected, TaxCalculator::calculate($quantity, $unit, $rule));
+    }
+
+    public static function scaleExamplesProvider(): array {
+        $vat = ['rate_bps' => 750, 'kind' => 'vat', 'inclusive' => false];
+        return [
+            'scale0 exact' => [3, 1000, ['rate_bps' => 1000, 'kind' => 'vat', 'inclusive' => false],
+                ['baseMinor' => 3000, 'taxMinor' => 300, 'withheldMinor' => 0, 'totalMinor' => 3300]],
+            'scale2 half-up 74.925' => [3, 333, $vat,
+                ['baseMinor' => 999, 'taxMinor' => 75, 'withheldMinor' => 0, 'totalMinor' => 1074]],
+            'scale3 half-up 749.925' => [3, 3333, $vat,
+                ['baseMinor' => 9999, 'taxMinor' => 750, 'withheldMinor' => 0, 'totalMinor' => 10749]],
+            'scale3 inclusive exact' => [1, 1075, ['rate_bps' => 750, 'kind' => 'vat', 'inclusive' => true],
+                ['baseMinor' => 1000, 'taxMinor' => 75, 'withheldMinor' => 0, 'totalMinor' => 1075]],
+        ];
+    }
+
     #[DataProvider('validCalculationsProvider')]
     public function testCalculate(int $quantity, int $unitPriceMinor, ?array $rule, array $expected): void {
         $result = TaxCalculator::calculate($quantity, $unitPriceMinor, $rule);

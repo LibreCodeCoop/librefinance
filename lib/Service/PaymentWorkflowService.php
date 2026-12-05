@@ -74,8 +74,12 @@ final class PaymentWorkflowService {
             if ($detail['obligation']['linkedInvoiceId'] !== null) {
                 throw new DomainException('invoice_payment_via_allocation');
             }
-            $this->finance->requireBankAccount($spaceId,
+            $linkBankCurrency = $this->finance->requireBankAccount($spaceId,
                 'librefinance_obligations', $bankAccountId);
+            if ((string)$detail['obligation']['currency'] !== $linkBankCurrency
+                || $linkBankCurrency !== $this->finance->currency($spaceId, 'librefinance_obligations')) {
+                throw new DomainException('payment_currency_mismatch');
+            }
             $q = $this->db->getQueryBuilder();
             $q->select('effective_on')->from('lf_journals')
                 ->where($q->expr()->eq('space_id',
@@ -157,6 +161,14 @@ final class PaymentWorkflowService {
                 throw new DomainException('invalid_payment');
             }
             $bankCurrency = $this->finance->requireBankAccount($spaceId, $module, $bankId);
+            // Document/obligation, bank account and ledger must share one
+            // currency before any journal or settlement is written.
+            $documentCurrency = $source === 'invoice'
+                ? (string)$invoice['currency'] : (string)$obligation['currency'];
+            if ($documentCurrency !== $bankCurrency
+                || $documentCurrency !== $this->finance->currency($spaceId, $module)) {
+                throw new DomainException('payment_currency_mismatch');
+            }
             $account = $this->counterAccount($spaceId, $counterId);
             if ($account === null || !$account['active'] || $account['is_bank']
                 || $account['currency'] !== $bankCurrency) {
