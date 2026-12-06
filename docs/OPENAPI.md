@@ -101,8 +101,12 @@ em execução:
   os três tipos em OpenAPI 3.0.3 sem transformar a saída do extrator.
   Omitir o campo na atualização mantém o pai atual; null move ao topo.
   O servidor valida os limites e o formato decimal do identificador.
-- O corpo MCP, jsonrpc e method são obrigatórios no esquema; id e params
-  continuam opcionais (notificações não têm id).
+- O corpo MCP, jsonrpc e method são obrigatórios no esquema de requisições
+  conformes; id e params continuam opcionais (notificações não têm id).
+  Por compatibilidade, o controlador mantém o HTTP 202 sem corpo para
+  notifications/initialized mesmo se um cliente legado omitir ou enviar
+  outra versão de jsonrpc. As demais requisições continuam validadas pelo
+  serviço; isso não concede acesso nem executa uma ferramenta.
 - Os identificadores de definições e valores de dimensões são strings nas
   respostas, mas os parâmetros de caminho são inteiros no roteamento; o
   cliente deve enviar o valor decimal.

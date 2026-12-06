@@ -99,10 +99,9 @@ final class McpController extends Controller {
             return new JSONResponse(['jsonrpc' => '2.0', 'id' => null,
                 'error' => ['code' => -32600, 'message' => 'Invalid Request']], 400);
         }
-        // Only a valid JSON-RPC 2.0 notification is accepted without a body;
-        // anything else (e.g. a missing jsonrpc) goes to the service for validation.
-        if (($message['jsonrpc'] ?? null) === '2.0'
-            && ($message['method'] ?? null) === 'notifications/initialized') {
+        // Preserve the existing initialization-notification acknowledgement,
+        // including legacy clients that omit or misstate the JSON-RPC version.
+        if (($message['method'] ?? null) === 'notifications/initialized') {
             $response = new Response();
             $response->setStatus(202);
             return $response;

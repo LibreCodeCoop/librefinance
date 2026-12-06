@@ -39,9 +39,18 @@ $t->check('MCP rejects a boolean identifier without coercing it', $a, 'POST', '/
 $t->check('MCP rejects a request without its identifier', $a, 'POST', '/mcp',
     ['jsonrpc' => '2.0', 'method' => 'ping'], 200,
     static fn(array $v): bool => ($v['error']['code'] ?? null) === -32600);
-$t->check('MCP rejects a notification without jsonrpc instead of accepting it', $a, 'POST', '/mcp',
-    ['method' => 'notifications/initialized'], 200,
-    static fn(array $v): bool => ($v['error']['code'] ?? null) === -32600);
+// The pre-cutover controller acknowledged this notification even if a
+// legacy client omitted or misstated jsonrpc. The schema still describes
+// compliant requests; preserve the existing empty 202 HTTP response.
+foreach ([
+    'compliant' => ['jsonrpc' => '2.0', 'method' => 'notifications/initialized'],
+    'legacy omitted version' => ['method' => 'notifications/initialized'],
+    'legacy different version' => ['jsonrpc' => '1.0', 'method' => 'notifications/initialized'],
+] as $notificationCase => $notification) {
+    $t->check('MCP acknowledges ' . $notificationCase . ' initialization notification', $a, 'POST', '/mcp',
+        $notification, 202,
+        static fn(array $v): bool => $v === ['unexpected_non_json' => '']);
+}
 $t->check('MCP rejects a request without a method', $a, 'POST', '/mcp',
     ['jsonrpc' => '2.0', 'id' => 5], 200,
     static fn(array $v): bool => ($v['error']['code'] ?? null) === -32600);

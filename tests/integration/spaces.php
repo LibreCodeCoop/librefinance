@@ -89,6 +89,55 @@ $journal = $t->check('post a synthetic entry before archiving', $a, 'POST',
         'amountMinor'=>1800,'date'=>'2026-11-22',
         'memo'=>'Before archiving','externalKey'=>'spaces:test:'.$token,
     ], 201);
+// Upgrade-style regression: an existing posted BRL book must stay byte-identical
+// while new qualified books are created beside it, and books never mix units.
+$snapshotBrl = static function() use ($t, $a, $base, $accounts): string {
+    $acc = $t->check('snapshot BRL accounts', $a, 'GET', $base.'/accounts', null, 200);
+    $jr = $t->check('snapshot BRL journals', $a, 'GET', $base.'/journals', null, 200);
+    $gl = $t->checkModule('snapshot BRL general ledger', $a, 'librefinance_reports', 'GET',
+        $base.'/general-ledger?accountId='.(int)$accounts['1000'].'&from=2026-01-01&through=2099-12-31', null, 200);
+    unset($gl['snapshot']);
+    return json_encode([$acc, $jr, $gl], JSON_THROW_ON_ERROR);
+};
+$brlBefore = $snapshotBrl();
+$brlGl = json_decode($brlBefore, true)[2];
+$t->record('BRL book snapshot has exact currency, precision and balanced posted total',
+    $brlGl['currency'] === 'BRL' && $brlGl['currencyPrecision'] === 2 && $brlGl['closingMinor'] === '1800'
+    && $brlGl['rowCount'] === 1, 'BRL baseline', $brlGl);
+$fxBooks = [];
+foreach (['JPY'=>[0,700],'KWD'=>[3,4321]] as $code=>[$scale,$amount]) {
+    $created = $t->check('upgrade regression creates '.$code.' through the legacy path', $a, 'POST', '/spaces',
+        ['name'=>'Upgrade '.$code.' '.$token,'kind'=>'personal','currency'=>$code],201,
+        static fn(array $v):bool=>($v['currency']??null)===$code);
+    $chart = $t->check('upgrade regression reads '.$code.' accounts', $a, 'GET', '/spaces/'.(int)$created['id'].'/accounts', null, 200);
+    $fxBooks[$code] = ['base'=>'/spaces/'.(int)$created['id'],'ids'=>array_column($chart['accounts'],'id','code'),
+        'scale'=>$scale,'amount'=>$amount];
+}
+$t->record('BRL book is byte-identical after creating JPY and KWD books', $snapshotBrl() === $brlBefore, 'BRL snapshot compared');
+$glOf = static fn(string $code): array => $t->checkModule($code.' ledger read', $a, 'librefinance_reports', 'GET',
+    $fxBooks[$code]['base'].'/general-ledger?accountId='.(int)$fxBooks[$code]['ids']['1000'].'&from=2026-01-01&through=2099-12-31', null, 200);
+foreach ($fxBooks as $code=>$book) {
+    $t->check($code.' posting in its own unit', $a, 'POST', $book['base'].'/journals',
+        ['debitId'=>(int)$book['ids']['1000'],'creditId'=>(int)$book['ids']['4000'],'amountMinor'=>$book['amount'],
+            'date'=>'2026-11-22','memo'=>'Upgrade '.$code,'externalKey'=>'spaces:upgrade:'.$code.':'.$token], 201);
+    $gl = $glOf($code);
+    $t->record($code.' ledger carries its own currency, precision and exact total',
+        $gl['currency']===$code && $gl['currencyPrecision']===$book['scale']
+        && $gl['closingMinor']===(string)$book['amount'] && $gl['rowCount']===1, 'ledger', $gl);
+}
+$t->record('posting in one new book left BRL and the other foreign book unchanged',
+    $snapshotBrl() === $brlBefore
+    && $glOf('JPY')['closingMinor']==='700' && $glOf('KWD')['closingMinor']==='4321', 'independent ledgers');
+foreach ([['JPY','KWD'],['JPY','BRL'],['KWD','BRL']] as [$target,$other]) {
+    $foreignAccount = $other === 'BRL' ? (int)$accounts['4000'] : (int)$fxBooks[$other]['ids']['4000'];
+    $t->check('mixed-currency posting of a '.$other.' account into the '.$target.' book is rejected', $a, 'POST',
+        $fxBooks[$target]['base'].'/journals',
+        ['debitId'=>(int)$fxBooks[$target]['ids']['1000'],'creditId'=>$foreignAccount,'amountMinor'=>5,
+            'date'=>'2026-11-22','memo'=>'Rejected mix','externalKey'=>'spaces:mix:'.$target.$other.':'.$token],404,
+        static fn(array $v):bool=>($v['error']??null)==='account_not_found');
+}
+$t->record('rejected mixed postings changed no ledger',
+    $snapshotBrl() === $brlBefore && $glOf('JPY')['rowCount']===1 && $glOf('KWD')['rowCount']===1, 'no rows added');
 $t->check('share archived candidate before suspending access', $a, 'POST',
     $base.'/members', ['uid'=>$b,'role'=>'viewer'], 200);
 $t->check('viewer cannot rename an owned-by-another workspace', $b,
