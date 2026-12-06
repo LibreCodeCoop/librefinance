@@ -114,6 +114,45 @@ em execução:
   permanecem no escopo padrão; o acesso exige administrador da instância
   no serviço, independentemente do escopo da documentação.
 
+## Evidencia financeira
+
+As operacoes de EvidenceController usam os tipos PHP
+LibreFinanceEvidence, LibreFinanceEvidenceRedacted e
+LibreFinanceEvidenceRevoked. Link (201) e read (200) retornam uma
+referencia completa ou a forma redigida de cinco campos
+(contractVersion, spaceId, evidenceId, state, status). A forma redigida
+nao inclui identificador de arquivo, hash, caminho ou bytes; status e
+sempre unavailable. Revoke (200) e idempotente e retorna somente a forma
+revogada. Download (200) de original usa application/octet-stream,
+Cache-Control: private, no-store, Content-Disposition: attachment e
+X-Content-Type-Options: nosniff; uma versao indisponivel ou referencia
+derivada retorna 409 evidence_unavailable.
+
+O servidor aplica as regras de kind/derivativeId e do par
+subjectType/subjectId, inclusive 422 para combinacoes invalidas. O ID de
+arquivo e um inteiro JSON exato de 1 a 9223372036854775807; clientes
+devem preservar literais maiores que Number.MAX_SAFE_INTEGER, sem
+arredondar nem converter em string. Os identificadores de assunto
+respeitam o token de 1 a 96 caracteres do servidor. O extrator 3.0.3
+gera o corpo plano e a alternativa nullable tipada para derivativeId;
+nao expressa integralmente as condicoes entre campos, o limite exato
+de todos os inteiros ou additionalProperties: false nas formas
+redigidas. A fonte dessas regras continua sendo o codigo PHP; os testes
+HTTP de company-logo.php e saas-image-responses.php verificam os
+contratos reais e os controles de autorizacao.
+
+O cabeçalho OCS-APIRequest em link, read e revoke e declarado pelo
+extrator como obrigatorio. O middleware Nextcloud tambem aceita
+requesttoken valido junto da sessao autenticada; o token nao autentica
+sozinho. Download dispensa CSRF e aceita autenticacao nativa. Os
+cookies sao especificos da instalacao. O framework pode retornar 401
+com message, 403 com message ou sem corpo se Accept inclui html, ou
+redirecionar (302/303) antes de executar a acao; 412 tambem pode ser
+gerado pelo middleware CSRF. Nao confundir estes retornos com os erros
+JSON do controller. Em redirecionamentos, confirmar a sessao e repetir
+a solicitacao original quando necessario, sem presumir que o POST
+foi executado. Ver docs/API.md para os detalhes de cada resposta.
+
 Ver [MCP e IA](MCP-AI.md), [contratos HTTP](API.md) e
 [testes](TESTING.md). Uma especificação válida isoladamente não
 comprova autorização nem equivalência contábil. As suítes de integração,

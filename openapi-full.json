@@ -2123,6 +2123,156 @@
                     }
                 }
             },
+            "Evidence": {
+                "type": "object",
+                "required": [
+                    "contractVersion",
+                    "spaceId",
+                    "evidenceId",
+                    "subjectType",
+                    "subjectId",
+                    "fileId",
+                    "versionId",
+                    "sha256",
+                    "kind",
+                    "derivativeId",
+                    "state",
+                    "status",
+                    "createdBy",
+                    "createdAt"
+                ],
+                "properties": {
+                    "contractVersion": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "spaceId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "evidenceId": {
+                        "type": "string"
+                    },
+                    "subjectType": {
+                        "type": "string"
+                    },
+                    "subjectId": {
+                        "type": "string"
+                    },
+                    "fileId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "versionId": {
+                        "type": "string"
+                    },
+                    "sha256": {
+                        "type": "string"
+                    },
+                    "kind": {
+                        "type": "string",
+                        "enum": [
+                            "original",
+                            "derivative"
+                        ]
+                    },
+                    "derivativeId": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "state": {
+                        "type": "string",
+                        "enum": [
+                            "active"
+                        ]
+                    },
+                    "status": {
+                        "type": "string",
+                        "enum": [
+                            "available",
+                            "unavailable"
+                        ]
+                    },
+                    "createdBy": {
+                        "type": "string"
+                    },
+                    "createdAt": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                }
+            },
+            "EvidenceRedacted": {
+                "type": "object",
+                "required": [
+                    "contractVersion",
+                    "spaceId",
+                    "evidenceId",
+                    "state",
+                    "status"
+                ],
+                "properties": {
+                    "contractVersion": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "spaceId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "evidenceId": {
+                        "type": "string"
+                    },
+                    "state": {
+                        "type": "string",
+                        "enum": [
+                            "active",
+                            "revoked"
+                        ]
+                    },
+                    "status": {
+                        "type": "string",
+                        "enum": [
+                            "unavailable"
+                        ]
+                    }
+                }
+            },
+            "EvidenceRevoked": {
+                "type": "object",
+                "required": [
+                    "contractVersion",
+                    "spaceId",
+                    "evidenceId",
+                    "state",
+                    "status"
+                ],
+                "properties": {
+                    "contractVersion": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "spaceId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "evidenceId": {
+                        "type": "string"
+                    },
+                    "state": {
+                        "type": "string",
+                        "enum": [
+                            "revoked"
+                        ]
+                    },
+                    "status": {
+                        "type": "string",
+                        "enum": [
+                            "unavailable"
+                        ]
+                    }
+                }
+            },
             "ExchangeRate": {
                 "type": "object",
                 "required": [
@@ -2608,6 +2758,17 @@
                 "properties": {
                     "year": {
                         "$ref": "#/components/schemas/FiscalYear"
+                    }
+                }
+            },
+            "FrameworkMessage": {
+                "type": "object",
+                "required": [
+                    "message"
+                ],
+                "properties": {
+                    "message": {
+                        "type": "string"
                     }
                 }
             },
@@ -15121,6 +15282,626 @@
                     },
                     "423": {
                         "description": "Environment is suspended",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/evidence/v1/spaces/{spaceId}/evidence": {
+            "post": {
+                "operationId": "evidence-link",
+                "summary": "Link one observed file version as immutable evidence of an explicit subject",
+                "tags": [
+                    "evidence"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "fileId",
+                                    "subjectType",
+                                    "subjectId"
+                                ],
+                                "properties": {
+                                    "fileId": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "description": "Nextcloud file identifier the actor can read. Resource limits on a JSON number literal, each answered with 422 invalid_evidence_reference before normalization: more than 100000 integer-part digits, more than 100000 fractional digits after trailing fractional zeros are trimmed (excess trailing zeros are trimmed first and do not count), or an exponent of magnitude above 100000"
+                                    },
+                                    "subjectType": {
+                                        "type": "string",
+                                        "description": "Consumer-defined subject type (bounded token)"
+                                    },
+                                    "subjectId": {
+                                        "type": "string",
+                                        "description": "Consumer-defined subject identifier (bounded token)"
+                                    },
+                                    "kind": {
+                                        "type": "string",
+                                        "default": "original",
+                                        "description": "original or derivative"
+                                    },
+                                    "derivativeId": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "For a derivative, the evidenceId (not a file ID) of an active original in the same workspace with the same subjectType and subjectId; the actor also needs native read access to that original file, otherwise the link is rejected with 404 evidence_not_found"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Evidence linked; the SHA-256 and version were computed by the server. If native file access or the active state can no longer be confirmed after the commit, only the redacted core is returned (the link still exists; do not retry)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Evidence"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/EvidenceRedacted"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required; for JSON clients an unauthenticated request is rejected by the Nextcloud security middleware before the action runs, with the framework's JSON `message` rather than the LibreFinanceError `error` field. An unauthenticated HTML client (Accept: text/html) is redirected to login instead",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "anyOf": [
+                                                {
+                                                    "$ref": "#/components/schemas/FrameworkMessage"
+                                                },
+                                                {
+                                                    "$ref": "#/components/schemas/Error"
+                                                }
+                                            ]
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability evidence.link denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/FrameworkMessage"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, file or original evidence not found or not readable",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid reference or file too large",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/evidence/v1/spaces/{spaceId}/evidence/{evidenceId}": {
+            "get": {
+                "operationId": "evidence-read",
+                "summary": "Read the bounded metadata and explicit status of one evidence reference",
+                "tags": [
+                    "evidence"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "evidenceId",
+                        "in": "path",
+                        "description": "Evidence identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "subjectType",
+                        "in": "query",
+                        "description": "Optional expected subject type (requires subjectId)",
+                        "schema": {
+                            "type": "string",
+                            "nullable": true,
+                            "default": null
+                        }
+                    },
+                    {
+                        "name": "subjectId",
+                        "in": "query",
+                        "description": "Optional expected subject identifier (requires subjectType)",
+                        "schema": {
+                            "type": "string",
+                            "nullable": true,
+                            "default": null
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Metadata and status available or unavailable; never file content. File ID, version, hash and subject are omitted unless the actor also has native access to the file and the reference is active",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Evidence"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/EvidenceRedacted"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required; for JSON clients an unauthenticated request is rejected by the Nextcloud security middleware before the action runs, with the framework's JSON `message` rather than the LibreFinanceError `error` field. An unauthenticated HTML client (Accept: text/html) is redirected to login instead",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "anyOf": [
+                                                {
+                                                    "$ref": "#/components/schemas/FrameworkMessage"
+                                                },
+                                                {
+                                                    "$ref": "#/components/schemas/Error"
+                                                }
+                                            ]
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability evidence.read denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/FrameworkMessage"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace or evidence not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid request",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/evidence/v1/spaces/{spaceId}/evidence/{evidenceId}/revoke": {
+            "post": {
+                "operationId": "evidence-revoke",
+                "summary": "Revoke an evidence reference; it stays recorded and reads as unavailable",
+                "tags": [
+                    "evidence"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "evidenceId",
+                        "in": "path",
+                        "description": "Evidence identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Evidence revoked (idempotent); only the reference ID, state and status are returned",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/EvidenceRevoked"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required; for JSON clients an unauthenticated request is rejected by the Nextcloud security middleware before the action runs, with the framework's JSON `message` rather than the LibreFinanceError `error` field. An unauthenticated HTML client (Accept: text/html) is redirected to login instead",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "anyOf": [
+                                                {
+                                                    "$ref": "#/components/schemas/FrameworkMessage"
+                                                },
+                                                {
+                                                    "$ref": "#/components/schemas/Error"
+                                                }
+                                            ]
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability evidence.revoke denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/FrameworkMessage"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace or evidence not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid request",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/evidence/v1/spaces/{spaceId}/evidence/{evidenceId}/download": {
+            "get": {
+                "operationId": "evidence-download",
+                "summary": "Download the original bytes after re-verifying the exact SHA-256 (once the framework checks pass, the action refuses a HEAD request with 405 and Allow: GET; HEAD transfers no bytes and never writes a download audit record)",
+                "tags": [
+                    "evidence"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "evidenceId",
+                        "in": "path",
+                        "description": "Evidence identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "subjectType",
+                        "in": "query",
+                        "description": "Optional expected subject type (requires subjectId)",
+                        "schema": {
+                            "type": "string",
+                            "nullable": true,
+                            "default": null
+                        }
+                    },
+                    {
+                        "name": "subjectId",
+                        "in": "query",
+                        "description": "Optional expected subject identifier (requires subjectType)",
+                        "schema": {
+                            "type": "string",
+                            "nullable": true,
+                            "default": null
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Original bytes (Cache-Control private, no-store; X-Content-Type-Options nosniff)",
+                        "headers": {
+                            "Cache-Control": {
+                                "schema": {
+                                    "type": "string"
+                                }
+                            },
+                            "Content-Disposition": {
+                                "schema": {
+                                    "type": "string"
+                                }
+                            },
+                            "X-Content-Type-Options": {
+                                "schema": {
+                                    "type": "string"
+                                }
+                            }
+                        },
+                        "content": {
+                            "application/octet-stream": {
+                                "schema": {
+                                    "type": "string",
+                                    "format": "binary"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required; for JSON clients an unauthenticated request is rejected by the Nextcloud security middleware before the action runs, with the framework's JSON `message` rather than the LibreFinanceError `error` field. An unauthenticated browser (Accept: text/html) opening the download URL is redirected to login instead",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "anyOf": [
+                                                {
+                                                    "$ref": "#/components/schemas/FrameworkMessage"
+                                                },
+                                                {
+                                                    "$ref": "#/components/schemas/Error"
+                                                }
+                                            ]
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability evidence.read denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/FrameworkMessage"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace or evidence not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Evidence unavailable (changed, deleted, revoked, unshared or hash mismatch)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid request",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -32232,6 +33013,10 @@
         {
             "name": "environment",
             "description": "Environment discovery and administration, not financial-workspace access. All authorization is server-owned in EnvironmentService."
+        },
+        {
+            "name": "evidence",
+            "description": "Versioned (v1) financial evidence contract. Every operation enforces the workspace capability. Link and download additionally require native read access to the file node. Read returns full metadata only with that access; a caller with the read capability but without it receives the redacted unavailable reference (200). Neither a file ID nor a share link alone grants access. Revoke requires only its capability, so an authorized actor can revoke a reference whose file is unavailable, deleted or unshared; it reveals nothing about the file. No response carries content except the explicit download route."
         },
         {
             "name": "fiscal_period",

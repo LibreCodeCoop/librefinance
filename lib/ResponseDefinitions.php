@@ -14,6 +14,8 @@ namespace OCA\LibreFinance;
  *
  * @psalm-type LibreFinanceError = array{error: string}
  *
+ * @psalm-type LibreFinanceFrameworkMessage = array{message: string}
+ *
  * @psalm-type LibreFinanceOriginIdentity = array{
  *     id: int,
  *     sourceNamespace: string,
@@ -886,6 +888,39 @@ namespace OCA\LibreFinance;
  * @psalm-type LibreFinanceCompanyLogo = array{
  *     companyId: int,
  *     logoVersion: ?int,
+ * }
+ *
+ * @psalm-type LibreFinanceEvidence = array{
+ *     contractVersion: int,
+ *     spaceId: int,
+ *     evidenceId: string,
+ *     subjectType: string,
+ *     subjectId: string,
+ *     fileId: int,
+ *     versionId: string,
+ *     sha256: string,
+ *     kind: 'original'|'derivative',
+ *     derivativeId: ?string,
+ *     state: 'active',
+ *     status: 'available'|'unavailable',
+ *     createdBy: string,
+ *     createdAt: int,
+ * }
+ *
+ * @psalm-type LibreFinanceEvidenceRedacted = array{
+ *     contractVersion: int,
+ *     spaceId: int,
+ *     evidenceId: string,
+ *     state: 'active'|'revoked',
+ *     status: 'unavailable',
+ * }
+ *
+ * @psalm-type LibreFinanceEvidenceRevoked = array{
+ *     contractVersion: int,
+ *     spaceId: int,
+ *     evidenceId: string,
+ *     state: 'revoked',
+ *     status: 'unavailable',
  * }
  *
  * @psalm-type LibreFinanceBankAccountLogo = array{

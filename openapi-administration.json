@@ -1506,6 +1506,10 @@
             "description": "Environment discovery and administration, not financial-workspace access. All authorization is server-owned in EnvironmentService."
         },
         {
+            "name": "evidence",
+            "description": "Versioned (v1) financial evidence contract. Every operation enforces the workspace capability. Link and download additionally require native read access to the file node. Read returns full metadata only with that access; a caller with the read capability but without it receives the redacted unavailable reference (200). Neither a file ID nor a share link alone grants access. Revoke requires only its capability, so an authorized actor can revoke a reference whose file is unavailable, deleted or unshared; it reveals nothing about the file. No response carries content except the explicit download route."
+        },
+        {
             "name": "fiscal_period",
             "description": "Accounting period DEFINITIONS. None of these routes locks, blocks or changes a posting; every route requires capability workspace.configure."
         },

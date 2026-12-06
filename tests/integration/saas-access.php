@@ -1467,6 +1467,11 @@ try {
             'POST', $pathA, ['name' => $fxName, 'ownerUid' => $a,
                 'currency' => $code === 'JPY' ? 'KWD' : 'JPY', 'idempotencyKey' => $fxKey], 409,
             static fn(array $r): bool => ($r['error'] ?? null) === 'idempotency_conflict');
+        $t->check('managed ' . $code . ' book keeps explicit ownership and currency in the owner listing', $a,
+            'GET', '/spaces', null, 200,
+            static fn(array $r): bool => count(array_filter($r['spaces'] ?? [],
+                static fn(array $row): bool => (int)($row['id'] ?? 0) === $fxId && ($row['role'] ?? null) === 'owner'
+                    && ($row['currency'] ?? null) === $code && ($row['currencyPrecision'] ?? null) === $scale)) === 1);
         $fxAcc = array_column($fxChart['accounts'] ?? [], 'id', 'code');
         foreach ([[$amtA, 'a'], [$amtB, 'b']] as [$amt, $sfx]) {
             $t->check('managed ' . $code . ' posting ' . $sfx . ' uses exact minor units', $a, 'POST',
@@ -1496,6 +1501,16 @@ try {
     $t->check('rejected unsupported currencies created no managed book', $b, 'GET', $pathA, null, 200,
         static fn(array $r): bool => count($r['workspaces'] ?? []) === 50
             && !array_intersect(['Rejected XXX', 'Rejected EUR'], array_column($r['workspaces'] ?? [], 'name')));
+    $managedReplay = $t->request($b, 'POST', $pathA, ['name' => 'SaaS page book 001', 'ownerUid' => $a,
+        'currency' => 'JPY', 'idempotencyKey' => 'synthetic-saas-page-001']);
+    $managedOwned = $t->request($a, 'GET', '/spaces');
+    $t->record('managed currency completion: JPY and KWD creation, idempotent replay, explicit ownership and direct rejection',
+        ($managedFx[1]['currency'] ?? null) === 'JPY' && ($managedFx[2]['currency'] ?? null) === 'KWD'
+        && $managedReplay['code'] === 201 && (int)($managedReplay['body']['id'] ?? 0) === (int)($managedFx[1]['id'] ?? -1)
+        && count(array_filter($managedOwned['body']['spaces'] ?? [], static fn(array $row): bool =>
+            in_array((int)($row['id'] ?? 0), [(int)$managedFx[1]['id'], (int)$managedFx[2]['id']], true)
+            && ($row['role'] ?? null) === 'owner')) === 2,
+        'managed creation path');
     $firstPage = $t->check('tenant A first page contains exactly 50 books',
         $b, 'GET', $pathA, null, 200,
         static fn(array $r): bool => count($r['workspaces'] ?? []) === 50

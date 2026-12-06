@@ -11,7 +11,7 @@ import Parser from '@apidevtools/swagger-parser'
 const group187Controllers = ['Category', 'Company', 'CompanyLogo', 'BankAccountLogo',
   'Contact', 'CustomField', 'DashboardLayout', 'Environment', 'Governance', 'Item',
   'Module', 'SaasExternalInvitation', 'SaasPolicyAudit', 'SaasPolicy',
-  'SaasWorkspace', 'Search', 'Space']
+  'SaasWorkspace', 'Search', 'Space', 'Evidence']
 const group187Prefixes = group187Controllers.map(name => 'librefinance.' + name.toLowerCase() + '.')
 const group187Routes = JSON.parse(readFileSync('tests/ci/routes-expected.json', 'utf8'))
   .librefinance.filter(route => group187Prefixes.some(prefix => route.route.startsWith(prefix)))
@@ -677,7 +677,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   assert.deepEqual([...adminOperations.keys()].sort(), [...adminKeys].sort())
   for (const key of adminKeys) assert(!defaultOperations.has(key), key + ' stays out of the default scope')
   const operations = new Map([...defaultOperations, ...adminOperations])
-  assert.equal(routes.length, 89)
+  assert.equal(routes.length, 93)
   assert.deepEqual([...operations.keys()].sort(), routes.map(keyOf).sort())
   // Excluded, non-API route: the HTML page is never part of the specification.
   for (const spec of [native, admin]) {
@@ -699,6 +699,9 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   const itemPricing = 'unitCode?,unitLabel?,salePriceMinor?,purchasePriceMinor?'
   const environment = 'contractVersion,environment'
   const audit = 'events,nextBeforeId'
+  const evidence = 'contractVersion,spaceId,evidenceId,subjectType,subjectId,fileId,versionId,sha256,kind,derivativeId,state,status,createdBy,createdAt'
+  // Read and revoke return a redacted reference unless the actor also has native file access.
+  const evidenceReference = 'contractVersion,spaceId,evidenceId,state,status'
   const contracts = {
     'librefinance.category.index': ['200', std, 'categories,nextAfterId', 'spaceId,afterId?', null],
     'librefinance.category.create': ['201', conflict, 'id,code,name,kind,parent_id,account_id,effective_account_id,active,color',
@@ -733,6 +736,10 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     'librefinance.environment.enable': ['200', conflict + ',423', environment, 'gid', 'enabled'],
     'librefinance.environment.recovergroup': ['200', conflict + ',423', environment, 'gid', 'reasonCode'],
     'librefinance.environment.provision': ['200', conflict + ',423', environment, 'environmentId', null],
+    'librefinance.evidence.link': ['201', std, evidenceReference, 'spaceId', 'fileId,subjectType,subjectId,kind?,derivativeId?'],
+    'librefinance.evidence.read': ['200', std, evidenceReference, 'spaceId,evidenceId,subjectType?,subjectId?', null],
+    'librefinance.evidence.revoke': ['200', std, evidenceReference, 'spaceId,evidenceId', null],
+    'librefinance.evidence.download': ['200', conflict, null, 'spaceId,evidenceId,subjectType?,subjectId?', null],
     'librefinance.governance.capabilities': ['200', std, 'managed,canCreate', '', null],
     'librefinance.governance.scoped': ['200', std, 'governanceGroup,groupGoverned,canChangeGroupGrants,canGrantManager', 'spaceId', null],
     'librefinance.governance.show': ['200', std, 'managed', '', null],
@@ -858,7 +865,10 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     if (binary) {
       // Binary logo: dynamic image type, never an object placeholder.
       const content = op.responses[success].content
-      assert.deepEqual(Object.keys(content).sort(), ['image/jpeg', 'image/png', 'image/webp'], key)
+      // Evidence download is original bytes of any type, never an image.
+      const mimes = route.route === 'librefinance.evidence.download'
+        ? ['application/octet-stream'] : ['image/jpeg', 'image/png', 'image/webp']
+      assert.deepEqual(Object.keys(content).sort(), mimes, key)
       for (const mime of Object.keys(content)) {
         assert.deepEqual([content[mime].schema.type, content[mime].schema.format], ['string', 'binary'], key)
       }
@@ -868,19 +878,49 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       assert.equal(op.requestBody, undefined, key)
     } else {
       const ok = op.responses[success].content['application/json'].schema
-      assert.equal(ok.type, 'object', key)
-      for (const field of list(fieldText)) {
-        assert(ok.required.includes(field) && ok.properties[field], key + ': ' + field)
+      // A union response (evidence link: full or redacted) must satisfy the common
+      // fields in every variant.
+      // Only the evidence link and read declare a union; every other route must be a plain object.
+      const declaresUnion = ['librefinance.evidence.link', 'librefinance.evidence.read'].includes(route.route)
+      assert(declaresUnion ? Array.isArray(ok.anyOf) : (!ok.anyOf && !ok.oneOf), key + ': union only where declared')
+      const okVariants = declaresUnion ? ok.anyOf : [ok]
+      for (const okVariant of okVariants) {
+        assert.equal(okVariant.type, 'object', key)
+        for (const field of list(fieldText)) {
+          assert(okVariant.required.includes(field) && okVariant.properties[field], key + ': ' + field)
+        }
       }
     }
     for (const status of errors) {
       const error = op.responses[status].content?.['application/json']?.schema
       assert(error, key + ': ' + status + ' has a JSON body schema')
       const variants = expand(error)
+      const isEvidence = String(route.route).startsWith('librefinance.evidence.')
+      if (isEvidence && status === '403') {
+        // Evidence 403 carries both the controller's error body and the framework message.
+        assert(variants.some(v => v.properties.error) && variants.some(v => !v.properties.error && v.properties.message),
+          key + ': evidence 403 declares error and framework message variants')
+      }
+      if (isEvidence && status === '401') {
+        // Nextcloud's real framework 401 body is {message}: that branch must stay published
+        // next to the controller's {error} branch.
+        assert(variants.some(v => v.properties.error), key + ': evidence 401 declares the error variant')
+        assert(variants.some(v => !v.properties.error && v.properties.message
+          && v.properties.message.type === 'string'
+          && JSON.stringify(Object.keys(v.properties)) === '["message"]'
+          && JSON.stringify(v.required) === '["message"]'),
+        key + ': evidence 401 declares the message-only framework variant')
+      }
       for (const variant of variants) {
-        if (status === '401' && !variant.properties.error) {
+        if ((status === '401' || (isEvidence && status === '403')) && !variant.properties.error) {
           assert(variant.object, key + ': 401 envelope') // framework alternative
-        } else if (status === '401') {
+          if (isEvidence && status === '403') {
+            assert(variant.properties.message && variant.properties.message.type === 'string',
+              key + ': evidence 403 framework variant declares a string message')
+            assert.deepEqual([Object.keys(variant.properties), variant.required], [['message'], ['message']],
+              key + ': evidence 403 framework variant is message-only')
+          }
+        } else if (status === '401' || (isEvidence && status === '403')) {
           assert.deepEqual([variant.object, variant.required.includes('error'),
             Object.keys(variant.properties).filter(name => name !== 'message')],
           [true, true, ['error']], key + ': ' + status)
@@ -951,7 +991,108 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     }
     assert(!serialized(company.properties.brand_color).includes('null'), key + ': brand_color not nullable')
   }
-  console.log('Strict native OpenAPI group: 89 workspace, environment, catalogue, SaaS, governance, logo and search operations verified')
+  // Evidence is a typed contract: exact enums, nullable derivative and no content field.
+  // The 201 is two variants: the full reference, or the redacted core when native access or
+  // the active state cannot be confirmed after the commit (the link exists; no retry).
+  const evidenceLink = body('POST /apps/librefinance/api/evidence/v1/spaces/{spaceId}/evidence', '201')
+  // The branches overlap (a full derivative reference with status unavailable also fits the
+  // open redacted branch), so they must be anyOf: oneOf would reject such a response.
+  assert(!evidenceLink.oneOf && Array.isArray(evidenceLink.anyOf), 'link 201 variants are anyOf, not oneOf')
+  const evidenceVariants = evidenceLink.anyOf
+  assert(Array.isArray(evidenceVariants) && evidenceVariants.length === 2, 'link 201 has two variants')
+  const evidenceBody = evidenceVariants.find(v => v.properties?.fileId)
+  const evidenceRedacted = evidenceVariants.find(v => v !== evidenceBody)
+  assert(evidenceBody && evidenceRedacted && !evidenceRedacted.properties.fileId, 'full and redacted variants')
+  assert.deepEqual(Object.keys(evidenceRedacted.properties).sort(),
+    ['contractVersion', 'evidenceId', 'spaceId', 'state', 'status'])
+  assert.deepEqual([...evidenceRedacted.required].sort(),
+    ['contractVersion', 'evidenceId', 'spaceId', 'state', 'status'])
+  assert((evidenceBody.required ?? []).includes('evidenceId'))
+  // The pinned extractor emits the 3.0 `nullable` keyword in both dialects (an extractor
+  // limitation; the 3.1 rendering is not ours to change). Null acceptance is therefore
+  // asserted where the keyword is valid, as for the other nullable groups: in OpenAPI
+  // 3.0.3 a typed `nullable: true` accepts an original's null and a derivative's string,
+  // checked structurally instead of by substring.
+  const derivative30 = (() => {
+    const op = native30.standard.paths['/index.php/apps/librefinance/api/evidence/v1/spaces/{spaceId}/evidence'].post
+    const schema = op.responses['201'].content['application/json'].schema
+    const full = (schema.anyOf ?? schema.oneOf).find(v => v.properties?.fileId)
+    return full.properties.derivativeId
+  })()
+  assert.equal(derivative30.type, 'string', 'derivativeId is typed')
+  assert.strictEqual(derivative30.nullable, true, 'derivativeId accepts null (original) and a string (derivative)')
+  assert(!(evidenceBody.required ?? []).includes('derivativeId') === false, 'derivativeId is always present')
+  const enumOf = schema => [...(schema.enum ?? [])].sort()
+  assert.deepEqual(enumOf(evidenceBody.properties.status), ['available', 'unavailable'])
+  assert.deepEqual(enumOf(evidenceBody.properties.kind), ['derivative', 'original'])
+  assert(!('content' in evidenceBody.properties) && !('path' in evidenceBody.properties))
+  assert(!('content' in evidenceRedacted.properties) && !('path' in evidenceRedacted.properties))
+  // Link and read both return the same two distinct variants: the full reference (every
+  // file-derived field required) or the redacted core (always unavailable, no file field).
+  const fileFields = ['subjectType', 'subjectId', 'fileId', 'versionId', 'sha256', 'kind',
+    'derivativeId', 'createdBy', 'createdAt']
+  const readSchema = body('GET /apps/librefinance/api/evidence/v1/spaces/{spaceId}/evidence/{evidenceId}')
+  assert(!readSchema.oneOf && Array.isArray(readSchema.anyOf), 'read 200 variants are anyOf, not oneOf')
+  const readVariants = readSchema.anyOf
+  assert(Array.isArray(readVariants) && readVariants.length === 2, 'read 200 has two variants')
+  const readFull = readVariants.find(v => v.properties?.fileId)
+  const readRedacted = readVariants.find(v => v !== readFull)
+  assert(readFull && readRedacted, 'read full and redacted variants')
+  assert.deepEqual(enumOf(readRedacted.properties.status), ['unavailable'])
+  // The extractor cannot close this shape. Installed HTTP tests verify that a
+  // real redacted response contains exactly the public fields and no file data.
+  assert.deepEqual(Object.keys(readRedacted.properties).sort(),
+    ['contractVersion', 'evidenceId', 'spaceId', 'state', 'status'])
+  assert.deepEqual([...(readRedacted.required ?? [])].sort(),
+    ['contractVersion', 'evidenceId', 'spaceId', 'state', 'status'])
+  for (const field of fileFields) {
+    assert((evidenceBody.required ?? []).includes(field), 'link requires ' + field)
+    assert((readFull.required ?? []).includes(field), 'read full variant requires ' + field)
+    // A required name must also be declared: the variants describe every file field.
+    assert(evidenceBody.properties[field] && readFull.properties[field], 'full variants declare ' + field)
+    assert(!(field in evidenceRedacted.properties) && !(field in readRedacted.properties),
+      field + ' absent from the redacted variants')
+  }
+  assert.deepEqual(enumOf(evidenceRedacted.properties.status), ['unavailable'])
+  // Revoke promises only the five redacted fields, and only a revoked, unavailable reference.
+  const revoked = body('POST /apps/librefinance/api/evidence/v1/spaces/{spaceId}/evidence/{evidenceId}/revoke')
+  assert.deepEqual(Object.keys(revoked.properties).sort(),
+    ['contractVersion', 'evidenceId', 'spaceId', 'state', 'status'])
+  assert.deepEqual([...revoked.required].sort(), ['contractVersion', 'evidenceId', 'spaceId', 'state', 'status'])
+  assert.deepEqual(enumOf(revoked.properties.state), ['revoked'])
+  assert.deepEqual(enumOf(revoked.properties.status), ['unavailable'])
+  assert(operations.get('GET /apps/librefinance/api/evidence/v1/spaces/{spaceId}/evidence/{evidenceId}/download').responses['409'])
+  // Native source contract checks replace the retired legacy-schema assertions.
+  const evidencePath = '/apps/librefinance/api/evidence/v1/spaces/{spaceId}/evidence'
+  const nativeLink = operations.get('POST ' + evidencePath)
+  const nativeRead = operations.get('GET ' + evidencePath + '/{evidenceId}')
+  const nativeDownload = operations.get('GET ' + evidencePath + '/{evidenceId}/download')
+  const nativeLinkBody = nativeLink.requestBody.content['application/json'].schema
+  assert.deepEqual([...nativeLinkBody.required].sort(), ['fileId', 'subjectId', 'subjectType'])
+  assert.equal(nativeLinkBody.properties.fileId.type, 'integer')
+  assert.equal(nativeLinkBody.properties.subjectType.type, 'string')
+  assert.equal(nativeLinkBody.properties.subjectId.type, 'string')
+  const derivativeNote = nativeLinkBody.properties.derivativeId.description ?? ''
+  assert(/evidenceId/.test(derivativeNote) && /active original/.test(derivativeNote)
+    && /same workspace/.test(derivativeNote) && /subjectType and subjectId/.test(derivativeNote)
+    && /not a file ID/.test(derivativeNote), 'derivative identifier contract')
+  for (const operation of [nativeRead, nativeDownload]) {
+    for (const name of ['subjectType', 'subjectId']) {
+      const matches = operation.parameters.filter(p => p.name === name)
+      assert.equal(matches.length, 1, name + ': exactly one parameter')
+      assert.equal(matches[0].in, 'query')
+      assert(!matches[0].required)
+      assert.equal(matches[0].schema.type, 'string')
+    }
+  }
+  const nativeDownload200 = nativeDownload.responses['200']
+  for (const name of ['Cache-Control', 'Content-Disposition', 'X-Content-Type-Options']) {
+    assert(nativeDownload200.headers?.[name], 'download declares ' + name)
+  }
+  // Limits the PHP service enforces but the pinned extractor cannot represent
+  // (closed shapes, conditional token/subject rules, framework redirects and
+  // exact numeric literals) are covered by installed HTTP/negative tests.
+  console.log('Strict native OpenAPI group: 93 workspace, environment, catalogue, SaaS, governance, logo, evidence and search operations verified')
 }
 
 // Commercial and tax contract checks in the established 3.0 dialect (#185).
