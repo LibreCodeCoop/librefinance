@@ -67,7 +67,10 @@ $putOpaqueIds=[];
 // A 201 is recorded apart from the opaque ID: OC-FileId can be absent on a created file.
 $putCreated=[];
 $putUnknown=[];
-$cleanup=static function() use ($t,$a,$fileName,&$strangerShare,&$linkShare,&$userShare,&$viewShare,&$cleanupRan,&$fixtureIds,&$attempted,&$confirmedDeleted,&$putOpaqueIds,&$putUnknown,&$putCreated):void{
+// Teardown of the alternate-grant fixtures (set once they exist). PHP skips later shutdown functions
+// after exit(1), so the main cleanup runs it first, before the evidence file is deleted.
+$altCleanupHook=null;
+$cleanup=static function() use (&$altCleanupHook,$t,$a,$fileName,&$strangerShare,&$linkShare,&$userShare,&$viewShare,&$cleanupRan,&$fixtureIds,&$attempted,&$confirmedDeleted,&$putOpaqueIds,&$putUnknown,&$putCreated):void{
     // The normal path runs this before the success marker; the shutdown fallback then skips it.
     if($cleanupRan){
         return;
@@ -77,6 +80,15 @@ $cleanup=static function() use ($t,$a,$fileName,&$strangerShare,&$linkShare,&$us
     // is retried once and then reported. Failures never mask an earlier assertion failure (that one
     // already printed FAIL); they add their own FAIL line and a non-zero exit so no pass marker counts.
     $problems=[];
+    if(is_callable($altCleanupHook)){
+        try{
+            foreach($altCleanupHook() as $altKey=>$altProblem){
+                $problems['alt:'.$altKey]='alternate-grant fixture: '.$altProblem;
+            }
+        }catch(\Throwable $altFailure){
+            $problems['alt']='alternate-grant cleanup failed: '.get_class($altFailure);
+        }
+    }
     $attempt=static function(callable $operation,array $accepted,string $label) use (&$problems):void{
         for($try=0;$try<2;$try++){
             try{
@@ -699,7 +711,7 @@ $t->record('view-only share revoked',$t->unshare($a,$viewShare['id'])===200,'uns
 // must still cover the file at the time of the download. Controls: intact grant downloads exact bytes.
 $altDir='lf-evidence-dir-'.bin2hex(random_bytes(4));
 $altState=['view'=>0,'folder'=>0,'inDir'=>false,'dirMade'=>false,'dirId'=>0,'done'=>false,'problems'=>[]];
-$altCleanup=static function() use ($t,$a,$altDir,$fileName,&$altState):void{
+$altCleanup=static function() use ($t,$a,$altDir,$fileName,$fileId,&$altState):void{
     if($altState['done']){
         return;
     }
@@ -720,22 +732,33 @@ $altCleanup=static function() use ($t,$a,$altDir,$fileName,&$altState):void{
                 $altState[$key]=0;
             }
         }
-        if($altState['inDir']){
+        // The evidence file is located by its native file ID, never inferred from MOVE status codes.
+        $locate=static function() use ($t,$a,$altDir,$fileName,$fileId):array{
+            return [$t->davFileIdAt($a,$altDir.'/'.$fileName)===$fileId,$t->davFileIdAt($a,$fileName)===$fileId];
+        };
+        [$inFolder,$atRoot]=$locate();
+        $altState['inDir']=$inFolder;
+        $dirSeen=$altState['dirId']>0&&$t->davFileIdAt($a,$altDir)===(int)$altState['dirId'];
+        if($inFolder&&!$atRoot){
             $code=$t->davMove($a,$altDir.'/'.$fileName,$fileName);
-            if(in_array($code,[201,204],true)){
-                $altState['inDir']=false;
-            }else{
-                $problems['move']='evidence file not moved back (HTTP '.$code.')';
+            [$inFolder,$atRoot]=$locate();
+            $altState['inDir']=$inFolder;
+            if($inFolder||!$atRoot){
+                $problems['move']='evidence file not confirmed back at the root (HTTP '.$code.')';
             }
+        }elseif($inFolder&&$atRoot){
+            $problems['move']='evidence file ID resolves in both places; folder left untouched';
+        }elseif(!$atRoot){
+            $problems['file']='evidence file not found at the recorded ID; folder left untouched';
         }
-        // The folder is deleted only while it is still the recorded folder (ID + ETag), and only
-        // once the evidence file has left it, so the shared fixture is never lost with it.
-        if($altState['dirMade']&&!$altState['inDir']){
+        // The folder is deleted only while it is still the recorded folder (ID), only when it is
+        // empty, and only once the evidence file is confirmed outside it.
+        if($altState['dirMade']&&!$altState['inDir']&&!isset($problems['move'],$problems['file'])){
             if($altState['dirId']<=0){
                 $problems['dir']='folder ID was not recorded; folder left untouched';
             }else{
                 $code=$t->davDeleteDirBound($a,$altDir,(int)$altState['dirId']);
-                if(in_array($code,[200,202,204,404],true)){
+                if(in_array($code,[200,202,204],true)||(in_array($code,[404,-404],true)&&$dirSeen)){
                     $altState['dirMade']=false;
                 }else{
                     $problems['dir']='folder not confirmed removed (status '.$code.')';
@@ -752,6 +775,10 @@ $altCleanup=static function() use ($t,$a,$altDir,$fileName,&$altState):void{
         fwrite(STDERR,'Alternate-grant fixture cleanup unresolved: '.implode('; ',$problems).PHP_EOL);
     }
 };
+$altCleanupHook=static function() use ($altCleanup,&$altState):array{
+    $altCleanup();
+    return $altState['done']?[]:$altState['problems'];
+};
 register_shutdown_function($altCleanup);
 $attempted['share:'.$fileName]=true;
 $altView=$t->share($a,$fileName,0,$b,true,(int)($fixtureIds[$fileName]??0));
@@ -761,9 +788,8 @@ $altMkcol=$t->davMkcol($a,$altDir);
 $altState['dirMade']=in_array($altMkcol,[201,405],true)&&$altMkcol===201;
 $t->record('alternate-grant folder created',$altMkcol===201,'HTTP '.$altMkcol);
 $altMove=$t->davMove($a,$fileName,$altDir.'/'.$fileName);
-$altState['inDir']=in_array($altMove,[201,204],true);
-$t->record('evidence file moved into the folder keeps its file ID',$altState['inDir']
-    &&$t->davFileIdAt($a,$altDir.'/'.$fileName)===$fileId,'HTTP '.$altMove);
+$altState['inDir']=$t->davFileIdAt($a,$altDir.'/'.$fileName)===$fileId;
+$t->record('evidence file moved into the folder keeps its file ID',$altState['inDir'],'HTTP '.$altMove);
 $altDirId=$t->davFileIdAt($a,$altDir);
 $altState['dirId']=$altDirId;
 $attempted['share:'.$altDir]=true;
@@ -787,8 +813,9 @@ $altAgain=$t->requestImage($b,$ev1Url.'/download');
 $t->record('control: restored folder grant downloads exact bytes again',
     $altAgain['code']===200&&$altAgain['body']===$bytes1,'HTTP '.$altAgain['code']);
 $altOut=$t->davMove($a,$altDir.'/'.$fileName,$fileName);
-$altState['inDir']=!in_array($altOut,[201,204],true);
-$t->record('evidence file moved out of the shared folder',!$altState['inDir'],'HTTP '.$altOut);
+$altState['inDir']=$t->davFileIdAt($a,$altDir.'/'.$fileName)===$fileId;
+$t->record('evidence file moved out of the shared folder',!$altState['inDir']
+    &&$t->davFileIdAt($a,$fileName)===$fileId,'HTTP '.$altOut);
 $altMoved=$t->requestImage($b,$ev1Url.'/download');
 $t->record('file moved out of the shared folder releases no bytes through the view-only mount',
     $altMoved['code']===409&&json_decode($altMoved['body'],true)===['error'=>'evidence_unavailable']

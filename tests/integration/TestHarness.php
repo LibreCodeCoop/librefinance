@@ -385,9 +385,10 @@ final class TestHarness {
 
     /**
      * Delete an isolated synthetic folder only while it is still the recorded folder: the current
-     * ID and ETag are read natively and the DELETE carries the ETag as If-Match. 404 only when the
+     * ID is read natively and nothing is deleted when it differs. 404 only when the
      * path is confirmed empty, -404 for a DELETE 404 on a path that had just resolved, -1 when the
-     * path now resolves to a different ID (nothing is deleted). Throws when the lookup is inconclusive.
+     * path now resolves to a different ID (nothing is deleted), -2 when the folder still has children
+     * (nothing is deleted). Throws when the lookup is inconclusive.
      */
     public function davDeleteDirBound(string $user, string $dir, int $dirId): int {
         if ($dirId <= 0) {
@@ -396,21 +397,34 @@ final class TestHarness {
         $url = '/remote.php/dav/files/' . $user . '/' . self::fixtureDir($dir);
         $r = $this->nativeFiles($user, 'PROPFIND', $url,
             '<?xml version="1.0"?><d:propfind xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">'
-            . '<d:prop><oc:fileid/><d:getetag/></d:prop></d:propfind>', false,
+            . '<d:prop><oc:fileid/></d:prop></d:propfind>', false,
             ['Depth: 0', 'Content-Type: application/xml']);
         if ($r['code'] === 404) {
             return 404;
         }
         if (!in_array($r['code'], [200, 207], true)
-            || preg_match('~<oc:fileid>(\d+)</oc:fileid>~', $r['body'], $id) !== 1
-            || preg_match('~<d:getetag>(.*?)</d:getetag>~s', $r['body'], $etag) !== 1) {
+            || preg_match('~<oc:fileid>(\d+)</oc:fileid>~', $r['body'], $id) !== 1) {
             throw new \RuntimeException('Folder lookup before delete inconclusive: HTTP ' . $r['code']);
         }
         if ((int)$id[1] !== $dirId) {
             return -1;
         }
-        $code = $this->nativeFiles($user, 'DELETE', $url, null, false,
-            ['If-Match: ' . html_entity_decode($etag[1], ENT_QUOTES | ENT_XML1)])['code'];
+        // The collection is deleted only when it has no children (Depth:1 lists the folder itself
+        // plus any child), so a fixture that is still inside it is never removed with it.
+        $children = $this->nativeFiles($user, 'PROPFIND', $url,
+            '<?xml version="1.0"?><d:propfind xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">'
+            . '<d:prop><oc:fileid/></d:prop></d:propfind>', false,
+            ['Depth: 1', 'Content-Type: application/xml']);
+        if (!in_array($children['code'], [200, 207], true)) {
+            throw new \RuntimeException('Folder listing before delete inconclusive: HTTP ' . $children['code']);
+        }
+        if (preg_match_all('~<(?:[A-Za-z0-9_-]+:)?response[\s>]~', $children['body']) !== 1) {
+            return -2;
+        }
+        // HTTP-only limit: a collection ETag is not a usable If-Match precondition (Nextcloud answers
+        // 412 for it even right after the lookup), so the recorded-ID check above is the guard. The
+        // name is confined to the per-run random fixture namespace by fixtureDir().
+        $code = $this->nativeFiles($user, 'DELETE', $url)['code'];
         return $code === 404 ? -404 : $code;
     }
 
