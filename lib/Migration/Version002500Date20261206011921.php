@@ -19,7 +19,7 @@ use OCP\Migration\SimpleMigrationStep;
  * immutable except state and revoked_at. Nothing is backfilled and no existing
  * table is touched, so historical financial records are unaffected.
  */
-final class Version002500Date20261206002945 extends SimpleMigrationStep {
+final class Version002500Date20261206011921 extends SimpleMigrationStep {
     public function changeSchema(IOutput $output, Closure $schemaClosure, array $options): ?ISchemaWrapper {
         $schema = $schemaClosure();
         if ($schema->hasTable('lf_evidence')) {

@@ -28,8 +28,8 @@ $space = $t->check('create space A', $a, 'POST', '/spaces',
     201, static fn(array $v): bool => is_int($v['id'] ?? null) && ($v['role'] ?? null) === 'owner');
 $id = (int)$space['id'];
 $base = '/spaces/' . $id;
-// Typed postings do not activate foreign currency: workspace creation stays BRL-only.
-foreach (['JPY', 'KWD', 'USD'] as $foreignCurrency) {
+// Only server-qualified currencies may open a new book; others are rejected directly.
+foreach (['USD', 'EUR', 'XYZ'] as $foreignCurrency) {
     $denied = $t->request($a, 'POST', '/spaces',
         ['name' => 'Synthetic foreign ' . $foreignCurrency, 'kind' => 'organization', 'currency' => $foreignCurrency]);
     $t->record('workspace creation rejects ' . $foreignCurrency, $denied['code'] === 422

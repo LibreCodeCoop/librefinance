@@ -54,7 +54,7 @@ final class SaasWorkspaceService {
         if (preg_match('/^#[0-9A-F]{6}$/D', $color) !== 1) {
             throw new DomainException('invalid_space_color');
         }
-        if ($currency !== 'BRL') {
+        if (!CurrencyMetadata::isCreatable($currency)) {
             throw new DomainException('invalid_currency');
         }
         if ($ownerUid === '' || mb_strlen($ownerUid) > 64

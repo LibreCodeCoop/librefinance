@@ -190,8 +190,8 @@ try {
         ['name' => 'Isolated A1', 'ownerUid' => $a,
             'idempotencyKey' => 'synthetic-workspace-A1-001'], 201);
     $spaceA = (int)$aSpace['id'];
-    $t->check('managed creation remains BRL-only', $b, 'POST', $pathA,
-        ['name'=>'Unsupported foreign book','ownerUid'=>$a,'currency'=>'KWD',
+    $t->check('managed creation rejects a currency that is not server-qualified', $b, 'POST', $pathA,
+        ['name'=>'Unsupported foreign book','ownerUid'=>$a,'currency'=>'USD',
             'idempotencyKey'=>'synthetic-unsupported-currency'],422,
         static fn(array $r):bool=>($r['error']??null)==='invalid_currency');
     $t->check('workspace provisioning is idempotent', $b, 'POST', $pathA,
@@ -1435,9 +1435,19 @@ try {
             $b, 'POST', $pathA, [
                 'name' => 'SaaS page book ' . str_pad((string)$i, 3, '0', STR_PAD_LEFT),
                 'ownerUid' => $a,
+                // Books 1 and 2 prove qualified non-BRL managed creation (scales 0 and 3).
+                'currency' => [1 => 'JPY', 2 => 'KWD'][$i] ?? 'BRL',
                 'idempotencyKey' => 'synthetic-saas-page-' . str_pad((string)$i, 3, '0', STR_PAD_LEFT),
-            ], 201);
+            ], 201, static fn(array $r): bool => ($r['currency'] ?? null) === ([1 => 'JPY', 2 => 'KWD'][$i] ?? 'BRL'));
     }
+    $t->check('managed JPY and KWD books persist their server-owned precision', $b,
+        'GET', $pathA, null, 200,
+        static fn(array $r): bool => count(array_filter($r['workspaces'] ?? [],
+                static fn(array $row): bool => ($row['currency'] ?? '') === 'JPY'
+                    && ($row['currencyPrecision'] ?? null) === 0)) === 1
+            && count(array_filter($r['workspaces'] ?? [],
+                static fn(array $row): bool => ($row['currency'] ?? '') === 'KWD'
+                    && ($row['currencyPrecision'] ?? null) === 3)) === 1);
     $firstPage = $t->check('tenant A first page contains exactly 50 books',
         $b, 'GET', $pathA, null, 200,
         static fn(array $r): bool => count($r['workspaces'] ?? []) === 50

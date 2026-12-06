@@ -18,9 +18,29 @@ $space = $t->check('create owner-managed financial space', $a, 'POST', '/spaces'
     static fn(array $v):bool=>($v['accent_color']??null)==='#1A2B3C');
 $id = (int)$space['id'];
 $base = '/spaces/'.$id;
-$t->check('legacy creation remains BRL-only', $a, 'POST', '/spaces',
-    ['name'=>'Unsupported book '.$token,'kind'=>'organization','currency'=>'JPY'],422,
+$t->check('legacy creation rejects a currency that is not server-qualified', $a, 'POST', '/spaces',
+    ['name'=>'Unsupported book '.$token,'kind'=>'organization','currency'=>'USD'],422,
     static fn(array $v):bool=>($v['error']??null)==='invalid_currency');
+$t->check('workspace list advertises exactly the server-qualified currencies', $a, 'GET', '/spaces', null, 200,
+    static fn(array $v):bool=>($v['creatableCurrencies']??null)===[
+        ['code'=>'BRL','precision'=>2],['code'=>'JPY','precision'=>0],['code'=>'KWD','precision'=>3]]);
+foreach (['JPY'=>0,'KWD'=>3] as $code=>$scale) {
+    $foreign = $t->check('create independent '.$code.' book', $a, 'POST', '/spaces',
+        ['name'=>'Synthetic '.$code.' '.$token,'kind'=>'personal','currency'=>strtolower($code)],201,
+        static fn(array $v):bool=>($v['currency']??null)===$code);
+    $foreignBase = '/spaces/'.(int)$foreign['id'];
+    $t->check($code.' default accounts use the book currency and precision', $a, 'GET', $foreignBase.'/accounts', null, 200,
+        static fn(array $v):bool=>count($v['accounts']??[])===4
+            && count(array_filter($v['accounts'],static fn(array $row):bool=>
+                $row['currency']===$code && ($row['currencyPrecision']??null)===$scale))===4);
+    $t->check($code.' book is listed with its exact precision', $a, 'GET', '/spaces', null, 200,
+        static fn(array $v):bool=>count(array_filter($v['spaces']??[],static fn(array $row):bool=>
+            (int)$row['id']===(int)$foreign['id'] && $row['currency']===$code
+            && ($row['currencyPrecision']??null)===$scale))===1);
+}
+$t->check('creating foreign books did not alter the BRL book', $a, 'GET', $base.'/accounts', null, 200,
+    static fn(array $v):bool=>count(array_filter($v['accounts']??[],static fn(array $row):bool=>
+        $row['currency']==='BRL' && ($row['currencyPrecision']??null)===2))===4);
 $t->check('authorized legacy listing exposes exact currency metadata', $a, 'GET', '/spaces', null, 200,
     static fn(array $v):bool=>count(array_filter($v['spaces']??[],static fn(array $row):bool=>
         (int)$row['id']===$id && $row['currency']==='BRL'

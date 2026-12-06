@@ -11,7 +11,7 @@ Todos os caminhos abaixo usam `/index.php/apps/librefinance/api`. Identidade é 
 `POST /spaces`: `{"name":"Tesouraria","kind":"collective","currency":"BRL"}`
 Resposta 201: `{"id":1,"name":"Tesouraria","kind":"collective","currency":"BRL","role":"owner"}`
 
-Tipos: personal, collective, organization. A criação continua restrita a BRL com duas casas decimais; não há ativação de novas moedas.
+Tipos: personal, collective, organization. A criação aceita apenas as moedas qualificadas pelo servidor (BRL com 2 casas, JPY com 0 e KWD com 3), anunciadas em `creatableCurrencies` (`[{"code":"BRL","precision":2},…]`) na resposta de `GET /spaces`; qualquer outro código, mesmo por requisição direta, retorna 422 `invalid_currency`. A mesma moeda e precisão são usadas pelas contas padrão e pelo caminho gerenciado `POST /saas/v1/environments/{environmentId}/workspaces`. A moeda de um livro existente nunca é alterada e transações com moedas mistas não são anunciadas.
 
 As listas `GET /spaces`, `GET /spaces/archived`,
 `GET /saas/v1/environments/{environmentId}/workspaces` e
