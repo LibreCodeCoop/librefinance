@@ -145,18 +145,18 @@ e tipos de resposta `LibreFinance<Domínio><Forma>` em
 `LibreFinanceLedger*`, `LibreFinanceSavedReport*`, `LibreFinanceImport*`,
 `LibreFinanceInventory*`; o erro compartilhado é `LibreFinanceError`).
 Código PHP executável, URLs, métodos, nomes de parâmetros e regras de acesso
-não mudaram. As 22 operações do grupo são: banking (6: providers,
+não mudaram. As 23 operações do grupo são: banking (6: providers,
 transactions, transfers, imports/preview, imports, match), relatórios (6:
 profit-loss, trial-balance, cash-flow, general-ledger, export e journal),
-relatórios salvos (5), importação de origem (4: source-accounts, coverage,
-preview, import) e inventário (1: inventory-preview).
+relatórios salvos (5), importação de origem (5: source-accounts, coverage,
+preview, mapping-plan, import) e inventário (1: inventory-preview).
 
 O teste `tests/openapi/native-pilot.mjs` executa, em um segundo diretório
 temporário, o mesmo `generate-spec` travado sobre esses cinco
 controllers, junto com `ApiController` e `RateHistoryController`: o
 `ResponseDefinitions.php` é compartilhado e o extrator rejeita esquemas
 não usados (`ExchangeRate*`) quando o controller de taxas não é
-varrido. As operações de taxas são excluídas das asserções do grupo, que valida o inventário de rotas (22 operações), parâmetros e
+varrido. As operações de taxas são excluídas das asserções do grupo, que valida o inventário de rotas (23 operações), parâmetros e
 corpo, status, campos obrigatórios das respostas, o formato de erro e a
 semântica de valores exatos (valores monetários do razão em string
 decimal, inteiros em unidades menores nos demais relatórios).

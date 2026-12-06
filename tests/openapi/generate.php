@@ -124,6 +124,7 @@ $writeForms = [
         'operationKey:s!,issuerCnpj:s!,municipalityCode:s!,competence:date!,serviceCode:s!,description:s!,amountMinor:i!,companyId:i',
     'librefinance:import#preview' => 'exportJson:s!',
     'librefinance:import#apply' => 'exportJson:s!,previewHash:s!,confirmed:b!',
+    'librefinance:import#plan' => 'exportJson:s!,cutoff:s,destinationCompanyId:i,sourceHash:s,mappingRevision:s',
     'librefinance:movement#preview' => 'exportJson:s!',
     'librefinance:movement#apply' => 'exportJson:s!,previewHash:s!,confirmed:b!',
     'librefinance:transfer#preview' => 'exportJson:s!',
@@ -833,6 +834,7 @@ foreach ($apps as $app) {
             $key === 'librefinance:mcp#handle' => '200',
             in_array($key, [
                 'librefinance:import#preview',
+                'librefinance:import#plan',
                 'librefinance:import#apply',
                 'librefinance:movement#preview',
                 'librefinance:movement#apply',
