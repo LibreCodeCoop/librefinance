@@ -332,7 +332,10 @@ final class FiscalPeriodService {
         return $this->mutate($spaceId, function (string $actor, int $now) use (
             $spaceId, $periodId, $expectedRevision, $reason
         ): array {
-            $period = $this->requirePeriod($spaceId, $periodId);
+            // Lock the period first; sample the transition time only after any
+            // in-flight posting that held the lock has committed.
+            $period = $this->requirePeriod($spaceId, $periodId, true);
+            $now = max($now, time());
             self::requireRevision($period, $expectedRevision);
             if (self::isClosedRow($period)) {
                 throw new DomainException('fiscal_period_already_closed');
@@ -364,7 +367,8 @@ final class FiscalPeriodService {
         return $this->mutate($spaceId, function (string $actor, int $now) use (
             $spaceId, $periodId, $expectedRevision, $reason
         ): array {
-            $period = $this->requirePeriod($spaceId, $periodId);
+            $period = $this->requirePeriod($spaceId, $periodId, true);
+            $now = max($now, time());
             self::requireRevision($period, $expectedRevision);
             if (!self::isClosedRow($period)) {
                 throw new DomainException('fiscal_period_not_closed');
@@ -441,6 +445,30 @@ final class FiscalPeriodService {
             $q->forUpdate();
         }
         $row = $q->executeQuery()->fetchAssociative();
+        if ($row === false && $this->db->getDatabaseProvider() !== IDBConnection::PLATFORM_SQLITE) {
+            // No covering period: an empty locking read locks nothing on some
+            // engines, so a period could be defined, prepared and closed over
+            // this date while the caller's transaction is open. Definition and
+            // closure writes serialize on the workspace row (mutate()), so take
+            // that lock now (no period lock is held in this branch, keeping the
+            // order space row -> period row acyclic) and read again with a
+            // locking read, which sees the latest committed state.
+            $space = $this->db->getQueryBuilder();
+            $space->update('lf_spaces')->set('id', 'id')
+                ->where($space->expr()->eq('id', $space->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)));
+            try {
+                $space->executeStatement();
+            } catch (DatabaseException $e) {
+                if (in_array($e->getReason(), [
+                    DatabaseException::REASON_DEADLOCK,
+                    DatabaseException::REASON_LOCK_WAIT_TIMEOUT,
+                ], true)) {
+                    throw new DomainException('account_reference_busy', previous: $e);
+                }
+                throw $e;
+            }
+            $row = $q->executeQuery()->fetchAssociative();
+        }
         return $row !== false && (string)$row['status'] === self::STATUS_CLOSED;
     }
 
@@ -603,11 +631,14 @@ final class FiscalPeriodService {
     }
 
     /** @return array<string,mixed> */
-    private function requirePeriod(int $spaceId, int $periodId): array {
+    private function requirePeriod(int $spaceId, int $periodId, bool $lock = false): array {
         $q = $this->db->getQueryBuilder();
         $q->select('*')->from('lf_fiscal_periods')
             ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->eq('id', $q->createNamedParameter($periodId, IQueryBuilder::PARAM_INT)));
+        if ($lock && $this->db->getDatabaseProvider() !== IDBConnection::PLATFORM_SQLITE) {
+            $q->forUpdate();
+        }
         $row = $q->executeQuery()->fetchAssociative();
         if ($row === false) {
             throw new DomainException('fiscal_period_not_found');

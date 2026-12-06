@@ -16906,7 +16906,7 @@
                         }
                     },
                     "409": {
-                        "description": "Stale revision or year not prepared",
+                        "description": "Stale revision, year not prepared, or the year still has closed periods (fiscal_year_has_closed_periods); explicitly reopen every closed period first, then return the year to draft",
                         "content": {
                             "application/json": {
                                 "schema": {

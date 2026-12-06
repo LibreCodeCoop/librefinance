@@ -185,7 +185,7 @@ final class FiscalPeriodController extends ApiController {
      * 401: Authentication required
      * 403: Capability workspace.configure denied
      * 404: Workspace or year not found
-     * 409: Stale revision or year not prepared
+     * 409: Stale revision, year not prepared, or the year still has closed periods (fiscal_year_has_closed_periods); explicitly reopen every closed period first, then return the year to draft
      * 422: Invalid revision
      */
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
