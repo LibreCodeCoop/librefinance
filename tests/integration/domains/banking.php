@@ -49,8 +49,29 @@ $t->checkModule('empty bank statement', $a, $app, 'GET', $base . '/transactions'
 $t->checkModule('B cannot view bank statement', $b, $app, 'GET', $base . '/transactions', null, 404);
 $import = ['bankAccountId' => $bankId, 'csv' => $csv];
 $previewPath = $base . '/imports/preview';
-$ledgerBefore = $t->request($a, 'GET', $base . '/journals');
-$balancesBefore = $t->request($a, 'GET', $base . '/accounts');
+// Journal ordering is explicit, but the posting SELECT does not specify an
+// order within each journal. Compare every posting fact (including multiplicity)
+// without treating a database-dependent leg order as a financial mutation.
+$ledgerSnapshot = static function () use ($t, $a, $base): array {
+    $journals = $t->check('read journal snapshot', $a, 'GET', $base . '/journals', null, 200);
+    foreach ($journals['journals'] as &$journal) {
+        usort($journal['postings'], static fn(array $left, array $right): int =>
+            strcmp(json_encode($left, JSON_THROW_ON_ERROR), json_encode($right, JSON_THROW_ON_ERROR)));
+    }
+    unset($journal);
+    return $journals;
+};
+$balanceSnapshot = static fn(): array => $t->check('read balance snapshot', $a, 'GET', $base . '/accounts', null, 200);
+$ledgerBefore = $ledgerSnapshot();
+$balancesBefore = $balanceSnapshot();
+$assertLedgerUnchanged = static function (string $stage) use ($t, $ledgerSnapshot, $balanceSnapshot, $ledgerBefore, $balancesBefore): void {
+    $after = $ledgerSnapshot();
+    $t->record($stage . ': journals unchanged', $after === $ledgerBefore,
+        'exact journal and posting facts', ['before' => $ledgerBefore, 'after' => $after]);
+    $after = $balanceSnapshot();
+    $t->record($stage . ': account balances unchanged', $after === $balancesBefore,
+        'exact account facts', ['before' => $balancesBefore, 'after' => $after]);
+};
 $preview = $t->checkModule('CSV preview has exact row evidence without posting', $a, $app, 'POST',
     $previewPath, $import, 200, static fn(array $v): bool =>
         $v['ready'] === true && $v['postingCreated'] === false
@@ -60,9 +81,7 @@ $preview = $t->checkModule('CSV preview has exact row evidence without posting',
         && $v['fileError'] === null && strlen($v['previewHash']) === 64);
 $t->checkModule('preview left statement empty', $a, $app, 'GET', $base . '/transactions', null, 200,
     static fn(array $v): bool => $v['transactions'] === []);
-$t->record('preview does not change journals or account balances',
-    $t->request($a, 'GET', $base . '/journals') === $ledgerBefore
-    && $t->request($a, 'GET', $base . '/accounts') === $balancesBefore, 'before/after ledger reads');
+$assertLedgerUnchanged('preview does not change the ledger');
 $t->checkModule('repeat preview has the same fingerprint for the same evidence', $a, $app, 'POST',
     $previewPath, $import, 200, static fn(array $v): bool => $v['previewHash'] === $preview['previewHash']);
 $t->checkModule('stale changed valid file cannot be confirmed', $a, $app, 'POST',
@@ -129,9 +148,7 @@ $t->checkModule('conflict preview reports changed ID and no confirmation hash', 
     200, static fn(array $v): bool => !$v['ready'] && $v['previewHash'] === null
         && $v['counts'] === ['new' => 0, 'replayed' => 2, 'conflicting' => 1]
         && $v['rows'][0]['classification'] === 'conflicting');
-$t->record('confirmed pending evidence still does not change the ledger',
-    $t->request($a, 'GET', $base . '/journals') === $ledgerBefore
-    && $t->request($a, 'GET', $base . '/accounts') === $balancesBefore, 'before/after ledger reads');
+$assertLedgerUnchanged('confirmed pending evidence still does not change the ledger');
 $t->checkModule('re-import skips all rows', $a, $app, 'POST', $base . '/imports', $import, 201,
     static fn(array $v): bool => ($v['imported'] ?? null) === 0 && ($v['skipped'] ?? null) === 3);
 $t->checkModule('same external id different amount is conflict', $a, $app, 'POST',
