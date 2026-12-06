@@ -627,7 +627,13 @@ $splitDirectives=static function(string $header):array{
     return $out;
 };
 // Audit rows of the reference are counted directly (the integration script runs inside Nextcloud).
-$auditDb=\OCP\Server::get(\OCP\IDBConnection::class);
+// This script is HTTP-only until here; load the installed Nextcloud the same way
+// saas-image-responses.php does before reading the audit table directly.
+if(!class_exists(\OC::class,false)){
+    require_once dirname(__DIR__,4).'/lib/base.php';
+    \OC_App::loadApp('librefinance');
+}
+$auditDb=\OC::$server->get(\OCP\IDBConnection::class);
 $downloadAudits=static function() use ($auditDb,$evId,$ev1):int{
     $q=$auditDb->getQueryBuilder();
     $rowId=(int)$q->select('id')->from('lf_evidence')
