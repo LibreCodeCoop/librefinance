@@ -42,6 +42,35 @@ $fixture = [
             'parentSourceId' => null, 'accountCode' => '4000'],
     ],
 ];
+// A same-class group is not a postable account. A fresh source identity
+// isolates the rejection from source replay or code collision.
+$groupCode = 'GROUP_' . $tag;
+$importGroup = $t->check('create income account group for import preview', $a, 'POST',
+    $base . '/accounts', ['code' => $groupCode, 'name' => 'Synthetic income group',
+        'class' => 'revenue', 'kind' => 'group'], 201);
+$groupFixture = $fixture;
+$groupFixture['source']['companyId'] = 'group-' . $tag;
+$groupFixture['categories'][1]['accountCode'] = $groupCode;
+$groupRequest = ['exportJson' => json_encode($groupFixture, JSON_THROW_ON_ERROR)];
+$groupPreview = $t->checkModule('preview rejects a same-class non-postable group', $a, $app,
+    'POST', $base . '/preview', $groupRequest, 200,
+    static fn(array $v): bool => $v['ready'] === false
+        && ($v['counts']['conflict'] ?? null) === 1
+        && count(array_filter($v['issues'] ?? [], static fn(array $i): bool =>
+            $i['kind'] === 'category' && $i['sourceId'] === 'category-21'
+            && $i['reason'] === 'account_not_found_or_incompatible')) === 1);
+$t->checkModule('confirmed group import cannot create records', $a, $app, 'POST',
+    $base . '/import', $groupRequest + ['previewHash' => $groupPreview['previewHash'],
+        'confirmed' => true], 409);
+$t->check('group rejection left contacts unmodified', $a, 'GET', $base . '/contacts',
+    null, 200, static fn(array $v): bool => $v['contacts'] === []);
+$t->check('group rejection left categories unmodified', $a, 'GET', $base . '/categories',
+    null, 200, static fn(array $v): bool => $v['categories'] === []);
+// Remove the unreferenced fixture group so the shared workspace keeps the account
+// count the later bank-import checks expect.
+$t->check('remove the unreferenced import-preview group', $a, 'DELETE',
+    $base . '/accounts/' . (int)$importGroup['id'], null, 200);
+// The existing leaf fixture below is the positive control.
 $json = json_encode($fixture, JSON_THROW_ON_ERROR);
 $request = ['exportJson' => $json];
 $t->checkModule('another user cannot preview migration', $b, $app, 'POST',

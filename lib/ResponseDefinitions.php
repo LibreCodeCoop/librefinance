@@ -479,6 +479,10 @@ namespace OCA\LibreFinance;
  *     functional_balance_minor: int,
  *     currencyPrecision: ?int,
  *     currencyMetadataVersion: int,
+ *     kind: string,
+ *     parent_id: ?int,
+ *     rollup_minor: ?int,
+ *     rollup_minor_exact: string,
  * }
  *
  * @psalm-type LibreFinanceAccountList = array{
@@ -494,13 +498,15 @@ namespace OCA\LibreFinance;
  *     is_bank: bool,
  *     active: bool,
  *     balance_minor: int,
- *     institution_name?: ?string,
- *     institution_code?: ?string,
- *     branch_number?: ?string,
- *     account_number?: ?string,
- *     account_type?: ?string,
- *     iban?: ?string,
- *     swift_bic?: ?string,
+ *     kind: string,
+ *     parent_id: ?int,
+ *     institution_name?: string|null,
+ *     institution_code?: string|null,
+ *     branch_number?: string|null,
+ *     account_number?: string|null,
+ *     account_type?: string|null,
+ *     iban?: string|null,
+ *     swift_bic?: string|null,
  * }
  *
  * @psalm-type LibreFinanceAccountUpdated = array{
@@ -511,13 +517,62 @@ namespace OCA\LibreFinance;
  *     currency: string,
  *     is_bank: bool,
  *     active: bool,
- *     institution_name?: ?string,
- *     institution_code?: ?string,
- *     branch_number?: ?string,
- *     account_number?: ?string,
- *     account_type?: ?string,
- *     iban?: ?string,
- *     swift_bic?: ?string,
+ *     kind: string,
+ *     parent_id: ?int,
+ *     institution_name?: string|null,
+ *     institution_code?: string|null,
+ *     branch_number?: string|null,
+ *     account_number?: string|null,
+ *     account_type?: string|null,
+ *     iban?: string|null,
+ *     swift_bic?: string|null,
+ * }
+ *
+ * @psalm-type LibreFinanceAccountKindChanged = array{
+ *     id: int,
+ *     kind: string,
+ * }
+ *
+ * @psalm-type LibreFinanceAccountMoved = array{
+ *     id: int,
+ *     parent_id: ?int,
+ * }
+ *
+ * @psalm-type LibreFinanceAccountTemplateSummary = array{
+ *     id: string,
+ *     version: int,
+ *     accountCount: int,
+ *     groupCount: int,
+ * }
+ *
+ * @psalm-type LibreFinanceAccountTemplateList = array{
+ *     templates: list<LibreFinanceAccountTemplateSummary>,
+ * }
+ *
+ * @psalm-type LibreFinanceAccountTemplateAccount = array{
+ *     code: string,
+ *     name: string,
+ *     class: string,
+ *     kind: string,
+ *     parent: ?string,
+ *     is_bank: bool,
+ *     space_id: ?int,
+ * }
+ *
+ * @psalm-type LibreFinanceAccountTemplatePreview = array{
+ *     template_id: string,
+ *     version: int,
+ *     create: list<LibreFinanceAccountTemplateAccount>,
+ *     unchanged: list<string>,
+ *     requires_confirmation: bool,
+ *     digest: string,
+ * }
+ *
+ * @psalm-type LibreFinanceAccountTemplateApplied = array{
+ *     templateId: string,
+ *     version: int,
+ *     created: list<string>,
+ *     unchanged: list<string>,
  * }
  *
  * @psalm-type LibreFinanceAccountDeletionPreview = array{
@@ -861,14 +916,14 @@ namespace OCA\LibreFinance;
  *     municipal_registration: ?string,
  *     state_registration: ?string,
  *     brand_color: string,
- *     contact_email?: ?string,
- *     contact_phone?: ?string,
- *     website?: ?string,
- *     address_line1?: ?string,
- *     address_line2?: ?string,
- *     city?: ?string,
- *     region?: ?string,
- *     postal_code?: ?string,
+ *     contact_email?: string|null,
+ *     contact_phone?: string|null,
+ *     website?: string|null,
+ *     address_line1?: string|null,
+ *     address_line2?: string|null,
+ *     city?: string|null,
+ *     region?: string|null,
+ *     postal_code?: string|null,
  *     active: bool,
  *     custom_fields: LibreFinanceCustomValues,
  *     logo_version: ?int,
@@ -884,14 +939,14 @@ namespace OCA\LibreFinance;
  *     tax_id: ?string,
  *     municipal_registration: ?string,
  *     state_registration: ?string,
- *     contact_email?: ?string,
- *     contact_phone?: ?string,
- *     website?: ?string,
- *     address_line1?: ?string,
- *     address_line2?: ?string,
- *     city?: ?string,
- *     region?: ?string,
- *     postal_code?: ?string,
+ *     contact_email?: string|null,
+ *     contact_phone?: string|null,
+ *     website?: string|null,
+ *     address_line1?: string|null,
+ *     address_line2?: string|null,
+ *     city?: string|null,
+ *     region?: string|null,
+ *     postal_code?: string|null,
  *     brand_color?: string,
  *     active: bool,
  *     custom_fields: LibreFinanceCustomValues,
