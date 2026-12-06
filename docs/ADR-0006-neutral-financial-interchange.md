@@ -23,14 +23,17 @@ completeness and reference scope before any destination planning. The
 inspector does not call the network, write a database or a file, instantiate
 a connector, apply a mapping, post a transaction, or grant access.
 
-The versioned JSON Schema is
-[financial-interchange-v1.schema.json](../schemas/financial-interchange-v1.schema.json).
-Complete synthetic examples, including attachments, are under
-[fixtures/interchange-v1](../tests/import/fixtures/interchange-v1/). The schema
-validates each manifest or chunk's structure without a remote service. The
-PHP inspector additionally enforces cross-document integrity, uniqueness,
-dependency order, byte limits and reference scope. Neither structural
-validation alone nor a self-consistent bundle attests source provenance.
+The executable PHP [BundleValidator](../lib/Import/Interchange/BundleValidator.php)
+is the canonical definition of the interchange contract, including structural
+validation, cross-document integrity, uniqueness, dependency order, byte
+limits and reference scope. Complete synthetic examples, including attachments,
+are under [fixtures/interchange-v1](../tests/import/fixtures/interchange-v1/).
+Do not maintain a separate handwritten JSON Schema. If a machine-readable
+structural schema is needed by an external consumer, generate it from the
+canonical PHP definitions using suitable existing tooling and verify generated
+output in CI. Such an artifact cannot replace the PHP inspector's semantic
+and integrity checks. Neither structural validation alone nor a self-consistent
+bundle attests source provenance.
 
 ## Wire contract
 
@@ -154,9 +157,9 @@ php tests/import/interchange-bundle.php
 
 The supported database integration matrix also executes these assertions in
 an installed Nextcloud and continues to run the pre-existing normalized
-import regression suite. A Draft 2020-12 JSON Schema validator can check
-each JSON document independently; the PHP suite checks cross-document and
-negative cases that cannot be expressed by the structural schema.
+import regression suite. The PHP suite checks structural validity,
+cross-document consistency and negative cases against the canonical
+implementation. The wire format and existing fixtures remain unchanged.
 
 The [versioned mapping vocabulary](MIGRATION-MAPPING-V1.md) adds explicit
 source resource and relation semantics, a lossless transport repartition

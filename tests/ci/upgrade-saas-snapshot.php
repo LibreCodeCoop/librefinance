@@ -183,6 +183,82 @@ if (getenv('LF_UPGRADE_PHASE') === 'after') {
     $qb = $db->getQueryBuilder();
     $count = $qb->selectAlias($qb->func()->count('*'), 'count')->from('lfi_origin_identities')->executeQuery()->fetchOne();
     if ((int)$count !== 0) throw new RuntimeException('Upgrade invented origin identities');
+    // Evidence references are additive: the table exists, is empty (no historical
+    // evidence or provenance is fabricated) and has its unique and subject indexes.
+    $qb = $db->getQueryBuilder();
+    $count = $qb->selectAlias($qb->func()->count('*'), 'count')->from('lf_evidence')->executeQuery()->fetchOne();
+    if ((int)$count !== 0) throw new RuntimeException('Upgrade invented financial evidence');
+    // Real schema introspection through the native IDBConnection::createSchema().
+    // createSchema() introspects physical names: configured prefix plus table.
+    $evidenceTable = (string)\OC::$server->get(\OCP\IConfig::class)
+        ->getSystemValueString('dbtableprefix', 'oc_') . 'lf_evidence';
+    $schema = $db->createSchema();
+    if (!$schema->hasTable($evidenceTable)) throw new RuntimeException('Missing evidence table');
+    $evidence = $schema->getTable($evidenceTable);
+    foreach (['space_id', 'evidence_id', 'subject_type', 'subject_id', 'file_id', 'version_id', 'sha256',
+        'kind', 'derivative_id', 'state', 'created_by', 'created_at', 'revoked_at'] as $column) {
+        if (!$evidence->hasColumn($column)) throw new RuntimeException('Missing evidence column: ' . $column);
+    }
+    // The audit record identifies the row by its integer ID: it must be the autoincrement primary key.
+    if (!$evidence->hasColumn('id') || !$evidence->getColumn('id')->getAutoincrement()
+        || !$evidence->hasPrimaryKey()
+        || array_map('strtolower', $evidence->getPrimaryKey()->getColumns()) !== ['id']) {
+        throw new RuntimeException('Evidence id is not the autoincrement primary key');
+    }
+    // A partial index would not enforce uniqueness (or lookup) for every row: PostgreSQL predicates
+    // are exposed by Doctrine as the "where" option; its SQLite schema manager drops them, so the
+    // native SQLite index metadata ("partial" flag, as in check-ledger-index.php) is used there.
+    $partialNames = [];
+    if ($db->getDatabaseProvider() === \OCP\IDBConnection::PLATFORM_SQLITE) {
+        // Identifiers are bound values (table-valued pragma functions), never concatenated.
+        $result = $db->executeQuery('SELECT * FROM pragma_index_list(?)', [$evidenceTable]);
+        while (($row = $result->fetch()) !== false) {
+            if ((int)($row['partial'] ?? 0) !== 0) $partialNames[strtolower((string)$row['name'])] = true;
+        }
+        $result->closeCursor();
+    }
+    // An expression key (for example lower(subject_id)) is dropped from Doctrine's column list, so
+    // an index that is not unique over the plain columns would still look like (space_id, evidence_id).
+    // Read the keys from the native catalog and reject any index that has an expression key, and
+    // any index PostgreSQL marks invalid (an interrupted concurrent build cannot be used).
+    $expressionNames = [];
+    if ($db->getDatabaseProvider() === \OCP\IDBConnection::PLATFORM_POSTGRES) {
+        $result = $db->executeQuery(
+            'SELECT c.relname AS name FROM pg_index x JOIN pg_class c ON c.oid = x.indexrelid '
+            . 'JOIN pg_class t ON t.oid = x.indrelid WHERE t.relname = ? AND (x.indexprs IS NOT NULL OR NOT x.indisvalid)',
+            [$evidenceTable]
+        );
+        while (($row = $result->fetch()) !== false) {
+            $expressionNames[strtolower((string)$row['name'])] = true;
+        }
+        $result->closeCursor();
+    } elseif ($db->getDatabaseProvider() === \OCP\IDBConnection::PLATFORM_SQLITE) {
+        $result = $db->executeQuery('SELECT * FROM pragma_index_list(?)', [$evidenceTable]);
+        $listed = [];
+        while (($row = $result->fetch()) !== false) $listed[] = (string)$row['name'];
+        $result->closeCursor();
+        foreach ($listed as $name) {
+            $keys = $db->executeQuery('SELECT * FROM pragma_index_xinfo(?)', [$name]);
+            while (($row = $keys->fetch()) !== false) {
+                if ((int)($row['key'] ?? 0) === 1 && (int)($row['cid'] ?? 0) === -2) {
+                    $expressionNames[strtolower($name)] = true;
+                }
+            }
+            $keys->closeCursor();
+        }
+    }
+    $unique = false;
+    $subject = false;
+    foreach ($evidence->getIndexes() as $index) {
+        $columns = array_map('strtolower', $index->getColumns());
+        $partial = ($index->hasOption('where') && $index->getOption('where') !== null && $index->getOption('where') !== '')
+            || isset($partialNames[strtolower($index->getName())])
+            || isset($expressionNames[strtolower($index->getName())]);
+        if (!$partial && $index->isUnique() && !$index->isPrimary() && $columns === ['space_id', 'evidence_id']) $unique = true;
+        if (!$partial && !$index->isUnique() && $columns === ['space_id', 'subject_type', 'subject_id']) $subject = true;
+    }
+    if (!$unique) throw new RuntimeException('Missing unique evidence index on (space_id, evidence_id)');
+    if (!$subject) throw new RuntimeException('Missing evidence subject lookup index');
     // Period definitions are additive: the tables exist and no definition is invented.
     foreach (['lf_fiscal_years', 'lf_fiscal_periods'] as $table) {
         $qb = $db->getQueryBuilder();

@@ -1430,8 +1430,9 @@ try {
     $t->check('negative workspace cursor is rejected without disclosure',
         $b, 'GET', $pathA . '?afterId=-1', null, 422,
         static fn(array $r): bool => ($r['error'] ?? null) === 'invalid_cursor');
+    $managedFx = [];
     for ($i = 1; $i <= 50; ++$i) {
-        $t->check('tenant A cursor test creates independent book ' . $i,
+        $managedFx[$i] = $t->check('tenant A cursor test creates independent book ' . $i,
             $b, 'POST', $pathA, [
                 'name' => 'SaaS page book ' . str_pad((string)$i, 3, '0', STR_PAD_LEFT),
                 'ownerUid' => $a,
@@ -1448,6 +1449,68 @@ try {
             && count(array_filter($r['workspaces'] ?? [],
                 static fn(array $row): bool => ($row['currency'] ?? '') === 'KWD'
                     && ($row['currencyPrecision'] ?? null) === 3)) === 1);
+    foreach ([1 => ['JPY', 0, 5000, 1234], 2 => ['KWD', 3, 12345, 2001]] as $i => [$code, $scale, $amtA, $amtB]) {
+        $fxId = (int)($managedFx[$i]['id'] ?? 0);
+        $fxBase = '/spaces/' . $fxId;
+        $fxKey = 'synthetic-saas-page-' . str_pad((string)$i, 3, '0', STR_PAD_LEFT);
+        $fxName = 'SaaS page book ' . str_pad((string)$i, 3, '0', STR_PAD_LEFT);
+        $fxChart = $t->check('managed ' . $code . ' default accounts carry book currency and precision', $a,
+            'GET', $fxBase . '/accounts', null, 200,
+            static fn(array $r): bool => count($r['accounts'] ?? []) === 4
+                && count(array_filter($r['accounts'], static fn(array $row): bool =>
+                    ($row['currency'] ?? '') === $code && ($row['currencyPrecision'] ?? null) === $scale)) === 4);
+        $t->check('managed ' . $code . ' replay with the same payload returns the same workspace', $b,
+            'POST', $pathA, ['name' => $fxName, 'ownerUid' => $a, 'currency' => $code,
+                'idempotencyKey' => $fxKey], 201,
+            static fn(array $r): bool => (int)($r['id'] ?? 0) === $fxId && ($r['currency'] ?? null) === $code);
+        $t->check('managed ' . $code . ' replay with a different currency is an idempotency conflict', $b,
+            'POST', $pathA, ['name' => $fxName, 'ownerUid' => $a,
+                'currency' => $code === 'JPY' ? 'KWD' : 'JPY', 'idempotencyKey' => $fxKey], 409,
+            static fn(array $r): bool => ($r['error'] ?? null) === 'idempotency_conflict');
+        $t->check('managed ' . $code . ' book keeps explicit ownership and currency in the owner listing', $a,
+            'GET', '/spaces', null, 200,
+            static fn(array $r): bool => count(array_filter($r['spaces'] ?? [],
+                static fn(array $row): bool => (int)($row['id'] ?? 0) === $fxId && ($row['role'] ?? null) === 'owner'
+                    && ($row['currency'] ?? null) === $code && ($row['currencyPrecision'] ?? null) === $scale)) === 1);
+        $fxAcc = array_column($fxChart['accounts'] ?? [], 'id', 'code');
+        foreach ([[$amtA, 'a'], [$amtB, 'b']] as [$amt, $sfx]) {
+            $t->check('managed ' . $code . ' posting ' . $sfx . ' uses exact minor units', $a, 'POST',
+                $fxBase . '/journals', ['debitId' => (int)$fxAcc['1000'], 'creditId' => (int)$fxAcc['4000'],
+                    'amountMinor' => $amt, 'date' => '2026-03-01', 'memo' => 'Synthetic managed ' . $code . ' ' . $sfx,
+                    'externalKey' => 'saas-fx:' . $code . ':' . $sfx], 201);
+        }
+        $fxTotal = $amtA + $amtB;
+        $t->checkModule('managed ' . $code . ' general ledger balances and carries its currency', $a,
+            'librefinance_reports', 'GET',
+            $fxBase . '/general-ledger?accountId=' . (int)$fxAcc['1000'] . '&from=2026-01-01&through=2099-12-31',
+            null, 200,
+            static fn(array $r): bool => ($r['currency'] ?? null) === $code
+                && ($r['currencyPrecision'] ?? null) === $scale && $r['openingMinor'] === '0'
+                && $r['closingMinor'] === (string)$fxTotal && $r['rowCount'] === 2);
+        $t->checkModule('managed ' . $code . ' trial balance is balanced', $a, 'librefinance_reports', 'GET',
+            $fxBase . '/trial-balance?through=2099-12-31', null, 200,
+            static fn(array $r): bool => (int)array_column($r['accounts'], 'balanceMinor', 'id')[(int)$fxAcc['1000']] === $fxTotal
+                && (int)array_column($r['accounts'], 'balanceMinor', 'id')[(int)$fxAcc['4000']] === -$fxTotal);
+    }
+    foreach (['XXX', 'EUR'] as $badCurrency) {
+        $t->check('managed direct request with unsupported ' . $badCurrency . ' is rejected', $b, 'POST', $pathA,
+            ['name' => 'Rejected ' . $badCurrency, 'ownerUid' => $a, 'currency' => $badCurrency,
+                'idempotencyKey' => 'synthetic-bad-' . strtolower($badCurrency)], 422,
+            static fn(array $r): bool => ($r['error'] ?? null) === 'invalid_currency' && !isset($r['id']));
+    }
+    $t->check('rejected unsupported currencies created no managed book', $b, 'GET', $pathA, null, 200,
+        static fn(array $r): bool => count($r['workspaces'] ?? []) === 50
+            && !array_intersect(['Rejected XXX', 'Rejected EUR'], array_column($r['workspaces'] ?? [], 'name')));
+    $managedReplay = $t->request($b, 'POST', $pathA, ['name' => 'SaaS page book 001', 'ownerUid' => $a,
+        'currency' => 'JPY', 'idempotencyKey' => 'synthetic-saas-page-001']);
+    $managedOwned = $t->request($a, 'GET', '/spaces');
+    $t->record('managed currency completion: JPY and KWD creation, idempotent replay, explicit ownership and direct rejection',
+        ($managedFx[1]['currency'] ?? null) === 'JPY' && ($managedFx[2]['currency'] ?? null) === 'KWD'
+        && $managedReplay['code'] === 201 && (int)($managedReplay['body']['id'] ?? 0) === (int)($managedFx[1]['id'] ?? -1)
+        && count(array_filter($managedOwned['body']['spaces'] ?? [], static fn(array $row): bool =>
+            in_array((int)($row['id'] ?? 0), [(int)$managedFx[1]['id'], (int)$managedFx[2]['id']], true)
+            && ($row['role'] ?? null) === 'owner')) === 2,
+        'managed creation path');
     $firstPage = $t->check('tenant A first page contains exactly 50 books',
         $b, 'GET', $pathA, null, 200,
         static fn(array $r): bool => count($r['workspaces'] ?? []) === 50

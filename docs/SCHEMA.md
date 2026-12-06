@@ -60,6 +60,20 @@ Gravadores anteriores à hierarquia não conhecem grupos, elegibilidade de lanç
 
 Isto é uma limitação documentada, não uma prova de que uma implantação mista seja segura: binários antigos não são protegidos pela validação da aplicação.
 
+Uma restauração pré-atualização também não torna seguros os replays
+de clientes que usaram a versão nova: o código antigo ignora
+clientRequestId. Antes de reabrir a API de criação da versão antiga,
+bloqueie todas as criações com esse campo, inclusive null explícito,
+e descarte ou reconcilie filas de reenvio pendentes. Valide o bloqueio
+em ambiente descartável com um token anteriormente consumido e um
+código agora livre: a requisição com token deve ser recusada antes
+de chegar ao gravador legado, sem criar a conta; o controle sem token
+deve respeitar a autorização e as regras legadas. Se não houver como
+garantir esse bloqueio independentemente da aplicação restaurada,
+mantenha o endpoint de escrita fechado e use correção para a frente.
+Esse controle pertence ao procedimento de implantação, não é uma
+garantia implementada pelo binário antigo.
+
 ## Domínios integrados e integridade
 
 As tabelas bancárias, de contas a pagar/receber, faturamento e relatórios
