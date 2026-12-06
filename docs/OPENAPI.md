@@ -30,6 +30,12 @@ todos os artefatos byte a byte e verifica a cobertura exata do inventário
 de rotas, além dos contratos de domínio. Não ignorar documentação ausente
 nem substituir a validação por um pós-processador.
 
+Verificação negativa de especificação desatualizada: npm run test:openapi
+copia os três arquivos para um diretório temporário, altera uma operação
+e um byte nas cópias e confirma que a comparação byte a byte e de inventário
+rejeita as cópias alteradas e aceita as originais. Os arquivos versionados
+não são modificados.
+
 ## Autenticação, autorização e tipos
 
 - As rotas usam o formato nativo Nextcloud /index.php/apps/librefinance/api/.
