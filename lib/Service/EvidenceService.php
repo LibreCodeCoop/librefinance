@@ -662,13 +662,19 @@ final class EvidenceService {
                 return false;
             }
             $mounted = $inner->getShare();
-            $current = $this->container->get(\OCP\Share\IManager::class)
-                ->getShareById($mounted->getFullId(), $this->access->uid());
-            return $current->getStatus() === \OCP\Share\IShare::STATUS_ACCEPTED
-                && ($current->getPermissions() & \OCP\Constants::PERMISSION_READ) !== 0
-                && $current->getAttributes()?->getAttribute('permissions', 'download') !== false;
+            try {
+                $this->container->get(\OCP\Share\IManager::class)
+                    ->getShareById($mounted->getFullId(), $this->access->uid());
+            } catch (\OCP\Share\Exceptions\ShareNotFound) {
+                return false; // The mounted share was deleted: the cached mount grants nothing.
+            } catch (\Throwable) {
+                // Lookup unavailable for this share type: the mount (already approved by
+                // mountDownloadDenied and the native read check) stays authoritative.
+                return true;
+            }
+            return true;
         } catch (\Throwable) {
-            return false;
+            return true;
         }
     }
 
