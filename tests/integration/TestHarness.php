@@ -326,6 +326,63 @@ final class TestHarness {
         return false;
     }
 
+    /** Isolated synthetic folder name (random per-run tag) or an exception: folder operations never touch anything else. */
+    private static function fixtureDir(string $name): string {
+        if (preg_match('/^lf-evidence-dir-[0-9a-f]{8}$/D', $name) !== 1) {
+            throw new \InvalidArgumentException('Folder operations are limited to isolated synthetic fixtures');
+        }
+        return $name;
+    }
+
+    /** One plain name, or "<isolated folder>/<plain name>". */
+    private static function davPath(string $path): string {
+        $segments = explode('/', $path);
+        if (count($segments) === 1) {
+            return self::davName($segments[0]);
+        }
+        if (count($segments) !== 2) {
+            throw new \InvalidArgumentException('Invalid synthetic path');
+        }
+        return self::fixtureDir($segments[0]) . '/' . self::davName($segments[1]);
+    }
+
+    /** Create an isolated synthetic folder through native WebDAV (MKCOL never overwrites). */
+    public function davMkcol(string $user, string $dir): int {
+        return $this->nativeFiles($user, 'MKCOL',
+            '/remote.php/dav/files/' . $user . '/' . self::fixtureDir($dir))['code'];
+    }
+
+    /** Move a synthetic file between the home root and an isolated folder (never overwrites). The file ID is kept. */
+    public function davMove(string $user, string $from, string $to): int {
+        return $this->nativeFiles($user, 'MOVE',
+            '/remote.php/dav/files/' . $user . '/' . self::davPath($from), null, false,
+            ['Destination: ' . $this->serverRoot() . '/remote.php/dav/files/' . $user . '/' . self::davPath($to),
+                'Overwrite: F'])['code'];
+    }
+
+    /** File or folder ID of a synthetic path through native WebDAV; 0 only when confirmed absent. */
+    public function davFileIdAt(string $user, string $path): int {
+        $r = $this->nativeFiles($user, 'PROPFIND',
+            '/remote.php/dav/files/' . $user . '/' . self::davPath($path),
+            '<?xml version="1.0"?><d:propfind xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">'
+            . '<d:prop><oc:fileid/></d:prop></d:propfind>', false,
+            ['Depth: 0', 'Content-Type: application/xml']);
+        if ($r['code'] === 404) {
+            return 0;
+        }
+        if (in_array($r['code'], [200, 207], true)
+            && preg_match('~<oc:fileid>(\d+)</oc:fileid>~', $r['body'], $m) === 1) {
+            return (int)$m[1];
+        }
+        throw new \RuntimeException('File ID lookup inconclusive: HTTP ' . $r['code']);
+    }
+
+    /** Delete an isolated synthetic folder (only a per-run tagged name is accepted). */
+    public function davDeleteDir(string $user, string $dir): int {
+        return $this->nativeFiles($user, 'DELETE',
+            '/remote.php/dav/files/' . $user . '/' . self::fixtureDir($dir))['code'];
+    }
+
     public function davDelete(string $user, string $name): int {
         return $this->nativeFiles($user, 'DELETE',
             '/remote.php/dav/files/' . $user . '/' . self::davName($name))['code'];

@@ -633,9 +633,34 @@ final class EvidenceService {
         try {
             $share = $this->container->get(\OCP\Share\IManager::class)
                 ->getShareById($grant, $this->access->uid());
-            return $share->getStatus() === \OCP\Share\IShare::STATUS_ACCEPTED
-                && ($share->getPermissions() & \OCP\Constants::PERMISSION_READ) !== 0
-                && $share->getAttributes()?->getAttribute('permissions', 'download') !== false;
+            if ($share->getStatus() !== \OCP\Share\IShare::STATUS_ACCEPTED
+                || ($share->getPermissions() & \OCP\Constants::PERMISSION_READ) === 0
+                || $share->getAttributes()?->getAttribute('permissions', 'download') === false) {
+                return false;
+            }
+            return $this->shareCovers($share->getNodeId(), $locked);
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
+    /**
+     * Whether the recorded share's node is still the file or one of its current ancestors inside
+     * the actor's mount. Parent lookups only; no share enumeration. Fails closed.
+     */
+    private function shareCovers(int|string $shareNodeId, File $file): bool {
+        try {
+            $mountPath = rtrim($file->getMountPoint()->getMountPoint(), '/');
+            $current = $file;
+            while (true) {
+                if ((int)$current->getId() === (int)$shareNodeId) {
+                    return true;
+                }
+                if (strlen(rtrim($current->getPath(), '/')) <= strlen($mountPath)) {
+                    return false;
+                }
+                $current = $current->getParent();
+            }
         } catch (\Throwable) {
             return false;
         }

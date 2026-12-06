@@ -694,6 +694,74 @@ $t->record('view-only share does not release bytes',$viewDownload['code']===409&
 $t->check('view-only share keeps evidence unavailable and redacted',$b,'GET',$ev1Url,null,200,
     static fn(array $v):bool=>$v['status']==='unavailable'&&$redacted($v));
 $t->record('view-only share revoked',$t->unshare($a,$viewShare['id'])===200,'unshare');
+// Alternate download grant: B holds a view-only direct share of the file AND a downloadable share
+// of the folder that contains it. The folder share is the only effective download grant, and it
+// must still cover the file at the time of the download. Controls: intact grant downloads exact bytes.
+$altDir='lf-evidence-dir-'.bin2hex(random_bytes(4));
+$altState=['view'=>0,'folder'=>0,'inDir'=>false,'dirMade'=>false,'done'=>false];
+$altCleanup=static function() use ($t,$a,$altDir,$fileName,&$altState):void{
+    if($altState['done']){
+        return;
+    }
+    $altState['done']=true;
+    try{
+        foreach(['folder','view'] as $key){
+            if($altState[$key]>0){
+                $t->unshare($a,$altState[$key]);
+            }
+        }
+        if($altState['inDir']){
+            $t->davMove($a,$altDir.'/'.$fileName,$fileName);
+        }
+        if($altState['dirMade']){
+            $t->davDeleteDir($a,$altDir);
+        }
+    }catch(\Throwable){
+        // best effort; the isolated, tagged fixture names make any leftover identifiable
+    }
+};
+register_shutdown_function($altCleanup);
+$attempted['share:'.$fileName]=true;
+$altView=$t->share($a,$fileName,0,$b,true,(int)($fixtureIds[$fileName]??0));
+$altState['view']=$altView['id'];
+$t->record('alternate-grant view-only direct share created',$altView['code']===200&&$altView['id']>0,'HTTP '.$altView['code']);
+$altMkcol=$t->davMkcol($a,$altDir);
+$altState['dirMade']=in_array($altMkcol,[201,405],true)&&$altMkcol===201;
+$t->record('alternate-grant folder created',$altMkcol===201,'HTTP '.$altMkcol);
+$altMove=$t->davMove($a,$fileName,$altDir.'/'.$fileName);
+$altState['inDir']=in_array($altMove,[201,204],true);
+$t->record('evidence file moved into the folder keeps its file ID',$altState['inDir']
+    &&$t->davFileIdAt($a,$altDir.'/'.$fileName)===$fileId,'HTTP '.$altMove);
+$altDirId=$t->davFileIdAt($a,$altDir);
+$attempted['share:'.$altDir]=true;
+$altFolder=$t->share($a,$altDir,0,$b,false,$altDirId);
+$altState['folder']=$altFolder['id'];
+$t->record('alternate-grant downloadable folder share created',$altFolder['code']===200&&$altFolder['id']>0,'HTTP '.$altFolder['code']);
+$t->record('view-only direct share still stores download=false',$t->incomingShareDownloadDisabled($b,$altView['id']),'attributes');
+$altOk=$t->requestImage($b,$ev1Url.'/download');
+$t->record('control: downloadable folder grant behind a view-only mount downloads exact bytes',
+    $altOk['code']===200&&$altOk['body']===$bytes1,'HTTP '.$altOk['code']);
+$t->record('alternate folder share revoked',$t->unshare($a,$altFolder['id'])===200,'unshare');
+$altState['folder']=0;
+$altRevoked=$t->requestImage($b,$ev1Url.'/download');
+$t->record('revoked alternate grant releases no bytes',$altRevoked['code']===409
+    &&json_decode($altRevoked['body'],true)===['error'=>'evidence_unavailable']&&!str_contains($altRevoked['body'],$bytes1),
+    'HTTP '.$altRevoked['code']);
+$altFolder2=$t->share($a,$altDir,0,$b,false,$altDirId);
+$altState['folder']=$altFolder2['id'];
+$t->record('alternate-grant folder share recreated',$altFolder2['code']===200&&$altFolder2['id']>0,'HTTP '.$altFolder2['code']);
+$altAgain=$t->requestImage($b,$ev1Url.'/download');
+$t->record('control: restored folder grant downloads exact bytes again',
+    $altAgain['code']===200&&$altAgain['body']===$bytes1,'HTTP '.$altAgain['code']);
+$altOut=$t->davMove($a,$altDir.'/'.$fileName,$fileName);
+$altState['inDir']=!in_array($altOut,[201,204],true);
+$t->record('evidence file moved out of the shared folder',!$altState['inDir'],'HTTP '.$altOut);
+$altMoved=$t->requestImage($b,$ev1Url.'/download');
+$t->record('file moved out of the shared folder releases no bytes through the view-only mount',
+    $altMoved['code']===409&&json_decode($altMoved['body'],true)===['error'=>'evidence_unavailable']
+    &&!str_contains($altMoved['body'],$bytes1),'HTTP '.$altMoved['code']);
+$altCleanup();
+$t->record('alternate-grant fixtures removed',$altState['done']&&!$altState['inDir'],'cleanup');
 // Derivative is its own kind and never replaces the original.
 $derivative=$t->check('link derivative of the original',$a,'POST',$evApi,
     $linkBody+['kind'=>'derivative','derivativeId'=>$ev1['evidenceId']],201,

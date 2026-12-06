@@ -631,6 +631,179 @@ try {
                 && $historical['sha256'] !== $fresh['sha256']
                 && $historical['versionId'] === $current['versionId'], (string)$historical['status']);
     }
+
+    // ---- Alternate download grant: locked re-check seam (#189) ----
+    // B resolves the file through a view-only direct share AND a downloadable folder share. The
+    // approval relies on the folder share; a one-shot native mutation of that grant fires at the
+    // start of the evidence transaction, i.e. after approval and before the locked re-check.
+    $session->setUser($owner);
+    $altMembers = $t->check('read the grant revision for the alternate-grant seam', $ownerUid, 'GET',
+        $spacePath . '/members', null, 200);
+    $t->check('grant B an operator role for the alternate-grant seam', $ownerUid, 'POST',
+        $spacePath . '/members',
+        ['uid' => $viewerUid, 'role' => 'operator', 'expectedRevision' => (int)($altMembers['grantRevision'] ?? -1)], 200);
+    $shareManager = \OC::$server->get(\OCP\Share\IManager::class);
+    $seamCanDecorateAlt = $adapter instanceof \OC\DB\ConnectionAdapter && !(new \ReflectionClass($adapter))->isFinal();
+    $t->record('alternate-grant seam can decorate the native connection', $seamCanDecorateAlt, get_class($adapter));
+    if ($seamCanDecorateAlt) {
+        $newUserShare = static function (\OCP\Files\Node $node, bool $downloadable) use ($shareManager, $ownerUid, $viewerUid) {
+            $share = $shareManager->newShare();
+            $share->setNode($node)->setShareType(\OCP\Share\IShare::TYPE_USER)->setSharedWith($viewerUid)
+                ->setSharedBy($ownerUid)->setShareOwner($ownerUid)->setPermissions(\OCP\Constants::PERMISSION_READ);
+            if (!$downloadable) {
+                $attributes = $share->newAttributes();
+                $attributes->setAttribute('permissions', 'download', false);
+                $share->setAttributes($attributes);
+            }
+            $share = $shareManager->createShare($share);
+            if ($share->getStatus() !== \OCP\Share\IShare::STATUS_ACCEPTED) {
+                $share = $shareManager->acceptShare($share, $viewerUid);
+            }
+            return $share;
+        };
+        $rowsForSubjectOf = static function (string $subject) use ($db, $evSpace): int {
+            $q = $db->getQueryBuilder();
+            return (int)$q->select($q->func()->count('*'))->from('lf_evidence')
+                ->where($q->expr()->eq('space_id', $q->createNamedParameter($evSpace, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('subject_id', $q->createNamedParameter($subject)))
+                ->executeQuery()->fetchOne();
+        };
+        $runAlt = function (string $mutation, string $op) use ($rootFolder, $ownerUid, $owner, $viewer, $session, $db,
+            $adapter, $newUserShare, $shareManager, $evSpace, $users, $rowsForSubjectOf, $evidenceRow, $auditCount): array {
+            $tag = bin2hex(random_bytes(4));
+            $uf = $rootFolder->getUserFolder($ownerUid);
+            $bytes = 'synthetic alternate grant ' . $tag;
+            $subject = 'alt-' . $tag;
+            $nodeIds = [];
+            $armed = false;
+            $fired = false;
+            $outcome = ['fired' => false, 'threw' => '', 'out' => null, 'rowsBefore' => 0, 'rowsAfter' => 0,
+                'downloaded' => 0, 'refused' => 0, 'bytes' => $bytes];
+            try {
+                $session->setUser($owner);
+                $folder = $uf->newFolder('lf-alt-' . $tag);
+                $nodeIds[] = $folder->getId();
+                $file = $folder->newFile('original.txt', $bytes);
+                $fileId = $file->getId();
+                $folderShare = $newUserShare($folder, true);
+                $newUserShare($file, false);
+                $derivativeFileId = 0;
+                if ($op === 'derivative') {
+                    $derivativeFile = $uf->newFile('lf-alt-d-' . $tag . '.txt', 'synthetic derivative ' . $tag);
+                    $derivativeFileId = $derivativeFile->getId();
+                    $nodeIds[] = $derivativeFileId;
+                    $newUserShare($derivativeFile, true);
+                }
+                $mutate = function () use (&$armed, &$fired, $mutation, $session, $owner, $viewer, $shareManager,
+                    $folderShare, $rootFolder, $ownerUid, $fileId, $tag, &$nodeIds): void {
+                    if (!$armed) {
+                        return;
+                    }
+                    $armed = false;
+                    $fired = true;
+                    $session->setUser($owner);
+                    try {
+                        if ($mutation === 'revoke') {
+                            $shareManager->deleteShare($folderShare);
+                        } elseif ($mutation === 'viewonly') {
+                            $current = $shareManager->getShareById($folderShare->getFullId());
+                            $attributes = $current->newAttributes();
+                            $attributes->setAttribute('permissions', 'download', false);
+                            $current->setAttributes($attributes);
+                            $shareManager->updateShare($current);
+                        } elseif ($mutation === 'moveout') {
+                            $home = $rootFolder->getUserFolder($ownerUid);
+                            $moved = $home->getById($fileId)[0] ?? null;
+                            if ($moved !== null) {
+                                $moved->move($home->getPath() . '/lf-alt-moved-' . $tag . '.txt');
+                            }
+                        }
+                    } finally {
+                        $session->setUser($viewer);
+                    }
+                };
+                $decorated = new class($adapter->getInner(), $mutate) extends \OC\DB\ConnectionAdapter {
+                    public function __construct(\OC\DB\Connection $inner, private \Closure $onBegin) {
+                        parent::__construct($inner);
+                    }
+                    public function beginTransaction(): void {
+                        ($this->onBegin)();
+                        parent::beginTransaction();
+                    }
+                };
+                $service = new \OCA\LibreFinance\Service\EvidenceService($decorated,
+                    \OC::$server->get(\OCA\LibreFinance\Service\AccessService::class),
+                    \OC::$server->get(\OCA\LibreFinance\Service\WriteService::class),
+                    $rootFolder, $users, \OC::$server);
+                $session->setUser($viewer);
+                $parent = $op === 'link' ? null : $service->link($evSpace, $fileId, 'commercial.invoice', $subject);
+                $parentRow = $parent === null ? 0 : $evidenceRow($parent['evidenceId']);
+                $outcome['rowsBefore'] = $rowsForSubjectOf($subject);
+                $armed = $mutation !== 'none';
+                try {
+                    if ($op === 'download') {
+                        $outcome['out'] = $service->download($evSpace, $parent['evidenceId']);
+                    } elseif ($op === 'link') {
+                        $outcome['out'] = $service->link($evSpace, $fileId, 'commercial.invoice', $subject);
+                    } else {
+                        $outcome['out'] = $service->link($evSpace, $derivativeFileId, 'commercial.invoice', $subject,
+                            'derivative', $parent['evidenceId']);
+                    }
+                } catch (\DomainException $e) {
+                    $outcome['threw'] = $e->getMessage();
+                }
+                $outcome['fired'] = $fired;
+                $outcome['rowsAfter'] = $rowsForSubjectOf($subject);
+                if ($parentRow > 0) {
+                    $outcome['downloaded'] = $auditCount('evidence.downloaded', $parentRow);
+                    $outcome['refused'] = $auditCount('evidence.refused', $parentRow);
+                }
+            } finally {
+                $armed = false;
+                $session->setUser($owner);
+                $home = $rootFolder->getUserFolder($ownerUid);
+                $nodeIds[] = $fileId ?? 0;
+                foreach (array_unique($nodeIds) as $nodeId) {
+                    try {
+                        foreach ($nodeId > 0 ? $home->getById($nodeId) : [] as $stale) {
+                            $stale->delete();
+                        }
+                    } catch (\Throwable $cleanup) {
+                        fwrite(STDERR, 'Alternate-grant fixture cleanup failed: ' . $cleanup->getMessage() . PHP_EOL);
+                    }
+                }
+            }
+            return $outcome;
+        };
+        foreach (['none', 'revoke', 'viewonly', 'moveout'] as $mutation) {
+            foreach (['download', 'link', 'derivative'] as $op) {
+                $r = $runAlt($mutation, $op);
+                $label = "alternate grant [$mutation/$op]";
+                if ($mutation === 'none') {
+                    $ok = $r['fired'] === false && $r['threw'] === '' && match ($op) {
+                        'download' => ($r['out']['content'] ?? null) === $r['bytes'] && $r['downloaded'] === 1,
+                        'link' => ($r['out']['status'] ?? '') === 'available' && $r['rowsAfter'] === $r['rowsBefore'] + 1,
+                        default => ($r['out']['status'] ?? '') === 'available' && ($r['out']['kind'] ?? '') === 'derivative'
+                            && $r['rowsAfter'] === $r['rowsBefore'] + 1,
+                    };
+                    $t->record("$label control: a view-only mount beside a downloadable folder share is still approved",
+                        $ok, json_encode(['threw' => $r['threw'], 'rows' => [$r['rowsBefore'], $r['rowsAfter']], 'downloaded' => $r['downloaded']]));
+                    continue;
+                }
+                $expected = match ($op) {
+                    'download' => 'evidence_unavailable',
+                    'link' => 'file_not_found',
+                    default => 'evidence_not_found',
+                };
+                $ok = $r['fired'] === true && $r['threw'] === $expected && $r['out'] === null
+                    && $r['rowsAfter'] === $r['rowsBefore']
+                    && ($op !== 'download' || ($r['downloaded'] === 0 && $r['refused'] >= 1));
+                $t->record("$label the lost alternate grant is refused with no bytes, row or downloaded audit",
+                    $ok, json_encode(['fired' => $r['fired'], 'threw' => $r['threw'],
+                        'rows' => [$r['rowsBefore'], $r['rowsAfter']], 'downloaded' => $r['downloaded'], 'refused' => $r['refused']]));
+            }
+        }
+    }
     $session->setUser($admin);
 } finally {
     // A failed assertion can leave a transaction opened by the evidence test. It is closed first,
