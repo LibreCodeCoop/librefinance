@@ -164,7 +164,7 @@ final class GeneralLedgerService {
         $currency = $this->finance->currency($spaceId, self::MODULE);
         $postings = [];
         foreach ($q->executeQuery()->fetchAllAssociative() as $row) {
-            if ($currency !== 'BRL' || $row['currency'] !== $currency) {
+            if (!CurrencyMetadata::isCreatable((string)$currency) || $row['currency'] !== $currency) {
                 throw new DomainException('ledger_currency_mismatch');
             }
             $postings[] = [
@@ -197,7 +197,7 @@ final class GeneralLedgerService {
         $account['id'] = (int)$account['id'];
         // This report does not invent exchange rates, dimensions or a
         // multi-currency accounting basis before those contracts exist.
-        if ($account['currency'] !== 'BRL'
+        if (!CurrencyMetadata::isCreatable((string)$account['currency'])
             || $this->finance->currency($spaceId, self::MODULE) !== $account['currency']) {
             throw new DomainException('ledger_currency_mismatch');
         }

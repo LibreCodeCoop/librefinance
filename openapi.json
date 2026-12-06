@@ -13840,7 +13840,11 @@
                     },
                     "currency": {
                         "type": "string",
-                        "const": "BRL"
+                        "enum": [
+                            "BRL",
+                            "JPY",
+                            "KWD"
+                        ]
                     },
                     "amountMinor": {
                         "$ref": "#/components/schemas/GeneralLedgerMinor"
@@ -13895,7 +13899,11 @@
                             },
                             "currency": {
                                 "type": "string",
-                                "const": "BRL"
+                                "enum": [
+                                    "BRL",
+                                    "JPY",
+                                    "KWD"
+                                ]
                             }
                         },
                         "required": [
@@ -13908,11 +13916,19 @@
                     },
                     "currency": {
                         "type": "string",
-                        "const": "BRL"
+                        "enum": [
+                            "BRL",
+                            "JPY",
+                            "KWD"
+                        ]
                     },
                     "currencyPrecision": {
                         "type": "integer",
-                        "const": 2
+                        "enum": [
+                            0,
+                            2,
+                            3
+                        ]
                     },
                     "from": {
                         "type": "string",
@@ -13971,6 +13987,38 @@
                     "rowCount",
                     "rows",
                     "nextCursor"
+                ],
+                "oneOf": [
+                    {
+                        "properties": {
+                            "currency": {
+                                "const": "BRL"
+                            },
+                            "currencyPrecision": {
+                                "const": 2
+                            }
+                        }
+                    },
+                    {
+                        "properties": {
+                            "currency": {
+                                "const": "JPY"
+                            },
+                            "currencyPrecision": {
+                                "const": 0
+                            }
+                        }
+                    },
+                    {
+                        "properties": {
+                            "currency": {
+                                "const": "KWD"
+                            },
+                            "currencyPrecision": {
+                                "const": 3
+                            }
+                        }
+                    }
                 ]
             },
             "GeneralLedgerJournal": {
@@ -14326,7 +14374,11 @@
                             },
                             "currency": {
                                 "type": "string",
-                                "const": "BRL"
+                                "enum": [
+                                    "BRL",
+                                    "JPY",
+                                    "KWD"
+                                ]
                             }
                         },
                         "required": [
@@ -14339,11 +14391,19 @@
                     },
                     "currency": {
                         "type": "string",
-                        "const": "BRL"
+                        "enum": [
+                            "BRL",
+                            "JPY",
+                            "KWD"
+                        ]
                     },
                     "currencyPrecision": {
                         "type": "integer",
-                        "const": 2
+                        "enum": [
+                            0,
+                            2,
+                            3
+                        ]
                     },
                     "from": {
                         "type": "string",
@@ -14402,6 +14462,38 @@
                     "rowCount",
                     "rows",
                     "nextCursor"
+                ],
+                "oneOf": [
+                    {
+                        "properties": {
+                            "currency": {
+                                "const": "BRL"
+                            },
+                            "currencyPrecision": {
+                                "const": 2
+                            }
+                        }
+                    },
+                    {
+                        "properties": {
+                            "currency": {
+                                "const": "JPY"
+                            },
+                            "currencyPrecision": {
+                                "const": 0
+                            }
+                        }
+                    },
+                    {
+                        "properties": {
+                            "currency": {
+                                "const": "KWD"
+                            },
+                            "currencyPrecision": {
+                                "const": 3
+                            }
+                        }
+                    }
                 ]
             }
         }

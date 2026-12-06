@@ -50,7 +50,7 @@ final class SpaceService {
             throw new DomainException('invalid_space_kind');
         }
         self::validateColor($color);
-        if ($currency !== 'BRL') {
+        if (!CurrencyMetadata::isCreatable($currency)) {
             throw new DomainException('invalid_currency');
         }
 
