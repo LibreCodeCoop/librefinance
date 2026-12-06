@@ -800,9 +800,14 @@ test('removing an unconfirmed logo does not block a later save, and a newer imag
     code: 'SYN-RMLOGO', name: 'Synthetic removed logo account', class: 'asset', isBank: true } })
   expect(created.status()).toBe(201)
   const accountId = (await created.json()).id
+  // Store an existing logo first so the editor loads it and the removal control is reachable.
+  const imageBase64 = (await import('node:fs')).readFileSync(fixture).toString('base64')
+  const seeded = await page.request.post(api + '/accounts/' + accountId + '/logo', { headers, data: { imageBase64 } })
+  expect(seeded.status()).toBe(200)
   await page.reload()
 
-  let mode = 'null'
+  // Start with real reads so the editor loads the existing logo; force null refreshes afterwards.
+  let mode = 'passthrough'
   await page.route(/\/api\/spaces\/[^/]+\/accounts(\?.*)?$/, async route => {
     if (route.request().method() !== 'GET' || mode === 'passthrough') return route.fallback()
     const response = await route.fetch()
@@ -820,6 +825,8 @@ test('removing an unconfirmed logo does not block a later save, and a newer imag
   await goToView(page, 'Plano de contas')
   await page.getByRole('button', { name: 'Editar Synthetic removed logo account' }).click()
   const dialog = page.getByRole('dialog')
+  await expect(dialog.getByRole('button', { name: 'Remover logotipo' })).toBeVisible()
+  mode = 'null'
   await dialog.locator('input[type="file"]').setInputFiles(fixture)
   await dialog.getByRole('button', { name: 'Salvar conta' }).click()
   await expect(dialog.getByText('Conta salva, mas não foi possível atualizar a imagem salva.')).toBeVisible()
@@ -827,7 +834,8 @@ test('removing an unconfirmed logo does not block a later save, and a newer imag
 
   // Remove the unconfirmed upload, then save an unrelated edit: the dialog must close.
   await dialog.getByRole('button', { name: 'Remover logotipo' }).click()
-  await expect(dialog.getByRole('button', { name: 'Remover logotipo' })).toBeEnabled()
+  // Save stays disabled while the delete refresh is busy; wait for it to finish.
+  await expect(dialog.getByRole('button', { name: 'Salvar conta' })).toBeEnabled()
   await dialog.getByLabel('Nome').first().fill('Synthetic removed logo renamed')
   await dialog.getByRole('button', { name: 'Salvar conta' }).click()
   await expect(page.getByRole('dialog')).toHaveCount(0)
