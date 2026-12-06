@@ -1748,9 +1748,15 @@ namespace OCA\LibreFinance;
  *     message: string,
  * }
  *
+ * JSON-RPC identifiers are strings or integers; null is returned by ordinary
+ * error responses (for example invalid request identifiers). The null is
+ * attached to the integer alternative so each oneOf branch is typed.
+ *
+ * @psalm-type LibreFinanceMcpNullableIntegerId = int|null
+ *
  * @psalm-type LibreFinanceMcpMessage = array{
  *     jsonrpc: '2.0',
- *     id: string|int|null,
+ *     id: string|LibreFinanceMcpNullableIntegerId,
  *     result?: object,
  *     error?: LibreFinanceMcpErrorObject,
  * }

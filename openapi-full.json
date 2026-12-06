@@ -4838,14 +4838,12 @@
                         ]
                     },
                     "id": {
-                        "nullable": true,
-                        "oneOf": [
+                        "anyOf": [
                             {
                                 "type": "string"
                             },
                             {
-                                "type": "integer",
-                                "format": "int64"
+                                "$ref": "#/components/schemas/McpNullableIntegerId"
                             }
                         ]
                     },
@@ -4857,6 +4855,11 @@
                         "$ref": "#/components/schemas/McpErrorObject"
                     }
                 }
+            },
+            "McpNullableIntegerId": {
+                "type": "integer",
+                "format": "int64",
+                "nullable": true
             },
             "McpTransportError": {
                 "type": "object",

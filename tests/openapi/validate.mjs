@@ -99,6 +99,18 @@ const idTypes = (mcpBody.id.oneOf ?? mcpBody.id.anyOf ?? [mcpBody.id])
   .map(schema => schema.type)
 assert(idTypes.includes('string') && idTypes.includes('integer'),
   'MCP protocol requires both JSON-RPC string and integer IDs')
+const responseId = spec.components.schemas.McpMessage?.properties?.id
+const responseBranches = responseId?.oneOf ?? responseId?.anyOf ?? [responseId]
+assert(responseBranches.some(schema => schema.type === 'string')
+  && responseBranches.some(schema => schema.type === 'integer'),
+'MCP response IDs keep string and integer alternatives')
+assert(responseId?.nullable === true
+  || responseBranches.some(schema => schema.nullable === true
+    || (Array.isArray(schema.type) && schema.type.includes('null'))),
+'MCP error responses must accept a null JSON-RPC ID')
+assert(responseBranches.some(schema => schema.nullable === true
+  || (Array.isArray(schema.type) && schema.type.includes('null'))),
+'MCP null ID must be carried by a typed alternative, not only the wrapper')
 for (const path of [
   api + '/spaces/{spaceId}/fiscal-years/{yearId}',
   api + '/spaces/{spaceId}/fiscal-periods/{periodId}',
