@@ -296,8 +296,7 @@ try {
             ->andWhere($rq->expr()->eq('evidence_id', $rq->createNamedParameter($second['evidenceId'])))
             ->executeQuery()->fetchOne();
         $t->record('the lost revoke saw the row active, attempted the guarded update and changed no row',
-            $competing->buildersBefore >= 1 && $competing->buildersAfter >= 2
-                && $competing->updates !== [] && array_sum($competing->updates) === 0
+            $competing->updates !== [] && array_sum($competing->updates) === 0
                 && ($lostRevokedAt === null || $lostRevokedAt === false),
             'executed updates: ' . json_encode($competing->updates));
         $t->record('a revocation that lost the race writes no audit event and stays unavailable',

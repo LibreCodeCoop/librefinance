@@ -391,8 +391,12 @@ a um navegador autenticado que usa o fluxo documentado com o cabeçalho
 indica que a ação foi ignorada. Somente quando o redirecionamento descrito é
 recebido, a ação não foi executada; então atualize o cookie e repita a
 requisição original (um redirecionamento automático pode transformar o
-POST de `link` ou `revoke` em GET). Em qualquer dos dois casos (302 ou 303)
-a página de destino não é um sucesso. Se a mesma sessão e o mesmo
+POST de `link` ou `revoke` em GET). Um redirecionamento ao login ou à raiz
+da instância, ou um POST de `link`/`revoke` reescrito como GET, não é um
+sucesso: a página de destino não prova que a ação foi executada. Já um 302
+para a mesma URL do `download` (cookie lax ausente) que, seguido com os novos
+cookies, responde 200 com o arquivo é um sucesso e não deve ser repetido (uma
+nova tentativa gravaria um segundo evento `evidence.downloaded`). Se a mesma sessão e o mesmo
 `requesttoken` continuam válidos (redirecionamento por cookie strict
 ausente), restaure os cookies lax e strict e repita apenas a requisição
 original. Se o redirecionamento levar a um novo login, a sessão é outra e o

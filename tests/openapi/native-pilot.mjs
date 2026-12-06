@@ -1423,6 +1423,11 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     assert.deepEqual(extra, [], label + ' has no further validation keywords')
   }
   const checkFullOrRedacted = (body, label) => {
+    // The response schema itself is a bare $ref (annotations aside): a sibling validation keyword
+    // such as not or minProperties would reject valid responses and is lost when the $ref is resolved.
+    assert.equal(body.$ref, '#/components/schemas/EvidenceReference', label + ' response is a $ref to EvidenceReference')
+    assert.deepEqual(Object.keys(body).filter(key => !['$ref', 'description', 'title', 'example'].includes(key)),
+      [], label + ' response has no validation keyword beside $ref')
     const variants = (resolveLegacy(body).oneOf ?? []).map(resolveLegacy)
     assert.equal(variants.length, 2, label + ' has two variants')
     assert(variants[0].required.includes('fileId') && variants[0].required.includes('sha256'), label + ' full variant')

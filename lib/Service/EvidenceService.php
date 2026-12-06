@@ -106,7 +106,7 @@ final class EvidenceService {
             // Enumerating share maintenance ran just now, outside the row lock; inside the lock
             // only the side-effect-free mount check is used, and only a grant that was not
             // already restricted at this point can be refused by it.
-            $originalMountDenied = $this->mountDownloadDenied($originalPre);
+            $originalGrant = $this->downloadGrant($originalPre);
         }
         // Native access to the linked file itself is resolved again after the storage work, for
         // originals as well as derivatives, so a share lost meanwhile writes nothing.
@@ -114,7 +114,7 @@ final class EvidenceService {
         if ($nodePre === null) {
             throw new DomainException('file_not_found');
         }
-        $nodeMountDenied = $this->mountDownloadDenied($nodePre);
+        $nodeGrant = $this->downloadGrant($nodePre);
         // The workspace grant is re-checked after the storage work and before anything commits.
         $this->access->requireFinancialCapability($spaceId, 'evidence.link');
         // Row and audit record commit together: a failed audit leaves no active
@@ -143,7 +143,7 @@ final class EvidenceService {
                 $parentLocked = $parentRow === null ? null
                     : $this->file($uid, (int)$parentRow['file_id'], false);
                 if ($parentLocked === null
-                    || (!$originalMountDenied && $this->mountDownloadDenied($parentLocked))) {
+                    || !$this->grantHolds($parentLocked, $originalGrant)) {
                     throw new DomainException('evidence_not_found');
                 }
                 $current = $this->find($spaceId, $derivativeId);
@@ -151,13 +151,14 @@ final class EvidenceService {
                     || $current['kind'] !== EvidenceReference::ORIGINAL) {
                     throw new DomainException('evidence_not_found');
                 }
-                // The lock wait may have outlasted an unshare of the derivative itself: its
-                // native access is re-resolved (metadata only) before anything is written.
-                $nodeLocked = $this->file($uid, $fileId, false);
-                if ($nodeLocked === null
-                    || (!$nodeMountDenied && $this->mountDownloadDenied($nodeLocked))) {
-                    throw new DomainException('file_not_found');
-                }
+            }
+            // Native access to the linked file itself (original or derivative) is re-resolved with
+            // the metadata-only lookup right before the write, so a share lost during a lock wait or
+            // since the pre-transaction check writes nothing. Loss after the commit is redacted below.
+            $nodeLocked = $this->file($uid, $fileId, false);
+            if ($nodeLocked === null
+                || !$this->grantHolds($nodeLocked, $nodeGrant)) {
+                throw new DomainException('file_not_found');
             }
             $this->writer->insert('lf_evidence', [
                 'space_id' => $spaceId,
@@ -307,7 +308,7 @@ final class EvidenceService {
         }
         // Whether the approval relied on another effective share despite a restricted mounted
         // share: only then may the mounted attribute already be download=false under the lock.
-        $mountDeniedAtApproval = $this->mountDownloadDenied($approvedNode);
+        $approvedGrant = $this->downloadGrant($approvedNode);
         $this->db->beginTransaction();
         try {
             $qb = $this->db->getQueryBuilder();
@@ -335,7 +336,7 @@ final class EvidenceService {
             // The download grant is re-checked side-effect-free too: a downloadable share turned
             // view-only during the wait must not release the buffered bytes.
             $fileGone = $lockedNode === null
-                || (!$mountDeniedAtApproval && $this->mountDownloadDenied($lockedNode))
+                || !$this->grantHolds($lockedNode, $approvedGrant)
                 || $this->versionOf($uid, $lockedNode, false) !== (preg_replace(
                     '/-h[0-9a-f]{16}(-g[0-9a-f]{16})?(-r\d+)?$/D', '', (string)$row['version_id']) ?? '');
             if (!$revoked && !$fileGone) {
@@ -463,7 +464,10 @@ final class EvidenceService {
                 if (!is_string($liveGeneration)) {
                     // The probe could not confirm the object: access is re-established live and
                     // natively before any full view; otherwise the response is redacted.
-                    $accessible = $this->liveReadable($this->file($uid, (int)$row['file_id']));
+                    // The native node is resolved again after the backend read: access that ended
+                    // while the probe ran must not stay "accessible".
+                    $accessible = $this->liveReadable($this->file($uid, (int)$row['file_id']))
+                        && $this->file($uid, (int)$row['file_id']) !== null;
                 } else {
                     $accessible = $accessible && $this->file($uid, (int)$row['file_id']) !== null;
                 }
@@ -525,6 +529,7 @@ final class EvidenceService {
      * the actor cannot read (never shared, unshared, deleted) is simply absent.
      */
     private function file(string $uid, int $fileId, bool $enumerateShares = true): ?File {
+        $fallback = null;
         try {
             foreach ($this->root->getUserFolder($uid)->getById($fileId) as $node) {
                 // Without share enumeration (used while a row lock is held) the lookup only
@@ -532,8 +537,17 @@ final class EvidenceService {
                 // enumerating lookup just before the transaction. No share provider runs here.
                 if ($node instanceof File && $node->isReadable()
                     && (!$enumerateShares || !$this->downloadDisabled($node))) {
-                    return $node;
+                    if ($enumerateShares || !$this->mountDownloadDenied($node)) {
+                        return $node;
+                    }
+                    // Lock-safe lookup: a mount that denies download is only a fallback, so the
+                    // same eligible mount as the enumerating lookup is preferred when the file
+                    // resolves through several mounts (in any order).
+                    $fallback ??= $node;
                 }
+            }
+            if ($fallback !== null) {
+                return $fallback;
             }
         } catch (\Throwable) {
             // Fail closed and generic; never reveal why the node is unavailable.
@@ -589,11 +603,48 @@ final class EvidenceService {
      * cannot be determined.
      */
     private function anotherShareAllowsDownload(File $node): bool {
+        return $this->allowingShareId($node) !== null;
+    }
+
+    /**
+     * Identity of the download grant an approval relies on, recorded outside the row lock:
+     * '' when the mounted share itself allows download, the full ID of another effective
+     * share when the mount is view-only, null when nothing allows it.
+     */
+    private function downloadGrant(File $node): ?string {
+        return $this->mountDownloadDenied($node) ? $this->allowingShareId($node) : '';
+    }
+
+    /**
+     * Current effective download grant, safe under the row lock: no share enumeration. A
+     * mount that allows download holds by itself; for a view-only mount only the specific
+     * share recorded at approval is looked up by ID (a single read) and must still allow it.
+     * It never depends on the approval-time result alone and fails closed.
+     */
+    private function grantHolds(File $locked, ?string $grant): bool {
+        if (!$this->mountDownloadDenied($locked)) {
+            return true;
+        }
+        if ($grant === null || $grant === '') {
+            return false;
+        }
+        try {
+            $share = $this->container->get(\OCP\Share\IManager::class)
+                ->getShareById($grant, $this->access->uid());
+            return $share->getStatus() === \OCP\Share\IShare::STATUS_ACCEPTED
+                && ($share->getPermissions() & \OCP\Constants::PERMISSION_READ) !== 0
+                && $share->getAttributes()?->getAttribute('permissions', 'download') !== false;
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
+    private function allowingShareId(File $node): ?string {
         try {
             $uid = $this->access->uid();
             $manager = $this->container->get(\OCP\Share\IManager::class);
         } catch (\Throwable) {
-            return false; // Cannot determine: fail closed.
+            return null; // Cannot determine: fail closed.
         }
         // Every share type that can be mounted for the actor counts, including team (Circle)
         // and Talk shares: an effective grant of any of them permits the download.
@@ -629,14 +680,14 @@ final class EvidenceService {
                     }
                     if (($share->getPermissions() & \OCP\Constants::PERMISSION_READ) !== 0
                         && $share->getAttributes()?->getAttribute('permissions', 'download') !== false) {
-                        return true;
+                        return $share->getFullId();
                     }
                 }
             } catch (\Throwable) {
                 // A provider that is unavailable grants nothing; the result stays fail closed.
             }
         }
-        return false;
+        return null;
     }
 
     /** Native access confirmed against the storage backend, not only the filecache. */
@@ -655,7 +706,19 @@ final class EvidenceService {
                 return $this->objectMeta($node) === null && $this->liveObjectExceedsLimit($node) === false;
             }
             if ($over) {
-                return true;
+                // Oversized: size alone is not read access. On object storage the size already came
+                // from the live object (never opened here, an adapter may buffer it whole); on other
+                // storage one byte is read to prove the backend permits the read.
+                if ($node->getStorage()->instanceOfStorage('OC\\Files\\ObjectStore\\ObjectStoreStorage')) {
+                    return true;
+                }
+                $probe = $node->fopen('r');
+                if (!is_resource($probe)) {
+                    return false;
+                }
+                $one = fread($probe, 1);
+                fclose($probe);
+                return $one !== false;
             }
             // On primary object storage file_exists()/isReadable() answer from the same
             // filecache entry, so only actually opening the stream proves the object exists.

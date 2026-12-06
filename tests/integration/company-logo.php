@@ -626,8 +626,28 @@ $splitDirectives=static function(string $header):array{
     $out[]=$cur;
     return $out;
 };
+// Audit rows of the reference are counted directly (the integration script runs inside Nextcloud).
+$auditDb=\OC::$server->get(\OCP\IDBConnection::class);
+$downloadAudits=static function() use ($auditDb,$evId,$ev1):int{
+    $q=$auditDb->getQueryBuilder();
+    $rowId=(int)$q->select('id')->from('lf_evidence')
+        ->where($q->expr()->eq('space_id',$q->createNamedParameter($evId,\OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+        ->andWhere($q->expr()->eq('evidence_id',$q->createNamedParameter((string)$ev1['evidenceId'])))
+        ->executeQuery()->fetchOne();
+    $c=$auditDb->getQueryBuilder();
+    return (int)$c->select($c->func()->count('*'))->from('lf_audit')
+        ->where($c->expr()->eq('space_id',$c->createNamedParameter($evId,\OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+        ->andWhere($c->expr()->eq('action',$c->createNamedParameter('evidence.downloaded')))
+        ->andWhere($c->expr()->eq('entity',$c->createNamedParameter('evidence')))
+        ->andWhere($c->expr()->eq('entity_id',$c->createNamedParameter($rowId,\OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+        ->executeQuery()->fetchOne();
+};
 // Direct download verifies the exact bytes and hash.
+$auditBeforeGet=$downloadAudits();
 $download=$t->requestImage($a,$ev1Url.'/download');
+$auditAfterGet=$downloadAudits();
+$t->record('the successful GET download wrote exactly one evidence.downloaded audit row',
+    $download['code']===200&&$auditAfterGet===$auditBeforeGet+1,'audit '.$auditBeforeGet.'->'.$auditAfterGet);
 $t->record('owner downloads exact original bytes',$download['code']===200&&$download['body']===$bytes1
     &&hash('sha256',$download['body'])===$expectedHash,'HTTP '.$download['code']);
 // HEAD transfers no bytes: the router would dispatch it to the GET route, so it is refused with 405
@@ -635,9 +655,12 @@ $t->record('owner downloads exact original bytes',$download['code']===200&&$down
 $head=$t->requestHead($a,$ev1Url.'/download');
 $t->record('HEAD on the download route is refused with 405 and Allow: GET',
     $head['code']===405&&array_map('strtoupper',array_map('trim',$head['allow']))===['GET'],'HTTP '.$head['code']);
+$t->record('the refused HEAD wrote no evidence.downloaded audit row',
+    $downloadAudits()===$auditAfterGet,'audit '.$downloadAudits());
 $afterHead=$t->requestImage($a,$ev1Url.'/download');
-$t->record('GET download after a refused HEAD still returns the exact bytes',
-    $afterHead['code']===200&&$afterHead['body']===$bytes1,'HTTP '.$afterHead['code']);
+$t->record('GET download after a refused HEAD still returns the exact bytes and adds exactly one audit row',
+    $afterHead['code']===200&&$afterHead['body']===$bytes1&&$downloadAudits()===$auditAfterGet+1,
+    'HTTP '.$afterHead['code']);
 $t->record('download is non-cacheable octet stream',strtolower(trim(explode(';',$download['contentType'])[0]))==='application/octet-stream'
     &&in_array('no-store',array_map(static fn(string $d):string=>strtolower(trim($d)),
         // Split on commas outside quoted strings; a backslash escapes the next character
