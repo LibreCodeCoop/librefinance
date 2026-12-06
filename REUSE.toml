@@ -17,7 +17,6 @@ path = [
     "openapi.json",
     "package.json",
     "package-lock.json",
-    "schemas/financial-interchange-v1.schema.json",
     "tests/acceptance/restricted-funding/workflow-cases.json",
     "tests/behat/composer.json",
     "tests/behat/composer.lock",
