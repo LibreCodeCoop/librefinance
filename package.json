@@ -9,8 +9,8 @@
     "test": "node --test tests/frontend/*.test.mjs",
     "test:e2e": "playwright test",
     "test:openapi": "node tests/openapi/validate.mjs",
-    "generate:openapi": "php tests/openapi/generate.php",
-    "check:openapi": "php tests/openapi/generate.php --check"
+    "generate:openapi": "composer openapi",
+    "check:openapi": "composer openapi:check"
   },
   "dependencies": {
     "@mdi/js": "7.4.47",

@@ -20,7 +20,7 @@ use OCP\IRequest;
 
 /**
  * @psalm-import-type LibreFinanceError from ResponseDefinitions
- * @psalm-import-type LibreFinanceCustomValues from ResponseDefinitions
+ * @psalm-import-type LibreFinanceCustomValuesInput from ResponseDefinitions
  * @psalm-import-type LibreFinanceContact from ResponseDefinitions
  * @psalm-import-type LibreFinanceContactList from ResponseDefinitions
  */
@@ -58,8 +58,8 @@ final class ContactController extends ApiController {
      * @param string $kind Contact kind: customer, vendor or both
      * @param ?string $email Optional e-mail address
      * @param ?string $taxId Optional tax identifier
-     * @param LibreFinanceCustomValues $customFields Custom-field values keyed by field identifier
-     * @param array<string, string|array<string, ?string>|null> $profile Optional profile: contactPerson, phone, website, billingAddress, shippingAddress
+     * @param LibreFinanceCustomValuesInput $customFields Custom-field values keyed by field identifier
+     * @param array<string, (?string)|array<string, ?string>> $profile Optional profile: contactPerson, phone, website, billingAddress, shippingAddress
      * @return JSONResponse<Http::STATUS_CREATED, LibreFinanceContact, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 201: Contact created
@@ -88,8 +88,8 @@ final class ContactController extends ApiController {
      * @param ?string $email Optional e-mail address
      * @param ?string $taxId Optional tax identifier
      * @param ?bool $active Optional lifecycle flag
-     * @param LibreFinanceCustomValues $customFields Custom-field values keyed by field identifier
-     * @param array<string, string|array<string, ?string>|null> $profile Optional profile: contactPerson, phone, website, billingAddress, shippingAddress
+     * @param LibreFinanceCustomValuesInput $customFields Custom-field values keyed by field identifier
+     * @param array<string, (?string)|array<string, ?string>> $profile Optional profile: contactPerson, phone, website, billingAddress, shippingAddress
      * @return JSONResponse<Http::STATUS_OK, LibreFinanceContact, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 200: Contact updated

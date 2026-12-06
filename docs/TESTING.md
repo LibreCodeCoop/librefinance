@@ -319,7 +319,7 @@ Isto não é backup de produção, não é certificação e não é ativação.
 ## Contratos OpenAPI
 
 ```sh
-php tests/openapi/generate.php --check
+composer openapi:check
 npm run test:openapi
 ```
 

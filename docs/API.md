@@ -379,7 +379,8 @@ conversão por `Number` não é suportada, pois altera o ID, e uma string entre
 aspas continua rejeitada, não sendo alternativa. Em sessão de navegador, o
 Nextcloud distingue dois cookies same-site: a ausência do cookie lax resulta em
 um redirecionamento 302 com `Location` igual à URI da requisição original
-(o contrato OpenAPI publica 302 para este caso); a ausência do cookie
+(o contrato OpenAPI não declara os resultados de middleware 302, 303 e 412;
+consulte `docs/OPENAPI.md`); a ausência do cookie
 strict resulta em um redirecionamento 303 para a raiz da instância em todas as ações de evidência,
 inclusive o `download`: ele é isento apenas do token CSRF e exige o cookie
 strict em separado, de modo que uma sessão com somente o cookie lax não
@@ -767,17 +768,16 @@ wrong-source snapshot returns the same 404 as a missing/foreign ID.
 Without these parameters the backward-compatible historical preview is
 unchanged. The selection result is not a posting authorization.
 
-#### Native OpenAPI pilot for these three operations
+#### Native OpenAPI for these three operations
 
-The official Nextcloud extractor is exercised by `composer openapi:pilot`
-in CI; see [OPENAPI.md](OPENAPI.md#extrator-nativo-piloto-do-histórico-de-taxas).
-The strict pilot compares the generated operation inventory and checks key
+The official Nextcloud extractor is exercised by `composer openapi:check`
+in CI; see [OPENAPI.md](OPENAPI.md#gerar-e-validar).
+The strict check compares the generated operation inventory and checks key
 request and response contracts. The installed
 `tests/integration/currency-rate-history.php` suite independently verifies
-real HTTP behavior. Recording returns 200 for new and replayed quotes;
-the public legacy specification remains authoritative during the transition
-and has known discrepancies described in OPENAPI.md. Native generation
-does not change the API or replace the complete public specification yet.
+real HTTP behavior. Recording returns 200 for new and replayed quotes.
+The public specification is generated directly by the official Nextcloud
+extractor without changing the runtime API.
 
 ### Native OpenAPI group: accounts, journals, activity, movements, transfers and payment methods
 
@@ -785,7 +785,7 @@ The same strict native generation also covers the 20 operations of
 `AccountController`, `JournalController`, `ActivityController`,
 `MovementController`, `TransferController` and `PaymentMethodController`;
 inventory, preserved semantics and remaining routes are in
-[OPENAPI.md](OPENAPI.md#grupo-nativo-contas-lançamentos-atividade-movimentações-transferências-e-formas-de-pagamento-184).
+[OPENAPI.md](OPENAPI.md#autenticação-autorização-e-tipos).
 URLs, verbs, parameter names, access rules and amounts are unchanged:
 account creation, journal posting and payment-method creation answer 201,
 every other success (including applying a movement or transfer import)
