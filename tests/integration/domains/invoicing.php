@@ -205,7 +205,7 @@ $t->check('close the period containing the settlement',$a,'POST',
     ['expectedRevision'=>$closePeriod['revision'],'reason'=>'Synthetic allocation close'],200);
 $t->checkModule('allocation into a closed period is denied',$a,$app,'POST',
     $base.'/invoices/'.$invoiceId.'/allocations',
-    ['journalId'=>(int)$payment['id'],'bankAccountId'=>$chart['1000'],'amountMinor'=>12000],409,
+    ['journalId'=>(int)$payment['id'],'bankAccountId'=>$chart['1000'],'amountMinor'=>12000],422,
     static fn(array $v):bool=>($v['error']??null)==='fiscal_period_closed');
 $t->checkModule('denied allocation left the invoice unpaid',$a,$app,'GET',
     $base.'/invoices/'.$invoiceId,null,200,

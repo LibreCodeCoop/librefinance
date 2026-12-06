@@ -783,8 +783,10 @@ corrections as linked reversals or adjustments in an open period, reopen
 explicitly (with a reason) only when a historic fact must be added, and close
 again. Downstream apps call `FinanceApi::periodState(spaceId, moduleId, date)`
 (advisory; capability `ledger.post`) and must treat the core
-`fiscal_period_closed` (HTTP 409, also through the shared error map of every
-controller deriving from `ApiController`) as the authoritative answer.
+`fiscal_period_closed` as the authoritative answer. It is HTTP 409 on the
+journal, fiscal-period and every controller using the shared `ApiController`
+error map; the invoice controller keeps its own map and answers the same
+error code with HTTP 422.
 Lock order, shared by every writer: covering period row, then accounts in
 ascending id order, then journal and claim rows. A module that reserves
 accounts and then claims a journal (for example an invoice allocation) calls
