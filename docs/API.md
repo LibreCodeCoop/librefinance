@@ -784,8 +784,9 @@ extractor without changing the runtime API.
 The same strict native generation also covers the 20 operations of
 `AccountController`, `JournalController`, `ActivityController`,
 `MovementController`, `TransferController` and `PaymentMethodController`;
-inventory, preserved semantics and remaining routes are in
-[OPENAPI.md](OPENAPI.md#autenticação-autorização-e-tipos).
+the complete operation inventory is in the generated
+[full OpenAPI specification](../openapi-full.json). See
+[OPENAPI.md](OPENAPI.md#gerar-e-validar) for generation and validation.
 URLs, verbs, parameter names, access rules and amounts are unchanged:
 account creation, journal posting and payment-method creation answer 201,
 every other success (including applying a movement or transfer import)
