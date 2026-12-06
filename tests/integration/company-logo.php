@@ -627,7 +627,7 @@ $splitDirectives=static function(string $header):array{
     return $out;
 };
 // Audit rows of the reference are counted directly (the integration script runs inside Nextcloud).
-$auditDb=\OC::$server->get(\OCP\IDBConnection::class);
+$auditDb=\OCP\Server::get(\OCP\IDBConnection::class);
 $downloadAudits=static function() use ($auditDb,$evId,$ev1):int{
     $q=$auditDb->getQueryBuilder();
     $rowId=(int)$q->select('id')->from('lf_evidence')
