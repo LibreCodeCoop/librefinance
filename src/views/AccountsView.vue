@@ -292,6 +292,7 @@ function toggleBranch(account) {
     ? collapsed.value.filter(id => id !== account.id)
     : [...collapsed.value, account.id]
 }
+const accountsById = computed(() => new Map(accounts.value.map(item => [item.id, item])))
 const parentIds = computed(() => new Set(accounts.value.filter(item => item.parent_id).map(item => item.parent_id)))
 const hasChildren = account => parentIds.value.has(account.id)
 function accountBalance(account) {
@@ -703,7 +704,9 @@ async function submit() {
         const unconfirmed = !status || status >= 500
           || (status === 409 && e?.response?.data?.error === 'account_reference_busy')
         // A definite rejection stored nothing: the draft (and its token) may change freely.
-        if (!unconfirmed) live.pendingCreate = null
+        // A denied replay (reused token) may follow a committed first attempt, so it keeps the
+        // original payload and token for the next retry.
+        if (!unconfirmed && !reused) live.pendingCreate = null
         // The token's account was deleted: the token can never create an account again.
         if (e?.response?.data?.error === 'account_create_request_consumed') live.tokenConsumed = true
         throw e
@@ -725,7 +728,31 @@ async function submit() {
       selected.id = accountId
       live.id = accountId
       // Baselines are the acknowledged server state, separate from later draft edits.
-      const acknowledgedParent = sent.payload.parentId !== undefined ? String(sent.payload.parentId) : '0'
+      // A replay returns the account as it is now: that response is the acknowledged state.
+      const replayed = reused && created && typeof created === 'object' ? created : null
+      const sentParent = sent.payload.parentId !== undefined ? String(sent.payload.parentId) : '0'
+      const sentGroup = sent.payload.kind === 'group'
+      const acknowledgedParent = replayed && 'parent_id' in replayed
+        ? (replayed.parent_id ? String(replayed.parent_id) : '0') : sentParent
+      const acknowledgedCreatedGroup = replayed && typeof replayed.kind === 'string'
+        ? replayed.kind === 'group' : sentGroup
+      const acknowledgedCreatedActive = replayed && typeof replayed.active === 'boolean' ? replayed.active : true
+      if (replayed) {
+        // Fields untouched since the original request follow the confirmed account;
+        // a pending edit stays in the draft and remains unsaved.
+        const snapshot = JSON.parse(submittedDraft)
+        if (live.parentId === sentParent) {
+          live.parentId = acknowledgedParent
+          snapshot[6] = acknowledgedParent
+        }
+        if (Boolean(live.group) === sentGroup) {
+          live.group = acknowledgedCreatedGroup
+          snapshot[5] = acknowledgedCreatedGroup
+        }
+        live.active = acknowledgedCreatedActive
+        snapshot[4] = acknowledgedCreatedActive
+        submittedDraft = JSON.stringify(snapshot)
+      }
       // Record the bank flag actually sent, unless the user edited it while pending;
       // rebase the pre-request snapshot so an unedited save still closes the dialog.
       // The flag is immutable once the account exists, so always reconcile it to the
@@ -736,13 +763,12 @@ async function submit() {
         snapshot[3] = usesBankDetails
         submittedDraft = JSON.stringify(snapshot)
       }
-      const acknowledgedGroup = sent.payload.kind === 'group'
-      selected.originalGroup = acknowledgedGroup
-      live.originalGroup = acknowledgedGroup
+      selected.originalGroup = acknowledgedCreatedGroup
+      live.originalGroup = acknowledgedCreatedGroup
       selected.originalParentId = acknowledgedParent
       live.originalParentId = acknowledgedParent
-      selected.originalActive = true
-      live.originalActive = true
+      selected.originalActive = acknowledgedCreatedActive
+      live.originalActive = acknowledgedCreatedActive
       // The name and bank details acknowledged by the create; the live draft is left as is
       // so edits made while the request was pending stay detectable on the next save.
       live.originalName = sent.payload.name
@@ -750,11 +776,12 @@ async function submit() {
     }
     if (usesBankDetails && submittedLogo) {
       try {
-        await financeApi('librefinance', spaceId,
+        const uploaded = await financeApi('librefinance', spaceId,
           '/accounts/' + accountId + '/logo','POST',{imageBase64: submittedLogo})
         // The image is stored: a refresh is owed until the fresh chart confirms the logo
-        // version, even if the next Save has no image bytes to upload.
+        // version returned by the upload, even if the next Save has no image bytes to upload.
         live.logoRefreshPending = true
+        live.logoExpectedVersion = uploaded?.logoVersion ?? null
         // The earlier upload error belonged to this selection and is resolved now; a selection
         // started since (newer read token) owns its own problem and is left untouched.
         if (form.value === live && logoReadToken === submittedReadToken) logoProblem.value = ''
@@ -774,9 +801,12 @@ async function submit() {
       // refresh result is trusted: a stale cached chart would restore the old logo.
       const stored = refreshedAccounts && refreshedAccounts === accounts.value
         ? refreshedAccounts.find(item => Number(item.id) === accountId) : null
-      if (stored) {
+      // A lagging read can return the version from before the upload: that is not confirmation.
+      const expected = live.logoExpectedVersion ?? null
+      if (stored && (expected === null || Number(stored.logo_version) === Number(expected))) {
         live.logo_version = stored.logo_version
         live.logoRefreshPending = false
+        live.logoExpectedVersion = null
       } else {
         logoRefreshFailed = true
         logoProblem.value = t('librefinance', 'Account saved, but the saved image could not be refreshed.')
@@ -929,9 +959,9 @@ async function submit() {
               <NcIconSvgWrapper v-else-if="account.is_bank"
                 :path="account.institution_name ? mdiBankOutline : mdiCash" :size="24" />
               <div><strong>{{ account.name }}</strong>
-                <small v-if="treeMode && account.parent_id && accounts.find(item => item.id === account.parent_id)"
+                <small v-if="treeMode && account.parent_id && accountsById.get(account.parent_id)"
                   class="lf-visually-hidden" data-testid="account-parent-label">
-                  {{ t('librefinance', 'Inside group {name}', { name: accounts.find(item => item.id === account.parent_id).name }, { escape: false, sanitize: false }) }}
+                  {{ t('librefinance', 'Inside group {name}', { name: accountsById.get(account.parent_id).name }, { escape: false, sanitize: false }) }}
                 </small>
                 <small v-if="!props.bankOnly && (isGroup(account) || account.active)" class="lf-muted" data-testid="account-kind">
                   {{ isGroup(account) ? t('librefinance', 'Group (not postable)') : t('librefinance', 'Postable account') }}

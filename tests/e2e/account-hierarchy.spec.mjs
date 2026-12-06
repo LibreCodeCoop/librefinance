@@ -281,7 +281,8 @@ test('account hierarchy: lost create response is retried without a duplicate gro
   const dialog = page.getByRole('dialog')
   await dialog.getByLabel(/Nome da conta|Account name/).fill('Synthetic retry group')
   await dialog.getByLabel(/Código contábil|Accounting code/).fill('SYN-RETRY-GROUP')
-  await dialog.getByTestId('account-group-switch').getByRole('checkbox').check({ force: true })
+  // The test id may land on the input itself, so the switch is located by its role and label.
+  await dialog.getByRole('checkbox', { name: /Este é um grupo|This is a group/ }).check({ force: true })
   const save = dialog.getByRole('button', { name: /Salvar conta|Save account/ })
   await save.click()
   await expect.poll(() => dropped).toBe(true)
@@ -505,6 +506,8 @@ test('account hierarchy: bank logo removal keeps or discards the staged selectio
   }
   const logoRoute = '**/api/spaces/*/accounts/*/logo'
 
+  // The account was created through the API after the chart loaded, so load it fresh first.
+  await page.reload()
   // DELETE fails: the saved logo stays and the held read still applies when it completes.
   let dialog = await openEditor()
   await page.route(logoRoute, route => route.request().method() === 'DELETE'
@@ -553,6 +556,8 @@ test('account hierarchy: bank logo removal keeps or discards the staged selectio
   await expect(selected()).toBeVisible()
   releaseDelete()
   await expect(dialog.getByRole('button', { name: 'Remover logotipo' })).toHaveCount(0)
+  // Save stays disabled while the delete refresh is busy; wait for it before the final check.
+  await expect(dialog.getByRole('button', { name: 'Salvar conta' })).toBeEnabled()
   await expect(selected()).toBeVisible()
 })
 
