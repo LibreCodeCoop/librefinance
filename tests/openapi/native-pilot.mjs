@@ -757,6 +757,14 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   assert(allowsNull(journal.properties.payment_method_id) && allowsNull(journal.properties.category_id))
   assert(allowsNull(journal.properties.notes_md))
   assert.equal(journal.properties.postings.items.properties.amountMinor.type, 'integer')
+  const posting = journal.properties.postings.items
+  for (const [name, type] of Object.entries({
+    legKind: 'string', originalCurrency: 'string', originalScale: 'integer',
+    originalMinor: 'integer', fxRateId: 'integer', fxRate: 'string', fxEffectiveOn: 'string',
+  })) {
+    assert.equal(posting.properties[name]?.type, type, 'typed posting ' + name)
+    assert(!posting.required.includes(name), 'legacy posting can omit ' + name)
+  }
   // LedgerService returns [] (not {}) when a journal has no custom fields, and
   // the controller preserves it: the schema must accept both the empty list
   // and a populated string-keyed map (control: the map branch stays typed).
@@ -771,6 +779,8 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   // Accounts: exact integer balance, nullable bank identifiers.
   const account = schemaOf('GET ' + base + 'accounts').properties.accounts.items
   assert.equal(account.properties.balance_minor.type, 'integer')
+  assert.equal(account.properties.functional_balance_minor.type, 'integer')
+  assert(account.required.includes('functional_balance_minor'), 'account exposes functional balance')
   assert.equal(account.properties.is_bank.type, 'boolean')
   for (const name of ['iban', 'swift_bic', 'institution_name', 'logo_version', 'currencyPrecision']) {
     assert(account.required.includes(name) && allowsNull(account.properties[name]), 'account ' + name)

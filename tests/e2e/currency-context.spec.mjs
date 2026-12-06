@@ -118,3 +118,47 @@ test('authorized currency metadata changes presentation and invalid input never 
   expect(writes[0].amountMinor).toBe(1234)
   expect(writes[0].description).toBe('Synthetic BRL minor units')
 })
+
+test('multi-leg journals display the full functional total and every account', async ({ page }) => {
+  await login(page)
+  await makeSpace(page)
+  const spaceId = new URL(page.url()).searchParams.get('spaceId')
+  const headers = { requesttoken: await page.evaluate(() => OC.requestToken) }
+  const api = '/index.php/apps/librefinance/api/spaces/' + spaceId
+  const response = await page.request.get(api + '/accounts', { headers })
+  expect(response.status()).toBe(200)
+  const chart = (await response.json()).accounts
+  const account = code => chart.find(row => row.code === code)
+  const cash = account('1000')
+  const revenue = account('4000')
+  const expense = account('5000')
+  const date = new Date().toISOString().slice(0, 10)
+  const posted = await page.request.post(api + '/journals', { headers, data: {
+    debitId: cash.id, creditId: revenue.id, amountMinor: 1234, date,
+    memo: 'Synthetic two-leg display control', externalKey: 'journal-display-' + spaceId,
+  } })
+  expect(posted.status()).toBe(201)
+  const read = await page.request.get(api + '/journals', { headers })
+  expect(read.status()).toBe(200)
+  const ledger = await read.json()
+  const control = ledger.journals.find(row => row.memo === 'Synthetic two-leg display control')
+  expect(control).toBeTruthy()
+  // The server's native multi-leg boundary is exercised by advanced.php.
+  // Only the authorized GET presentation is substituted here; no new write API.
+  const fixture = { ...control, id: control.id + 10000000, memo: 'Synthetic multi-leg display',
+    postings: [{ accountId: revenue.id, amountMinor: -12000 },
+      { accountId: cash.id, amountMinor: 10000 }, { accountId: expense.id, amountMinor: 2000 }] }
+  const routePattern = '**/apps/librefinance/api/spaces/' + spaceId + '/journals'
+  await page.route(routePattern, route => route.request().method() === 'GET'
+    ? route.fulfill({ json: { ...ledger, journals: [fixture, control] } }) : route.continue())
+  await page.goto('/index.php/apps/librefinance/?spaceId=' + spaceId + '&view=transactions')
+  const row = page.getByRole('row').filter({ hasText: fixture.memo })
+  await expect(row.locator('.lf-numeric')).toContainText('120,00')
+  await expect(row.getByRole('cell').filter({ hasText: cash.name })).toContainText(expense.name)
+  await expect(row.getByRole('cell', { name: revenue.name, exact: true })).toBeVisible()
+  await expect(page.getByRole('row').filter({ hasText: control.memo }).locator('.lf-numeric')).toContainText('12,34')
+  await page.goto('/index.php/apps/librefinance/?spaceId=' + spaceId + '&view=dashboard')
+  const recent = page.locator('.lf-activity-list li').filter({ hasText: fixture.memo })
+  await expect(recent.locator('.lf-activity-value')).toContainText('120,00')
+  await page.unrouteAll({ behavior: 'wait' })
+})

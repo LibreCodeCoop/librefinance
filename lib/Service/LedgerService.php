@@ -12,12 +12,16 @@ namespace OCA\LibreFinance\Service;
 use DomainException;
 use OCA\LibreFinance\Domain\Accounting\AccountHierarchy;
 use OCA\LibreFinance\Domain\Currency\CurrencyMetadata;
+use OCA\LibreFinance\Domain\Currency\JournalPostingValidation;
+use OCA\LibreFinance\Domain\Currency\RateQuote;
 use OCP\DB\Exception as DatabaseException;
 use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\IDBConnection;
 
 final class LedgerService {
     private const MAX_MINOR = 9000000000000;
+    /** Version of the typed posting/snapshot rules stored with each rate-bearing posting. */
+    public const POLICY_VERSION = 1;
 
     public function __construct(private IDBConnection $db,
         private WriteService $writer, private AccessService $access,
@@ -68,9 +72,15 @@ final class LedgerService {
         return $result;
     }
 
-    /** @return array<int, array<string, mixed>> */
-    public function accounts(int $spaceId): array {
-        $this->access->requireFinancialCapability($spaceId, 'accounts.read');
+    /**
+     * Account rows with their normalized own-unit and functional balances, read in ONE
+     * statement (a single snapshot). Shared by the account list and the idempotent create
+     * replay so both report identical balances. No capability check: callers authorize.
+     *
+     * @return array{0: array<int, array<string, mixed>>, 1: array<int, array{int,int}>} rows and exact
+     *         [high, low] parts of out-of-range balances by account id
+     */
+    private function accountRowsWithBalances(int $spaceId, ?int $accountId): array {
         $qb = $this->db->getQueryBuilder();
         // One statement: account rows and per-account balances share a single
         // snapshot, so a rollup never mixes two committed tree states.
@@ -81,40 +91,58 @@ final class LedgerService {
             ->from('lf_accounts', 'a')
             ->where($qb->expr()->eq('a.space_id', $spaceParam))
             ->orderBy('a.code', 'ASC');
+        if ($accountId !== null) {
+            $qb->andWhere($qb->expr()->eq('a.id', $qb->createNamedParameter($accountId, IQueryBuilder::PARAM_INT)));
+        }
         $postings = $qb->getTableName('lf_postings');
+        // Own-unit amount of a posting for the account it hits (legacy semantics): the
+        // typed original amount when its unit is the account's, the booked amount for an
+        // untyped posting in the account's unit, and nothing otherwise, so a functional-only
+        // leg on a foreign-unit account or another original unit is never mixed in.
+        $ownExpr = '(CASE WHEN p.original_currency IS NOT NULL THEN'
+            . ' (CASE WHEN p.original_currency = a.currency THEN p.original_minor ELSE 0 END)'
+            . ' WHEN p.currency = a.currency THEN p.amount_minor ELSE 0 END)';
         $sqlite = $this->db->getDatabaseProvider() === IDBConnection::PLATFORM_SQLITE;
         if ($sqlite) {
             // SQLite raises "integer overflow" for SUM() before PHP sees a row, and TOTAL()
             // is floating point. Sum exact base-1e9 high/low parts instead (SQLite integer
             // division and modulo truncate toward zero, so both parts share the sign); each
             // part sum stays far inside the 64-bit range. Same statement, same snapshot.
-            $qb->selectAlias($qb->createFunction('(SELECT COALESCE(SUM(p.amount_minor / 1000000000), 0) FROM ' . $postings . ' p'
+            $qb->selectAlias($qb->createFunction('(SELECT COALESCE(SUM(' . $ownExpr . ' / 1000000000), 0) FROM ' . $postings . ' p'
                 . ' WHERE p.account_id = a.id AND p.space_id = ' . $spaceParam . ')'), 'bal_hi')
+                ->selectAlias($qb->createFunction('(SELECT COALESCE(SUM(' . $ownExpr . ' % 1000000000), 0) FROM ' . $postings . ' p'
+                    . ' WHERE p.account_id = a.id AND p.space_id = ' . $spaceParam . ')'), 'bal_lo')
+                ->selectAlias($qb->createFunction('(SELECT COALESCE(SUM(p.amount_minor / 1000000000), 0) FROM ' . $postings . ' p'
+                    . ' WHERE p.account_id = a.id AND p.space_id = ' . $spaceParam . ')'), 'fbal_hi')
                 ->selectAlias($qb->createFunction('(SELECT COALESCE(SUM(p.amount_minor % 1000000000), 0) FROM ' . $postings . ' p'
-                    . ' WHERE p.account_id = a.id AND p.space_id = ' . $spaceParam . ')'), 'bal_lo');
+                    . ' WHERE p.account_id = a.id AND p.space_id = ' . $spaceParam . ')'), 'fbal_lo');
         } else {
-            $qb->selectAlias($qb->createFunction('(SELECT COALESCE(SUM(p.amount_minor), 0) FROM ' . $postings . ' p'
-                . ' WHERE p.account_id = a.id AND p.space_id = ' . $spaceParam . ')'), 'balance_minor');
+            $qb->selectAlias($qb->createFunction('(SELECT COALESCE(SUM(' . $ownExpr . '), 0) FROM ' . $postings . ' p'
+                . ' WHERE p.account_id = a.id AND p.space_id = ' . $spaceParam . ')'), 'balance_minor')
+                ->selectAlias($qb->createFunction('(SELECT COALESCE(SUM(p.amount_minor), 0) FROM ' . $postings . ' p'
+                    . ' WHERE p.account_id = a.id AND p.space_id = ' . $spaceParam . ')'), 'functional_balance_minor');
         }
         $accounts = $qb->executeQuery()->fetchAllAssociative();
         if ($sqlite) {
             foreach ($accounts as &$row) {
-                $h = (int)$row['bal_hi'];
-                $l = (int)$row['bal_lo'];
-                unset($row['bal_hi'], $row['bal_lo']);
-                $h += intdiv($l, 1000000000);
-                $l -= intdiv($l, 1000000000) * 1000000000;
-                if ($h > 0 && $l < 0) {
-                    $h--;
-                    $l += 1000000000;
-                } elseif ($h < 0 && $l > 0) {
-                    $h++;
-                    $l -= 1000000000;
+                foreach ([['bal', 'balance_minor'], ['fbal', 'functional_balance_minor']] as [$prefix, $target]) {
+                    $h = (int)$row[$prefix . '_hi'];
+                    $l = (int)$row[$prefix . '_lo'];
+                    unset($row[$prefix . '_hi'], $row[$prefix . '_lo']);
+                    $h += intdiv($l, 1000000000);
+                    $l -= intdiv($l, 1000000000) * 1000000000;
+                    if ($h > 0 && $l < 0) {
+                        $h--;
+                        $l += 1000000000;
+                    } elseif ($h < 0 && $l > 0) {
+                        $h++;
+                        $l -= 1000000000;
+                    }
+                    // Exact decimal text; the shared normalization below narrows it to an
+                    // integer when in range and keeps exact parts otherwise.
+                    $row[$target] = (($h < 0 || $l < 0) ? '-' : '')
+                        . ($h === 0 ? (string)abs($l) : (string)abs($h) . str_pad((string)abs($l), 9, '0', STR_PAD_LEFT));
                 }
-                // Exact decimal text; the shared normalization below narrows it to an
-                // integer when in range and keeps exact parts otherwise.
-                $row['balance_minor'] = (($h < 0 || $l < 0) ? '-' : '')
-                    . ($h === 0 ? (string)abs($l) : (string)abs($h) . str_pad((string)abs($l), 9, '0', STR_PAD_LEFT));
             }
             unset($row);
         }
@@ -153,14 +181,39 @@ final class LedgerService {
                     $account['balance_minor'] = $negative ? PHP_INT_MIN : PHP_INT_MAX;
                 }
             }
+            // functional_balance_minor is the booked functional sum (a single functional
+            // unit). The contract is an integer: a total outside the PHP range is never
+            // returned capped as if it were the real balance, it is a balance_overflow.
+            if (!is_int($account['functional_balance_minor'])) {
+                $rawFunctional = (string)$account['functional_balance_minor'];
+                if (!preg_match('/^([+-]?)0*(\d+?)(?:\.0+)?$/', $rawFunctional, $fm)) {
+                    throw new DomainException('balance_overflow');
+                }
+                $fNormalized = ($fm[1] === '-' && $fm[2] !== '0' ? '-' : '') . $fm[2];
+                if ($fNormalized !== (string)(int)$fNormalized) {
+                    throw new DomainException('balance_overflow');
+                }
+                $account['functional_balance_minor'] = (int)$fNormalized;
+            }
             $account = [...$account, ...CurrencyMetadata::readMetadata((string)$account['currency'])];
         }
         unset($account);
+        return [$accounts, $overParts];
+    }
+
+    /** @return array<int, array<string, mixed>> */
+    public function accounts(int $spaceId): array {
+        $this->access->requireFinancialCapability($spaceId, 'accounts.read');
+        [$accounts, $overParts] = $this->accountRowsWithBalances($spaceId, null);
         // Group rollups: only postable leaves contribute, each once per ancestor,
         // so a parent and its children are never double counted. Exact integers.
+        // Own-unit balances of different units are never summed: a leaf contributes to an
+        // ancestor only when both share the same unit (no conversion policy is invented).
         $parentOf = [];
+        $currencyOf = [];
         foreach ($accounts as $account) {
             $parentOf[$account['id']] = $account['parent_id'];
+            $currencyOf[$account['id']] = (string)$account['currency'];
         }
         // Exact accumulation: each balance is split into a high and low part in base
         // 1e9, so intermediate sums never overflow; the range is checked only on the
@@ -197,7 +250,9 @@ final class LedgerService {
                     break;
                 }
                 $seen[$cursor] = true;
-                $addParts($high, $low, $cursor, $bh, $bl);
+                if ($currencyOf[$cursor] === (string)$account['currency']) {
+                    $addParts($high, $low, $cursor, $bh, $bl);
+                }
                 $cursor = $parentOf[$cursor];
             }
         }
@@ -242,8 +297,11 @@ final class LedgerService {
 
     /** @return array<string, mixed> */
     public function createAccount(int $spaceId, string $code, string $name, string $class, bool $isBank, bool $active = true, array $bankDetails = [],
-        string $kind = AccountHierarchy::KIND_LEAF, ?int $parentId = null): array {
+        string $kind = AccountHierarchy::KIND_LEAF, ?int $parentId = null, ?string $clientRequestId = null): array {
         $this->access->requireFinancialCapability($spaceId, 'accounts.manage');
+        if ($clientRequestId !== null && preg_match('/^[A-Za-z0-9_-]{8,64}$/D', $clientRequestId) !== 1) {
+            throw new DomainException('invalid_client_request_id');
+        }
         if (!in_array($kind, [AccountHierarchy::KIND_LEAF, AccountHierarchy::KIND_GROUP], true)) {
             throw new DomainException('invalid_account_kind');
         }
@@ -266,8 +324,49 @@ final class LedgerService {
         }
         $details = self::normalizeBankDetails($bankDetails, $isBank);
         $currency = $this->spaceCurrency($spaceId);
+        // Immutable fingerprint of the normalized create request, stored with the token: a
+        // retry is exact when it matches the fingerprint, whatever later edits changed.
+        $sortedDetails = $details;
+        ksort($sortedDetails);
+        $fingerprint = hash('sha256', json_encode([$code, $name, $class, $isBank, $active, $kind, $parentId, $sortedDetails],
+            JSON_THROW_ON_ERROR));
+        $requestedColumns = array_keys($details);
+        $replay = fn (array $stored): array => $this->replayCreatedAccount($spaceId, $stored, $fingerprint, $requestedColumns);
+        if ($clientRequestId !== null && $parentId !== null) {
+            // A committed first attempt is replayed without the workspace lock: a replay writes
+            // nothing, so it must not wait on (or time out behind) a concurrent hierarchy edit.
+            // The lookup runs in its own transaction so it reads the primary, not a lagging replica.
+            try {
+                $this->db->beginTransaction();
+                $stored = $this->accountByClientRequest($spaceId, $clientRequestId);
+                $early = $stored !== null ? $replay($stored) : null;
+                $this->db->commit();
+            } catch (\Throwable $lookupError) {
+                $this->abortTransaction();
+                throw $lookupError;
+            }
+            if ($early !== null) {
+                return $early;
+            }
+        }
         $this->db->beginTransaction();
         try {
+            if ($clientRequestId !== null && $parentId !== null) {
+                // A first attempt validates depth against the ancestor chain: take the workspace
+                // lock before the re-read of the token (concurrent first attempts serialize here)
+                // so the chain is current and exactly one of them inserts.
+                $this->lockHierarchy($spaceId);
+            }
+            if ($clientRequestId !== null) {
+                // Read on the primary inside the transaction: a committed first attempt whose
+                // response was lost is returned unchanged and nothing is written again.
+                $stored = $this->accountByClientRequest($spaceId, $clientRequestId);
+                if ($stored !== null) {
+                    $result = $replay($stored);
+                    $this->db->commit();
+                    return $result;
+                }
+            }
             if ($parentId !== null) {
                 $this->lockParentGroup($spaceId, $parentId, $class);
             }
@@ -278,6 +377,14 @@ final class LedgerService {
                 ...$details,
             ]);
             $id = $this->db->lastInsertId('*PREFIX*lf_accounts');
+            if ($clientRequestId !== null) {
+                // The request record lives apart from the account row, so deleting an unused
+                // account later cannot make a late retry create a second account.
+                $this->writer->insert('lf_acct_requests', [
+                    'space_id' => $spaceId, 'client_request_id' => $clientRequestId,
+                    'request_hash' => $fingerprint, 'account_id' => $id, 'created_at' => time(),
+                ]);
+            }
             $this->audit($spaceId, 'account.created', 'account', $id);
             $this->db->commit();
             return ['id' => $id, 'code' => $code, 'name' => $name, 'class' => $class,
@@ -285,12 +392,97 @@ final class LedgerService {
                 'kind' => $kind, 'parent_id' => $parentId, ...$details];
         } catch (\Throwable $e) {
             $this->abortTransaction();
-            // Nothing was stored; a hierarchy lock timeout is a retryable conflict.
-            if ($e instanceof \OCP\DB\Exception && AccountReferenceGuard::isRetryableAccountLock($e)) {
+            if ($clientRequestId !== null && $e instanceof DatabaseException
+                && $e->getReason() === DatabaseException::REASON_UNIQUE_CONSTRAINT_VIOLATION) {
+                // A concurrent attempt with the same token may have committed first. Only the
+                // token decides: an unrelated duplicate code keeps its normal conflict error.
+                // The lookup runs in its own transaction: an active transaction routes reads to
+                // the primary, so a lagging read replica cannot hide the winner's committed row.
+                try {
+                    $this->db->beginTransaction();
+                    $stored = $this->accountByClientRequest($spaceId, $clientRequestId);
+                    $this->db->commit();
+                } catch (\Throwable $lookupError) {
+                    $this->abortTransaction();
+                    throw $lookupError;
+                }
+                if ($stored !== null) {
+                    return $replay($stored);
+                }
+            }
+            if ($e instanceof DatabaseException && $e->getReason() === DatabaseException::REASON_UNIQUE_CONSTRAINT_VIOLATION) {
+                // The account code is unique per workspace: a duplicate is a plain conflict.
+                throw new DomainException('account_code_conflict', previous: $e);
+            }
+            // Nothing was stored; a hierarchy lock timeout (or a raw driver COMMIT
+            // contention error) is a retryable conflict.
+            if (!($e instanceof DomainException) && AccountReferenceGuard::isRetryableLockFailure($e)) {
                 throw new DomainException('account_reference_busy', previous: $e);
             }
             throw $e;
         }
+    }
+
+    /**
+     * The request record of a previous attempt with this token, with the account it created
+     * (null once that account was deleted).
+     *
+     * @return array<string,mixed>|null
+     */
+    private function accountByClientRequest(int $spaceId, string $clientRequestId): ?array {
+        $r = $this->db->getQueryBuilder();
+        $r->select('request_hash', 'account_id')->from('lf_acct_requests')
+            ->where($r->expr()->eq('space_id', $r->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($r->expr()->eq('client_request_id', $r->createNamedParameter($clientRequestId)));
+        $request = $r->executeQuery()->fetchAssociative();
+        if ($request === false) {
+            return null;
+        }
+        // Only the immutable request record is read here; the account and its balance are
+        // read together, in one statement, by replayCreatedAccount.
+        return ['request_hash' => (string)$request['request_hash'], 'account_id' => (int)$request['account_id']];
+    }
+
+    /**
+     * A reused token must carry the same normalized create request, compared with the
+     * immutable fingerprint stored at creation (never with mutable account fields, so a
+     * later rename or move does not turn an exact retry into a conflict). The account is
+     * returned as it is now (all fields, including the balance, from the same moment) and
+     * is never modified; when it was deleted meanwhile the result is terminal and nothing
+     * is created again.
+     *
+     * @param array<string,mixed> $request
+     * @return array<string,mixed>
+     */
+    private function replayCreatedAccount(int $spaceId, array $request, string $fingerprint, array $requestedColumns = []): array {
+        if (!hash_equals((string)$request['request_hash'], $fingerprint)) {
+            throw new DomainException('idempotency_conflict');
+        }
+        // Account fields and own-unit balance in one statement, with the same query and
+        // normalization as the account list; a missing row means the account was deleted.
+        [$rows, $overParts] = $this->accountRowsWithBalances($spaceId, (int)$request['account_id']);
+        if ($rows === []) {
+            throw new DomainException('account_create_request_consumed');
+        }
+        $stored = $rows[0];
+        if (isset($overParts[(int)$stored['id']])) {
+            throw new DomainException('balance_overflow');
+        }
+        $details = [];
+        foreach (['institution_name', 'institution_code', 'branch_number', 'account_number', 'account_type', 'iban', 'swift_bic'] as $column) {
+            if ($stored[$column] !== null) {
+                $details[$column] = (string)$stored[$column];
+            } elseif (in_array($column, $requestedColumns, true)) {
+                // A field the caller supplied (even explicitly cleared) keeps its key, as in the
+                // first response; a field the caller did not supply stays omitted.
+                $details[$column] = null;
+            }
+        }
+        return ['id' => (int)$stored['id'], 'code' => (string)$stored['code'], 'name' => (string)$stored['name'],
+            'class' => (string)$stored['class'], 'currency' => (string)$stored['currency'],
+            'is_bank' => (bool)$stored['is_bank'], 'active' => (bool)$stored['active'], 'balance_minor' => (int)$stored['balance_minor'],
+            'kind' => (string)($stored['kind'] ?? AccountHierarchy::KIND_LEAF),
+            'parent_id' => $stored['parent_id'] === null ? null : (int)$stored['parent_id'], ...$details];
     }
 
     /**
@@ -302,10 +494,14 @@ final class LedgerService {
         ?string $kind = null, ?int $parentId = null, bool $parentProvided = false): array {
         // A null $active means "not provided": the locked row's status is preserved.
         $this->access->requireFinancialCapability($spaceId, 'accounts.manage');
-        if ($kind !== null || $parentProvided) {
+        if ($kind !== null || $parentProvided || $active === true) {
             // Omitted parent differs from an explicit null (move to root). Bank details
             // are validated before any write; they are normalized again inside the helper.
-            self::normalizeBankDetails($bankDetails, true);
+            // A possible reactivation (active true) also takes this ordered-lock path: it
+            // must reserve the stored parent in ascending id order like a posting does.
+            if ($kind !== null || $parentProvided) {
+                self::normalizeBankDetails($bankDetails, true);
+            }
             return $this->updateAccountAtomic($spaceId, $accountId, $name, $active, $bankDetails, $kind,
                 $parentId, $parentProvided);
         }
@@ -344,7 +540,7 @@ final class LedgerService {
             $this->abortTransaction();
             // The hierarchy lock can time out behind an unrelated writer; nothing was
             // stored, so report a retryable conflict. Other database errors propagate.
-            if ($e instanceof \OCP\DB\Exception && AccountReferenceGuard::isRetryableAccountLock($e)) {
+            if (!($e instanceof DomainException) && AccountReferenceGuard::isRetryableLockFailure($e)) {
                 throw new DomainException('account_reference_busy', previous: $e);
             }
             throw $e;
@@ -396,9 +592,10 @@ final class LedgerService {
                 if ($this->hasChildAccounts($spaceId, $accountId, true)) {
                     throw new DomainException('account_has_children');
                 }
-                // reserve() above wrote the account row: at REPEATABLE READ a posting or
-                // reversal committed after the snapshot raised 40001 there, so this SUM
-                // cannot miss it (every posting path reserves its accounts first).
+                // reserve() above wrote the account row. PostgreSQL raises 40001 there for a
+                // posting committed after the snapshot; InnoDB does not, so on MySQL/MariaDB
+                // the SUM is safe only because no plain read precedes the reservations in
+                // this transaction (the atomic edit's first read is a locking read).
                 $balance = $this->db->getQueryBuilder();
                 if ($this->db->getDatabaseProvider() === IDBConnection::PLATFORM_SQLITE) {
                     // Raw SUM() raises "integer overflow" on SQLite for an intermediate value
@@ -480,14 +677,83 @@ final class LedgerService {
         if ($name !== null && ($name === '' || mb_strlen($name) > 150)) {
             throw new DomainException('invalid_account');
         }
+        // Plan every account row a move may lock BEFORE the transaction (an autocommit
+        // read pins no snapshot). A journal reserves its accounts in ascending id order,
+        // so the edit must too: locking the edited account first and the target parent
+        // chain afterwards could deadlock with a posting naming both accounts.
+        $lockPlan = [$accountId];
+        // A reactivation without a requested parent re-validates the STORED parent group, which
+        // must be reserved in the same ascending order (an explicit move to the root or to
+        // another parent is independent of the old parent).
+        $needsStoredParent = $active === true && !$parentProvided;
+        if (($parentProvided && $parentId !== null) || $needsStoredParent) {
+            try {
+                $plannedMap = $this->parentMap($spaceId, false);
+                if (array_key_exists($accountId, $plannedMap)) {
+                    if ($parentProvided && $parentId !== null) {
+                        $lockPlan = array_merge($lockPlan, $this->ancestorChain($plannedMap, $parentId, $accountId));
+                    } elseif ($plannedMap[$accountId] !== null) {
+                        $lockPlan[] = $plannedMap[$accountId];
+                    }
+                }
+            } catch (DomainException) {
+                // Invalid targets are reported by the validation below; lock only the account.
+                $lockPlan = [$accountId];
+            }
+            $lockPlan = array_values(array_unique($lockPlan));
+            sort($lockPlan, SORT_NUMERIC);
+        }
         $this->db->beginTransaction();
         try {
             $this->lockHierarchy($spaceId);
-            // Reserve the edited account before the first consistent read. In
-            // MariaDB REPEATABLE READ a plain read before reservation would pin
+            // Reserve the planned account rows (ascending ids) before the first consistent
+            // read. In MariaDB REPEATABLE READ a plain read before reservation would pin
             // a snapshot that misses a posting committed while acquiring the lock.
             // Include inactive rows so an explicit reactivation remains possible.
-            $this->accountGuard->reserve($spaceId, $accountId, false, true);
+            foreach ($lockPlan as $planned) {
+                if ($planned === $accountId) {
+                    $this->accountGuard->reserve($spaceId, $accountId, false, true);
+                    continue;
+                }
+                try {
+                    $this->accountGuard->reserve($spaceId, $planned);
+                } catch (DomainException $e) {
+                    // An inactive or vanished target is reported as invalid_parent by the move.
+                    if ($e->getMessage() !== 'account_not_found') {
+                        throw $e;
+                    }
+                }
+            }
+            // The plan was read before the workspace lock. Verify it against the tree read now,
+            // after the workspace lock and the planned reservations (so this first consistent
+            // read is current): when another hierarchy change committed meanwhile and the move
+            // needs account rows outside the plan, taking them now would break the ascending
+            // lock order, so the edit reports a retryable conflict (a fresh attempt re-plans).
+            if ($parentProvided && $parentId !== null) {
+                try {
+                    $lockedMap = $this->parentMap($spaceId, false);
+                    if (array_key_exists($accountId, $lockedMap)) {
+                        $required = array_merge([$accountId], $this->ancestorChain($lockedMap, $parentId, $accountId));
+                        if (array_diff($required, $lockPlan) !== []) {
+                            throw new DomainException('account_reference_busy');
+                        }
+                    }
+                } catch (DomainException $e) {
+                    // Invalid targets are reported by the validation below.
+                    if ($e->getMessage() === 'account_reference_busy') {
+                        throw $e;
+                    }
+                }
+            }
+            if ($needsStoredParent) {
+                // Revalidate under the workspace lock: a parent that changed after the plan was
+                // read would need a reservation outside the ascending order (retryable conflict).
+                $lockedParents = $this->parentMap($spaceId, false);
+                $storedNow = $lockedParents[$accountId] ?? null;
+                if ($storedNow !== null && !in_array($storedNow, $lockPlan, true)) {
+                    throw new DomainException('account_reference_busy');
+                }
+            }
             $before = $this->accountRow($spaceId, $accountId);
             if ($before === null) {
                 throw new DomainException('account_not_found');
@@ -502,7 +768,16 @@ final class LedgerService {
                 $this->applyKindLocked($spaceId, $accountId, $kind);
             }
             if ($parentProvided) {
-                $this->applyMoveLocked($spaceId, $accountId, $parentId);
+                // Only an actual parent change is a move (and needs an active source);
+                // restating the stored parent must not block a metadata edit of an
+                // inactive account.
+                $current = $this->accountRow($spaceId, $accountId);
+                if ($current === null) {
+                    throw new DomainException('account_not_found');
+                }
+                if ($current['parent_id'] !== $parentId) {
+                    $this->applyMoveLocked($spaceId, $accountId, $parentId);
+                }
             }
             if (!$activating) {
                 $this->updateAccountLocked($spaceId, $accountId, $name, $deactivating ? false : null,
@@ -529,7 +804,7 @@ final class LedgerService {
                 'account_type' => $final['account_type'], 'iban' => $final['iban'], 'swift_bic' => $final['swift_bic']];
         } catch (\Throwable $e) {
             $this->abortTransaction();
-            if ($e instanceof \OCP\DB\Exception && AccountReferenceGuard::isRetryableAccountLock($e)) {
+            if (!($e instanceof DomainException) && AccountReferenceGuard::isRetryableLockFailure($e)) {
                 throw new DomainException('account_reference_busy', previous: $e);
             }
             throw $e;
@@ -597,7 +872,7 @@ final class LedgerService {
             $this->abortTransaction();
             // A concurrent reference writer can hold the SQLite writer lock; the
             // delete was rolled back, so report a retryable conflict, not a 500.
-            if ($e instanceof \OCP\DB\Exception && AccountReferenceGuard::isRetryableAccountLock($e)) {
+            if (!($e instanceof DomainException) && AccountReferenceGuard::isRetryableLockFailure($e)) {
                 throw new DomainException('account_reference_busy', previous: $e);
             }
             throw $e;
@@ -628,7 +903,7 @@ final class LedgerService {
             return ['id' => $accountId, 'kind' => $kind];
         } catch (\Throwable $e) {
             $this->abortTransaction();
-            if ($e instanceof \OCP\DB\Exception && AccountReferenceGuard::isRetryableAccountLock($e)) {
+            if (!($e instanceof DomainException) && AccountReferenceGuard::isRetryableLockFailure($e)) {
                 throw new DomainException('account_reference_busy', previous: $e);
             }
             throw $e;
@@ -639,13 +914,19 @@ final class LedgerService {
     private function applyKindLocked(int $spaceId, int $accountId, string $kind): void {
         // An inactive empty group may still be converted back to a leaf, so that
         // direction uses a workspace-scoped lock that can read inactive rows.
-        $this->accountGuard->reserve($spaceId, $accountId, false, $kind === AccountHierarchy::KIND_LEAF);
+        // The row is reserved regardless of status: an inactive group may keep its kind
+        // (e.g. a rename that restates kind=group). Only a leaf-to-group conversion
+        // requires an active source account.
+        $this->accountGuard->reserve($spaceId, $accountId, false, true);
         $row = $this->accountRow($spaceId, $accountId);
         if ($row === null) {
             throw new DomainException('account_not_found');
         }
         if ($row['kind'] !== $kind) {
             if ($kind === AccountHierarchy::KIND_GROUP) {
+                if (!$row['active']) {
+                    throw new DomainException('account_not_found');
+                }
                 if ($row['is_bank']) {
                     throw new DomainException('invalid_group_account');
                 }
@@ -689,7 +970,7 @@ final class LedgerService {
             return ['id' => $accountId, 'parent_id' => $parentId];
         } catch (\Throwable $e) {
             $this->abortTransaction();
-            if ($e instanceof \OCP\DB\Exception && AccountReferenceGuard::isRetryableAccountLock($e)) {
+            if (!($e instanceof DomainException) && AccountReferenceGuard::isRetryableLockFailure($e)) {
                 throw new DomainException('account_reference_busy', previous: $e);
             }
             throw $e;
@@ -951,7 +1232,8 @@ final class LedgerService {
             $this->abortTransaction();
             // Transient lock failures anywhere in the transaction (including the
             // locking recomputation) are a retryable conflict; other DB errors pass through.
-            if ($e instanceof DatabaseException && AccountReferenceGuard::isRetryableAccountLock($e)) {
+            // Includes a raw driver exception propagated by COMMIT (e.g. SQLITE_BUSY).
+            if (!($e instanceof DomainException) && AccountReferenceGuard::isRetryableLockFailure($e)) {
                 throw new DomainException('concurrent_change', previous: $e);
             }
             if ($e instanceof DomainException && $e->getMessage() === 'account_reference_busy') {
@@ -1127,9 +1409,9 @@ final class LedgerService {
      * an account row before their first snapshot read (REPEATABLE READ safe).
      */
     private function lockHierarchy(int $spaceId): void {
-        if ($this->db->getDatabaseProvider() === IDBConnection::PLATFORM_SQLITE) {
-            return;
-        }
+        // On SQLite the same-value write is also the first statement of the transaction:
+        // it becomes the writer before any hierarchy or plan read, so an unrelated
+        // journal committing in between cannot make a deferred read-to-write upgrade fail.
         // The workspace row always exists, so the lock also serializes hierarchy
         // changes before the first group exists (a group-row lock would be empty).
         // A same-value UPDATE (not SELECT ... FOR UPDATE) takes the exclusive row lock
@@ -1290,7 +1572,7 @@ final class LedgerService {
         if ($amountMinor <= 0 || $amountMinor > self::MAX_MINOR) {
             throw new DomainException('invalid_amount');
         }
-        $dateValue = \DateTimeImmutable::createFromFormat('!Y-m-d', $date);
+        $dateValue = str_contains($date, "\0") ? false : \DateTimeImmutable::createFromFormat('!Y-m-d', $date);
         if ($dateValue === false || $dateValue->format('Y-m-d') !== $date) {
             throw new DomainException('invalid_date');
         }
@@ -1329,6 +1611,122 @@ final class LedgerService {
             [$debitId, $creditId, $amountMinor, $date, $memo, $currency],
             JSON_THROW_ON_ERROR,
         )) : null;
+        // Thin adapter: the two legacy legs are identity legs in the
+        // workspace unit. The request_hash and error codes stay unchanged.
+        $legs = [
+            self::leg($debitId, $amountMinor, 'conversion'),
+            self::leg($creditId, -$amountMinor, 'conversion'),
+        ];
+        return $this->commitJournal($spaceId, $date, $memo, $externalKey, $legs, $hash, $legacyHash,
+            $categoryId, $customFields, $notesMarkdown, $paymentMethodId, $currency, true);
+    }
+
+    /**
+     * Authoritative multi-line journal boundary. Legs use the keys accountId,
+     * functionalMinor, kind and, per kind, originalCurrency, originalScale,
+     * originalMinor, rateId, reason and evidence (docs/SCHEMA.md). Account
+     * identity, quote scope/pair/date, bounds and the zero functional sum are
+     * revalidated in the posting transaction. A changed retry is a conflict.
+     *
+     * @param list<array<string,mixed>> $legs
+     * @return array<string,mixed>
+     */
+    public function postJournal(int $spaceId, string $date, string $memo, string $externalKey,
+        array $legs, ?int $categoryId = null, array $customFields = [], ?string $notesMarkdown = null): array {
+        $this->access->requireFinancialCapability($spaceId, 'ledger.post');
+        $dateValue = str_contains($date, "\0") ? false : \DateTimeImmutable::createFromFormat('!Y-m-d', $date);
+        if ($dateValue === false || $dateValue->format('Y-m-d') !== $date) {
+            throw new DomainException('invalid_date');
+        }
+        $memo = trim($memo);
+        if ($memo === '' || mb_strlen($memo) > 255) {
+            throw new DomainException('invalid_memo');
+        }
+        $notesMarkdown = trim($notesMarkdown ?? '');
+        if (mb_strlen($notesMarkdown) > 5000 || preg_match('/[\x00-\x08\x0B\x0C\x0E-\x1F]/', $notesMarkdown)) {
+            throw new DomainException('invalid_notes_markdown');
+        }
+        if (!preg_match('/^[A-Za-z0-9_.:-]{12,64}$/', $externalKey)) {
+            throw new DomainException('invalid_idempotency_key');
+        }
+        if (!array_is_list($legs) || count($legs) < 2 || count($legs) > JournalPostingValidation::MAX_LEGS) {
+            throw new DomainException('invalid_journal_legs');
+        }
+        $normalized = [];
+        foreach ($legs as $leg) {
+            $normalized[] = self::normalizeLeg($leg);
+        }
+        $currency = $this->spaceCurrency($spaceId);
+        if ($categoryId !== null) {
+            if ($categoryId < 1) {
+                throw new DomainException('category_not_found');
+            }
+            // Mutable category state is resolved after replay detection.
+        }
+        if (array_filter($normalized, static fn(array $l): bool => $l['rateId'] !== null) !== []) {
+            $this->access->requireFinancialCapability($spaceId, 'currency.rates.read');
+        }
+        ksort($customFields, SORT_NATURAL);
+        // Order-insensitive fingerprint of the complete intent, including the
+        // policy version, unit, original/booked values, quote IDs and basis.
+        $encoded = array_map(static fn(array $l): string => json_encode(array_values($l), JSON_THROW_ON_ERROR), $normalized);
+        sort($encoded, SORT_STRING);
+        $hash = hash('sha256', json_encode(['journal.v2', self::POLICY_VERSION, $currency, $date, $memo,
+            $categoryId, $customFields, $notesMarkdown, $encoded], JSON_THROW_ON_ERROR));
+        return $this->commitJournal($spaceId, $date, $memo, $externalKey, $normalized, $hash, null,
+            $categoryId, $customFields, $notesMarkdown, null, $currency, false, true);
+    }
+
+    /** @return array<string,mixed> */
+    private static function leg(int $accountId, int $functionalMinor, string $kind): array {
+        return ['accountId' => $accountId, 'functionalMinor' => $functionalMinor, 'kind' => $kind,
+            'originalCurrency' => null, 'originalScale' => null, 'originalMinor' => null,
+            'rateId' => null, 'reason' => null, 'evidence' => null];
+    }
+
+    /** @return array<string,mixed> */
+    private static function normalizeLeg(mixed $leg): array {
+        $allowed = ['accountId', 'functionalMinor', 'kind', 'originalCurrency', 'originalScale',
+            'originalMinor', 'rateId', 'reason', 'evidence'];
+        if (!is_array($leg) || array_diff(array_keys($leg), $allowed) !== []
+            || !isset($leg['accountId'], $leg['functionalMinor'], $leg['kind'])) {
+            throw new DomainException('invalid_journal_leg');
+        }
+        if (!is_int($leg['accountId']) || $leg['accountId'] < 1) {
+            throw new DomainException('invalid_account');
+        }
+        if (!is_int($leg['functionalMinor']) || !is_string($leg['kind'])) {
+            throw new DomainException('invalid_journal_leg');
+        }
+        $result = self::leg($leg['accountId'], $leg['functionalMinor'], $leg['kind']);
+        foreach (['originalCurrency' => 'string', 'originalScale' => 'int', 'originalMinor' => 'int',
+            'rateId' => 'int', 'reason' => 'string', 'evidence' => 'string'] as $key => $type) {
+            $value = $leg[$key] ?? null;
+            if ($value !== null && ($type === 'int' ? !is_int($value) : !is_string($value))) {
+                throw new DomainException('invalid_journal_leg');
+            }
+            if (is_string($value) && str_contains($value, "\0")) {
+                throw new DomainException('invalid_journal_leg');
+            }
+            $result[$key] = $value;
+        }
+        if ($result['rateId'] !== null && $result['rateId'] < 1) {
+            throw new DomainException('invalid_rate_quote');
+        }
+        return $result;
+    }
+
+    /**
+     * One transaction: replay by key, ordered account reservation, account and
+     * quote revalidation, pure validation, then journal, typed postings with
+     * immutable snapshots, custom fields and audit.
+     *
+     * @param list<array<string,mixed>> $legs
+     * @return array<string,mixed>
+     */
+    private function commitJournal(int $spaceId, string $date, string $memo, string $externalKey, array $legs,
+        string $hash, ?string $legacyHash, ?int $categoryId, array $customFields, string $notesMarkdown,
+        ?int $paymentMethodId, string $currency, bool $workspaceUnitOnly, bool $resolveCategory = false): array {
         $this->db->beginTransaction();
         try {
             $existing = $this->findByKey($spaceId, $externalKey);
@@ -1341,27 +1739,61 @@ final class LedgerService {
                 return ['id' => (int)$existing['id'], 'replayed' => true];
             }
 
+            if ($resolveCategory && $categoryId !== null) {
+                $resolvedAccountId = $this->categories->resolveForPosting($spaceId, $categoryId);
+                if (!in_array($resolvedAccountId, array_column($legs, 'accountId'), true)) {
+                    throw new DomainException('category_account_mismatch');
+                }
+            }
             // Acquire account locks in a globally stable order before posting.
-            $ids = [$debitId, $creditId];
+            $ids = array_values(array_unique(array_column($legs, 'accountId')));
             sort($ids, SORT_NUMERIC);
             foreach ($ids as $id) {
                 $this->accountGuard->reserve($spaceId, $id);
             }
             $custom = $this->customFields->validateValues($spaceId, $customFields, true, 0, 'journal');
             if ($paymentMethodId !== null) {
-                $this->paymentMethods->validateForJournal($spaceId,$paymentMethodId,$debitId,$creditId);
+                $this->paymentMethods->validateForJournal($spaceId, $paymentMethodId,
+                    (int)$legs[0]['accountId'], (int)$legs[1]['accountId']);
             }
-            $debit = $this->findAccount($spaceId, $debitId);
-            $credit = $this->findAccount($spaceId, $creditId);
-            if (!$debit || !$credit || !$debit['active'] || !$credit['active'] ||
-                $debit['currency'] !== $currency || $credit['currency'] !== $currency) {
-                throw new DomainException('account_not_found');
+            $accounts = [];
+            foreach ($ids as $id) {
+                $account = $this->findAccount($spaceId, $id);
+                if (!$account || !$account['active']
+                    || ($workspaceUnitOnly && $account['currency'] !== $currency)) {
+                    throw new DomainException('account_not_found');
+                }
+                $accounts[$id] = $account;
             }
-            // Groups are structural only and never receive postings.
-            if (($debit['kind'] ?? AccountHierarchy::KIND_LEAF) !== AccountHierarchy::KIND_LEAF
-                || ($credit['kind'] ?? AccountHierarchy::KIND_LEAF) !== AccountHierarchy::KIND_LEAF) {
-                throw new DomainException('account_not_postable');
+            // Groups are structural only and never receive postings: check every leg account.
+            foreach ($accounts as $legAccount) {
+                if (($legAccount['kind'] ?? AccountHierarchy::KIND_LEAF) !== AccountHierarchy::KIND_LEAF) {
+                    throw new DomainException('account_not_postable');
+                }
             }
+            $quotes = [];
+            $rows = [];
+            foreach (array_values(array_unique(array_filter(array_column($legs, 'rateId')))) as $rateId) {
+                [$quotes[$rateId], $rows[$rateId]] = $this->loadQuote($spaceId, (int)$rateId, $currency);
+            }
+            $checked = [];
+            foreach ($legs as $leg) {
+                $accountCurrency = (string)$accounts[$leg['accountId']]['currency'];
+                $input = ['accountId' => $leg['accountId'], 'spaceId' => $spaceId,
+                    'accountCurrency' => $accountCurrency,
+                    'accountScale' => CurrencyMetadata::precision($accountCurrency),
+                    'functionalMinor' => $leg['functionalMinor'], 'kind' => $leg['kind']];
+                foreach (['originalCurrency', 'originalScale', 'originalMinor', 'reason', 'evidence'] as $key) {
+                    if ($leg[$key] !== null) {
+                        $input[$key] = $leg[$key];
+                    }
+                }
+                if ($leg['rateId'] !== null) {
+                    $input['quote'] = $quotes[$leg['rateId']];
+                }
+                $checked[] = $input;
+            }
+            JournalPostingValidation::validate($spaceId, $currency, $date, $checked);
 
             $this->writer->insert('lf_journals', [
                 'space_id' => $spaceId, 'effective_on' => $date, 'memo' => $memo,
@@ -1372,15 +1804,24 @@ final class LedgerService {
                 'created_by' => $this->access->uid(), 'created_at' => time(),
             ]);
             $id = $this->db->lastInsertId('*PREFIX*lf_journals');
-            $this->post($spaceId, $id, $debitId, $amountMinor, $currency);
-            $this->post($spaceId, $id, $creditId, -$amountMinor, $currency);
+            $fScale = CurrencyMetadata::precision($currency);
+            foreach ($legs as $index => $leg) {
+                $this->postTyped($spaceId, $id, $leg, $checked[$index], $currency, $fScale,
+                    $leg['rateId'] === null ? null : $rows[$leg['rateId']]);
+            }
             $this->customFields->saveValues($spaceId, (int)$id, $custom, 'journal');
             $this->audit($spaceId, 'journal.posted', 'journal', $id);
             $this->db->commit();
             return ['id' => $id, 'replayed' => false];
         } catch (\Throwable $e) {
-            $this->db->rollBack();
-            if ($e instanceof \OCP\DB\Exception
+            // A failed COMMIT can leave DBAL at level zero; a cleanup failure must not
+            // replace $e, so the replay lookup below still runs for a busy commit.
+            $this->abortTransaction();
+            // A raw driver exception (e.g. PDOException from a COMMIT blocked by a reader)
+            // is admitted only when it is a recognized lock failure.
+            // Wrapped (OCP) and raw driver failures alike: recognized lock contention only.
+            $rawContention = !($e instanceof DomainException) && AccountReferenceGuard::isRetryableLockFailure($e);
+            if ($e instanceof \OCP\DB\Exception || $rawContention
                 || ($e instanceof DomainException && $e->getMessage() === 'account_reference_busy')) {
                 // A lock timeout classified as account_reference_busy gets the same replay
                 // lookup; without a committed matching journal the original error is rethrown.
@@ -1388,14 +1829,33 @@ final class LedgerService {
                 // one writer may observe the other as BUSY before the winner
                 // commits. Re-read after rollback using a new snapshot.
                 // Do not turn unrelated failures into a successful response.
-                // A busy account lock is not a database error: poll only briefly for a
-                // concurrent same-key winner instead of holding the worker ~570 ms.
-                $maxAttempts = $e instanceof DomainException ? 5 : 20;
+                // A busy signal that the guard translated from a real lock timeout keeps the
+                // full replay window the raw database error had, so a same-key winner that
+                // commits shortly after the timeout is still found; only a busy signal with
+                // no database cause polls briefly. The request-hash check below still turns a
+                // same-key submission with different content into idempotency_conflict.
+                $maxAttempts = ($e instanceof DomainException && !($e->getPrevious() instanceof \Throwable)) ? 5 : 20;
                 for ($attempt = 0; $attempt < $maxAttempts; ++$attempt) {
+                    // Each lookup runs inside its own short read transaction: Nextcloud
+                    // routes queries of an active transaction to the primary, so a lagging
+                    // read replica cannot hide the winner's committed journal.
+                    $existing = null;
+                    $lookupOpen = false;
                     try {
+                        $this->db->beginTransaction();
+                        $lookupOpen = true;
                         $existing = $this->findByKey($spaceId, $externalKey);
-                    } catch (\OCP\DB\Exception) {
+                        $this->db->commit();
+                        $lookupOpen = false;
+                    } catch (\Throwable) {
                         $existing = null;
+                        if ($lookupOpen) {
+                            try {
+                                $this->db->rollBack();
+                            } catch (\Throwable) {
+                                // The lookup failed; the retry loop continues.
+                            }
+                        }
                     }
                     if ($existing !== null) {
                         if ($existing['request_hash'] !== $hash
@@ -1407,6 +1867,10 @@ final class LedgerService {
                     if ($attempt < $maxAttempts - 1) {
                         usleep(30000);
                     }
+                }
+                if ($rawContention) {
+                    // Recognized contention without a committed winner is retryable.
+                    throw new DomainException('account_reference_busy', previous: $e);
                 }
             }
             throw $e;
@@ -1421,7 +1885,20 @@ final class LedgerService {
             $this->access->requireFinancialCapability($spaceId, 'ledger.reverse');
             try {
                 return $this->reverseOnce($spaceId, $journalId, $sqlite);
-            } catch (DatabaseException|DomainException $e) {
+            } catch (DatabaseException|DomainException|\PDOException|\Doctrine\DBAL\Exception $e) {
+                // A raw driver exception (e.g. from COMMIT) is retried only when it is a
+                // recognized lock failure; the transaction was already aborted.
+                if (!($e instanceof DatabaseException) && !($e instanceof DomainException)) {
+                    if (!AccountReferenceGuard::isRetryableLockFailure($e)) {
+                        throw $e;
+                    }
+                    if ($lockRetries >= 19 || (!$sqlite && str_contains($e->getMessage(), 'SQLSTATE[55P03]'))) {
+                        throw new DomainException('concurrent_change', previous: $e);
+                    }
+                    ++$lockRetries;
+                    usleep(30000);
+                    continue;
+                }
                 // The account guard translates recognized database contention.
                 // Only unwrap that exact domain error; ordinary business denials
                 // must never be retried.
@@ -1447,7 +1924,18 @@ final class LedgerService {
                 if (!$sqliteBusy && !AccountReferenceGuard::isRetryableAccountLock($e)) {
                     throw $e;
                 }
-                if ((!$sqlite && $reason === DatabaseException::REASON_LOCK_WAIT_TIMEOUT) || $lockRetries >= 19) {
+                // PostgreSQL lock_timeout (55P03) is not classified as a lock wait timeout by
+                // DBAL; like that timeout it fails fast instead of re-waiting per attempt.
+                // Serialization failures (40001) keep their fresh-transaction retries.
+                $pgLockTimeout = false;
+                for ($p = $e; $p !== null; $p = $p->getPrevious()) {
+                    if (str_contains($p->getMessage(), 'SQLSTATE[55P03]')) {
+                        $pgLockTimeout = true;
+                        break;
+                    }
+                }
+                if ((!$sqlite && ($reason === DatabaseException::REASON_LOCK_WAIT_TIMEOUT || $pgLockTimeout))
+                    || $lockRetries >= 19) {
                     throw new DomainException('concurrent_change', previous: $e);
                 }
                 ++$lockRetries;
@@ -1495,12 +1983,25 @@ final class LedgerService {
                 $key = 'reverse/' . $journalId;
             }
             $q = $this->db->getQueryBuilder();
-            $q->select('account_id', 'amount_minor', 'currency')->from('lf_postings')
+            $q->select('account_id', 'amount_minor', 'currency', 'functional_currency', 'functional_scale',
+                'original_currency', 'original_scale', 'original_minor', 'leg_kind', 'leg_reason', 'leg_evidence',
+                'fx_rate_id', 'fx_rate', 'fx_source_scale', 'fx_target_scale', 'fx_metadata_version',
+                'fx_effective_on', 'policy_version')->from('lf_postings')
                 ->where($q->expr()->eq('journal_id', $q->createNamedParameter($journalId, IQueryBuilder::PARAM_INT)))
                 ->andWhere($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)));
             $posts = $q->executeQuery()->fetchAllAssociative();
             if (count($posts) < 2) {
                 throw new DomainException('invalid_original_postings');
+            }
+            // Reserve every posted account (ascending id) in this transaction before
+            // any write, including the reversal header, so the lock order matches an
+            // ordinary posting (accounts first, journal key second) and a concurrent
+            // deactivation/deletion balance check serializes with the reversal. Inactive
+            // accounts are still locked: a reversal of existing history stays allowed.
+            $reserveIds = array_values(array_unique(array_map(static fn(array $p): int => (int)$p['account_id'], $posts)));
+            sort($reserveIds, SORT_NUMERIC);
+            foreach ($reserveIds as $reserveId) {
+                $this->accountGuard->reserve($spaceId, $reserveId, false, true);
             }
             $this->writer->insert('lf_journals', [
                 'space_id' => $spaceId, 'effective_on' => date('Y-m-d'),
@@ -1511,18 +2012,21 @@ final class LedgerService {
                 'created_by' => $this->access->uid(), 'created_at' => time(),
             ]);
             $id = $this->db->lastInsertId('*PREFIX*lf_journals');
-            // Reserve every posted account (ascending id) in this transaction before
-            // writing, so a concurrent deactivation/deletion balance check serializes
-            // with the reversal. Inactive accounts are still locked: a reversal of
-            // existing history stays allowed, exactly as before.
-            $reserveIds = array_values(array_unique(array_map(static fn(array $p): int => (int)$p['account_id'], $posts)));
-            sort($reserveIds, SORT_NUMERIC);
-            foreach ($reserveIds as $reserveId) {
-                $this->accountGuard->reserve($spaceId, $reserveId, false, true);
-            }
             foreach ($posts as $post) {
-                $this->post($spaceId, $id, (int)$post['account_id'],
-                    -(int)$post['amount_minor'], (string)$post['currency']);
+                // Exact inverse of the stored facts: negate functional and
+                // original amounts, retain unit, leg kind and the immutable
+                // rate snapshot. No quote is looked up. NULL legacy columns stay NULL.
+                $copy = ['space_id' => $spaceId, 'journal_id' => (int)$id, 'account_id' => (int)$post['account_id'],
+                    'amount_minor' => -(int)$post['amount_minor'], 'currency' => (string)$post['currency']];
+                foreach ($post as $column => $value) {
+                    if ($value === null || isset($copy[$column])) {
+                        continue;
+                    }
+                    $copy[$column] = $column === 'original_minor' ? -(int)$value
+                        : (in_array($column, ['functional_scale', 'original_scale', 'fx_rate_id', 'fx_source_scale',
+                            'fx_target_scale', 'fx_metadata_version', 'policy_version'], true) ? (int)$value : (string)$value);
+                }
+                $this->writer->insert('lf_postings', $copy);
             }
             $this->audit($spaceId, 'journal.reversed', 'journal', $journalId);
             $this->db->commit();
@@ -1552,15 +2056,35 @@ final class LedgerService {
         }
         $ids = array_map(static fn(array $r): int => (int)$r['id'], $rows);
         $q = $this->db->getQueryBuilder();
-        $q->select('journal_id', 'account_id', 'amount_minor')->from('lf_postings')
+        $q->select('journal_id', 'account_id', 'amount_minor', 'currency', 'original_currency', 'original_scale',
+            'original_minor', 'leg_kind', 'fx_rate_id', 'fx_rate', 'fx_effective_on')->from('lf_postings')
             ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
-            ->andWhere($q->expr()->in('journal_id', $q->createNamedParameter($ids, IQueryBuilder::PARAM_INT_ARRAY)));
+            ->andWhere($q->expr()->in('journal_id', $q->createNamedParameter($ids, IQueryBuilder::PARAM_INT_ARRAY)))
+            ->orderBy('id', 'ASC');
         $postsById = [];
         foreach ($q->executeQuery()->fetchAllAssociative() as $post) {
-            $postsById[(int)$post['journal_id']][] = [
+            $item = [
                 'accountId' => (int)$post['account_id'],
                 'amountMinor' => (int)$post['amount_minor'],
             ];
+            // Additive optional typed facts only for non-identity legs; legacy
+            // and plain same-unit postings keep the exact v1 shape.
+            $typed = $post['fx_rate_id'] !== null || in_array($post['leg_kind'], ['functional_only', 'allocation'], true)
+                || ($post['original_currency'] !== null && $post['original_currency'] !== $post['currency']);
+            if ($typed) {
+                $item['legKind'] = $post['leg_kind'];
+                if ($post['original_currency'] !== null) {
+                    $item['originalCurrency'] = (string)$post['original_currency'];
+                    $item['originalScale'] = (int)$post['original_scale'];
+                    $item['originalMinor'] = (int)$post['original_minor'];
+                }
+                if ($post['fx_rate_id'] !== null) {
+                    $item['fxRateId'] = (int)$post['fx_rate_id'];
+                    $item['fxRate'] = (string)$post['fx_rate'];
+                    $item['fxEffectiveOn'] = (string)$post['fx_effective_on'];
+                }
+            }
+            $postsById[(int)$post['journal_id']][] = $item;
         }
         $customById = $this->customFields->valuesForEntities($spaceId, 'journal', $ids);
         foreach ($rows as &$row) {
@@ -1610,11 +2134,68 @@ final class LedgerService {
         return $q->executeQuery()->fetchAssociative() ?: null;
     }
 
-    private function post(int $spaceId, int $journalId, int $accountId, int $amount, string $currency): void {
-        $this->writer->insert('lf_postings', [
-            'space_id' => $spaceId, 'journal_id' => $journalId,
-            'account_id' => $accountId, 'amount_minor' => $amount, 'currency' => $currency,
-        ]);
+    /**
+     * Re-read one immutable quote by workspace and ID inside the posting
+     * transaction; stored scales and metadata version must still agree.
+     *
+     * @return array{0:RateQuote,1:array<string,mixed>}
+     */
+    private function loadQuote(int $spaceId, int $rateId, string $functionalCurrency): array {
+        $q = $this->db->getQueryBuilder();
+        $q->select('*')->from('lf_fx_rates')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('id', $q->createNamedParameter($rateId, IQueryBuilder::PARAM_INT)));
+        $row = $q->executeQuery()->fetchAssociative();
+        if ($row === false) {
+            throw new DomainException('exchange_rate_not_found');
+        }
+        $quote = new RateQuote($spaceId, (string)$row['source_currency'], (string)$row['target_currency'],
+            (string)$row['rate'], (string)$row['effective_on'], (string)$row['source_type'], (string)$row['source_ref']);
+        if ((int)$row['metadata_version'] !== CurrencyMetadata::VERSION
+            || (int)$row['source_precision'] !== $quote->sourcePrecision
+            || (int)$row['target_precision'] !== $quote->targetPrecision
+            || $quote->targetCurrency !== $functionalCurrency) {
+            throw new DomainException('rate_pair_mismatch');
+        }
+        return [$quote, $row];
+    }
+
+    /**
+     * Insert one typed posting. NULL snapshot columns mean "no rate". Identity
+     * legs store the explicit workspace unit as their original unit.
+     *
+     * @param array<string,mixed> $leg normalized request leg
+     * @param array<string,mixed> $checked validated leg
+     * @param array<string,mixed>|null $rate stored quote row
+     */
+    private function postTyped(int $spaceId, int|string $journalId, array $leg, array $checked,
+        string $currency, int $scale, ?array $rate): void {
+        $kind = (string)$leg['kind'];
+        $values = [
+            'space_id' => $spaceId, 'journal_id' => (int)$journalId, 'account_id' => (int)$leg['accountId'],
+            'amount_minor' => (int)$leg['functionalMinor'], 'currency' => $currency,
+            'functional_currency' => $currency, 'functional_scale' => $scale,
+            'leg_kind' => $kind, 'policy_version' => self::POLICY_VERSION,
+        ];
+        if ($kind === 'functional_only') {
+            $values['leg_reason'] = (string)$leg['reason'];
+            $values['leg_evidence'] = (string)$leg['evidence'];
+        } else {
+            $identity = $leg['originalCurrency'] === null && $leg['originalScale'] === null
+                && $leg['originalMinor'] === null;
+            $values['original_currency'] = $identity ? $checked['accountCurrency'] : (string)$leg['originalCurrency'];
+            $values['original_scale'] = $identity ? $scale : (int)$leg['originalScale'];
+            $values['original_minor'] = $identity ? (int)$leg['functionalMinor'] : (int)$leg['originalMinor'];
+            if ($kind === 'allocation') {
+                $values['leg_evidence'] = (string)$leg['evidence'];
+            }
+        }
+        if ($rate !== null) {
+            $values += ['fx_rate_id' => (int)$rate['id'], 'fx_rate' => (string)$rate['rate'],
+                'fx_source_scale' => (int)$rate['source_precision'], 'fx_target_scale' => (int)$rate['target_precision'],
+                'fx_metadata_version' => (int)$rate['metadata_version'], 'fx_effective_on' => (string)$rate['effective_on']];
+        }
+        $this->writer->insert('lf_postings', $values);
     }
 
     private function audit(int $spaceId, string $action, string $entity, int $entityId): void {

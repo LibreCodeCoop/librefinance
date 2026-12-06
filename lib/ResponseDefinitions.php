@@ -462,6 +462,7 @@ namespace OCA\LibreFinance;
  *     swift_bic: ?string,
  *     logo_version: ?int,
  *     balance_minor: int,
+ *     functional_balance_minor: int,
  *     currencyPrecision: ?int,
  *     currencyMetadataVersion: int,
  *     kind: string,
@@ -574,6 +575,13 @@ namespace OCA\LibreFinance;
  * @psalm-type LibreFinanceJournalPosting = array{
  *     accountId: int,
  *     amountMinor: int,
+ *     legKind?: string,
+ *     originalCurrency?: string,
+ *     originalScale?: int,
+ *     originalMinor?: int,
+ *     fxRateId?: int,
+ *     fxRate?: string,
+ *     fxEffectiveOn?: string,
  * }
  *
  * @psalm-type LibreFinanceJournal = array{

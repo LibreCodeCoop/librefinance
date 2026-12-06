@@ -91,6 +91,8 @@ foreach ($tables as $table) {
                 }
                 $normalizedParent = $rawParent === null ? null : (int)$rawParent;
             }
+            // Phase "before" is only the legacy side of an upgrade comparison; any snapshot of an
+            // already migrated instance (including manual restore rehearsals) must use "after".
             if (getenv('LF_UPGRADE_PHASE') !== 'after'
                 && (array_key_exists('kind', $row) || array_key_exists('parent_id', $row))) {
                 throw new RuntimeException('Unexpected hierarchy columns in legacy fixture');
@@ -106,6 +108,26 @@ foreach ($tables as $table) {
             unset($row['kind'], $row['parent_id']);
             echo 'lf_account_hierarchy|', (int)$row['id'], '|',
                 json_encode($hierarchy, JSON_THROW_ON_ERROR), PHP_EOL;
+            // The creation idempotency records live in their own table (lf_acct_requests): the
+            // historical lf_accounts rows gain no further column.
+        }
+        if ($table === 'lf_postings') {
+            // Additive typed posting columns: historical rows keep NULL (legacy
+            // identity semantics). Nothing may be backfilled or invented; IDs,
+            // amount_minor and currency are still compared verbatim below.
+            foreach (['functional_currency', 'functional_scale', 'original_currency', 'original_scale',
+                'original_minor', 'leg_kind', 'leg_reason', 'leg_evidence', 'fx_rate_id', 'fx_rate',
+                'fx_source_scale', 'fx_target_scale', 'fx_metadata_version', 'fx_effective_on',
+                'policy_version'] as $column) {
+                if (getenv('LF_UPGRADE_PHASE') === 'after'
+                    && (!array_key_exists($column, $row) || $row[$column] !== null)) {
+                    throw new RuntimeException('Missing or invented historical typed posting field: ' . $column);
+                }
+                if (array_key_exists($column, $row) && $row[$column] !== null) {
+                    throw new RuntimeException('Unexpected populated typed posting field in legacy fixture');
+                }
+                unset($row[$column]);
+            }
         }
         ksort($row,SORT_STRING);
         echo $table, '|', json_encode($row,JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES), PHP_EOL;
@@ -113,6 +135,24 @@ foreach ($tables as $table) {
     $result->closeCursor();
     if (isset($expectedCounts[$table]) && $rowCount !== $expectedCounts[$table]) {
         throw new RuntimeException("Expected {$expectedCounts[$table]} synthetic rows in $table, got $rowCount");
+    }
+}
+// Consumed account-create tokens (request_hash and account_id survive the account's deletion), so a
+// restore that drops one is visible. Read only on the migrated side ("after"); the legacy side has no
+// such table, and an empty table (the ordinary upgrade fixture) prints nothing. Not part of
+// $expectedCounts (that list requires rows). A restore comparison proves token survival only
+// when the seed or runner actually creates a consumed token.
+if (getenv('LF_UPGRADE_PHASE') === 'after') {
+    try {
+        $qb = $db->getQueryBuilder();
+        $tokens = $qb->select('*')->from('lf_acct_requests')->orderBy('id', 'ASC')->executeQuery();
+        while (($row = $tokens->fetchAssociative()) !== false) {
+            ksort($row, SORT_STRING);
+            echo 'lf_acct_requests|', json_encode($row, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES), PHP_EOL;
+        }
+        $tokens->closeCursor();
+    } catch (\OCP\DB\Exception $e) {
+        throw new RuntimeException('The migrated schema lacks a readable lf_acct_requests table', 0, $e);
     }
 }
 // Explicit historical grant and ownership IDs. The before/after row diff proves they are unchanged.

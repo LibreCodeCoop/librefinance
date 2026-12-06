@@ -218,6 +218,87 @@ $t->check('viewer cannot reverse a journal', $manager, 'POST', $base . '/journal
     null, 403, static fn(array $v): bool => ($v['error'] ?? null) === 'permission_denied');
 $t->check('revoke viewer after capability check', $owner, 'DELETE', $base . '/members/' . $manager, null, 200);
 
+// Reversal of a typed multi-currency journal (synthetic JPY account and quote).
+\OC::$server->get(\OCP\IUserSession::class)->setUser(\OC::$server->get(\OCP\IUserManager::class)->get($owner));
+$ledger = \OC::$server->get(\OCA\LibreFinance\Service\LedgerService::class);
+$writer->insert('lf_accounts', ['space_id' => $spaceId, 'code' => 'JPY-' . strtoupper($tag), 'name' => 'Synthetic JPY account',
+    'class' => 'asset', 'currency' => 'JPY', 'is_bank' => 0, 'active' => 1]);
+$jpyAccount = (int)$db->lastInsertId('*PREFIX*lf_accounts');
+$rev = new \OCA\LibreFinance\Domain\Currency\RateQuote($spaceId, 'JPY', 'BRL', '0.0345', '2026-01-10', 'manual', 'synthetic-rev-' . $tag);
+$writer->insert('lf_fx_rates', [
+    'space_id' => $spaceId, 'metadata_version' => 1, 'source_currency' => 'JPY', 'target_currency' => 'BRL',
+    'source_precision' => 0, 'target_precision' => 2, 'rate' => $rev->rate, 'effective_on' => '2026-01-10',
+    'source_type' => 'manual', 'source_ref' => 'synthetic-rev-' . $tag, 'fingerprint' => $rev->fingerprint(),
+    'created_by' => $owner, 'created_at' => time(),
+]);
+$revRate = (int)$db->lastInsertId('*PREFIX*lf_fx_rates');
+$multi = $ledger->postJournal($spaceId, $today, 'Synthetic JPY receipt to reverse', 'rev:' . $tag . ':jpy', [
+    ['accountId' => $jpyAccount, 'functionalMinor' => 17250, 'kind' => 'conversion', 'originalCurrency' => 'JPY',
+        'originalScale' => 0, 'originalMinor' => 5000, 'rateId' => $revRate],
+    ['accountId' => $cash, 'functionalMinor' => -17250, 'kind' => 'conversion'],
+]);
+$postingRows = static function (int $journalId) use ($db): array {
+    $q = $db->getQueryBuilder();
+    $q->select('*')->from('lf_postings')
+        ->where($q->expr()->eq('journal_id', $q->createNamedParameter($journalId, IQueryBuilder::PARAM_INT)))
+        ->orderBy('account_id', 'ASC');
+    return $q->executeQuery()->fetchAllAssociative();
+};
+// Baseline captured before the reversal so any mutation of posted facts is detectable.
+$baselineRows = $postingRows((int)$multi['id']);
+$multiReverse = $base . '/journals/' . $multi['id'] . '/reverse';
+$multiReversal = $t->check('reverse the multi-currency journal', $owner, 'POST', $multiReverse, null, 200,
+    static fn(array $v): bool => ($v['replayed'] ?? null) === false);
+$originalRows = $postingRows((int)$multi['id']);
+$t->record('reversal leaves the original postings immutable', $originalRows === $baselineRows
+    && count($baselineRows) === 2, 'original postings identical before and after reversal',
+    ['before' => $baselineRows, 'after' => $originalRows]);
+$inverseRows = $postingRows((int)$multiReversal['id']);
+$exact = count($originalRows) === 2 && count($inverseRows) === 2;
+foreach ($originalRows as $index => $row) {
+    $inverse = $inverseRows[$index] ?? [];
+    $exact = $exact && (int)$inverse['account_id'] === (int)$row['account_id']
+        && (int)$inverse['amount_minor'] === -(int)$row['amount_minor']
+        && ($row['original_minor'] === null ? $inverse['original_minor'] === null
+            : (int)$inverse['original_minor'] === -(int)$row['original_minor'])
+        && $inverse['original_currency'] === $row['original_currency']
+        && $inverse['fx_rate_id'] === $row['fx_rate_id'] && $inverse['fx_rate'] === $row['fx_rate']
+        && $inverse['fx_effective_on'] === $row['fx_effective_on']
+        && $inverse['fx_source_scale'] === $row['fx_source_scale']
+        && $inverse['fx_target_scale'] === $row['fx_target_scale']
+        && $inverse['fx_metadata_version'] === $row['fx_metadata_version']
+        && $inverse['functional_currency'] === $row['functional_currency']
+        && $inverse['functional_scale'] === $row['functional_scale']
+        && $inverse['original_scale'] === $row['original_scale']
+        && $inverse['leg_kind'] === $row['leg_kind'] && $inverse['policy_version'] === $row['policy_version'];
+}
+$t->record('reversal negates functional and original amounts and keeps the rate snapshot', $exact
+    && (int)$inverseRows[0]['fx_rate_id'] + (int)$inverseRows[1]['fx_rate_id'] === $revRate,
+    'exact inverse without a quote lookup', ['original' => $originalRows, 'inverse' => $inverseRows]);
+$q = $db->getQueryBuilder();
+$q->selectAlias($q->createFunction('SUM(original_minor)'), 'v')->from('lf_postings')
+    ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+    ->andWhere($q->expr()->eq('original_currency', $q->createNamedParameter('JPY')));
+$jpyNet = $q->executeQuery()->fetchOne();
+$jpyStored = [];
+foreach ([$originalRows, $inverseRows] as $rows) {
+    foreach ($rows as $row) {
+        if ($row['original_currency'] === 'JPY') {
+            $jpyStored[] = $row['original_minor'] === null ? null : (int)$row['original_minor'];
+        }
+    }
+}
+sort($jpyStored);
+$t->record('original JPY balance is restored by the reversal', $jpyNet !== null && (int)$jpyNet === 0
+    && $jpyStored === [-5000, 5000],
+    'JPY 5000 and its inverse net to zero');
+$t->check('multi-currency reversal retried replays the same journal', $owner, 'POST', $multiReverse, null, 200,
+    static fn(array $v): bool => ($v['replayed'] ?? null) === true && (int)($v['id'] ?? 0) === (int)$multiReversal['id']);
+$t->check('multi-currency reversal cannot itself be reversed', $owner, 'POST',
+    $base . '/journals/' . $multiReversal['id'] . '/reverse', null, 404,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'journal_not_found');
+\OC::$server->get(\OCP\IUserSession::class)->setUser(null);
+
 // Native OpenAPI contract (#184): the remaining group suites share this
 // harness so their checks count in the single basic-suite completion marker.
 require __DIR__ . '/activity-feed.php';

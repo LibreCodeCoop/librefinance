@@ -19,6 +19,7 @@ import CustomFieldsPanel from '../components/CustomFieldsPanel.vue'
 import FieldStudioShortcut from '../components/FieldStudioShortcut.vue'
 import LfMarkdownEditor from '../components/LfMarkdownEditor.vue'
 import { formatLedgerDate } from '../date.js'
+import { journalDebitTotal } from '../money.js'
 import { financeApi, financeError } from '../services/api.js'
 
 const w = inject('lfWorkspace')
@@ -136,7 +137,10 @@ async function submit() {
     closeDialog()
   }
 }
-const formatted = row => money(Math.abs(row.postings?.[0]?.amountMinor || 0))
+const formatted = row => money(journalDebitTotal(row.postings))
+const postingAccounts = (entry, debit) => [...new Set((entry.postings ?? [])
+  .filter(posting => debit ? posting.amountMinor > 0 : posting.amountMinor < 0)
+  .map(posting => posting.accountId))].map(accountNameById).join(' · ')
 </script>
 <template>
   <div class="lf-view">
@@ -180,8 +184,8 @@ const formatted = row => money(Math.abs(row.postings?.[0]?.amountMinor || 0))
               <td>{{ entry.category_id
                 ? (categoryRecords.find(c => c.id === entry.category_id)?.name || '#' + entry.category_id)
                 : t('librefinance', 'Unclassified') }}</td>
-              <td>{{ accountNameById(entry.postings?.find(p => p.amountMinor > 0)?.accountId) }}</td>
-              <td>{{ accountNameById(entry.postings?.find(p => p.amountMinor < 0)?.accountId) }}</td>
+              <td>{{ postingAccounts(entry, true) }}</td>
+              <td>{{ postingAccounts(entry, false) }}</td>
               <td class="lf-numeric lf-nowrap"><strong>{{ formatted(entry) }}</strong></td>
             </tr>
           </tbody>
