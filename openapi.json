@@ -1742,6 +1742,19 @@
                     }
                 ]
             },
+            "CustomValuesInput": {
+                "type": "object",
+                "additionalProperties": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/components/schemas/NullableString"
+                        },
+                        {
+                            "type": "boolean"
+                        }
+                    ]
+                }
+            },
             "DashboardLayout": {
                 "type": "object",
                 "required": [
@@ -11600,7 +11613,7 @@
                                         "description": "Optional tax identifier"
                                     },
                                     "customFields": {
-                                        "$ref": "#/components/schemas/CustomValues",
+                                        "$ref": "#/components/schemas/CustomValuesInput",
                                         "default": [],
                                         "description": "Custom-field values keyed by field identifier"
                                     },
@@ -11773,7 +11786,7 @@
                                         "description": "Optional lifecycle flag"
                                     },
                                     "customFields": {
-                                        "$ref": "#/components/schemas/CustomValues",
+                                        "$ref": "#/components/schemas/CustomValuesInput",
                                         "default": [],
                                         "description": "Custom-field values keyed by field identifier"
                                     },
@@ -19851,7 +19864,7 @@
                                         "description": "Optional description"
                                     },
                                     "customFields": {
-                                        "$ref": "#/components/schemas/CustomValues",
+                                        "$ref": "#/components/schemas/CustomValuesInput",
                                         "default": [],
                                         "description": "Custom-field values keyed by field identifier"
                                     },
@@ -20045,7 +20058,7 @@
                                         "description": "Whether the item stays active"
                                     },
                                     "customFields": {
-                                        "$ref": "#/components/schemas/CustomValues",
+                                        "$ref": "#/components/schemas/CustomValuesInput",
                                         "default": [],
                                         "description": "Custom-field values keyed by field identifier"
                                     },

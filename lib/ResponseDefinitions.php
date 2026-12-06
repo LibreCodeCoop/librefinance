@@ -741,6 +741,9 @@ namespace OCA\LibreFinance;
  * @psalm-type LibreFinanceNullableString = ?string
   *
   * @psalm-type LibreFinanceCustomValues = array<string, LibreFinanceNullableString|bool>|list<string>
+  *
+  * Request-only form: a map keyed by field identifier, never a list.
+  * @psalm-type LibreFinanceCustomValuesInput = array<string, LibreFinanceNullableString|bool>
  *
  * @psalm-type LibreFinanceCategory = array{
  *     id: int,

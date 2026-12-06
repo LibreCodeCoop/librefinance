@@ -20,7 +20,7 @@ use OCP\IRequest;
 
 /**
  * @psalm-import-type LibreFinanceError from ResponseDefinitions
- * @psalm-import-type LibreFinanceCustomValues from ResponseDefinitions
+ * @psalm-import-type LibreFinanceCustomValuesInput from ResponseDefinitions
  * @psalm-import-type LibreFinanceItem from ResponseDefinitions
  * @psalm-import-type LibreFinanceItemList from ResponseDefinitions
  */
@@ -68,7 +68,7 @@ final class ItemController extends ApiController {
      * @param string $kind Item kind
      * @param int $unitPriceMinor Unit price in minor units
      * @param ?string $description Optional description
-     * @param LibreFinanceCustomValues $customFields Custom-field values keyed by field identifier
+     * @param LibreFinanceCustomValuesInput $customFields Custom-field values keyed by field identifier
      * @param mixed $unitCode Optional unit code (string, null clears)
      * @psalm-param string|null $unitCode
      * @param mixed $unitLabel Optional unit label (string, null clears)
@@ -112,7 +112,7 @@ final class ItemController extends ApiController {
      * @param int $unitPriceMinor Unit price in minor units
      * @param ?string $description Optional description
      * @param bool $active Whether the item stays active
-     * @param LibreFinanceCustomValues $customFields Custom-field values keyed by field identifier
+     * @param LibreFinanceCustomValuesInput $customFields Custom-field values keyed by field identifier
      * @param mixed $unitCode Optional unit code (string, null clears)
      * @psalm-param string|null $unitCode
      * @param mixed $unitLabel Optional unit label (string, null clears)
