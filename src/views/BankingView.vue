@@ -15,6 +15,7 @@ import NcLoadingIcon from '@nextcloud/vue/components/NcLoadingIcon'
 import NcTextField from '@nextcloud/vue/components/NcTextField'
 import NcEmptyContent from '@nextcloud/vue/components/NcEmptyContent'
 import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
+import NcCheckboxRadioSwitch from '@nextcloud/vue/components/NcCheckboxRadioSwitch'
 import NcIconSvgWrapper from '@nextcloud/vue/components/NcIconSvgWrapper'
 import { mdiFileUploadOutline, mdiRefresh, mdiLinkVariant, mdiFilterVariant } from '@mdi/js'
 import LfPageHeader from '../components/LfPageHeader.vue'
@@ -25,7 +26,7 @@ import StatementImportPreview from '../components/StatementImportPreview.vue'
 import { useStatementImportPreview } from '../composables/useStatementImportPreview.js'
 import ReconciliationSuggestions from '../components/ReconciliationSuggestions.vue'
 import LfDateField from '../components/LfDateField.vue'
-import { financeApi, financeError } from '../services/api.js'
+import { downloadDerivedOfx, financeApi, financeError } from '../services/api.js'
 import { formatLedgerDate } from '../date.js'
 const props=defineProps({ embedded:{type:Boolean,default:false} })
 const w=inject('lfWorkspace')
@@ -183,6 +184,49 @@ function transactionQuery(afterId = 0) {
   if (afterId) params.set('afterId', String(afterId))
   return '/transactions?' + params.toString()
 }
+// Offered only for one selected account and a closed applied period, so the
+// server always receives a complete scope. The server enforces bank.read.
+const canExport = computed(() => Number(chosenAccount.value) > 0
+  && Boolean(period.value.from && period.value.through))
+const requireVerified = ref(false)
+const exporting = ref(false)
+const exportError = ref('')
+// Recorded originals of the loaded movements, keyed by source ID.
+const sources = ref({})
+function rememberSources(list) {
+  const known = { ...sources.value }
+  for (const source of Array.isArray(list) ? list : []) known[source.sourceId] = source
+  sources.value = known
+}
+function originalOf(row) {
+  return row.source_status === 'preserved' ? sources.value[row.source_id] ?? null : null
+}
+async function exportDerived() {
+  if (!canExport.value || exporting.value) return
+  exporting.value = true
+  exportError.value = ''
+  try {
+    const out = await downloadDerivedOfx(activeId.value, {
+      bankAccountId: Number(chosenAccount.value), from: period.value.from,
+      through: period.value.through, requireVerified: requireVerified.value,
+    })
+    const url = URL.createObjectURL(out.blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = out.filename
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    URL.revokeObjectURL(url)
+  } catch (e) {
+    // Only the stable refusal code is shown; never a server message or row data.
+    exportError.value = e?.exportCode
+      ? t('librefinance', 'Export failed: {code}', { code: e.exportCode }, { escape: false, sanitize: false })
+      : financeError(e)
+  } finally {
+    exporting.value = false
+  }
+}
 function applyPeriod() {
   if (busy.value || invalidPeriod.value) return
   period.value = {from:draftFrom.value,through:draftThrough.value}
@@ -211,6 +255,8 @@ async function load() {
     if(token!==generation)return
     if (entryResult.status==='rejected') throw entryResult.reason
     rows.value=entryResult.value.transactions
+    sources.value={}
+    rememberSources(entryResult.value.sources)
     next.value=entryResult.value.nextAfterId
     providers.value=providerResult.status==='fulfilled' ? providerResult.value.providers : []
     transfers.value=transferResult.status==='fulfilled' ? transferResult.value.transfers : []
@@ -230,6 +276,7 @@ async function more() {
       transactionQuery(next.value))
     if(token!==generation)return
     rows.value=[...rows.value,...result.transactions];next.value=result.nextAfterId
+    rememberSources(result.sources)
   }catch(e){if(token===generation)error.value=financeError(e)}
   finally{if(token===generation)busy.value=false}
 }
@@ -423,7 +470,22 @@ onBeforeUnmount(() => { ++generation; ++formatPolicySequence })
         <NcButton variant="secondary" type="submit" :disabled="busy || invalidPeriod">{{ t('librefinance', 'Apply period') }}</NcButton>
         <NcButton v-if="hasFilters || draftFrom || draftThrough" variant="tertiary" type="button"
           @click="clearFilters">{{ t('librefinance', 'Clear filters') }}</NcButton>
+        <NcButton v-if="canExport" id="lf-bank-export-ofx" variant="tertiary" type="button"
+          :disabled="exporting" @click="exportDerived">{{ t('librefinance', 'Download derived OFX') }}</NcButton>
       </form>
+      <template v-if="canExport">
+        <NcNoteCard id="lf-bank-derived-notice" type="info">
+          {{ t('librefinance', 'Derived export, not a bank original') }}
+        </NcNoteCard>
+        <NcCheckboxRadioSwitch id="lf-bank-require-verified" v-model="requireVerified" type="switch"
+          :disabled="exporting">
+          {{ t('librefinance', 'Export only when every movement has a preserved original') }}
+        </NcCheckboxRadioSwitch>
+        <p class="lf-dialog-help">
+          {{ t('librefinance', 'The OFX file is derived from the stored evidence of the selected account and applied period. It is not an original bank statement.') }}
+        </p>
+        <NcNoteCard v-if="exportError" id="lf-bank-export-error" type="error" role="alert">{{ exportError }}</NcNoteCard>
+      </template>
       <p v-if="period.from || period.through" class="lf-muted">
         <span v-if="period.from">{{ t('librefinance', 'From') }}: <time :datetime="period.from">{{ formatLedgerDate(period.from) }}</time></span>
         <span v-if="period.from && period.through"> · </span>
@@ -466,7 +528,8 @@ onBeforeUnmount(() => { ++generation; ++formatPolicySequence })
               <LfSortableHeader :label="col.label" :column="col.key"
                 :active-column="localSort.column.value" :direction="localSort.direction.value"
                 scope="loaded" @sort="localSort.sort" />
-            </th><th v-if="writable">{{ t('librefinance', 'Actions') }}</th>
+            </th><th>{{ t('librefinance', 'Original statement') }}</th>
+            <th v-if="writable">{{ t('librefinance', 'Actions') }}</th>
           </tr></thead>
           <tbody><tr v-for="row in orderedRows" :key="row.id">
             <td><time :datetime="row.booking_date">{{ formatLedgerDate(row.booking_date) }}</time></td>
@@ -475,6 +538,14 @@ onBeforeUnmount(() => { ++generation; ++formatPolicySequence })
             <td class="lf-numeric">{{money(row.amount_minor, row)}}</td>
             <td><span :class="row.status==='matched'?'lf-state lf-state-good':'lf-state lf-state-warning'">
               {{row.status==='matched'?t('librefinance', 'Reconciled'):t('librefinance', 'Pending')}}</span></td>
+            <td class="lf-bank-original" :data-source-status="row.source_status">
+              <span :class="row.source_status==='preserved'?'lf-state lf-state-good':'lf-state lf-state-warning'">
+                {{row.source_status==='preserved'?t('librefinance', 'Original preserved'):t('librefinance', 'Original not preserved')}}</span>
+              <template v-if="originalOf(row)">
+                <span v-if="originalOf(row).kind==='correction'" class="lf-muted"> · {{ t('librefinance', 'Correction') }}</span>
+                <br><small class="lf-muted" :title="originalOf(row).sha256">{{ t('librefinance', 'SHA-256 {hash}', { hash: originalOf(row).sha256.slice(0, 12) + '…' }, { escape: false, sanitize: false }) }}</small>
+              </template>
+            </td>
             <td v-if="writable"><NcButton v-if="row.status==='pending'"
               variant="tertiary" :aria-label="t('librefinance', 'Reconcile movement {id}', { id: row.id }, { escape: false, sanitize: false })"
               @click="chooseReconciliation(row)">

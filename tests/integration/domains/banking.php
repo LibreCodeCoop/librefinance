@@ -167,6 +167,20 @@ $t->checkModule('invalid negative text rejected', $a, $app, 'POST', $base . '/im
 $t->checkModule('bank account must belong to space', $a, $app, 'POST', $base . '/imports',
     ['bankAccountId' => 9999999, 'csv' => $csv], 404);
 $t->checkModule('B denied importing into A', $b, $app, 'POST', $base . '/imports', $import, 404);
+$exportPath = $base . '/transactions/export?bankAccountId=' . $bankId . '&from=2026-11-01&through=2026-11-30';
+$t->checkModule('B denied derived OFX export of A', $b, $app, 'GET', $exportPath, null, 404);
+$t->checkModule('derived OFX export requires an account and closed period', $a, $app, 'GET',
+    $base . '/transactions/export?bankAccountId=' . $bankId, null, 422,
+    static fn(array $v): bool => $v['error'] === 'export_scope_required');
+$t->checkModule('derived OFX export rejects a reversed period', $a, $app, 'GET',
+    $base . '/transactions/export?bankAccountId=' . $bankId . '&from=2026-12-01&through=2026-11-01', null, 422,
+    static fn(array $v): bool => $v['error'] === 'invalid_period');
+$t->checkModule('derived OFX export rejects a non-bank account', $a, $app, 'GET',
+    $base . '/transactions/export?bankAccountId=' . $byCode['4000'] . '&from=2026-11-01&through=2026-11-30', null, 404);
+$t->checkModule('derived OFX export of an empty period is refused', $a, $app, 'GET',
+    $base . '/transactions/export?bankAccountId=' . $bankId . '&from=2001-01-01&through=2001-01-31', null, 422,
+    static fn(array $v): bool => $v['error'] === 'empty_export');
+$assertLedgerUnchanged('derived export never changes posting or reconciliation');
 $lines = $t->checkModule('read three pending lines', $a, $app, 'GET', $base . '/transactions', null, 200,
     static fn(array $v): bool => count($v['transactions'] ?? []) === 3);
 $byId = [];
@@ -652,4 +666,220 @@ $t->checkModule('non-BRL transfers list exact minor units, never posted', $a, $a
 $t->record('non-BRL transfer staging posts no journal or balance',
     $ledgerSnapshot() === $scaleLedgerBefore && $balanceSnapshot() === $scaleBalancesBefore,
     'exact journals and balances unchanged');
+
+// ---- Preserved statement sources, corrections and verified derived export (#190) ----
+$srcSpace = $t->check('source space', $a, 'POST', '/spaces',
+    ['name' => 'Synthetic source space', 'kind' => 'personal', 'currency' => 'BRL'], 201);
+$sid = (int)$srcSpace['id'];
+$sbase = '/spaces/' . $sid;
+$srcChart = $t->check('source space accounts', $a, 'GET', $sbase . '/accounts', null, 200);
+$srcBank = 0;
+$srcOther = 0;
+foreach ($srcChart['accounts'] as $account) {
+    if ($account['code'] === '1000') {
+        $srcBank = (int)$account['id'];
+    }
+    if ($account['code'] === '4000') {
+        $srcOther = (int)$account['id'];
+    }
+}
+$srcDb = \OC::$server->get(\OCP\IDBConnection::class);
+$countRows = static function (string $table) use ($srcDb, $sid): int {
+    $q = $srcDb->getQueryBuilder();
+    return (int)$q->select($q->func()->count('*'))->from($table)
+        ->where($q->expr()->eq('space_id', $q->createNamedParameter($sid, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+        ->executeQuery()->fetchOne();
+};
+$srcLedger = static fn(): array => [
+    $t->check('source ledger snapshot', $a, 'GET', $sbase . '/journals', null, 200),
+    $t->check('source balance snapshot', $a, 'GET', $sbase . '/accounts', null, 200),
+];
+$srcQuery = 'bankAccountId=' . $srcBank . '&from=2026-11-01&through=2026-11-30';
+$rawExport = static fn(string $user, string $query, int $inSpace = 0): array => $t->requestImage($user,
+    '/spaces/' . ($inSpace ?: $sid) . '/transactions/export?' . $query);
+$putSource = static function (string $user, string $label, string $bytes) use ($t, $tag): int {
+    $name = 'lf-bank-src-' . $tag . '-' . $label . '.csv';
+    $put = $t->davPut($user, $name, $bytes, null, true);
+    $t->record('synthetic statement file ' . $label . ' created', in_array($put['code'], [201, 204], true), 'HTTP ' . $put['code']);
+    return $t->davFileId($user, $name);
+};
+$srcCsv = "id,date,amount,description\nsrc-a-$tag,2026-11-20,-12.34,Synthetic source A\n"
+    . "src-b-$tag,2026-11-21,25.67,Synthetic source B\n";
+$srcHash = hash('sha256', $srcCsv);
+$srcFile = $putSource($a, 'orig', $srcCsv);
+$wrongFile = $putSource($a, 'wrong', $srcCsv . "# different bytes\n");
+$foreignFile = $putSource($b, 'foreign', $srcCsv);
+$srcImport = ['bankAccountId' => $srcBank, 'csv' => $srcCsv];
+$srcPreview = $t->checkModule('source CSV preview', $a, $app, 'POST', $sbase . '/imports/preview', $srcImport, 200,
+    static fn(array $v): bool => $v['ready'] === true && strlen((string)$v['previewHash']) === 64);
+$srcLedgerBefore = $srcLedger();
+
+// Failures roll back everything: no row, source or evidence link survives.
+$assertNothingPersisted = static function (string $label) use ($t, $countRows, $a, $app, $sbase): void {
+    $t->checkModule($label . ': no statement row', $a, $app, 'GET', $sbase . '/transactions', null, 200,
+        static fn(array $v): bool => $v['transactions'] === [] && $v['sources'] === []);
+    $t->record($label . ': no source or evidence link',
+        $countRows('lfb_statement_sources') === 0 && $countRows('lf_evidence') === 0, 'rolled back');
+};
+$t->checkModule('preservation requires the reviewed preview fingerprint', $a, $app, 'POST', $sbase . '/imports',
+    $srcImport + ['sourceFileId' => $srcFile], 422,
+    static fn(array $v): bool => $v === ['error' => 'bank_import_preview_required']);
+$t->checkModule('a file whose bytes differ from the submitted statement is refused', $a, $app, 'POST',
+    $sbase . '/imports', $srcImport + ['previewHash' => $srcPreview['previewHash'], 'sourceFileId' => $wrongFile], 422,
+    static fn(array $v): bool => $v === ['error' => 'source_hash_mismatch']);
+$assertNothingPersisted('hash mismatch rolls back');
+$t->checkModule('an absent Nextcloud file fails the evidence link', $a, $app, 'POST', $sbase . '/imports',
+    $srcImport + ['previewHash' => $srcPreview['previewHash'], 'sourceFileId' => 2147480000], 404,
+    static fn(array $v): bool => $v === ['error' => 'file_not_found']);
+$t->checkModule('another user\'s unshared file cannot be linked', $a, $app, 'POST', $sbase . '/imports',
+    $srcImport + ['previewHash' => $srcPreview['previewHash'], 'sourceFileId' => $foreignFile], 404,
+    static fn(array $v): bool => $v === ['error' => 'file_not_found']);
+$assertNothingPersisted('evidence link failure rolls back');
+$t->checkModule('a correction of an unknown source is refused', $a, $app, 'POST', $sbase . '/imports',
+    $srcImport + ['previewHash' => $srcPreview['previewHash'], 'sourceFileId' => $srcFile,
+        'supersedesSourceId' => 'srcunknown'], 404, static fn(array $v): bool => $v === ['error' => 'source_not_found']);
+$assertNothingPersisted('unknown superseded source rolls back');
+$t->checkModule('B outsider cannot preserve a source into this space', $b, $app, 'POST', $sbase . '/imports',
+    $srcImport + ['previewHash' => $srcPreview['previewHash'], 'sourceFileId' => $srcFile], 404);
+
+// A legitimate preserved import records the immutable hash of the exact bytes.
+$original = $t->checkModule('preserved import links the original evidence', $a, $app, 'POST', $sbase . '/imports',
+    $srcImport + ['previewHash' => $srcPreview['previewHash'], 'sourceFileId' => $srcFile], 201,
+    static fn(array $v): bool => $v['imported'] === 2 && $v['sourceKind'] === 'original'
+        && $v['sourceSha256'] === $srcHash && preg_match('/\Asrc[0-9a-f]{32}\z/', $v['sourceId']) === 1);
+$t->record('one source row and one evidence link exist',
+    $countRows('lfb_statement_sources') === 1 && $countRows('lf_evidence') === 1, 'counted');
+$t->checkModule('rows report the preserved original and its hash', $a, $app, 'GET', $sbase . '/transactions', null, 200,
+    static fn(array $v): bool => array_unique(array_column($v['transactions'], 'source_status')) === ['preserved']
+        && array_unique(array_column($v['transactions'], 'source_id')) === [$original['sourceId']]
+        && count($v['sources']) === 1 && $v['sources'][0]['sha256'] === $srcHash
+        && $v['sources'][0]['kind'] === 'original' && $v['sources'][0]['supersedesSourceId'] === null
+        && $v['sources'][0]['rowCount'] === 2);
+
+// Verified derived export round-trips through the existing parser.
+$verified = $rawExport($a, $srcQuery . '&requireVerified=1');
+$t->record('verified export is downloadable', $verified['code'] === 200
+    && str_contains($verified['contentType'], 'application/x-ofx'), 'HTTP ' . $verified['code']);
+$parsed = \OCA\LibreFinance\Domain\Banking\OfxStatementParser::parse($verified['body'], 2, 'BRL');
+$t->record('export round-trips exact IDs, signed amounts and dates',
+    $parsed['rows'] === [
+        ['id' => 'src-a-' . $tag, 'date' => '2026-11-20', 'amount_minor' => -1234, 'description' => 'Synthetic source A'],
+        ['id' => 'src-b-' . $tag, 'date' => '2026-11-21', 'amount_minor' => 2567, 'description' => 'Synthetic source B'],
+    ] && $parsed['currency'] === 'BRL', 'exact rows');
+$t->record('unknown checkpoints stay absent and no bank identity is invented',
+    $parsed['ledgerBalance'] === null && $parsed['availableBalance'] === null
+    && !preg_match('/BANKID|ACCTID|LEDGERBAL|AVAILBAL|<FI>|<ORG>/', $verified['body']), 'absent');
+$t->record('export carries the original hash, version zero and the derived marker',
+    str_contains($verified['body'], 'original-sha256=' . $srcHash . '; correction-version=0')
+    && str_contains($verified['body'], 'source=' . $original['sourceId'])
+    && str_contains($verified['body'], 'not issued by a bank')
+    && str_contains($verified['body'], 'source-status=preserved'), 'provenance');
+$t->record('export never changes posting, reconciliation or balances', $srcLedger() === $srcLedgerBefore,
+    'exact journals and accounts');
+$t->checkModule('export left every row pending', $a, $app, 'GET', $sbase . '/transactions', null, 200,
+    static fn(array $v): bool => array_unique(array_column($v['transactions'], 'status')) === ['pending']);
+
+// A correction is a new derivative source; the original is never overwritten.
+$fixedCsv = $srcCsv . "src-c-$tag,2026-11-22,1.00,Synthetic corrected addition\n";
+$fixedFile = $putSource($a, 'fix', $fixedCsv);
+$fixedImport = ['bankAccountId' => $srcBank, 'csv' => $fixedCsv];
+$fixedPreview = $t->checkModule('correction preview', $a, $app, 'POST', $sbase . '/imports/preview', $fixedImport, 200,
+    static fn(array $v): bool => $v['ready'] === true && $v['counts'] === ['new' => 1, 'replayed' => 2, 'conflicting' => 0]);
+$correction = $t->checkModule('correction links a derivative of the original', $a, $app, 'POST', $sbase . '/imports',
+    $fixedImport + ['previewHash' => $fixedPreview['previewHash'], 'sourceFileId' => $fixedFile,
+        'supersedesSourceId' => $original['sourceId']], 201,
+    static fn(array $v): bool => $v['sourceKind'] === 'correction' && $v['imported'] === 1 && $v['skipped'] === 2
+        && $v['sourceSha256'] === hash('sha256', $fixedCsv));
+$t->record('original source and its evidence are untouched',
+    $countRows('lfb_statement_sources') === 2 && $countRows('lf_evidence') === 2, 'two sources');
+$corrected = $rawExport($a, $srcQuery . '&requireVerified=1&correctionSourceId=' . $correction['sourceId']);
+$t->record('correction export carries version one and the ORIGINAL hash', $corrected['code'] === 200
+    && str_contains($corrected['body'], 'source=' . $correction['sourceId'] . '; original-sha256=' . $srcHash
+        . '; correction-version=1')
+    && str_contains($corrected['body'], 'source=' . $original['sourceId'] . '; original-sha256=' . $srcHash
+        . '; correction-version=0')
+    && count(\OCA\LibreFinance\Domain\Banking\OfxStatementParser::parse($corrected['body'], 2, 'BRL')['rows']) === 3,
+    'HTTP ' . $corrected['code']);
+$t->record('correction and export leave posting and reconciliation unchanged', $srcLedger() === $srcLedgerBefore,
+    'exact journals and accounts');
+$unknownCorrection = $rawExport($a, $srcQuery . '&correctionSourceId=srcunknown');
+$t->record('unknown correction source is refused with a stable code',
+    $unknownCorrection['code'] === 404 && json_decode($unknownCorrection['body'], true) === ['error' => 'source_not_found'],
+    'HTTP ' . $unknownCorrection['code']);
+
+// Denials: another workspace, non-bank account, disabled module, missing capability.
+$crossSpace = $rawExport($a, $srcQuery, $spaceId);
+$t->record('another workspace cannot export this account', $crossSpace['code'] === 404
+    && json_decode($crossSpace['body'], true) === ['error' => 'bank_account_not_found'], 'HTTP ' . $crossSpace['code']);
+$crossCorrection = $rawExport($a, 'bankAccountId=' . $bankId . '&from=2026-11-01&through=2026-11-30&correctionSourceId='
+    . $correction['sourceId'], $spaceId);
+$t->record('a source of another workspace or account is never resolved', $crossCorrection['code'] === 404, 'HTTP ' . $crossCorrection['code']);
+$outsider = $rawExport($b, $srcQuery);
+$t->record('outsider denied direct export', $outsider['code'] === 404, 'HTTP ' . $outsider['code']);
+$nonBank = $rawExport($a, 'bankAccountId=' . $srcOther . '&from=2026-11-01&through=2026-11-30');
+$t->record('non-bank account cannot be exported', $nonBank['code'] === 404, 'HTTP ' . $nonBank['code']);
+$t->check('disable bank extension for source space', $a, 'PUT', $sbase . '/modules/' . $app, ['enabled' => false], 200);
+$disabled = $rawExport($a, $srcQuery);
+$t->record('disabled bank module denies the export', $disabled['code'] === 403
+    && json_decode($disabled['body'], true) === ['error' => 'module_disabled'], 'HTTP ' . $disabled['code']);
+$t->check('reactivate bank extension for source space', $a, 'PUT', $sbase . '/modules/' . $app, ['enabled' => true], 200);
+$t->check('grant B viewer in source space', $a, 'POST', $sbase . '/members', ['uid' => $b, 'role' => 'viewer'], 200);
+$viewerExport = $rawExport($b, $srcQuery);
+$t->record('viewer with bank.read may download the derived file', $viewerExport['code'] === 200
+    && str_contains($viewerExport['body'], 'not issued by a bank'), 'HTTP ' . $viewerExport['code']);
+$t->checkModule('viewer without import capability cannot preserve a source', $b, $app, 'POST', $sbase . '/imports',
+    $fixedImport + ['previewHash' => $fixedPreview['previewHash'], 'sourceFileId' => $fixedFile], 403);
+$t->check('revoke B from source space', $a, 'DELETE', $sbase . '/members/' . $b, null, 200);
+$revoked = $rawExport($b, $srcQuery);
+$t->record('revoked member denied direct export', $revoked['code'] === 404, 'HTTP ' . $revoked['code']);
+
+// An evidence link that is no longer active makes the scope unverified.
+$flip = static function (string $state) use ($srcDb, $sid): void {
+    $q = $srcDb->getQueryBuilder();
+    $q->update('lf_evidence')->set('state', $q->createNamedParameter($state))
+        ->where($q->expr()->eq('space_id', $q->createNamedParameter($sid, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+        ->executeStatement();
+};
+$flip('revoked');
+try {
+    $unverified = $rawExport($a, $srcQuery);
+    $t->record('a revoked evidence link is reported as unverified, never exported',
+        $unverified['code'] === 422 && json_decode($unverified['body'], true) === ['error' => 'source_unverified'],
+        'HTTP ' . $unverified['code']);
+} finally {
+    $flip('active');
+}
+
+// Rows imported without preservation are unverified, never invented as verified.
+$legacyCsv = "id,date,amount,description\nlegacy-$tag,2026-11-25,3.00,Synthetic legacy row\n";
+$t->checkModule('legacy immediate import still works and claims nothing', $a, $app, 'POST', $sbase . '/imports',
+    ['bankAccountId' => $srcBank, 'csv' => $legacyCsv], 201,
+    static fn(array $v): bool => $v['imported'] === 1 && !array_key_exists('sourceId', $v));
+$t->checkModule('legacy row is source_unpreserved with no source', $a, $app, 'GET', $sbase . '/transactions', null, 200,
+    static fn(array $v): bool => count(array_filter($v['transactions'], static fn(array $r): bool =>
+        $r['external_id'] === 'legacy-' . $tag && $r['source_id'] === null
+        && $r['source_status'] === 'source_unpreserved')) === 1);
+$strict = $rawExport($a, $srcQuery . '&requireVerified=1');
+$t->record('a verified export refuses an unpreserved scope', $strict['code'] === 422
+    && json_decode($strict['body'], true) === ['error' => 'source_unpreserved'], 'HTTP ' . $strict['code']);
+$lenient = $rawExport($a, $srcQuery);
+$t->record('an unrequired-verification export marks the file source_unpreserved', $lenient['code'] === 200
+    && str_contains($lenient['body'], 'source-status=source_unpreserved')
+    && !str_contains($lenient['body'], 'source-status=preserved'), 'HTTP ' . $lenient['code']);
+
+// Errors are stable codes only: no hash, identifier or row data leaks.
+foreach ([$strict, $unknownCorrection, $crossSpace] as $failure) {
+    $t->record('error body carries only a stable code', array_keys(json_decode($failure['body'], true)) === ['error']
+        && !str_contains($failure['body'], $srcHash) && !str_contains($failure['body'], 'src-a-' . $tag)
+        && !str_contains($failure['body'], 'Synthetic'), 'no sensitive data');
+}
+$incomplete = $rawExport($a, 'bankAccountId=' . $srcBank . '&from=2026-11-01');
+$t->record('partial scope is refused', $incomplete['code'] === 422
+    && json_decode($incomplete['body'], true) === ['error' => 'export_scope_required'], 'HTTP ' . $incomplete['code']);
+$t->record('source tests never changed posting or reconciliation', $srcLedger() === $srcLedgerBefore,
+    'exact journals and accounts');
+foreach (['orig', 'wrong', 'fix'] as $label) {
+    $t->davDelete($a, 'lf-bank-src-' . $tag . '-' . $label . '.csv');
+}
+$t->davDelete($b, 'lf-bank-src-' . $tag . '-foreign.csv');
 $t->finish();
