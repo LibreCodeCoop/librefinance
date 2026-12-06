@@ -396,7 +396,12 @@ da instância, ou um POST de `link`/`revoke` reescrito como GET, não é um
 sucesso: a página de destino não prova que a ação foi executada. Já um 302
 para a mesma URL do `download` (cookie lax ausente) que, seguido com os novos
 cookies, responde 200 com o arquivo é um sucesso e não deve ser repetido (uma
-nova tentativa gravaria um segundo evento `evidence.downloaded`). Se a mesma sessão e o mesmo
+nova tentativa gravaria um segundo evento `evidence.downloaded`). Do mesmo
+modo, um POST de `link` ou `revoke` preservado no redirecionamento seguido que
+responde com uma resposta de sucesso de evidência, inclusive um 201 reduzido
+(redacted) do `link`, está concluído e não deve ser repetido (repetir criaria
+uma segunda referência); a repetição vale apenas se o redirecionamento não foi
+seguido ou se o POST foi reescrito como GET. Se a mesma sessão e o mesmo
 `requesttoken` continuam válidos (redirecionamento por cookie strict
 ausente), restaure os cookies lax e strict e repita apenas a requisição
 original. Se o redirecionamento levar a um novo login, a sessão é outra e o

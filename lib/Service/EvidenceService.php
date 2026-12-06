@@ -121,6 +121,8 @@ final class EvidenceService {
         // reference whose ID the caller never learned, so a retry cannot duplicate it.
         $this->db->beginTransaction();
         try {
+            // The grant must hold when the reference (original or derivative) becomes durable.
+            $this->access->requireFinancialCapability($spaceId, 'evidence.link');
             if ($derivativeId !== null) {
                 // Serialize with revoke(): the same-value update takes the parent's row
                 // lock, so revocation either committed first (seen below) or waits for us.

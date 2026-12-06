@@ -435,6 +435,14 @@ $allowedKeys=['contractVersion','spaceId','evidenceId','subjectType','subjectId'
 $noContent=static fn(array $v):bool=>array_diff(array_keys($v),$allowedKeys)===[]
     &&!array_key_exists('content',$v)&&!array_key_exists('path',$v)
     &&!array_key_exists('name',$v)&&!array_key_exists('mimetype',$v)&&!str_contains(json_encode($v),$bytes1);
+// Full response: the complete required key set (reduced responses keep their own exact set).
+$fullKeys=static function(array $v) use ($allowedKeys):bool{
+    $keys=array_keys($v);
+    $expected=$allowedKeys;
+    sort($keys);
+    sort($expected);
+    return $keys===$expected&&is_string($v['createdBy'])&&$v['createdBy']!==''&&is_int($v['createdAt']);
+};
 
 // Redacted reference: only identifiers, state and status; nothing derived from the file or subject.
 $redacted=static function(array $v):bool{
@@ -541,10 +549,10 @@ $ev1=$t->check('owner links original evidence',$a,'POST',$evApi,$linkBody,201,
     static fn(array $v):bool=>$v['sha256']===$expectedHash&&$v['kind']==='original'
         &&$v['status']==='available'&&$v['state']==='active'&&$v['derivativeId']===null
         &&(int)$v['spaceId']===$evId&&(int)$v['fileId']===$fileId&&$v['contractVersion']===1
-        &&is_string($v['versionId'])&&$v['versionId']!==''&&$noContent($v));
+        &&is_string($v['versionId'])&&$v['versionId']!==''&&$noContent($v)&&$fullKeys($v));
 $ev1Url=$evApi.'/'.$ev1['evidenceId'];
 $t->check('read returns bounded metadata only',$a,'GET',$ev1Url,null,200,
-    static function(array $v) use ($ev1,$noContent):bool{
+    static function(array $v) use ($ev1,$noContent,$fullKeys):bool{
         // Member order is irrelevant; values and their types are compared strictly.
         $sort=static function(array $x) use (&$sort):array{
             ksort($x);
@@ -555,7 +563,7 @@ $t->check('read returns bounded metadata only',$a,'GET',$ev1Url,null,200,
             }
             return $x;
         };
-        return $sort($v)===$sort($ev1)&&$noContent($v);
+        return $sort($v)===$sort($ev1)&&$noContent($v)&&$fullKeys($v);
     });
 // Consumers (commercial, statement, import, reporting) reuse the same contract.
 foreach (['statement.line'=>'stmt-','import.batch'=>'imp-','reporting.snapshot'=>'rep-'] as $type=>$prefix) {
@@ -856,7 +864,9 @@ $ev2=$t->check('new link records the new immutable version',$a,'POST',$evApi,$li
         &&$v['status']==='available');
 $beforeRestore=$t->davIdentity($a,$fileName);
 $restore=$beforeRestore['fileId']===$fileId
-    ?$t->davPut($a,$fileName,$bytes1,null,false,$beforeRestore['etag']):['code'=>0,'ocId'=>'','mtimeAccepted'=>false];
+    ?$t->davPut($a,$fileName,$bytes1,time()+120,false,$beforeRestore['etag']):['code'=>0,'ocId'=>'','mtimeAccepted'=>false];
+// An explicit, distinct mtime keeps the restored version identity from repeating the first upload's
+// (same-second writes would otherwise share mtime and ETag).
 $t->record('original bytes restored as a later file version',in_array($restore['code'],[201,204],true),'HTTP '.$restore['code']);
 $t->check('restored bytes do not revive the old reference',$a,'GET',$ev1Url,null,200,
     static fn(array $v):bool=>$v['status']==='unavailable'&&$v['versionId']===$ev1['versionId']);

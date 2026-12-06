@@ -1428,6 +1428,13 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     assert.equal(body.$ref, '#/components/schemas/EvidenceReference', label + ' response is a $ref to EvidenceReference')
     assert.deepEqual(Object.keys(body).filter(key => !['$ref', 'description', 'title', 'example'].includes(key)),
       [], label + ' response has no validation keyword beside $ref')
+    // Each oneOf branch is a bare $ref (annotations aside): a sibling keyword such as not would be
+    // applied by a validator but is lost once the reference is resolved below.
+    for (const branch of resolveLegacy(body).oneOf ?? []) {
+      assert(branch.$ref, label + ' oneOf branch is a $ref')
+      assert.deepEqual(Object.keys(branch).filter(key => !['$ref', 'description', 'title', 'example'].includes(key)),
+        [], label + ' oneOf branch has no validation keyword beside $ref')
+    }
     const variants = (resolveLegacy(body).oneOf ?? []).map(resolveLegacy)
     assert.equal(variants.length, 2, label + ' has two variants')
     assert(variants[0].required.includes('fileId') && variants[0].required.includes('sha256'), label + ' full variant')
@@ -1468,6 +1475,8 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
         }
         return true
       }
+      assert(schemaType === 'integer' || schemaType === 'string',
+        label + ' ' + path + ' declares an unsupported type ' + String(schemaType))
       if (schemaType === 'integer' && !Number.isInteger(value)) return false
       if (schemaType === 'string' && typeof value !== 'string') return false
       if (schema.const !== undefined && value !== schema.const) return false
