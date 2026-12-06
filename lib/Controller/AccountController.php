@@ -264,7 +264,7 @@ final class AccountController extends ApiController {
      *
      * @param int $spaceId Workspace identifier
      * @param int $accountId Account identifier
-     * @param int|null $parentId Required; an explicit null moves the account to the root.
+     * @param int|null $parentId Required; an explicit null moves the account to the root. The generated schema marks this nullable field optional (extractor limitation), but omitting it is rejected with 422 invalid_parent.
      * @return JSONResponse<Http::STATUS_OK, LibreFinanceAccountMoved, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 200: Account moved

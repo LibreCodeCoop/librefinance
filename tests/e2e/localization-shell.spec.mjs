@@ -141,6 +141,32 @@ test('account and category screens localize real records and native actions', as
   await expect(accountColumn).toHaveAttribute('aria-sort', 'descending')
   await expect(view.getByRole('row', { name: /LOCALE-ACCOUNT/ })).toBeVisible()
   await search.clear()
+  // A group with a child sharing a search term: without a search the tree order applies.
+  const headers = { requesttoken: await page.evaluate(() => OC.requestToken) }
+  const api = '/index.php/apps/librefinance/api/spaces/' + id
+  const groupCreate = await page.request.post(api + '/accounts', { headers, data: {
+    code: 'LOCALE-TREE', name: 'Grupo sintético', class: 'asset', kind: 'group',
+  } })
+  expect(groupCreate.status()).toBe(201)
+  const childCreate = await page.request.post(api + '/accounts', { headers, data: {
+    code: 'LOCALE-TREE-CHILD', name: 'Filha sintética', class: 'asset', parentId: (await groupCreate.json()).id,
+  } })
+  expect(childCreate.status()).toBe(201)
+  await page.reload()
+  await expect(view.getByRole('row', { name: /LOCALE-TREE-CHILD/ })).toBeVisible()
+  await sort.click()
+  await expect(accountColumn).toHaveAttribute('aria-sort', 'other')
+  await expect(accountColumn.getByTestId('account-tree-sort-state')).toBeVisible()
+  // A search matching both the group and its child flattens the tree into a total order.
+  await search.fill('LOCALE-TREE')
+  await expect(view.getByRole('row', { name: /LOCALE-TREE-CHILD/ })).toBeVisible()
+  await expect(view.getByRole('row', { name: /LOCALE-TREE Grupo sintético/ })).toBeVisible()
+  await expect(accountColumn).toHaveAttribute('aria-sort', 'ascending')
+  await expect(accountColumn.getByTestId('account-tree-sort-state')).toHaveCount(0)
+  await sort.click()
+  await expect(accountColumn).toHaveAttribute('aria-sort', 'descending')
+  await expect(view.getByRole('row', { name: /LOCALE-TREE-CHILD/ })).toBeVisible()
+  await search.clear()
   await page.goto(url + '&view=accounts&forceLanguage=pt_BR')
   await expect(view.getByRole('heading', { name: 'Plano de contas' })).toBeVisible()
   const row = view.getByRole('row', { name: /LOCALE-ACCOUNT/ })

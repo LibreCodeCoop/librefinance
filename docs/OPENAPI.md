@@ -118,7 +118,11 @@ em execução:
 
 O grupo de contas e razão inclui mudança de tipo, movimentação de pai,
 listagem, prévia e aplicação de modelos. A aplicação retorna 201 quando
-cria contas, ou 200 no replay confirmado sem novas contas. O servidor
+cria contas, ou 200 na confirmação sem contas a criar. Se uma aplicação
+criou contas e a resposta se perdeu, reenviar o mesmo previewHash retorna
+422 preview_stale, não 200: o cliente deve solicitar uma nova prévia e
+inspecionar create. O mesmo digest só é aceito de novo se a aplicação
+anterior não criou contas e o estado relevante não mudou. O servidor
 exige o campo parentId em PUT /accounts/{accountId}/parent: null move à
 raiz e omissão retorna 422 invalid_parent. O extrator pode representar
 um parâmetro PHP anulável como opcional. Na edição combinada, omissão

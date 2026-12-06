@@ -8310,7 +8310,7 @@
                                         "type": "integer",
                                         "format": "int64",
                                         "nullable": true,
-                                        "description": "Required; an explicit null moves the account to the root."
+                                        "description": "Required; an explicit null moves the account to the root. The generated schema marks this nullable field optional (extractor limitation), but omitting it is rejected with 422 invalid_parent."
                                     }
                                 }
                             }

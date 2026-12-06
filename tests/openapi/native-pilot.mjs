@@ -670,6 +670,11 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   const moveBody = moveOp.requestBody.content['application/json'].schema
   assert(moveBody.properties.parentId.type === 'integer' && moveBody.properties.parentId.nullable === true)
   assert(/Required/.test(moveBody.properties.parentId.description), 'missing parent is rejected by HTTP')
+  // Documented extractor limitation: a nullable parameter is published as optional, so the
+  // schema cannot enforce presence; the description must say the server rejects omission.
+  assert(!(moveBody.required ?? []).includes('parentId'), 'extractor publishes the nullable parent as optional')
+  assert(/extractor limitation/.test(moveBody.properties.parentId.description)
+    && /422 invalid_parent/.test(moveBody.properties.parentId.description), 'limitation is documented in the operation')
   const apply = operations.get('POST ' + base + 'account-templates/{templateId}/apply')
   assert.deepEqual(apply.requestBody.content['application/json'].schema.properties.confirmed.enum, [true])
   assert(apply.requestBody.content['application/json'].schema.required.includes('confirmed'))

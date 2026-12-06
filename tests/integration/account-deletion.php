@@ -342,8 +342,9 @@ $t->record('typed posting: a group leg in any position is rejected without write
         ['accountId'=>(int)$tplById['TPL-EXPENSES']['id'],'functionalMinor'=>100,'kind'=>'conversion'],
         ['accountId'=>(int)$offset['id'],'functionalMinor'=>-100,'kind'=>'conversion']]))==='account_not_postable'
     && $denied(fn()=>$ledger->postJournal($sid,'2026-11-24','Typed group last','typ:'.$tag.':B',[
-        ['accountId'=>(int)$tplById['TPL-RENT']['id'],'functionalMinor'=>40,'kind'=>'conversion'],
-        ['accountId'=>(int)$offset['id'],'functionalMinor'=>-100,'kind'=>'conversion'],
+        // $leaf and $hid predate TPL-EXPENSES, so with ascending-id checks the group is the third one verified.
+        ['accountId'=>(int)$leaf['id'],'functionalMinor'=>40,'kind'=>'conversion'],
+        ['accountId'=>$hid,'functionalMinor'=>-100,'kind'=>'conversion'],
         ['accountId'=>(int)$tplById['TPL-EXPENSES']['id'],'functionalMinor'=>60,'kind'=>'conversion']]))==='account_not_postable'
     && $typedExactRollups($typedBefore)!==null
     && $typedExactRollups($ledger->accounts($sid))!==null
