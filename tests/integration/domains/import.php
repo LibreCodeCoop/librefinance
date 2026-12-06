@@ -1638,6 +1638,101 @@ $t->checkModule('account in a currency unlike the workspace is unavailable, not 
         JSON_THROW_ON_ERROR)], 200, static fn(array $v): bool =>
         ($v['counts']['unavailable'] ?? null) === 1 && ($v['total'] ?? null) === 1
         && ($v['records'][0]['state'] ?? null) === 'unavailable');
+// Ambiguous contact identity and incompatible/cyclic category relations.
+$existingContactId = null;
+$contactsAmbBefore = $t->check('contacts before ambiguity planning', $a, 'GET',
+    $base . '/contacts', null, 200, static function(array $v) use (&$existingContactId): bool {
+        foreach ($v['contacts'] ?? [] as $row) {
+            if ($row['name'] === 'Synthetic plan customer') {
+                $existingContactId = (int)$row['id'];
+            }
+        }
+        return $existingContactId !== null;
+    });
+$categoriesAmbBefore = $t->check('categories before ambiguity planning', $a, 'GET',
+    $base . '/categories', null, 200);
+$ambTag = 'amb-' . $tag;
+$ambiguousContacts = [
+    'format' => 'librefinance.normalized.v1',
+    'source' => ['system' => 'generic', 'companyId' => $ambTag],
+    'contacts' => [
+        // Same display label as an already imported contact, different identity.
+        ['sourceId' => 'amb-1', 'name' => 'Synthetic plan customer', 'kind' => 'customer',
+            'email' => null, 'taxId' => null],
+        ['sourceId' => 'amb-2', 'name' => 'Synthetic plan customer', 'kind' => 'customer',
+            'email' => null, 'taxId' => null],
+        // Source id coincides with the destination numeric id of an existing contact.
+        ['sourceId' => (string)$existingContactId, 'name' => 'Synthetic plan customer',
+            'kind' => 'customer', 'email' => null, 'taxId' => null],
+    ],
+    'categories' => [],
+];
+$t->checkModule('equal labels and coincident numeric ids are never implicit mappings',
+    $a, $app, 'POST', $base . '/mapping-plan', ['exportJson' => json_encode($ambiguousContacts,
+        JSON_THROW_ON_ERROR)], 200, static fn(array $v): bool =>
+        ($v['total'] ?? null) === 3 && ($v['counts']['create_candidate'] ?? null) === 3
+        && ($v['counts']['mapped'] ?? null) === 0 && ($v['ready'] ?? null) === true
+        && count(array_filter($v['records'] ?? [], static fn(array $r): bool =>
+            $r['state'] === 'create_candidate' && $r['destinationId'] === null
+            && $r['reasons'] === [])) === 3);
+$duplicateContact = $ambiguousContacts;
+$duplicateContact['contacts'][1]['sourceId'] = 'amb-1';
+$t->checkModule('duplicate source contact identity is rejected, not merged', $a, $app,
+    'POST', $base . '/mapping-plan', ['exportJson' => json_encode($duplicateContact,
+        JSON_THROW_ON_ERROR)], 422);
+
+$badParents = [
+    'format' => 'librefinance.normalized.v1',
+    'source' => ['system' => 'generic', 'companyId' => 'par-' . $tag],
+    'contacts' => [],
+    'categories' => [
+        ['sourceId' => 'p-root', 'code' => 'PROOT_' . $tag, 'name' => 'Plan root',
+            'kind' => 'income', 'parentSourceId' => null, 'accountCode' => null],
+        ['sourceId' => 'p-bad', 'code' => 'PBAD_' . $tag, 'name' => 'Plan mismatched child',
+            'kind' => 'expense', 'parentSourceId' => 'p-root', 'accountCode' => null],
+        ['sourceId' => 'p-ok', 'code' => 'POK_' . $tag, 'name' => 'Plan compatible child',
+            'kind' => 'income', 'parentSourceId' => 'p-root', 'accountCode' => null],
+    ],
+];
+$t->checkModule('incompatible parent kind is a conflict while the compatible control is a '
+    . 'create candidate', $a, $app, 'POST', $base . '/mapping-plan',
+    ['exportJson' => json_encode($badParents, JSON_THROW_ON_ERROR)], 200,
+    static function(array $v): bool {
+        $by = [];
+        foreach ($v['records'] ?? [] as $r) { $by[$r['sourceId']] = $r; }
+        return ($v['ready'] ?? null) === false && ($v['total'] ?? null) === 3
+            && ($v['counts']['conflict'] ?? null) === 1
+            && ($v['counts']['create_candidate'] ?? null) === 2
+            && $by['p-bad']['state'] === 'conflict'
+            && $by['p-bad']['reasons'] === ['incompatible_parent_kind']
+            && $by['p-root']['state'] === 'create_candidate'
+            && $by['p-ok']['state'] === 'create_candidate'
+            && $by['p-ok']['reasons'] === [];
+    });
+$cyclic = $badParents;
+$cyclic['source']['companyId'] = 'cyc-' . $tag;
+$cyclic['categories'] = [
+    ['sourceId' => 'y-1', 'code' => 'PCY1_' . $tag, 'name' => 'Plan cycle one',
+        'kind' => 'income', 'parentSourceId' => 'y-2', 'accountCode' => null],
+    ['sourceId' => 'y-2', 'code' => 'PCY2_' . $tag, 'name' => 'Plan cycle two',
+        'kind' => 'income', 'parentSourceId' => 'y-1', 'accountCode' => null],
+    ['sourceId' => 'y-3', 'code' => 'PCY3_' . $tag, 'name' => 'Plan acyclic control',
+        'kind' => 'income', 'parentSourceId' => null, 'accountCode' => null],
+];
+$t->checkModule('parent cycle is an explicit conflict for each member, control unaffected',
+    $a, $app, 'POST', $base . '/mapping-plan', ['exportJson' => json_encode($cyclic,
+        JSON_THROW_ON_ERROR)], 200, static function(array $v): bool {
+        $by = [];
+        foreach ($v['records'] ?? [] as $r) { $by[$r['sourceId']] = $r; }
+        return ($v['ready'] ?? null) === false && ($v['total'] ?? null) === 3
+            && $by['y-1']['state'] === 'conflict' && $by['y-1']['reasons'] === ['parent_cycle']
+            && $by['y-2']['state'] === 'conflict' && $by['y-2']['reasons'] === ['parent_cycle']
+            && $by['y-3']['state'] === 'create_candidate' && $by['y-3']['reasons'] === [];
+    });
+$t->check('ambiguity planning left contacts unchanged', $a, 'GET', $base . '/contacts',
+    null, 200, static fn(array $v): bool => $v === $contactsAmbBefore);
+$t->check('ambiguity planning left categories unchanged', $a, 'GET', $base . '/categories',
+    null, 200, static fn(array $v): bool => $v === $categoriesAmbBefore);
 $t->check('planning left account balances unchanged', $a, 'GET', $base . '/accounts',
     null, 200, static fn(array $v): bool => $v === $accountsBefore);
 $t->check('planning left the ledger unchanged', $a, 'GET', $base . '/journals',
