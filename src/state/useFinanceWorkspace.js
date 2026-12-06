@@ -333,6 +333,11 @@ watch(requestSelection, () => {
   refreshCurrent()
 })
 watch(direction, () => { categoryId.value = 0; transactionCategoryId.value = 0 })
+// An accounts refresh can turn the chosen account into a group or deactivate it: the
+// selection is cleared (never replaced by another account) so a new explicit choice is required.
+watch(categories, (list) => {
+  if (categoryId.value && !list.some((a) => Number(a.id) === Number(categoryId.value))) categoryId.value = 0
+})
 watch(categoryKind, () => { categoryParentId.value = 0; categoryAccountId.value = 0 })
 watch(transactionCategoryId, (id) => {
   const classification = categoryRecords.value.find(c => c.id === Number(id))
@@ -693,7 +698,9 @@ async function createEntry(options = {}) {
       // safe error mapping can show it instead of the generic fallback.
       throw Object.assign(cause instanceof Error ? cause : new Error(), { code: 'invalid_amount' })
     }
-    if (minor <= 0 || !bankId.value || !categoryId.value) throw Object.assign(new Error(t('librefinance', 'Select the accounts and enter the amount.')), { code: 'select_accounts_and_amount' })
+    // The submitted account must still be an eligible choice (active, postable, right class).
+    if (minor <= 0 || !bankId.value || !categoryId.value
+      || !categories.value.some((a) => Number(a.id) === Number(categoryId.value))) throw Object.assign(new Error(t('librefinance', 'Select the accounts and enter the amount.')), { code: 'select_accounts_and_amount' })
     const debitId = direction.value === 'income' ? Number(bankId.value) : Number(categoryId.value)
     const creditId = direction.value === 'income' ? Number(categoryId.value) : Number(bankId.value)
     await call('POST', '/api/spaces/' + activeId.value + '/journals', {

@@ -444,7 +444,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   const applyBody = [['exportJson', true], ['previewHash', true], ['confirmed', false]]
   const coverageParams = [['spaceId', true], ['sourceCompanyId', true], ['sourceSystem', false]]
   const accountBank = [['code', true], ['name', true], ['class', true], ['isBank', false], ['bankDetails', false],
-    ['kind', false], ['parentId', false]]
+    ['kind', false], ['parentId', false], ['clientRequestId', false]]
   const accountHierarchyErrors = ['401', '403', '404', '409', '422']
   // [success status, other statuses, required response fields, parameters, body].
   // Mirrors the PHP signatures and the controllers' existing error maps.
@@ -525,14 +525,22 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   // only through a real "null" type or a oneOf/anyOf alternative.
   const accepts = (schema, value) => {
     // This evaluator covers only type and oneOf/anyOf; refuse constraints it cannot honour.
-    for (const keyword of ['enum', 'const', 'not', 'allOf', 'if', 'pattern', 'minimum', 'maximum', 'minLength', 'maxLength']) {
-      if (keyword in schema) throw new Error('unsupported schema keyword in strict evaluator: ' + keyword)
+    // Allowlist: only the keywords honoured below plus pure annotations (and the
+    // `nullable` marker, which is deliberately NOT a 3.1 keyword). Anything else
+    // (enum, multipleOf, bounds, patterns, ...) could change acceptance and is refused.
+    for (const keyword of Object.keys(schema)) {
+      if (!['type', 'oneOf', 'anyOf', 'nullable', 'description', 'default', 'format', 'title', 'example',
+        'examples', 'deprecated'].includes(keyword) && !keyword.startsWith('x-')) {
+        throw new Error('unsupported schema keyword in strict evaluator: ' + keyword)
+      }
     }
     if (schema.oneOf || schema.anyOf) {
       // Combinators always apply, also next to `type`. oneOf: exactly one
       // subschema matches; anyOf: at least one.
       const one = schema.oneOf ? schema.oneOf.filter(sub => accepts(sub, value)).length === 1 : true
-      const any = schema.anyOf ? schema.anyOf.some(sub => accepts(sub, value)) : true
+      // Evaluate every alternative (no short-circuit) so an unsupported keyword in a
+      // later branch is refused even when an earlier branch already matches.
+      const any = schema.anyOf ? schema.anyOf.map(sub => accepts(sub, value)).some(Boolean) : true
       if (!one || !any) return false
       if (schema.type === undefined) return true
     }
@@ -560,14 +568,31 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   assert(strictNullableInteger({ anyOf: [{ type: 'integer' }, { type: ['integer', 'null'] }] }), 'control: overlapping anyOf accepts')
   assert(!accepts({ type: ['integer', 'null'], oneOf: [{ type: 'integer' }] }, null), 'control: sibling oneOf rejects null despite type')
   assert(accepts({ type: ['integer', 'null'], oneOf: [{ type: 'integer' }] }, 7), 'control: sibling oneOf accepts a matching integer')
+  // Negative controls: constraints the evaluator cannot honour must be refused, never ignored.
+  for (const unsupported of [{ multipleOf: 2 }, { enum: [2] }, { minimum: 10 }, { pattern: '^2$' }]) {
+    assert.throws(() => accepts({ type: ['integer', 'null'], ...unsupported }, 7),
+      'control: unsupported keyword ' + Object.keys(unsupported)[0] + ' is rejected')
+  }
+  assert(accepts({ type: ['integer', 'null'], description: 'annotation only' }, 7), 'control: annotations stay allowed')
+  assert.throws(() => accepts({ anyOf: [{ type: 'integer' }, { type: 'integer', minimum: 10 }] }, 7),
+    'control: an unsupported keyword in a later anyOf branch is refused')
+  assert(accepts({ anyOf: [{ type: 'integer' }, { type: 'null' }] }, 7), 'control: supported anyOf branches still match')
   // Extractor limitation: the locked extractor emits `{type:'integer', nullable:true}` even
   // for 3.1.0. That is recorded here explicitly and is NOT counted as strict 3.1 client
   // compatibility; the PHP signature (?int) and the legacy `['integer','null']` stay the
   // behavioral reference. Every schema relying on the marker is listed and reported.
   const extractorNullMarkerOnly = []
   // Null handling is decided by nullableScalar, so a valid nullable string passes typing.
-  const stringOnly = schema => accepts(schema, 'x') && !accepts(schema, 7) && !accepts(schema, true)
-  const booleanOnly = schema => accepts(schema, true) && accepts(schema, false) && !accepts(schema, 7) && !accepts(schema, 'x')
+  const stringOnly = schema => accepts(schema, 'x') && !accepts(schema, 7) && !accepts(schema, 7.5) && !accepts(schema, true)
+  const booleanOnly = schema => accepts(schema, true) && accepts(schema, false) && !accepts(schema, 7)
+    && !accepts(schema, 7.5) && !accepts(schema, 'x')
+  // Controls: alternatives that reject 7 (both integer and number match) but admit 7.5.
+  const overlapping = [{ type: 'number' }, { type: 'integer' }]
+  assert(!stringOnly({ oneOf: [{ type: 'string' }, ...overlapping] }) && !stringOnly({ type: ['string', 'number'] }),
+    'control: a fractional number is not a string')
+  assert(!booleanOnly({ oneOf: [{ type: 'boolean' }, ...overlapping] }) && !booleanOnly({ type: ['boolean', 'number'] }),
+    'control: a fractional number is not a boolean')
+  assert(stringOnly({ type: 'string' }) && booleanOnly({ type: 'boolean' }), 'control: plain scalar types pass')
   const nullableScalar = (schema, kind, where) => {
     const typed = { integer: integerOnly, string: stringOnly, boolean: booleanOnly }[kind]
     assert(typed, 'unsupported nullable scalar ' + kind)
@@ -596,6 +621,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   assert.throws(() => nullableScalar({ type: ['boolean', 'number', 'null'] }, 'boolean', 'control invalid boolean union'))
   extractorNullMarkerOnly.length = 0
   const nativeRequiredBlocked = []
+  const staleGeneratedSpec = []
   let blockedSummary = ''
   let legacyCompared = 0
   // Dimension parentId regression: the legacy generator's account parentId override
@@ -604,21 +630,32 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   {
     const accepts = (schema, value) => {
       for (const key of Object.keys(schema)) {
-        assert(['anyOf', 'type', 'minimum', 'maximum', 'pattern'].includes(key),
+        assert(['anyOf', 'type', 'minimum', 'maximum', 'pattern', 'description', 'default', 'format', 'title'].includes(key),
           'unsupported dimension parent schema keyword ' + key)
       }
-      if (schema.anyOf && !schema.anyOf.some(s => accepts(s, value))) return false
+      // Evaluate every alternative so an unsupported keyword in a later branch is refused.
+      if (schema.anyOf && !schema.anyOf.map(s => accepts(s, value)).some(Boolean)) return false
       const types = Array.isArray(schema.type) ? schema.type : [schema.type]
       const kind = value === null ? 'null' : Number.isInteger(value) ? 'integer' : typeof value
-      if (schema.type !== undefined && !types.includes(kind)) return false
-      if (kind === 'integer' && schema.minimum !== undefined && value < schema.minimum) return false
-      if (kind === 'integer' && schema.maximum !== undefined && value > schema.maximum) return false
+      // An integer is also a JSON Schema number; a decimal is a number but never an integer.
+      const typeMatches = types.includes(kind) || (kind === 'integer' && types.includes('number'))
+      if (schema.type !== undefined && !typeMatches) return false
+      const numeric = kind === 'integer' || kind === 'number'
+      if (numeric && schema.minimum !== undefined && value < schema.minimum) return false
+      if (numeric && schema.maximum !== undefined && value > schema.maximum) return false
       if (kind === 'string' && schema.pattern !== undefined && !new RegExp(schema.pattern).test(value)) return false
       return true
     }
     assert(!accepts({ anyOf: [{ type: 'integer' }], maximum: 2 }, 3),
       'a matching anyOf branch cannot bypass a sibling maximum')
     assert(accepts({ anyOf: [{ type: 'integer' }], maximum: 2 }, 2))
+    assert(!accepts({ type: 'number', maximum: 1 }, 1.5), 'a decimal above a number maximum is refused')
+    assert(!accepts({ type: 'number', minimum: 1 }, 0.5), 'a decimal below a number minimum is refused')
+    assert(accepts({ type: 'number', maximum: 1 }, 1) && accepts({ type: 'number', maximum: 1 }, 0.5),
+      'control: an integer and an in-range decimal match a number branch')
+    assert(!accepts({ type: 'integer' }, 1.5), 'control: a decimal is not an integer')
+    assert.throws(() => accepts({ anyOf: [{ type: 'integer' }, { type: 'integer', multipleOf: 2 }] }, 7),
+      'control: an unsupported keyword in a later anyOf branch is refused')
     for (const [path, verb] of [
       ['/librefinance/api/spaces/{spaceId}/dimensions/{definitionId}/values', 'post'],
       ['/librefinance/api/spaces/{spaceId}/dimension-values/{valueId}', 'put'],
@@ -631,11 +668,46 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       for (const accepted of [7, '7', '123456789012345678', null]) {
         assert(accepts(parent, accepted), verb + ' ' + path + ': parentId accepts ' + JSON.stringify(accepted))
       }
-      for (const rejected of ['abc', '0', '07', '-1', -1, 0, 1.5]) {
+      // The 19-digit string is rejected (DimensionController accepts at most 18 digits), while the
+      // 18-digit string above stays accepted.
+      for (const rejected of ['abc', '0', '07', '-1', -1, 0, 1.5, true, false, [], [7], {}, { id: 7 },
+        '1234567890123456789']) {
         assert(!accepts(parent, rejected), verb + ' ' + path + ': parentId rejects ' + JSON.stringify(rejected))
       }
     }
   }
+  // Value-level check of a scalar schema: type and enum are validated together, so a
+  // nullable type whose enum omits null is not mistaken for a schema that accepts null.
+  const evaluatedKeywords = new Set(['type', 'enum', 'const', 'minimum', 'maximum'])
+  const annotationKeywords = new Set(['description', 'title', 'default', 'example', 'examples', 'deprecated'])
+  const acceptsScalar = (schema, value) => {
+    // A keyword this helper does not evaluate must never be silently ignored.
+    for (const keyword of Object.keys(schema)) {
+      if (!evaluatedKeywords.has(keyword) && !annotationKeywords.has(keyword)) {
+        throw new Error('acceptsScalar does not evaluate the schema keyword ' + keyword)
+      }
+    }
+    if (schema.const !== undefined && schema.const !== value) return false
+    const types = Array.isArray(schema.type) ? schema.type : [schema.type]
+    const kind = value === null ? 'null' : Number.isInteger(value) ? 'integer' : typeof value
+    const typeMatches = types.includes(kind) || (kind === 'integer' && types.includes('number'))
+    if (schema.type !== undefined && !typeMatches) return false
+    if (schema.enum !== undefined && !schema.enum.includes(value)) return false
+    if (typeof value === 'number' && schema.minimum !== undefined && value < schema.minimum) return false
+    if (typeof value === 'number' && schema.maximum !== undefined && value > schema.maximum) return false
+    return true
+  }
+  assert(!acceptsScalar({ type: ['string', 'null'], enum: ['leaf', 'group'] }, null),
+    'control: a nullable type whose enum omits null rejects null')
+  assert(acceptsScalar({ type: ['string', 'null'], enum: ['leaf', 'group', null] }, null),
+    'control: null in the enum is accepted')
+  assert(acceptsScalar({ type: ['string', 'null'] }, null), 'control: no enum still accepts null')
+  assert(!acceptsScalar({ type: ['integer', 'null'], const: 7 }, null) && acceptsScalar({ type: ['integer', 'null'], const: 7 }, 7),
+    'control: a const that excludes null rejects null')
+  assert.throws(() => acceptsScalar({ type: ['integer', 'null'], multipleOf: 2 }, null),
+    'control: an unevaluated keyword is refused, not ignored')
+  assert(!acceptsScalar({ type: ['string', 'null'], enum: ['leaf', 'group', null] }, 'folder'),
+    'control: an unknown value is rejected')
   for (const route of routes) {
     const key = keyOf(route)
     const op = operations.get(key)
@@ -646,14 +718,76 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       assert(!(legacyBody.required ?? []).includes('active'), key + ': active can be omitted')
       assert.deepEqual(legacyBody.properties.active.type, ['boolean', 'null'], key + ': active accepts booleans and null')
       assert.deepEqual(legacyBody.properties.kind.type, ['string', 'null'], key + ': kind accepts strings and null')
+      for (const accepted of [null, 'leaf', 'group']) {
+        assert(acceptsScalar(legacyBody.properties.kind, accepted), key + ': kind accepts ' + JSON.stringify(accepted))
+      }
+      assert(!acceptsScalar(legacyBody.properties.kind, 'folder'), key + ': kind rejects an unknown value')
+      // The enum is exactly the three permitted values (a set comparison): an added
+      // unsupported value such as "summary" must fail even though 'folder' stays rejected.
+      assert.deepEqual([...legacyBody.properties.kind.enum].map(String).sort(), ['group', 'leaf', 'null'],
+        key + ': kind enum is exactly leaf, group and null')
+      assert(!acceptsScalar({ ...legacyBody.properties.kind, enum: [...legacyBody.properties.kind.enum, 'summary'] }, 'folder')
+        && JSON.stringify([...[...legacyBody.properties.kind.enum, 'summary'].map(String)].sort())
+          !== JSON.stringify(['group', 'leaf', 'null']), 'control: an extra enum value changes the set')
+    }
+    if (route.route === 'librefinance.account.create') {
+      // The committed openapi.json is a generated artifact; guard the generator input that
+      // publishes the new constraints, and the optional token itself on the committed contract.
+      const generatorSource = readFileSync('tests/openapi/generate.php', 'utf8')
+      assert(generatorSource.includes("$value['maximum'] = 9007199254740991;"),
+        'generator: account parentId publishes the safe-integer maximum')
+      assert(generatorSource.includes("$value['pattern'] = '^[A-Za-z0-9_-]{8,64}$';")
+        && generatorSource.includes("$value['minLength'] = 8;") && generatorSource.includes("$value['maxLength'] = 64;"),
+        'generator: clientRequestId publishes its length and character-set constraints')
+      const tokenPattern = /^[A-Za-z0-9_-]{8,64}$/
+      assert(tokenPattern.test('req-12345678') && !tokenPattern.test('x') && !tokenPattern.test('has space 123'),
+        'control: the token pattern accepts valid and rejects malformed tokens')
+      const legacyCreate = legacy.paths[route.path.replace(/^\/apps/, '')]?.[route.request.toLowerCase()]
+      const legacyBody = legacyCreate.requestBody.content['application/json'].schema
+      assert(!(legacyBody.required ?? []).includes('clientRequestId'), key + ': clientRequestId stays optional')
+      // Value-level check of the generated create schema once openapi.json has been regenerated
+      // from the generator above. A generated artifact that predates the constraints is reported
+      // as UNPROVEN below, never counted as a pass.
+      const token = legacyBody.properties.clientRequestId
+      const parent = legacyBody.properties.parentId
+      if (token.pattern !== undefined || parent.maximum !== undefined) {
+        // Once either constraint is published, both must be: a generator that drops one is a failure.
+        assert(token.pattern !== undefined && parent.maximum !== undefined,
+          key + ': the generated create schema must publish both the token pattern and the parentId maximum')
+        // String keywords only constrain strings: the property itself must be a string, so the valid
+        // string is accepted and a bare number (to which pattern and length do not apply) is not.
+        assert.equal(token.type, 'string', key + ': generated token schema is a string')
+        const published = new RegExp(token.pattern)
+        assert(published.test('req-12345678'), key + ': generated token schema accepts req-12345678')
+        assert(!published.test('x'), key + ': generated token schema rejects x')
+        // Character-set probes apply to the published pattern itself.
+        assert(!published.test('has space 123') && !published.test('bad/char-1234') && !published.test('x'.repeat(65)),
+          key + ': generated token schema rejects spaces, other characters and overlong tokens')
+        assert.equal(token.pattern, '^[A-Za-z0-9_-]{8,64}$', key + ': published token pattern is the declared one')
+        assert(token.minLength === 8 && token.maxLength === 64, key + ': generated token length bounds')
+        assert(9007199254740991 <= parent.maximum && !(9007199254740992 <= parent.maximum),
+          key + ': generated parentId schema rejects 9007199254740992')
+      } else {
+        staleGeneratedSpec.push(key)
+      }
     }
     if (route.route === 'librefinance.account.move') {
       // The legacy contract: parentId is required and nullable.
       const legacyMove = legacy.paths[route.path.replace(/^\/apps/, '')]?.[route.request.toLowerCase()]
       assert(legacyMove, key + ': legacy operation missing')
       const legacyBody = legacyMove.requestBody.content['application/json'].schema
+      // The whole body is required, independently of the required-but-nullable field.
+      assert.strictEqual(legacyMove.requestBody.required, true, key + ': legacy request body required')
       assert((legacyBody.required ?? []).includes('parentId'), key + ': legacy parentId required')
       assert.deepEqual(legacyBody.properties.parentId.type, ['integer', 'null'], key)
+      // The complete property schema must accept an explicit null (move to the root) and a valid
+      // integer; a constraint such as an enum cannot reject either. Omission is checked above.
+      assert(acceptsScalar(legacyBody.properties.parentId, null), key + ': parentId accepts null')
+      assert(acceptsScalar(legacyBody.properties.parentId, 7), key + ': parentId accepts a valid integer')
+      assert(!acceptsScalar(legacyBody.properties.parentId, 0) && !acceptsScalar(legacyBody.properties.parentId, 'x'),
+        key + ': parentId still rejects zero and non-integers')
+      assert(!acceptsScalar({ type: ['integer', 'null'], enum: [7] }, null),
+        'control: an enum without null rejects null')
     }
     // Same documented extractor convention as the earlier runs.
     assert.deepEqual(op.parameters.filter(p => p.in === 'header').map(p => [p.name, p.required, p.schema.type]),
@@ -679,6 +813,12 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       }
       if (route.route === 'librefinance.account.update') {
         nullableScalar(schema.properties.active, 'boolean', key + ' active')
+        // Explicit null is accepted for name and kind too (omitted = unchanged); requiredness
+        // (checked above) and value nullability are independent.
+        // Omitting parentId keeps the parent, so no `default: null` may be published for it.
+        assert(!('default' in schema.properties.parentId), key + ': parentId publishes no default')
+        nullableScalar(schema.properties.name, 'string', key + ' name')
+        nullableScalar(schema.properties.kind, 'string', key + ' kind')
       }
       if (route.route === 'librefinance.account.move') {
         // Clients generated from the native schema must still be able to move to the root.
@@ -687,6 +827,10 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
           // The legacy contract and docs/API.md require parentId; the locked
           // extractor emits ?int as optional. Blocked, not satisfied.
           nativeRequiredBlocked.push(key + ' parentId')
+        }
+        if (op.requestBody.required !== true) {
+          // The whole body may then be omitted by a native client (422 invalid_parent).
+          nativeRequiredBlocked.push(key + ' request body')
         }
       }
     }
@@ -794,45 +938,89 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     assert(shape.required.includes('parent_id'))
     nullableInteger(shape.properties.parent_id, label)
   }
+  // An out-of-range rollup is returned as null (exact decimal in rollup_minor_exact).
+  assert(account.required.includes('rollup_minor') && account.required.includes('rollup_minor_exact'))
+  nullableInteger(account.properties.rollup_minor, 'GET ' + base + 'accounts 200 accounts[].rollup_minor')
+  // The exact decimal is always a string: never an integer and never null.
+  const exactRollup = account.properties.rollup_minor_exact
+  assert.equal(exactRollup.type, 'string', 'rollup_minor_exact is a string')
+  assert(!allowsNull(exactRollup), 'rollup_minor_exact rejects null')
+  assert(exactRollup.enum === undefined && exactRollup.nullable !== true, 'rollup_minor_exact is not nullable')
+  // Value-level check of the complete field schema: a representative out-of-range exact decimal
+  // must be accepted, while null and numbers are refused. Unevaluated keywords are never ignored.
+  const acceptsExact = (schema, value) => {
+    const annotations = ['description', 'title', 'default', 'example', 'examples', 'deprecated']
+    for (const keyword of Object.keys(schema)) {
+      if (!['type', 'const', 'enum', 'pattern', 'minLength', 'maxLength', 'nullable', ...annotations].includes(keyword)) {
+        throw new Error('rollup_minor_exact: unevaluated schema keyword ' + keyword)
+      }
+    }
+    if (schema.type !== 'string' || typeof value !== 'string') return false
+    if (schema.const !== undefined && schema.const !== value) return false
+    if (schema.enum !== undefined && !schema.enum.includes(value)) return false
+    if (schema.pattern !== undefined && !new RegExp(schema.pattern).test(value)) return false
+    if (schema.minLength !== undefined && value.length < schema.minLength) return false
+    if (schema.maxLength !== undefined && value.length > schema.maxLength) return false
+    return true
+  }
+  for (const accepted of ['0', '-5', '9007199254740992', '-9223372036854775809']) {
+    assert(acceptsExact(exactRollup, accepted), 'rollup_minor_exact accepts the exact decimal ' + accepted)
+  }
+  assert(!acceptsExact(exactRollup, null) && !acceptsExact(exactRollup, 5),
+    'rollup_minor_exact rejects null and numeric values')
+  assert(!acceptsExact({ type: 'string', const: '0' }, '9007199254740992'),
+    'control: a const schema is detected as rejecting a large exact amount')
   const updated = schemaOf('PUT ' + base + 'accounts/{accountId}')
   assert(updated.required.includes('parent_id'))
   nullableInteger(updated.properties.parent_id, 'PUT ' + base + 'accounts/{accountId} 200 parent_id')
   nullableInteger(schemaOf('PUT ' + base + 'accounts/{accountId}/parent').properties.parent_id,
     'PUT ' + base + 'accounts/{accountId}/parent 200 parent_id')
-  if (extractorNullMarkerOnly.length > 0) {
-    console.log('BLOCKED native strict 3.1 null compatibility (extractor emits nullable keyword only): ' + [...new Set(extractorNullMarkerOnly)].join('; '))
-  }
-  if (nativeRequiredBlocked.length > 0) {
-    console.log('BLOCKED native required-field fidelity (extractor emits ?int as optional): ' + nativeRequiredBlocked.join('; '))
-  }
   // The locked extractor cannot emit strict 3.1 null or a required ?int body field
   // yet (upstream limitation, outside this repository). Only this exact, known set
   // is tolerated and it is never reported as satisfied: any new or changed blocked
   // schema fails, and a fixed extractor (empty set) must be reflected here.
   nullableScalar(schemaOf('POST ' + base + 'account-templates/{templateId}/preview').properties.create.items.properties.parent,
     'string', 'POST ' + base + 'account-templates/{templateId}/preview 200 create[].parent')
+  // With no required body property the extractor also marks the entire move body optional.
+  const knownRequiredBody = 'PUT /apps/librefinance/api/spaces/{spaceId}/accounts/{accountId}/parent request body'
   const knownBlocked = [
     'PUT /apps/librefinance/api/spaces/{spaceId}/accounts/{accountId}/parent parentId',
     'POST /apps/librefinance/api/spaces/{spaceId}/accounts parentId',
     'PUT /apps/librefinance/api/spaces/{spaceId}/accounts/{accountId} parentId',
     'PUT /apps/librefinance/api/spaces/{spaceId}/accounts/{accountId} active',
+    'PUT /apps/librefinance/api/spaces/{spaceId}/accounts/{accountId} name',
+    'PUT /apps/librefinance/api/spaces/{spaceId}/accounts/{accountId} kind',
     'PUT ' + base + 'accounts/{accountId} 200 parent_id',
     'GET ' + base + 'accounts 200 accounts[].parent_id',
+    'GET ' + base + 'accounts 200 accounts[].rollup_minor',
     'POST ' + base + 'accounts 201 parent_id',
     'PUT ' + base + 'accounts/{accountId}/parent 200 parent_id',
     'POST ' + base + 'account-templates/{templateId}/preview 200 create[].parent',
   ]
   assert.deepEqual([...extractorNullMarkerOnly].sort(), [...knownBlocked].sort(),
     'native strict 3.1 null blockers drifted from the known extractor limitation')
-  assert.deepEqual(nativeRequiredBlocked, [knownBlocked[0]],
+  assert.deepEqual(nativeRequiredBlocked, [knownBlocked[0], knownRequiredBody],
     'native required-field blockers drifted from the known extractor limitation')
+  // Reported only after the complete blocker sets (including create[].parent) are asserted.
+  if (extractorNullMarkerOnly.length > 0) {
+    console.log('BLOCKED native strict 3.1 null compatibility (extractor emits nullable keyword only): ' + [...new Set(extractorNullMarkerOnly)].join('; '))
+  }
+  if (nativeRequiredBlocked.length > 0) {
+    console.log('BLOCKED native required-field fidelity (extractor emits ?int as optional): ' + nativeRequiredBlocked.join('; '))
+  }
+  if (staleGeneratedSpec.length > 0) {
+    console.log('UNPROVEN generated openapi.json predates the account create constraints (regenerate from tests/openapi/generate.php): ' + staleGeneratedSpec.join('; '))
+  }
   blockedSummary = ' [UNPROVEN native strict 3.1: ' + knownBlocked.length + ' schemas blocked by extractor, not satisfied]'
   const templatePreview = schemaOf('POST ' + base + 'account-templates/{templateId}/preview')
   assert.equal(templatePreview.properties.requires_confirmation.type, 'boolean')
   assert.equal(templatePreview.properties.create.items.properties.kind.type, 'string')
   assert(allowsNull(templatePreview.properties.create.items.properties.parent))
   assert.equal(schemaOf('GET ' + base + 'account-templates').properties.templates.items.properties.accountCount.type, 'integer')
-  assert.equal(schemaOf('POST ' + base + 'account-templates/{templateId}/apply').properties.created.items.type, 'string')
+  for (const status of ['201', '200']) {
+    assert.equal(schemaOf('POST ' + base + 'account-templates/{templateId}/apply', status).properties.created.items.type,
+      'string', 'template apply ' + status + ' created lists account codes')
+  }
   // Activity: source-specific fields are optional, links are nullable.
   const item = schemaOf('GET ' + base + 'activity').properties.items.items
   for (const name of ['totalMinor', 'paidMinor', 'reversal', 'reference']) {

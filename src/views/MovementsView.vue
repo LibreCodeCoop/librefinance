@@ -1028,7 +1028,7 @@ const currency = row => w.money(row.amountMinor, row)
               {{ t('librefinance', 'Add account') }}
             </NcButton>
           </NcNoteCard>
-          <LfSelect v-if="counterpartOptions.length>1 || (counterpartOptions.length === 1 && !form.categoryId)" id="lf-activity-category"
+          <LfSelect v-if="counterpartOptions.length" id="lf-activity-category"
             v-model="form.categoryId" :options="counterpartOptions" :label="t('librefinance', 'Category')" />
           <NcNoteCard v-if="!counterpartOptions.length" type="warning">
             {{ kind === 'in' ? t('librefinance', 'No income category is configured yet. Configure one in Manage to record this movement.') : t('librefinance', 'No expense category is configured yet. Configure one in Manage to record this movement.') }}

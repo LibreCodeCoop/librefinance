@@ -59,9 +59,14 @@ nas respostas de contas, mesmo com `--openapi-version 3.1.0`. Em OpenAPI 3.1
 `null`. `tests/openapi/native-pilot.mjs` valida o tipo inteiro (aceita `7`,
 rejeita `"7"` e `7.5`), registra esses esquemas como limitação do extrator e
 os reporta como `BLOCKED` (compatibilidade nativa 3.1 com `null` não
-comprovada). O extrator também emite `parentId` como opcional no corpo de
-`PUT /accounts/{accountId}/parent`, embora a API o exija (422
-`invalid_parent` se ausente); isso é reportado como `BLOCKED` e o contrato
+comprovada). O mesmo vale para `rollup_minor` (`?int`, `null` quando o total
+excede a faixa de inteiros; o valor exato fica em `rollup_minor_exact`). O
+extrator também emite `parentId` como opcional no corpo de
+`PUT /accounts/{accountId}/parent` e, como `parentId` é a única propriedade,
+marca o corpo inteiro como opcional (`requestBody.required` falso): um cliente
+nativo pode omitir o corpo ou o campo e recebe 422 `invalid_parent` (a API o
+exige). O piloto rastreia a obrigatoriedade do campo e do corpo; ambos são
+reportados como `BLOCKED` e o contrato
 legado continua sendo a referência até a correção no extrator. A referência comportamental é a
 assinatura PHP `?int` e o contrato legado `["integer","null"]`. A correção
 pertence ao `nextcloud/openapi-extractor`, não ao gerador legado.

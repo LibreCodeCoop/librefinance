@@ -73,23 +73,24 @@ final class AccountController extends ApiController {
      * @param array{institutionName?: string, institutionCode?: string, branchNumber?: string, accountNumber?: string, accountType?: string, iban?: string, swiftBic?: string} $bankDetails Optional bank identifiers; only for bank accounts
      * @param string $kind Account kind: leaf (postable) or group
      * @param int|null $parentId Parent group id, or null for the root
+     * @param string|null $clientRequestId Optional idempotency token (8 to 64 characters of A-Z, a-z, 0-9, underscore or hyphen). A retry with the same token and fields returns the stored account without writing again; the same token with different fields is a conflict
      * @return JSONResponse<Http::STATUS_CREATED, LibreFinanceAccountCreated, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
-     * 201: Account created
+     * 201: Account created, or the account stored by an earlier attempt with the same token
      * 401: Authentication required
      * 403: Capability accounts.manage denied
      * 404: Workspace not found or not visible
-     * 409: Parent account is referenced or busy
-     * 422: Invalid code, name, class, bank details or parent
+     * 409: Parent account is referenced or busy, or the token was used with different fields
+     * 422: Invalid code, name, class, bank details, parent or token
      */
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[\OCP\AppFramework\Http\Attribute\NoAdminRequired]
     #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/accounts')]
-    public function create(int $spaceId, string $code, string $name, string $class, bool $isBank = false, array $bankDetails = [], string $kind = 'leaf', ?int $parentId = null): JSONResponse {
+    public function create(int $spaceId, string $code, string $name, string $class, bool $isBank = false, array $bankDetails = [], string $kind = 'leaf', ?int $parentId = null, ?string $clientRequestId = null): JSONResponse {
         // The typed contract above is what the OpenAPI extractor reads; the raw
         // value is validated strictly because framework casting would coerce 1.9 or "2abc".
         $raw = $this->request->getParams()['parentId'] ?? null;
-        return $this->respond(fn() => $this->ledger->createAccount($spaceId, $code, $name, $class, $isBank, true, $bankDetails, $kind, self::parentId($raw)), 201);
+        return $this->respond(fn() => $this->ledger->createAccount($spaceId, $code, $name, $class, $isBank, true, $bankDetails, $kind, self::parentId($raw), $clientRequestId), 201);
     }
 
     /** Untyped parameters avoid framework coercion of 1.9 or "2abc" into a valid id. */
@@ -100,12 +101,21 @@ final class AccountController extends ApiController {
         if (is_string($body) && self::countTopLevelMembers($body, 'parentId') > 1) {
             throw new \DomainException('invalid_parent');
         }
-        if ($value === null || is_int($value)) {
+        // One range for every integer encoding: the JavaScript safe-integer range, so
+        // `9007199254740992` and `9007199254740992.0` are treated identically. No such
+        // identifier is ever allocated; both are reported as invalid_parent.
+        if ($value === null) {
+            return null;
+        }
+        if (is_int($value)) {
+            if (abs($value) > 9007199254740991) {
+                throw new \DomainException('invalid_parent');
+            }
             return $value;
         }
         // JSON `7.0` is a schema-valid integer but decodes as a float. Accept only
         // whole, exactly representable values; never round fractions or numeric strings.
-        if (is_float($value) && is_finite($value) && floor($value) === $value && abs($value) < 9007199254740992.0) {
+        if (is_float($value) && is_finite($value) && floor($value) === $value && abs($value) <= 9007199254740991.0) {
             // 1.0000000000000001 decodes to 1.0; verify the original literal.
             $body = file_get_contents('php://input');
             $token = is_string($body) ? self::topLevelNumberToken($body, 'parentId') : null;
@@ -328,7 +338,7 @@ final class AccountController extends ApiController {
      * 403: Capability accounts.manage denied
      * 404: Workspace not found or not visible
      * 409: Concurrent change, retry
-     * 422: Unknown template, stale preview, template code conflict, or confirmation missing or invalid
+     * 422: Unknown template, stale preview (also when the same confirmation is repeated after it already created the accounts; request a new preview), template code conflict, or confirmation missing or invalid
      */
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[\OCP\AppFramework\Http\Attribute\NoAdminRequired]
@@ -377,7 +387,10 @@ final class AccountController extends ApiController {
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[\OCP\AppFramework\Http\Attribute\NoAdminRequired]
     #[FrontpageRoute(verb: 'PUT', url: '/api/spaces/{spaceId}/accounts/{accountId}')]
-    public function update(int $spaceId, int $accountId, ?string $name = null, ?bool $active = null, array $bankDetails = [], ?string $kind = null, ?int $parentId = null): JSONResponse {
+    public function update(int $spaceId, int $accountId, ?int $parentId, ?string $name = null, ?bool $active = null, array $bankDetails = [], ?string $kind = null): JSONResponse {
+        // `$parentId` deliberately has no PHP default, so the native schema publishes no
+        // `default: null` that a client could apply to a name-only edit; the dispatcher
+        // still passes null when the field is absent and `$provided` below tells them apart.
         // An omitted or null `active` preserves the locked row's status (the contract
         // publishes no default); an explicit boolean is a status change.
         // `parentId` omitted keeps the parent; an explicit null moves to the root.
@@ -386,6 +399,13 @@ final class AccountController extends ApiController {
         $provided = array_key_exists('parentId', $params);
         return $this->respond(function () use ($spaceId, $accountId, $name, $active, $bankDetails, $kind, $params, $provided) {
             $parent = $provided ? self::parentId($params['parentId'] ?? null) : null;
+            // The dispatcher casts `active` to bool, so [] or "abc" would look like an
+            // explicit deactivation; the raw value must be absent, null or a real bool.
+            $rawActive = $params['active'] ?? null;
+            if ($rawActive !== null && !is_bool($rawActive)) {
+                throw new \DomainException('invalid_account');
+            }
+            $active = $rawActive;
             return $this->ledger->updateAccount($spaceId, $accountId, $name, $active, $bankDetails, $kind, $parent, $provided);
         });
     }

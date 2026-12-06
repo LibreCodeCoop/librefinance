@@ -48,7 +48,11 @@ function hierarchyError(e) {
   if (code === 'hierarchy_cycle') {
     return t('librefinance', 'This change would create a cycle in the hierarchy. Choose a different parent.')
   }
+  if (code === 'account_create_request_consumed') return consumedMessage()
   return financeError(e)
+}
+function consumedMessage() {
+  return t('librefinance', 'The account from the previous attempt was deleted, so that request cannot create it again. Use Start a new request to create it with a new request token; your fields are kept.')
 }
 // Template preview/apply codes; anything else falls back to the hierarchy mapping.
 function templateError(e) {
@@ -141,6 +145,12 @@ const form = ref({ id: 0, code: '', name: '', class: 'asset',
 const logoData = ref('')
 const logoProblem = ref('')
 const logoBusy = ref(false)
+// True while the selected file of the current form is still being read, so a save
+// can never snapshot an empty logo and silently skip the upload.
+const logoReading = ref(false)
+let logoReadToken = 0
+// Token of the read whose bytes are currently held in logoData (separate from the pending read).
+let logoDataToken = 0
 function bankLogoUrl(account) {
   return account?.logo_version && activeId.value
     ? generateUrl('/apps/librefinance/api/spaces/' + Number(activeId.value)
@@ -158,6 +168,8 @@ async function selectBankLogo(event) {
     logoProblem.value = t('librefinance', 'Select a PNG, JPG or WebP image up to 512 KB.')
     return
   }
+  const readToken = ++logoReadToken
+  logoReading.value = true
   try {
     const data = await new Promise((resolve,reject)=>{
       const reader = new FileReader()
@@ -167,20 +179,39 @@ async function selectBankLogo(event) {
     })
     const match = /^data:image\/(?:png|jpeg|webp);base64,([A-Za-z0-9+/=]+)$/.exec(data)
     if (!match) throw new Error(invalidImageFormat())
-    logoData.value = match[1]
-  } catch(e) { logoProblem.value = e.message }
+    if (readToken === logoReadToken) { logoData.value = match[1]; logoDataToken = readToken }
+  } catch(e) { if (readToken === logoReadToken) logoProblem.value = e.message }
+  finally { if (readToken === logoReadToken) logoReading.value = false }
 }
 async function removeBankLogo() {
   if (!form.value.id || logoBusy.value || working.value) return
   logoBusy.value = true
   logoProblem.value = ''
+  // A pending read or staged selection is kept until DELETE succeeds: if DELETE fails the
+  // saved logo remains and the user's selection must still apply.
+  const startToken = logoReadToken
+  // The editor that started the DELETE: another account's editor opened meanwhile must not
+  // receive this account's preview change, staged-file reset or error.
+  const owner = form.value
+  const owns = () => form.value === owner
   try {
     await financeApi('librefinance',Number(activeId.value),
-      '/accounts/' + Number(form.value.id) + '/logo','DELETE')
-    form.value.logo_version = null
-    logoData.value = ''
-    await refreshCurrent()
-  } catch(e) { logoProblem.value = financeError(e) }
+      '/accounts/' + Number(owner.id) + '/logo','DELETE')
+    owner.logo_version = null
+    if (owns()) {
+      // Staged bytes from a selection made at or before the click are discarded even when a newer
+      // read has started (it may still fail); bytes from a newer completed selection are kept.
+      if (logoDataToken <= startToken) logoData.value = ''
+      // A pending read from before the click can no longer restore logoData; a newer one stays valid.
+      if (logoReadToken === startToken) {
+        logoReadToken++
+        logoReading.value = false
+      }
+    }
+    // Keep the editor mounted: a full refresh would swap the view for the loading screen and
+    // discard a newer logo selection made while the DELETE was pending.
+    await refreshCurrent({ preserveView: true })
+  } catch(e) { if (owns()) logoProblem.value = financeError(e) }
   finally { logoBusy.value = false }
 }
 const filters = [
@@ -310,19 +341,49 @@ const parentOptions = computed(() => {
       .map(a => ({ value: String(a.id), label: a.code + ' · ' + a.name }))]
 })
 // An existing account that stays inactive cannot be moved by the server.
+// An unconfirmed create is replayed with its exact payload: its immutable code and nature are
+// shown and locked until the server confirms the outcome.
+const pendingCreateNote = computed(() => {
+  const pending = form.value.pendingCreate
+  if (!pending) return ''
+  const nature = filters.find(item => item.value === pending.payload.class)?.label ?? pending.payload.class
+  return t('librefinance', 'The result of the previous attempt to create account {code} ({nature}) is not confirmed. Save again to retry exactly that request; the code and nature stay locked until it is confirmed, and other edits are saved afterwards.',
+    { code: pending.payload.code, nature }, { escape: false, sanitize: false })
+})
 const parentLocked = computed(() => Boolean(form.value.id) && form.value.originalActive === false && !form.value.active)
 // A parent must share the account class; never keep a stale selection.
 watch(() => form.value.class, () => { if (!form.value.id) form.value.parentId = '0' })
+// Explicit action after a consumed token: same fields, a fresh token; never automatic.
+function startNewRequest() {
+  form.value.clientRequestId = newClientRequestId()
+  form.value.tokenConsumed = false
+  form.value.pendingCreate = null
+  problem.value = ''
+}
 function create() {
   problem.value = ''
+  logoReadToken++
+  logoReading.value = false
   logoData.value = ''
   logoProblem.value = ''
   form.value = {
     id: 0, bankDetails: blankDetails(), logo_version: null, code: props.bankOnly ? 'BANK-' + crypto.randomUUID().replaceAll('-', '').slice(0, 20).toUpperCase() : '',
     name: '', class: 'asset', isBank: true, active: true,
     group: false, parentId: '0', originalGroup: false, originalParentId: '0',
+    // One idempotency token per new draft: a retry after a lost response reuses it, so the
+    // server returns the account it already stored instead of creating a duplicate.
+    clientRequestId: newClientRequestId(),
   }
   dialog.value = true
+}
+// Version 4 UUID from getRandomValues(): unlike crypto.randomUUID() it is also available
+// on non-secure origins, so opening the create dialog can never throw.
+function newClientRequestId() {
+  const bytes = crypto.getRandomValues(new Uint8Array(16))
+  bytes[6] = (bytes[6] & 0x0f) | 0x40
+  bytes[8] = (bytes[8] & 0x3f) | 0x80
+  const hex = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
+  return hex.slice(0, 8) + '-' + hex.slice(8, 12) + '-' + hex.slice(12, 16) + '-' + hex.slice(16, 20) + '-' + hex.slice(20)
 }
 // Templates: preview first, then explicit confirmation of the exact preview.
 const tplOpen = ref(false)
@@ -343,7 +404,10 @@ const tplNames = {
   'starter-household': t('librefinance', 'Starter chart for a household'),
 }
 const tplOptions = computed(() => tplList.value.map(item => ({ value: item.id, label: tplNames[item.id] || item.id })))
-watch(tplId, () => { tplPreview.value = null; tplConfirm.value = false; tplDone.value = null })
+watch(tplId, () => { tplPreview.value = null; tplConfirm.value = false; tplDone.value = null; tplError.value = '' })
+// The preview reports reused accounts by code only. Show just those codes: names, kinds
+// and parents from the possibly stale loaded chart are not preview data.
+const tplUnchangedItems = computed(() => (tplPreview.value?.unchanged ?? []).map(code => ({ code })))
 async function openTemplates() {
   tplOpen.value = true
   tplGeneration += 1
@@ -419,6 +483,8 @@ async function applyTemplate() {
 }
 function edit(account) {
   problem.value = ''
+  logoReadToken++
+  logoReading.value = false
   logoData.value = ''
   logoProblem.value = ''
   form.value = { id: account.id, code: account.code, name: account.name,
@@ -438,8 +504,13 @@ function edit(account) {
   dialog.value = true
 }
 async function submit() {
-  if (working.value || logoBusy.value) return
+  if (working.value || logoBusy.value || logoReading.value) return
   problem.value = ''
+  // A consumed request token is terminal: Save never resends it. The user starts a new request explicitly.
+  if (form.value.tokenConsumed) {
+    problem.value = consumedMessage()
+    return
+  }
   working.value = true
   let deactivationAttempted = false
   let leafConversionAttempted = false
@@ -448,6 +519,7 @@ async function submit() {
   // dialog edit while requests are pending must not redirect later writes.
   const spaceId = Number(activeId.value)
   const submittedLogo = logoData.value
+  const submittedLogoToken = logoDataToken
   // The form object that owns this save; the failure handler must not touch another dialog.
   const live = form.value
   const draftOf = f => JSON.stringify([f.code, f.name, f.class, f.isBank, f.active, f.group, f.parentId, f.bankDetails])
@@ -455,18 +527,81 @@ async function submit() {
   // Parent selection at submission time; later edits are tracked against it, not the server baseline.
   const submittedParent = live.parentId
   const submittedActive = live.active
+  // Status acknowledged by the server for this save (the PUT response); the rebase compares the
+  // draft with it, not with the submitted value, so an untouched status follows a fresh refresh.
+  let acknowledgedStatus = submittedActive
+  // Whether the user changed Active while the PUT was pending, tracked apart from the acknowledged
+  // value: a pending edit that happens to equal the acknowledgment must still survive the rebase.
+  let statusEditedDuringSave = false
   const submittedName = live.name.trim()
   const submittedDetails = { ...live.bankDetails }
+  // A logo selection that started while this save was pending (even if its file read is
+  // still running) is an unsaved edit: the image was not part of this save.
+  const submittedReadToken = logoReadToken
   const draftChangedSince = (f, snapshot) => draftOf(f) !== snapshot || logoData.value !== submittedLogo
+    || logoReading.value || logoReadToken !== submittedReadToken
+  // Rebase the draft and its baselines from a fresh server row. A field the user did not
+  // edit (draft equals both the old baseline and the submitted value) follows the server;
+  // an edit made while the save was pending is kept. With $syncSnapshot the submitted-draft
+  // snapshot follows too, so a rebased field is not mistaken for an unsaved edit.
+  const rebaseFromServer = (current, syncSnapshot) => {
+    const snapshot = syncSnapshot ? JSON.parse(submittedDraft) : null
+    // A change that did commit now matches its baseline and is skipped on retry.
+    const serverParent = current.parent_id ? String(current.parent_id) : '0'
+    const serverGroup = isGroup(current)
+    if (live.parentId === submittedParent && live.parentId === live.originalParentId) {
+      live.parentId = serverParent
+      if (snapshot) snapshot[6] = serverParent
+    }
+    if (live.group === live.originalGroup) {
+      live.group = serverGroup
+      if (snapshot) snapshot[5] = serverGroup
+    }
+    live.originalParentId = serverParent
+    live.originalGroup = serverGroup
+    // A retry must not resend a name or bank details the user did not change:
+    // untouched fields follow the server so a concurrent rename is not overwritten.
+    if (live.name.trim() === live.originalName && live.name.trim() === submittedName) {
+      live.name = current.name
+      if (snapshot) snapshot[1] = current.name
+    }
+    live.originalName = current.name
+    const serverDetails = Object.fromEntries(Object.keys(blankDetails()).map(key => {
+      const snake = key.replace(/[A-Z]/g, letter => '_' + letter.toLowerCase())
+      return [key, current[snake] || '']
+    }))
+    // Each field is reconciled on its own: an edited IBAN must not freeze a refreshed
+    // branch number (which a retry would otherwise overwrite with the stale value).
+    let previousDetails = {}
+    try { previousDetails = JSON.parse(live.originalDetails) ?? {} } catch { previousDetails = {} }
+    live.bankDetails = Object.fromEntries(Object.keys(serverDetails).map(key => {
+      const mine = live.bankDetails[key] ?? ''
+      const untouched = mine === (previousDetails[key] ?? '') && mine === (submittedDetails[key] ?? '')
+      if (untouched && snapshot && snapshot[7]) snapshot[7][key] = serverDetails[key]
+      return [key, untouched ? serverDetails[key] : live.bankDetails[key]]
+    }))
+    live.originalDetails = JSON.stringify(serverDetails)
+    // Same rule for status: only an untouched draft follows the server, so a
+    // concurrent disable is not mistaken for a pending reactivation on retry.
+    if (!statusEditedDuringSave && live.active === acknowledgedStatus && live.active === live.originalActive) {
+      live.active = current.active
+      if (snapshot) snapshot[4] = current.active
+    }
+    live.originalActive = current.active
+    if (snapshot) submittedDraft = JSON.stringify(snapshot)
+  }
   try {
     // Snapshot what the user submitted; later edits stay unsaved and confirmed
     // state is recorded on the live form only from what was really sent.
     const selected = { ...live, bankDetails: { ...live.bankDetails } }
 
     const group = !props.bankOnly && selected.group
-    const usesBankDetails = !group && (props.bankOnly || (selected.class === 'asset' && selected.isBank))
-    const details = usesBankDetails ? selected.bankDetails : {}
+    let usesBankDetails = !group && (props.bankOnly || (selected.class === 'asset' && selected.isBank))
+    let details = usesBankDetails ? selected.bankDetails : {}
     let accountId = Number(selected.id)
+    // True when a retried create used an older payload than the current draft: the edits made
+    // since stay unsaved in the draft and the dialog stays open for the follow-up PUT.
+    let draftAheadOfCreate = false
     if (accountId) {
       const deactivating = !selected.active && selected.originalActive !== false
       const reactivating = selected.active && selected.originalActive === false
@@ -517,6 +652,8 @@ async function submit() {
         // Record the server-acknowledged status (the PUT response, not the submitted
         // value) so a retry never overwrites a concurrently changed status.
         const acknowledgedActive = typeof saved?.active === 'boolean' ? saved.active : selected.active
+        acknowledgedStatus = acknowledgedActive
+        statusEditedDuringSave = live.active !== selected.active
         // The visible status follows the server only if the user did not edit it meanwhile.
         if (live.active === selected.active) {
           live.active = acknowledgedActive
@@ -526,8 +663,14 @@ async function submit() {
         }
         selected.originalActive = acknowledgedActive
         live.originalActive = acknowledgedActive
-        live.originalName = selected.name.trim()
-        live.originalDetails = JSON.stringify(selected.bankDetails)
+        // Only fields that were actually sent are acknowledged; an unsent field keeps its
+        // baseline until the fresh refresh rebases it from the server.
+        if (payload.name !== undefined) live.originalName = selected.name.trim()
+        if (payload.bankDetails !== undefined) {
+          let acknowledged = {}
+          try { acknowledged = JSON.parse(live.originalDetails) ?? {} } catch { acknowledged = {} }
+          live.originalDetails = JSON.stringify({ ...acknowledged, ...payload.bankDetails })
+        }
       }
       // `active` is sent only on an explicit status change, so a stale dialog never
       // resends it. One atomic request: the server validates the final state (eligibility, parent,
@@ -536,18 +679,53 @@ async function submit() {
       if (deactivating) deactivationAttempted = true
       await saveAccount()
     } else {
-      const created = await financeApi('librefinance', spaceId, '/accounts', 'POST', {
-        code: selected.code.trim(), name: selected.name.trim(),
-        class: props.bankOnly ? 'asset' : selected.class,
-        isBank: usesBankDetails, bankDetails: details,
-        ...(group ? { kind: 'group' } : {}),
-        ...(!props.bankOnly && selected.parentId !== '0' ? { parentId: Number(selected.parentId) } : {}),
-      })
+      // An unconfirmed create (lost response, 5xx, busy) keeps its exact payload with its
+      // idempotency token: a retry resends that payload, never edited draft values, because the
+      // server rejects a changed fingerprint for a used token. Later edits are saved through PUT.
+      const reused = live.pendingCreate ?? null
+      const sent = reused ?? {
+        payload: {
+          code: selected.code.trim(), name: selected.name.trim(),
+          class: props.bankOnly ? 'asset' : selected.class,
+          isBank: usesBankDetails, bankDetails: details,
+          ...(group ? { kind: 'group' } : {}),
+          ...(!props.bankOnly && selected.parentId !== '0' ? { parentId: Number(selected.parentId) } : {}),
+          ...(selected.clientRequestId ? { clientRequestId: selected.clientRequestId } : {}),
+        },
+        bankDetails: { ...selected.bankDetails },
+      }
+      live.pendingCreate = sent
+      let created
+      try {
+        created = await financeApi('librefinance', spaceId, '/accounts', 'POST', sent.payload)
+      } catch (e) {
+        const status = Number(e?.response?.status)
+        const unconfirmed = !status || status >= 500
+          || (status === 409 && e?.response?.data?.error === 'account_reference_busy')
+        // A definite rejection stored nothing: the draft (and its token) may change freely.
+        if (!unconfirmed) live.pendingCreate = null
+        // The token's account was deleted: the token can never create an account again.
+        if (e?.response?.data?.error === 'account_create_request_consumed') live.tokenConsumed = true
+        throw e
+      }
+      live.pendingCreate = null
       accountId = Number(created.id)
+      if (reused) {
+        // Acknowledged state is what was sent. Code and class are immutable once stored.
+        usesBankDetails = sent.payload.isBank === true
+        details = sent.payload.bankDetails
+        live.code = sent.payload.code
+        live.class = sent.payload.class
+        draftAheadOfCreate = selected.name.trim() !== sent.payload.name
+          || Boolean(group) !== (sent.payload.kind === 'group')
+          || (!props.bankOnly && (selected.parentId !== '0' ? Number(selected.parentId) : undefined) !== sent.payload.parentId)
+          || JSON.stringify(selected.bankDetails) !== JSON.stringify(sent.bankDetails)
+          || (selected.isBank !== sent.payload.isBank && !group)
+      }
       selected.id = accountId
       live.id = accountId
       // Baselines are the acknowledged server state, separate from later draft edits.
-      const acknowledgedParent = !props.bankOnly && selected.parentId !== '0' ? selected.parentId : '0'
+      const acknowledgedParent = sent.payload.parentId !== undefined ? String(sent.payload.parentId) : '0'
       // Record the bank flag actually sent, unless the user edited it while pending;
       // rebase the pre-request snapshot so an unedited save still closes the dialog.
       // The flag is immutable once the account exists, so always reconcile it to the
@@ -558,21 +736,28 @@ async function submit() {
         snapshot[3] = usesBankDetails
         submittedDraft = JSON.stringify(snapshot)
       }
-      selected.originalGroup = Boolean(group)
-      live.originalGroup = Boolean(group)
+      const acknowledgedGroup = sent.payload.kind === 'group'
+      selected.originalGroup = acknowledgedGroup
+      live.originalGroup = acknowledgedGroup
       selected.originalParentId = acknowledgedParent
       live.originalParentId = acknowledgedParent
       selected.originalActive = true
       live.originalActive = true
       // The name and bank details acknowledged by the create; the live draft is left as is
       // so edits made while the request was pending stay detectable on the next save.
-      live.originalName = selected.name.trim()
-      live.originalDetails = JSON.stringify(selected.bankDetails)
+      live.originalName = sent.payload.name
+      live.originalDetails = JSON.stringify(sent.bankDetails)
     }
     if (usesBankDetails && submittedLogo) {
       try {
         await financeApi('librefinance', spaceId,
           '/accounts/' + accountId + '/logo','POST',{imageBase64: submittedLogo})
+        // The image is stored: a refresh is owed until the fresh chart confirms the logo
+        // version, even if the next Save has no image bytes to upload.
+        live.logoRefreshPending = true
+        // The earlier upload error belonged to this selection and is resolved now; a selection
+        // started since (newer read token) owns its own problem and is left untouched.
+        if (form.value === live && logoReadToken === submittedReadToken) logoProblem.value = ''
       } catch(e) {
         // Show the upload error only if this form still owns the dialog.
         if (form.value === live) {
@@ -583,32 +768,37 @@ async function submit() {
       }
     }
     const refreshedAccounts = await refreshCurrent({ preserveView: true })
-    if (form.value === live && usesBankDetails && submittedLogo) {
-      // A form that stays open must show the logo that was just stored.
-      const stored = accounts.value.find(item => Number(item.id) === accountId)
-      if (stored) live.logo_version = stored.logo_version
+    let logoRefreshFailed = false
+    if (form.value === live && usesBankDetails && (submittedLogo || live.logoRefreshPending)) {
+      // A form that stays open must show the logo that was just stored. Only the fresh
+      // refresh result is trusted: a stale cached chart would restore the old logo.
+      const stored = refreshedAccounts && refreshedAccounts === accounts.value
+        ? refreshedAccounts.find(item => Number(item.id) === accountId) : null
+      if (stored) {
+        live.logo_version = stored.logo_version
+        live.logoRefreshPending = false
+      } else {
+        logoRefreshFailed = true
+        logoProblem.value = t('librefinance', 'Account saved, but the saved image could not be refreshed.')
+      }
     }
     // Rebase the parent baseline only from fresh account data, even when the PUT
     // omitted parentId. Preserve a selection edited during the request.
     if (refreshedAccounts && refreshedAccounts === accounts.value
       && form.value === live && Number(activeId.value) === spaceId) {
       const current = refreshedAccounts.find(item => Number(item.id) === accountId)
-      if (current) {
-        const serverParent = current.parent_id ? String(current.parent_id) : '0'
-        if (live.parentId === submittedParent && live.parentId === live.originalParentId) {
-          live.parentId = serverParent
-          const snapshot = JSON.parse(submittedDraft)
-          snapshot[6] = serverParent
-          submittedDraft = JSON.stringify(snapshot)
-        }
-        live.originalParentId = serverParent
-      }
+      if (current) rebaseFromServer(current, true)
     }
-    const editedWhileSaving = form.value === live && draftChangedSince(live, submittedDraft)
-    if (form.value === live && logoData.value === submittedLogo) logoData.value = ''
+    const editedWhileSaving = form.value === live && (draftChangedSince(live, submittedDraft) || draftAheadOfCreate)
+    // The upload POST succeeded, so the submitted image is cleared even when the refresh
+    // failed (a second Save must not upload it again). The bytes are cleared while they still
+    // belong to the submitted selection, even if a newer read is pending or failed; a newer
+    // successfully read image replaces logoData and is kept.
+    if (form.value === live && submittedLogo && logoData.value === submittedLogo
+      && logoDataToken === submittedLogoToken) logoData.value = ''
     // The dialog may now show another account; close only the form that was saved,
     // and keep it open when the draft changed while the save was pending.
-    if (form.value === live && !editedWhileSaving) dialog.value = false
+    if (form.value === live && !editedWhileSaving && !logoRefreshFailed) dialog.value = false
   } catch (e) {
     const owns = () => form.value === live && Number(activeId.value) === spaceId
     let message = hierarchyError(e)
@@ -622,7 +812,9 @@ async function submit() {
     if (owns()) problem.value = message
     // A lost response may follow a committed atomic edit; show the real state.
     const before = accounts.value
-    await refreshCurrent({ preserveView: true }).catch(() => {})
+    // Only refresh while the workspace of this save is still selected: a late failure after a
+    // switch must not start a second load for the new workspace.
+    if (Number(activeId.value) === spaceId) await refreshCurrent({ preserveView: true }).catch(() => {})
     // Reconcile only when the accounts request returned fresh data and this
     // form still owns the dialog; otherwise keep the values confirmed by the PUTs.
     const refreshed = accounts.value !== before
@@ -634,35 +826,8 @@ async function submit() {
       // A change that did commit now matches its baseline and is skipped on retry.
       // A field the user did not edit (draft equals the old baseline) follows the
       // server, so a concurrent move or conversion is not reverted on retry.
-      const serverParent = current.parent_id ? String(current.parent_id) : '0'
-      const serverGroup = isGroup(current)
-      if (live.parentId === submittedParent && live.parentId === live.originalParentId) live.parentId = serverParent
-      if (live.group === live.originalGroup) live.group = serverGroup
-      live.originalParentId = serverParent
-      live.originalGroup = serverGroup
-      // A retry must not resend a name or bank details the user did not change:
-      // untouched fields follow the server so a concurrent rename is not overwritten.
       // An edit made while the save was pending (even back to the old value) is kept.
-      if (live.name.trim() === live.originalName && live.name.trim() === submittedName) live.name = current.name
-      live.originalName = current.name
-      const serverDetails = Object.fromEntries(Object.keys(blankDetails()).map(key => {
-        const snake = key.replace(/[A-Z]/g, letter => '_' + letter.toLowerCase())
-        return [key, current[snake] || '']
-      }))
-      // Reconcile each field on its own: an edited IBAN must not freeze a refreshed
-      // branch number (which a retry would otherwise overwrite with the stale value).
-      let previousDetails = {}
-      try { previousDetails = JSON.parse(live.originalDetails) ?? {} } catch { previousDetails = {} }
-      live.bankDetails = Object.fromEntries(Object.keys(serverDetails).map(key => {
-        const mine = live.bankDetails[key] ?? ''
-        const untouched = mine === (previousDetails[key] ?? '') && mine === (submittedDetails[key] ?? '')
-        return [key, untouched ? serverDetails[key] : live.bankDetails[key]]
-      }))
-      live.originalDetails = JSON.stringify(serverDetails)
-      // Same rule for status: only an untouched draft follows the server, so a
-      // concurrent disable is not mistaken for a pending reactivation on retry.
-      if (live.active === submittedActive && live.active === live.originalActive) live.active = current.active
-      live.originalActive = current.active
+      rebaseFromServer(current, false)
     }
   } finally { working.value = false }
 }
@@ -764,6 +929,10 @@ async function submit() {
               <NcIconSvgWrapper v-else-if="account.is_bank"
                 :path="account.institution_name ? mdiBankOutline : mdiCash" :size="24" />
               <div><strong>{{ account.name }}</strong>
+                <small v-if="treeMode && account.parent_id && accounts.find(item => item.id === account.parent_id)"
+                  class="lf-visually-hidden" data-testid="account-parent-label">
+                  {{ t('librefinance', 'Inside group {name}', { name: accounts.find(item => item.id === account.parent_id).name }, { escape: false, sanitize: false }) }}
+                </small>
                 <small v-if="!props.bankOnly && (isGroup(account) || account.active)" class="lf-muted" data-testid="account-kind">
                   {{ isGroup(account) ? t('librefinance', 'Group (not postable)') : t('librefinance', 'Postable account') }}
                 </small>
@@ -779,7 +948,7 @@ async function submit() {
             {{ account.active ? t('librefinance', 'Enabled account') : t('librefinance', 'Disabled account') }}</span></td>
           <td class="lf-numeric" :data-testid="'account-balance-' + account.code">
             <strong>{{ accountBalance(account) }}</strong>
-            <small v-if="isGroup(account)" class="lf-muted"> {{ t('librefinance', 'Total of accounts inside') }}</small>
+            <small v-if="isGroup(account)" class="lf-muted"> {{ t('librefinance', 'Total of accounts inside in this currency only') }}</small>
           </td>
           <td v-if="manager">
             <div class="lf-row-actions">
@@ -816,15 +985,19 @@ async function submit() {
       @update:open="dialog=$event">
       <form class="lf-dialog-form" @submit.prevent="submit">
         <NcNoteCard v-if="problem" type="error" role="alert">{{ problem }}</NcNoteCard>
+        <NcNoteCard v-if="pendingCreateNote" type="warning" data-testid="account-pending-create">{{ pendingCreateNote }}</NcNoteCard>
+        <NcButton v-if="form.tokenConsumed" variant="secondary" data-testid="account-new-request"
+          @click.prevent="startNewRequest">{{ t('librefinance', 'Start a new request') }}</NcButton>
         <NcTextField v-model="form.name" :label="t('librefinance', 'Account name')" maxlength="150" required />
         <NcTextField v-if="!props.bankOnly" v-model="form.code"
           :label="t('librefinance', 'Accounting code')" maxlength="32"
-          :disabled="Boolean(form.id) || working" required :placeholder="t('librefinance', 'E.g. BANK-001')" />
+          :disabled="Boolean(form.id) || working || Boolean(form.pendingCreate)" required :placeholder="t('librefinance', 'E.g. BANK-001')" />
         <LfSelect v-if="!props.bankOnly" id="lf-account-class"
           v-model="form.class" :label="t('librefinance', 'Accounting nature')"
-          :disabled="Boolean(form.id) || working" :options="filters.slice(1)" />
+          :disabled="Boolean(form.id) || working || Boolean(form.pendingCreate)" :options="filters.slice(1)" />
         <NcCheckboxRadioSwitch v-if="!props.bankOnly" v-model="form.group" type="checkbox"
-          data-testid="account-group-switch" :disabled="working || Boolean(form.id && form.isBank)">
+          data-testid="account-group-switch"
+          :disabled="working || Boolean(form.id && form.isBank) || Boolean(form.pendingCreate && form.class === 'asset' && form.isBank)">
           {{ t('librefinance', 'This is a group that organizes other accounts and cannot receive journal entries') }}
         </NcCheckboxRadioSwitch>
         <LfSelect v-if="!props.bankOnly" id="lf-account-parent" v-model="form.parentId"
@@ -834,7 +1007,7 @@ async function submit() {
           {{ t('librefinance', 'Enable this account before changing its group.') }}
         </p>
         <NcCheckboxRadioSwitch v-if="!props.bankOnly && form.class === 'asset' && !form.id && !form.group"
-          v-model="form.isBank" type="checkbox" :disabled="working">
+          v-model="form.isBank" type="checkbox" :disabled="working || Boolean(form.pendingCreate)">
           {{ t('librefinance', 'This account represents money held in a bank or in cash') }}
         </NcCheckboxRadioSwitch>
         <fieldset v-if="!form.group && (props.bankOnly || (form.class==='asset' && form.isBank))" class="lf-bank-account-fields">
@@ -856,11 +1029,13 @@ async function submit() {
           </div>
         </fieldset>
         <NcCheckboxRadioSwitch v-if="form.id" v-model="form.active" type="checkbox">
-          {{ t('librefinance', 'Allow new journal entries in this account') }}
+          {{ form.group
+            ? t('librefinance', 'Keep this group active')
+            : t('librefinance', 'Allow new journal entries in this account') }}
         </NcCheckboxRadioSwitch>
         <NcNoteCard v-if="!props.bankOnly" type="info">{{ t('librefinance', 'An existing account code does not change because it identifies its journal entries. Accounts with a balance or history have restrictions on editing and deletion. Do not enter bank passwords here.') }}</NcNoteCard>
         <div class="lf-form-actions"><NcButton variant="tertiary" @click="dialog=false">{{ t('librefinance', 'Cancel') }}</NcButton>
-          <NcButton type="submit" variant="primary" :disabled="working || logoBusy">{{ t('librefinance', 'Save account') }}</NcButton></div>
+          <NcButton type="submit" variant="primary" :disabled="working || logoBusy || logoReading">{{ t('librefinance', 'Save account') }}</NcButton></div>
       </form>
     </NcDialog>
     <NcDialog size="normal" content-classes="lf-finance-dialog-content"
@@ -922,6 +1097,15 @@ async function submit() {
                   : t('librefinance', 'Top level') }}</small>
               </li>
             </ul>
+            <template v-if="tplUnchangedItems.length">
+              <p>{{ t('librefinance', 'Existing accounts that will be reused without changes') }}</p>
+              <!-- Not a <ul>/<li>: the create list above keeps its own list semantics and count. -->
+              <div class="lf-template-preview" role="list" data-testid="account-template-unchanged">
+                <div v-for="item in tplUnchangedItems" :key="item.code" role="listitem">
+                  <strong>{{ item.code }}</strong>
+                </div>
+              </div>
+            </template>
             <NcCheckboxRadioSwitch v-model="tplConfirm" type="checkbox" data-testid="account-template-confirm">
               {{ t('librefinance', 'I reviewed this preview and confirm creating these accounts') }}
             </NcCheckboxRadioSwitch>

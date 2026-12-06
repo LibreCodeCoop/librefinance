@@ -2,7 +2,7 @@
     "openapi": "3.1.0",
     "info": {
         "title": "LibreFinance — native Nextcloud application APIs",
-        "version": "0.18.19",
+        "version": "0.18.20",
         "description": "Original AGPL application contracts. Structural response schemas are provisional and require full OCS/OpenAPI extractor adoption. Every route enforces Nextcloud identity and per-space roles. MCP is read-only; AI is consented."
     },
     "servers": [
@@ -3106,6 +3106,9 @@
                     },
                     "422": {
                         "description": "Invalid business inputs"
+                    },
+                    "401": {
+                        "description": "Authentication required"
                     }
                 }
             }
@@ -3164,6 +3167,9 @@
                     },
                     "422": {
                         "description": "Invalid business inputs"
+                    },
+                    "401": {
+                        "description": "Authentication required"
                     },
                     "200": {
                         "description": "Confirmed no-op; every template account already existed",
@@ -3243,7 +3249,7 @@
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/JsonObject"
+                                    "$ref": "#/components/schemas/AccountTemplatePreview"
                                 }
                             }
                         }
@@ -3259,6 +3265,9 @@
                     },
                     "422": {
                         "description": "Invalid business inputs"
+                    },
+                    "401": {
+                        "description": "Authentication required"
                     }
                 }
             }
@@ -3383,14 +3392,25 @@
                                         "additionalProperties": true
                                     },
                                     "kind": {
-                                        "type": "string"
+                                        "type": "string",
+                                        "enum": [
+                                            "leaf",
+                                            "group"
+                                        ]
                                     },
                                     "parentId": {
                                         "type": [
                                             "integer",
                                             "null"
                                         ],
-                                        "minimum": 1
+                                        "minimum": 1,
+                                        "maximum": 9007199254740991
+                                    },
+                                    "clientRequestId": {
+                                        "type": "string",
+                                        "pattern": "^[A-Za-z0-9_-]{8,64}$",
+                                        "minLength": 8,
+                                        "maxLength": 64
                                     }
                                 },
                                 "required": [
@@ -3546,6 +3566,11 @@
                                         "type": [
                                             "string",
                                             "null"
+                                        ],
+                                        "enum": [
+                                            "leaf",
+                                            "group",
+                                            null
                                         ]
                                     },
                                     "parentId": {
@@ -3553,7 +3578,8 @@
                                             "integer",
                                             "null"
                                         ],
-                                        "minimum": 1
+                                        "minimum": 1,
+                                        "maximum": 9007199254740991
                                     }
                                 },
                                 "required": [],
@@ -3630,7 +3656,7 @@
                     "librefinance"
                 ],
                 "summary": "account setKind",
-                "description": "Requires accounts.manage. Converts only an unreferenced active leaf to a non-postable group, or an empty group back to a leaf; a bank account is never converted (422 invalid_group_account, checked before references); any journal, bank-statement, category or import reference on a non-bank leaf blocks leaf-to-group (409 account_in_use).",
+                "description": "Requires accounts.manage. Converts only an unreferenced active leaf to a non-postable group, or an empty group back to a leaf; leaf-to-group requires an active account (an inactive account is not found: 404 account_not_found), whereas an inactive empty group may still be converted back to a leaf (200) and stays inactive; an active bank account is never converted (422 invalid_group_account, checked before references); any journal, bank-statement, category or import reference on a non-bank leaf blocks leaf-to-group (409 account_in_use).",
                 "parameters": [
                     {
                         "name": "spaceId",
@@ -3678,6 +3704,9 @@
                     },
                     "422": {
                         "description": "Invalid business inputs"
+                    },
+                    "401": {
+                        "description": "Authentication required"
                     }
                 },
                 "requestBody": {
@@ -3688,7 +3717,11 @@
                                 "type": "object",
                                 "properties": {
                                     "kind": {
-                                        "type": "string"
+                                        "type": "string",
+                                        "enum": [
+                                            "leaf",
+                                            "group"
+                                        ]
                                     }
                                 },
                                 "required": [
@@ -3948,6 +3981,9 @@
                     },
                     "422": {
                         "description": "Invalid business inputs"
+                    },
+                    "401": {
+                        "description": "Authentication required"
                     }
                 },
                 "requestBody": {
@@ -3962,7 +3998,8 @@
                                             "integer",
                                             "null"
                                         ],
-                                        "minimum": 1
+                                        "minimum": 1,
+                                        "maximum": 9007199254740991
                                     }
                                 },
                                 "required": [
@@ -4603,7 +4640,8 @@
                                             "integer",
                                             "null"
                                         ],
-                                        "minimum": 1
+                                        "minimum": 1,
+                                        "maximum": 9007199254740991
                                     },
                                     "accountId": {
                                         "type": "integer",
@@ -14647,6 +14685,90 @@
                     "taskId",
                     "status",
                     "scope"
+                ]
+            },
+            "AccountTemplatePreview": {
+                "type": "object",
+                "description": "Read-only plan; send digest as previewHash when applying the template.",
+                "properties": {
+                    "template_id": {
+                        "type": "string"
+                    },
+                    "version": {
+                        "type": "integer",
+                        "minimum": 1
+                    },
+                    "create": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "code": {
+                                    "type": "string"
+                                },
+                                "name": {
+                                    "type": "string"
+                                },
+                                "class": {
+                                    "type": "string"
+                                },
+                                "kind": {
+                                    "type": "string",
+                                    "enum": [
+                                        "leaf",
+                                        "group"
+                                    ]
+                                },
+                                "parent": {
+                                    "type": [
+                                        "string",
+                                        "null"
+                                    ]
+                                },
+                                "is_bank": {
+                                    "type": "boolean"
+                                },
+                                "space_id": {
+                                    "type": [
+                                        "integer",
+                                        "null"
+                                    ]
+                                }
+                            },
+                            "required": [
+                                "code",
+                                "name",
+                                "class",
+                                "kind",
+                                "parent",
+                                "is_bank",
+                                "space_id"
+                            ]
+                        }
+                    },
+                    "unchanged": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "requires_confirmation": {
+                        "type": "boolean"
+                    },
+                    "digest": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{64}$",
+                        "minLength": 64,
+                        "maxLength": 64
+                    }
+                },
+                "required": [
+                    "template_id",
+                    "version",
+                    "create",
+                    "unchanged",
+                    "requires_confirmation",
+                    "digest"
                 ]
             },
             "JournalPosted": {

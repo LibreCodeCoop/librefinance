@@ -77,7 +77,16 @@ final class AccountReferenceGuard {
         if ($this->db->getDatabaseProvider() !== IDBConnection::PLATFORM_SQLITE) {
             $q->forUpdate();
         }
-        $account = $q->executeQuery()->fetchAssociative();
+        try {
+            $account = $q->executeQuery()->fetchAssociative();
+        } catch (\OCP\DB\Exception $e) {
+            // The locking read can wait on a hierarchy edit (e.g. for an inactive row the
+            // UPDATE skipped) and time out; same retryable mapping as the UPDATE.
+            if (self::isRetryableAccountLock($e)) {
+                throw new DomainException('account_reference_busy', previous: $e);
+            }
+            throw $e;
+        }
         if ($account === false || (!$includeInactive && !(bool)$account['active'])
             || ($bankOnly && !(bool)$account['is_bank'])) {
             throw new DomainException($bankOnly ? 'bank_account_not_found' : 'account_not_found');
@@ -89,6 +98,32 @@ final class AccountReferenceGuard {
      * Restrict transient handling to recognized locking conditions; do not
      * convert arbitrary SQL errors, missing tables or authorization failures.
      */
+    /**
+     * Same recognized contention conditions for any database failure, including the
+     * raw driver/DBAL exception that COMMIT can propagate instead of an OCP exception.
+     * Unrelated errors are never classified as retryable.
+     */
+    public static function isRetryableLockFailure(\Throwable $e): bool {
+        if ($e instanceof \OCP\DB\Exception) {
+            return self::isRetryableAccountLock($e);
+        }
+        if (!($e instanceof \PDOException) && !($e instanceof \Doctrine\DBAL\Exception)) {
+            return false;
+        }
+        for ($p = $e; $p !== null; $p = $p->getPrevious()) {
+            $message = $p->getMessage();
+            if (str_contains($message, 'SQLSTATE[55P03]') || str_contains($message, 'SQLSTATE[40001]')) {
+                return true;
+            }
+            if (str_contains($message, 'SQLSTATE[HY000]')
+                && (str_contains(strtolower($message), 'database is locked')
+                    || str_contains(strtolower($message), 'database is busy'))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     public static function isRetryableAccountLock(\OCP\DB\Exception $e): bool {
         if (in_array($e->getReason(), [
             \OCP\DB\Exception::REASON_DEADLOCK,
@@ -109,7 +144,14 @@ final class AccountReferenceGuard {
         }
         // SQLite lock upgrade in an existing read transaction is not
         // necessarily classified as retryable by DBAL/Nextcloud.
-        return str_contains(strtolower($e->getMessage()), 'database is locked')
-            && str_contains(strtoupper($e->getMessage()), 'SQLSTATE[HY000]');
+        // The same SQLSTATE and message checks as for a raw PDO error, over the whole chain.
+        for ($p = $e; $p !== null; $p = $p->getPrevious()) {
+            $message = strtolower($p->getMessage());
+            if (str_contains($message, 'sqlstate[hy000]')
+                && (str_contains($message, 'database is locked') || str_contains($message, 'database is busy'))) {
+                return true;
+            }
+        }
+        return false;
     }
 }

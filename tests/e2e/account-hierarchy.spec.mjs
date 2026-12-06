@@ -45,6 +45,9 @@ test('account hierarchy: template preview, confirmation, rollup, tree navigation
   await expect(row('TPL-ASSETS')).toHaveAttribute('data-depth', '0')
   await expect(row('TPL-CASH')).toHaveAttribute('data-kind', 'leaf')
   await expect(row('TPL-CASH')).toHaveAttribute('data-depth', '1')
+  // Screen-reader users get the parent group of a nested row; a root group has none.
+  await expect(row('TPL-CASH').getByTestId('account-parent-label')).toHaveText(/Dentro do grupo .+/)
+  await expect(row('TPL-ASSETS').getByTestId('account-parent-label')).toHaveCount(0)
   await expect(row('TPL-CASH').getByTestId('account-kind')).toHaveText('Conta que recebe lançamentos')
   await expect(row('TPL-ASSETS').getByTestId('account-kind')).toHaveText('Grupo (não recebe lançamentos)')
   const accountColumn = page.getByRole('columnheader', { name: /Conta/ }).first()
@@ -151,6 +154,9 @@ test('account hierarchy: template preview, confirmation, rollup, tree navigation
   expect((await accountsOf()).find(a => a.code === 'SYN-RAW-OK').parent_id).toBe(assetsId)
   expect((await rawMove(rawOkId, '"2abc"')).status()).toBe(422)
   expect((await accountsOf()).find(a => a.code === 'SYN-RAW-OK').parent_id).toBe(assetsId)
+  // Control: leave the target parent first, so the exponent-form move must really change it.
+  expect((await rawMove(rawOkId, 'null')).ok()).toBe(true)
+  expect((await accountsOf()).find(a => a.code === 'SYN-RAW-OK').parent_id).toBeNull()
   expect((await rawMove(rawOkId, String(assetsId) + '0'.repeat(401) + 'e-401')).status()).toBe(200)
   expect((await accountsOf()).find(a => a.code === 'SYN-RAW-OK').parent_id).toBe(assetsId)
   expect((await rawMove(rawOkId, 'null')).ok()).toBe(true)
@@ -236,6 +242,318 @@ test('account hierarchy: template preview, confirmation, rollup, tree navigation
   await expect(row('TPL-ASSETS')).toBeVisible()
   await expect(page.getByTestId('account-templates-open')).toHaveCount(0)
   await expect(page.getByRole('button', { name: /Edit|Editar/ })).toHaveCount(0)
+  // Visible controls only (server authorization is covered by the integration suite).
+  await expect(page.getByRole('button', { name: /Criar conta|Create account/ })).toHaveCount(0)
+})
+
+// A create whose response is lost must not duplicate the group: the draft keeps its
+// idempotency token, so Save again returns the stored account. Synthetic codes only.
+test('account hierarchy: lost create response is retried without a duplicate group', async ({ page }) => {
+  test.setTimeout(90_000)
+  await login(page)
+  await makeSpace(page)
+  const spaceId = new URL(page.url()).searchParams.get('spaceId')
+  const headers = { requesttoken: await page.evaluate(() => OC.requestToken) }
+  const api = '/index.php/apps/librefinance/api/spaces/' + spaceId
+  const accountsOf = async () => (await (await page.request.get(api + '/accounts', { headers })).json()).accounts
+  await goToView(page, 'Plano de contas')
+
+  const creates = []
+  let dropped = false
+  let firstUpstream = null
+  let retryUpstream = null
+  await page.route('**/api/spaces/' + spaceId + '/accounts', async route => {
+    const request = route.request()
+    if (request.method() !== 'POST') return route.continue()
+    creates.push(request.postDataJSON())
+    const upstream = await route.fetch() // The server commits the attempt ...
+    const body = await upstream.json().catch(() => null)
+    if (!dropped) {
+      dropped = true
+      firstUpstream = { status: upstream.status(), id: body?.id }
+      return route.abort('failed') // ... but the browser never sees the first response.
+    }
+    retryUpstream = { status: upstream.status(), id: body?.id }
+    return route.fulfill({ response: upstream, json: body })
+  })
+
+  await page.getByRole('button', { name: /Criar conta|Create account/ }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel(/Nome da conta|Account name/).fill('Synthetic retry group')
+  await dialog.getByLabel(/Código contábil|Accounting code/).fill('SYN-RETRY-GROUP')
+  await dialog.getByTestId('account-group-switch').getByRole('checkbox').check({ force: true })
+  const save = dialog.getByRole('button', { name: /Salvar conta|Save account/ })
+  await save.click()
+  await expect.poll(() => dropped).toBe(true)
+  await expect(dialog).toBeVisible()
+  await save.click()
+  await expect(dialog).toBeHidden()
+
+  // Exactly one group row with one stable id, and both attempts carried the same token.
+  const rows = (await accountsOf()).filter(a => a.code === 'SYN-RETRY-GROUP')
+  expect(rows).toHaveLength(1)
+  expect(rows[0].kind).toBe('group')
+  expect(creates).toHaveLength(2)
+  expect(creates[0].clientRequestId).toBeTruthy()
+  expect(creates[1].clientRequestId).toBe(creates[0].clientRequestId)
+  // The first attempt really committed (201 with an id) and the retry returned that same account.
+  expect(firstUpstream.status).toBe(201)
+  expect(firstUpstream.id).toBeTruthy()
+  expect(retryUpstream.status).toBe(201)
+  expect(retryUpstream.id).toBe(firstUpstream.id)
+  expect(rows[0].id).toBe(firstUpstream.id)
+
+  // Control: the server still refuses a different token for the same code, and adopts nothing.
+  const other = await page.request.post(api + '/accounts', { headers, data: {
+    code: 'SYN-RETRY-GROUP', name: 'Synthetic other', class: 'asset', kind: 'group',
+    clientRequestId: 'other-token-' + spaceId } })
+  expect(other.status()).toBe(409)
+  expect((await other.json()).error).toBe('account_code_conflict')
+  expect((await accountsOf()).filter(a => a.code === 'SYN-RETRY-GROUP')).toHaveLength(1)
+})
+
+// A lost create response followed by a draft edit: the retry resends the exact original payload
+// with its token (the server would reject a changed fingerprint), and the edit is saved by PUT.
+test('account hierarchy: retry after a lost create resends the original payload and saves the edit by PUT', async ({ page }) => {
+  test.setTimeout(90_000)
+  await login(page)
+  await makeSpace(page)
+  const spaceId = new URL(page.url()).searchParams.get('spaceId')
+  const headers = { requesttoken: await page.evaluate(() => OC.requestToken) }
+  const api = '/index.php/apps/librefinance/api/spaces/' + spaceId
+  const accountsOf = async () => (await (await page.request.get(api + '/accounts', { headers })).json()).accounts
+  await goToView(page, 'Plano de contas')
+
+  const creates = []
+  const updates = []
+  let dropped = false
+  let firstUpstream = null
+  let retryUpstream = null
+  await page.route('**/api/spaces/' + spaceId + '/accounts', async route => {
+    if (route.request().method() !== 'POST') return route.continue()
+    creates.push(route.request().postDataJSON())
+    const upstream = await route.fetch() // The server commits the attempt ...
+    const body = await upstream.json().catch(() => null)
+    if (!dropped) {
+      dropped = true
+      firstUpstream = { status: upstream.status(), id: body?.id }
+      return route.abort('failed') // ... but the browser never sees the first response.
+    }
+    retryUpstream = { status: upstream.status(), id: body?.id }
+    return route.fulfill({ response: upstream, json: body })
+  })
+  await page.route('**/api/spaces/' + spaceId + '/accounts/*', async route => {
+    if (route.request().method() === 'PUT') updates.push(route.request().postDataJSON())
+    return route.fallback()
+  })
+
+  await page.getByRole('button', { name: /Criar conta|Create account/ }).click()
+  const dialog = page.getByRole('dialog')
+  const nameField = dialog.getByLabel(/Nome da conta|Account name/)
+  await nameField.fill('Synthetic original name')
+  await dialog.getByLabel(/Código contábil|Accounting code/).fill('SYN-RETRY-EDIT')
+  const save = dialog.getByRole('button', { name: /Salvar conta|Save account/ })
+  await save.click()
+  await expect.poll(() => dropped).toBe(true)
+  await expect(dialog).toBeVisible()
+  // The first attempt really committed, so the retry exercises replay and not a later create.
+  expect(firstUpstream.status).toBe(201)
+  expect(firstUpstream.id).toBeTruthy()
+
+  // The pending code and nature are shown and locked until the outcome is confirmed.
+  await expect(dialog.getByTestId('account-pending-create')).toContainText('SYN-RETRY-EDIT')
+  await expect(dialog.getByLabel(/Código contábil|Accounting code/)).toBeDisabled()
+  await expect(dialog.getByTestId('account-pending-create')).toContainText(/Ativo|Asset/)
+
+  // Edit while the outcome is unknown, then retry.
+  await nameField.fill('Synthetic edited name')
+  await save.click()
+  await expect.poll(() => creates.length).toBe(2)
+  await expect.poll(() => retryUpstream).not.toBeNull()
+  expect(retryUpstream.status).toBe(201)
+  expect(retryUpstream.id).toBe(firstUpstream.id)
+  expect(creates[1]).toEqual(creates[0])
+  expect(creates[1].name).toBe('Synthetic original name')
+  await expect.poll(async () => (await accountsOf()).filter(a => a.code === 'SYN-RETRY-EDIT').length).toBe(1)
+  // The edit is still pending in the open dialog, not lost and not sent with the used token.
+  await expect(dialog).toBeVisible()
+  await expect(nameField).toHaveValue('Synthetic edited name')
+  expect((await accountsOf()).find(a => a.code === 'SYN-RETRY-EDIT').name).toBe('Synthetic original name')
+
+  await save.click()
+  await expect(dialog).toBeHidden()
+  expect(creates).toHaveLength(2)
+  expect(updates.at(-1)).toEqual({ name: 'Synthetic edited name' })
+  const stored = (await accountsOf()).filter(a => a.code === 'SYN-RETRY-EDIT')
+  expect(stored).toHaveLength(1)
+  expect(stored[0].name).toBe('Synthetic edited name')
+})
+
+// A consumed token is terminal: its account was deleted after a lost response. Save never resends
+// it; an explicit action starts a new request with a fresh token and keeps the fields.
+test('account hierarchy: a consumed create token needs an explicit new request', async ({ page }) => {
+  test.setTimeout(90_000)
+  await login(page)
+  await makeSpace(page)
+  const spaceId = new URL(page.url()).searchParams.get('spaceId')
+  const headers = { requesttoken: await page.evaluate(() => OC.requestToken) }
+  const api = '/index.php/apps/librefinance/api/spaces/' + spaceId
+  const accountsOf = async () => (await (await page.request.get(api + '/accounts', { headers })).json()).accounts
+  await goToView(page, 'Plano de contas')
+
+  const creates = []
+  let dropped = false
+  let firstUpstream = null
+  let retryUpstream = null
+  await page.route('**/api/spaces/' + spaceId + '/accounts', async route => {
+    if (route.request().method() !== 'POST') return route.continue()
+    const attempt = creates.push(route.request().postDataJSON())
+    const upstream = await route.fetch()
+    const body = await upstream.json().catch(() => null)
+    // Stored apart from the first attempt, and only for the retry (second request).
+    if (attempt === 2) retryUpstream = { status: upstream.status(), body }
+    if (!dropped) {
+      dropped = true
+      firstUpstream = { status: upstream.status(), id: body?.id }
+      return route.abort('failed')
+    }
+    return route.fulfill({ response: upstream, json: body })
+  })
+
+  await page.getByRole('button', { name: /Criar conta|Create account/ }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel(/Nome da conta|Account name/).fill('Synthetic consumed token')
+  await dialog.getByLabel(/Código contábil|Accounting code/).fill('SYN-CONSUMED')
+  const save = dialog.getByRole('button', { name: /Salvar conta|Save account/ })
+  await save.click()
+  await expect.poll(() => dropped).toBe(true)
+  expect(firstUpstream.status).toBe(201)
+  // The account that the lost response created is deleted before the retry.
+  expect((await page.request.delete(api + '/accounts/' + firstUpstream.id, { headers })).status()).toBe(200)
+
+  await save.click()
+  // Wait for the retry's own upstream response, not merely for the request to have started.
+  await expect.poll(() => retryUpstream).not.toBeNull()
+  expect(creates).toHaveLength(2)
+  expect(creates[1].clientRequestId).toBe(creates[0].clientRequestId)
+  expect(retryUpstream.status).toBe(409)
+  expect(retryUpstream.body.error).toBe('account_create_request_consumed')
+  await expect(dialog.getByText(/foi excluída|was deleted/)).toBeVisible()
+  await expect(dialog.getByLabel(/Nome da conta|Account name/)).toHaveValue('Synthetic consumed token')
+  await expect(dialog.getByLabel(/Código contábil|Accounting code/)).toHaveValue('SYN-CONSUMED')
+
+  // Save alone never resends the consumed token.
+  await save.click()
+  await expect(dialog.getByText(/foi excluída|was deleted/)).toBeVisible()
+  expect(creates).toHaveLength(2)
+  expect((await accountsOf()).filter(a => a.code === 'SYN-CONSUMED')).toHaveLength(0)
+
+  // The explicit action issues a new token and creates the account once.
+  await dialog.getByTestId('account-new-request').click()
+  await save.click()
+  await expect(dialog).toBeHidden()
+  expect(creates).toHaveLength(3)
+  expect(creates[2].clientRequestId).toBeTruthy()
+  expect(creates[2].clientRequestId).not.toBe(creates[0].clientRequestId)
+  expect(creates[2].code).toBe('SYN-CONSUMED')
+  expect((await accountsOf()).filter(a => a.code === 'SYN-CONSUMED')).toHaveLength(1)
+})
+
+// Removing the saved logo must not discard the user's pending or newer selection unless the
+// DELETE succeeds, and never a selection made after the click. Synthetic image fixture only.
+test('account hierarchy: bank logo removal keeps or discards the staged selection correctly', async ({ page }) => {
+  test.setTimeout(120_000)
+  // Reads of the selected file can be held open to make "a read still pending" deterministic.
+  await page.addInitScript(() => {
+    const original = FileReader.prototype.readAsDataURL
+    FileReader.prototype.readAsDataURL = function (file) {
+      if (window.__holdNextRead) {
+        window.__holdNextRead = false
+        window.__readDone = false
+        const reader = this
+        new Promise(resolve => { window.__releaseRead = resolve }).then(() => {
+          // Registered before the read starts, so it records that this exact read completed.
+          reader.addEventListener('loadend', () => { window.__readDone = true }, { once: true })
+          original.call(reader, file)
+        })
+        return
+      }
+      original.call(this, file)
+    }
+  })
+  await login(page)
+  await makeSpace(page)
+  const spaceId = new URL(page.url()).searchParams.get('spaceId')
+  const headers = { requesttoken: await page.evaluate(() => OC.requestToken) }
+  const api = '/index.php/apps/librefinance/api/spaces/' + spaceId
+  const fixture = 'tests/e2e/fixtures/logo.png'
+  const imageBase64 = (await import('node:fs')).readFileSync(fixture).toString('base64')
+  const created = await page.request.post(api + '/accounts', { headers, data: {
+    code: 'SYN-LOGO', name: 'Synthetic logo account', class: 'asset', isBank: true } })
+  expect(created.status()).toBe(201)
+  const accountId = (await created.json()).id
+  const upload = await page.request.post(api + '/accounts/' + accountId + '/logo', { headers, data: { imageBase64 } })
+  expect(upload.status()).toBe(200)
+
+  const selected = () => page.getByText('Imagem selecionada para salvar.')
+  const openEditor = async () => {
+    await goToView(page, 'Plano de contas')
+    await page.getByRole('button', { name: 'Editar Synthetic logo account' }).click()
+    const dialog = page.getByRole('dialog')
+    await expect(dialog.getByRole('button', { name: 'Remover logotipo' })).toBeVisible()
+    return dialog
+  }
+  const logoRoute = '**/api/spaces/*/accounts/*/logo'
+
+  // DELETE fails: the saved logo stays and the held read still applies when it completes.
+  let dialog = await openEditor()
+  await page.route(logoRoute, route => route.request().method() === 'DELETE'
+    ? route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'server_error' }) })
+    : route.fallback())
+  await page.evaluate(() => { window.__holdNextRead = true })
+  await dialog.locator('input[type="file"]').setInputFiles(fixture)
+  await expect(dialog.getByRole('button', { name: 'Salvar conta' })).toBeDisabled()
+  await dialog.getByRole('button', { name: 'Remover logotipo' }).click()
+  await expect(dialog.getByRole('button', { name: 'Remover logotipo' })).toBeEnabled()
+  await page.evaluate(() => window.__releaseRead())
+  await expect(selected()).toBeVisible()
+  await expect(dialog.getByRole('button', { name: 'Salvar conta' })).toBeEnabled()
+  await page.unroute(logoRoute)
+
+  // DELETE succeeds: a read pending at click time is discarded and cannot restore the selection.
+  await page.reload()
+  dialog = await openEditor()
+  await page.evaluate(() => { window.__holdNextRead = true })
+  await dialog.locator('input[type="file"]').setInputFiles(fixture)
+  await dialog.getByRole('button', { name: 'Remover logotipo' }).click()
+  await expect(dialog.getByRole('button', { name: 'Remover logotipo' })).toHaveCount(0)
+  await page.evaluate(() => window.__releaseRead())
+  // Wait for the held read to finish and the UI to render before asserting it was ignored.
+  await page.waitForFunction(() => window.__readDone === true)
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  await expect(selected()).toHaveCount(0)
+  await expect(dialog.getByRole('button', { name: 'Salvar conta' })).toBeEnabled()
+  expect((await (await page.request.get(api + '/accounts', { headers })).json()).accounts
+    .find(a => a.id === accountId).logo_version ?? null).toBeNull()
+
+  // A file selected after the click survives a successful DELETE.
+  const restored = await page.request.post(api + '/accounts/' + accountId + '/logo', { headers, data: { imageBase64 } })
+  expect(restored.status()).toBe(200)
+  await page.reload()
+  dialog = await openEditor()
+  let releaseDelete
+  const gate = new Promise(resolve => { releaseDelete = resolve })
+  await page.route(logoRoute, async route => {
+    if (route.request().method() !== 'DELETE') return route.fallback()
+    await gate
+    return route.continue()
+  })
+  await dialog.getByRole('button', { name: 'Remover logotipo' }).click()
+  await dialog.locator('input[type="file"]').setInputFiles(fixture)
+  await expect(selected()).toBeVisible()
+  releaseDelete()
+  await expect(dialog.getByRole('button', { name: 'Remover logotipo' })).toHaveCount(0)
+  await expect(selected()).toBeVisible()
 })
 
 // One atomic edit through the existing update contract: all requested fields commit
@@ -274,6 +592,27 @@ test('account hierarchy: combined edit is atomic and failures leave the original
   expect(blocked.status()).toBe(409)
   expect((await blocked.json()).error).toBe('account_has_children')
   expect(await stored('ATM-GROUP-B')).toMatchObject({ name: 'Atomic group B', active: true, kind: 'group' })
+
+  // The kind change is applied before the move is validated: a rejected move must roll it back.
+  const spare = await create({ code: 'ATM-SPARE', name: 'Atomic spare', parentId: groupA.id })
+  const kindThenBadParent = await put(spare.id, { kind: 'group', parentId: 999999999 })
+  expect(kindThenBadParent.status()).toBe(422)
+  expect((await kindThenBadParent.json()).error).toBe('invalid_parent')
+  expect(await stored('ATM-SPARE')).toMatchObject({ kind: 'leaf', parent_id: groupA.id, active: true })
+  // Control: the same kind change with a valid parent commits.
+  expect((await put(spare.id, { kind: 'group', parentId: groupA.id })).status()).toBe(200)
+  expect(await stored('ATM-SPARE')).toMatchObject({ kind: 'group', parent_id: groupA.id })
+
+  // Restating the stored (root) parent is not a move: an inactive root account stays editable,
+  // whereas an actual move of an inactive account is still refused.
+  const dormant = await create({ code: 'ATM-DORMANT', name: 'Atomic dormant' })
+  expect((await put(dormant.id, { active: false })).status()).toBe(200)
+  const dormantRename = await put(dormant.id, { name: 'Atomic dormant renamed', active: false, parentId: null })
+  expect(dormantRename.status()).toBe(200)
+  expect(await stored('ATM-DORMANT')).toMatchObject({ name: 'Atomic dormant renamed', active: false })
+  const dormantMove = await put(dormant.id, { parentId: groupA.id })
+  expect(dormantMove.status()).toBe(404)
+  expect((await dormantMove.json()).error).toBe('account_not_found')
 
   // Omitted parentId keeps the parent; an explicit null moves to the root.
   expect((await put(leaf.id, { name: 'Atomic keep' })).status()).toBe(200)

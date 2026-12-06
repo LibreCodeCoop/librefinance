@@ -80,7 +80,16 @@ final class FinanceApi {
         if ($currency !== $this->currency($spaceId, $moduleId)) {
             throw new DomainException('import_currency_mismatch');
         }
-        return $this->ledger->createAccount($spaceId, $code, $name, 'asset', true, $active);
+        try {
+            return $this->ledger->createAccount($spaceId, $code, $name, 'asset', true, $active);
+        } catch (DomainException $e) {
+            // An account code claimed after the import inspection is a concurrent change of the
+            // approved batch (409 import_conflict); direct account creation keeps its own error.
+            if ($e->getMessage() === 'account_code_conflict') {
+                throw new DomainException('import_conflict', previous: $e);
+            }
+            throw $e;
+        }
     }
 
     /** Existing account codes include disabled accounts: never claim availability. */
@@ -112,7 +121,18 @@ final class FinanceApi {
     public function importCategory(int $spaceId, string $moduleId, string $code,
         string $name, string $kind, ?int $parentId, ?int $accountId): array {
         $this->requireModuleCapability($spaceId, $moduleId, 'imports.apply');
-        return $this->categories->create($spaceId, $code, $name, $kind, $parentId, $accountId);
+        try {
+            return $this->categories->create($spaceId, $code, $name, $kind, $parentId, $accountId);
+        } catch (DomainException $e) {
+            // The import preview only accepts active, same-class leaf targets. A rejection here means
+            // the target changed (for example became a group) after inspection: a concurrent change
+            // of the approved batch (409), not a request error. Direct category requests keep
+            // category_account_incompatible.
+            if ($accountId !== null && $e->getMessage() === 'category_account_incompatible') {
+                throw new DomainException('import_conflict', previous: $e);
+            }
+            throw $e;
+        }
     }
 
     public function accountIdByCode(int $spaceId, string $moduleId, string $code): int {
@@ -143,14 +163,14 @@ final class FinanceApi {
             throw new DomainException('invalid_import_batch');
         }
         $q = $this->db->getQueryBuilder();
-        $q->select('id', 'code', 'class', 'active')->from('lf_accounts')
+        $q->select('id', 'code', 'class', 'active', 'kind')->from('lf_accounts')
             ->where($q->expr()->eq('space_id',
                 $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->in('code',
                 $q->createNamedParameter($codes, IQueryBuilder::PARAM_STR_ARRAY)));
         $result = [];
         foreach ($q->executeQuery()->fetchAllAssociative() as $account) {
-            if ((bool)$account['active']) {
+            if ((bool)$account['active'] && $account['kind'] === 'leaf') {
                 $result[$account['code']] = [
                     'id' => (int)$account['id'],
                     'class' => (string)$account['class'],

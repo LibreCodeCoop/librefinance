@@ -58,7 +58,7 @@ $writeForms = [
     'librefinance:governance#grantDelegate' => 'uid:s!',
     'librefinance:space#share' => 'uid:s!,role:s!,expectedRevision:i',
     'librefinance:space#shareGroup' => 'gid:s!,role:s!',
-    'librefinance:account#create' => 'code:s!,name:s!,class:s!,isBank:b,bankDetails:object,kind:s,parentId:i',
+    'librefinance:account#create' => 'code:s!,name:s!,class:s!,isBank:b,bankDetails:object,kind:s,parentId:i,clientRequestId:s',
     'librefinance:account#setKind' => 'kind:s!',
     'librefinance:account#move' => 'parentId:i!',
     'librefinance:account#applyTemplate' => 'previewHash:s!,confirmed:b!',
@@ -276,7 +276,7 @@ $descriptions = [
     'librefinance:space#archive' => 'Owner-only reversible archival. Preserves all accounting records and suspends other access.',
     'librefinance:space#restore' => 'Owner-only restore of an archived finance space and its historical records.',
     'librefinance:space#archived' => 'Only workspaces owned by the authenticated caller that are archived.',
-    'librefinance:account#setKind' => 'Requires accounts.manage. Converts only an unreferenced active leaf to a non-postable group, or an empty group back to a leaf; a bank account is never converted (422 invalid_group_account, checked before references); any journal, bank-statement, category or import reference on a non-bank leaf blocks leaf-to-group (409 account_in_use).',
+    'librefinance:account#setKind' => 'Requires accounts.manage. Converts only an unreferenced active leaf to a non-postable group, or an empty group back to a leaf; leaf-to-group requires an active account (an inactive account is not found: 404 account_not_found), whereas an inactive empty group may still be converted back to a leaf (200) and stays inactive; an active bank account is never converted (422 invalid_group_account, checked before references); any journal, bank-statement, category or import reference on a non-bank leaf blocks leaf-to-group (409 account_in_use).',
     'librefinance:account#move' => 'Requires accounts.manage. The account being moved must be active (an inactive child returns 404 account_not_found; reactivate it first and, if necessary, its current parent). Moves an account under an active same-workspace, same-class group, or to the root with an explicit parentId null; a missing parentId is rejected (422 invalid_parent). Rejects cycles, leaf parents, other workspaces and excessive depth; never changes postings.',
     'librefinance:account#templates' => 'Requires accounts.read. Built-in synthetic starting charts; no statutory or source-specific meaning.',
     'librefinance:account#previewTemplate' => 'Requires accounts.manage. Read-only preview of the accounts a template would create and the codes already present; returns a digest for explicit confirmation; send that digest as previewHash when applying the template. Identical existing codes are unchanged; conflicting class/kind/bank semantics reject with 422 template_code_conflict.',
@@ -339,6 +339,13 @@ $parse = static function (string $schema): array {
             // Only the plain integer account/category parent: the dimension `nsid`
             // anyOf (integer | canonical decimal string | null) must stay untouched.
             $value['type'] = ['integer', 'null'];
+            // The API rejects an identifier above the JavaScript safe-integer range (422 invalid_parent).
+            $value['maximum'] = 9007199254740991;
+        }
+        if ($name === 'clientRequestId') {
+            $value['pattern'] = '^[A-Za-z0-9_-]{8,64}$';
+            $value['minLength'] = 8;
+            $value['maxLength'] = 64;
         }
         if ($name === 'previewHash') {
             $value['pattern'] = '^[0-9a-f]{64}$';
@@ -702,6 +709,33 @@ $spec = [
                 ],
                 'required' => ['taskId', 'status', 'scope'],
             ],
+            'AccountTemplatePreview' => [
+                'type' => 'object',
+                'description' => 'Read-only plan; send digest as previewHash when applying the template.',
+                'properties' => [
+                    'template_id' => ['type' => 'string'],
+                    'version' => ['type' => 'integer', 'minimum' => 1],
+                    'create' => ['type' => 'array', 'items' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'code' => ['type' => 'string'],
+                            'name' => ['type' => 'string'],
+                            'class' => ['type' => 'string'],
+                            'kind' => ['type' => 'string', 'enum' => ['leaf', 'group']],
+                            'parent' => ['type' => ['string', 'null']],
+                            'is_bank' => ['type' => 'boolean'],
+                            'space_id' => ['type' => ['integer', 'null']],
+                        ],
+                        'required' => ['code', 'name', 'class', 'kind', 'parent', 'is_bank', 'space_id'],
+                    ]],
+                    'unchanged' => ['type' => 'array', 'items' => ['type' => 'string']],
+                    'requires_confirmation' => ['type' => 'boolean'],
+                    'digest' => ['type' => 'string',
+                        'pattern' => '^[0-9a-f]{64}$', 'minLength' => 64, 'maxLength' => 64],
+                ],
+                'required' => ['template_id', 'version', 'create', 'unchanged',
+                    'requires_confirmation', 'digest'],
+            ],
             'JournalPosted' => [
                 'type' => 'object',
                 'properties' => [
@@ -739,6 +773,7 @@ $responseSchemas = [
     'librefinance:space#archived' => 'CurrencySpaceList',
     'librefinance:saasWorkspace#index' => 'CurrencyManagedWorkspaceList',
     'librefinance:account#index' => 'CurrencyAccountList',
+    'librefinance:account#previewTemplate' => 'AccountTemplatePreview',
     'librefinance:journal#create' => 'JournalPosted',
     'librefinance:ai#preview' => 'AiPreview',
     'librefinance:ai#analyze' => 'AiTaskQueued',
@@ -876,6 +911,16 @@ foreach ($apps as $app) {
                 '422' => ['description' => 'Invalid business inputs'],
             ],
         ];
+        if (in_array($key, [
+            'librefinance:account#setKind',
+            'librefinance:account#move',
+            'librefinance:account#templates',
+            'librefinance:account#previewTemplate',
+            'librefinance:account#applyTemplate',
+        ], true)) {
+            // The controllers declare 401 and ApiController maps authentication_required to it.
+            $operation['responses']['401'] = ['description' => 'Authentication required'];
+        }
         if (in_array($key, ['librefinance:report#generalLedger', 'librefinance:report#generalLedgerExport'], true)) {
             $operation['responses']['429'] = [
                 'description' => 'Workspace ledger query budget exhausted; retry without changing snapshot or cursor',
@@ -884,6 +929,16 @@ foreach ($apps as $app) {
         }
         if ($body !== null) {
             $fields = $parse($body);
+            if (in_array($key, [
+                'librefinance:account#create',
+                'librefinance:account#setKind',
+                'librefinance:account#update',
+            ], true) && isset($fields['properties']['kind'])) {
+                // Account kind only: other `kind` fields (space, contact, item...) are untouched.
+                // Combined updates keep null valid (null leaves the kind unchanged).
+                $nullable = is_array($fields['properties']['kind']['type'] ?? null);
+                $fields['properties']['kind']['enum'] = $nullable ? ['leaf', 'group', null] : ['leaf', 'group'];
+            }
             $operation['requestBody'] = [
                 'required' => $key !== 'librefinance:invoice#issue',
                 'content' => ['application/json' => [

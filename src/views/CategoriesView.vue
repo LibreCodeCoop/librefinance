@@ -48,9 +48,11 @@ const accountsForKind = computed(() => [{value:0,label:t('librefinance', 'Inheri
   ...accounts.value.filter(a=>a.active && a.kind !== 'group' &&
     a.class===(categoryKind.value==='income'?'revenue':'expense'))
     .map(a=>({value:a.id,label:a.code+' · '+a.name}))])
+// Also validated on mount: an account retained by the workspace from an earlier visit may have
+// become a group or been disabled meanwhile. 0 (inherit from parent category) stays valid.
 watch(accountsForKind, options => {
   if (!options.some(option => String(option.value) === String(categoryAccountId.value))) categoryAccountId.value = null
-})
+}, { immediate: true })
 function edit(category) {
   editProblem.value = ''
   editForm.value = { id: category.id, name: category.name,
@@ -72,6 +74,8 @@ async function saveEdit() {
 }
 async function save() {
   if (!categoryCode.value.trim() || !categoryName.value.trim() || categoryAccountId.value === null || categoryAccountId.value === '') return
+  // The selected account must still be one of the current options at submit time.
+  if (!accountsForKind.value.some(option => String(option.value) === String(categoryAccountId.value))) return
   await createCategory()
   if (!w.error.value) dialog.value=false
 }

@@ -161,7 +161,7 @@ async function recordPayment() {
       <LfSelect id="lf-cash-bank" v-model="bankId"
         :label="t('librefinance', 'Bank or cash account')" :options="bankOptions"
         :disabled="busy" />
-      <LfSelect v-if="!existing && (counterOptions.length>1 || (counterOptions.length === 1 && !counterId))"
+      <LfSelect v-if="!existing && counterOptions.length"
         id="lf-cash-counter" v-model="counterId" :label="t('librefinance', 'Movement type')"
         :options="counterOptions" :disabled="busy" />
       <LfSelect v-else-if="existing" id="lf-existing-journal" v-model="journalId"
