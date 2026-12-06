@@ -49,6 +49,14 @@ async function loadCreationPolicy() {
   } catch { canCreate.value = false }
 }
 const newColor = ref('#64748B')
+const newCurrency = ref('BRL')
+const currencyOptions = computed(() => (w.creatableCurrencies?.value ?? [])
+  .map(c => ({ value: c.code, label: c.code })))
+watch(currencyOptions, options => {
+  if (options.length && !options.some(o => o.value === newCurrency.value)) {
+    newCurrency.value = options[0].value
+  }
+}, { immediate: true })
 const editColor = ref('#64748B')
 const kinds = [
   { value: 'personal', label: t('librefinance', 'Personal or household') },
@@ -171,7 +179,7 @@ async function create() {
   problem.value = ''
   try {
     const created = await w.call('POST', '/api/spaces', {
-      name: newName.value.trim(), kind: submittedKind, currency: 'BRL',
+      name: newName.value.trim(), kind: submittedKind, currency: newCurrency.value,
       color: submittedKind === 'organization' ? '#64748B' : newColor.value,
     })
     const ownsCompletion = ownsView() && creating.value
@@ -356,6 +364,10 @@ async function create() {
         <NcTextField v-model="newName" :label="t('librefinance', 'Workspace name')" maxlength="150" required />
         <LfSelect id="lf-space-kind-new" v-model="newKind"
           :label="t('librefinance', 'Financial workspace type')" :options="kinds" />
+        <LfSelect v-if="currencyOptions.length" id="lf-space-currency-new" v-model="newCurrency"
+          :label="t('librefinance', 'Ledger currency')" :options="currencyOptions" />
+        <p v-if="currencyOptions.length" class="lf-muted">
+          {{ t('librefinance', 'The currency applies to every account and entry of this new workspace and cannot be changed later.') }}</p>
         <div v-if="newKind!=='organization'" class="lf-field"><span class="lf-field-label">{{ t('librefinance', 'Workspace identification color') }}</span>
           <NcColorPicker v-model="newColor">
             <NcButton variant="secondary" :aria-label="t('librefinance', 'Choose financial workspace color')">

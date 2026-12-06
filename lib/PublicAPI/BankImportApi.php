@@ -8,6 +8,7 @@ declare(strict_types=1);
 namespace OCA\LibreFinance\PublicAPI;
 
 use DomainException;
+use OCA\LibreFinance\Domain\Currency\CurrencyMetadata;
 use OCA\LibreFinance\PublicAPI\FinanceApi;
 use OCA\LibreFinance\Service\SaasPolicyRuntimeGate;
 use OCP\DB\QueryBuilder\IQueryBuilder;
@@ -136,6 +137,8 @@ final class BankImportApi {
             if ($accounts[$entry['accountId']] !== $entry['currency']) {
                 throw new DomainException('import_currency_mismatch');
             }
+            // Stored precision is authoritative; never assume base-100.
+            CurrencyMetadata::precision($entry['currency']);
         }
     }
 

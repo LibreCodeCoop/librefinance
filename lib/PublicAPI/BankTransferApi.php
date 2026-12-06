@@ -8,6 +8,7 @@ declare(strict_types=1);
 namespace OCA\LibreFinance\PublicAPI;
 
 use DomainException;
+use OCA\LibreFinance\Domain\Currency\CurrencyMetadata;
 use OCA\LibreFinance\PublicAPI\FinanceApi;
 use OCA\LibreFinance\Service\SaasPolicyRuntimeGate;
 use OCP\DB\QueryBuilder\IQueryBuilder;
@@ -196,6 +197,9 @@ final class BankTransferApi {
                 || $currencies[$row['toAccountId']] !== $row['currency']) {
                 throw new DomainException('transfer_currency_mismatch');
             }
+            // Amounts are exact minor units of this reviewed currency scale;
+            // a currency without stored precision is never guessed as base-100.
+            CurrencyMetadata::precision($row['currency']);
         }
     }
 

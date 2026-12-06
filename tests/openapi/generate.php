@@ -573,7 +573,7 @@ $spec = [
                     'reversedJournalId' => ['type' => ['integer', 'null'], 'minimum' => 1],
                     'date' => ['type' => 'string', 'format' => 'date'],
                     'memo' => ['type' => 'string'],
-                    'currency' => ['type' => 'string', 'const' => 'BRL'],
+                    'currency' => ['type' => 'string', 'enum' => ['BRL', 'JPY', 'KWD']],
                     'amountMinor' => ['$ref' => '#/components/schemas/GeneralLedgerMinor'],
                     'debitMinor' => ['type' => 'string', 'pattern' => '^(0|[1-9][0-9]*)$'],
                     'creditMinor' => ['type' => 'string', 'pattern' => '^(0|[1-9][0-9]*)$'],
@@ -593,12 +593,13 @@ $spec = [
                             'code' => ['type' => 'string'],
                             'name' => ['type' => 'string'],
                             'class' => ['type' => 'string'],
-                            'currency' => ['type' => 'string', 'const' => 'BRL'],
+                            'currency' => ['type' => 'string', 'enum' => ['BRL', 'JPY', 'KWD']],
                         ],
                         'required' => ['id', 'code', 'name', 'class', 'currency'],
                     ],
-                    'currency' => ['type' => 'string', 'const' => 'BRL'],
-                    'currencyPrecision' => ['type' => 'integer', 'const' => 2],
+                    // Creatable currencies and their registry precisions: BRL 2, JPY 0, KWD 3.
+                    'currency' => ['type' => 'string', 'enum' => ['BRL', 'JPY', 'KWD']],
+                    'currencyPrecision' => ['type' => 'integer', 'enum' => [0, 2, 3]],
                     'from' => ['type' => 'string', 'format' => 'date'],
                     'through' => ['type' => 'string', 'format' => 'date'],
                     'snapshot' => ['type' => 'string', 'pattern' => '^[a-f0-9]{64}$'],
@@ -615,6 +616,12 @@ $spec = [
                 ],
                 'required' => ['basis', 'account', 'currency', 'currencyPrecision', 'from', 'through',
                     'snapshot', 'openingMinor', 'closingMinor', 'pageOpeningMinor', 'rowCount', 'rows', 'nextCursor'],
+                // Each currency is paired with its registry precision.
+                'oneOf' => [
+                    ['properties' => ['currency' => ['const' => 'BRL'], 'currencyPrecision' => ['const' => 2]]],
+                    ['properties' => ['currency' => ['const' => 'JPY'], 'currencyPrecision' => ['const' => 0]]],
+                    ['properties' => ['currency' => ['const' => 'KWD'], 'currencyPrecision' => ['const' => 3]]],
+                ],
             ],
             'GeneralLedgerJournal' => [
                 'type' => 'object',

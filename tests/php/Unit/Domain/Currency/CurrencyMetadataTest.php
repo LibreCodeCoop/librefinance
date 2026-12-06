@@ -53,6 +53,30 @@ final class CurrencyMetadataTest extends TestCase {
         $this->assertSame($expected, CurrencyMetadata::supported());
     }
 
+    public function testCreatableCurrenciesAreAQualifiedSubsetOfTheRegistry(): void {
+        $this->assertSame(['BRL' => 2, 'JPY' => 0, 'KWD' => 3], CurrencyMetadata::creatable());
+        foreach (CurrencyMetadata::creatable() as $code => $precision) {
+            $this->assertSame($precision, CurrencyMetadata::precision($code));
+            $this->assertTrue(CurrencyMetadata::isCreatable($code));
+        }
+        $this->assertSame([
+            ['code' => 'BRL', 'precision' => 2],
+            ['code' => 'JPY', 'precision' => 0],
+            ['code' => 'KWD', 'precision' => 3],
+        ], CurrencyMetadata::creatableList());
+    }
+
+    #[DataProvider('unsupportedCurrenciesProvider')]
+    public function testMalformedCodesAreNeverCreatable(string $currency): void {
+        $this->assertFalse(CurrencyMetadata::isCreatable($currency));
+    }
+
+    public function testRegisteredButUnqualifiedCurrenciesAreNotCreatable(): void {
+        foreach (['USD', 'EUR', 'CLP', 'GBP'] as $code) {
+            $this->assertFalse(CurrencyMetadata::isCreatable($code));
+        }
+    }
+
     public static function unsupportedCurrenciesProvider(): array {
         return [
             'lowercase_usd' => ['usd'],

@@ -11,7 +11,7 @@ Todos os caminhos abaixo usam `/index.php/apps/librefinance/api`. Identidade é 
 `POST /spaces`: `{"name":"Tesouraria","kind":"collective","currency":"BRL"}`
 Resposta 201: `{"id":1,"name":"Tesouraria","kind":"collective","currency":"BRL","role":"owner"}`
 
-Tipos: personal, collective, organization. A criação continua restrita a BRL com duas casas decimais; não há ativação de novas moedas.
+Tipos: personal, collective, organization. A criação aceita apenas as moedas qualificadas pelo servidor (BRL com 2 casas, JPY com 0 e KWD com 3), anunciadas em `creatableCurrencies` (`[{"code":"BRL","precision":2},…]`) na resposta de `GET /spaces`; qualquer outro código, mesmo por requisição direta, retorna 422 `invalid_currency`. A mesma moeda e precisão são usadas pelas contas padrão e pelo caminho gerenciado `POST /saas/v1/environments/{environmentId}/workspaces`. A moeda de um livro existente nunca é alterada e transações com moedas mistas não são anunciadas.
 
 As listas `GET /spaces`, `GET /spaces/archived`,
 `GET /saas/v1/environments/{environmentId}/workspaces` e
@@ -163,6 +163,35 @@ não enviam `previewHash`; nesses casos aplica as validações e
 idempotência existentes sem exigir etapa anterior. A interface nativa
 exige confirmação após a prévia. Alterar arquivo, conta, formato ou
 gestão invalida a prévia visível.
+
+## Relatórios e snapshots de origem: moeda e escala
+
+`GET /spaces/{spaceId}/profit-loss`, `cash-flow`, `trial-balance` e
+`GET /spaces/{spaceId}/source-accounts` retornam a moeda armazenada e sua
+escala (`currencyPrecision`, com `currencyMetadataVersion`). Os valores
+`*Minor` são inteiros exatos em unidades menores da moeda do livro; BRL usa
+2 casas, JPY 0 e KWD 3. Em `trial-balance`, `currency`/`currencyPrecision`
+descrevem a conta e `balanceCurrency`/`balanceCurrencyPrecision` descrevem o
+saldo (soma dos lançamentos funcionais); nenhuma conversão é feita nem
+inferida e moedas distintas nunca são somadas. `currencyPrecision: null`
+significa escala desconhecida (moeda não reconhecida), nunca zero. Em
+`source-accounts`, `currencyScaleVerified` só é verdadeiro quando o snapshot
+está íntegro e a moeda de origem coincide com a da conta; os saldos de origem
+seguem diagnósticos (`balanceReconciled: false`). Sem conta de destino ou sem
+snapshot (`integrity: missing_target_or_snapshot`), escala e saldos são `null`
+e `currencyScaleVerified` é `false`; isso é distinto de saldo zero.
+
+Em `source-accounts`, o saldo do razão está na moeda funcional do espaço.
+`unreconciledDifferenceMinor` (saldo atual de origem menos saldo do razão) só
+é calculado quando `currencyScaleVerified` é verdadeiro e a moeda da conta é a
+moeda do espaço, em qualquer escala registrada (0, 2 ou 3). Para moedas
+distintas, não registradas ou evidência ausente, o valor é `null`; saldo zero
+no razão produz uma diferença real (inclusive `0`), nunca `null`.
+
+Operações ainda não qualificadas: consolidação multimoeda, conversão de moeda,
+ativação de espaços não-BRL, aplicação de pacotes financeiros históricos e
+novas demonstrações formais. A ativação é retida para combinações
+moeda/domínio não suportadas, e escala desconhecida é `null`, nunca zero.
 
 ## Razão contábil por conta
 

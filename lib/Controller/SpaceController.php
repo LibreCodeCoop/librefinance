@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace OCA\LibreFinance\Controller;
 use OCP\AppFramework\Http\Attribute\FrontpageRoute;
 
+use OCA\LibreFinance\Domain\Currency\CurrencyMetadata;
 use OCA\LibreFinance\ResponseDefinitions;
 use OCA\LibreFinance\Service\SpaceService;
 use OCP\AppFramework\Http;
@@ -48,7 +49,10 @@ final class SpaceController extends ApiController {
     #[\OCP\AppFramework\Http\Attribute\NoAdminRequired]
     #[FrontpageRoute(verb: 'GET', url: '/api/spaces')]
     public function index(): JSONResponse {
-        return $this->respond(fn() => ['spaces' => $this->spaces->list()]);
+        return $this->respond(fn() => [
+            'spaces' => $this->spaces->list(),
+            'creatableCurrencies' => CurrencyMetadata::creatableList(),
+        ]);
     }
 
     /**
@@ -56,7 +60,7 @@ final class SpaceController extends ApiController {
      *
      * @param string $name Workspace name, 1 to 150 characters
      * @param string $kind Workspace kind: personal, collective or organization
-     * @param string $currency Currency code; only BRL is supported
+     * @param string $currency Currency code; must be one of the creatableCurrencies listed by the workspace list (BRL, JPY, KWD)
      * @param string $color Accent colour as #RRGGBB
      * @return JSONResponse<Http::STATUS_CREATED, LibreFinanceSpaceCreated, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *

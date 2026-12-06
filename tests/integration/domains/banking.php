@@ -5,6 +5,10 @@
  */
 declare(strict_types=1);
 
+// Bootstrap the installed server before the harness prints anything: Nextcloud
+// rejects a config.php read when output has already been emitted. The in-process
+// non-BRL bank fixtures near the end of this file need it.
+require_once dirname(__DIR__, 5) . '/lib/base.php';
 require_once dirname(__DIR__) . '/TestHarness.php';
 
 use LibreFinance\Tests\Integration\TestHarness;
@@ -410,4 +414,242 @@ $t->checkModule('different evidence under equivalent absent IDs is diagnosed bef
     $previewPath, $different, 200, static fn(array $v): bool => $expectedNew
         ? $v['ready'] && $v['counts']['new'] === 2
         : !$v['ready'] && $v['previewHash'] === null && $v['rows'][1]['classification'] === 'conflicting');
+// Stored-precision contract: BRL keeps exactly two decimals, extra scale and
+// overflow are rejected, and evidence never creates a posting.
+$scaleDayPath = $base . '/transactions?from=2026-11-26&through=2026-11-26';
+$scaleDayBefore = $t->checkModule('capture existing statement rows for the scale day', $a, $app, 'GET',
+    $scaleDayPath, null, 200, static fn(array $v): bool => is_array($v['transactions']));
+$scaleCsv = static fn(string $amount): array => ['bankAccountId' => $bankId,
+    'csv' => "id,date,amount,description\nscale-$tag,2026-11-26,$amount,Synthetic scale row\n"];
+$t->checkModule('preview exposes reviewed currency precision', $a, $app, 'POST', $previewPath,
+    $scaleCsv('12.34'), 200, static fn(array $v): bool => $v['ready'] === true
+        && $v['currency'] === 'BRL' && $v['currencyPrecision'] === 2
+        && array_column($v['rows'], 'amountMinor') === [1234] && $v['postingCreated'] === false);
+$t->checkModule('three-decimal CSV amount is rejected for a two-decimal account', $a, $app, 'POST',
+    $previewPath, $scaleCsv('12.345'), 200, static fn(array $v): bool => !$v['ready']
+        && $v['previewHash'] === null && $v['fileError']['code'] === 'invalid_csv_amount');
+$t->checkModule('three-decimal CSV amount cannot be imported directly', $a, $app, 'POST',
+    $base . '/imports', $scaleCsv('12.345'), 422,
+    static fn(array $v): bool => $v['error'] === 'invalid_csv_amount');
+$t->checkModule('overflowing CSV amount is rejected', $a, $app, 'POST', $previewPath,
+    $scaleCsv('100000000000.00'), 200, static fn(array $v): bool => !$v['ready']
+        && $v['fileError']['code'] === 'invalid_csv_amount');
+$t->checkModule('three-decimal OFX amount is rejected for a two-decimal account', $a, $app, 'POST',
+    $previewPath, array_replace($ofxPayload, ['ofx' => str_replace('-9.35', '-9.355', $ofx)]), 200,
+    static fn(array $v): bool => !$v['ready'] && $v['fileError']['code'] === 'invalid_ofx_amount');
+$t->checkModule('zero-scale OFX currency cannot be applied to a two-decimal account', $a, $app, 'POST',
+    $previewPath, array_replace($ofxPayload, ['ofx' => str_replace('<CURDEF>BRL', '<CURDEF>JPY', $ofx)]), 200,
+    static fn(array $v): bool => !$v['ready'] && $v['fileError']['classification'] === 'unsupported'
+        && $v['fileError']['code'] === 'bank_import_currency_mismatch');
+$t->checkModule('scale previews added no statement rows', $a, $app, 'GET', $scaleDayPath, null, 200,
+    static fn(array $v): bool => $v['transactions'] === $scaleDayBefore['transactions']
+        && count($v['transactions']) >= 1);
+$assertLedgerUnchanged('scale validation does not post');
+
+// Transfer contract over HTTP: same-currency exact minor units are staged as
+// pending evidence, overflow and currency mismatch are refused, and nothing posts.
+$xt = substr($tag, 0, 10);
+$xferSource = 'xfer-' . $xt;
+$xferAccounts = json_encode([
+    'format' => 'librefinance.normalized.v1',
+    'source' => ['system' => 'generic', 'companyId' => $xferSource],
+    'contacts' => [], 'categories' => [],
+    'accounts' => [
+        ['sourceId' => 'xfer-from', 'code' => 'XFA_' . $xt, 'name' => 'Synthetic transfer origin',
+            'kind' => 'bank', 'currency' => 'BRL', 'openingBalanceMinor' => 0,
+            'currentBalanceMinor' => 0, 'balanceAsOf' => '2026-11-20', 'bankName' => 'Synthetic Bank',
+            'number' => '00009999-01', 'enabled' => true],
+        ['sourceId' => 'xfer-to', 'code' => 'XFB_' . $xt, 'name' => 'Synthetic transfer destination',
+            'kind' => 'bank', 'currency' => 'BRL', 'openingBalanceMinor' => 0,
+            'currentBalanceMinor' => 0, 'balanceAsOf' => '2026-11-20', 'bankName' => 'Synthetic Bank',
+            'number' => '00009999-02', 'enabled' => true],
+    ],
+], JSON_THROW_ON_ERROR);
+$xferAccountPreview = $t->checkModule('transfer accounts preview', $a, 'librefinance', 'POST',
+    $base . '/preview', ['exportJson' => $xferAccounts], 200,
+    static fn(array $v): bool => $v['ready'] === true && $v['counts']['new'] === 2);
+$t->checkModule('transfer accounts imported', $a, 'librefinance', 'POST', $base . '/import',
+    ['exportJson' => $xferAccounts, 'previewHash' => $xferAccountPreview['previewHash'], 'confirmed' => true],
+    200, static fn(array $v): bool => $v['created'] === 2);
+$xferLedgerBefore = $ledgerSnapshot();
+$xferBalancesBefore = $balanceSnapshot();
+$xferRow = ['sourceId' => 'xfer-1', 'fromAccountSourceId' => 'xfer-from', 'toAccountSourceId' => 'xfer-to',
+    'bookingDate' => '2026-11-20', 'amountMinor' => 123456, 'currency' => 'BRL',
+    'description' => 'Synthetic same-currency transfer'];
+$xferBatch = static fn(array $rows): string => json_encode([
+    'format' => 'librefinance.transfers.v1',
+    'source' => ['system' => 'generic', 'companyId' => $xferSource],
+    'transfers' => $rows,
+], JSON_THROW_ON_ERROR);
+$xferPreview = $t->checkModule('same-currency transfer preview is ready and non-posting', $a, 'librefinance',
+    'POST', $base . '/transfer-preview', ['exportJson' => $xferBatch([$xferRow])], 200,
+    static fn(array $v): bool => $v['ready'] === true && $v['counts']['new'] === 1
+        && $v['statementLegsCreated'] === 0 && $v['ledgerEntriesPosted'] === 0);
+$t->checkModule('overflowing transfer amount is refused', $a, 'librefinance', 'POST',
+    $base . '/transfer-preview', ['exportJson' => $xferBatch([array_replace($xferRow, ['amountMinor' => 9000000000001])])], 422);
+$t->checkModule('maximum transfer amount is accepted exactly', $a, 'librefinance', 'POST',
+    $base . '/transfer-preview', ['exportJson' => $xferBatch([array_replace($xferRow, ['amountMinor' => 9000000000000])])], 200,
+    static fn(array $v): bool => $v['ready'] === true);
+$t->checkModule('transfer currency mismatch is a visible conflict', $a, 'librefinance', 'POST',
+    $base . '/transfer-preview', ['exportJson' => $xferBatch([array_replace($xferRow, ['currency' => 'KWD'])])], 200,
+    static fn(array $v): bool => $v['ready'] === false
+        && $v['issues'][0]['reason'] === 'transfer_currency_mismatch');
+$t->checkModule('transfer evidence staged exactly as pending', $a, 'librefinance', 'POST',
+    $base . '/transfer-import', ['exportJson' => $xferBatch([$xferRow]),
+        'previewHash' => $xferPreview['previewHash'], 'confirmed' => true], 200,
+    static fn(array $v): bool => $v['created'] === 1 && $v['ledgerEntriesPosted'] === 0
+        && $v['statementLegsCreated'] === 0);
+$t->checkModule('native transfer keeps exact minor units and pending status', $a, $app, 'GET',
+    $base . '/transfers', null, 200, static fn(array $v): bool => count($v['transfers']) === 1
+        && $v['transfers'][0]['amountMinor'] === 123456 && $v['transfers'][0]['currency'] === 'BRL'
+        && $v['transfers'][0]['status'] === 'pending_source_match');
+$t->checkModule('transfer replay creates no duplicate', $a, 'librefinance', 'POST',
+    $base . '/transfer-import', ['exportJson' => $xferBatch([$xferRow]),
+        'previewHash' => $xferPreview['previewHash'], 'confirmed' => true], 200,
+    static fn(array $v): bool => $v['created'] === 0 && $v['skipped'] === 1);
+$t->checkModule('outsider cannot stage a transfer', $b, 'librefinance', 'POST',
+    $base . '/transfer-preview', ['exportJson' => $xferBatch([$xferRow])], 404);
+$t->record('transfer staging posts no journal or balance',
+    $ledgerSnapshot() === $xferLedgerBefore && $balanceSnapshot() === $xferBalancesBefore,
+    'exact journals and balances unchanged');
+
+// Zero- and three-decimal synthetic bank accounts. No HTTP route may create a
+// non-BRL account (that would activate foreign-currency books), so these two
+// fixtures are inserted in-process exactly like the typed-journal fixtures; the
+// statement cases below still run over real HTTP and the transfer cases call the
+// real BankTransferApi with a real authenticated session.
+$scaleDb = \OC::$server->get(\OCP\IDBConnection::class);
+$scaleWriter = \OC::$server->get(\OCA\LibreFinance\Service\WriteService::class);
+$scaleSession = \OC::$server->get(\OCP\IUserSession::class);
+$scaleSession->setUser(\OC::$server->get(\OCP\IUserManager::class)->get($a));
+$mkBank = static function (string $code, string $currency) use ($scaleWriter, $scaleDb, $spaceId): int {
+    $scaleWriter->insert('lf_accounts', ['space_id' => $spaceId, 'code' => $code,
+        'name' => 'Synthetic ' . $currency . ' bank ' . $code, 'class' => 'asset',
+        'currency' => $currency, 'is_bank' => 1, 'active' => 1]);
+    return (int)$scaleDb->lastInsertId('*PREFIX*lf_accounts');
+};
+$scaleAccounts = ['JPY' => [$mkBank('BJ1', 'JPY'), $mkBank('BJ2', 'JPY')],
+    'KWD' => [$mkBank('BK1', 'KWD'), $mkBank('BK2', 'KWD')]];
+$unknownScaleAccount = $mkBank('BU1', 'XXX');
+$scaleLedgerBefore = $ledgerSnapshot();
+$scaleBalancesBefore = $balanceSnapshot();
+$stmt = static fn(int $account, string $amount, string $id): array => ['bankAccountId' => $account,
+    'csv' => "id,date,amount,description\n$id-$tag,2026-11-29,$amount,Synthetic scale row\n"];
+$t->checkModule('unsupported historical account has null precision, no preview or rows', $a, $app, 'POST',
+    $previewPath, $stmt($unknownScaleAccount, '1', 'unknown-scale'), 200,
+    static fn(array $v): bool => $v['currency'] === 'XXX' && array_key_exists('currencyPrecision', $v)
+        && $v['currencyPrecision'] === null && $v['ready'] === false && $v['previewHash'] === null
+        && $v['counts'] === null && $v['rows'] === [] && $v['fileError']['code'] === 'unsupported_currency'
+        && $v['postingCreated'] === false);
+$t->checkModule('unsupported historical account cannot import statement directly', $a, $app, 'POST',
+    $base . '/imports', $stmt($unknownScaleAccount, '1', 'unknown-scale'), 422,
+    static fn(array $v): bool => $v['error'] === 'unsupported_currency');
+foreach (['JPY' => [0, '1234', 1234, '-500', -500, '12.5'], 'KWD' => [3, '12.345', 12345, '-0.5', -500, '12.3456']]
+    as $currency => [$precision, $good, $goodMinor, $negative, $negativeMinor, $bad]) {
+    $account = $scaleAccounts[$currency][0];
+    $csvPreview = $t->checkModule($currency . ' CSV preview uses stored precision ' . $precision, $a, $app, 'POST',
+        $previewPath, $stmt($account, $good, 'p'), 200, static fn(array $v): bool => $v['ready'] === true
+            && $v['currency'] === $currency && $v['currencyPrecision'] === $precision
+            && array_column($v['rows'], 'amountMinor') === [$goodMinor] && $v['postingCreated'] === false);
+    $t->checkModule($currency . ' CSV negative amount is exact signed minor units', $a, $app, 'POST', $previewPath,
+        $stmt($account, $negative, 'n'), 200, static fn(array $v): bool => $v['ready'] === true
+            && array_column($v['rows'], 'amountMinor') === [$negativeMinor]);
+    $t->checkModule($currency . ' CSV scale violation is rejected', $a, $app, 'POST', $previewPath,
+        $stmt($account, $bad, 'b'), 200, static fn(array $v): bool => !$v['ready']
+            && $v['previewHash'] === null && $v['fileError']['code'] === 'invalid_csv_amount');
+    $t->checkModule($currency . ' CSV scale violation cannot be imported directly', $a, $app, 'POST',
+        $base . '/imports', $stmt($account, $bad, 'b'), 422,
+        static fn(array $v): bool => $v['error'] === 'invalid_csv_amount');
+    $t->checkModule($currency . ' CSV overflow is rejected', $a, $app, 'POST', $previewPath,
+        $stmt($account, $currency === 'JPY' ? '9000000000001' : '9000000000.001', 'o'), 200,
+        static fn(array $v): bool => !$v['ready'] && $v['fileError']['code'] === 'invalid_csv_amount');
+    // Whole-unit amounts parse at every scale, so only the currency can differ.
+    $scaleOfx = str_replace(['-9.35', '15.50'], ['-935', '1550'], $ofx);
+    $t->checkModule($currency . ' OFX currency from another scale is a mismatch', $a, $app, 'POST', $previewPath,
+        ['bankAccountId' => $account, 'format' => 'ofx',
+            'ofx' => str_replace('<CURDEF>BRL', '<CURDEF>' . ($currency === 'JPY' ? 'KWD' : 'JPY'), $scaleOfx)], 200,
+        static fn(array $v): bool => !$v['ready'] && $v['fileError']['code'] === 'bank_import_currency_mismatch');
+    $t->checkModule($currency . ' BRL OFX cannot be applied to this account', $a, $app, 'POST', $previewPath,
+        ['bankAccountId' => $account, 'format' => 'ofx', 'ofx' => $scaleOfx], 200,
+        static fn(array $v): bool => !$v['ready'] && $v['fileError']['code'] === 'bank_import_currency_mismatch');
+    $t->checkModule($currency . ' CSV import stores exact minor units as pending evidence', $a, $app, 'POST',
+        $base . '/imports', $stmt($account, $good, 'p') + ['previewHash' => $csvPreview['previewHash']], 201,
+        static fn(array $v): bool => $v['imported'] === 1 && $v['currency'] === $currency);
+    $t->checkModule($currency . ' CSV replay creates no duplicate', $a, $app, 'POST', $base . '/imports',
+        $stmt($account, $good, 'p'), 201, static fn(array $v): bool => $v['imported'] === 0 && $v['skipped'] === 1);
+    $t->checkModule($currency . ' statement row is exact and pending', $a, $app, 'GET',
+        $base . '/transactions?bankAccountId=' . $account, null, 200, static fn(array $v): bool =>
+            count($v['transactions']) === 1 && $v['transactions'][0]['amount_minor'] === $goodMinor
+            && $v['transactions'][0]['status'] === 'pending');
+    $t->checkModule($currency . ' outsider cannot preview evidence', $b, $app, 'POST', $previewPath,
+        $stmt($account, $good, 'p'), 404);
+}
+$t->record('non-BRL statement evidence posts no journal or balance',
+    $ledgerSnapshot() === $scaleLedgerBefore && $balanceSnapshot() === $scaleBalancesBefore,
+    'exact journals and balances unchanged');
+
+// Same-currency transfers through the native transfer contract at each scale.
+$transferApi = \OC::$server->get(\OCA\LibreFinance\PublicAPI\BankTransferApi::class);
+$xferEvent = static fn(string $label, int $from, int $to, int $minor, string $currency): array => [
+    'externalId' => 'lfmt:' . hash('sha256', $label . $tag), 'fromAccountId' => $from, 'toAccountId' => $to,
+    'bookingDate' => '2026-11-29', 'amountMinor' => $minor, 'currency' => $currency,
+    'description' => 'Synthetic ' . $currency . ' transfer'];
+$refusal = static function (callable $call): ?string {
+    try {
+        $call();
+        return null;
+    } catch (\DomainException $e) {
+        return $e->getMessage();
+    }
+};
+$stage = static function (array $rows) use ($transferApi, $scaleDb, $spaceId): array {
+    $scaleDb->beginTransaction();
+    try {
+        $created = $transferApi->appendPending($spaceId, $rows);
+        $scaleDb->commit();
+        return $created;
+    } catch (\Throwable $e) {
+        $scaleDb->rollBack();
+        throw $e;
+    }
+};
+foreach (['JPY' => [0, 1234567], 'KWD' => [3, 1234567]] as $currency => [$precision, $minor]) {
+    [$from, $to] = $scaleAccounts[$currency];
+    $event = $xferEvent('ok-' . $currency, $from, $to, $minor, $currency);
+    $t->record($currency . ' transfer uses a reviewed ' . $precision . '-decimal currency',
+        $refusal(static fn() => $transferApi->inspect($spaceId, [$event])) === null, 'validated');
+    $created = $stage([$event]);
+    $stored = $transferApi->inspect($spaceId, [$event])[$event['externalId']] ?? null;
+    $t->record($currency . ' transfer evidence keeps exact minor units and pending status',
+        count($created) === 1 && $stored !== null && $stored['amountMinor'] === $minor
+        && $stored['currency'] === $currency && $stored['status'] === 'pending_source_match'
+        && $stored['fromAccountId'] === $from && $stored['toAccountId'] === $to,
+        'pending_source_match', $stored ?? []);
+    $t->record($currency . ' transfer replay is a collision, not a duplicate',
+        $refusal(static fn() => $stage([$event])) === 'transfer_import_collision', 'collision');
+    $t->record($currency . ' transfer overflow is refused',
+        $refusal(static fn() => $transferApi->inspect($spaceId,
+            [$xferEvent('big-' . $currency, $from, $to, 9000000000001, $currency)])) === 'invalid_transfer', 'invalid_transfer');
+    $t->record($currency . ' transfer maximum is accepted exactly',
+        $refusal(static fn() => $transferApi->inspect($spaceId,
+            [$xferEvent('max-' . $currency, $from, $to, 9000000000000, $currency)])) === null, 'accepted');
+    $other = $currency === 'JPY' ? 'KWD' : 'JPY';
+    $t->record($currency . ' transfer row currency mismatching its accounts is refused',
+        $refusal(static fn() => $transferApi->inspect($spaceId,
+            [$xferEvent('mm-' . $currency, $from, $to, $minor, $other)])) === 'transfer_currency_mismatch', 'mismatch');
+    $t->record($currency . ' transfer between different currencies is refused (no FX)',
+        $refusal(static fn() => $transferApi->inspect($spaceId,
+            [$xferEvent('fx-' . $currency, $from, $scaleAccounts[$other][0], $minor, $currency)]))
+            === 'transfer_currency_mismatch', 'mismatch');
+    $t->record($currency . ' unsupported currency never defaults to two decimals',
+        $refusal(static fn() => $transferApi->inspect($spaceId,
+            [$xferEvent('un-' . $currency, $from, $to, $minor, 'XXX')])) === 'transfer_currency_mismatch', 'refused');
+}
+$t->checkModule('non-BRL transfers list exact minor units, never posted', $a, $app, 'GET', $base . '/transfers',
+    null, 200, static fn(array $v): bool => count(array_filter($v['transfers'],
+        static fn(array $r): bool => $r['amountMinor'] === 1234567 && $r['ledgerEntriesPosted'] === 0
+            && $r['statementLegsCreated'] === 0 && $r['status'] === 'pending_source_match')) === 2);
+$t->record('non-BRL transfer staging posts no journal or balance',
+    $ledgerSnapshot() === $scaleLedgerBefore && $balanceSnapshot() === $scaleBalancesBefore,
+    'exact journals and balances unchanged');
 $t->finish();

@@ -813,6 +813,8 @@
     "Category color" : "Cor da categoria",
     "Choose category color" : "Escolher cor da categoria",
     "Select color" : "Selecionar cor",
+    "Ledger currency" : "Moeda do livro-razão",
+    "The currency applies to every account and entry of this new workspace and cannot be changed later." : "A moeda se aplica a todas as contas e lançamentos deste novo espaço de trabalho e não poderá ser alterada depois.",
     "Save category" : "Salvar categoria",
     "Edit category" : "Editar categoria",
     "Choose new category color" : "Escolher nova cor da categoria",

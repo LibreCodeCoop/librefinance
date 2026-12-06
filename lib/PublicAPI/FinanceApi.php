@@ -8,6 +8,7 @@ declare(strict_types=1);
 namespace OCA\LibreFinance\PublicAPI;
 
 use DomainException;
+use OCA\LibreFinance\Domain\Currency\CurrencyMetadata;
 use OCA\LibreFinance\Service\ModuleService;
 use OCA\LibreFinance\Service\JournalClaimService;
 use OCA\LibreFinance\Service\CatalogService;
@@ -375,7 +376,12 @@ final class FinanceApi {
         foreach ($q->executeQuery()->fetchAllAssociative() as $row) {
             $totals[(string)$row['class']] = (int)$row['total_minor'];
         }
+        $currency = $this->currency($spaceId, $moduleId);
+        $meta = CurrencyMetadata::readMetadata($currency);
         return ['from' => $from, 'through' => $through,
+            'currency' => $currency,
+            'currencyPrecision' => $meta['currencyPrecision'],
+            'currencyMetadataVersion' => $meta['currencyMetadataVersion'],
             'revenueMinor' => -$totals['revenue'],
             'expenseMinor' => $totals['expense'],
             'resultMinor' => -$totals['revenue'] - $totals['expense'],
@@ -466,9 +472,13 @@ final class FinanceApi {
             || ($total < 0 && $opening < PHP_INT_MIN - $total)) {
             throw new DomainException('money_overflow');
         }
+        $currency = $this->currency($spaceId, $moduleId);
+        $meta = CurrencyMetadata::readMetadata($currency);
         return [
             'from' => $from, 'through' => $through,
-            'currency' => $this->currency($spaceId, $moduleId),
+            'currency' => $currency,
+            'currencyPrecision' => $meta['currencyPrecision'],
+            'currencyMetadataVersion' => $meta['currencyMetadataVersion'],
             'bankAccountId' => $bankAccountId,
             'openingMinor' => $opening,
             'months' => $months,
@@ -522,9 +532,21 @@ final class FinanceApi {
         foreach ($qb->executeQuery()->fetchAllAssociative() as $v) {
             $balances[(int)$v['account_id']] = (int)$v['balance_minor'];
         }
+        // balanceMinor sums the posted FUNCTIONAL amounts, so it is always in
+        // the book currency, whatever the account's own unit is. The account's
+        // currency/precision describe the account; the balance* fields describe
+        // the amount. Neither is converted or assumed to be cents; null means
+        // unknown scale and is distinct from a zero balance.
+        $bookCurrency = $this->currency($spaceId, $moduleId);
+        $bookMeta = CurrencyMetadata::readMetadata($bookCurrency);
         foreach ($rows as &$account) {
             $account['id'] = (int)$account['id'];
             $account['balanceMinor'] = $balances[$account['id']] ?? 0;
+            $meta = CurrencyMetadata::readMetadata((string)$account['currency']);
+            $account['currencyPrecision'] = $meta['currencyPrecision'];
+            $account['currencyMetadataVersion'] = $meta['currencyMetadataVersion'];
+            $account['balanceCurrency'] = $bookCurrency;
+            $account['balanceCurrencyPrecision'] = $bookMeta['currencyPrecision'];
         }
         unset($account);
         return ['through' => $through, 'accounts' => $rows,
