@@ -193,5 +193,64 @@ assert.equal(ledger.properties.currency.type, 'string')
 assert.equal(ledger.properties.currencyPrecision.type, 'integer')
 assert.equal(ledger.properties.account.properties.currency.type, 'string')
 assert.equal(ledger.properties.rows.items.properties.currency.type, 'string')
+// Deliberate stale-spec self-test. It applies the same checks as the native
+// check (byte equality with the committed files and exact route-inventory
+// parity) to scratch copies, and proves mutated copies are rejected while
+// unmodified copies are accepted. Committed files are never written.
+{
+  const { mkdtempSync, rmSync, writeFileSync, readFileSync, copyFileSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const names = ['openapi.json', 'openapi-administration.json', 'openapi-full.json']
+  const verbs = ['get', 'post', 'put', 'patch', 'delete', 'head', 'options', 'trace']
+  const keysOf = document => Object.entries(document.paths).flatMap(([path, item]) =>
+    verbs.filter(verb => item[verb]).map(verb => verb.toUpperCase() + ' ' + path.replace(/^\/index\.php/, '')))
+  const expectedKeys = JSON.parse(readFileSync('tests/ci/routes-expected.json', 'utf8'))
+    .librefinance.filter(route => route.route !== 'librefinance.page.index')
+    .map(route => route.request + ' ' + route.path).sort()
+  // Returns the list of problems; empty means the copies are current.
+  const staleProblems = directory => {
+    const problems = []
+    for (const name of names) {
+      if (!readFileSync(join(directory, name)).equals(readFileSync(name))) {
+        problems.push(name + ': bytes differ from the generated specification')
+      }
+    }
+    const scoped = [...keysOf(JSON.parse(readFileSync(join(directory, names[0]), 'utf8'))),
+      ...keysOf(JSON.parse(readFileSync(join(directory, names[1]), 'utf8')))].sort()
+    if (JSON.stringify(scoped) !== JSON.stringify(expectedKeys)) problems.push('scoped route inventory mismatch')
+    if (JSON.stringify(keysOf(JSON.parse(readFileSync(join(directory, names[2]), 'utf8'))).sort())
+      !== JSON.stringify(expectedKeys)) problems.push('full route inventory mismatch')
+    return problems
+  }
+  const scratch = mkdtempSync(join(tmpdir(), 'librefinance-stale-'))
+  try {
+    for (const name of names) copyFileSync(name, join(scratch, name))
+    assert.deepEqual(staleProblems(scratch), [], 'unmodified copies are accepted')
+
+    // One operation removed from the full specification copy.
+    const fullPath = join(scratch, 'openapi-full.json')
+    const full = JSON.parse(readFileSync(fullPath, 'utf8'))
+    const [firstPath, firstItem] = Object.entries(full.paths)[0]
+    delete firstItem[verbs.find(verb => firstItem[verb])]
+    if (!verbs.some(verb => firstItem[verb])) delete full.paths[firstPath]
+    writeFileSync(fullPath, JSON.stringify(full, null, 2) + '\n')
+    const operationProblems = staleProblems(scratch)
+    assert(operationProblems.some(problem => problem.startsWith('openapi-full.json')), 'removed operation changes bytes')
+    assert(operationProblems.includes('full route inventory mismatch'), 'removed operation breaks inventory')
+    copyFileSync('openapi-full.json', fullPath)
+    assert.deepEqual(staleProblems(scratch), [], 'restored copy is accepted again')
+
+    // One byte changed in the default specification copy.
+    const standardPath = join(scratch, 'openapi.json')
+    const bytes = readFileSync(standardPath)
+    bytes[bytes.length - 1] = bytes[bytes.length - 1] === 0x0a ? 0x20 : 0x0a
+    writeFileSync(standardPath, bytes)
+    assert(staleProblems(scratch).some(problem => problem.startsWith('openapi.json:')), 'one changed byte is rejected')
+  } finally {
+    rmSync(scratch, { recursive: true, force: true })
+  }
+}
 console.log('Official OpenAPI 3.0.3 validated:', operations.length, 'operations across',
-  Object.keys(spec.paths).length, 'paths,', schemaChecks.length, 'typed output contracts')
+  Object.keys(spec.paths).length, 'paths,', schemaChecks.length, 'typed output contracts;',
+  'stale-spec negative self-test passed')

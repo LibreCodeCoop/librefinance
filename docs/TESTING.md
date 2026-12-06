@@ -323,9 +323,20 @@ composer openapi:check
 npm run test:openapi
 ```
 
-O gerador recusa rotas mutáveis novas sem contrato e o parser verifica o
-formato OpenAPI. Tipos genéricos de resposta serão refinados; não tratar
-quantidade de rotas como medida de maturidade.
+O `composer openapi:check` regenera os três arquivos com o openapi-extractor
+oficial travado, compara cada artefato byte a byte com o versionado e confere
+a paridade com o inventário de rotas de `tests/ci/routes-expected.json`
+(`page.index` é excluída explicitamente). Uma especificação desatualizada
+falha o CI obrigatório. A checagem de rotas instaladas separa as rotas do
+núcleo das de aplicativos opcionais, que têm contratos próprios.
+
+`npm run test:openapi` valida o formato com o parser e executa um autoteste
+negativo: copia os três JSONs para um diretório temporário, altera uma
+operação e um byte nas cópias e exige que a mesma comparação (bytes e
+inventário) rejeite as cópias alteradas e aceite as originais. O diretório é
+removido ao final e os arquivos versionados não são alterados. Nenhum
+resultado de execução é declarado aqui; ele vem do CI. Não tratar quantidade
+de rotas como medida de maturidade.
 
 ## Gates de entrega
 

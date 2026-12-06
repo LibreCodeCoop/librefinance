@@ -245,7 +245,8 @@ final class ImportService {
         string $mappingRevision = ''): array {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'imports.read');
         if ($cutoff !== '') {
-            $day = \DateTimeImmutable::createFromFormat('!Y-m-d', $cutoff);
+            $day = preg_match('/^\d{4}-\d{2}-\d{2}$/D', $cutoff) === 1
+                ? \DateTimeImmutable::createFromFormat('!Y-m-d', $cutoff) : false;
             if ($day === false || $day->format('Y-m-d') !== $cutoff) {
                 throw new DomainException('invalid_import_cutoff');
             }
@@ -338,7 +339,8 @@ final class ImportService {
                 $prior['payload_hash'] ?? null, $state, $reasons];
         }
         sort($revisionBasis);
-        $revision = hash('sha256', json_encode([$spaceId, $revisionBasis],
+        $revision = hash('sha256', json_encode([$spaceId,
+            $destinationCompanyId > 0 ? $destinationCompanyId : null, $revisionBasis],
             JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
         if ($mappingRevision !== '' && !hash_equals($revision, $mappingRevision)) {
             throw new DomainException('import_mapping_stale');

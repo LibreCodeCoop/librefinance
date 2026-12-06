@@ -83,7 +83,8 @@ coincident numeric ID. Each record reports `mapped`, `create_candidate`,
 are `preserveOnly` snapshots; unsupported resources (journals, documents,
 settlements, workforce, fiscal artifacts) are listed as `unavailable`, never
 omitted. The plan is bound to the immutable source content hash, a destination
-mapping revision and an optional cutoff; changed source, stale mapping,
+mapping revision (scoped to the workspace and the selected destination
+company) and an optional cutoff; changed source, stale mapping,
 duplicate identities and foreign destination references are rejected.
 
 Handoff: review the plan in the native mapping UI (not part of this change),

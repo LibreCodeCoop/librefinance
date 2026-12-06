@@ -1552,6 +1552,9 @@ $foreignCompany = $t->check('company in the foreign workspace', $b, 'POST',
 $ownCompany = $t->check('unrelated company in the selected workspace', $a, 'POST',
     $base . '/companies',
     ['legalName' => 'Synthetic unrelated entity', 'country' => 'PT', 'taxId' => null], 201);
+$otherSameSpaceCompany = $t->check('second company in the selected workspace', $a, 'POST',
+    $base . '/companies',
+    ['legalName' => 'Synthetic second entity', 'country' => 'PT', 'taxId' => null], 201);
 $t->checkModule('company id from another workspace is rejected as destination', $a, $app,
     'POST', $base . '/mapping-plan', ['exportJson' => $planJson,
         'destinationCompanyId' => (int)$foreignCompany['id']], 404,
@@ -1560,6 +1563,17 @@ $t->checkModule('control: a company of the selected workspace is accepted', $a, 
     'POST', $base . '/mapping-plan', ['exportJson' => $planJson,
         'destinationCompanyId' => (int)$ownCompany['id']], 200,
     static fn(array $v): bool => ($v['destination']['companyId'] ?? null) === (int)$ownCompany['id']);
+$t->checkModule('cutoff with a NUL byte is a 422 invalid_import_cutoff', $a, $app, 'POST',
+    $base . '/mapping-plan', ['exportJson' => $planJson, 'cutoff' => "2026-01-01\0"], 422,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'invalid_import_cutoff');
+$revPlan = $t->checkModule('plan for the unrelated company yields a revision', $a, $app,
+    'POST', $base . '/mapping-plan', ['exportJson' => $planJson,
+        'destinationCompanyId' => (int)$ownCompany['id']], 200);
+$t->checkModule('mapping revision is bound to the selected company', $a, $app, 'POST',
+    $base . '/mapping-plan', ['exportJson' => $planJson,
+        'destinationCompanyId' => (int)$otherSameSpaceCompany['id'],
+        'mappingRevision' => (string)($revPlan['mappingRevision'] ?? '')], 409,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'import_mapping_stale');
 
 $faSource = 'fa-' . $tag;
 $faFixture = [
