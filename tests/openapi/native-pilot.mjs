@@ -47,6 +47,12 @@ async function generateNative(version) {
     // projection of selected controllers. Output stays in scratch storage.
     execFileSync('php', ['vendor-bin/openapi-extractor/vendor/bin/generate-spec',
       '.', output, '--openapi-version', version], { stdio: 'inherit' })
+    if (version === '3.0.3') {
+      for (const name of ['openapi.json', 'openapi-administration.json', 'openapi-full.json']) {
+        assert(readFileSync(join(directory, name)).equals(readFileSync(name)),
+          name + ': generated specification is stale; run composer openapi')
+      }
+    }
     const standard = await Parser.validate(output)
     const administration = await Parser.validate(join(directory, 'openapi-administration.json'))
     const full = await Parser.validate(join(directory, 'openapi-full.json'))
@@ -59,15 +65,10 @@ async function generateNative(version) {
     rmSync(directory, { recursive: true, force: true })
   }
 }
-const native31 = await generateNative('3.1.0')
 const native30 = await generateNative('3.0.3')
-const legacySpec = JSON.parse(readFileSync('openapi.json', 'utf8'))
-assert.deepEqual(operationKeys(legacySpec, /^\/librefinance/).map(key =>
-  key.replace(' /api/', ' /apps/librefinance/api/')).sort(), expectedKeys, 'legacy and native route inventories agree')
-console.log('Strict native full application: ' + expectedKeys.length + ' operations in both dialects')
+console.log('Strict native full application: ' + expectedKeys.length + ' operations (OpenAPI 3.0.3)')
 {
-  const native = native31.standard
-  const legacy = JSON.parse(readFileSync('openapi.json', 'utf8'))
+  const native = native30.standard
   const routes = JSON.parse(readFileSync('tests/ci/routes-expected.json', 'utf8'))
     .librefinance.filter(route => route.route.startsWith('librefinance.ratehistory.'))
   const methods = ['get', 'post', 'put', 'patch', 'delete']
@@ -91,28 +92,27 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     const key = route.request + ' ' + route.path
     const op = operations.find(([name]) => name === key)[1]
     const action = route.route.split('.').at(-1)
-    const old = legacy.paths[route.path.replace(/^\/apps/, '')][route.request.toLowerCase()]
-    // The official extractor adds OCS-APIRequest; it is not silently
-    // treated as legacy parity. Pin this known difference until #188.
+    // Assert the actual native header and authentication conventions.
     const header = op.parameters.filter(p => p.in === 'header')
     assert.deepEqual(header.map(p => [p.name, p.required, p.schema.type]),
       [['OCS-APIRequest', true, 'boolean']], key)
-    assert(!old.parameters.some(p => p.in === 'header'), key)
     assert.deepEqual(op.security, [{ bearer_auth: [] }, { basic_auth: [] }], key)
-    assert.deepEqual(old.security, [{ NextcloudAppPassword: [] }], key)
     const contract = parameters => parameters.filter(p => p.in !== 'header')
       .map(p => [p.in + ':' + p.name, p.schema.type, Boolean(p.required)])
       .sort((a, b) => a[0].localeCompare(b[0]))
-    const expected = contract(old.parameters)
-    if (action === 'preview') {
-      const amount = expected.find(p => p[0] === 'query:sourceMinor')
-      assert.equal(amount[2], true)
-      amount[2] = false // PHP default; missing value is rejected by the HTTP service.
+    const parameters = {
+      index: [['path:spaceId', 'integer', true], ['query:afterId', 'integer', false],
+        ['query:sourceCurrency', 'string', false], ['query:targetCurrency', 'string', false],
+        ['query:asOf', 'string', false], ['query:sourceType', 'string', false]],
+      record: [['path:spaceId', 'integer', true]],
+      preview: [['path:spaceId', 'integer', true], ['path:rateId', 'integer', true],
+        ['query:sourceMinor', 'string', false], ['query:sourceCurrency', 'string', false],
+        ['query:targetCurrency', 'string', false], ['query:asOf', 'string', false],
+        ['query:sourceType', 'string', false]],
     }
+    const expected = parameters[action].sort((a, b) => a[0].localeCompare(b[0]))
     assert.deepEqual(contract(op.parameters), expected, key)
     assert.deepEqual(Object.keys(op.responses).sort(), ['200', '401', '403', '404', '409', '422'], key)
-    assert.deepEqual(Object.keys(old.responses).sort(),
-      [action === 'record' ? '201' : '200', '403', '404', '409', '422'], key)
     const schema = op.responses['200'].content['application/json'].schema
     assert.equal(schema.type, 'object', key)
     for (const field of responseFields[action]) {
@@ -120,11 +120,10 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     }
     if (action === 'record') {
       const body = op.requestBody.content['application/json'].schema
-      assert.deepEqual([...body.required].sort(),
-        [...old.requestBody.content['application/json'].schema.required].sort(), key)
+      const fields = ['sourceCurrency', 'targetCurrency', 'rate', 'effectiveOn', 'sourceType', 'sourceRef']
+      assert.deepEqual([...body.required].sort(), fields.sort(), key)
       assert.deepEqual(Object.fromEntries(Object.entries(body.properties).map(([name, p]) => [name, p.type])),
-        Object.fromEntries(Object.entries(old.requestBody.content['application/json'].schema.properties)
-          .map(([name, p]) => [name, p.type])), key)
+        Object.fromEntries(fields.map(name => [name, 'string'])), key)
       assert.equal(body.properties.rate.type, 'string')
     }
     if (action === 'preview') {
@@ -138,8 +137,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
 
 // Bank, report, saved-report, import and inventory contract checks (#186).
 {
-  const native = native31.standard
-  const legacy = JSON.parse(readFileSync('openapi.json', 'utf8'))
+  const native = native30.standard
   const prefixes = ['banking', 'import', 'inventory', 'report', 'savedreport']
     .map(name => 'librefinance.' + name + '.')
   const routes = JSON.parse(readFileSync('tests/ci/routes-expected.json', 'utf8'))
@@ -224,10 +222,6 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     const key = keyOf(route)
     const op = operations.get(key)
     const [success, errors, fields, parameters, body] = contracts[route.route]
-    // The complete legacy specification still describes this exact operation.
-    const old = legacy.paths[route.path.replace(/^\/apps/, '')]?.[route.request.toLowerCase()]
-    assert(old, key + ': legacy operation missing')
-    assert.deepEqual(old.security, [{ NextcloudAppPassword: [] }], key)
     // Known extractor convention, as in the rate-history pilot.
     const header = op.parameters.filter(p => p.in === 'header')
     assert.deepEqual(header.map(p => [p.name, p.required, p.schema.type]),
@@ -345,45 +339,9 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   const preview = schemaOf('POST ' + base + 'imports/preview')
   const precision = preview.properties.currencyPrecision
   assert(preview.required.includes('currencyPrecision'))
-  // The locked extractor emits `nullable: true` beside the type even in 3.1 mode, which is
-  // not 3.1 null support. The 3.1 null alternative is therefore not claimed here: the
-  // generated 3.1 schema is asserted unmodified, as an integer, and the null contract is
-  // asserted on the generated 3.0.3 schema below.
-  const types31 = Array.isArray(precision.type) ? precision.type : [precision.type]
-  assert(types31.includes('integer'), 'statement preview currencyPrecision is integer-typed in OpenAPI 3.1')
-  assert(!types31.includes('string'), 'a string precision does not conform')
-  // `nullable` is not OpenAPI 3.1 null support, so no 3.1 null claim is derived from it.
-  // Only a real `null` type member would be one; if the generated schema has it, it is
-  // still integer-typed (checked above). The null contract is asserted for 3.0.3 below.
-  // Real 3.1 null acceptance: a `null` member of a type array, or an anyOf/oneOf branch of
-  // type null. `nullable: true` is deliberately not counted.
-  const typeList = schema => (Array.isArray(schema.type) ? schema.type : [schema.type])
-  const branches31 = schema => [...(schema.anyOf ?? []), ...(schema.oneOf ?? [])]
-  const acceptsNull31 = schema => typeList(schema).includes('null')
-    || branches31(schema).some(branch => acceptsNull31(branch))
-  const hasType31 = (schema, type) => typeList(schema).includes(type)
-    || branches31(schema).some(branch => hasType31(branch, type))
-  assert(acceptsNull31({ type: ['integer', 'null'] }), 'self-check: type array accepts null')
-  assert(acceptsNull31({ anyOf: [{ type: 'integer' }, { type: 'null' }] }), 'self-check: anyOf null accepts null')
-  assert(!acceptsNull31({ type: 'integer', nullable: true }), 'self-check: nullable-only rejects null in 3.1')
-  assert(!acceptsNull31({ type: 'integer' }), 'self-check: bare integer rejects null in 3.1')
-  assert(hasType31(precision, 'integer') && !hasType31(precision, 'string'),
-    'statement preview currencyPrecision stays integer-typed: ' + JSON.stringify(precision))
-  // The 3.1 native pilot has not yet qualified null semantics. The
-  // extractor must not be required to preserve a known incompatible shape.
-  // The strict, actual 3.0.3 nullable field assertion below remains required.
-  if (!acceptsNull31(precision)) {
-    console.warn('UNPROVEN native OpenAPI 3.1: banking preview currencyPrecision does not accept null; native cutover requires extractor parity')
-  }
-  // The 3.0.3 dialect expresses the null contract with `nullable: true`.
-  const previewPath = Object.keys(native30.standard.paths)
-    .find(path => path.replace(/^\/index\.php/, '') === base + 'imports/preview')
-  const preview30 = native30.standard.paths[previewPath].post.responses['200']
-    .content['application/json'].schema
-  assert(preview30.required.includes('currencyPrecision'))
-  assert(preview30.properties.currencyPrecision.type === 'integer'
-    && preview30.properties.currencyPrecision.nullable === true,
-  'statement preview reports unknown historical currency precision as null in OpenAPI 3.0')
+  assert.equal(precision.type, 'integer')
+  assert.equal(precision.nullable, true,
+    'statement preview reports unknown historical currency precision as null')
   for (const name of ['GET ' + base + 'general-ledger', 'GET ' + base + 'general-ledger/export']) {
     const busy = operations.get(name).responses['429']
     assert.equal(busy.headers['Retry-After'].schema.type, 'string', name)
@@ -397,8 +355,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
 
 // Ledger, account and organizational dimension contract checks (#184, #167).
 {
-  const native = native31.full
-  const legacy = JSON.parse(readFileSync('openapi.json', 'utf8'))
+  const native = native30.full
   const allRoutes = JSON.parse(readFileSync('tests/ci/routes-expected.json', 'utf8')).librefinance
   const routes = allRoutes.filter(route => ledgerGroupPrefixes.some(prefix => route.route.startsWith(prefix)))
   const methods = ['get', 'post', 'put', 'patch', 'delete']
@@ -560,7 +517,6 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   assert.deepEqual(Object.keys(contracts).sort(), routes.map(route => route.route).sort())
 
   const sorted = list => [...list].sort((a, b) => a[0].localeCompare(b[0]))
-  let legacyCompared = 0
   for (const route of routes) {
     const key = keyOf(route)
     const op = operations.get(key)
@@ -623,15 +579,8 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
         }
       }
     }
-    // Compare with the complete legacy specification where it describes the
-    // operation; it is never modified here.
-    const old = legacy.paths[route.path.replace(/^\/apps/, '')]?.[route.request.toLowerCase()]
-    if (old) {
-      ++legacyCompared
-      assert(old.responses[success], key + ': legacy success status')
-      const legacyPath = old.parameters.filter(p => p.in === 'path').map(p => p.name).sort()
-      assert.deepEqual(op.parameters.filter(p => p.in === 'path').map(p => p.name).sort(), legacyPath, key)
-    }
+    const pathNames = [...route.path.matchAll(/\{([^}]+)\}/g)].map(m => m[1]).sort()
+    assert.deepEqual(op.parameters.filter(p => p.in === 'path').map(p => p.name).sort(), pathNames, key)
   }
 
   const schemaOf = (name, status = '200') =>
@@ -660,9 +609,9 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   assert(journal.required.includes('custom_fields'))
   const customVariants = [customFields, ...(customFields.oneOf ?? []), ...(customFields.anyOf ?? [])]
   assert(customVariants.some(sub => typeIs(sub, 'object')), 'custom_fields accepts a populated map')
-  assert(customVariants.some(sub => typeIs(sub, 'array') && (sub.maxItems === 0 || sub.items === undefined
-    || sub.items === false || Object.keys(sub.items).length === 0 || sub.items.not !== undefined)),
-  'custom_fields accepts the empty-array representation')
+  // OpenAPI 3.0.3 requires `items` on every array schema; the exact [] is kept in prose and HTTP tests.
+  assert(customVariants.some(sub => typeIs(sub, 'array') && sub.items !== undefined),
+    'custom_fields accepts the empty-array representation with a valid items schema')
   assert(allowsNull(schemaOf('GET ' + base + 'journals').properties.nextBeforeId))
   // Accounts: exact integer balance, nullable bank identifiers.
   const account = schemaOf('GET ' + base + 'accounts').properties.accounts.items
@@ -700,14 +649,13 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     assert(operations.get(name).responses['200'] && !operations.get(name).responses['201'], name)
   }
   console.log('Strict native OpenAPI ledger group: 20 account, journal, activity, movement, transfer and payment-method operations verified ('
-    + legacyCompared + ' compared with the legacy specification, ' + excluded.length + ' HTML route excluded)')
+    + excluded.length + ' HTML route excluded)')
 }
 
 // Workspace authority, catalogue, SaaS and governance contract checks (#187).
 {
-  const native = native31.standard
-  const admin = native31.administration
-  const legacy = JSON.parse(readFileSync('openapi.json', 'utf8'))
+  const native = native30.standard
+  const admin = native30.administration
   const routes = group187Routes
   const methods = ['get', 'post', 'put', 'patch', 'delete']
   const collect = spec => new Map(Object.entries(spec.paths).flatMap(([path, item]) =>
@@ -884,32 +832,6 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     const [success, errorText, fieldText, parameterText, bodyText] = contracts[route.route]
     const errors = list(errorText)
     const binary = fieldText === null
-    // The complete legacy specification still describes this exact operation.
-    const old = legacy.paths[route.path.replace(/^\/apps/, '')]?.[route.request.toLowerCase()]
-    assert(old, key + ': legacy operation missing')
-    // Evidence link, read and revoke pair Basic with the OCS-APIRequest header in one
-    // requirement and offer the browser-session request token as the separate alternative;
-    // the explicit evidence download offers Basic or the signed-in session cookie (no
-    // request token); every other operation keeps plain Basic.
-    const pairedHeader = ['librefinance.evidence.link', 'librefinance.evidence.read',
-      'librefinance.evidence.revoke'].includes(route.route)
-    const sessionDownload = route.route === 'librefinance.evidence.download'
-    assert.deepEqual(old.security, pairedHeader
-      ? [{ NextcloudAppPassword: [], OcsApiRequest: [] }]
-      : [{ NextcloudAppPassword: [] }], key)
-    // The browser-session flow (valid requesttoken, no Basic credentials) cannot be expressed as a
-    // security alternative without a cookie scheme, so it is prose-only; the prose must say so.
-    if (pairedHeader) {
-      assert(/requesttoken/.test(legacy.components.securitySchemes.OcsApiRequest.description)
-        && /signed-in browser session/.test(legacy.components.securitySchemes.OcsApiRequest.description)
-        && /signed-in browser session flows[^.]*outside this machine-readable contract/.test(legacy.info.description),
-      key + ': browser-session flow is described as prose-only')
-    }
-    // No cookie scheme is declared anywhere: cookie names are installation-specific.
-    assert(!JSON.stringify(legacy.components.securitySchemes).includes('"in":"cookie"'), key)
-    if (sessionDownload) {
-      assert(/cookie jar/.test(old.description), key + ': session authentication is described')
-    }
     // Known extractor convention, as in the previous groups.
     const header = (op.parameters ?? []).filter(p => p.in === 'header')
     // Binary logo reads are #[NoCSRFRequired] (plain browser image requests),
@@ -1042,8 +964,8 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   const customFields = body('POST ' + base + 'companies', '201').properties.custom_fields
   const customAlternatives = customFields.anyOf ?? customFields.oneOf ?? [customFields]
   assert(customAlternatives.some(schema => schema.type === 'object'), 'custom_fields accepts a map')
-  assert(customAlternatives.some(schema => schema.type === 'array' && schema.maxItems === 0),
-    'custom_fields accepts the empty list')
+  assert(customAlternatives.some(schema => schema.type === 'array' && schema.items !== undefined),
+    'custom_fields accepts the empty list with a valid items schema')
   assert(operations.get('PUT /apps/librefinance/api/saas/v1/admin/groups/{gid}/enablement').responses['409'])
   assert(operations.get('GET /apps/librefinance/api/saas/v1/policy-audit/environments/{environmentId}').responses['423'])
   assert(serialized(body('DELETE ' + base + 'companies/{companyId}/logo').properties.logoVersion).includes('null'))
@@ -1097,17 +1019,6 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     const full = (schema.anyOf ?? schema.oneOf).find(v => v.properties?.fileId)
     return full.properties.derivativeId
   })()
-  // OpenAPI 3.1 limit: the pinned extractor renders the same 3.0 `nullable` keyword in the 3.1
-  // document, so the 3.1 response schema is an inventory of operations, not a wire contract for a
-  // null derivativeId. The wire contract for both kinds is the legacy EvidenceLinked schema below.
-  const legacyLinked = legacy.components.schemas.EvidenceLinked
-  assert.equal(legacyLinked.oneOf.length, 2, 'legacy EvidenceLinked ties derivativeId to kind')
-  const [linkedOriginal, linkedDerivative] = legacyLinked.oneOf
-  assert.equal(linkedOriginal.properties.kind.const, 'original')
-  assert.equal(linkedOriginal.properties.derivativeId.type, 'null')
-  assert.equal(linkedDerivative.properties.kind.const, 'derivative')
-  assert.equal(linkedDerivative.properties.derivativeId.type, 'string')
-  assert.equal(linkedDerivative.properties.derivativeId.minLength, 1)
   assert.equal(derivative30.type, 'string', 'derivativeId is typed')
   assert.strictEqual(derivative30.nullable, true, 'derivativeId accepts null (original) and a string (derivative)')
   assert(!(evidenceBody.required ?? []).includes('derivativeId') === false, 'derivativeId is always present')
@@ -1128,9 +1039,8 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   const readRedacted = readVariants.find(v => v !== readFull)
   assert(readFull && readRedacted, 'read full and redacted variants')
   assert.deepEqual(enumOf(readRedacted.properties.status), ['unavailable'])
-  // Extractor limitation (documented in docs/OPENAPI.md): the native variant cannot be closed, so
-  // it is only checked structurally here; the closed legacy redacted schema (asserted below) is the
-  // instance-level guard.
+  // The extractor cannot close this shape. Installed HTTP tests verify that a
+  // real redacted response contains exactly the public fields and no file data.
   assert.deepEqual(Object.keys(readRedacted.properties).sort(),
     ['contractVersion', 'evidenceId', 'spaceId', 'state', 'status'])
   assert.deepEqual([...(readRedacted.required ?? [])].sort(),
@@ -1152,406 +1062,36 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   assert.deepEqual(enumOf(revoked.properties.state), ['revoked'])
   assert.deepEqual(enumOf(revoked.properties.status), ['unavailable'])
   assert(operations.get('GET /apps/librefinance/api/evidence/v1/spaces/{spaceId}/evidence/{evidenceId}/download').responses['409'])
-  // The legacy contract mirrors what the server accepts: only an original (no
-  // derivativeId) or a derivative (kind and derivativeId) link body validates, a
-  // binary 200 and a JSON 409 on download, and the subject pairing rule.
-  const legacyLink = legacy.paths['/librefinance/api/evidence/v1/spaces/{spaceId}/evidence'].post
-    .requestBody.content['application/json'].schema
-  assert.equal(legacyLink.oneOf.length, 2)
-  const [legacyOriginal, legacyDerivative] = legacyLink.oneOf
-  assert.deepEqual(legacyOriginal.properties.kind.enum, ['original'])
-  assert.equal(legacyOriginal.properties.derivativeId.type, 'null')
-  assert(!legacyOriginal.required.includes('derivativeId'))
-  assert.deepEqual(legacyDerivative.properties.kind.enum, ['derivative'])
-  assert(legacyDerivative.required.includes('kind') && legacyDerivative.required.includes('derivativeId'))
-  assert(legacyOriginal.required.includes('fileId') && legacyDerivative.required.includes('fileId'))
-  const legacyDownload = legacy.paths['/librefinance/api/evidence/v1/spaces/{spaceId}/evidence/{evidenceId}/download'].get
-  assert.deepEqual(Object.keys(legacyDownload.responses['200'].content), ['application/octet-stream'])
-  assert.deepEqual(legacyDownload.responses['200'].content['application/octet-stream'], {})
-  const cachePattern = new RegExp(legacyDownload.responses['200'].headers['Cache-Control'].schema.pattern)
-  assert(legacyDownload.responses['200'].headers['Cache-Control'].required === true, 'Cache-Control is required')
-  assert(cachePattern.test('private, no-store') && cachePattern.test('no-store, private')
-    && cachePattern.test('Private, No-Store')
-    && !cachePattern.test('private') && !cachePattern.test('no-store')
-    && !cachePattern.test('public, no-store') && !cachePattern.test('not-private, no-store')
-    && !cachePattern.test('private, example="x, no-store, y"')
-    && !cachePattern.test('no-store, example="private"'),
-  'Cache-Control accepts both directives in any order')
-  assert.deepEqual(legacyDownload.responses['200'].headers['X-Content-Type-Options'].schema.enum, ['nosniff'])
-  assert.equal(legacyDownload.responses['200'].headers['X-Content-Type-Options'].required, true,
-    'X-Content-Type-Options is required')
-  // The attachment disposition is part of both download contracts; the published one is required and constrained.
-  const nativeDownload200 = operations.get('GET /apps/librefinance/api/evidence/v1/spaces/{spaceId}/evidence/{evidenceId}/download').responses['200']
-  assert(nativeDownload200.headers && nativeDownload200.headers['Content-Disposition'], 'native download declares Content-Disposition')
-  const legacyDisposition = legacyDownload.responses['200'].headers['Content-Disposition']
-  assert(legacyDisposition, 'legacy download declares Content-Disposition')
-  assert.equal(legacyDisposition.required, true, 'legacy Content-Disposition is required')
-  assert.equal(legacyDisposition.schema.type, 'string')
-  const dispositionPattern = new RegExp(legacyDisposition.schema.pattern)
-  assert(dispositionPattern.test('attachment; filename="x"') && dispositionPattern.test('attachment')
-    && dispositionPattern.test('Attachment; filename=example.html') && dispositionPattern.test('ATTACHMENT ; filename="x"')
-    && !dispositionPattern.test('inline')
-    && !dispositionPattern.test('attachment-preview')
-    && !dispositionPattern.test('not-attachment')
-    && !dispositionPattern.test('inline; filename="attachment.txt"'), 'legacy Content-Disposition enforces attachment')
-  // The published schema carries the exact bounded token the server enforces.
-  for (const variant of [legacyOriginal, legacyDerivative]) {
-    for (const name of ['subjectType', 'subjectId']) {
-      assert.equal(variant.properties[name].pattern, '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$', name)
-      assert.deepEqual([variant.properties[name].minLength, variant.properties[name].maxLength], [1, 96], name)
-    }
-  }
-  assert.equal(legacyDerivative.properties.derivativeId.pattern, '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$')
-  // The derivative branch says what the value is: an active original's evidenceId in the same
-  // workspace and subject, not a file ID. The original branch keeps its null type (control).
-  // Asserted on the live native extraction (from the controller docblock), which does not depend on
-  // the committed legacy openapi.json being regenerated first.
-  const nativeLinkBody = native30.standard.paths['/index.php/apps/librefinance/api/evidence/v1/spaces/{spaceId}/evidence']
-    .post.requestBody.content['application/json'].schema
+  // Native source contract checks replace the retired legacy-schema assertions.
+  const evidencePath = '/apps/librefinance/api/evidence/v1/spaces/{spaceId}/evidence'
+  const nativeLink = operations.get('POST ' + evidencePath)
+  const nativeRead = operations.get('GET ' + evidencePath + '/{evidenceId}')
+  const nativeDownload = operations.get('GET ' + evidencePath + '/{evidenceId}/download')
+  const nativeLinkBody = nativeLink.requestBody.content['application/json'].schema
+  assert.deepEqual([...nativeLinkBody.required].sort(), ['fileId', 'subjectId', 'subjectType'])
+  assert.equal(nativeLinkBody.properties.fileId.type, 'integer')
+  assert.equal(nativeLinkBody.properties.subjectType.type, 'string')
+  assert.equal(nativeLinkBody.properties.subjectId.type, 'string')
   const derivativeNote = nativeLinkBody.properties.derivativeId.description ?? ''
   assert(/evidenceId/.test(derivativeNote) && /active original/.test(derivativeNote)
     && /same workspace/.test(derivativeNote) && /subjectType and subjectId/.test(derivativeNote)
-    && /not a file ID/.test(derivativeNote), 'derivative derivativeId description: ' + derivativeNote)
-  assert.deepEqual([...legacyOriginal.required].sort(), ['fileId', 'subjectId', 'subjectType'],
-    'original requires exactly fileId, subjectType and subjectId')
-  assert.deepEqual([...legacyDerivative.required].sort(),
-    ['derivativeId', 'fileId', 'kind', 'subjectId', 'subjectType'],
-    'derivative requires exactly the original fields plus kind and derivativeId')
-  // Exact required members of each published variant: the subject pair is always required,
-  // kind stays optional for the original, and the derivative requires kind and derivativeId.
-  for (const name of ['fileId', 'subjectType', 'subjectId']) {
-    assert(legacyOriginal.required.includes(name), 'original requires ' + name)
-    assert(legacyDerivative.required.includes(name), 'derivative requires ' + name)
-  }
-  assert(!legacyOriginal.required.includes('kind'), 'original keeps kind optional')
-  assert(legacyDerivative.required.includes('kind') && legacyDerivative.required.includes('derivativeId'),
-    'derivative requires kind and derivativeId')
-  // Unauthenticated rejection is documented for every evidence operation.
-  for (const path of ['/librefinance/api/evidence/v1/spaces/{spaceId}/evidence',
-    '/librefinance/api/evidence/v1/spaces/{spaceId}/evidence/{evidenceId}',
-    '/librefinance/api/evidence/v1/spaces/{spaceId}/evidence/{evidenceId}/revoke',
-    '/librefinance/api/evidence/v1/spaces/{spaceId}/evidence/{evidenceId}/download']) {
-    for (const operation of Object.values(legacy.paths[path])) {
-      assert(operation.responses['401'], path + ': legacy 401')
-      const unauthenticatedSchema = operation.responses['401'].content['application/json'].schema
-      // The enclosing schema carries no validation keyword besides oneOf (and annotations).
-      assert.deepEqual(Object.keys(unauthenticatedSchema).filter(k => !['oneOf', 'description', 'example'].includes(k)),
-        [], path + ': 401 enclosing schema only composes branches')
-      const unauthenticated = unauthenticatedSchema.oneOf
-      // Each expected single-field body must validate on its own against one published branch.
-      const acceptsBody = (schema, body) => schema.type === 'object'
-        && (schema.required ?? []).every(key => key in body)
-        && (schema.additionalProperties !== false
-          || Object.keys(body).every(key => schema.properties && key in schema.properties))
-        && Object.entries(body).every(([key, value]) => {
-          const property = schema.properties?.[key]
-          if (!property) return true
-          // No JSON Schema validator is a dependency here: the keywords the published 401 branches
-          // can use are checked explicitly, including the string constraints.
-          return (property.type === undefined || property.type === typeof value)
-            && (property.enum === undefined || property.enum.includes(value))
-            && (property.const === undefined || property.const === value)
-            && (typeof value !== 'string'
-              || ((property.minLength === undefined || [...value].length >= property.minLength)
-                && (property.maxLength === undefined || [...value].length <= property.maxLength)
-                && (property.pattern === undefined || new RegExp(property.pattern, 'u').test(value))))
-        })
-      // oneOf: each body must match exactly one branch, and no extra branch may exist.
-      assert.equal(unauthenticated.length, 2, path + ': 401 has exactly two branches')
-      // The restricted matcher below understands only these keywords; any object-level
-      // constraint it cannot evaluate (minProperties, not, allOf, ...) must fail here instead.
-      for (const branch of unauthenticated) {
-        assert.deepEqual(Object.keys(branch).filter(k => !['type', 'properties', 'required',
-          'additionalProperties', 'description'].includes(k)), [], path + ': 401 branch uses unsupported keywords')
-        assert.equal(branch.type, 'object', path + ': 401 branch is an object')
-        // Property schemas too: only keywords the matcher evaluates (or that are annotations).
-        for (const [name, property] of Object.entries(branch.properties ?? {})) {
-          assert.deepEqual(Object.keys(property).filter(k => !['type', 'enum', 'const', 'minLength',
-            'maxLength', 'pattern', 'description', 'example'].includes(k)), [],
-          path + ': 401 property ' + name + ' uses unsupported keywords')
-        }
-      }
-      const matches = body => unauthenticated.filter(s => acceptsBody(s, body)).length
-      assert.equal(matches({ message: 'Current user is not logged in' }), 1, path + ': 401 message body')
-      // The framework message is free text (a rejected login can answer an empty message).
-      assert.equal(matches({ message: '' }), 1, path + ': 401 empty message body')
-      const messageBranch = unauthenticated.find(s => s.properties && 'message' in s.properties)
-      assert(messageBranch, path + ': 401 message branch')
-      const messageProperty = messageBranch.properties.message
-      assert.deepEqual(Object.keys(messageBranch.properties), ['message'], path + ': 401 message branch declares only message')
-      assert.deepEqual(messageBranch.required, ['message'], path + ': 401 message branch requires exactly message')
-      assert.equal(messageProperty.type, 'string', path + ': 401 message is a string')
-      for (const keyword of ['enum', 'const', 'pattern', 'minLength', 'maxLength']) {
-        assert.equal(messageProperty[keyword], undefined, path + ': 401 message is unrestricted (' + keyword + ')')
-      }
-      const errorBranch = unauthenticated.find(s => s.properties && 'error' in s.properties)
-      assert(errorBranch, path + ': 401 controller branch')
-      assert.deepEqual(errorBranch.required, ['error'], path + ': 401 controller branch requires exactly error')
-      assert.deepEqual(Object.keys(errorBranch.properties), ['error'], path + ': 401 controller branch declares only error')
-      assert.deepEqual(errorBranch.properties.error.enum, ['authentication_required'],
-        path + ': 401 controller error is only authentication_required')
-      assert.equal(matches({}), 0, path + ': 401 empty body matches no branch')
-      assert.equal(matches({ error: 'other' }), 0, path + ': 401 other error code matches no branch')
-      assert.equal(matches({ error: 'authentication_required' }), 1, path + ': 401 error body')
-      assert.equal(matches({ message: 'Current user is not logged in', error: 'authentication_required' }), 0,
-        path + ': 401 mixed body matches no branch')
-      assert(unauthenticated.every(s => s.additionalProperties === false), path + ': 401 branches are closed')
-      const invalid = operation.responses['422'].content['application/json'].schema
-      assert.deepEqual(invalid.required, ['error'], path + ': 422 requires error')
-      assert.equal(invalid.additionalProperties, false)
-      const missing = operation.responses['404'].content['application/json'].schema
-      assert.deepEqual(missing.required, ['error'], path + ': 404 requires error')
-      assert(missing.properties.error.enum.includes('space_not_found')
-        && missing.properties.error.enum.includes('evidence_not_found'), path + ': 404 codes')
-      assert.equal(missing.properties.error.enum.includes('file_not_found'),
-        operation === legacy.paths[path].post && path.endsWith('/evidence'), path + ': file_not_found only on link')
-      assert(invalid.properties.error.enum.includes('invalid_evidence_reference')
-        && invalid.properties.error.enum.includes('invalid_request'), path + ': 422 codes')
-    }
-  }
-  // Lossless check on the raw text: a JavaScript Number cannot tell 2**63-1 from 2**63.
-  const rawLegacy = readFileSync('openapi.json', 'utf8')
-  // Scoped to the fileId schema objects only (flat objects): exactly the two link variants carry a
-  // maximum, and each carries the exact token with nothing appended and no larger literal.
-  const fileIdKey = /"fileId": ?\{/g
-  const exactMaximumToken = '9223372036854775807'
-  // Each site is located by its own schema path in the raw text: the two link request variants
-  // under the link path, and EvidenceLinked.properties.fileId (the response bound), so a bound
-  // removed in one place cannot be masked by the same bound on an unrelated fileId schema.
-  const linkPathStart = rawLegacy.indexOf('"/librefinance/api/evidence/v1/spaces/{spaceId}/evidence"')
-  assert(linkPathStart >= 0, 'link path is located in the raw text')
-  // The member's own value is delimited by brace matching (string-aware), so neither the order of
-  // the paths nor of the schemas in the document matters.
-  const objectAt = (text, keyStart) => {
-    // Start after the key's closing quote: a path key such as ".../{spaceId}/evidence" itself
-    // contains braces that must not be taken for the start of the member's object.
-    const open = text.indexOf('{', text.indexOf('":', keyStart))
-    let depth = 0
-    let inString = false
-    for (let i = open; i < text.length; i++) {
-      const ch = text[i]
-      if (inString) {
-        if (ch === '\\') i++
-        else if (ch === '"') inString = false
-      } else if (ch === '"') inString = true
-      else if (ch === '{') depth++
-      else if (ch === '}' && --depth === 0) return text.slice(open, i + 1)
-    }
-    throw new Error('unterminated object in openapi.json')
-  }
-  // The original numeric token of the member's own top-level "maximum", read from the parsed schema
-  // (JSON.parse source text access), so braces inside descriptions or examples cannot hide it and
-  // JavaScript number rounding cannot tell 2**63-1 from 2**63. Undefined when no maximum is declared.
-  // The whole document is parsed once with source text access; each fileId schema is then selected
-  // by its exact path (never by a text search), and only that property's own "maximum" token counts.
-  const maximumSources = new Map()
-  const losslessRoot = JSON.parse(rawLegacy, function (key, value, context) {
-    if (key === 'maximum' && typeof value === 'number') maximumSources.set(this, context.source)
-    return value
-  })
-  const linkSchema = losslessRoot.paths['/librefinance/api/evidence/v1/spaces/{spaceId}/evidence'].post
-    .requestBody.content['application/json'].schema
-  assert.equal(linkSchema.oneOf.length, 2, 'link request has the original and derivative variants')
-  const fileIdSites = {
-    'link original request': linkSchema.oneOf[0].properties.fileId,
-    'link derivative request': linkSchema.oneOf[1].properties.fileId,
-    'EvidenceLinked response': losslessRoot.components.schemas.EvidenceLinked.properties.fileId,
-  }
-  for (const [site, schema] of Object.entries(fileIdSites)) {
-    assert(schema !== undefined, site + ' fileId schema exists at its path')
-    assert.equal(maximumSources.get(schema), exactMaximumToken,
-      site + ' fileId maximum is exactly ' + exactMaximumToken)
-  }
-  assert(legacyOriginal.properties.fileId.maximum !== undefined
-    && legacyDerivative.properties.fileId.maximum !== undefined, 'both link variants declare the maximum')
-  assert.equal(legacyOriginal.properties.fileId.minimum, 1)
-  assert.equal(legacyDerivative.properties.fileId.minimum, 1)
-  // Exactly one optional query parameter per name, each with minLength 1, on read and download.
-  const assertSubjectParameters = (operation, label) => {
+    && /not a file ID/.test(derivativeNote), 'derivative identifier contract')
+  for (const operation of [nativeRead, nativeDownload]) {
     for (const name of ['subjectType', 'subjectId']) {
       const matches = operation.parameters.filter(p => p.name === name)
-      assert.equal(matches.length, 1, label + ': exactly one ' + name)
-      assert.equal(matches[0].in, 'query', label + ': ' + name + ' is a query parameter')
-      assert(!matches[0].required, label + ': ' + name + ' optional')
-      assert.equal(matches[0].schema.minLength, 1, label + ': ' + name + ' minLength 1')
-      assert(!('default' in matches[0].schema), label + ': ' + name + ' publishes no default')
+      assert.equal(matches.length, 1, name + ': exactly one parameter')
+      assert.equal(matches[0].in, 'query')
+      assert(!matches[0].required)
+      assert.equal(matches[0].schema.type, 'string')
     }
   }
-  assertSubjectParameters(legacyDownload, 'legacy download')
-  assertSubjectParameters(legacy.paths['/librefinance/api/evidence/v1/spaces/{spaceId}/evidence/{evidenceId}'].get,
-    'legacy read')
-  // Every legacy evidence operation documents the browser sign-in redirect next to 401.
-  // Revoke promises exactly a revoked reference.
-  for (const path of ['/librefinance/api/evidence/v1/spaces/{spaceId}/evidence',
-    '/librefinance/api/evidence/v1/spaces/{spaceId}/evidence/{evidenceId}',
-    '/librefinance/api/evidence/v1/spaces/{spaceId}/evidence/{evidenceId}/revoke',
-    '/librefinance/api/evidence/v1/spaces/{spaceId}/evidence/{evidenceId}/download']) {
-    for (const operation of Object.values(legacy.paths[path])) {
-      assert(operation.responses['303']?.headers?.Location && operation.responses['401'],
-        path + ': legacy documents 303 and 401')
-      assert(operation.responses['302']?.headers?.Location, path + ': legacy documents the same-site 302')
-    }
+  const nativeDownload200 = nativeDownload.responses['200']
+  for (const name of ['Cache-Control', 'Content-Disposition', 'X-Content-Type-Options']) {
+    assert(nativeDownload200.headers?.[name], 'download declares ' + name)
   }
-  const legacyRevokeRef = legacy.paths['/librefinance/api/evidence/v1/spaces/{spaceId}/evidence/{evidenceId}/revoke']
-    .post.responses['200'].content['application/json'].schema
-  const legacyRevoked = legacyRevokeRef.$ref
-    ? legacy.components.schemas[legacyRevokeRef.$ref.split('/').pop()] : legacyRevokeRef
-  assert.equal(legacyRevoked.properties.state.const, 'revoked', 'legacy revoke state is const revoked')
-  assert.equal(legacyRevoked.properties.status.const, 'unavailable', 'legacy revoke status is const unavailable')
-  assert.deepEqual([...legacyRevoked.required].sort(),
-    ['contractVersion', 'evidenceId', 'spaceId', 'state', 'status'])
-  // Legacy link 201 accepts the redacted core as well as the full reference.
-  const legacyLinkBody = legacy.paths['/librefinance/api/evidence/v1/spaces/{spaceId}/evidence'].post
-    .responses['201'].content['application/json'].schema
-  const resolveLegacy = schema => schema.$ref
-    ? legacy.components.schemas[schema.$ref.split('/').pop()] : schema
-  // Link 201 and read 200 both publish the full-or-redacted pair.
-  const legacyReadBody = legacy.paths['/librefinance/api/evidence/v1/spaces/{spaceId}/evidence/{evidenceId}'].get
-    .responses['200'].content['application/json'].schema
-  // Every declared constraint must agree on "unavailable" (JSON Schema applies const and enum
-  // together), and at least one of them must be declared.
-  const assertOnlyUnavailable = (schema, label) => {
-    assert(schema.const !== undefined || schema.enum !== undefined, label + ' declares const or enum')
-    // A declared type must be a string: a type integer with const "unavailable" matches no value.
-    if (schema.type !== undefined) assert.equal(schema.type, 'string', label + ' type')
-    if (schema.const !== undefined) assert.equal(schema.const, 'unavailable', label + ' const')
-    if (schema.enum !== undefined) assert.deepEqual(schema.enum, ['unavailable'], label + ' enum')
-    // Pin the allowed keywords: a pattern, negation or composition could reject "unavailable"
-    // while const/enum/type still look right. The instance "unavailable" must satisfy the schema.
-    const allowedKeywords = ['type', 'const', 'enum', 'description', 'title']
-    const extra = Object.keys(schema).filter(key => !allowedKeywords.includes(key))
-    assert.deepEqual(extra, [], label + ' has no further validation keywords')
-  }
-  const checkFullOrRedacted = (body, label) => {
-    // The response schema itself is a bare $ref (annotations aside): a sibling validation keyword
-    // such as not or minProperties would reject valid responses and is lost when the $ref is resolved.
-    assert.equal(body.$ref, '#/components/schemas/EvidenceReference', label + ' response is a $ref to EvidenceReference')
-    assert.deepEqual(Object.keys(body).filter(key => !['$ref', 'description', 'title', 'example'].includes(key)),
-      [], label + ' response has no validation keyword beside $ref')
-    // Each oneOf branch is a bare $ref (annotations aside): a sibling keyword such as not would be
-    // applied by a validator but is lost once the reference is resolved below.
-    for (const branch of resolveLegacy(body).oneOf ?? []) {
-      assert(branch.$ref, label + ' oneOf branch is a $ref')
-      assert.deepEqual(Object.keys(branch).filter(key => !['$ref', 'description', 'title', 'example'].includes(key)),
-        [], label + ' oneOf branch has no validation keyword beside $ref')
-    }
-    const variants = (resolveLegacy(body).oneOf ?? []).map(resolveLegacy)
-    assert.equal(variants.length, 2, label + ' has two variants')
-    assert(variants[0].required.includes('fileId') && variants[0].required.includes('sha256'), label + ' full variant')
-    // The full branch is the very EvidenceLinked schema checked above (not a look-alike object),
-    // and the redacted branch is EvidenceRedacted.
-    const branchRefs = (resolveLegacy(body).oneOf ?? []).map(branch => branch.$ref)
-    assert.deepEqual(branchRefs, ['#/components/schemas/EvidenceLinked', '#/components/schemas/EvidenceRedacted'],
-      label + ' branches resolve to EvidenceLinked and EvidenceRedacted')
-    assert.strictEqual(variants[0], legacyLinked, label + ' full branch is the checked EvidenceLinked schema')
-    assert.deepEqual([...variants[1].required].sort(),
-      ['contractVersion', 'evidenceId', 'spaceId', 'state', 'status'], label + ' redacted variant')
-    // The redacted branch of every operation: exact field set, closed, unavailable only.
-    const redacted = variants[1]
-    assert.equal(redacted.type, 'object', label + ' redacted branch is an object schema')
-    assert.deepEqual(Object.keys(redacted.properties).sort(),
-      ['contractVersion', 'evidenceId', 'spaceId', 'state', 'status'], label + ' redacted exact field set')
-    assert.equal(redacted.additionalProperties, false, label + ' redacted branch is closed')
-    // Instance-level check with a small validator that knows only the keywords used here (any other
-    // keyword, for example minProperties, fails closed): a real five-field redacted body must be
-    // accepted by exactly the redacted branch in both states, and an extra field must be rejected.
-    // Separate allowlists: an object-level const or enum is not evaluated by the object branch, so
-    // it must fail closed there instead of being tolerated because scalars may carry it.
-    const annotations = ['description', 'title', 'example']
-    const objectKeywords = ['type', 'properties', 'required', 'additionalProperties', ...annotations]
-    const scalarKeywords = ['type', 'const', 'enum', 'format', 'minimum', 'maximum', 'minLength', 'maxLength', ...annotations]
-    const accepts = (schema, value, path) => {
-      const allowed = schema.type === 'object' ? objectKeywords : scalarKeywords
-      const unknown = Object.keys(schema).filter(key => !allowed.includes(key))
-      assert.deepEqual(unknown, [], label + ' ' + path + ' uses only checkable keywords')
-      const schemaType = schema.type
-      if (schemaType === 'object') {
-        if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
-        for (const name of schema.required ?? []) if (!(name in value)) return false
-        for (const [name, member] of Object.entries(value)) {
-          if (schema.properties?.[name] !== undefined) {
-            if (!accepts(schema.properties[name], member, path + '.' + name)) return false
-          } else if (schema.additionalProperties === false) return false
-        }
-        return true
-      }
-      assert(schemaType === 'integer' || schemaType === 'string',
-        label + ' ' + path + ' declares an unsupported type ' + String(schemaType))
-      if (schemaType === 'integer' && !Number.isInteger(value)) return false
-      if (schemaType === 'string' && typeof value !== 'string') return false
-      if (schema.const !== undefined && value !== schema.const) return false
-      if (schema.enum !== undefined && !schema.enum.includes(value)) return false
-      if (schema.minimum !== undefined && value < schema.minimum) return false
-      if (schema.maximum !== undefined && value > schema.maximum) return false
-      if (typeof value === 'string' && ((schema.minLength !== undefined && value.length < schema.minLength)
-        || (schema.maxLength !== undefined && value.length > schema.maxLength))) return false
-      return true
-    }
-    // The enclosing wrapper must be a bare oneOf (annotations aside): a sibling validation keyword
-    // such as minProperties, required or not would reject a valid body while the branches look right.
-    const wrapper = resolveLegacy(body)
-    assert.deepEqual(Object.keys(wrapper).filter(key => !['oneOf', 'description', 'title', 'example'].includes(key)),
-      [], label + ' wrapper has no validation keyword beside oneOf')
-    for (const state of ['active', 'revoked']) {
-      const instance = { contractVersion: 1, spaceId: 1, evidenceId: 'ev-synthetic', state, status: 'unavailable' }
-      assert.equal(accepts(variants[1], instance, 'redacted'), true, label + ' accepts a redacted ' + state + ' body')
-      assert.equal(variants[0].required.every(name => name in instance), false,
-        label + ' full branch rejects the redacted body (its file fields are required)')
-      // Whole-schema evaluation: exactly one oneOf branch accepts the redacted body.
-      assert.equal([variants[0].required.every(name => name in instance), accepts(variants[1], instance, 'redacted')]
-        .filter(Boolean).length, 1, label + ' exactly one branch accepts the redacted ' + state + ' body')
-      assert.equal(accepts(variants[1], { ...instance, fileId: 1 }, 'redacted'), false,
-        label + ' rejects a redacted body with an extra field')
-    }
-    assert(!('fileId' in redacted.properties) && !('sha256' in redacted.properties), label + ' redacted has no file fields')
-    assertOnlyUnavailable(redacted.properties.status, label + ' redacted status')
-    // An active reference whose file the caller cannot read is redacted too: the branch must
-    // accept both active and revoked, and must not declare a state that excludes either.
-    const redactedState = redacted.properties.state
-    if (redactedState.const !== undefined) {
-      assert.fail(label + ' redacted state must not be a single const')
-    }
-    assert.deepEqual([...(redactedState.enum ?? [])].sort(), ['active', 'revoked'], label + ' redacted state accepts active and revoked')
-    if (redactedState.type !== undefined) assert.equal(redactedState.type, 'string', label + ' redacted state type')
-    // No further validation keyword (for example pattern "^revoked$") may reject either value.
-    assert.deepEqual(Object.keys(redactedState).filter(key => !['type', 'enum', 'description', 'title'].includes(key)),
-      [], label + ' redacted state has no further validation keywords')
-    return variants
-  }
-  checkFullOrRedacted(legacyReadBody, 'legacy read 200')
-  const legacyLinkVariants = checkFullOrRedacted(legacyLinkBody, 'legacy link 201')
-  const [legacyFull, legacyRedacted] = legacyLinkVariants
-  assert(!('fileId' in legacyRedacted.properties) && !('sha256' in legacyRedacted.properties))
-  // The redacted branch carries exactly the unavailable status (a committed link is never "available" here).
-  const redactedStatus = legacyRedacted.properties.status
-  assertOnlyUnavailable(redactedStatus, 'legacy redacted status permits exactly unavailable')
-  // Pin the exact public field set: an extra optional declared property must fail here.
-  const publicFields = ['contractVersion', 'evidenceId', 'spaceId', 'state', 'status']
-  assert.deepEqual(Object.keys(legacyRedacted.properties).sort(), publicFields, 'legacy redacted exact field set')
-  assert.deepEqual(Object.keys(legacyRevoked.properties).sort(), publicFields, 'legacy revoked exact field set')
-  // The native variants only list the redacted fields and stay open; the closed legacy schemas
-  // are the instance-level guard that no file-derived field can ride along.
-  assert.equal(legacyRedacted.type, 'object', 'legacy redacted schema is an object schema')
-  assert.equal(legacyRevoked.type, 'object', 'legacy revoked schema is an object schema')
-  assert.equal(legacyRedacted.additionalProperties, false, 'legacy redacted schema is closed')
-  assert.equal(legacyRevoked.additionalProperties, false, 'legacy revoked schema is closed')
-  const legacyDownload409 = legacyDownload.responses['409'].content['application/json'].schema
-  assert.equal(legacyDownload409.type, 'object', 'legacy download 409 is an object schema')
-  assert.deepEqual(legacyDownload409.required, ['error'])
-  assert.deepEqual(legacyDownload409.properties.error.enum, ['evidence_unavailable'], 'legacy download 409 code')
-  assert.equal(legacyDownload409.additionalProperties, false, 'legacy download 409 is closed')
-  // The legacy header parameter is documented as conditional on the authentication flow: the
-  // server accepts OCS-APIRequest or a valid requesttoken, so a schema must not require it.
-  for (const [route, verb] of [['', 'post'], ['/{evidenceId}', 'get'], ['/{evidenceId}/revoke', 'post']]) {
-    const header = legacy.paths['/librefinance/api/evidence/v1/spaces/{spaceId}/evidence' + route][verb]
-      .parameters.find(p => p.name === 'OCS-APIRequest')
-    assert.equal(header.required, false, route + ': OCS-APIRequest is not unconditionally required')
-    assert(/requesttoken/.test(header.description) && /app-password/.test(header.description), route)
-  }
-  for (const verb of ['read', 'download']) {
-    assert(legacy.paths['/librefinance/api/evidence/v1/spaces/{spaceId}/evidence/{evidenceId}' + (verb === 'read' ? '' : '/download')]
-      .get.description.includes('sending only one returns 422 invalid_evidence_reference'), verb)
-  }
+  // Limits the PHP service enforces but the pinned extractor cannot represent
+  // (closed shapes, conditional token/subject rules, framework redirects and
+  // exact numeric literals) are covered by installed HTTP/negative tests.
   console.log('Strict native OpenAPI group: 93 workspace, environment, catalogue, SaaS, governance, logo, evidence and search operations verified')
 }
 
@@ -1561,7 +1101,6 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   // The extractor emits `nullable: true` for nullable values. That keyword is only
   // valid in OpenAPI 3.0, so this group is extracted and asserted in that dialect.
   assert.equal(native.openapi, '3.0.3', 'invoicing group is extracted as OpenAPI 3.0.3')
-  const legacy = JSON.parse(readFileSync('openapi.json', 'utf8'))
   const prefixes = ['invoice', 'obligation', 'paymentworkflow', 'tax'].map(name => 'librefinance.' + name + '.')
   const routes = JSON.parse(readFileSync('tests/ci/routes-expected.json', 'utf8'))
     .librefinance.filter(route => prefixes.some(prefix => route.route.startsWith(prefix)))
@@ -1650,25 +1189,10 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     const key = keyOf(route)
     const op = operations.get(key)
     const [success, errors, fields, parameters, body] = contracts[route.route]
-    // The complete legacy specification still describes this exact operation,
-    // with the same request names.
-    // The origin-identity lookup is newer than the legacy specification, which
-    // is intentionally left untouched until cutover: native-only operation.
-    const nativeOnly = ['librefinance.invoice.originidentities',
-      'librefinance.invoice.recordoriginidentity'].includes(route.route)
-    const old = nativeOnly ? { parameters: op.parameters.filter(p => p.in !== 'header') }
-      : legacy.paths[route.path.replace(/^\/apps/, '')]?.[route.request.toLowerCase()]
-    assert(old, key + ': legacy operation missing')
-    if (!nativeOnly) {
-      assert.deepEqual(old.security, [{ NextcloudAppPassword: [] }], key)
-      assert(Object.keys(old.responses).includes(success), key + ': legacy ' + success)
-    }
     const header = op.parameters.filter(p => p.in === 'header')
     assert.deepEqual(header.map(p => [p.name, p.required, p.schema.type]),
       [['OCS-APIRequest', true, 'boolean']], key)
     assert.deepEqual(op.security, [{ bearer_auth: [] }, { basic_auth: [] }], key)
-    const names = list => list.filter(p => p.in !== 'header').map(p => p.in + ':' + p.name).sort()
-    assert.deepEqual(names(op.parameters), names(old.parameters ?? []), key + ': request names')
     assert.deepEqual(sorted(op.parameters.filter(p => p.in !== 'header')
       .map(p => [p.name, Boolean(p.required)])), sorted(parameters), key)
     for (const p of op.parameters.filter(p => p.in === 'path')) {
@@ -1680,10 +1204,6 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       const schema = op.requestBody.content['application/json'].schema
       assert.deepEqual(sorted(Object.keys(schema.properties).map(name =>
         [name, (schema.required ?? []).includes(name)])), sorted(body), key)
-      const legacyBody = old.requestBody?.content?.['application/json']?.schema?.properties
-      if (legacyBody) {
-        assert.deepEqual(Object.keys(schema.properties).sort(), Object.keys(legacyBody).sort(), key + ': body names')
-      }
     }
     // Declared statuses only; the extractor may add 401 for authenticated routes.
     const expected = new Set([success, ...errors])
@@ -1829,10 +1349,10 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   const lineInput = operations.get(post + 'invoices').requestBody.content['application/json'].schema.properties.lines.items.properties
   const samples = { taxRuleId: 7, taxRuleIds: [7, 8], discountMinor: 150 }
   for (const field of ['taxRuleId', 'taxRuleIds', 'discountMinor']) {
-    // The extractor rejects "nullable and not required" together, so the contract
-    // documents the key as optional only (checked below); omission is the documented
-    // way to leave it unset, although the server still tolerates an explicit null.
-    assert(!accepts(lineInput[field], null), 'line input ' + field + ' is optional, not nullable')
+    // An untaxed invoice line from the actual UI sends taxRuleId: null.
+    // The official extractor warns but preserves this valid optional nullable
+    // shape. Do not change the other two inputs in this focused correction.
+    assert.equal(accepts(lineInput[field], null), field === 'taxRuleId', 'line input ' + field + ' null contract')
     assert(accepts(lineInput[field], samples[field]), 'line input ' + field + ' accepts a valid value')
     assert(!accepts(lineInput[field], 'invalid'), 'line input ' + field + ' rejects an invalid value')
   }
@@ -1857,7 +1377,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
 }
 
 {
-  const native = native31.standard
+  const native = native30.standard
   const base = '/index.php/apps/librefinance/api/spaces/{spaceId}/'
   const jsonSchema = (path, method, status) => native.paths[path][method].responses[status].content['application/json'].schema
   const capabilities = jsonSchema(base + 'ai/capabilities', 'get', '200')
@@ -1887,6 +1407,18 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   assert(mcp.parameters.some(p => p.name === 'content-length'))
   assert(!mcp.responses['202'].content, 'MCP notifications have no response body')
   for (const status of ['200', '400', '403', '404', '413']) assert(mcp.responses[status].content['application/json'])
-  assert.deepEqual(jsonSchema('/index.php/apps/librefinance/api/mcp', 'post', '200').properties.jsonrpc.enum, ['2.0'])
+  const mcpOk = jsonSchema('/index.php/apps/librefinance/api/mcp', 'post', '200')
+  const mcpOkBranches = mcpOk.oneOf ?? mcpOk.anyOf
+  assert.equal(mcpOkBranches.length, 2, 'MCP 200 is exactly a result or an error message')
+  for (const branch of mcpOkBranches) assert.deepEqual(branch.properties.jsonrpc.enum, ['2.0'])
+  assert(mcpOkBranches.some(b => b.required.includes('result') && !b.required.includes('error')))
+  assert(mcpOkBranches.some(b => b.required.includes('error') && !b.required.includes('result')))
+  assert.deepEqual(jsonSchema('/index.php/apps/librefinance/api/mcp', 'post', '404').properties.jsonrpc.enum, ['2.0'])
+  assert.equal(mcp.requestBody.required, true, 'MCP request body is required')
+  const mcpRequest = mcp.requestBody.content['application/json'].schema
+  assert(mcpRequest.required.includes('jsonrpc') && mcpRequest.required.includes('method'),
+    'MCP request requires jsonrpc and method')
+  assert(!mcpRequest.required.includes('id') && !mcpRequest.required.includes('params'),
+    'MCP id and params stay optional')
   console.log('Strict native AI, reconciliation and MCP metadata verified; remaining schema-expression gaps are tracked in docs/OPENAPI.md')
 }

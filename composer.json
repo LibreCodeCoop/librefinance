@@ -31,8 +31,8 @@
   "scripts": {
     "lint": "find appinfo lib -type f -name '*.php' -print0 | xargs -0 -n 1 php -l",
     "test:unit": "vendor/bin/phpunit --configuration phpunit.xml --testsuite unit --no-coverage",
-    "openapi": "@php tests/openapi/generate.php",
-    "openapi:check": "@php tests/openapi/generate.php --check",
+    "openapi": "@php vendor-bin/openapi-extractor/vendor/bin/generate-spec . openapi.json --verbose",
+    "openapi:check": "node tests/openapi/native-pilot.mjs",
     "openapi:pilot": "node tests/openapi/native-pilot.mjs"
   },
   "extra": {

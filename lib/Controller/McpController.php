@@ -21,7 +21,10 @@ use OCP\IURLGenerator;
 use OCP\IRequest;
 
 /**
- * @psalm-import-type LibreFinanceMcpMessage from ResponseDefinitions
+ * @psalm-import-type LibreFinanceMcpResultMessage from ResponseDefinitions
+ * @psalm-import-type LibreFinanceMcpErrorMessage from ResponseDefinitions
+ * @psalm-import-type LibreFinanceMcpNullableIntegerId from ResponseDefinitions
+ * @psalm-import-type LibreFinanceMcpTransportError from ResponseDefinitions
  */
 final class McpController extends Controller {
     public function __construct(string $appName, IRequest $request,
@@ -35,12 +38,20 @@ final class McpController extends Controller {
      *
      * No public/shared-token route, no CSRF opt-out, no tool mutation and no external HTTP dependencies.
      *
-     * The JSON-RPC request message (jsonrpc, id, method, params) is read from
-     * the request parameters, so it is not a declared PHP parameter. The
-     * mcp-protocol-version header must equal 2025-06-18. The request is
-     * limited to 32768 bytes; these requirements are enforced by this controller.
+     * The mcp-protocol-version header is REQUIRED and must equal 2025-06-18;
+     * a request without it receives HTTP 400 with a null id. Requests
+     * are limited to 32768 bytes. The JSON-RPC service validates the raw
+     * values and preserves integer and string identifiers without coercion.
      *
-     * @return JSONResponse<Http::STATUS_OK|Http::STATUS_BAD_REQUEST|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_REQUEST_ENTITY_TOO_LARGE, LibreFinanceMcpMessage, array{}>|Response<Http::STATUS_ACCEPTED, array{}>
+     * @param mixed $jsonrpc JSON-RPC version; required, must be 2.0
+     * @psalm-param '2.0' $jsonrpc
+     * @param mixed $method JSON-RPC method; required
+     * @psalm-param string $method
+     * @param mixed $id Request identifier; omitted for notifications
+     * @psalm-param string|LibreFinanceMcpNullableIntegerId $id
+     * @param mixed $params Method-specific parameters
+     * @psalm-param object|null $params
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceMcpResultMessage|LibreFinanceMcpErrorMessage, array{}>|JSONResponse<Http::STATUS_NOT_FOUND, LibreFinanceMcpErrorMessage, array{}>|JSONResponse<Http::STATUS_BAD_REQUEST|Http::STATUS_FORBIDDEN|Http::STATUS_REQUEST_ENTITY_TOO_LARGE, LibreFinanceMcpTransportError, array{}>|Response<Http::STATUS_ACCEPTED, array{}>
      *
      * 200: JSON-RPC result, or a JSON-RPC error other than method-not-found
      * 202: Notification accepted, empty body
@@ -55,7 +66,7 @@ final class McpController extends Controller {
     #[RequestHeader(name: 'content-length', description: 'When supplied, must not exceed 32768 bytes')]
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'POST', url: '/api/mcp')]
-    public function handle(): Response {
+    public function handle(mixed $jsonrpc, mixed $method, mixed $id = null, mixed $params = null): Response {
         // This is not a browser CORS API. Never accept an unrelated Origin.
         $origin = $this->request->getHeader('origin');
         if (is_string($origin) && $origin !== '') {
@@ -82,13 +93,16 @@ final class McpController extends Controller {
             return new JSONResponse(['jsonrpc' => '2.0', 'id' => null,
                 'error' => ['code' => -32600, 'message' => 'Request too large']], 413);
         }
-        $decoded = $this->request->getParams();
-        $message = array_intersect_key($decoded,
-            array_flip(['jsonrpc', 'id', 'method', 'params']));
+        // Preserve the distinction between absent parameters and explicit null.
+        // The dispatcher supplies the original values because their PHP type is mixed.
+        $message = array_intersect_key(compact('jsonrpc', 'id', 'method', 'params'),
+            $this->request->getParams());
         if ($message === [] || strlen(json_encode($message, JSON_THROW_ON_ERROR)) > 32768) {
             return new JSONResponse(['jsonrpc' => '2.0', 'id' => null,
                 'error' => ['code' => -32600, 'message' => 'Invalid Request']], 400);
         }
+        // Preserve the existing initialization-notification acknowledgement,
+        // including legacy clients that omit or misstate the JSON-RPC version.
         if (($message['method'] ?? null) === 'notifications/initialized') {
             $response = new Response();
             $response->setStatus(202);

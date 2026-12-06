@@ -14,7 +14,7 @@ path = [
     "l10n/.gitkeep",
     "l10n/*.js",
     "l10n/*.json",
-    "openapi.json",
+    "openapi*.json",
     "package.json",
     "package-lock.json",
     "tests/acceptance/restricted-funding/workflow-cases.json",

@@ -20,7 +20,9 @@ use OCP\AppFramework\Http\Attribute\OpenAPI;
 
 /**
  * Explicit JSON administration surface. The service checks instance admin
- * for every operation; Nextcloud delegated group admins cannot call these.
+ * for the administration operations; Nextcloud delegated group admins cannot
+ * call these. The scoped workspace governance lookup instead requires the
+ * viewer role of that workspace.
  *
  * @psalm-import-type LibreFinanceError from ResponseDefinitions
  * @psalm-import-type LibreFinanceGovernanceCapabilities from ResponseDefinitions
@@ -235,7 +237,7 @@ final class GovernanceController extends ApiController {
      * @param string $name Workspace name, 1 to 150 characters
      * @param string $kind Workspace kind: personal, collective or organization
      * @param string $gid Nextcloud group identifier
-     * @param string $currency Currency code; only BRL is supported
+     * @param string $currency Currency code: BRL, JPY or KWD (default BRL)
      * @return JSONResponse<Http::STATUS_CREATED, LibreFinanceSpaceCreated, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 201: Workspace created

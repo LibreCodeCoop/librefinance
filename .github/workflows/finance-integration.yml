@@ -36,22 +36,21 @@ jobs:
           coverage: none
       - run: npm ci --include=dev
       - run: npm test
-      - run: python3 tests/ci/coverage-inventory.py
       - name: Verify CI timing diagnostics
         run: PYTHONDONTWRITEBYTECODE=1 python3 tests/ci/test-report-timing.py
       - name: Verify synthetic restricted-funding acceptance fixtures (not runtime)
         run: python3 tests/acceptance/restricted-funding/verify-fixtures.py
-      - run: php tests/openapi/generate.php --check
       - name: Install locked Nextcloud OpenAPI extractor
         run: composer install --working-dir=vendor-bin/openapi-extractor --no-interaction --prefer-dist --no-progress
-      - name: Verify strict native OpenAPI pilot
-        run: composer openapi:pilot
+      - name: Verify official OpenAPI artifacts and typed contracts
+        run: composer openapi:check
+      - run: python3 tests/ci/coverage-inventory.py
       - run: npm run test:openapi
       - run: npm run build
       - name: Verify generated assets stay outside Git
         run: |
           test -z "$(git ls-files -- js css)"
-          git diff --exit-code -- openapi.json
+          git diff --exit-code -- openapi.json openapi-administration.json openapi-full.json
       - name: Check optional Nextcloud Files and WebDAV compatibility
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -63,7 +62,7 @@ jobs:
         run: |
           npm run build
           make appstore
-          git diff --exit-code -- openapi.json
+          git diff --exit-code -- openapi.json openapi-administration.json openapi-full.json
       - name: Inspect application build metadata
         id: build_metadata
         uses: LibreCodeCoop/release-tool/actions/build-inspect@51355769089a6796c23d6c966108afbdaf858c32 # v0.12.0
