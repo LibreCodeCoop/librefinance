@@ -421,8 +421,22 @@ final class FiscalPeriodService {
             $lock->update('lf_fiscal_periods')->set('id', 'id')
                 ->where($lock->expr()->eq('space_id', $lock->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
                 ->andWhere($lock->expr()->lte('starts_on', $lock->createNamedParameter($date)))
-                ->andWhere($lock->expr()->gte('ends_on', $lock->createNamedParameter($date)))
-                ->executeStatement();
+                ->andWhere($lock->expr()->gte('ends_on', $lock->createNamedParameter($date)));
+            try {
+                $lock->executeStatement();
+            } catch (DatabaseException $e) {
+                // Same contract as AccountReferenceGuard: a stale SQLite read
+                // snapshot cannot be promoted to writer while another request
+                // holds the lock. Abort this transaction; the caller retries.
+                if (in_array($e->getReason(), [
+                    DatabaseException::REASON_DEADLOCK,
+                    DatabaseException::REASON_LOCK_WAIT_TIMEOUT,
+                ], true) || (str_contains(strtolower($e->getMessage()), 'database is locked')
+                    && str_contains(strtoupper($e->getMessage()), 'SQLSTATE[HY000]'))) {
+                    throw new DomainException('account_reference_busy', previous: $e);
+                }
+                throw $e;
+            }
         } else {
             $q->forUpdate();
         }
