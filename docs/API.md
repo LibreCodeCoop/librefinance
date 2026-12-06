@@ -150,6 +150,26 @@ idempotência existentes sem exigir etapa anterior. A interface nativa
 exige confirmação após a prévia. Alterar arquivo, conta, formato ou
 gestão invalida a prévia visível.
 
+## Plano de mapeamento de destino (somente leitura)
+
+`POST /spaces/{spaceId}/mapping-plan` (capacidade `imports.read`) recebe o
+mesmo `exportJson` normalizado da prévia e, opcionalmente, `cutoff`
+(`YYYY-MM-DD`), `destinationCompanyId` (empresa do próprio espaço),
+`sourceHash` e `mappingRevision` esperados. Para empresa, contatos, categorias
+e contas líquidas devolve, por registro, `state` (`mapped`, `create_candidate`,
+`conflict`, `missing_relation`, `unavailable`), `reasons`, `contentHash`,
+`destinationId` e `preserveOnly` (saldos de origem são só snapshot). A
+identidade vem apenas do mapeamento durável (sistema, empresa de origem, tipo e
+ID de origem), nunca de rótulo, código ou ID numérico coincidente. Recursos
+fora do planejador aparecem em `unavailableResources`; nada é omitido em
+silêncio. `sourceHash` (igual ao `previewHash`), `mappingRevision` e `cutoff`
+compõem `planHash`. Conteúdo de origem alterado responde 409
+`import_preview_changed`; mapeamento de destino desatualizado, 409
+`import_mapping_stale`; empresa de destino alheia, 404
+`destination_company_not_found`. Nada é gravado (`writes: false`). A
+aplicação continua em `POST /spaces/{spaceId}/import` com confirmação e
+`previewHash`; o `planHash` não autoriza aplicação.
+
 ## Relatórios e snapshots de origem: moeda e escala
 
 `GET /spaces/{spaceId}/profit-loss`, `cash-flow`, `trial-balance` e

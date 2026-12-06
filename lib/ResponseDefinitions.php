@@ -416,6 +416,33 @@ namespace OCA\LibreFinance;
  *     ready: bool,
  * }
  *
+ * @psalm-type LibreFinanceImportMappingRecord = array{
+ *     kind: string,
+ *     sourceId: string,
+ *     state: string,
+ *     contentHash: string,
+ *     destinationId: int|null,
+ *     reasons: list<string>,
+ *     preserveOnly: list<string>,
+ * }
+ *
+ * @psalm-type LibreFinanceImportMappingPlan = array{
+ *     format: string,
+ *     source: array{system: string, companyId: string},
+ *     destination: array{spaceId: int, companyId: int|null},
+ *     cutoff: string|null,
+ *     sourceHash: string,
+ *     mappingRevision: string,
+ *     planHash: string,
+ *     total: int,
+ *     counts: array{mapped: int, create_candidate: int, conflict: int, missing_relation: int, unavailable: int},
+ *     records: list<LibreFinanceImportMappingRecord>,
+ *     unavailableResources: list<array{resource: string, state: string, reason: string}>,
+ *     ready: bool,
+ *     writes: bool,
+ *     applyHandoff: string,
+ * }
+ *
  * @psalm-type LibreFinanceImportApplied = array{
  *     created: int,
  *     skipped: int,

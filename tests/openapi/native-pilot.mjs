@@ -151,7 +151,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       [method.toUpperCase() + ' ' + path.replace(/^\/index\.php/, ''), item[method]]))
     .filter(([key]) => bankKeys.has(key)))
   const keyOf = route => route.request + ' ' + route.path
-  assert.equal(routes.length, 22)
+  assert.equal(routes.length, 23)
   assert.deepEqual([...operations.keys()].sort(), routes.map(keyOf).sort())
 
   const base = '/apps/librefinance/api/spaces/{spaceId}/'
@@ -210,6 +210,11 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     'librefinance.import.preview': ['200', ['401', '403', '404', '422'],
       ['source', 'previewHash', 'total', 'counts', 'records', 'issues', 'ready'],
       [['spaceId', true]], [['exportJson', true]]],
+    'librefinance.import.plan': ['200', ['401', '403', '404', '409', '422'],
+      ['format', 'source', 'destination', 'cutoff', 'sourceHash', 'mappingRevision', 'planHash', 'total',
+        'counts', 'records', 'unavailableResources', 'ready', 'writes', 'applyHandoff'],
+      [['spaceId', true]], [['exportJson', true], ['cutoff', false], ['destinationCompanyId', false],
+        ['sourceHash', false], ['mappingRevision', false]]],
     'librefinance.import.apply': ['200', ['401', '403', '404', '409', '422'],
       ['created', 'skipped', 'total', 'sourceSystem', 'previewHash', 'complete'],
       [['spaceId', true]], [['exportJson', true], ['previewHash', true], ['confirmed', false]]],
