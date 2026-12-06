@@ -251,6 +251,12 @@ $reopenUrl = $periods . '/' . $febState['id'] . '/reopen';
 $t->check('close requires a reason', $a, 'POST', $closeUrl,
     ['expectedRevision' => $febState['revision'], 'reason' => '   '], 422,
     static fn(array $r): bool => $r === ['error' => 'invalid_fiscal_reason']);
+$t->check('close without a reason is a domain error', $a, 'POST', $closeUrl,
+    ['expectedRevision' => $febState['revision']], 422,
+    static fn(array $r): bool => $r === ['error' => 'invalid_fiscal_reason']);
+$t->check('close without a revision is a domain error', $a, 'POST', $closeUrl,
+    ['reason' => 'Synthetic missing revision'], 422,
+    static fn(array $r): bool => $r === ['error' => 'invalid_revision']);
 $t->check('stale revision cannot close', $a, 'POST', $closeUrl,
     ['expectedRevision' => $febState['revision'] + 1, 'reason' => 'Synthetic stale close'], 409,
     static fn(array $r): bool => $r === ['error' => 'revision_conflict']);

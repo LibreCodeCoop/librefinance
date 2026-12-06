@@ -30,6 +30,12 @@ todos os artefatos byte a byte e verifica a cobertura exata do inventário
 de rotas, além dos contratos de domínio. Não ignorar documentação ausente
 nem substituir a validação por um pós-processador.
 
+Verificação negativa de especificação desatualizada: npm run test:openapi
+copia os três arquivos para um diretório temporário, altera uma operação
+e um byte nas cópias e confirma que a comparação byte a byte e de inventário
+rejeita as cópias alteradas e aceita as originais. Os arquivos versionados
+não são modificados.
+
 ## Autenticação, autorização e tipos
 
 - As rotas usam o formato nativo Nextcloud /index.php/apps/librefinance/api/.
@@ -153,6 +159,14 @@ JSON do controller. Em redirecionamentos, confirmar a sessao e repetir
 a solicitacao original quando necessario, sem presumir que o POST
 foi executado. Ver docs/API.md para os detalhes de cada resposta.
 
+## Plano de mapeamento de importação
+
+A operação mapping-plan de ImportController (importação de origem) usa os
+tipos LibreFinanceImport* de lib/ResponseDefinitions.php e os atributos do
+controller como única fonte do contrato. É uma prévia sem escrita: não altera
+registros financeiros nem cadastros, e a aplicação confirmada continua sendo
+a operação import. Ver [mapeamento de migração](MIGRATION-MAPPING-V1.md).
+
 Ver [MCP e IA](MCP-AI.md), [contratos HTTP](API.md) e
 [testes](TESTING.md). Uma especificação válida isoladamente não
 comprova autorização nem equivalência contábil. As suítes de integração,
@@ -167,8 +181,11 @@ obrigatórios. Revisão defasada responde 409; a ausência de motivo ou de
 revisão responde 422. A reabertura nunca concede acesso adicional ao
 espaço. Um lançamento, estorno ou vínculo novo datado em período fechado
 responde 409 `fiscal_period_closed` nas rotas de lançamento e estorno
-(`JournalController`); as rotas de pagamento e de obrigação ainda
-respondem 422 com o mesmo código de erro. Contenção transitória no
+(`JournalController`) e também nas rotas de pagamento e de obrigação
+(mapa compartilhado de `ApiController`). `expectedRevision` e `reason`
+são anuláveis na assinatura apenas para que a omissão chegue ao serviço
+e responda 422 (`invalid_revision`, `invalid_fiscal_reason`), como nas
+rotas DELETE. Contenção transitória no
 fechamento ou na reabertura responde 409 `fiscal_period_busy`; repetir a
 requisição. Uma reexecução idêntica devolve o
 resultado anterior sem novo lançamento. Os tipos de resposta ficam em

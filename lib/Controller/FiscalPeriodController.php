@@ -24,6 +24,7 @@ use OCP\IRequest;
  * @psalm-import-type LibreFinanceError from ResponseDefinitions
  * @psalm-import-type LibreFinanceFiscalYearList from ResponseDefinitions
  * @psalm-import-type LibreFinanceFiscalYearResult from ResponseDefinitions
+ * @psalm-import-type LibreFinanceFiscalPeriodResult from ResponseDefinitions
  * @psalm-import-type LibreFinanceFiscalLookup from ResponseDefinitions
  * @psalm-import-type LibreFinanceFiscalYearDeleted from ResponseDefinitions
  */
@@ -297,7 +298,7 @@ final class FiscalPeriodController extends ApiController {
      * @param int $periodId Period identifier
      * @param int $expectedRevision Revision the client last read
      * @param string $reason Mandatory reason, 1 to 255 characters
-     * @return JSONResponse<Http::STATUS_OK, array<string, mixed>, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceFiscalPeriodResult, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 200: Closed period with actor, reason, revision and cutoff
      * 401: Authentication required
@@ -309,8 +310,9 @@ final class FiscalPeriodController extends ApiController {
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/fiscal-periods/{periodId}/close')]
-    public function closePeriod(int $spaceId, int $periodId, int $expectedRevision, string $reason): JSONResponse {
-        return $this->run(fn() => $this->periods->close($spaceId, $periodId, $expectedRevision, $reason));
+    public function closePeriod(int $spaceId, int $periodId, ?int $expectedRevision, ?string $reason): JSONResponse {
+        // Nullable only so an omitted field reaches the service and answers 422.
+        return $this->run(fn() => $this->periods->close($spaceId, $periodId, $expectedRevision ?? 0, $reason ?? ''));
     }
 
     /**
@@ -320,7 +322,7 @@ final class FiscalPeriodController extends ApiController {
      * @param int $periodId Period identifier
      * @param int $expectedRevision Revision the client last read
      * @param string $reason Mandatory reason, 1 to 255 characters
-     * @return JSONResponse<Http::STATUS_OK, array<string, mixed>, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceFiscalPeriodResult, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 200: Open period; no posted fact and no access grant changed
      * 401: Authentication required
@@ -332,7 +334,7 @@ final class FiscalPeriodController extends ApiController {
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/fiscal-periods/{periodId}/reopen')]
-    public function reopenPeriod(int $spaceId, int $periodId, int $expectedRevision, string $reason): JSONResponse {
-        return $this->run(fn() => $this->periods->reopen($spaceId, $periodId, $expectedRevision, $reason));
+    public function reopenPeriod(int $spaceId, int $periodId, ?int $expectedRevision, ?string $reason): JSONResponse {
+        return $this->run(fn() => $this->periods->reopen($spaceId, $periodId, $expectedRevision ?? 0, $reason ?? ''));
     }
 }

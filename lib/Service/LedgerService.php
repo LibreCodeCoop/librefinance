@@ -564,6 +564,18 @@ final class LedgerService {
             return ['id' => $id, 'replayed' => false];
         } catch (\Throwable $e) {
             $this->db->rollBack();
+            if ($e instanceof DomainException && $e->getMessage() === 'fiscal_period_closed') {
+                // An identical request may have committed after our replay
+                // lookup and before the period closed: a replay is never denied.
+                $existing = $this->findByKey($spaceId, $externalKey);
+                if ($existing !== null) {
+                    if ($existing['request_hash'] !== $hash
+                        && ($legacyHash === null || $existing['request_hash'] !== $legacyHash)) {
+                        throw new DomainException('idempotency_conflict');
+                    }
+                    return ['id' => (int)$existing['id'], 'replayed' => true];
+                }
+            }
             if ($e instanceof \OCP\DB\Exception) {
                 // When the same key is submitted concurrently on SQLite,
                 // one writer may observe the other as BUSY before the winner
@@ -617,6 +629,14 @@ final class LedgerService {
                 }
                 if ((!$sqlite && $reason === DatabaseException::REASON_LOCK_WAIT_TIMEOUT) || $lockRetries >= 19) {
                     throw new DomainException('concurrent_change', previous: $e);
+                }
+                ++$lockRetries;
+                usleep(30000);
+            } catch (DomainException $e) {
+                // The covering-period lock translates SQLite contention into
+                // account_reference_busy; retry it from a fresh transaction.
+                if ($e->getMessage() !== 'account_reference_busy' || $lockRetries >= 19) {
+                    throw $e;
                 }
                 ++$lockRetries;
                 usleep(30000);

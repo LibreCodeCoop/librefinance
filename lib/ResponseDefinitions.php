@@ -401,6 +401,33 @@ namespace OCA\LibreFinance;
  *     ready: bool,
  * }
  *
+ * @psalm-type LibreFinanceImportMappingRecord = array{
+ *     kind: string,
+ *     sourceId: string,
+ *     state: string,
+ *     contentHash: string,
+ *     destinationId: int|null,
+ *     reasons: list<string>,
+ *     preserveOnly: list<string>,
+ * }
+ *
+ * @psalm-type LibreFinanceImportMappingPlan = array{
+ *     format: string,
+ *     source: array{system: string, companyId: string},
+ *     destination: array{spaceId: int, companyId: int|null},
+ *     cutoff: string|null,
+ *     sourceHash: string,
+ *     mappingRevision: string,
+ *     planHash: string,
+ *     total: int,
+ *     counts: array{mapped: int, create_candidate: int, conflict: int, missing_relation: int, unavailable: int},
+ *     records: list<LibreFinanceImportMappingRecord>,
+ *     unavailableResources: list<array{resource: string, state: string, reason: string}>,
+ *     ready: bool,
+ *     writes: bool,
+ *     applyHandoff: string,
+ * }
+ *
  * @psalm-type LibreFinanceImportApplied = array{
  *     created: int,
  *     skipped: int,
@@ -1823,7 +1850,13 @@ namespace OCA\LibreFinance;
  *     label: string,
  *     startsOn: string,
  *     endsOn: string,
+ *     status: string,
  *     revision: int,
+ *     closedAt: ?int,
+ *     closedBy: ?string,
+ *     reason: ?string,
+ *     closeRevision: ?int,
+ *     cutoff: ?string,
  *     createdBy: string,
  *     createdAt: int,
  *     updatedBy: string,
@@ -1858,11 +1891,16 @@ namespace OCA\LibreFinance;
  *     year: LibreFinanceFiscalYear,
  * }
  *
+ * @psalm-type LibreFinanceFiscalPeriodResult = array{
+ *     year: LibreFinanceFiscalYear,
+ *     period: LibreFinanceFiscalPeriod,
+ * }
+ *
  * @psalm-type LibreFinanceFiscalLookup = array{
  *     contractVersion: int,
  *     date: string,
  *     year: ?array{id: int, spaceId: int, key: string, label: string, startsOn: string, endsOn: string, status: string, revision: int, createdBy: string, createdAt: int, updatedBy: string, updatedAt: int},
- *     period: ?array{id: int, spaceId: int, yearId: int, key: string, label: string, startsOn: string, endsOn: string, revision: int, createdBy: string, createdAt: int, updatedBy: string, updatedAt: int},
+ *     period: ?array{id: int, spaceId: int, yearId: int, key: string, label: string, startsOn: string, endsOn: string, status: string, revision: int, closedAt: ?int, closedBy: ?string, reason: ?string, closeRevision: ?int, cutoff: ?string, createdBy: string, createdAt: int, updatedBy: string, updatedAt: int},
  *     postingEnforcement: string,
  * }
  *

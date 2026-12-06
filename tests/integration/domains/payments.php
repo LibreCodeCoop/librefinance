@@ -82,7 +82,7 @@ $t->check('close the period containing the payment date', $a, 'POST',
     $base.'/fiscal-periods/'.$closePeriod['id'].'/close',
     ['expectedRevision'=>$closePeriod['revision'],'reason'=>'Synthetic payment close'], 200);
 $t->checkModule('a new receipt into the closed period is denied', $a, $app,
-    'POST', $path, array_replace($payment,['amountMinor'=>100,'operationKey'=>'workflow:closed:'.$tag]), 422,
+    'POST', $path, array_replace($payment,['amountMinor'=>100,'operationKey'=>'workflow:closed:'.$tag]), 409,
     static fn(array $r):bool=>($r['error']??null)==='fiscal_period_closed');
 $t->checkModule('exact receipt retry replays after closure', $a, $app,
     'POST', $path, $payment, 201,

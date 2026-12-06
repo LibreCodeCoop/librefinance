@@ -150,6 +150,26 @@ idempotência existentes sem exigir etapa anterior. A interface nativa
 exige confirmação após a prévia. Alterar arquivo, conta, formato ou
 gestão invalida a prévia visível.
 
+## Plano de mapeamento de destino (somente leitura)
+
+`POST /spaces/{spaceId}/mapping-plan` (capacidade `imports.read`) recebe o
+mesmo `exportJson` normalizado da prévia e, opcionalmente, `cutoff`
+(`YYYY-MM-DD`), `destinationCompanyId` (empresa do próprio espaço),
+`sourceHash` e `mappingRevision` esperados. Para empresa, contatos, categorias
+e contas líquidas devolve, por registro, `state` (`mapped`, `create_candidate`,
+`conflict`, `missing_relation`, `unavailable`), `reasons`, `contentHash`,
+`destinationId` e `preserveOnly` (saldos de origem são só snapshot). A
+identidade vem apenas do mapeamento durável (sistema, empresa de origem, tipo e
+ID de origem), nunca de rótulo, código ou ID numérico coincidente. Recursos
+fora do planejador aparecem em `unavailableResources`; nada é omitido em
+silêncio. `sourceHash` (igual ao `previewHash`), `mappingRevision` e `cutoff`
+compõem `planHash`. Conteúdo de origem alterado responde 409
+`import_preview_changed`; mapeamento de destino desatualizado, 409
+`import_mapping_stale`; empresa de destino alheia, 404
+`destination_company_not_found`. Nada é gravado (`writes: false`). A
+aplicação continua em `POST /spaces/{spaceId}/import` com confirmação e
+`previewHash`; o `planHash` não autoriza aplicação.
+
 ## Relatórios e snapshots de origem: moeda e escala
 
 `GET /spaces/{spaceId}/profit-loss`, `cash-flow`, `trial-balance` e
@@ -763,9 +783,14 @@ corrections as linked reversals or adjustments in an open period, reopen
 explicitly (with a reason) only when a historic fact must be added, and close
 again. Downstream apps call `FinanceApi::periodState(spaceId, moduleId, date)`
 (advisory; capability `ledger.post`) and must treat the core
-`fiscal_period_closed` (HTTP 409) as the authoritative answer. Other module
-REST controllers that do not refine the shared error map answer the same code
-with HTTP 422.
+`fiscal_period_closed` (HTTP 409, also through the shared error map of every
+controller deriving from `ApiController`) as the authoritative answer.
+Lock order, shared by every writer: covering period row, then accounts in
+ascending id order, then journal and claim rows. A module that reserves
+accounts and then claims a journal (for example an invoice allocation) calls
+`FinanceApi::lockJournalPeriod(spaceId, moduleId, journalId)` first, inside its
+transaction, so a concurrent close and a post or claim serialize instead of
+deadlocking.
 
 ### Native exchange-rate history
 

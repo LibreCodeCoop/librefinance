@@ -47,6 +47,29 @@ final class FinanceApi {
         $this->claims->claim($spaceId, $journalId, $moduleId, $reference);
     }
 
+    /**
+     * Take the lock of the fiscal period covering a posted journal's date.
+     * Callers that reserve accounts and then claim a journal call this FIRST,
+     * inside their open transaction, so they follow the one lock order shared
+     * with posting: period row, then accounts, then journal and claim rows.
+     * It decides nothing; claimJournal() still denies a new claim into a closed
+     * period. An unknown journal is left to the later checks.
+     */
+    public function lockJournalPeriod(int $spaceId, string $moduleId, int $journalId): void {
+        $this->requireModuleCapability($spaceId, $moduleId, 'ledger.post');
+        if (!$this->db->inTransaction()) {
+            throw new \LogicException('fiscal_period_lock_requires_transaction');
+        }
+        $q = $this->db->getQueryBuilder();
+        $q->select('effective_on')->from('lf_journals')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('id', $q->createNamedParameter($journalId, IQueryBuilder::PARAM_INT)));
+        $effectiveOn = $q->executeQuery()->fetchOne();
+        if ($effectiveOn !== false) {
+            $this->periods->lockPeriodClosed($spaceId, (string)$effectiveOn);
+        }
+    }
+
     /** Authorized, Nextcloud-native import targets for migration adapters. */
     /** Check a legal-identity collision in ONE authorized finance space. */
     public function importCompanyTaxIdInUse(int $spaceId, string $moduleId,

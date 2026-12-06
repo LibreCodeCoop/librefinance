@@ -732,6 +732,9 @@ final class InvoiceService {
             $amount=(int)$inv['paid_minor']+$amountMinor;
             if($amount>(int)$inv['total_minor']){throw new DomainException('invoice_overpayment');}
             $signed=$inv['kind']==='invoice'?$amountMinor:-$amountMinor;
+            // Lock order shared with posting: covering period first, then the
+            // bank account, then the journal and claim rows.
+            $this->finance->lockJournalPeriod($spaceId,self::MODULE,$journalId);
             $bankCurrencies=$this->finance->reserveBankAccountsForWrite($spaceId, self::MODULE, [$bankAccountId]);
             if(($bankCurrencies[$bankAccountId]??null)!==(string)$inv['currency']
                 ||(string)$inv['currency']!==$this->finance->currency($spaceId,self::MODULE)){

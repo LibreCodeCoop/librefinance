@@ -188,6 +188,32 @@ $payment=$t->check('post synthetic invoice bank deposit',$a,'POST',
 $t->checkModule('cannot allocate wrong amount',$a,$app,'POST',
     $base.'/invoices/'.$invoiceId.'/allocations',
     ['journalId'=>(int)$payment['id'],'bankAccountId'=>$chart['1000'],'amountMinor'=>11000],404);
+// Period closure (issue #166): an allocation takes the covering period lock
+// before the bank account reservation; a new allocation into a closed period
+// is denied atomically and leaves the invoice and receivable untouched.
+$closeYear=$t->check('define synthetic fiscal year for allocation closure',$a,'POST',$base.'/fiscal-years',
+    ['key'=>'fy-2026-inv','label'=>'Synthetic invoicing FY 2026','startsOn'=>'2026-01-01',
+        'endsOn'=>'2026-12-31'],201)['year'];
+$closeYear=$t->check('define its single period',$a,'POST',$base.'/fiscal-years/'.$closeYear['id'].'/periods',
+    ['key'=>'fy-2026-inv-p','label'=>'Synthetic invoicing 2026','startsOn'=>'2026-01-01',
+        'endsOn'=>'2026-12-31','expectedRevision'=>$closeYear['revision']],201)['year'];
+$closeYear=$t->check('prepare the year for closure',$a,'POST',$base.'/fiscal-years/'.$closeYear['id'].'/prepare',
+    ['expectedRevision'=>$closeYear['revision']],200)['year'];
+$closePeriod=$closeYear['periods'][0];
+$t->check('close the period containing the settlement',$a,'POST',
+    $base.'/fiscal-periods/'.$closePeriod['id'].'/close',
+    ['expectedRevision'=>$closePeriod['revision'],'reason'=>'Synthetic allocation close'],200);
+$t->checkModule('allocation into a closed period is denied',$a,$app,'POST',
+    $base.'/invoices/'.$invoiceId.'/allocations',
+    ['journalId'=>(int)$payment['id'],'bankAccountId'=>$chart['1000'],'amountMinor'=>12000],409,
+    static fn(array $v):bool=>($v['error']??null)==='fiscal_period_closed');
+$t->checkModule('denied allocation left the invoice unpaid',$a,$app,'GET',
+    $base.'/invoices/'.$invoiceId,null,200,
+    static fn(array $v):bool=>($v['invoice']['paid_minor']??null)===0
+        && count($v['allocations']??[])===0);
+$t->check('reopen so the allocation workflow continues',$a,'POST',
+    $base.'/fiscal-periods/'.$closePeriod['id'].'/reopen',
+    ['expectedRevision'=>$closePeriod['revision']+1,'reason'=>'Synthetic allocation reopen'],200);
 $t->checkModule('link posted bank transaction to invoice',$a,$app,'POST',
     $base.'/invoices/'.$invoiceId.'/allocations',
     ['journalId'=>(int)$payment['id'],'bankAccountId'=>$chart['1000'],'amountMinor'=>12000],201,

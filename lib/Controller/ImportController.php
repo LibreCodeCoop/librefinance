@@ -22,6 +22,7 @@ use OCP\IRequest;
  * @psalm-import-type LibreFinanceError from ResponseDefinitions
  * @psalm-import-type LibreFinanceImportApplied from ResponseDefinitions
  * @psalm-import-type LibreFinanceImportCoverage from ResponseDefinitions
+ * @psalm-import-type LibreFinanceImportMappingPlan from ResponseDefinitions
  * @psalm-import-type LibreFinanceImportPreview from ResponseDefinitions
  * @psalm-import-type LibreFinanceImportSourceAccountList from ResponseDefinitions
  */
@@ -104,6 +105,34 @@ final class ImportController extends Controller {
     }
 
     /**
+     * Build a read-only destination mapping plan for supported catalog records (writes nothing)
+     *
+     * @param int $spaceId Workspace identifier
+     * @param string $exportJson Source export document as JSON text
+     * @param string $cutoff Optional UTC cutoff date (YYYY-MM-DD)
+     * @param int $destinationCompanyId Optional destination company in the workspace (0 for none)
+     * @param string $sourceHash Optional expected source content hash
+     * @param string $mappingRevision Optional expected destination mapping revision
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceImportMappingPlan, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Mapping state of every source record
+     * 401: Authentication required
+     * 403: Capability imports.read denied or module disabled
+     * 404: Workspace, module or destination company not found
+     * 409: Source content or destination mapping changed since the expected value
+     * 422: Invalid export document, cutoff or binding
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/mapping-plan')]
+    public function plan(int $spaceId, string $exportJson, string $cutoff = '',
+        int $destinationCompanyId = 0, string $sourceHash = '',
+        string $mappingRevision = ''): JSONResponse {
+        return $this->respond(fn(): array => $this->service->mappingPlan($spaceId,
+            $exportJson, $cutoff, $destinationCompanyId, $sourceHash, $mappingRevision));
+    }
+
+    /**
      * Apply a source export import (requires a matching preview hash and confirmation)
      *
      * @param int $spaceId Workspace identifier
@@ -134,12 +163,13 @@ final class ImportController extends Controller {
         } catch (DomainException $e) {
             $name = $e->getMessage();
             return new JSONResponse(['error' => $name], match ($name) {
-                'space_not_found', 'module_not_found' => 404,
+                'space_not_found', 'module_not_found',
+                    'destination_company_not_found' => 404,
                 'module_disabled', 'permission_denied' => 403,
                 'authentication_required' => 401,
                 'import_conflict', 'import_preview_changed',
                     'account_reference_busy', 'import_concurrent_change', 'category_code_conflict',
-                    'company_tax_id_conflict' => 409,
+                    'company_tax_id_conflict', 'import_mapping_stale' => 409,
                 default => 422,
             });
         }
