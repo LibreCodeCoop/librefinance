@@ -735,6 +735,11 @@ try {
                     \OC::$server->get(\OCA\LibreFinance\Service\AccessService::class),
                     \OC::$server->get(\OCA\LibreFinance\Service\WriteService::class),
                     $rootFolder, $users, \OC::$server);
+                // The viewer's mounts were loaded by an earlier run; rebuild them so the shares
+                // created for this run are mounted (native setup manager, no custom mechanism).
+                if (class_exists(\OC\Files\SetupManager::class)) {
+                    \OC::$server->get(\OC\Files\SetupManager::class)->tearDown();
+                }
                 $session->setUser($viewer);
                 $parent = $op === 'link' ? null : $service->link($evSpace, $fileId, 'commercial.invoice', $subject);
                 $parentRow = $parent === null ? 0 : $evidenceRow($parent['evidenceId']);

@@ -849,7 +849,7 @@ final class EvidenceService {
                         $chunk = fread($stream, min(65536, self::MAX_BYTES + 1 - $total));
                         if ($chunk === false || $chunk === '') {
                             // A failed or stalled read is unknown; only a clean EOF is "within".
-                            $failed = !feof($stream);
+                            $failed = $chunk === false || !feof($stream);
                             break;
                         }
                         $total += strlen($chunk);

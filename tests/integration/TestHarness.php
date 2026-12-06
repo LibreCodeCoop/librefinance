@@ -383,6 +383,37 @@ final class TestHarness {
             '/remote.php/dav/files/' . $user . '/' . self::fixtureDir($dir))['code'];
     }
 
+    /**
+     * Delete an isolated synthetic folder only while it is still the recorded folder: the current
+     * ID and ETag are read natively and the DELETE carries the ETag as If-Match. 404 only when the
+     * path is confirmed empty, -404 for a DELETE 404 on a path that had just resolved, -1 when the
+     * path now resolves to a different ID (nothing is deleted). Throws when the lookup is inconclusive.
+     */
+    public function davDeleteDirBound(string $user, string $dir, int $dirId): int {
+        if ($dirId <= 0) {
+            throw new \InvalidArgumentException('A recorded folder ID is required');
+        }
+        $url = '/remote.php/dav/files/' . $user . '/' . self::fixtureDir($dir);
+        $r = $this->nativeFiles($user, 'PROPFIND', $url,
+            '<?xml version="1.0"?><d:propfind xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">'
+            . '<d:prop><oc:fileid/><d:getetag/></d:prop></d:propfind>', false,
+            ['Depth: 0', 'Content-Type: application/xml']);
+        if ($r['code'] === 404) {
+            return 404;
+        }
+        if (!in_array($r['code'], [200, 207], true)
+            || preg_match('~<oc:fileid>(\d+)</oc:fileid>~', $r['body'], $id) !== 1
+            || preg_match('~<d:getetag>(.*?)</d:getetag>~s', $r['body'], $etag) !== 1) {
+            throw new \RuntimeException('Folder lookup before delete inconclusive: HTTP ' . $r['code']);
+        }
+        if ((int)$id[1] !== $dirId) {
+            return -1;
+        }
+        $code = $this->nativeFiles($user, 'DELETE', $url, null, false,
+            ['If-Match: ' . html_entity_decode($etag[1], ENT_QUOTES | ENT_XML1)])['code'];
+        return $code === 404 ? -404 : $code;
+    }
+
     public function davDelete(string $user, string $name): int {
         return $this->nativeFiles($user, 'DELETE',
             '/remote.php/dav/files/' . $user . '/' . self::davName($name))['code'];

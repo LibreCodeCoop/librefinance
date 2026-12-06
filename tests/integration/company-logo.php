@@ -698,26 +698,58 @@ $t->record('view-only share revoked',$t->unshare($a,$viewShare['id'])===200,'uns
 // of the folder that contains it. The folder share is the only effective download grant, and it
 // must still cover the file at the time of the download. Controls: intact grant downloads exact bytes.
 $altDir='lf-evidence-dir-'.bin2hex(random_bytes(4));
-$altState=['view'=>0,'folder'=>0,'inDir'=>false,'dirMade'=>false,'done'=>false];
+$altState=['view'=>0,'folder'=>0,'inDir'=>false,'dirMade'=>false,'dirId'=>0,'done'=>false,'problems'=>[]];
 $altCleanup=static function() use ($t,$a,$altDir,$fileName,&$altState):void{
     if($altState['done']){
         return;
     }
-    $altState['done']=true;
+    // Each step is confirmed by Nextcloud; a failed step is recorded, never swallowed, and the
+    // cleanup stays retryable (done is only set when nothing is unresolved).
+    $problems=[];
     try{
         foreach(['folder','view'] as $key){
-            if($altState[$key]>0){
-                $t->unshare($a,$altState[$key]);
+            $shareId=(int)$altState[$key];
+            if($shareId>0&&!$t->shareDeletionConfirmed($a,$shareId)){
+                $code=$t->unshare($a,$shareId);
+                if($code===200||($code===404&&!$t->shareExists($a,$shareId))){
+                    $altState[$key]=0;
+                }else{
+                    $problems[$key]='share '.$shareId.' not confirmed removed (HTTP '.$code.')';
+                }
+            }else{
+                $altState[$key]=0;
             }
         }
         if($altState['inDir']){
-            $t->davMove($a,$altDir.'/'.$fileName,$fileName);
+            $code=$t->davMove($a,$altDir.'/'.$fileName,$fileName);
+            if(in_array($code,[201,204],true)){
+                $altState['inDir']=false;
+            }else{
+                $problems['move']='evidence file not moved back (HTTP '.$code.')';
+            }
         }
-        if($altState['dirMade']){
-            $t->davDeleteDir($a,$altDir);
+        // The folder is deleted only while it is still the recorded folder (ID + ETag), and only
+        // once the evidence file has left it, so the shared fixture is never lost with it.
+        if($altState['dirMade']&&!$altState['inDir']){
+            if($altState['dirId']<=0){
+                $problems['dir']='folder ID was not recorded; folder left untouched';
+            }else{
+                $code=$t->davDeleteDirBound($a,$altDir,(int)$altState['dirId']);
+                if(in_array($code,[200,202,204,404],true)){
+                    $altState['dirMade']=false;
+                }else{
+                    $problems['dir']='folder not confirmed removed (status '.$code.')';
+                }
+            }
         }
-    }catch(\Throwable){
-        // best effort; the isolated, tagged fixture names make any leftover identifiable
+    }catch(\Throwable $e){
+        $problems['exception']=get_class($e).': '.$e->getMessage();
+    }
+    $altState['problems']=$problems;
+    if($problems===[]){
+        $altState['done']=true;
+    }else{
+        fwrite(STDERR,'Alternate-grant fixture cleanup unresolved: '.implode('; ',$problems).PHP_EOL);
     }
 };
 register_shutdown_function($altCleanup);
@@ -733,6 +765,7 @@ $altState['inDir']=in_array($altMove,[201,204],true);
 $t->record('evidence file moved into the folder keeps its file ID',$altState['inDir']
     &&$t->davFileIdAt($a,$altDir.'/'.$fileName)===$fileId,'HTTP '.$altMove);
 $altDirId=$t->davFileIdAt($a,$altDir);
+$altState['dirId']=$altDirId;
 $attempted['share:'.$altDir]=true;
 $altFolder=$t->share($a,$altDir,0,$b,false,$altDirId);
 $altState['folder']=$altFolder['id'];
@@ -761,7 +794,8 @@ $t->record('file moved out of the shared folder releases no bytes through the vi
     $altMoved['code']===409&&json_decode($altMoved['body'],true)===['error'=>'evidence_unavailable']
     &&!str_contains($altMoved['body'],$bytes1),'HTTP '.$altMoved['code']);
 $altCleanup();
-$t->record('alternate-grant fixtures removed',$altState['done']&&!$altState['inDir'],'cleanup');
+$t->record('alternate-grant fixtures removed',$altState['done']&&!$altState['inDir']&&$altState['problems']===[],
+    $altState['problems']===[]?'cleanup':implode('; ',$altState['problems']));
 // Derivative is its own kind and never replaces the original.
 $derivative=$t->check('link derivative of the original',$a,'POST',$evApi,
     $linkBody+['kind'=>'derivative','derivativeId'=>$ev1['evidenceId']],201,
