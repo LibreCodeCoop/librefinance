@@ -628,6 +628,7 @@ $t->check('body spaceId of another workspace is ignored',$a,'POST',$evApi.'/ev0u
 // A workspace role alone never grants file access: B is operator but cannot read the file.
 $t->check('role without file access sees evidence as unavailable',$b,'GET',$ev1Url,null,200,
     static fn(array $v):bool=>$v['status']==='unavailable'&&$noContent($v)&&$redacted($v)
+        &&$v['contractVersion']===1&&(int)$v['spaceId']===$evId&&$v['evidenceId']===$ev1['evidenceId']
         &&$v['state']==='active'&&!str_contains(json_encode($v),$expectedHash));
 $denied=$t->requestImage($b,$ev1Url.'/download');
 $t->record('role without file access cannot download',$denied['code']===409&&json_decode($denied['body'],true)===['error'=>'evidence_unavailable']&&!str_contains($denied['body'],$bytes1),'HTTP '.$denied['code']);
@@ -996,7 +997,7 @@ $restore=$beforeRestore['fileId']===$fileId
     ?$t->davPut($a,$fileName,$bytes1,time()+120,false,$beforeRestore['etag']):['code'=>0,'ocId'=>'','mtimeAccepted'=>false];
 // An explicit, distinct mtime keeps the restored version identity from repeating the first upload's
 // (same-second writes would otherwise share mtime and ETag).
-$t->record('original bytes restored as a later file version',in_array($restore['code'],[201,204],true),'HTTP '.$restore['code']);
+$t->record('original bytes restored as a later file version',in_array($restore['code'],[201,204],true)&&($restore['mtimeAccepted']??false)===true,'HTTP '.$restore['code'].' mtime '.(($restore['mtimeAccepted']??false)?'accepted':'not accepted'));
 $t->check('restored bytes do not revive the old reference',$a,'GET',$ev1Url,null,200,
     static fn(array $v):bool=>$v['status']==='unavailable'&&$v['versionId']===$ev1['versionId']);
 $t->check('intermediate version is unavailable too',$a,'GET',$evApi.'/'.$ev2['evidenceId'],null,200,

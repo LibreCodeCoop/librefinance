@@ -625,7 +625,9 @@ final class EvidenceService {
      */
     private function grantHolds(File $locked, ?string $grant): bool {
         if (!$this->mountDownloadDenied($locked)) {
-            return true;
+            // The mount object may be cached in this request after its share was deleted: the
+            // mounted share must still exist and be accepted (single read by ID, no enumeration).
+            return $this->mountedShareLive($locked);
         }
         if ($grant === null || $grant === '') {
             return false;
@@ -639,6 +641,32 @@ final class EvidenceService {
                 return false;
             }
             return $this->shareCovers($share->getNodeId(), $locked);
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
+    /**
+     * True for a non-shared storage; for a mounted share, whether that share still exists, is
+     * accepted and keeps read permission. Fails closed only when the share is gone or unreadable.
+     */
+    private function mountedShareLive(File $node): bool {
+        try {
+            $storage = $node->getStorage();
+            $shared = 'OCA\\Files_Sharing\\SharedStorage';
+            if (!$storage->instanceOfStorage($shared)) {
+                return true;
+            }
+            $inner = method_exists($storage, 'getInstanceOfStorage') ? $storage->getInstanceOfStorage($shared) : $storage;
+            if ($inner === null || !method_exists($inner, 'getShare')) {
+                return false;
+            }
+            $mounted = $inner->getShare();
+            $current = $this->container->get(\OCP\Share\IManager::class)
+                ->getShareById($mounted->getFullId(), $this->access->uid());
+            return $current->getStatus() === \OCP\Share\IShare::STATUS_ACCEPTED
+                && ($current->getPermissions() & \OCP\Constants::PERMISSION_READ) !== 0
+                && $current->getAttributes()?->getAttribute('permissions', 'download') !== false;
         } catch (\Throwable) {
             return false;
         }
