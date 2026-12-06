@@ -198,6 +198,11 @@ async function removeBankLogo() {
     await financeApi('librefinance',Number(activeId.value),
       '/accounts/' + Number(owner.id) + '/logo','DELETE')
     owner.logo_version = null
+    // The deleted upload can no longer be confirmed: drop its refresh expectation so a later
+    // Save is not blocked. A newer selection sets a fresh pending state when it uploads.
+    owner.logoRefreshPending = false
+    owner.logoExpectedVersion = null
+    owner.logoPreUploadVersion = null
     if (owns()) {
       // Staged bytes from a selection made at or before the click are discarded even when a newer
       // read has started (it may still fail); bytes from a newer completed selection are kept.
@@ -744,7 +749,7 @@ async function submit() {
         // Fields untouched since the original request follow the confirmed account;
         // a pending edit stays in the draft and remains unsaved.
         const snapshot = JSON.parse(submittedDraft)
-        if (live.parentId === sentParent) {
+        if (live.parentId === sentParent && live.parentId === submittedParent) {
           live.parentId = acknowledgedParent
           snapshot[6] = acknowledgedParent
           // The untouched draft now follows the acknowledged parent; later rebases compare with it.

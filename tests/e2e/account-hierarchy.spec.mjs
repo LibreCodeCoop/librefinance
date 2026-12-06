@@ -767,7 +767,15 @@ test('a lagging read with the earlier upload version is not confirmation of a la
 
   // Second upload: the read still reports the first version, so the refresh error stays.
   await dialog.locator('input[type="file"]').setInputFiles(fixture)
+  // Wait for the second upload and the intercepted stale refresh before asserting, so the
+  // earlier error text cannot satisfy the assertion and the mode switch cannot race the read.
+  const secondUpload = page.waitForResponse(r => r.request().method() === 'POST'
+    && /\/accounts\/\d+\/logo$/.test(new URL(r.url()).pathname))
+  const staleRefresh = page.waitForResponse(r => r.request().method() === 'GET'
+    && /\/api\/spaces\/[^/]+\/accounts$/.test(new URL(r.url()).pathname))
   await dialog.getByRole('button', { name: 'Salvar conta' }).click()
+  await secondUpload
+  await staleRefresh
   await expect(dialog.getByText('Conta salva, mas não foi possível atualizar a imagem salva.')).toBeVisible()
   await expect(dialog).toBeVisible()
 
@@ -778,6 +786,61 @@ test('a lagging read with the earlier upload version is not confirmation of a la
   const stored = (await (await page.request.get(api + '/accounts', { headers })).json()).accounts
     .find(a => a.id === accountId)
   expect(stored.logo_version ?? null).not.toBeNull()
+})
+
+// Removing a logo whose upload refresh was never confirmed discards that expectation.
+test('removing an unconfirmed logo does not block a later save, and a newer image still uploads', async ({ page }) => {
+  await login(page)
+  await makeSpace(page)
+  const spaceId = new URL(page.url()).searchParams.get('spaceId')
+  const headers = { requesttoken: await page.evaluate(() => OC.requestToken) }
+  const api = '/index.php/apps/librefinance/api/spaces/' + spaceId
+  const fixture = 'tests/e2e/fixtures/logo.png'
+  const created = await page.request.post(api + '/accounts', { headers, data: {
+    code: 'SYN-RMLOGO', name: 'Synthetic removed logo account', class: 'asset', isBank: true } })
+  expect(created.status()).toBe(201)
+  const accountId = (await created.json()).id
+  await page.reload()
+
+  let mode = 'null'
+  await page.route(/\/api\/spaces\/[^/]+\/accounts(\?.*)?$/, async route => {
+    if (route.request().method() !== 'GET' || mode === 'passthrough') return route.fallback()
+    const response = await route.fetch()
+    const body = await response.json()
+    for (const item of body.accounts ?? []) {
+      if (Number(item.id) === Number(accountId)) item.logo_version = null
+    }
+    return route.fulfill({ response, body: JSON.stringify(body) })
+  })
+  let uploads = 0
+  page.on('request', r => {
+    if (r.method() === 'POST' && /\/accounts\/\d+\/logo$/.test(new URL(r.url()).pathname)) uploads++
+  })
+
+  await goToView(page, 'Plano de contas')
+  await page.getByRole('button', { name: 'Editar Synthetic removed logo account' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.locator('input[type="file"]').setInputFiles(fixture)
+  await dialog.getByRole('button', { name: 'Salvar conta' }).click()
+  await expect(dialog.getByText('Conta salva, mas não foi possível atualizar a imagem salva.')).toBeVisible()
+  expect(uploads).toBe(1)
+
+  // Remove the unconfirmed upload, then save an unrelated edit: the dialog must close.
+  await dialog.getByRole('button', { name: 'Remover logotipo' }).click()
+  await expect(dialog.getByRole('button', { name: 'Remover logotipo' })).toBeEnabled()
+  await dialog.getByLabel('Nome').first().fill('Synthetic removed logo renamed')
+  await dialog.getByRole('button', { name: 'Salvar conta' }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  expect(uploads).toBe(1)
+
+  // Control: a newer image selected after removal still uploads.
+  mode = 'passthrough'
+  await page.getByRole('button', { name: 'Editar Synthetic removed logo renamed' }).click()
+  const again = page.getByRole('dialog')
+  await again.locator('input[type="file"]').setInputFiles(fixture)
+  await again.getByRole('button', { name: 'Salvar conta' }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  expect(uploads).toBe(2)
 })
 
 // One atomic edit through the existing update contract: all requested fields commit
