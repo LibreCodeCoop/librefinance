@@ -19,6 +19,7 @@ final class JournalClaimService {
     public function __construct(
         private IDBConnection $db,
         private AccessService $access,
+        private FiscalPeriodService $periods,
     ) {}
 
     /** Lock journal row on engines supporting SELECT FOR UPDATE. */
@@ -48,9 +49,29 @@ final class JournalClaimService {
             || !preg_match('/^[A-Za-z0-9_.:-]{4,64}$/', $reference)) {
             throw new DomainException('invalid_journal_claim');
         }
+        // Lock order: the period covering the journal date first, then the
+        // journal row. The effective date of a posted journal never changes.
+        $d = $this->db->getQueryBuilder();
+        $d->select('effective_on')->from('lf_journals')
+            ->where($d->expr()->eq('space_id', $d->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($d->expr()->eq('id', $d->createNamedParameter($journalId, IQueryBuilder::PARAM_INT)));
+        $effectiveOn = $d->executeQuery()->fetchOne();
+        $periodClosed = $effectiveOn !== false && $this->periods->lockPeriodClosed($spaceId, (string)$effectiveOn);
         $journal = $this->journal($spaceId, $journalId);
         if ($journal['status'] !== 'posted' || $journal['reversed_journal_id'] !== null) {
             throw new DomainException('journal_not_available');
+        }
+        if ($periodClosed) {
+            // An already recorded claim is an exact replay and keeps its
+            // existing journal_already_claimed answer; a new claim is denied.
+            $c = $this->db->getQueryBuilder();
+            $c->select('id')->from('lf_journal_claims')
+                ->where($c->expr()->eq('space_id', $c->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($c->expr()->eq('journal_id', $c->createNamedParameter($journalId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($c->expr()->eq('module_id', $c->createNamedParameter($moduleId)));
+            if ($c->executeQuery()->fetchOne() === false) {
+                throw new DomainException('fiscal_period_closed');
+            }
         }
         $q = $this->db->getQueryBuilder();
         $q->select('id')->from('lf_journals')

@@ -209,6 +209,16 @@ if (getenv('LF_UPGRADE_PHASE') === 'after') {
         $count = $qb->selectAlias($qb->func()->count('*'),'count')->from($table)->executeQuery()->fetchOne();
         if ((int)$count !== 0) throw new RuntimeException('Upgrade invented fiscal period definitions');
     }
+    // Closure state is additive: the event table exists, is empty, and no
+    // existing period (none exist in the historical fixture) is closed by upgrade.
+    $qb = $db->getQueryBuilder();
+    $count = $qb->selectAlias($qb->func()->count('*'),'count')->from('lf_fiscal_period_events')->executeQuery()->fetchOne();
+    if ((int)$count !== 0) throw new RuntimeException('Upgrade invented fiscal period closure events');
+    $qb = $db->getQueryBuilder();
+    $closed = $qb->selectAlias($qb->func()->count('*'),'count')->from('lf_fiscal_periods')
+        ->where($qb->expr()->neq('status', $qb->createNamedParameter('open')))
+        ->executeQuery()->fetchOne();
+    if ((int)$closed !== 0) throw new RuntimeException('Upgrade closed an accounting period');
 }
 // stderr: stdout is byte-compared before/after by the caller and must not change.
 fwrite(STDERR, 'RESULT|upgrade-saas-snapshot|database=' . $db->getDatabaseProvider(true)

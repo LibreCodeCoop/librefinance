@@ -63,6 +63,39 @@ $t->checkModule('idempotent receipt retry is not posted twice', $a, $app,
     'POST', $path, $payment, 201,
     static fn(array $r):bool=>($r['replayed']??null)===true
         && (int)($r['journalId']??0)===(int)$first['journalId']);
+// Period closure (issue #166): a new settlement into a closed period is denied
+// atomically; the exact replay of the recorded receipt still succeeds.
+$closeYear = $t->check('define a synthetic fiscal year for closure', $a, 'POST', $base.'/fiscal-years',
+    ['key'=>'fy-2026','label'=>'Synthetic FY 2026','startsOn'=>'2026-01-01','endsOn'=>'2026-12-31'], 201)['year'];
+$closeYear = $t->check('define its single period', $a, 'POST', $base.'/fiscal-years/'.$closeYear['id'].'/periods',
+    ['key'=>'fy-2026-p','label'=>'Synthetic 2026','startsOn'=>'2026-01-01','endsOn'=>'2026-12-31',
+        'expectedRevision'=>$closeYear['revision']], 201)['year'];
+$closeYear = $t->check('prepare the year for closure', $a, 'POST', $base.'/fiscal-years/'.$closeYear['id'].'/prepare',
+    ['expectedRevision'=>$closeYear['revision']], 200)['year'];
+$closePeriod = $closeYear['periods'][0];
+$journalCountNow = static fn(): int => count($t->check('read journals', $a, 'GET', $base.'/journals', null, 200)['journals']);
+$balancesNow = static fn(): array => array_column(
+    $t->check('read balances', $a, 'GET', $base.'/accounts', null, 200)['accounts'], 'balance_minor', 'code');
+$journalsBeforeClose = $journalCountNow();
+$balancesBeforeClose = $balancesNow();
+$t->check('close the period containing the payment date', $a, 'POST',
+    $base.'/fiscal-periods/'.$closePeriod['id'].'/close',
+    ['expectedRevision'=>$closePeriod['revision'],'reason'=>'Synthetic payment close'], 200);
+$t->checkModule('a new receipt into the closed period is denied', $a, $app,
+    'POST', $path, array_replace($payment,['amountMinor'=>100,'operationKey'=>'workflow:closed:'.$tag]), 422,
+    static fn(array $r):bool=>($r['error']??null)==='fiscal_period_closed');
+$t->checkModule('exact receipt retry replays after closure', $a, $app,
+    'POST', $path, $payment, 201,
+    static fn(array $r):bool=>($r['replayed']??null)===true
+        && (int)($r['journalId']??0)===(int)$first['journalId']);
+$t->record('denied and replayed payments changed no journal or balance',
+    $journalCountNow() === $journalsBeforeClose && $balancesNow() === $balancesBeforeClose, 'unchanged');
+$t->checkModule('invoice still settled by exactly the first receipt', $a, $app,
+    'GET', $base.'/invoices/'.$invoiceId, null, 200,
+    static fn(array $r):bool=>($r['invoice']['paid_minor']??null)===2500 && count($r['allocations']??[])===1);
+$t->check('explicitly reopen so the original workflow continues', $a, 'POST',
+    $base.'/fiscal-periods/'.$closePeriod['id'].'/reopen',
+    ['expectedRevision'=>$closePeriod['revision']+1,'reason'=>'Synthetic payment reopen'], 200);
 $t->checkModule('same key cannot post changed amount', $a, $app,
     'POST', $path, array_replace($payment,['amountMinor'=>2501]), 409,
     static fn(array $r):bool=>($r['error']??null)==='idempotency_conflict');

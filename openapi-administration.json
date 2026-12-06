@@ -1511,7 +1511,7 @@
         },
         {
             "name": "fiscal_period",
-            "description": "Accounting period DEFINITIONS. None of these routes locks, blocks or changes a posting; every route requires capability workspace.configure."
+            "description": "Accounting period definitions and closure. Defining or preparing a year never blocks a posting; closing a period denies new postings dated inside it until an explicit reopen. Every route requires capability workspace.configure."
         },
         {
             "name": "governance",

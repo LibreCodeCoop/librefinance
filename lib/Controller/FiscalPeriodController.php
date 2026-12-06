@@ -17,8 +17,9 @@ use OCP\AppFramework\Http\JSONResponse;
 use OCP\IRequest;
 
 /**
- * Accounting period DEFINITIONS. None of these routes locks, blocks or
- * changes a posting; every route requires capability workspace.configure.
+ * Accounting period definitions and closure. Defining or preparing a year never
+ * blocks a posting; closing a period denies new postings dated inside it until
+ * an explicit reopen. Every route requires capability workspace.configure.
  *
  * @psalm-import-type LibreFinanceError from ResponseDefinitions
  * @psalm-import-type LibreFinanceFiscalYearList from ResponseDefinitions
@@ -36,6 +37,10 @@ final class FiscalPeriodController extends ApiController {
         'fiscal_key_conflict' => 409,
         'fiscal_year_not_draft' => 409,
         'fiscal_year_not_prepared' => 409,
+        'fiscal_period_closed' => 409,
+        'fiscal_period_already_closed' => 409,
+        'fiscal_period_not_closed' => 409,
+        'fiscal_year_has_closed_periods' => 409,
     ];
 
     public function __construct(string $appName, IRequest $request, private FiscalPeriodService $periods) {
@@ -282,5 +287,51 @@ final class FiscalPeriodController extends ApiController {
     #[FrontpageRoute(verb: 'DELETE', url: '/api/spaces/{spaceId}/fiscal-periods/{periodId}')]
     public function deletePeriod(int $spaceId, int $periodId, ?int $expectedRevision): JSONResponse {
         return $this->run(fn() => $this->periods->deletePeriod($spaceId, $periodId, $expectedRevision ?? 0));
+    }
+
+    /**
+     * Close a period: new postings dated inside it are denied
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $periodId Period identifier
+     * @param int $expectedRevision Revision the client last read
+     * @param string $reason Mandatory reason, 1 to 255 characters
+     * @return JSONResponse<Http::STATUS_OK, array<string, mixed>, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Closed period with actor, reason, revision and cutoff
+     * 401: Authentication required
+     * 403: Capability workspace.configure denied
+     * 404: Workspace or period not found
+     * 409: Stale revision, already closed or year not prepared for closure
+     * 422: Invalid revision or reason
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/fiscal-periods/{periodId}/close')]
+    public function closePeriod(int $spaceId, int $periodId, int $expectedRevision, string $reason): JSONResponse {
+        return $this->run(fn() => $this->periods->close($spaceId, $periodId, $expectedRevision, $reason));
+    }
+
+    /**
+     * Explicitly reopen a closed period (audited, reason required)
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $periodId Period identifier
+     * @param int $expectedRevision Revision the client last read
+     * @param string $reason Mandatory reason, 1 to 255 characters
+     * @return JSONResponse<Http::STATUS_OK, array<string, mixed>, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Open period; no posted fact and no access grant changed
+     * 401: Authentication required
+     * 403: Capability workspace.configure denied
+     * 404: Workspace or period not found
+     * 409: Stale revision or period not closed
+     * 422: Invalid revision or reason
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/fiscal-periods/{periodId}/reopen')]
+    public function reopenPeriod(int $spaceId, int $periodId, int $expectedRevision, string $reason): JSONResponse {
+        return $this->run(fn() => $this->periods->reopen($spaceId, $periodId, $expectedRevision, $reason));
     }
 }

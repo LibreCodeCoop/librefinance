@@ -77,7 +77,50 @@ test('administrator defines and prepares synthetic fiscal periods without affect
   })
   const lookup = await request('GET', '/fiscal-periods/lookup?date=2028-02-29', 200)
   expect(lookup.period.key).toBe('m02')
-  expect(lookup.postingEnforcement).toBe('none')
+  expect(lookup.postingEnforcement).toBe('closed_periods')
+  expect(lookup.period.status).toBe('open')
+
+  // Close the leap-day period through the native dialog; the UI shows server state.
+  const m02 = year.locator('[data-fiscal-period="m02"]')
+  await expect(m02).toHaveAttribute('data-fiscal-status', 'open')
+  await m02.locator('[data-testid="fiscal-period-close"]').click()
+  const closing = page.getByRole('dialog', { name: 'Close period' })
+  await expect(closing.getByRole('button', { name: 'Close period', exact: true })).toBeDisabled()
+  await closing.getByRole('textbox', { name: 'Reason' }).fill('Synthetic month-end close')
+  const closedResponse = page.waitForResponse(r => r.url().includes('/close') && r.request().method() === 'POST')
+  await closing.getByRole('button', { name: 'Close period', exact: true }).click()
+  expect((await closedResponse).status()).toBe(200)
+  await expect(m02).toHaveAttribute('data-fiscal-status', 'closed')
+  await expect(m02).toContainText('Synthetic month-end close')
+  await expect(m02).toContainText('cutoff 2028-02-29')
+  await expect(year.getByRole('button', { name: 'Return to draft', exact: true })).toBeDisabled()
+  await page.screenshot({ path: 'test-results/fiscal-periods-closed.png', animations: 'disabled' })
+
+  // A genuinely new posting is denied with HTTP 409; the exact replay returns the prior result.
+  const leap = {
+    debitId: byCode['1000'], creditId: byCode['4000'], amountMinor: 2900,
+    date: '2028-02-29', memo: 'Synthetic leap-day posting', externalKey: 'e2e-fiscal-leap',
+  }
+  const denied = await request('POST', '/journals', 409,
+    { ...leap, amountMinor: 100, memo: 'Synthetic denied posting', externalKey: 'e2e-fiscal-closed' })
+  expect(denied.error).toBe('fiscal_period_closed')
+  const replay = await request('POST', '/journals', 201, leap)
+  expect(replay.replayed).toBe(true)
+  const balance = (await request('GET', '/accounts', 200)).accounts.find(a => a.code === '1000').balance_minor
+  expect(balance).toBe(2900)
+
+  // Explicit, reasoned reopen; a new posting then succeeds.
+  await m02.locator('[data-testid="fiscal-period-reopen"]').click()
+  const reopening = page.getByRole('dialog', { name: 'Reopen period' })
+  await reopening.getByRole('textbox', { name: 'Reason' }).fill('Synthetic correction window')
+  const reopenedResponse = page.waitForResponse(r => r.url().includes('/reopen') && r.request().method() === 'POST')
+  await reopening.getByRole('button', { name: 'Reopen period', exact: true }).click()
+  expect((await reopenedResponse).status()).toBe(200)
+  await expect(m02).toHaveAttribute('data-fiscal-status', 'open')
+  const accepted = await request('POST', '/journals', 201,
+    { ...leap, amountMinor: 100, memo: 'Synthetic posting after reopen', externalKey: 'e2e-fiscal-reopened' })
+  expect(accepted.replayed).toBe(false)
+  await page.screenshot({ path: 'test-results/fiscal-periods-reopened.png', animations: 'disabled' })
 
   await year.getByRole('button', { name: 'Return to draft', exact: true }).click()
   await expect(year).toContainText('Draft')

@@ -27,6 +27,16 @@ final class JournalController extends ApiController {
         parent::__construct($appName, $request);
     }
 
+    /** A new posting or reversal into a closed accounting period is a state conflict. */
+    private function posting(callable $callback, int $status = 200): JSONResponse {
+        $response = $this->respond($callback, $status);
+        $data = $response->getData();
+        if ($response->getStatus() === 422 && is_array($data) && ($data['error'] ?? null) === 'fiscal_period_closed') {
+            return new JSONResponse($data, 409);
+        }
+        return $response;
+    }
+
     /**
      * List journals of a workspace, newest first, 50 per page
      *
@@ -77,7 +87,7 @@ final class JournalController extends ApiController {
      * 401: Authentication required
      * 403: Capability ledger.post denied
      * 404: Workspace, account, category or payment method not found
-     * 409: Idempotency key reused with different content, or concurrent account change
+     * 409: Idempotency key reused with different content, concurrent account change, or the date is in a closed accounting period (fiscal_period_closed)
      * 422: Invalid postings, amount, date, memo, notes, key or custom field
      */
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
@@ -96,7 +106,7 @@ final class JournalController extends ApiController {
         ?string $notesMarkdown = null,
         ?int $paymentMethodId = null,
     ): JSONResponse {
-        return $this->respond(
+        return $this->posting(
             fn() => $this->ledger->createJournal($spaceId, $debitId, $creditId, $amountMinor, $date, $memo, $externalKey, $categoryId, $customFields, $notesMarkdown, $paymentMethodId),
             201,
         );
@@ -113,13 +123,13 @@ final class JournalController extends ApiController {
      * 401: Authentication required
      * 403: Capability ledger.reverse denied
      * 404: Workspace or reversible journal not found in this workspace
-     * 409: Journal claimed by another module or concurrent change
+     * 409: Journal claimed by another module, concurrent change, or today is in a closed accounting period (fiscal_period_closed)
      * 422: Original journal has invalid postings
      */
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[\OCP\AppFramework\Http\Attribute\NoAdminRequired]
     #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/journals/{journalId}/reverse')]
     public function reverse(int $spaceId, int $journalId): JSONResponse {
-        return $this->respond(fn() => $this->ledger->reverse($spaceId, $journalId));
+        return $this->posting(fn() => $this->ledger->reverse($spaceId, $journalId));
     }
 }

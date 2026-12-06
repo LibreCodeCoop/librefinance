@@ -15,6 +15,7 @@ use OCA\LibreFinance\Service\CatalogService;
 use OCA\LibreFinance\Service\CategoryService;
 use OCA\LibreFinance\Service\CompanyService;
 use OCA\LibreFinance\Service\LedgerService;
+use OCA\LibreFinance\Service\FiscalPeriodService;
 use OCA\LibreFinance\Service\AccountReferenceGuard;
 use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\IDBConnection;
@@ -27,7 +28,8 @@ final class FinanceApi {
     public function __construct(private ModuleService $modules, private IDBConnection $db,
         private JournalClaimService $claims, private CatalogService $catalog,
         private CategoryService $categories, private CompanyService $companies,
-        private LedgerService $ledger, private AccountReferenceGuard $accountGuard) {}
+        private LedgerService $ledger, private AccountReferenceGuard $accountGuard,
+        private FiscalPeriodService $periods) {}
 
     public function requireModule(int $spaceId, string $moduleId, string $role = 'viewer'): void {
         $this->modules->requireEnabled($spaceId, $moduleId, $role);
@@ -187,6 +189,28 @@ final class FinanceApi {
             $codesFound[$category['code']] = (int)$category['id'];
         }
         return $codesFound;
+    }
+
+    /**
+     * Advisory, read-only accounting period state for a calendar day. The
+     * authoritative check stays inside the core posting transaction, which
+     * rejects a new posting into a closed period with fiscal_period_closed
+     * (HTTP 409 on the REST routes); replaying an exact prior request is not
+     * rejected. A date outside every definition is open.
+     *
+     * @return array{date:string,status:string,postingAllowed:bool,periodId:?int,cutoff:?string}
+     */
+    public function periodState(int $spaceId, string $moduleId, string $date): array {
+        $this->requireModuleCapability($spaceId, $moduleId, 'ledger.post');
+        $period = $this->periods->resolve($spaceId, $date)['period'];
+        $closed = $period !== null && $period['status'] === FiscalPeriodService::STATUS_CLOSED;
+        return [
+            'date' => $date,
+            'status' => $closed ? FiscalPeriodService::STATUS_CLOSED : FiscalPeriodService::STATUS_OPEN,
+            'postingAllowed' => !$closed,
+            'periodId' => $period === null ? null : (int)$period['id'],
+            'cutoff' => $period['cutoff'] ?? null,
+        ];
     }
 
     public function currency(int $spaceId, string $moduleId): string {

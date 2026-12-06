@@ -667,11 +667,12 @@ not credentials or URLs. No historical balance is converted, no journal is
 created, no bank/FX provider is contacted. Ledger activation and mixed
 currency posting remain separate deliverables.
 
-### Accounting period definitions
+### Accounting periods and closure
 
-These routes define fiscal years and periods of one workspace. **Defining,
-editing or preparing a period does not block, reject or change any posting**;
-no closing lock exists yet. Periods are separate from bank review periods,
+These routes define fiscal years and periods of one workspace and close or
+reopen periods. **Defining, editing or preparing a period does not block a
+posting; closing a period does** (see "Closure and posting enforcement").
+Periods are separate from bank review periods,
 due dates and agreement eligibility. Every route requires the workspace
 capability `workspace.configure` (manager or owner) and is scoped by
 `spaceId`; a viewer or operator receives 403 and a non-member 404. Identifiers
@@ -695,6 +696,8 @@ up to 120 characters.
 | `POST /spaces/{spaceId}/fiscal-years/{yearId}/prepare` | `expectedRevision`; draft to `ready_for_closure` |
 | `POST /spaces/{spaceId}/fiscal-years/{yearId}/reopen` | `expectedRevision`; back to `draft` |
 | `GET /spaces/{spaceId}/fiscal-periods/lookup?date=` | Year and period covering the date (each null when absent) |
+| `POST /spaces/{spaceId}/fiscal-periods/{periodId}/close` | `expectedRevision` (of the period), `reason`; requires a `ready_for_closure` year |
+| `POST /spaces/{spaceId}/fiscal-periods/{periodId}/reopen` | `expectedRevision`, `reason`; explicit, audited |
 
 Lifecycle: `draft` -> `ready_for_closure` -> `draft`. Only a draft can be
 edited or deleted. Preparing requires at least one period, the first starting
@@ -715,17 +718,54 @@ transaction and writes `lf_audit` rows (`fiscal_year.*`, `fiscal_period.*`).
 `YYYY-MM-DD` effective date using `starts_on <= date <= ends_on` (inclusive
 at both ends), or nulls when the date is outside every definition. It checks
 no capability: the posting path authorizes its own actor first. The HTTP
-lookup requires `workspace.configure` and always reports
-`postingEnforcement: "none"`.
+lookup requires `workspace.configure` and reports
+`postingEnforcement: "closed_periods"`. Each period exposes `status`
+(`open` or `closed`), `revision`, `closedAt`, `closedBy`, `reason`,
+`closeRevision` and `cutoff` (the period's last day) from the server.
 
-A future lock implementation must, in the same database transaction that
-inserts the journal: (1) resolve the period for the journal's effective date;
-(2) take a row lock on the matching period (and year) row, or the workspace
-row where the engine has no row locks; (3) re-read its status inside that
-transaction; and (4) reject or accept the posting before any insert, so a
-concurrent close cannot interleave. Status and revision must not be cached
-across the transaction. The current journal and payment paths do not call
-this contract.
+#### Closure and posting enforcement
+
+`FiscalPeriodService::assertPostingAllowed(spaceId, date)` runs inside the
+caller's authoritative transaction, after its capability check and after its
+idempotent-replay lookup. It row-locks the covering period (the single write
+lock on SQLite) and throws `fiscal_period_closed` when it is closed. A date
+outside every definition stays allowed. Lock order everywhere: period row,
+then account rows (ascending id), then journal, claim and payment rows. A
+concurrent close and post therefore serialize; the loser sees fresh state.
+Enforced in: `POST /journals` (and so payments that post a cash journal),
+`POST /journals/{id}/reverse` (the reversal is dated today and must fall in an
+open period), journal claims (`FinanceApi::claimJournal`) and linking an
+existing journal to an obligation. The current normalized imports create no
+journal (they register mappings and pending bank rows), so no import path
+posts into a period.
+
+* A new operation dated in a closed period returns **409
+  `fiscal_period_closed`** (recovery: correct with a linked reversal or an
+  adjustment dated in an open period, or have a manager reopen the period).
+  Balances, journals and audit rows are unchanged.
+* An exact replay (same idempotency key and content, or an already reversed
+  journal, or an already recorded settlement) returns the prior result with
+  `replayed: true`, no new posting and no new audit row, even after closure.
+* Close/reopen require `workspace.configure`, a non-empty `reason` (max 255,
+  422 `invalid_fiscal_reason`) and the current period `expectedRevision`
+  (409 `revision_conflict`). Closing an already closed period is 409
+  `fiscal_period_already_closed`; reopening an open one 409
+  `fiscal_period_not_closed`; closing in a draft year 409
+  `fiscal_year_not_prepared`; returning a year with a closed period to draft
+  409 `fiscal_year_has_closed_periods`.
+* Each close/reopen writes an `lf_audit` row (`fiscal_period.closed`,
+  `fiscal_period.reopened`) and an append-only `lf_fiscal_period_events` row
+  with actor, reason, resulting revision, cutoff and the audit id. Reopening
+  changes only the period state and grants no access.
+
+Supported workflow: define and prepare the year, close the period, post
+corrections as linked reversals or adjustments in an open period, reopen
+explicitly (with a reason) only when a historic fact must be added, and close
+again. Downstream apps call `FinanceApi::periodState(spaceId, moduleId, date)`
+(advisory; capability `ledger.post`) and must treat the core
+`fiscal_period_closed` (HTTP 409) as the authoritative answer. Other module
+REST controllers that do not refine the shared error map answer the same code
+with HTTP 422.
 
 ### Native exchange-rate history
 

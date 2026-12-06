@@ -30,6 +30,7 @@ final class PaymentWorkflowService {
         private InvoiceService $invoices,
         private ObligationService $obligations,
         private IDBConnection $db,
+        private FiscalPeriodService $periods,
     ) {}
 
     /** @return array<string,int|string|bool> */
@@ -70,6 +71,10 @@ final class PaymentWorkflowService {
         $this->finance->requireModuleCapability($spaceId, 'librefinance_obligations', 'obligations.manage');
         $this->db->beginTransaction();
         try {
+            // Lock order: the period row first. The journal date equals
+            // $paidOn (checked below); a new settlement into a closed period
+            // is denied, an exact replay of a recorded one is not.
+            $periodClosed = $this->periods->lockPeriodClosed($spaceId, $paidOn);
             $detail = $this->obligations->show($spaceId, $obligationId);
             if ($detail['obligation']['linkedInvoiceId'] !== null) {
                 throw new DomainException('invoice_payment_via_allocation');
@@ -96,6 +101,10 @@ final class PaymentWorkflowService {
             $payment = $this->obligations->settleWithJournal($spaceId, $obligationId,
                 $amountMinor, $paidOn, 'lfjournal:' . $operationKey,
                 $journalId, $bankAccountId);
+            if ($periodClosed && !(bool)($payment['replayed'] ?? false)) {
+                // Rolls back the settlement written above: nothing persists.
+                throw new DomainException('fiscal_period_closed');
+            }
             $this->db->commit();
             return ['replayed' => (bool)($payment['replayed'] ?? false),
                 'journalId' => $journalId, 'id' => (int)$payment['id'],

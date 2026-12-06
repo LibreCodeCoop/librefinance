@@ -27,7 +27,8 @@ final class LedgerService {
         private JournalClaimService $claims, private CategoryService $categories,
         private CustomFieldService $customFields,
         private PaymentMethodService $paymentMethods,
-        private AccountReferenceGuard $accountGuard) {}
+        private AccountReferenceGuard $accountGuard,
+        private FiscalPeriodService $periods) {}
 
     /**
      * Bank identifiers are structured for future connectors, not login secrets.
@@ -489,6 +490,9 @@ final class LedgerService {
                 $this->db->commit();
                 return ['id' => (int)$existing['id'], 'replayed' => true];
             }
+            // A genuinely new posting. Lock order: period row first, then
+            // accounts. A closed period denies it before any write.
+            $this->periods->assertPostingAllowed($spaceId, $date);
 
             if ($resolveCategory && $categoryId !== null) {
                 $resolvedAccountId = $this->categories->resolveForPosting($spaceId, $categoryId);
@@ -624,6 +628,10 @@ final class LedgerService {
     private function reverseOnce(int $spaceId, int $journalId, bool $sqlite): array {
         $this->db->beginTransaction();
         try {
+            // Lock order: the period receiving the reversal first, then the
+            // original journal. The original closed entry is never mutated.
+            $reversalDate = date('Y-m-d');
+            $reversalPeriodClosed = $this->periods->lockPeriodClosed($spaceId, $reversalDate);
             $q = $this->db->getQueryBuilder();
             $q->select('memo', 'category_id', 'status', 'reversed_journal_id')->from('lf_journals')
                 ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
@@ -651,6 +659,9 @@ final class LedgerService {
                 $this->db->commit();
                 return ['id' => (int)$existingId, 'replayed' => true];
             }
+            if ($reversalPeriodClosed) {
+                throw new DomainException('fiscal_period_closed');
+            }
 
             $key = 'reverse:' . $journalId;
             if ($this->findByKey($spaceId, $key) !== null) {
@@ -670,7 +681,7 @@ final class LedgerService {
                 throw new DomainException('invalid_original_postings');
             }
             $this->writer->insert('lf_journals', [
-                'space_id' => $spaceId, 'effective_on' => date('Y-m-d'),
+                'space_id' => $spaceId, 'effective_on' => $reversalDate,
                 'memo' => 'Estorno: ' . mb_substr((string)$original['memo'], 0, 245),
                 'external_key' => $key, 'request_hash' => hash('sha256', $key),
                 'category_id' => $original['category_id'],

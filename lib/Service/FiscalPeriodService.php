@@ -15,20 +15,35 @@ use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\IDBConnection;
 
 /**
- * Versioned accounting period DEFINITIONS, owned by one workspace.
+ * Versioned accounting periods, owned by one workspace, and their closure.
  *
- * Defining, editing or preparing a period never blocks, rejects or alters a
- * journal posting. This service is deliberately not referenced by the journal
- * or payment paths; a later lock implementation consumes resolve().
+ * Defining, editing or preparing a period never blocks a posting. Closing a
+ * period (status 'closed') is a server-enforced invariant: every new posting,
+ * reversal and journal claim dated inside a closed period is rejected by
+ * assertPostingAllowed() inside the caller's authoritative transaction. A
+ * closed period is only changed by an explicit, audited reopen(). Corrections
+ * are linked reversals or adjustments dated in an open period; posted history
+ * is never altered.
+ *
+ * LOCK ORDER (one order everywhere): 1. the covering period row, 2. account
+ * rows (ascending id), 3. journal, claim and payment rows (ascending id).
+ * close()/reopen() lock the workspace row first (definition writes only; no
+ * posting path takes it) and then the period row. A concurrent close and post
+ * therefore serialize on the period row; the loser re-reads fresh state and is
+ * accepted or rejected with fiscal_period_closed. SQLite serializes writers.
  *
  * Dates are canonical calendar days (Y-m-d) with INCLUSIVE bounds and no time
  * zone. Capability workspace.configure (manager, owner) governs every read
- * and mutation of the definitions.
+ * and mutation of periods, closure and reopening; it grants nothing else.
  */
 final class FiscalPeriodService {
     public const CAPABILITY = 'workspace.configure';
     public const PAGE_SIZE = 50;
     public const MAX_PERIODS_PER_YEAR = 60;
+    /** Posting into a closed period is rejected (see assertPostingAllowed). */
+    public const ENFORCEMENT = 'closed_periods';
+    public const STATUS_OPEN = 'open';
+    public const STATUS_CLOSED = 'closed';
     private const KEY_PATTERN = '/^[a-z0-9][a-z0-9._-]{0,63}$/D';
     private const MIN_YEAR = 1900;
     private const MAX_YEAR = 2100;
@@ -71,7 +86,7 @@ final class FiscalPeriodService {
         }
         return [
             'contractVersion' => 1,
-            'postingEnforcement' => 'none',
+            'postingEnforcement' => self::ENFORCEMENT,
             'years' => $years,
             'nextAfterId' => $more ? (int)end($rows)['id'] : null,
         ];
@@ -90,7 +105,7 @@ final class FiscalPeriodService {
             'date' => $date,
             'year' => $found['year'],
             'period' => $found['period'],
-            'postingEnforcement' => 'none',
+            'postingEnforcement' => self::ENFORCEMENT,
         ];
     }
 
@@ -215,6 +230,12 @@ final class FiscalPeriodService {
             if ((string)$year['status'] !== 'ready_for_closure') {
                 throw new DomainException('fiscal_year_not_prepared');
             }
+            foreach ($this->periodRows($spaceId, $yearId) as $period) {
+                if (self::isClosedRow($period)) {
+                    // Definitions of a year with a closed period stay frozen.
+                    throw new DomainException('fiscal_year_has_closed_periods');
+                }
+            }
             $this->bump('lf_fiscal_years', $spaceId, $yearId, $expectedRevision,
                 ['status' => 'draft'], $actor, $now);
             $this->audit($spaceId, $actor, 'fiscal_year.reverted_to_draft', 'fiscal_year', $yearId, $now);
@@ -298,6 +319,137 @@ final class FiscalPeriodService {
             $this->audit($spaceId, $actor, 'fiscal_period.deleted', 'fiscal_period', $periodId, $now);
             return ['year' => $this->yearWithPeriods($spaceId, $yearId)];
         });
+    }
+
+    /**
+     * open -> closed. Requires the parent year to be ready_for_closure. Records
+     * actor, reason, resulting revision and cutoff (the period's last day) in
+     * the period, in the append-only event table and in the audit trail.
+     */
+    public function close(int $spaceId, int $periodId, int $expectedRevision, string $reason): array {
+        $reason = self::reason($reason);
+        self::revision($expectedRevision);
+        return $this->mutate($spaceId, function (string $actor, int $now) use (
+            $spaceId, $periodId, $expectedRevision, $reason
+        ): array {
+            $period = $this->requirePeriod($spaceId, $periodId);
+            self::requireRevision($period, $expectedRevision);
+            if (self::isClosedRow($period)) {
+                throw new DomainException('fiscal_period_already_closed');
+            }
+            $year = $this->requireYear($spaceId, (int)$period['year_id']);
+            if ((string)$year['status'] !== 'ready_for_closure') {
+                throw new DomainException('fiscal_year_not_prepared');
+            }
+            $cutoff = (string)$period['ends_on'];
+            $revision = $expectedRevision + 1;
+            $this->bump('lf_fiscal_periods', $spaceId, $periodId, $expectedRevision, [
+                'status' => self::STATUS_CLOSED, 'closed_at' => $now, 'closed_by' => $actor,
+                'close_reason' => $reason, 'close_revision' => $revision, 'cutoff' => $cutoff,
+            ], $actor, $now);
+            $auditId = $this->audit($spaceId, $actor, 'fiscal_period.closed', 'fiscal_period', $periodId, $now);
+            $this->event($spaceId, $periodId, 'close', $actor, $reason, $revision, $cutoff, $auditId, $now);
+            return ['year' => $this->yearWithPeriods($spaceId, (int)$period['year_id']),
+                'period' => self::castPeriod($this->requirePeriod($spaceId, $periodId))];
+        });
+    }
+
+    /**
+     * closed -> open, explicit and audited, with a mandatory reason. Changes
+     * only the period state; no posted fact and no access grant is touched.
+     */
+    public function reopen(int $spaceId, int $periodId, int $expectedRevision, string $reason): array {
+        $reason = self::reason($reason);
+        self::revision($expectedRevision);
+        return $this->mutate($spaceId, function (string $actor, int $now) use (
+            $spaceId, $periodId, $expectedRevision, $reason
+        ): array {
+            $period = $this->requirePeriod($spaceId, $periodId);
+            self::requireRevision($period, $expectedRevision);
+            if (!self::isClosedRow($period)) {
+                throw new DomainException('fiscal_period_not_closed');
+            }
+            $cutoff = (string)$period['cutoff'];
+            $revision = $expectedRevision + 1;
+            $this->bump('lf_fiscal_periods', $spaceId, $periodId, $expectedRevision, [
+                'status' => self::STATUS_OPEN, 'closed_at' => null, 'closed_by' => null,
+                'close_reason' => null, 'close_revision' => null, 'cutoff' => null,
+            ], $actor, $now);
+            $auditId = $this->audit($spaceId, $actor, 'fiscal_period.reopened', 'fiscal_period', $periodId, $now);
+            $this->event($spaceId, $periodId, 'reopen', $actor, $reason, $revision, $cutoff, $auditId, $now);
+            return ['year' => $this->yearWithPeriods($spaceId, (int)$period['year_id']),
+                'period' => self::castPeriod($this->requirePeriod($spaceId, $periodId))];
+        });
+    }
+
+    /**
+     * Posting guard. MUST be called by every posting path inside its own open
+     * authoritative transaction, after its capability check and after its
+     * idempotent-replay lookup (a replay writes nothing and is never denied).
+     * Performs NO capability check. Locks the covering period row (first in the
+     * lock order) so a concurrent close() or reopen() serializes with the
+     * caller. A date outside every period definition stays allowed.
+     *
+     * @throws DomainException fiscal_period_closed
+     */
+    public function assertPostingAllowed(int $spaceId, string $date): void {
+        if ($this->lockPeriodClosed($spaceId, $date)) {
+            throw new DomainException('fiscal_period_closed');
+        }
+    }
+
+    /**
+     * Locks the covering period row and reports whether it is closed. For
+     * callers that must resolve an idempotent replay before denying.
+     */
+    public function lockPeriodClosed(int $spaceId, string $date): bool {
+        try {
+            self::assertDate($date);
+        } catch (DomainException) {
+            return false;
+        }
+        $q = $this->db->getQueryBuilder();
+        $q->select('id', 'status')->from('lf_fiscal_periods')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->lte('starts_on', $q->createNamedParameter($date)))
+            ->andWhere($q->expr()->gte('ends_on', $q->createNamedParameter($date)))
+            ->setMaxResults(1);
+        if ($this->db->getDatabaseProvider() === IDBConnection::PLATFORM_SQLITE) {
+            // SQLite has no row locks: take the single write lock now so close
+            // and post serialize instead of failing later on snapshot promotion.
+            $lock = $this->db->getQueryBuilder();
+            $lock->update('lf_fiscal_periods')->set('id', 'id')
+                ->where($lock->expr()->eq('space_id', $lock->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($lock->expr()->lte('starts_on', $lock->createNamedParameter($date)))
+                ->andWhere($lock->expr()->gte('ends_on', $lock->createNamedParameter($date)))
+                ->executeStatement();
+        } else {
+            $q->forUpdate();
+        }
+        $row = $q->executeQuery()->fetchAssociative();
+        return $row !== false && (string)$row['status'] === self::STATUS_CLOSED;
+    }
+
+    /** @param array<string,mixed> $row */
+    private static function isClosedRow(array $row): bool {
+        return (string)($row['status'] ?? self::STATUS_OPEN) === self::STATUS_CLOSED;
+    }
+
+    private static function reason(string $reason): string {
+        $reason = trim($reason);
+        if ($reason === '' || mb_strlen($reason) > 255 || preg_match('/[\x00-\x1F\x7F]/', $reason) === 1) {
+            throw new DomainException('invalid_fiscal_reason');
+        }
+        return $reason;
+    }
+
+    private function event(int $spaceId, int $periodId, string $action, string $actor, string $reason,
+        int $revision, string $cutoff, int $auditId, int $now): void {
+        $this->writer->insert('lf_fiscal_period_events', [
+            'space_id' => $spaceId, 'period_id' => $periodId, 'action' => $action, 'actor_uid' => $actor,
+            'reason' => $reason, 'revision' => $revision, 'cutoff' => $cutoff,
+            'audit_id' => $auditId, 'occurred_at' => $now,
+        ]);
     }
 
     /**
@@ -486,7 +638,7 @@ final class FiscalPeriodService {
         $q = $this->db->getQueryBuilder();
         $q->update($table);
         foreach ($values as $name => $value) {
-            $q->set($name, $q->createNamedParameter($value));
+            $q->set($name, $q->createNamedParameter($value, is_int($value) ? IQueryBuilder::PARAM_INT : IQueryBuilder::PARAM_STR));
         }
         $q->set('revision', $q->createNamedParameter($expectedRevision + 1, IQueryBuilder::PARAM_INT))
             ->set('updated_by', $q->createNamedParameter($actor))
@@ -499,11 +651,13 @@ final class FiscalPeriodService {
         }
     }
 
-    private function audit(int $spaceId, string $actor, string $action, string $entity, int $entityId, int $now): void {
+    /** @return int Identifier of the audit row, stored with closure events. */
+    private function audit(int $spaceId, string $actor, string $action, string $entity, int $entityId, int $now): int {
         $this->writer->insert('lf_audit', [
             'space_id' => $spaceId, 'actor_uid' => $actor, 'action' => $action,
             'entity' => $entity, 'entity_id' => $entityId, 'occurred_at' => $now,
         ]);
+        return (int)$this->db->lastInsertId('*PREFIX*lf_audit');
     }
 
     /**
@@ -546,7 +700,13 @@ final class FiscalPeriodService {
             'label' => (string)$row['label'],
             'startsOn' => (string)$row['starts_on'],
             'endsOn' => (string)$row['ends_on'],
+            'status' => self::isClosedRow($row) ? self::STATUS_CLOSED : self::STATUS_OPEN,
             'revision' => (int)$row['revision'],
+            'closedAt' => ($row['closed_at'] ?? null) === null ? null : (int)$row['closed_at'],
+            'closedBy' => ($row['closed_by'] ?? null) === null ? null : (string)$row['closed_by'],
+            'reason' => ($row['close_reason'] ?? null) === null ? null : (string)$row['close_reason'],
+            'closeRevision' => ($row['close_revision'] ?? null) === null ? null : (int)$row['close_revision'],
+            'cutoff' => ($row['cutoff'] ?? null) === null ? null : (string)$row['cutoff'],
             'createdBy' => (string)$row['created_by'],
             'createdAt' => (int)$row['created_at'],
             'updatedBy' => (string)$row['updated_by'],

@@ -157,3 +157,17 @@ Ver [MCP e IA](MCP-AI.md), [contratos HTTP](API.md) e
 [testes](TESTING.md). Uma especificação válida isoladamente não
 comprova autorização nem equivalência contábil. As suítes de integração,
 Behat e E2E continuam necessárias.
+
+## Fechamento e reabertura de períodos fiscais
+
+`FiscalPeriodController::closePeriod` (`POST .../fiscal-periods/{periodId}/close`)
+e `reopenPeriod` (`POST .../fiscal-periods/{periodId}/reopen`) exigem a
+capacidade `workspace.configure`, uma `expectedRevision` e um `reason`
+obrigatórios. Revisão defasada responde 409; a ausência de motivo ou de
+revisão responde 422. A reabertura nunca concede acesso adicional ao
+espaço. Um lançamento, estorno ou vínculo novo datado em período fechado
+responde 409 `fiscal_period_closed` (documentado em `JournalController` e
+nos controllers de pagamento e obrigação); uma reexecução idêntica devolve o
+resultado anterior sem novo lançamento. Os tipos de resposta ficam em
+`lib/ResponseDefinitions.php`; o extrator oficial gera os três arquivos
+a partir deles, sem edição manual.
