@@ -390,6 +390,121 @@ test('account hierarchy: retry after a lost create resends the original payload 
   expect(stored[0].name).toBe('Synthetic edited name')
 })
 
+// A replay that reports a disabled account, re-enabled before the refresh: the untouched draft
+// follows the fresh server status, so the follow-up PUT never resends active=false.
+test('account hierarchy: a replayed disabled create follows a concurrent re-enable', async ({ page }) => {
+  test.setTimeout(90_000)
+  await login(page)
+  await makeSpace(page)
+  const spaceId = new URL(page.url()).searchParams.get('spaceId')
+  const headers = { requesttoken: await page.evaluate(() => OC.requestToken) }
+  const api = '/index.php/apps/librefinance/api/spaces/' + spaceId
+  const accountsOf = async () => (await (await page.request.get(api + '/accounts', { headers })).json()).accounts
+  await goToView(page, 'Plano de contas')
+
+  const updates = []
+  let creates = 0
+  let accountId = null
+  let reenabled = false
+  await page.route('**/api/spaces/' + spaceId + '/accounts', async route => {
+    const method = route.request().method()
+    if (method === 'GET' && creates === 2 && !reenabled) {
+      reenabled = true
+      const res = await page.request.put(api + '/accounts/' + accountId, { headers, data: { active: true } })
+      expect(res.ok()).toBe(true)
+      return route.continue()
+    }
+    if (method !== 'POST') return route.continue()
+    creates++
+    const upstream = await route.fetch()
+    if (creates === 1) {
+      const body = await upstream.json()
+      accountId = body.id
+      // Disabled on the server while the response is lost, so the replay reports active=false.
+      const res = await page.request.put(api + '/accounts/' + accountId, { headers, data: { active: false } })
+      expect(res.ok()).toBe(true)
+      return route.abort('failed')
+    }
+    return route.fulfill({ response: upstream, json: await upstream.json() })
+  })
+  await page.route('**/api/spaces/' + spaceId + '/accounts/*', async route => {
+    if (route.request().method() === 'PUT') updates.push(route.request().postDataJSON())
+    return route.fallback()
+  })
+
+  await page.getByRole('button', { name: /Criar conta|Create account/ }).click()
+  const dialog = page.getByRole('dialog')
+  const nameField = dialog.getByLabel(/Nome da conta|Account name/)
+  await nameField.fill('Synthetic replay status')
+  await dialog.getByLabel(/Código contábil|Accounting code/).fill('SYN-REPLAY-STATUS')
+  const save = dialog.getByRole('button', { name: /Salvar conta|Save account/ })
+  await save.click()
+  await expect.poll(() => creates).toBe(1)
+  await expect(dialog).toBeVisible()
+
+  await nameField.fill('Synthetic replay status edited')
+  const before = updates.length
+  await save.click()
+  await expect.poll(() => reenabled).toBe(true)
+  await expect(nameField).toHaveValue('Synthetic replay status edited')
+  await save.click()
+  await expect(dialog).toBeHidden()
+  const sent = updates.slice(before).filter(p => 'name' in p)
+  expect(sent.length).toBeGreaterThan(0)
+  for (const payload of sent) expect(payload).not.toHaveProperty('active')
+  const stored = (await accountsOf()).find(a => a.code === 'SYN-REPLAY-STATUS')
+  expect(stored.active).toBe(true)
+  expect(stored.name).toBe('Synthetic replay status edited')
+})
+
+// A retry rejected with account_code_conflict stored nothing: the locked payload is released and a
+// corrected code can be sent.
+test('account hierarchy: a code conflict on a retried create unlocks the code field', async ({ page }) => {
+  test.setTimeout(90_000)
+  await login(page)
+  await makeSpace(page)
+  const spaceId = new URL(page.url()).searchParams.get('spaceId')
+  const headers = { requesttoken: await page.evaluate(() => OC.requestToken) }
+  const api = '/index.php/apps/librefinance/api/spaces/' + spaceId
+  const accountsOf = async () => (await (await page.request.get(api + '/accounts', { headers })).json()).accounts
+  await goToView(page, 'Plano de contas')
+
+  const creates = []
+  await page.route('**/api/spaces/' + spaceId + '/accounts', async route => {
+    if (route.request().method() !== 'POST') return route.continue()
+    const attempt = creates.push(route.request().postDataJSON())
+    // The first attempt never reaches the server; another account then takes the code.
+    if (attempt === 1) {
+      const taken = await page.request.post(api + '/accounts', { headers, data: {
+        code: 'SYN-CONFLICT', name: 'Synthetic taken', class: 'asset' } })
+      expect(taken.status()).toBe(201)
+      return route.abort('failed')
+    }
+    return route.continue()
+  })
+
+  await page.getByRole('button', { name: /Criar conta|Create account/ }).click()
+  const dialog = page.getByRole('dialog')
+  const code = dialog.getByLabel(/Código contábil|Accounting code/)
+  await dialog.getByLabel(/Nome da conta|Account name/).fill('Synthetic conflict')
+  await code.fill('SYN-CONFLICT')
+  const save = dialog.getByRole('button', { name: /Salvar conta|Save account/ })
+  await save.click()
+  await expect(dialog.getByTestId('account-pending-create')).toBeVisible()
+  await expect(code).toBeDisabled()
+
+  await save.click() // The retry is rejected definitively.
+  await expect.poll(() => creates.length).toBe(2)
+  await expect(dialog.getByTestId('account-pending-create')).toBeHidden()
+  await expect(code).toBeEnabled()
+
+  await code.fill('SYN-CONFLICT-FIXED')
+  await save.click()
+  await expect(dialog).toBeHidden()
+  expect(creates.at(-1).code).toBe('SYN-CONFLICT-FIXED')
+  expect((await accountsOf()).filter(a => a.code === 'SYN-CONFLICT-FIXED')).toHaveLength(1)
+})
+
 // A consumed token is terminal: its account was deleted after a lost response. Save never resends
 // it; an explicit action starts a new request with a fresh token and keeps the fields.
 test('account hierarchy: a consumed create token needs an explicit new request', async ({ page }) => {

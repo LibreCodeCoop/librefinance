@@ -24,4 +24,12 @@ final class AccountReferenceGuardTest extends TestCase {
         self::assertFalse(AccountReferenceGuard::isRetryableLockFailure(new \PDOException('SQLSTATE[42601]: syntax error')));
         self::assertFalse(AccountReferenceGuard::isRetryableLockFailure(new \RuntimeException('database is locked')));
     }
+
+    public function testRawDeadlockIsRetryableDirectlyAndWrapped(): void {
+        self::assertTrue(AccountReferenceGuard::isRetryableLockFailure(new \PDOException('SQLSTATE[40P01]: Deadlock detected')));
+        self::assertTrue(AccountReferenceGuard::isRetryableLockFailure(
+            new \PDOException('commit failed', 0, new \PDOException('SQLSTATE[40P01]: Deadlock detected'))));
+        self::assertFalse(AccountReferenceGuard::isRetryableLockFailure(new \PDOException('SQLSTATE[23505]: unique violation')));
+        self::assertFalse(AccountReferenceGuard::isRetryableLockFailure(new \RuntimeException('SQLSTATE[40P01]: Deadlock detected')));
+    }
 }

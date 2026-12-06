@@ -112,7 +112,8 @@ final class AccountReferenceGuard {
         }
         for ($p = $e; $p !== null; $p = $p->getPrevious()) {
             $message = $p->getMessage();
-            if (str_contains($message, 'SQLSTATE[55P03]') || str_contains($message, 'SQLSTATE[40001]')) {
+            if (str_contains($message, 'SQLSTATE[55P03]') || str_contains($message, 'SQLSTATE[40001]')
+                || str_contains($message, 'SQLSTATE[40P01]')) {
                 return true;
             }
             if (str_contains($message, 'SQLSTATE[HY000]')

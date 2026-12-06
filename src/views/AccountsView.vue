@@ -526,7 +526,7 @@ async function submit() {
   const draftOf = f => JSON.stringify([f.code, f.name, f.class, f.isBank, f.active, f.group, f.parentId, f.bankDetails])
   let submittedDraft = draftOf(live)
   // Parent selection at submission time; later edits are tracked against it, not the server baseline.
-  const submittedParent = live.parentId
+  let submittedParent = live.parentId
   const submittedActive = live.active
   // Status acknowledged by the server for this save (the PUT response); the rebase compares the
   // draft with it, not with the submitted value, so an untouched status follows a fresh refresh.
@@ -706,7 +706,10 @@ async function submit() {
         // A definite rejection stored nothing: the draft (and its token) may change freely.
         // A denied replay (reused token) may follow a committed first attempt, so it keeps the
         // original payload and token for the next retry.
-        if (!unconfirmed && !reused) live.pendingCreate = null
+        // A retry rejected with account_code_conflict is definitive too: the server resolved the
+        // token first and found no stored request, so nothing was created and the code may change.
+        const codeConflict = status === 409 && e?.response?.data?.error === 'account_code_conflict'
+        if (!unconfirmed && (!reused || codeConflict)) live.pendingCreate = null
         // The token's account was deleted: the token can never create an account again.
         if (e?.response?.data?.error === 'account_create_request_consumed') live.tokenConsumed = true
         throw e
@@ -744,13 +747,21 @@ async function submit() {
         if (live.parentId === sentParent) {
           live.parentId = acknowledgedParent
           snapshot[6] = acknowledgedParent
+          // The untouched draft now follows the acknowledged parent; later rebases compare with it.
+          submittedParent = acknowledgedParent
         }
         if (Boolean(live.group) === sentGroup) {
           live.group = acknowledgedCreatedGroup
           snapshot[5] = acknowledgedCreatedGroup
         }
-        live.active = acknowledgedCreatedActive
-        snapshot[4] = acknowledgedCreatedActive
+        // Status mirrors the PUT path: the acknowledgment is the replayed value, and a status
+        // edited while the create was pending is kept (and stays dirty against originalActive).
+        acknowledgedStatus = acknowledgedCreatedActive
+        statusEditedDuringSave = live.active !== submittedActive
+        if (!statusEditedDuringSave) {
+          live.active = acknowledgedCreatedActive
+          snapshot[4] = acknowledgedCreatedActive
+        }
         submittedDraft = JSON.stringify(snapshot)
       }
       // Record the bank flag actually sent, unless the user edited it while pending;

@@ -401,13 +401,15 @@ final class LedgerService {
                 try {
                     $this->db->beginTransaction();
                     $stored = $this->accountByClientRequest($spaceId, $clientRequestId);
+                    // Replay inside the same transaction so the account and balance are read on the primary too.
+                    $recovered = $stored !== null ? $replay($stored) : null;
                     $this->db->commit();
                 } catch (\Throwable $lookupError) {
                     $this->abortTransaction();
                     throw $lookupError;
                 }
-                if ($stored !== null) {
-                    return $replay($stored);
+                if ($recovered !== null) {
+                    return $recovered;
                 }
             }
             if ($e instanceof DatabaseException && $e->getReason() === DatabaseException::REASON_UNIQUE_CONSTRAINT_VIOLATION) {
@@ -1948,6 +1950,20 @@ final class LedgerService {
     private function reverseOnce(int $spaceId, int $journalId, bool $sqlite): array {
         $this->db->beginTransaction();
         try {
+            // Lock order is accounts first (ascending id), journal row second, like an ordinary
+            // posting and InvoiceService::allocate(). Postings are immutable, so the account ids
+            // can be read without a lock; they are rechecked under the journal lock below.
+            $q = $this->db->getQueryBuilder();
+            $q->select('account_id')->from('lf_postings')
+                ->where($q->expr()->eq('journal_id', $q->createNamedParameter($journalId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)));
+            $reserveIds = array_values(array_unique(array_map(static fn(array $p): int => (int)$p['account_id'],
+                $q->executeQuery()->fetchAllAssociative())));
+            sort($reserveIds, SORT_NUMERIC);
+            // Inactive accounts are still locked: a reversal of existing history stays allowed.
+            foreach ($reserveIds as $reserveId) {
+                $this->accountGuard->reserve($spaceId, $reserveId, false, true);
+            }
             $q = $this->db->getQueryBuilder();
             $q->select('memo', 'category_id', 'status', 'reversed_journal_id')->from('lf_journals')
                 ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
@@ -1993,15 +2009,11 @@ final class LedgerService {
             if (count($posts) < 2) {
                 throw new DomainException('invalid_original_postings');
             }
-            // Reserve every posted account (ascending id) in this transaction before
-            // any write, including the reversal header, so the lock order matches an
-            // ordinary posting (accounts first, journal key second) and a concurrent
-            // deactivation/deletion balance check serializes with the reversal. Inactive
-            // accounts are still locked: a reversal of existing history stays allowed.
-            $reserveIds = array_values(array_unique(array_map(static fn(array $p): int => (int)$p['account_id'], $posts)));
-            sort($reserveIds, SORT_NUMERIC);
-            foreach ($reserveIds as $reserveId) {
-                $this->accountGuard->reserve($spaceId, $reserveId, false, true);
+            // The accounts were reserved before the journal lock; the locked postings must match.
+            $lockedIds = array_values(array_unique(array_map(static fn(array $p): int => (int)$p['account_id'], $posts)));
+            sort($lockedIds, SORT_NUMERIC);
+            if ($lockedIds !== $reserveIds) {
+                throw new DomainException('concurrent_change');
             }
             $this->writer->insert('lf_journals', [
                 'space_id' => $spaceId, 'effective_on' => date('Y-m-d'),
