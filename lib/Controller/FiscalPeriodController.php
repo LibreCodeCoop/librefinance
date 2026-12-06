@@ -38,6 +38,7 @@ final class FiscalPeriodController extends ApiController {
         'fiscal_year_not_draft' => 409,
         'fiscal_year_not_prepared' => 409,
         'fiscal_period_closed' => 409,
+        'fiscal_period_busy' => 409,
         'fiscal_period_already_closed' => 409,
         'fiscal_period_not_closed' => 409,
         'fiscal_year_has_closed_periods' => 409,

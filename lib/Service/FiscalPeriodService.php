@@ -572,6 +572,15 @@ final class FiscalPeriodService {
             if ($e->getReason() === DatabaseException::REASON_UNIQUE_CONSTRAINT_VIOLATION) {
                 throw new DomainException('fiscal_key_conflict');
             }
+            if (in_array($e->getReason(), [
+                DatabaseException::REASON_DEADLOCK,
+                DatabaseException::REASON_LOCK_WAIT_TIMEOUT,
+            ], true) || (str_contains(strtolower($e->getMessage()), 'database is locked')
+                && str_contains(strtoupper($e->getMessage()), 'SQLSTATE[HY000]'))) {
+                // Retryable contention (SQLite writer lock, deadlock, lock
+                // timeout): nothing was written; the caller re-reads and retries.
+                throw new DomainException('fiscal_period_busy', previous: $e);
+            }
             throw $e;
         } catch (\Throwable $e) {
             $this->db->rollBack();

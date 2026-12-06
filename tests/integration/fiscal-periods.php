@@ -271,7 +271,7 @@ $t->check('closed period definitions cannot return to draft', $a, 'POST', $yearP
 foreach (['2028-02-29' => 'last day', '2028-02-01' => 'first day', '2028-02-15' => 'middle'] as $date => $label) {
     $t->check('new posting on the ' . $label . ' of a closed period is denied', $a, 'POST', $root . '/journals',
         ['debitId' => $accounts['1000'], 'creditId' => $accounts['4000'], 'amountMinor' => 77,
-            'date' => $date, 'memo' => 'Synthetic denied posting', 'externalKey' => 'fiscal-denied:' . $label . $tag], 409,
+            'date' => $date, 'memo' => 'Synthetic denied posting', 'externalKey' => 'fiscal-denied:' . str_replace(' ', '-', $label) . ':' . $tag], 409,
         static fn(array $r): bool => $r === ['error' => 'fiscal_period_closed']);
 }
 $t->check('exact replay returns the prior result after closure', $a, 'POST', $root . '/journals', $leapPayload, 201,
@@ -497,6 +497,12 @@ $first = $t->check('post before closure', $a, 'POST', $cRoot . '/journals', $cPo
         'data' => ['expectedRevision' => $p2050['revision'], 'reason' => 'Synthetic race close']],
     ['user' => $a, 'method' => 'POST', 'path' => $cRoot . '/journals', 'data' => $cPost('race', '2050-06-01', 100)],
 );
+if ($closeRace['code'] === 409 && ($closeRace['body']['error'] ?? null) === 'fiscal_period_busy') {
+    // Retryable contention (SQLite writer lock): nothing was written, so the
+    // same request with the same revision is repeated against fresh state.
+    $closeRace = $t->request($a, 'POST', $c2050 . '/close',
+        ['expectedRevision' => $p2050['revision'], 'reason' => 'Synthetic race close']);
+}
 $postWon = $postRace['code'] === 201;
 $postDenied = $postRace['code'] === 409 && in_array($postRace['body']['error'] ?? null,
     ['fiscal_period_closed', 'account_reference_busy'], true);

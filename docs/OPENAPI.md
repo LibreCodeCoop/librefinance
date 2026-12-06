@@ -166,8 +166,11 @@ capacidade `workspace.configure`, uma `expectedRevision` e um `reason`
 obrigatórios. Revisão defasada responde 409; a ausência de motivo ou de
 revisão responde 422. A reabertura nunca concede acesso adicional ao
 espaço. Um lançamento, estorno ou vínculo novo datado em período fechado
-responde 409 `fiscal_period_closed` (documentado em `JournalController` e
-nos controllers de pagamento e obrigação); uma reexecução idêntica devolve o
+responde 409 `fiscal_period_closed` nas rotas de lançamento e estorno
+(`JournalController`); as rotas de pagamento e de obrigação ainda
+respondem 422 com o mesmo código de erro. Contenção transitória no
+fechamento ou na reabertura responde 409 `fiscal_period_busy`; repetir a
+requisição. Uma reexecução idêntica devolve o
 resultado anterior sem novo lançamento. Os tipos de resposta ficam em
 `lib/ResponseDefinitions.php`; o extrator oficial gera os três arquivos
 a partir deles, sem edição manual.
