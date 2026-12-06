@@ -203,6 +203,7 @@ async function removeBankLogo() {
     owner.logoRefreshPending = false
     owner.logoExpectedVersion = null
     owner.logoPreUploadVersion = null
+    owner.logoEarlierVersions = []
     if (owns()) {
       // Staged bytes from a selection made at or before the click are discarded even when a newer
       // read has started (it may still fail); bytes from a newer completed selection are kept.
@@ -794,7 +795,14 @@ async function submit() {
       try {
         // Remember the version stored before the first unconfirmed upload: only that value
         // marks a stale read; any other fresh version comes from a later change.
-        if (!live.logoRefreshPending) live.logoPreUploadVersion = live.logo_version ?? null
+        if (!live.logoRefreshPending) {
+          live.logoPreUploadVersion = live.logo_version ?? null
+          live.logoEarlierVersions = []
+        } else if (live.logoExpectedVersion !== null && live.logoExpectedVersion !== undefined) {
+          // A still-unconfirmed earlier upload is superseded by this one: a read that reports
+          // its version is lagging and must not confirm the latest upload.
+          live.logoEarlierVersions = [...(live.logoEarlierVersions ?? []), live.logoExpectedVersion]
+        }
         const uploaded = await financeApi('librefinance', spaceId,
           '/accounts/' + accountId + '/logo','POST',{imageBase64: submittedLogo})
         // The image is stored: a refresh is owed until the fresh chart confirms the logo
@@ -826,14 +834,17 @@ async function submit() {
       // one returned by the upload, or a later upload/removal by another manager) is accepted.
       // A null read is indistinguishable from a stale one when nothing was stored before.
       const storedVersion = stored?.logo_version ?? null
+      const earlier = [preUpload, ...(live.logoEarlierVersions ?? [])].filter(v => v !== null && v !== undefined)
+      const knownEarlier = storedVersion !== null && earlier.some(v => Number(v) === Number(storedVersion))
       const confirmed = preUpload === null
-        ? storedVersion !== null
-        : storedVersion === null || Number(storedVersion) !== Number(preUpload)
+        ? storedVersion !== null && !knownEarlier
+        : storedVersion === null || !knownEarlier
       if (stored && confirmed) {
         live.logo_version = stored.logo_version
         live.logoRefreshPending = false
         live.logoExpectedVersion = null
         live.logoPreUploadVersion = null
+        live.logoEarlierVersions = []
       } else {
         logoRefreshFailed = true
         logoProblem.value = t('librefinance', 'Account saved, but the saved image could not be refreshed.')

@@ -747,12 +747,13 @@ test('a lagging read with the earlier upload version is not confirmation of a la
 
   // 'stale' reports the pre-upload version; then real data.
   let mode = 'stale'
+  let staleVersion = preUploadVersion
   await page.route(/\/api\/spaces\/[^/]+\/accounts(\?.*)?$/, async route => {
     if (route.request().method() !== 'GET' || mode === 'passthrough') return route.fallback()
     const response = await route.fetch()
     const body = await response.json()
     for (const item of body.accounts ?? []) {
-      if (Number(item.id) === Number(accountId)) item.logo_version = preUploadVersion
+      if (Number(item.id) === Number(accountId)) item.logo_version = staleVersion
     }
     return route.fulfill({ response, body: JSON.stringify(body) })
   })
@@ -769,7 +770,9 @@ test('a lagging read with the earlier upload version is not confirmation of a la
     .find(a => a.id === accountId).logo_version
   expect(firstVersion ?? null).not.toBeNull()
 
-  // Second upload: the read still reports the pre-upload version, so the refresh error stays.
+  // Second upload: the lagging read reports the intermediate (first upload) version, which
+  // precedes the latest upload, so the refresh error stays.
+  staleVersion = firstVersion
   await dialog.locator('input[type="file"]').setInputFiles(fixture)
   // Wait for the second upload and the intercepted stale refresh before asserting, so the
   // earlier error text cannot satisfy the assertion and the mode switch cannot race the read.
@@ -814,7 +817,13 @@ for (const scenario of ['later upload', 'later removal']) {
     expect(preUploadVersion ?? null).not.toBeNull()
     await page.reload()
 
-    // Synthetic fresh read: a version that is neither the pre-upload one nor null, or null.
+    // Open the editor with the seeded logo first, so the editor's own account read is real.
+    await goToView(page, 'Plano de contas')
+    await page.getByRole('button', { name: 'Editar Synthetic later change account' }).click()
+    const dialog = page.getByRole('dialog')
+    await expect(dialog.getByRole('button', { name: 'Remover logotipo' })).toBeVisible()
+
+    // Synthetic fresh read after the editor loaded: a changed version, or null.
     const laterVersion = scenario === 'later removal' ? null : Number(preUploadVersion) + 1000
     await page.route(/\/api\/spaces\/[^/]+\/accounts(\?.*)?$/, async route => {
       if (route.request().method() !== 'GET') return route.fallback()
@@ -826,9 +835,6 @@ for (const scenario of ['later upload', 'later removal']) {
       return route.fulfill({ response, body: JSON.stringify(body) })
     })
 
-    await goToView(page, 'Plano de contas')
-    await page.getByRole('button', { name: 'Editar Synthetic later change account' }).click()
-    const dialog = page.getByRole('dialog')
     await dialog.locator('input[type="file"]').setInputFiles(fixture)
     await dialog.getByRole('button', { name: 'Salvar conta' }).click()
     await expect(page.getByRole('dialog')).toHaveCount(0)
@@ -854,13 +860,17 @@ test('removing an unconfirmed logo does not block a later save, and a newer imag
   await page.reload()
 
   // Start with real reads so the editor loads the existing logo; force null refreshes afterwards.
+  // The seeded version is returned (stale) until DELETE succeeds, keeping the upload unconfirmed.
+  const seededVersion = (await (await page.request.get(api + '/accounts', { headers })).json()).accounts
+    .find(a => a.id === accountId).logo_version
+  expect(seededVersion ?? null).not.toBeNull()
   let mode = 'passthrough'
   await page.route(/\/api\/spaces\/[^/]+\/accounts(\?.*)?$/, async route => {
     if (route.request().method() !== 'GET' || mode === 'passthrough') return route.fallback()
     const response = await route.fetch()
     const body = await response.json()
     for (const item of body.accounts ?? []) {
-      if (Number(item.id) === Number(accountId)) item.logo_version = null
+      if (Number(item.id) === Number(accountId)) item.logo_version = seededVersion
     }
     return route.fulfill({ response, body: JSON.stringify(body) })
   })
@@ -880,6 +890,8 @@ test('removing an unconfirmed logo does not block a later save, and a newer imag
   expect(uploads).toBe(1)
 
   // Remove the unconfirmed upload, then save an unrelated edit: the dialog must close.
+  // Real reads resume so the refresh after DELETE reports the removed logo.
+  mode = 'passthrough'
   await dialog.getByRole('button', { name: 'Remover logotipo' }).click()
   // Save stays disabled while the delete refresh is busy; wait for it to finish.
   await expect(dialog.getByRole('button', { name: 'Salvar conta' })).toBeEnabled()
