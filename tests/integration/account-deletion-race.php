@@ -129,6 +129,17 @@ $t->record('race: unrelated commit failures are not classified as retryable',
     && !$retryable(new \RuntimeException('SQLSTATE[HY000]: General error: 5 database is locked')),
     'not classified');
 
+// reverse() fails fast on PostgreSQL lock_timeout (55P03) wherever it sits in the cause chain;
+// 40001 and unrelated messages must not be treated as lock_timeout (they keep their retries).
+$pgLock = new \ReflectionMethod(\OCA\LibreFinance\Service\LedgerService::class, 'hasPgLockTimeout');
+$pgLock->setAccessible(true);
+$t->record('race: reverse detects 55P03 in the outer message and in a wrapped cause only',
+    $pgLock->invoke(null, new \PDOException('SQLSTATE[55P03]: Lock not available')) === true
+    && $pgLock->invoke(null, new \PDOException('commit failed', 0, new \PDOException('SQLSTATE[55P03]: Lock not available'))) === true
+    && $pgLock->invoke(null, new \PDOException('commit failed', 0, new \PDOException('SQLSTATE[40001]: Serialization failure'))) === false
+    && $pgLock->invoke(null, new \PDOException('SQLSTATE[HY000]: General error: 5 database is locked')) === false,
+    'chain walked');
+
 // Deterministic reserve() error mapping against the real OCP types. The connection and
 // query builder are doubles generated from the real interfaces by reflection; the lock
 // timeout is a real OCP\DB\Exception reporting REASON_LOCK_WAIT_TIMEOUT. This proves the

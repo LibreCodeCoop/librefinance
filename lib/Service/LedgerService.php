@@ -1894,7 +1894,7 @@ final class LedgerService {
                     if (!AccountReferenceGuard::isRetryableLockFailure($e)) {
                         throw $e;
                     }
-                    if ($lockRetries >= 19 || (!$sqlite && str_contains($e->getMessage(), 'SQLSTATE[55P03]'))) {
+                    if ($lockRetries >= 19 || (!$sqlite && self::hasPgLockTimeout($e))) {
                         throw new DomainException('concurrent_change', previous: $e);
                     }
                     ++$lockRetries;
@@ -1929,13 +1929,7 @@ final class LedgerService {
                 // PostgreSQL lock_timeout (55P03) is not classified as a lock wait timeout by
                 // DBAL; like that timeout it fails fast instead of re-waiting per attempt.
                 // Serialization failures (40001) keep their fresh-transaction retries.
-                $pgLockTimeout = false;
-                for ($p = $e; $p !== null; $p = $p->getPrevious()) {
-                    if (str_contains($p->getMessage(), 'SQLSTATE[55P03]')) {
-                        $pgLockTimeout = true;
-                        break;
-                    }
-                }
+                $pgLockTimeout = self::hasPgLockTimeout($e);
                 if ((!$sqlite && ($reason === DatabaseException::REASON_LOCK_WAIT_TIMEOUT || $pgLockTimeout))
                     || $lockRetries >= 19) {
                     throw new DomainException('concurrent_change', previous: $e);
@@ -1944,6 +1938,16 @@ final class LedgerService {
                 usleep(30000);
             }
         }
+    }
+
+    /** True when SQLSTATE 55P03 (PostgreSQL lock_timeout) appears anywhere in the cause chain. */
+    private static function hasPgLockTimeout(\Throwable $e): bool {
+        for ($p = $e; $p !== null; $p = $p->getPrevious()) {
+            if (str_contains($p->getMessage(), 'SQLSTATE[55P03]')) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** @return array<string,mixed> */

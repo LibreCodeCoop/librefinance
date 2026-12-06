@@ -787,6 +787,9 @@ async function submit() {
     }
     if (usesBankDetails && submittedLogo) {
       try {
+        // Remember the version stored before the first unconfirmed upload: only that value
+        // marks a stale read; any other fresh version comes from a later change.
+        if (!live.logoRefreshPending) live.logoPreUploadVersion = live.logo_version ?? null
         const uploaded = await financeApi('librefinance', spaceId,
           '/accounts/' + accountId + '/logo','POST',{imageBase64: submittedLogo})
         // The image is stored: a refresh is owed until the fresh chart confirms the logo
@@ -814,10 +817,19 @@ async function submit() {
         ? refreshedAccounts.find(item => Number(item.id) === accountId) : null
       // A lagging read can return the version from before the upload: that is not confirmation.
       const expected = live.logoExpectedVersion ?? null
-      if (stored && (expected === null || Number(stored.logo_version) === Number(expected))) {
+      const preUpload = live.logoPreUploadVersion ?? null
+      // With a known expected version (from the latest upload) the read must report exactly that
+      // version: an earlier upload's version or a null never proves the latest image. Without an
+      // expected version, any non-null version that differs from the pre-upload one is accepted.
+      const storedVersion = stored?.logo_version ?? null
+      const confirmed = expected !== null
+        ? storedVersion !== null && Number(storedVersion) === Number(expected)
+        : storedVersion !== null && (preUpload === null || Number(storedVersion) !== Number(preUpload))
+      if (stored && confirmed) {
         live.logo_version = stored.logo_version
         live.logoRefreshPending = false
         live.logoExpectedVersion = null
+        live.logoPreUploadVersion = null
       } else {
         logoRefreshFailed = true
         logoProblem.value = t('librefinance', 'Account saved, but the saved image could not be refreshed.')

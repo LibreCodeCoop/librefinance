@@ -676,6 +676,110 @@ test('account hierarchy: bank logo removal keeps or discards the staged selectio
   await expect(selected()).toBeVisible()
 })
 
+// An account with no prior logo: a lagging refresh that still reports a null version is not
+// confirmation of the upload; only a stored version proves the new image. Synthetic data only.
+test('a lagging null logo version after an upload is not treated as confirmation', async ({ page }) => {
+  await login(page)
+  await makeSpace(page)
+  const spaceId = new URL(page.url()).searchParams.get('spaceId')
+  const headers = { requesttoken: await page.evaluate(() => OC.requestToken) }
+  const api = '/index.php/apps/librefinance/api/spaces/' + spaceId
+  const fixture = 'tests/e2e/fixtures/logo.png'
+  const created = await page.request.post(api + '/accounts', { headers, data: {
+    code: 'SYN-LAG', name: 'Synthetic lagging logo account', class: 'asset', isBank: true } })
+  expect(created.status()).toBe(201)
+  const accountId = (await created.json()).id
+  await page.reload()
+
+  // 'passthrough' returns the real chart; 'null' simulates a lagging read without a version.
+  let mode = 'null'
+  await page.route(/\/api\/spaces\/[^/]+\/accounts(\?.*)?$/, async route => {
+    if (route.request().method() !== 'GET' || mode === 'passthrough') return route.fallback()
+    const response = await route.fetch()
+    const body = await response.json()
+    for (const item of body.accounts ?? []) {
+      if (Number(item.id) === Number(accountId)) item.logo_version = null
+    }
+    return route.fulfill({ response, body: JSON.stringify(body) })
+  })
+
+  await goToView(page, 'Plano de contas')
+  await page.getByRole('button', { name: 'Editar Synthetic lagging logo account' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.locator('input[type="file"]').setInputFiles(fixture)
+  await expect(page.getByText('Imagem selecionada para salvar.')).toBeVisible()
+  await dialog.getByRole('button', { name: 'Salvar conta' }).click()
+
+  // Negative: the stale null read keeps the dialog open with the refresh error.
+  await expect(dialog.getByText('Conta salva, mas não foi possível atualizar a imagem salva.')).toBeVisible()
+  await expect(dialog).toBeVisible()
+
+  // Positive control: the real chart carries the uploaded version and confirms the refresh.
+  mode = 'passthrough'
+  await dialog.getByRole('button', { name: 'Salvar conta' }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  const stored = (await (await page.request.get(api + '/accounts', { headers })).json()).accounts
+    .find(a => a.id === accountId)
+  expect(stored.logo_version ?? null).not.toBeNull()
+})
+
+// A second Save uploads a newer image while the first upload is still unconfirmed: a lagging
+// read that still reports the first upload's version is not confirmation of the latest image.
+test('a lagging read with the earlier upload version is not confirmation of a later upload', async ({ page }) => {
+  await login(page)
+  await makeSpace(page)
+  const spaceId = new URL(page.url()).searchParams.get('spaceId')
+  const headers = { requesttoken: await page.evaluate(() => OC.requestToken) }
+  const api = '/index.php/apps/librefinance/api/spaces/' + spaceId
+  const fixture = 'tests/e2e/fixtures/logo.png'
+  const created = await page.request.post(api + '/accounts', { headers, data: {
+    code: 'SYN-LAG2', name: 'Synthetic second upload account', class: 'asset', isBank: true } })
+  expect(created.status()).toBe(201)
+  const accountId = (await created.json()).id
+  await page.reload()
+
+  // 'null' lags without a version; 'stale' reports the first upload's version; then real data.
+  let mode = 'null'
+  let staleVersion = null
+  await page.route(/\/api\/spaces\/[^/]+\/accounts(\?.*)?$/, async route => {
+    if (route.request().method() !== 'GET' || mode === 'passthrough') return route.fallback()
+    const response = await route.fetch()
+    const body = await response.json()
+    for (const item of body.accounts ?? []) {
+      if (Number(item.id) === Number(accountId)) item.logo_version = mode === 'stale' ? staleVersion : null
+    }
+    return route.fulfill({ response, body: JSON.stringify(body) })
+  })
+
+  await goToView(page, 'Plano de contas')
+  await page.getByRole('button', { name: 'Editar Synthetic second upload account' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.locator('input[type="file"]').setInputFiles(fixture)
+  await dialog.getByRole('button', { name: 'Salvar conta' }).click()
+  await expect(dialog.getByText('Conta salva, mas não foi possível atualizar a imagem salva.')).toBeVisible()
+
+  // Version stored by the first upload (page.request bypasses the route).
+  const firstVersion = (await (await page.request.get(api + '/accounts', { headers })).json()).accounts
+    .find(a => a.id === accountId).logo_version
+  expect(firstVersion ?? null).not.toBeNull()
+  staleVersion = firstVersion
+  mode = 'stale'
+
+  // Second upload: the read still reports the first version, so the refresh error stays.
+  await dialog.locator('input[type="file"]').setInputFiles(fixture)
+  await dialog.getByRole('button', { name: 'Salvar conta' }).click()
+  await expect(dialog.getByText('Conta salva, mas não foi possível atualizar a imagem salva.')).toBeVisible()
+  await expect(dialog).toBeVisible()
+
+  // Positive control: the real chart carries the latest uploaded version.
+  mode = 'passthrough'
+  await dialog.getByRole('button', { name: 'Salvar conta' }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  const stored = (await (await page.request.get(api + '/accounts', { headers })).json()).accounts
+    .find(a => a.id === accountId)
+  expect(stored.logo_version ?? null).not.toBeNull()
+})
+
 // One atomic edit through the existing update contract: all requested fields commit
 // together or none do. Synthetic workspace and codes only.
 test('account hierarchy: combined edit is atomic and failures leave the original account', async ({ page }) => {
