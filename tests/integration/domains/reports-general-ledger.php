@@ -168,6 +168,10 @@ foreach (['JPY' => [0, 5000, 1234], 'KWD' => [3, 12345, 2001]] as $code => [$sca
         $fBase . '/general-ledger?accountId=' . $fCash . '&from=2026-01-01&through=2099-12-31', null, 200,
         static fn(array $v): bool => $v['currency'] === $code && $v['currencyPrecision'] === $scale
             && $v['openingMinor'] === '0' && $v['closingMinor'] === (string)$total && $v['rowCount'] === 2);
+    $t->checkModule($code . ' general-ledger export keeps the book currency and precision', $a, $app, 'GET',
+        $fBase . '/general-ledger/export?accountId=' . $fCash . '&from=2026-01-01&through=2099-12-31', null, 200,
+        static fn(array $v): bool => $v['currency'] === $code && $v['currencyPrecision'] === $scale
+            && $v['closingMinor'] === (string)$total && $v['rowCount'] === 2 && count($v['rows']) === 2);
     $t->checkModule($code . ' trial balance agrees with ledger', $a, $app, 'GET',
         $fBase . '/trial-balance?through=2099-12-31', null, 200,
         static fn(array $v): bool => (int)array_column($v['accounts'], 'balanceMinor', 'id')[$fCash] === $total);
