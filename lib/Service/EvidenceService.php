@@ -107,6 +107,9 @@ final class EvidenceService {
             // only the side-effect-free mount check is used, and only a grant that was not
             // already restricted at this point can be refused by it.
             $originalGrant = $this->downloadGrant($originalPre);
+            if ($originalGrant === null) {
+                throw new DomainException('evidence_not_found');
+            }
         }
         // Native access to the linked file itself is resolved again after the storage work, for
         // originals as well as derivatives, so a share lost meanwhile writes nothing.
@@ -115,6 +118,9 @@ final class EvidenceService {
             throw new DomainException('file_not_found');
         }
         $nodeGrant = $this->downloadGrant($nodePre);
+        if ($nodeGrant === null) {
+            throw new DomainException('file_not_found');
+        }
         // The workspace grant is re-checked after the storage work and before anything commits.
         $this->access->requireFinancialCapability($spaceId, 'evidence.link');
         // Row and audit record commit together: a failed audit leaves no active
@@ -311,6 +317,11 @@ final class EvidenceService {
         // Whether the approval relied on another effective share despite a restricted mounted
         // share: only then may the mounted attribute already be download=false under the lock.
         $approvedGrant = $this->downloadGrant($approvedNode);
+        if ($approvedGrant === null) {
+            // No live effective download grant (e.g. a stale share mount): fail closed.
+            $this->audit($spaceId, $row, 'evidence.refused');
+            throw new DomainException('evidence_unavailable');
+        }
         $this->db->beginTransaction();
         try {
             $qb = $this->db->getQueryBuilder();
@@ -614,7 +625,22 @@ final class EvidenceService {
      * share when the mount is view-only, null when nothing allows it.
      */
     private function downloadGrant(File $node): ?string {
-        return $this->mountDownloadDenied($node) ? $this->allowingShareId($node) : '';
+        if ($this->mountDownloadDenied($node)) {
+            return $this->allowingShareId($node);
+        }
+        // A downloadable mount object can outlive its deleted share inside this request, so the
+        // effective share is recorded too (enumeration here, outside the row lock) and verified
+        // by ID under the lock. '' remains only for storage that is not a share mount; a share
+        // mount without a matched live, accepted, readable and downloadable share fails closed.
+        return $this->isShareMount($node) ? $this->allowingShareId($node) : '';
+    }
+
+    private function isShareMount(File $node): bool {
+        try {
+            return $node->getStorage()->instanceOfStorage('OCA\\Files_Sharing\\SharedStorage');
+        } catch (\Throwable) {
+            return false;
+        }
     }
 
     /**
@@ -624,13 +650,13 @@ final class EvidenceService {
      * It never depends on the approval-time result alone and fails closed.
      */
     private function grantHolds(File $locked, ?string $grant): bool {
-        if (!$this->mountDownloadDenied($locked)) {
-            // The mount object may be cached in this request after its share was deleted: the
-            // mounted share must still exist and be accepted (single read by ID, no enumeration).
-            return $this->mountedShareLive($locked);
-        }
-        if ($grant === null || $grant === '') {
+        // null: no effective grant was found at approval. '': only storage that is not a Files
+        // Sharing mount, and only while the mount does not deny download.
+        if ($grant === null) {
             return false;
+        }
+        if ($grant === '') {
+            return !$this->isShareMount($locked) && !$this->mountDownloadDenied($locked);
         }
         try {
             $share = $this->container->get(\OCP\Share\IManager::class)
@@ -643,38 +669,6 @@ final class EvidenceService {
             return $this->shareCovers($share->getNodeId(), $locked);
         } catch (\Throwable) {
             return false;
-        }
-    }
-
-    /**
-     * True for a non-shared storage; for a mounted share, whether that share still exists, is
-     * accepted and keeps read permission. Fails closed only when the share is gone or unreadable.
-     */
-    private function mountedShareLive(File $node): bool {
-        try {
-            $storage = $node->getStorage();
-            $shared = 'OCA\\Files_Sharing\\SharedStorage';
-            if (!$storage->instanceOfStorage($shared)) {
-                return true;
-            }
-            $inner = method_exists($storage, 'getInstanceOfStorage') ? $storage->getInstanceOfStorage($shared) : $storage;
-            if ($inner === null || !method_exists($inner, 'getShare')) {
-                return false;
-            }
-            $mounted = $inner->getShare();
-            try {
-                $this->container->get(\OCP\Share\IManager::class)
-                    ->getShareById($mounted->getFullId(), $this->access->uid());
-            } catch (\OCP\Share\Exceptions\ShareNotFound) {
-                return false; // The mounted share was deleted: the cached mount grants nothing.
-            } catch (\Throwable) {
-                // Lookup unavailable for this share type: the mount (already approved by
-                // mountDownloadDenied and the native read check) stays authoritative.
-                return true;
-            }
-            return true;
-        } catch (\Throwable) {
-            return true;
         }
     }
 

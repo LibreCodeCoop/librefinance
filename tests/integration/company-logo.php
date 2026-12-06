@@ -754,7 +754,8 @@ $altCleanup=static function() use ($t,$a,$altDir,$fileName,$fileId,&$altState):v
         }
         // The folder is deleted only while it is still the recorded folder (ID), only when it is
         // empty, and only once the evidence file is confirmed outside it.
-        if($altState['dirMade']&&!$altState['inDir']&&!isset($problems['move'],$problems['file'])){
+        if($altState['dirMade']&&!$altState['inDir']&&!isset($problems['move'])&&!isset($problems['file'])&&!isset($problems['folder'])&&!isset($problems['view'])
+        &&(int)$altState['folder']===0&&(int)$altState['view']===0&&!$t->hasPendingShareMarkers()){
             if($altState['dirId']<=0){
                 $problems['dir']='folder ID was not recorded; folder left untouched';
             }else{
@@ -765,6 +766,11 @@ $altCleanup=static function() use ($t,$a,$altDir,$fileName,$fileId,&$altState):v
                     $problems['dir']='folder not confirmed removed (status '.$code.')';
                 }
             }
+        }
+        // Skipping the deletion (pending share markers, unconfirmed shares) is an unresolved
+        // problem, never a pass: the folder is still present and must be retried.
+        if($altState['dirMade']&&$problems===[]){
+            $problems['dir']='folder retained; deletion deferred until shares and markers are resolved';
         }
     }catch(\Throwable $e){
         $problems['exception']=get_class($e).': '.$e->getMessage();
@@ -822,7 +828,7 @@ $t->record('file moved out of the shared folder releases no bytes through the vi
     $altMoved['code']===409&&json_decode($altMoved['body'],true)===['error'=>'evidence_unavailable']
     &&!str_contains($altMoved['body'],$bytes1),'HTTP '.$altMoved['code']);
 $altCleanup();
-$t->record('alternate-grant fixtures removed',$altState['done']&&!$altState['inDir']&&$altState['problems']===[],
+$t->record('alternate-grant fixtures removed',$altState['done']&&!$altState['inDir']&&!$altState['dirMade']&&$altState['problems']===[],
     $altState['problems']===[]?'cleanup':implode('; ',$altState['problems']));
 // Derivative is its own kind and never replaces the original.
 $derivative=$t->check('link derivative of the original',$a,'POST',$evApi,
