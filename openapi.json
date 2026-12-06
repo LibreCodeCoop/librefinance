@@ -4002,7 +4002,8 @@
                     },
                     "taxRuleId": {
                         "type": "integer",
-                        "format": "int64"
+                        "format": "int64",
+                        "nullable": true
                     },
                     "taxRuleIds": {
                         "type": "array",
@@ -8493,7 +8494,9 @@
                                 "type": "object",
                                 "required": [
                                     "from",
-                                    "through"
+                                    "through",
+                                    "consent",
+                                    "previewHash"
                                 ],
                                 "properties": {
                                     "from": {
@@ -8506,7 +8509,6 @@
                                     },
                                     "consent": {
                                         "type": "boolean",
-                                        "default": false,
                                         "enum": [
                                             true
                                         ],
@@ -8514,8 +8516,6 @@
                                     },
                                     "previewHash": {
                                         "type": "string",
-                                        "nullable": true,
-                                        "default": null,
                                         "description": "REQUIRED 64-character lowercase hexadecimal hash returned by the preview for the same period; absent is rejected as a changed preview"
                                     }
                                 }
@@ -11421,10 +11421,10 @@
                                         "default": {},
                                         "description": "Optional profile: contactPerson, phone, website, billingAddress, shippingAddress",
                                         "additionalProperties": {
-                                            "nullable": true,
                                             "oneOf": [
                                                 {
-                                                    "type": "string"
+                                                    "type": "string",
+                                                    "nullable": true
                                                 },
                                                 {
                                                     "type": "object",
@@ -11594,10 +11594,10 @@
                                         "default": {},
                                         "description": "Optional profile: contactPerson, phone, website, billingAddress, shippingAddress",
                                         "additionalProperties": {
-                                            "nullable": true,
                                             "oneOf": [
                                                 {
-                                                    "type": "string"
+                                                    "type": "string",
+                                                    "nullable": true
                                                 },
                                                 {
                                                     "type": "object",
@@ -13937,7 +13937,6 @@
                                         "description": "Current value revision"
                                     },
                                     "parentId": {
-                                        "default": null,
                                         "description": "New parent value ID, or null for top level (the server also accepts the decimal string returned by the API); omit the field to keep the current parent",
                                         "oneOf": [
                                             {
@@ -16014,9 +16013,9 @@
                         "name": "date",
                         "in": "query",
                         "description": "Calendar day (YYYY-MM-DD)",
+                        "required": true,
                         "schema": {
-                            "type": "string",
-                            "default": ""
+                            "type": "string"
                         }
                     },
                     {
@@ -19245,27 +19244,23 @@
                                     "unitCode": {
                                         "type": "string",
                                         "nullable": true,
-                                        "default": null,
                                         "description": "Optional unit code (string, null clears)"
                                     },
                                     "unitLabel": {
                                         "type": "string",
                                         "nullable": true,
-                                        "default": null,
                                         "description": "Optional unit label (string, null clears)"
                                     },
                                     "salePriceMinor": {
                                         "type": "integer",
                                         "format": "int64",
                                         "nullable": true,
-                                        "default": null,
                                         "description": "Optional sale price in minor units (integer, null clears, 0 means free)"
                                     },
                                     "purchasePriceMinor": {
                                         "type": "integer",
                                         "format": "int64",
                                         "nullable": true,
-                                        "default": null,
                                         "description": "Optional purchase price in minor units (integer, null clears, 0 means free)"
                                     }
                                 }

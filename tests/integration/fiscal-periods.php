@@ -153,6 +153,7 @@ foreach (['2027-12-31', '2030-01-01'] as $date) {
     $t->check('lookup ' . $date . ' has no definition', $a, 'GET', $periods . '/lookup?date=' . $date, null, 200,
         static fn(array $r): bool => $r['period'] === null && $r['year'] === null);
 }
+$t->check('lookup rejects an omitted date', $a, 'GET', $periods . '/lookup', null, 422);
 foreach (['2029-02-29', '2028-2-29', '', 'not-a-date'] as $date) {
     $t->check('lookup rejects invalid date "' . $date . '"', $a, 'GET',
         $periods . '/lookup?date=' . rawurlencode($date), null, 422);

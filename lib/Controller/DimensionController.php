@@ -28,6 +28,9 @@ use OCP\IRequest;
  * @psalm-import-type LibreFinanceDimensionValueEntry from ResponseDefinitions
  */
 final class DimensionController extends ApiController {
+    // Omission keeps the parent; only a supplied null moves to the top level.
+    private const OMITTED_PARENT = null;
+
     private const STATUS = [
         'dimension_definition_not_found' => 404,
         'dimension_value_not_found' => 404,
@@ -256,7 +259,7 @@ final class DimensionController extends ApiController {
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'PUT', url: '/api/spaces/{spaceId}/dimension-values/{valueId}')]
     public function revise(int $spaceId, int $valueId, ?string $label, ?int $expectedRevision,
-        mixed $parentId = null): JSONResponse {
+        mixed $parentId = self::OMITTED_PARENT): JSONResponse {
         // `mixed $parentId = null` cannot tell an omitted field from an explicit null; omission keeps the parent.
         $keepParent = !array_key_exists('parentId', $this->request->getParams());
         return $this->run(function () use ($spaceId, $valueId, $label, $keepParent) {

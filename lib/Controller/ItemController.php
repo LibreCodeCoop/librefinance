@@ -25,6 +25,9 @@ use OCP\IRequest;
  * @psalm-import-type LibreFinanceItemList from ResponseDefinitions
  */
 final class ItemController extends ApiController {
+    // The request's actual keys decide whether to preserve or clear pricing.
+    private const OMITTED_PRICING = null;
+
     public function __construct(string $appName, IRequest $request, private CatalogService $catalog) {
         parent::__construct($appName, $request);
     }
@@ -132,8 +135,8 @@ final class ItemController extends ApiController {
     #[FrontpageRoute(verb: 'PUT', url: '/api/spaces/{spaceId}/items/{itemId}')]
     public function update(int $spaceId, int $itemId, string $sku, string $name, string $kind,
         int $unitPriceMinor, ?string $description = null, bool $active = true, array $customFields = [],
-        mixed $unitCode = null, mixed $unitLabel = null, mixed $salePriceMinor = null,
-        mixed $purchasePriceMinor = null): JSONResponse {
+        mixed $unitCode = self::OMITTED_PRICING, mixed $unitLabel = self::OMITTED_PRICING, mixed $salePriceMinor = self::OMITTED_PRICING,
+        mixed $purchasePriceMinor = self::OMITTED_PRICING): JSONResponse {
         return $this->respond(fn(): array => $this->catalog->updateItem(
             $spaceId, $itemId, $sku, $name, $kind, $unitPriceMinor, $description, $active, $customFields,
             $this->suppliedPricing(),

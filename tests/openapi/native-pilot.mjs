@@ -1208,10 +1208,10 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   const lineInput = operations.get(post + 'invoices').requestBody.content['application/json'].schema.properties.lines.items.properties
   const samples = { taxRuleId: 7, taxRuleIds: [7, 8], discountMinor: 150 }
   for (const field of ['taxRuleId', 'taxRuleIds', 'discountMinor']) {
-    // The extractor rejects "nullable and not required" together, so the contract
-    // documents the key as optional only (checked below); omission is the documented
-    // way to leave it unset, although the server still tolerates an explicit null.
-    assert(!accepts(lineInput[field], null), 'line input ' + field + ' is optional, not nullable')
+    // An untaxed invoice line from the actual UI sends taxRuleId: null.
+    // The official extractor warns but preserves this valid optional nullable
+    // shape. Do not change the other two inputs in this focused correction.
+    assert.equal(accepts(lineInput[field], null), field === 'taxRuleId', 'line input ' + field + ' null contract')
     assert(accepts(lineInput[field], samples[field]), 'line input ' + field + ' accepts a valid value')
     assert(!accepts(lineInput[field], 'invalid'), 'line input ' + field + ' rejects an invalid value')
   }

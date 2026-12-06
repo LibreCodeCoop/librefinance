@@ -204,6 +204,10 @@ if ($updatedPreview['previewHash'] === $hash) {
 }
 $t->check('AI capacity hidden from unrelated user', $b, 'GET',
     $base . '/ai/capabilities', null, 404);
+$t->check('AI refuses analysis when the consent key is omitted', $a, 'POST',
+    $base . '/ai/analyze',
+    ['from' => '2026-01-01', 'through' => '2026-01-31'], 422,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'ai_consent_required');
 $t->check('AI refuses analysis without explicit consent', $a, 'POST',
     $base . '/ai/analyze',
     ['from' => '2026-01-01', 'through' => '2026-01-31', 'consent' => false], 422,

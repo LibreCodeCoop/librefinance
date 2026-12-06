@@ -124,5 +124,31 @@ for (const [route, method] of [
     { type: 'string' }, route)
   assert(!input.required.includes('parentId'), route + ': omission remains allowed')
 }
+const aiInput = ai.requestBody.content['application/json'].schema
+for (const field of ['consent', 'previewHash']) {
+  assert(aiInput.required.includes(field), field + ': required input')
+  assert(!Object.hasOwn(aiInput.properties[field], 'default'))
+}
+const date = spec.paths[api + '/spaces/{spaceId}/fiscal-periods/lookup'].get.parameters.find(p => p.name === 'date')
+assert.equal(date.required, true)
+assert(!Object.hasOwn(date.schema, 'default'))
+const itemUpdate = spec.paths[api + '/spaces/{spaceId}/items/{itemId}'].put.requestBody.content['application/json'].schema
+for (const field of ['unitCode', 'unitLabel', 'salePriceMinor', 'purchasePriceMinor']) {
+  assert(!itemUpdate.required.includes(field), field + ': optional update')
+  assert(!Object.hasOwn(itemUpdate.properties[field], 'default'), field + ': no implicit clear')
+  assert.equal(itemUpdate.properties[field].nullable, true, field + ': explicit clear')
+}
+const parentUpdate = spec.paths[api + '/spaces/{spaceId}/dimension-values/{valueId}'].put.requestBody.content['application/json'].schema
+assert(!Object.hasOwn(parentUpdate.properties.parentId, 'default'))
+for (const [route, method] of [['/contacts', 'post'], ['/contacts/{contactId}', 'put']]) {
+  const profile = spec.paths[api + '/spaces/{spaceId}' + route][method].requestBody.content['application/json'].schema.properties.profile.additionalProperties
+  assert((profile.oneOf ?? profile.anyOf).some(branch => branch.type === 'string' && branch.nullable === true))
+  assert((profile.oneOf ?? profile.anyOf).some(branch => branch.type === 'object'))
+  assert(!profile.nullable, 'nullable belongs on a typed alternative')
+}
+const invoiceLine = spec.components.schemas.InvoiceLineInput
+assert(!invoiceLine.required.includes('taxRuleId'))
+assert.equal(invoiceLine.properties.taxRuleId.type, 'integer')
+assert.equal(invoiceLine.properties.taxRuleId.nullable, true)
 console.log('Official OpenAPI 3.0.3 validated:', operations.length, 'operations across',
   Object.keys(spec.paths).length, 'paths,', schemaChecks.length, 'typed output contracts')

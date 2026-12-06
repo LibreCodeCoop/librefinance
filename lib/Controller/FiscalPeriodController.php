@@ -232,8 +232,8 @@ final class FiscalPeriodController extends ApiController {
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/fiscal-periods/lookup')]
-    public function lookup(int $spaceId, string $date = ''): JSONResponse {
-        return $this->run(fn() => $this->periods->lookup($spaceId, $date));
+    public function lookup(int $spaceId, ?string $date): JSONResponse {
+        return $this->run(fn() => $this->periods->lookup($spaceId, $date ?? ''));
     }
 
     /**

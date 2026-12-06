@@ -83,9 +83,18 @@ em execução:
   a suíte HTTP verifica o identificador explicitamente nulo em erros 400 e
   413. O id das respostas MCP comuns é inteiro ou string, ou null nos erros
   de requisição inválida (por exemplo id booleano), como descrito acima.
-- previewHash e consent de ai/analyze são obrigatórios na prática: a ausência
-  produz 409 ai_preview_changed ou 422. O extrator os marca como opcionais
-  porque a assinatura mantém valores padrão, preservando as respostas.
+- previewHash e consent de ai/analyze e a data da consulta de períodos
+  fiscais são obrigatórios no esquema. As assinaturas recebem null para
+  manter as respostas de domínio existentes quando o cliente omite um
+  parâmetro: 409 ai_preview_changed ou 422.
+- Na atualização de preços e na revisão do pai de uma dimensão, constantes
+  de omissão com valor PHP null mantêm a compatibilidade do dispatcher.
+  O extrator oficial não emite default para essas expressões simbólicas.
+  Assim, um cliente não recebe uma instrução de limpar o valor por padrão.
+  A presença efetiva da chave, não o valor padrão PHP, determina se o campo
+  deve ser preservado ou limpo.
+- Os campos de perfil de contato e taxRuleId em linhas de documento aceitam
+  null explícito, além de manter os tipos anteriores quando informados.
 - parentId de valores de dimensão aceita inteiro, string decimal (por
   exemplo "42") ou null. A anotação PHPDoc (?int)|string mantém nullable
   na alternativa inteira de oneOf, em vez de no invólucro, preservando
