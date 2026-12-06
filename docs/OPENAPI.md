@@ -159,6 +159,14 @@ JSON do controller. Em redirecionamentos, confirmar a sessao e repetir
 a solicitacao original quando necessario, sem presumir que o POST
 foi executado. Ver docs/API.md para os detalhes de cada resposta.
 
+## Plano de mapeamento de importação
+
+A operação mapping-plan de ImportController (importação de origem) usa os
+tipos LibreFinanceImport* de lib/ResponseDefinitions.php e os atributos do
+controller como única fonte do contrato. É uma prévia sem escrita: não altera
+registros financeiros nem cadastros, e a aplicação confirmada continua sendo
+a operação import. Ver [mapeamento de migração](MIGRATION-MAPPING-V1.md).
+
 Ver [MCP e IA](MCP-AI.md), [contratos HTTP](API.md) e
 [testes](TESTING.md). Uma especificação válida isoladamente não
 comprova autorização nem equivalência contábil. As suítes de integração,

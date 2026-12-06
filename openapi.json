@@ -2961,6 +2961,192 @@
                     }
                 }
             },
+            "ImportMappingPlan": {
+                "type": "object",
+                "required": [
+                    "format",
+                    "source",
+                    "destination",
+                    "cutoff",
+                    "sourceHash",
+                    "mappingRevision",
+                    "planHash",
+                    "total",
+                    "counts",
+                    "records",
+                    "unavailableResources",
+                    "ready",
+                    "writes",
+                    "applyHandoff"
+                ],
+                "properties": {
+                    "format": {
+                        "type": "string"
+                    },
+                    "source": {
+                        "type": "object",
+                        "required": [
+                            "system",
+                            "companyId"
+                        ],
+                        "properties": {
+                            "system": {
+                                "type": "string"
+                            },
+                            "companyId": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "destination": {
+                        "type": "object",
+                        "required": [
+                            "spaceId",
+                            "companyId"
+                        ],
+                        "properties": {
+                            "spaceId": {
+                                "type": "integer",
+                                "format": "int64"
+                            },
+                            "companyId": {
+                                "type": "integer",
+                                "format": "int64",
+                                "nullable": true
+                            }
+                        }
+                    },
+                    "cutoff": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "sourceHash": {
+                        "type": "string"
+                    },
+                    "mappingRevision": {
+                        "type": "string"
+                    },
+                    "planHash": {
+                        "type": "string"
+                    },
+                    "total": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "counts": {
+                        "type": "object",
+                        "required": [
+                            "mapped",
+                            "create_candidate",
+                            "conflict",
+                            "missing_relation",
+                            "unavailable"
+                        ],
+                        "properties": {
+                            "mapped": {
+                                "type": "integer",
+                                "format": "int64"
+                            },
+                            "create_candidate": {
+                                "type": "integer",
+                                "format": "int64"
+                            },
+                            "conflict": {
+                                "type": "integer",
+                                "format": "int64"
+                            },
+                            "missing_relation": {
+                                "type": "integer",
+                                "format": "int64"
+                            },
+                            "unavailable": {
+                                "type": "integer",
+                                "format": "int64"
+                            }
+                        }
+                    },
+                    "records": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/ImportMappingRecord"
+                        }
+                    },
+                    "unavailableResources": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "required": [
+                                "resource",
+                                "state",
+                                "reason"
+                            ],
+                            "properties": {
+                                "resource": {
+                                    "type": "string"
+                                },
+                                "state": {
+                                    "type": "string"
+                                },
+                                "reason": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    },
+                    "ready": {
+                        "type": "boolean"
+                    },
+                    "writes": {
+                        "type": "boolean"
+                    },
+                    "applyHandoff": {
+                        "type": "string"
+                    }
+                }
+            },
+            "ImportMappingRecord": {
+                "type": "object",
+                "required": [
+                    "kind",
+                    "sourceId",
+                    "state",
+                    "contentHash",
+                    "destinationId",
+                    "reasons",
+                    "preserveOnly"
+                ],
+                "properties": {
+                    "kind": {
+                        "type": "string"
+                    },
+                    "sourceId": {
+                        "type": "string"
+                    },
+                    "state": {
+                        "type": "string"
+                    },
+                    "contentHash": {
+                        "type": "string"
+                    },
+                    "destinationId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "reasons": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "preserveOnly": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    }
+                }
+            },
             "ImportPreview": {
                 "type": "object",
                 "required": [
@@ -17825,6 +18011,162 @@
                     },
                     "422": {
                         "description": "Invalid export document",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/mapping-plan": {
+            "post": {
+                "operationId": "import-plan",
+                "summary": "Build a read-only destination mapping plan for supported catalog records (writes nothing)",
+                "tags": [
+                    "import"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "exportJson"
+                                ],
+                                "properties": {
+                                    "exportJson": {
+                                        "type": "string",
+                                        "description": "Source export document as JSON text"
+                                    },
+                                    "cutoff": {
+                                        "type": "string",
+                                        "default": "",
+                                        "description": "Optional UTC cutoff date (YYYY-MM-DD)"
+                                    },
+                                    "destinationCompanyId": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "default": 0,
+                                        "description": "Optional destination company in the workspace (0 for none)"
+                                    },
+                                    "sourceHash": {
+                                        "type": "string",
+                                        "default": "",
+                                        "description": "Optional expected source content hash"
+                                    },
+                                    "mappingRevision": {
+                                        "type": "string",
+                                        "default": "",
+                                        "description": "Optional expected destination mapping revision"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Mapping state of every source record",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ImportMappingPlan"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability imports.read denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, module or destination company not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Source content or destination mapping changed since the expected value",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid export document, cutoff or binding",
                         "content": {
                             "application/json": {
                                 "schema": {

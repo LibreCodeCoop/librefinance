@@ -71,6 +71,26 @@ complete transport. A later planner must reconcile original, functional
 and outstanding amounts, including sign and rounding policy, against
 authoritative source and destination controls.
 
+## Destination mapping plan (catalog subset)
+
+`POST /spaces/{spaceId}/mapping-plan` is the first non-mutating destination
+planner. It covers only the kinds `ImportService` already supports (company,
+contact, category, liquid account) for an explicitly selected, capability
+checked workspace and optional destination company. Identity is the durable
+(system, source company, kind, source id) mapping, never a label, code or
+coincident numeric ID. Each record reports `mapped`, `create_candidate`,
+`conflict`, `missing_relation` or `unavailable` with reasons; source balances
+are `preserveOnly` snapshots; unsupported resources (journals, documents,
+settlements, workforce, fiscal artifacts) are listed as `unavailable`, never
+omitted. The plan is bound to the immutable source content hash, a destination
+mapping revision (scoped to the workspace and the selected destination
+company) and an optional cutoff; changed source, stale mapping,
+duplicate identities and foreign destination references are rejected.
+
+Handoff: review the plan in the native mapping UI (not part of this change),
+then run the confirmed `POST /spaces/{spaceId}/import` with the same
+`previewHash`. The plan hash is not an apply authorization.
+
 ## Operational bulk entry is different from migration
 
 Both workflows need stable identity, bounded non-mutating preview,
