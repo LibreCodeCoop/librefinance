@@ -1059,8 +1059,14 @@ namespace OCA\LibreFinance;
  *     currencyMetadataVersion: int,
  * }
  *
+ * @psalm-type LibreFinanceCreatableCurrency = array{
+ *     code: string,
+ *     precision: int,
+ * }
+ *
  * @psalm-type LibreFinanceSpaceList = array{
  *     spaces: list<LibreFinanceSpace>,
+ *     creatableCurrencies: list<LibreFinanceCreatableCurrency>,
  * }
  *
  * @psalm-type LibreFinanceArchivedSpace = array{

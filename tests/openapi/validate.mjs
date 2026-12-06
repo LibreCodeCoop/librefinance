@@ -150,5 +150,20 @@ const invoiceLine = spec.components.schemas.InvoiceLineInput
 assert(!invoiceLine.required.includes('taxRuleId'))
 assert.equal(invoiceLine.properties.taxRuleId.type, 'integer')
 assert.equal(invoiceLine.properties.taxRuleId.nullable, true)
+// Preserve the currency-selection contract integrated by #302. Its
+// values come from the server's qualified currency metadata.
+const spaceList = spec.paths[api + '/spaces'].get.responses['200'].content['application/json'].schema
+assert(spaceList.required.includes('creatableCurrencies'))
+const creatable = spaceList.properties.creatableCurrencies
+assert.equal(creatable.type, 'array')
+assert.deepEqual([...creatable.items.required].sort(), ['code', 'precision'])
+assert.equal(creatable.items.properties.code.type, 'string')
+assert.equal(creatable.items.properties.precision.type, 'integer')
+const ledger = spec.components.schemas.LedgerPage
+assert(ledger.required.includes('currency') && ledger.required.includes('currencyPrecision'))
+assert.equal(ledger.properties.currency.type, 'string')
+assert.equal(ledger.properties.currencyPrecision.type, 'integer')
+assert.equal(ledger.properties.account.properties.currency.type, 'string')
+assert.equal(ledger.properties.rows.items.properties.currency.type, 'string')
 console.log('Official OpenAPI 3.0.3 validated:', operations.length, 'operations across',
   Object.keys(spec.paths).length, 'paths,', schemaChecks.length, 'typed output contracts')

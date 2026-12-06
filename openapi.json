@@ -1582,6 +1582,22 @@
                     }
                 }
             },
+            "CreatableCurrency": {
+                "type": "object",
+                "required": [
+                    "code",
+                    "precision"
+                ],
+                "properties": {
+                    "code": {
+                        "type": "string"
+                    },
+                    "precision": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                }
+            },
             "CustomField": {
                 "type": "object",
                 "required": [
@@ -6989,13 +7005,20 @@
             "SpaceList": {
                 "type": "object",
                 "required": [
-                    "spaces"
+                    "spaces",
+                    "creatableCurrencies"
                 ],
                 "properties": {
                     "spaces": {
                         "type": "array",
                         "items": {
                             "$ref": "#/components/schemas/Space"
+                        }
+                    },
+                    "creatableCurrencies": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/CreatableCurrency"
                         }
                     }
                 }
@@ -28770,7 +28793,7 @@
                                     "currency": {
                                         "type": "string",
                                         "default": "BRL",
-                                        "description": "Currency code; only BRL is supported"
+                                        "description": "Currency code; must be one of the creatableCurrencies listed by the workspace list (BRL, JPY, KWD)"
                                     },
                                     "color": {
                                         "type": "string",

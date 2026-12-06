@@ -24,9 +24,39 @@ final class CurrencyMetadata {
         'JPY' => 0, 'KWD' => 3, 'USD' => 2,
     ];
 
+    /**
+     * Currencies for which the whole single-currency workflow (accounts,
+     * posting, reports, forms) is qualified for a NEW independent book.
+     * Deliberately narrower than PRECISIONS (rate snapshots) and covering
+     * scales 0, 2 and 3. Mixed-currency transactions are not implied.
+     */
+    private const CREATABLE = ['BRL', 'JPY', 'KWD'];
+
     /** @return array<string,int> */
     public static function supported(): array {
         return self::PRECISIONS;
+    }
+
+    /** @return array<string,int> Currency code => precision, server-qualified for new books. */
+    public static function creatable(): array {
+        $result = [];
+        foreach (self::CREATABLE as $code) {
+            $result[$code] = self::PRECISIONS[$code];
+        }
+        return $result;
+    }
+
+    public static function isCreatable(string $currency): bool {
+        return in_array($currency, self::CREATABLE, true);
+    }
+
+    /** @return list<array{code:string,precision:int}> */
+    public static function creatableList(): array {
+        $list = [];
+        foreach (self::creatable() as $code => $precision) {
+            $list[] = ['code' => $code, 'precision' => $precision];
+        }
+        return $list;
     }
 
     /**

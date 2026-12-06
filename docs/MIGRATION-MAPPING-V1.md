@@ -151,6 +151,135 @@ provenance, map accounts, import records or establish migration readiness.
 The owning domain contracts must still define independently reproducible
 control totals and their sign conventions.
 
+## Akaunting REST export conversion
+
+`AkauntingRestBundleConverter` turns the verified `akaunting-3.3.2-public-rest-json`
+export into this neutral format, offline and in memory. It reuses
+`AkauntingRestExportSource` for the structural checks of the decoded bundle (the
+raw JSON shape check of `convertJson()` is the converter's own `scanJson()`,
+which also bounds the export-wide row and bill-line total before decoding),
+`BundleValidator` on its
+own output (status `complete`, `applyAuthorized` false, otherwise it fails
+closed) and `BundleRepacker` for repartitioning. `BundleRepacker` splits each
+existing chunk separately and keeps the original chunk boundaries; it never
+re-partitions all records afresh, so the 256-chunk limit applies to the chunks
+that result from splitting each existing chunk. For example, 766 small contacts
+in chunks of 250, 250, 250 and 16 with at most three records per chunk need 258
+chunks, so `BundleRepacker::repack` throws `interchange_bundle_limit` although a
+fresh partition would fit. `repartition()` returns only `manifest`, `chunks` and
+`artifacts`: callers must keep the original `unavailable` coverage map beside
+them, because the repacked manifest cannot restore entries that were never part
+of the wire bundle. The encoded manifest, chunk bytes and artifact
+bytes together must also stay within the validator's 16 MiB aggregate limit:
+repacked IDs are longer, so a
+bundle exactly at the limit can overflow after repartitioning even below 256
+chunks. An empty `deleted_at` marker is rejected rather than read as deleted. An
+empty PHP array in a preserved field passed to `convert()` (JSON `{}` versus `[]` is
+unrecoverable once decoded; a genuine empty `stdClass` is kept as `{}`) is rejected;
+`convertJson()` keeps the original shape and accepts either where the field permits
+both, so callers with valid empty lists should pass the raw JSON. A list-only field
+still rejects `{}`: `transactions.data: {}` fails with
+`akaunting_payment_amount_conflict`, so switching entry points does not make an
+invalid list shape valid. The embedded `transactions` envelope must be an object (or absent/null): a scalar or
+a list, including `[]`, is rejected with `akaunting_payment_amount_conflict`. A non-object entry in an embedded payment list is rejected
+the same way, and a preserved list wider than 64 entries is rejected from the text
+before the document is decoded. A declared unavailable name equal to an emitted
+resource are rejected. It is not a mapping. The caller supplies a
+stable source `instanceId` as evidence; it is never derived from the workspace
+roster. A snapshot ID outside the interchange ID format is rejected, not rewritten.
+
+| Source resource | Neutral resource | Kind |
+| --- | --- | --- |
+| accounts, categories, items, contacts | same name | `master_data` |
+| bills, bill_lines | same name | `commercial_document` |
+| transactions (a bill payment carries a `parent` reference to its bill) | `settlements`, always, so replay identity survives a link change | `settlement` |
+| invoices, taxes, transfers, reconciliations | declared `empty` only when verified empty; any row rejected | none |
+
+- Workspace is the `<instance>:<company>` label; record ID is the native ID.
+  Same IDs in two companies never collide and totals are never combined.
+- Money is `{role, minor, currency, scale}` with exact decimal-string
+  arithmetic and caller-verified currency and scale. Absent, `null` or
+  unsupported amounts produce no money row (recorded in `fields.absent`), never
+  `0`; excess precision, non-numeric text, floats and currency mismatch are
+  rejected. The currency check applies only to rows that produce a money row;
+  when the amount is absent, `null` or unsupported the check is skipped and any
+  retained `currency_code` stays unverified. Amounts must be exact decimal
+  strings or integers. Bill line money
+  must agree with the parent bill's currency.
+- References carry a `type` and a `role`. `type: parent` with `role: bill` links a
+  payment or line to its bill (the validator uses `type` for parent ordering);
+  `type: reference` with `role` account, category, contact, item or
+  parent_category covers the other links. Missing targets are rejected.
+- A bill's embedded `transactions.data` stays verbatim in `fields.unmapped` and is
+  never emitted as a second settlement. An embedded amount that differs from the
+  standalone transaction with the same ID in the same workspace (minor units at the
+  declared scale) is rejected as `akaunting_payment_amount_conflict`, as is an
+  explicit embedded `currency_code` that differs from the standalone transaction's.
+  The `transactions` envelope is a JSON object (for `convert()`, a PHP associative
+  array or `stdClass`; a PHP list, including `[]`, is not an envelope) and only its
+  `data` member is a list of payment rows. A supplied embedded
+  `document_id` must equal the enclosing bill (also for an unknown transaction ID),
+  and, for decoded input passed to `convert()`, a supplied `data` value that is not a
+  list is rejected with the same code (an absent embed is valid). A decoded empty
+  `data` array cannot be told from `{}`, so `convert()` rejects preserving it as
+  `akaunting_field_shape_ambiguous`: callers must use `convertJson()` to preserve a
+  raw empty payment list. `convertJson()` rejects a list-like `data` object as
+  `akaunting_field_shape_ambiguous`. An omitted
+  amount skips only the amount comparison: a known transaction naming another bill
+  is still rejected. If the standalone amount is null or unsupported, the
+  amount comparison is also skipped even when the embedded amount is present;
+  the embedded amount remains unverified source evidence. An unknown ID with a consistent or absent `document_id`, or no
+  embed, is not compared.
+  A supplied embedded `account_id`, `contact_id`, `category_id` or `type` that
+  differs from the standalone transaction is rejected with
+  `akaunting_payment_amount_conflict` (integer and string forms of one ID are equal;
+  omitted fields are not compared).
+- `convertJson()` runs its own raw JSON shape check (`scanJson()` in the
+  converter, not the adapter's `fromJson()`) before decoding and before the
+  adapter is constructed, so an object-valued list in a structural position
+  (for example an invoice page `data` given as `{"0":{"id":1}}`) is rejected
+  as `akaunting_export_rejected`. Pages, page rows and bill lines are bounded
+  by the same scan (`akaunting_collection_invalid_response`). A preserved list
+  or object with more than 64 entries or members is rejected by the scan as
+  `akaunting_field_not_representable`. An object with list-like numeric keys inside a
+  preserved unknown field is rejected as `akaunting_field_shape_ambiguous`. An explicit `enabled: null` is rejected; the active
+  default applies only when `enabled` is absent.
+- Lifecycle values (for example `status: partial`) and unknown source fields
+  are preserved verbatim under `fields.observed` and `fields.unmapped`: known
+  descriptive and lifecycle values go to `fields.observed`, projected fields
+  (amounts, references, identities) are represented only by their projections, and
+  only unmapped source keys stay verbatim in `fields.unmapped`. Exceptions:
+  `created_at` and `updated_at` stay verbatim in `fields.observed` even when the
+  projected `createdAt`/`updatedAt` is `null`, and an unsupported money value stays
+  in `fields.unmapped.fields` and is recorded as `unsupported` in `fields.absent`; limit
+  violations and secret-like keys are rejected explicitly.
+- A missing required data collection (accounts, categories, items, contacts,
+  transactions, bills) stops conversion with a `akaunting_collection_*` code.
+  Only never-supplied empty-only collections (invoices, taxes, transfers,
+  reconciliations) and resources the profile cannot supply (reports,
+  attachments, fiscal artifacts, companies, currencies) are returned as
+  `unavailable`/`missing_capability`, never `empty`. Accepted declared-unavailable
+  names (for example `extension.example`) are also returned as
+  `missing_capability` in the `unavailable` result, outside the manifest;
+  consumers must inspect that result for extension coverage. Artifact bytes exist only
+  when the caller supplies authorized bytes
+  for an explicit reference; no attachment profile was observed.
+
+The synthetic two-company fixture is recomputed independently (alpha income
+123.45, expense 28.45, net 95.00; beta income 87.65, expense 15.34, net 72.31,
+USD). The unit test asserts the income, expense and bill figures against the
+neutral money rows directly; those assertions are separate from the comparator.
+`ControlTotalComparator` is then given only `settlement_net` and
+`obligation_outstanding` per company and currency in the unit test, and only
+`settlement_net` in the round-trip test. A `matched` result covers exactly the
+controls passed to the comparator, not the separate income and expense
+assertions. This is neither ledger mutation,
+source authorization, destination mapping nor a claim of full financial
+equivalence. Every resource classification remains non-`supported` until a
+destination planner promotes it. Blockers: nonempty invoice/tax/transfer/
+reconciliation layouts, manual CSV/XLSX export, attachment and fiscal artifact
+profiles, and exact REST amount and date field names beyond the observed rows.
+
 ## Handoff to historical migration (#66)
 
 Review the actual authorized source inventory against this vocabulary and
