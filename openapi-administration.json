@@ -1036,7 +1036,7 @@
                                     "currency": {
                                         "type": "string",
                                         "default": "BRL",
-                                        "description": "Currency code; only BRL is supported"
+                                        "description": "Currency code: BRL, JPY or KWD (default BRL)"
                                     }
                                 }
                             }

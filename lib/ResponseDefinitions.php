@@ -1792,11 +1792,18 @@ namespace OCA\LibreFinance;
  *
  * @psalm-type LibreFinanceMcpNullableIntegerId = int|null
  *
- * @psalm-type LibreFinanceMcpMessage = array{
+ * A JSON-RPC response carries exactly one of result or error.
+ *
+ * @psalm-type LibreFinanceMcpResultMessage = array{
  *     jsonrpc: '2.0',
  *     id: string|LibreFinanceMcpNullableIntegerId,
- *     result?: object,
- *     error?: LibreFinanceMcpErrorObject,
+ *     result: object,
+ * }
+ *
+ * @psalm-type LibreFinanceMcpErrorMessage = array{
+ *     jsonrpc: '2.0',
+ *     id: string|LibreFinanceMcpNullableIntegerId,
+ *     error: LibreFinanceMcpErrorObject,
  * }
  *
  * HTTP 400/403/413 transport errors carry a null identifier because no

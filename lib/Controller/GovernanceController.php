@@ -237,7 +237,7 @@ final class GovernanceController extends ApiController {
      * @param string $name Workspace name, 1 to 150 characters
      * @param string $kind Workspace kind: personal, collective or organization
      * @param string $gid Nextcloud group identifier
-     * @param string $currency Currency code; only BRL is supported
+     * @param string $currency Currency code: BRL, JPY or KWD (default BRL)
      * @return JSONResponse<Http::STATUS_CREATED, LibreFinanceSpaceCreated, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 201: Workspace created

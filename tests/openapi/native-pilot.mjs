@@ -1407,7 +1407,13 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   assert(mcp.parameters.some(p => p.name === 'content-length'))
   assert(!mcp.responses['202'].content, 'MCP notifications have no response body')
   for (const status of ['200', '400', '403', '404', '413']) assert(mcp.responses[status].content['application/json'])
-  assert.deepEqual(jsonSchema('/index.php/apps/librefinance/api/mcp', 'post', '200').properties.jsonrpc.enum, ['2.0'])
+  const mcpOk = jsonSchema('/index.php/apps/librefinance/api/mcp', 'post', '200')
+  const mcpOkBranches = mcpOk.oneOf ?? mcpOk.anyOf
+  assert.equal(mcpOkBranches.length, 2, 'MCP 200 is exactly a result or an error message')
+  for (const branch of mcpOkBranches) assert.deepEqual(branch.properties.jsonrpc.enum, ['2.0'])
+  assert(mcpOkBranches.some(b => b.required.includes('result') && !b.required.includes('error')))
+  assert(mcpOkBranches.some(b => b.required.includes('error') && !b.required.includes('result')))
+  assert.deepEqual(jsonSchema('/index.php/apps/librefinance/api/mcp', 'post', '404').properties.jsonrpc.enum, ['2.0'])
   assert.equal(mcp.requestBody.required, true, 'MCP request body is required')
   const mcpRequest = mcp.requestBody.content['application/json'].schema
   assert(mcpRequest.required.includes('jsonrpc') && mcpRequest.required.includes('method'),

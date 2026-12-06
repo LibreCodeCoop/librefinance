@@ -21,7 +21,9 @@ use OCP\IURLGenerator;
 use OCP\IRequest;
 
 /**
- * @psalm-import-type LibreFinanceMcpMessage from ResponseDefinitions
+ * @psalm-import-type LibreFinanceMcpResultMessage from ResponseDefinitions
+ * @psalm-import-type LibreFinanceMcpErrorMessage from ResponseDefinitions
+ * @psalm-import-type LibreFinanceMcpNullableIntegerId from ResponseDefinitions
  * @psalm-import-type LibreFinanceMcpTransportError from ResponseDefinitions
  */
 final class McpController extends Controller {
@@ -46,10 +48,10 @@ final class McpController extends Controller {
      * @param mixed $method JSON-RPC method; required
      * @psalm-param string $method
      * @param mixed $id Request identifier; omitted for notifications
-     * @psalm-param int|string|null $id
+     * @psalm-param string|LibreFinanceMcpNullableIntegerId $id
      * @param mixed $params Method-specific parameters
      * @psalm-param object|null $params
-     * @return JSONResponse<Http::STATUS_OK|Http::STATUS_NOT_FOUND, LibreFinanceMcpMessage, array{}>|JSONResponse<Http::STATUS_BAD_REQUEST|Http::STATUS_FORBIDDEN|Http::STATUS_REQUEST_ENTITY_TOO_LARGE, LibreFinanceMcpTransportError, array{}>|Response<Http::STATUS_ACCEPTED, array{}>
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceMcpResultMessage|LibreFinanceMcpErrorMessage, array{}>|JSONResponse<Http::STATUS_NOT_FOUND, LibreFinanceMcpErrorMessage, array{}>|JSONResponse<Http::STATUS_BAD_REQUEST|Http::STATUS_FORBIDDEN|Http::STATUS_REQUEST_ENTITY_TOO_LARGE, LibreFinanceMcpTransportError, array{}>|Response<Http::STATUS_ACCEPTED, array{}>
      *
      * 200: JSON-RPC result, or a JSON-RPC error other than method-not-found
      * 202: Notification accepted, empty body

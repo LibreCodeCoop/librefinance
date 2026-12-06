@@ -379,7 +379,8 @@ conversão por `Number` não é suportada, pois altera o ID, e uma string entre
 aspas continua rejeitada, não sendo alternativa. Em sessão de navegador, o
 Nextcloud distingue dois cookies same-site: a ausência do cookie lax resulta em
 um redirecionamento 302 com `Location` igual à URI da requisição original
-(o contrato OpenAPI publica 302 para este caso); a ausência do cookie
+(o contrato OpenAPI não declara os resultados de middleware 302, 303 e 412;
+consulte `docs/OPENAPI.md`); a ausência do cookie
 strict resulta em um redirecionamento 303 para a raiz da instância em todas as ações de evidência,
 inclusive o `download`: ele é isento apenas do token CSRF e exige o cookie
 strict em separado, de modo que uma sessão com somente o cookie lax não

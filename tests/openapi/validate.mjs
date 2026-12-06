@@ -52,7 +52,8 @@ const schemaChecks = [
   ['/index.php/apps/librefinance/api/spaces/{spaceId}/journals', 'post', 'JournalPosted'],
   ['/index.php/apps/librefinance/api/spaces/{spaceId}/ai/preview', 'get', 'AiPreview'],
   ['/index.php/apps/librefinance/api/spaces/{spaceId}/ai/analyze', 'post', 'AiTaskQueued'],
-  ['/index.php/apps/librefinance/api/mcp', 'post', 'McpMessage'],
+  ['/index.php/apps/librefinance/api/mcp', 'post', 'McpErrorMessage'],
+  ['/index.php/apps/librefinance/api/mcp', 'post', 'McpResultMessage'],
   ['/index.php/apps/librefinance/api/spaces/{spaceId}/profit-loss', 'get', 'ReportProfitLoss'],
   ['/index.php/apps/librefinance/api/spaces/{spaceId}/cash-flow', 'get', 'ReportCashFlow'],
 ]
@@ -62,10 +63,13 @@ for (const [path, method, name] of schemaChecks) {
   // expanded structural contract rather than expecting a retained $ref.
   const expected = spec.components.schemas[name]
   const response = Object.values(op?.responses || {}).find(item => {
-    const actual = item?.content?.['application/json']?.schema
-    return actual && expected?.required?.length
+    const root = item?.content?.['application/json']?.schema
+    // A oneOf/anyOf response (MCP result or error) satisfies the contract
+    // when any alternative carries every required field of the named schema.
+    return [root, ...(root?.oneOf ?? []), ...(root?.anyOf ?? [])].some(actual =>
+      actual && expected?.required?.length
       && expected.required.every(field => actual.required?.includes(field)
-        && actual.properties?.[field] !== undefined)
+        && actual.properties?.[field] !== undefined))
   })
   if (!response) {
     throw new Error('Missing typed output contract for ' + method + ' ' + path)
@@ -99,7 +103,19 @@ const idTypes = (mcpBody.id.oneOf ?? mcpBody.id.anyOf ?? [mcpBody.id])
   .map(schema => schema.type)
 assert(idTypes.includes('string') && idTypes.includes('integer'),
   'MCP protocol requires both JSON-RPC string and integer IDs')
-const responseId = spec.components.schemas.McpMessage?.properties?.id
+const isNullBranch = schema => schema.nullable === true
+  || (Array.isArray(schema.type) && schema.type.includes('null'))
+const requestBranches = mcpBody.id.oneOf ?? mcpBody.id.anyOf ?? [mcpBody.id]
+assert(requestBranches.some(isNullBranch),
+  'MCP request null ID must be carried by a typed alternative, not only the wrapper')
+const mcpOk = mcp.responses?.['200']?.content?.['application/json']?.schema
+const mcpOkBranches = mcpOk?.oneOf ?? mcpOk?.anyOf ?? []
+assert.equal(mcpOkBranches.length, 2, 'MCP 200 is a oneOf of result and error messages')
+const resultMessage = spec.components.schemas.McpResultMessage
+const errorMessage = spec.components.schemas.McpErrorMessage
+assert(resultMessage?.required?.includes('result') && !Object.hasOwn(resultMessage.properties, 'error'))
+assert(errorMessage?.required?.includes('error') && !Object.hasOwn(errorMessage.properties, 'result'))
+const responseId = resultMessage?.properties?.id
 const responseBranches = responseId?.oneOf ?? responseId?.anyOf ?? [responseId]
 assert(responseBranches.some(schema => schema.type === 'string')
   && responseBranches.some(schema => schema.type === 'integer'),

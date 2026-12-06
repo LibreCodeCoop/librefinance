@@ -4982,6 +4982,35 @@
                     }
                 }
             },
+            "McpErrorMessage": {
+                "type": "object",
+                "required": [
+                    "jsonrpc",
+                    "id",
+                    "error"
+                ],
+                "properties": {
+                    "jsonrpc": {
+                        "type": "string",
+                        "enum": [
+                            "2.0"
+                        ]
+                    },
+                    "id": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "$ref": "#/components/schemas/McpNullableIntegerId"
+                            }
+                        ]
+                    },
+                    "error": {
+                        "$ref": "#/components/schemas/McpErrorObject"
+                    }
+                }
+            },
             "McpErrorObject": {
                 "type": "object",
                 "required": [
@@ -4998,11 +5027,17 @@
                     }
                 }
             },
-            "McpMessage": {
+            "McpNullableIntegerId": {
+                "type": "integer",
+                "format": "int64",
+                "nullable": true
+            },
+            "McpResultMessage": {
                 "type": "object",
                 "required": [
                     "jsonrpc",
-                    "id"
+                    "id",
+                    "result"
                 ],
                 "properties": {
                     "jsonrpc": {
@@ -5024,16 +5059,8 @@
                     "result": {
                         "type": "object",
                         "additionalProperties": true
-                    },
-                    "error": {
-                        "$ref": "#/components/schemas/McpErrorObject"
                     }
                 }
-            },
-            "McpNullableIntegerId": {
-                "type": "integer",
-                "format": "int64",
-                "nullable": true
             },
             "McpTransportError": {
                 "type": "object",
@@ -20825,16 +20852,14 @@
                                         "description": "JSON-RPC method; required"
                                     },
                                     "id": {
-                                        "nullable": true,
                                         "default": null,
                                         "description": "Request identifier; omitted for notifications",
-                                        "oneOf": [
-                                            {
-                                                "type": "integer",
-                                                "format": "int64"
-                                            },
+                                        "anyOf": [
                                             {
                                                 "type": "string"
+                                            },
+                                            {
+                                                "$ref": "#/components/schemas/McpNullableIntegerId"
                                             }
                                         ]
                                     },
@@ -20892,7 +20917,14 @@
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/McpMessage"
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/McpResultMessage"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/McpErrorMessage"
+                                        }
+                                    ]
                                 }
                             }
                         }
@@ -20902,7 +20934,7 @@
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/McpMessage"
+                                    "$ref": "#/components/schemas/McpErrorMessage"
                                 }
                             }
                         }
@@ -32558,7 +32590,7 @@
                                     "currency": {
                                         "type": "string",
                                         "default": "BRL",
-                                        "description": "Currency code; only BRL is supported"
+                                        "description": "Currency code: BRL, JPY or KWD (default BRL)"
                                     }
                                 }
                             }
