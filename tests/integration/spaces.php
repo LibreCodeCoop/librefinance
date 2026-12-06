@@ -24,6 +24,14 @@ $t->check('legacy creation rejects a currency that is not server-qualified', $a,
 $t->check('workspace list advertises exactly the server-qualified currencies', $a, 'GET', '/spaces', null, 200,
     static fn(array $v):bool=>($v['creatableCurrencies']??null)===[
         ['code'=>'BRL','precision'=>2],['code'=>'JPY','precision'=>0],['code'=>'KWD','precision'=>3]]);
+$countBooks = static fn():int=>count($t->check('count owner books', $a, 'GET', '/spaces', null, 200)['spaces']??[]);
+$booksBeforeRejects = $countBooks();
+foreach (['USD','EUR','XYZ','XXX'] as $badCode) {
+    $t->check('direct creation rejects '.$badCode, $a, 'POST', '/spaces',
+        ['name'=>'Rejected '.$badCode.' '.$token,'kind'=>'personal','currency'=>$badCode],422,
+        static fn(array $v):bool=>($v['error']??null)==='invalid_currency' && !isset($v['id']));
+}
+$t->record('rejected currencies created no book', $countBooks()===$booksBeforeRejects, 'book count unchanged');
 foreach (['JPY'=>0,'KWD'=>3] as $code=>$scale) {
     $foreign = $t->check('create independent '.$code.' book', $a, 'POST', '/spaces',
         ['name'=>'Synthetic '.$code.' '.$token,'kind'=>'personal','currency'=>strtolower($code)],201,
@@ -64,6 +72,10 @@ $t->check('owner can rename a workspace', $a, 'PUT', $base,
 $t->check('owner can edit workspace color without changing ledger', $a, 'PUT',
     $base, ['name'=>'Renamed synthetic finance '.$token,'color'=>'#ABCDEF'], 200,
     static fn(array $v):bool=>($v['accent_color']??null)==='#ABCDEF');
+$t->request($a, 'PUT', $base, ['name'=>'Renamed synthetic finance '.$token,'color'=>'#ABCDEF','currency'=>'JPY']);
+$t->check('an existing book keeps its currency after a PUT that tries to change it', $a, 'GET', '/spaces', null, 200,
+    static fn(array $v):bool=>count(array_filter($v['spaces']??[],static fn(array $row):bool=>
+        (int)$row['id']===$id && $row['currency']==='BRL' && ($row['currencyPrecision']??null)===2))===1);
 $t->check('repeating the same workspace name is a safe no-op', $a, 'PUT', $base,
     ['name'=>'Renamed synthetic finance '.$token], 200,
     static fn(array $v): bool=>($v['name']??null)==='Renamed synthetic finance '.$token);

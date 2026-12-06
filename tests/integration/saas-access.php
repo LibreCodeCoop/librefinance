@@ -1467,6 +1467,11 @@ try {
             'POST', $pathA, ['name' => $fxName, 'ownerUid' => $a,
                 'currency' => $code === 'JPY' ? 'KWD' : 'JPY', 'idempotencyKey' => $fxKey], 409,
             static fn(array $r): bool => ($r['error'] ?? null) === 'idempotency_conflict');
+        $t->check('managed ' . $code . ' book keeps explicit ownership and currency in the owner listing', $a,
+            'GET', '/spaces', null, 200,
+            static fn(array $r): bool => count(array_filter($r['spaces'] ?? [],
+                static fn(array $row): bool => (int)($row['id'] ?? 0) === $fxId && ($row['role'] ?? null) === 'owner'
+                    && ($row['currency'] ?? null) === $code && ($row['currencyPrecision'] ?? null) === $scale)) === 1);
         $fxAcc = array_column($fxChart['accounts'] ?? [], 'id', 'code');
         foreach ([[$amtA, 'a'], [$amtB, 'b']] as [$amt, $sfx]) {
             $t->check('managed ' . $code . ' posting ' . $sfx . ' uses exact minor units', $a, 'POST',
