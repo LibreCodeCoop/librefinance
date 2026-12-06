@@ -821,15 +821,14 @@ async function submit() {
       const stored = refreshedAccounts && refreshedAccounts === accounts.value
         ? refreshedAccounts.find(item => Number(item.id) === accountId) : null
       // A lagging read can return the version from before the upload: that is not confirmation.
-      const expected = live.logoExpectedVersion ?? null
       const preUpload = live.logoPreUploadVersion ?? null
-      // With a known expected version (from the latest upload) the read must report exactly that
-      // version: an earlier upload's version or a null never proves the latest image. Without an
-      // expected version, any non-null version that differs from the pre-upload one is accepted.
+      // Only the pre-upload version marks a stale read. Any other fresh version (including the
+      // one returned by the upload, or a later upload/removal by another manager) is accepted.
+      // A null read is indistinguishable from a stale one when nothing was stored before.
       const storedVersion = stored?.logo_version ?? null
-      const confirmed = expected !== null
-        ? storedVersion !== null && Number(storedVersion) === Number(expected)
-        : storedVersion !== null && (preUpload === null || Number(storedVersion) !== Number(preUpload))
+      const confirmed = preUpload === null
+        ? storedVersion !== null
+        : storedVersion === null || Number(storedVersion) !== Number(preUpload)
       if (stored && confirmed) {
         live.logo_version = stored.logo_version
         live.logoRefreshPending = false

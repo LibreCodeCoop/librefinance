@@ -732,21 +732,27 @@ test('a lagging read with the earlier upload version is not confirmation of a la
   const headers = { requesttoken: await page.evaluate(() => OC.requestToken) }
   const api = '/index.php/apps/librefinance/api/spaces/' + spaceId
   const fixture = 'tests/e2e/fixtures/logo.png'
+  const imageBase64 = (await import('node:fs')).readFileSync(fixture).toString('base64')
   const created = await page.request.post(api + '/accounts', { headers, data: {
     code: 'SYN-LAG2', name: 'Synthetic second upload account', class: 'asset', isBank: true } })
   expect(created.status()).toBe(201)
   const accountId = (await created.json()).id
+  // The account already stores a logo (the pre-upload version): a read still reporting it is stale.
+  const seeded = await page.request.post(api + '/accounts/' + accountId + '/logo', { headers, data: { imageBase64 } })
+  expect(seeded.ok()).toBeTruthy()
+  const preUploadVersion = (await (await page.request.get(api + '/accounts', { headers })).json()).accounts
+    .find(a => a.id === accountId).logo_version
+  expect(preUploadVersion ?? null).not.toBeNull()
   await page.reload()
 
-  // 'null' lags without a version; 'stale' reports the first upload's version; then real data.
-  let mode = 'null'
-  let staleVersion = null
+  // 'stale' reports the pre-upload version; then real data.
+  let mode = 'stale'
   await page.route(/\/api\/spaces\/[^/]+\/accounts(\?.*)?$/, async route => {
     if (route.request().method() !== 'GET' || mode === 'passthrough') return route.fallback()
     const response = await route.fetch()
     const body = await response.json()
     for (const item of body.accounts ?? []) {
-      if (Number(item.id) === Number(accountId)) item.logo_version = mode === 'stale' ? staleVersion : null
+      if (Number(item.id) === Number(accountId)) item.logo_version = preUploadVersion
     }
     return route.fulfill({ response, body: JSON.stringify(body) })
   })
@@ -762,10 +768,8 @@ test('a lagging read with the earlier upload version is not confirmation of a la
   const firstVersion = (await (await page.request.get(api + '/accounts', { headers })).json()).accounts
     .find(a => a.id === accountId).logo_version
   expect(firstVersion ?? null).not.toBeNull()
-  staleVersion = firstVersion
-  mode = 'stale'
 
-  // Second upload: the read still reports the first version, so the refresh error stays.
+  // Second upload: the read still reports the pre-upload version, so the refresh error stays.
   await dialog.locator('input[type="file"]').setInputFiles(fixture)
   // Wait for the second upload and the intercepted stale refresh before asserting, so the
   // earlier error text cannot satisfy the assertion and the mode switch cannot race the read.
@@ -787,6 +791,49 @@ test('a lagging read with the earlier upload version is not confirmation of a la
     .find(a => a.id === accountId)
   expect(stored.logo_version ?? null).not.toBeNull()
 })
+
+// A fresh read whose version differs from the pre-upload one comes from a later change by
+// another manager (a newer upload or a removal) and confirms the save instead of blocking it.
+for (const scenario of ['later upload', 'later removal']) {
+  test('a fresh read changed by another manager is accepted: ' + scenario, async ({ page }) => {
+    await login(page)
+    await makeSpace(page)
+    const spaceId = new URL(page.url()).searchParams.get('spaceId')
+    const headers = { requesttoken: await page.evaluate(() => OC.requestToken) }
+    const api = '/index.php/apps/librefinance/api/spaces/' + spaceId
+    const fixture = 'tests/e2e/fixtures/logo.png'
+    const imageBase64 = (await import('node:fs')).readFileSync(fixture).toString('base64')
+    const created = await page.request.post(api + '/accounts', { headers, data: {
+      code: 'SYN-LATER', name: 'Synthetic later change account', class: 'asset', isBank: true } })
+    expect(created.status()).toBe(201)
+    const accountId = (await created.json()).id
+    const seeded = await page.request.post(api + '/accounts/' + accountId + '/logo', { headers, data: { imageBase64 } })
+    expect(seeded.ok()).toBeTruthy()
+    const preUploadVersion = (await (await page.request.get(api + '/accounts', { headers })).json()).accounts
+      .find(a => a.id === accountId).logo_version
+    expect(preUploadVersion ?? null).not.toBeNull()
+    await page.reload()
+
+    // Synthetic fresh read: a version that is neither the pre-upload one nor null, or null.
+    const laterVersion = scenario === 'later removal' ? null : Number(preUploadVersion) + 1000
+    await page.route(/\/api\/spaces\/[^/]+\/accounts(\?.*)?$/, async route => {
+      if (route.request().method() !== 'GET') return route.fallback()
+      const response = await route.fetch()
+      const body = await response.json()
+      for (const item of body.accounts ?? []) {
+        if (Number(item.id) === Number(accountId)) item.logo_version = laterVersion
+      }
+      return route.fulfill({ response, body: JSON.stringify(body) })
+    })
+
+    await goToView(page, 'Plano de contas')
+    await page.getByRole('button', { name: 'Editar Synthetic later change account' }).click()
+    const dialog = page.getByRole('dialog')
+    await dialog.locator('input[type="file"]').setInputFiles(fixture)
+    await dialog.getByRole('button', { name: 'Salvar conta' }).click()
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+  })
+}
 
 // Removing a logo whose upload refresh was never confirmed discards that expectation.
 test('removing an unconfirmed logo does not block a later save, and a newer image still uploads', async ({ page }) => {
