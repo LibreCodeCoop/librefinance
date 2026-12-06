@@ -153,6 +153,7 @@ foreach (['2027-12-31', '2030-01-01'] as $date) {
     $t->check('lookup ' . $date . ' has no definition', $a, 'GET', $periods . '/lookup?date=' . $date, null, 200,
         static fn(array $r): bool => $r['period'] === null && $r['year'] === null);
 }
+$t->check('lookup rejects an omitted date', $a, 'GET', $periods . '/lookup', null, 422);
 foreach (['2029-02-29', '2028-2-29', '', 'not-a-date'] as $date) {
     $t->check('lookup rejects invalid date "' . $date . '"', $a, 'GET',
         $periods . '/lookup?date=' . rawurlencode($date), null, 422);
@@ -268,7 +269,11 @@ foreach ($list['years'] as $year) {
 $t->record('fixture found the final quarter', is_array($q4) && $q4['key'] === '2032-q4', 'list');
 $t->check('stale period delete conflicts', $a, 'DELETE',
     $periods . '/' . $q4['id'] . '?expectedRevision=' . ($q4['revision'] + 1), null, 409);
-$t->check('missing revision is rejected', $a, 'DELETE', $periods . '/' . $q4['id'], null, 422);
+$t->check('missing revision is rejected', $a, 'DELETE', $periods . '/' . $q4['id'], null, 422,
+    static fn(array $r): bool => $r === ['error' => 'invalid_revision']);
+$t->check('zero period delete revision is rejected', $a, 'DELETE',
+    $periods . '/' . $q4['id'] . '?expectedRevision=0', null, 422,
+    static fn(array $r): bool => $r === ['error' => 'invalid_revision']);
 $afterDelete = $t->check('period can be deleted with its revision', $a, 'DELETE',
     $periods . '/' . $q4['id'] . '?expectedRevision=' . $q4['revision'], null, 200,
     static fn(array $r): bool => count($r['year']['periods']) === 3 && $r['year']['revision'] === $qrev + 1);
@@ -344,6 +349,14 @@ $t->check('cursor returns only later definitions', $a, 'GET', $years . '?afterId
     static fn(array $r): bool => $r['years'] !== [] && $r['years'][0]['id'] > $page['nextAfterId']);
 $t->check('negative cursor is rejected', $a, 'GET', $years . '?afterId=-1', null, 422);
 
+$t->check('missing year delete revision is rejected', $a, 'DELETE',
+    $years . '/' . $qid, null, 422, static fn(array $r): bool => $r === ['error' => 'invalid_revision']);
+$t->check('zero year delete revision is rejected', $a, 'DELETE',
+    $years . '/' . $qid . '?expectedRevision=0', null, 422,
+    static fn(array $r): bool => $r === ['error' => 'invalid_revision']);
+$t->check('stale year delete revision conflicts', $a, 'DELETE',
+    $years . '/' . $qid . '?expectedRevision=' . ($qrev + 1), null, 409,
+    static fn(array $r): bool => $r === ['error' => 'revision_conflict']);
 $t->check('draft year can be deleted with its periods', $a, 'DELETE',
     $years . '/' . $qid . '?expectedRevision=' . $qrev, null, 200);
 $t->check('deleted year no longer resolves', $a, 'GET', $periods . '/lookup?date=2032-01-01', null, 200,

@@ -29,13 +29,20 @@ $space = $t->check('create space A', $a, 'POST', '/spaces',
 $id = (int)$space['id'];
 $base = '/spaces/' . $id;
 // Only server-qualified currencies may open a new book; others are rejected directly.
+$rejectedCurrencies = [];
 foreach (['USD', 'EUR', 'XYZ'] as $foreignCurrency) {
     $denied = $t->request($a, 'POST', '/spaces',
         ['name' => 'Synthetic foreign ' . $foreignCurrency, 'kind' => 'organization', 'currency' => $foreignCurrency]);
+    $rejectedCurrencies[] = $denied['code'] === 422 && ($denied['body']['error'] ?? null) === 'invalid_currency';
     $t->record('workspace creation rejects ' . $foreignCurrency, $denied['code'] === 422
         && ($denied['body']['error'] ?? null) === 'invalid_currency' && !isset($denied['body']['id']), 'HTTP ' . $denied['code'], $denied['body'] ?? []);
 }
 
+$t->check('workspace list advertises the server-qualified creatable currencies', $a, 'GET', '/spaces', null, 200,
+    static fn(array $v): bool => ($v['creatableCurrencies'] ?? null) === [
+        ['code' => 'BRL', 'precision' => 2], ['code' => 'JPY', 'precision' => 0], ['code' => 'KWD', 'precision' => 3]]);
+$t->record('basic currency completion: BRL creation succeeds and unqualified currencies are rejected directly',
+    ($space['currency'] ?? null) === 'BRL' && $rejectedCurrencies === [true, true, true], 'creation and rejection');
 $t->check('B cannot enumerate A space', $b, 'GET', '/spaces', null, 200,
     static fn(array $v): bool => is_array($v['spaces'] ?? null)
         && count(array_filter($v['spaces'], static fn(array $row): bool => (int)$row['id'] === $id)) === 0);

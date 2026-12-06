@@ -26,6 +26,41 @@ $valid = $t->check('MCP initialize over authenticated Nextcloud',
         && $v['result']['capabilities']['tools'] !== null);
 $t->check('MCP ping', $a, 'POST', '/mcp', $rpc('ping'), 200,
     static fn(array $v): bool => isset($v['result']));
+$t->check('MCP preserves a string JSON-RPC identifier', $a, 'POST', '/mcp',
+    ['jsonrpc' => '2.0', 'id' => '007', 'method' => 'ping'], 200,
+    static fn(array $v): bool => ($v['id'] ?? null) === '007' && isset($v['result']));
+$t->check('MCP preserves an integer JSON-RPC identifier', $a, 'POST', '/mcp',
+    ['jsonrpc' => '2.0', 'id' => 7, 'method' => 'ping'], 200,
+    static fn(array $v): bool => ($v['id'] ?? null) === 7 && isset($v['result']));
+$t->check('MCP rejects a boolean identifier without coercing it', $a, 'POST', '/mcp',
+    ['jsonrpc' => '2.0', 'id' => true, 'method' => 'ping'], 200,
+    static fn(array $v): bool => ($v['error']['code'] ?? null) === -32600
+        && array_key_exists('id', $v) && $v['id'] === null);
+$t->check('MCP rejects a request without its identifier', $a, 'POST', '/mcp',
+    ['jsonrpc' => '2.0', 'method' => 'ping'], 200,
+    static fn(array $v): bool => ($v['error']['code'] ?? null) === -32600);
+// The pre-cutover controller acknowledged this notification even if a
+// legacy client omitted or misstated jsonrpc. The schema still describes
+// compliant requests; preserve the existing empty 202 HTTP response.
+foreach ([
+    'compliant' => ['jsonrpc' => '2.0', 'method' => 'notifications/initialized'],
+    'legacy omitted version' => ['method' => 'notifications/initialized'],
+    'legacy different version' => ['jsonrpc' => '1.0', 'method' => 'notifications/initialized'],
+] as $notificationCase => $notification) {
+    $t->check('MCP acknowledges ' . $notificationCase . ' initialization notification', $a, 'POST', '/mcp',
+        $notification, 202,
+        static fn(array $v): bool => $v === ['unexpected_non_json' => '']);
+}
+$t->check('MCP rejects a request without a method', $a, 'POST', '/mcp',
+    ['jsonrpc' => '2.0', 'id' => 5], 200,
+    static fn(array $v): bool => ($v['error']['code'] ?? null) === -32600);
+$t->check('MCP empty request transport error has a null identifier', $a, 'POST', '/mcp', [], 400,
+    static fn(array $v): bool => array_key_exists('id', $v) && $v['id'] === null
+        && ($v['error']['code'] ?? null) === -32600);
+$t->check('MCP oversized request transport error has a null identifier', $a, 'POST', '/mcp',
+    $rpc('ping', ['synthetic' => str_repeat('x', 33000)]), 413,
+    static fn(array $v): bool => array_key_exists('id', $v) && $v['id'] === null
+        && ($v['error']['code'] ?? null) === -32600);
 $tools = $t->check('MCP tools/list read-only capabilities',
     $a, 'POST', '/mcp', $rpc('tools/list'), 200,
     static fn(array $v): bool => count($v['result']['tools'] ?? []) === 5
@@ -178,6 +213,10 @@ if ($updatedPreview['previewHash'] === $hash) {
 }
 $t->check('AI capacity hidden from unrelated user', $b, 'GET',
     $base . '/ai/capabilities', null, 404);
+$t->check('AI refuses analysis when the consent key is omitted', $a, 'POST',
+    $base . '/ai/analyze',
+    ['from' => '2026-01-01', 'through' => '2026-01-31'], 422,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'ai_consent_required');
 $t->check('AI refuses analysis without explicit consent', $a, 'POST',
     $base . '/ai/analyze',
     ['from' => '2026-01-01', 'through' => '2026-01-31', 'consent' => false], 422,

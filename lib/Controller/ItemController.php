@@ -20,11 +20,14 @@ use OCP\IRequest;
 
 /**
  * @psalm-import-type LibreFinanceError from ResponseDefinitions
- * @psalm-import-type LibreFinanceCustomValues from ResponseDefinitions
+ * @psalm-import-type LibreFinanceCustomValuesInput from ResponseDefinitions
  * @psalm-import-type LibreFinanceItem from ResponseDefinitions
  * @psalm-import-type LibreFinanceItemList from ResponseDefinitions
  */
 final class ItemController extends ApiController {
+    // The request's actual keys decide whether to preserve or clear pricing.
+    private const OMITTED_PRICING = null;
+
     public function __construct(string $appName, IRequest $request, private CatalogService $catalog) {
         parent::__construct($appName, $request);
     }
@@ -65,11 +68,15 @@ final class ItemController extends ApiController {
      * @param string $kind Item kind
      * @param int $unitPriceMinor Unit price in minor units
      * @param ?string $description Optional description
-     * @param LibreFinanceCustomValues $customFields Custom-field values keyed by field identifier
+     * @param LibreFinanceCustomValuesInput $customFields Custom-field values keyed by field identifier
      * @param mixed $unitCode Optional unit code (string, null clears)
+     * @psalm-param string|null $unitCode
      * @param mixed $unitLabel Optional unit label (string, null clears)
+     * @psalm-param string|null $unitLabel
      * @param mixed $salePriceMinor Optional sale price in minor units (integer, null clears, 0 means free)
+     * @psalm-param int|null $salePriceMinor
      * @param mixed $purchasePriceMinor Optional purchase price in minor units (integer, null clears, 0 means free)
+     * @psalm-param int|null $purchasePriceMinor
      * @return JSONResponse<Http::STATUS_CREATED, LibreFinanceItem, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 201: Item created
@@ -105,11 +112,15 @@ final class ItemController extends ApiController {
      * @param int $unitPriceMinor Unit price in minor units
      * @param ?string $description Optional description
      * @param bool $active Whether the item stays active
-     * @param LibreFinanceCustomValues $customFields Custom-field values keyed by field identifier
+     * @param LibreFinanceCustomValuesInput $customFields Custom-field values keyed by field identifier
      * @param mixed $unitCode Optional unit code (string, null clears)
+     * @psalm-param string|null $unitCode
      * @param mixed $unitLabel Optional unit label (string, null clears)
+     * @psalm-param string|null $unitLabel
      * @param mixed $salePriceMinor Optional sale price in minor units (integer, null clears, 0 means free)
+     * @psalm-param int|null $salePriceMinor
      * @param mixed $purchasePriceMinor Optional purchase price in minor units (integer, null clears, 0 means free)
+     * @psalm-param int|null $purchasePriceMinor
      * @return JSONResponse<Http::STATUS_OK, LibreFinanceItem, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 200: Item updated
@@ -124,8 +135,8 @@ final class ItemController extends ApiController {
     #[FrontpageRoute(verb: 'PUT', url: '/api/spaces/{spaceId}/items/{itemId}')]
     public function update(int $spaceId, int $itemId, string $sku, string $name, string $kind,
         int $unitPriceMinor, ?string $description = null, bool $active = true, array $customFields = [],
-        mixed $unitCode = null, mixed $unitLabel = null, mixed $salePriceMinor = null,
-        mixed $purchasePriceMinor = null): JSONResponse {
+        mixed $unitCode = self::OMITTED_PRICING, mixed $unitLabel = self::OMITTED_PRICING, mixed $salePriceMinor = self::OMITTED_PRICING,
+        mixed $purchasePriceMinor = self::OMITTED_PRICING): JSONResponse {
         return $this->respond(fn(): array => $this->catalog->updateItem(
             $spaceId, $itemId, $sku, $name, $kind, $unitPriceMinor, $description, $active, $customFields,
             $this->suppliedPricing(),

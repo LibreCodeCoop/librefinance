@@ -21,6 +21,10 @@ use OCP\IRequest;
  * changes a posting; every route requires capability workspace.configure.
  *
  * @psalm-import-type LibreFinanceError from ResponseDefinitions
+ * @psalm-import-type LibreFinanceFiscalYearList from ResponseDefinitions
+ * @psalm-import-type LibreFinanceFiscalYearResult from ResponseDefinitions
+ * @psalm-import-type LibreFinanceFiscalLookup from ResponseDefinitions
+ * @psalm-import-type LibreFinanceFiscalYearDeleted from ResponseDefinitions
  */
 final class FiscalPeriodController extends ApiController {
     /** Error codes this controller refines beyond the shared ApiController map. */
@@ -52,7 +56,7 @@ final class FiscalPeriodController extends ApiController {
      *
      * @param int $spaceId Workspace identifier
      * @param int $afterId Cursor: only years with a greater identifier
-     * @return JSONResponse<Http::STATUS_OK, array<string, mixed>, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceFiscalYearList, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 200: Page of up to 50 definitions; no posting is blocked by them
      * 401: Authentication required
@@ -76,7 +80,7 @@ final class FiscalPeriodController extends ApiController {
      * @param string $label Display label
      * @param string $startsOn Inclusive first day (YYYY-MM-DD)
      * @param string $endsOn Inclusive last day (YYYY-MM-DD)
-     * @return JSONResponse<Http::STATUS_CREATED, array<string, mixed>, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     * @return JSONResponse<Http::STATUS_CREATED, LibreFinanceFiscalYearResult, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 201: Created draft definition; posting is not affected
      * 401: Authentication required
@@ -101,7 +105,7 @@ final class FiscalPeriodController extends ApiController {
      * @param string $startsOn Inclusive first day (YYYY-MM-DD)
      * @param string $endsOn Inclusive last day (YYYY-MM-DD)
      * @param int $expectedRevision Revision the client last read
-     * @return JSONResponse<Http::STATUS_OK, array<string, mixed>, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceFiscalYearResult, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 200: Updated definition
      * 401: Authentication required
@@ -123,8 +127,8 @@ final class FiscalPeriodController extends ApiController {
      *
      * @param int $spaceId Workspace identifier
      * @param int $yearId Fiscal-year identifier
-     * @param int $expectedRevision Revision the client last read
-     * @return JSONResponse<Http::STATUS_OK, array<string, mixed>, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     * @param int $expectedRevision Required revision the client last read (at least 1); omitting it or sending a non-positive value returns 422 invalid_revision
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceFiscalYearDeleted, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 200: Deleted
      * 401: Authentication required
@@ -136,8 +140,8 @@ final class FiscalPeriodController extends ApiController {
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'DELETE', url: '/api/spaces/{spaceId}/fiscal-years/{yearId}')]
-    public function deleteYear(int $spaceId, int $yearId, int $expectedRevision = 0): JSONResponse {
-        return $this->run(fn() => $this->periods->deleteYear($spaceId, $yearId, $expectedRevision));
+    public function deleteYear(int $spaceId, int $yearId, ?int $expectedRevision): JSONResponse {
+        return $this->run(fn() => $this->periods->deleteYear($spaceId, $yearId, $expectedRevision ?? 0));
     }
 
     /**
@@ -146,7 +150,7 @@ final class FiscalPeriodController extends ApiController {
      * @param int $spaceId Workspace identifier
      * @param int $yearId Fiscal-year identifier
      * @param int $expectedRevision Revision the client last read
-     * @return JSONResponse<Http::STATUS_OK, array<string, mixed>, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceFiscalYearResult, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 200: Prepared; posting remains unchanged
      * 401: Authentication required
@@ -168,7 +172,7 @@ final class FiscalPeriodController extends ApiController {
      * @param int $spaceId Workspace identifier
      * @param int $yearId Fiscal-year identifier
      * @param int $expectedRevision Revision the client last read
-     * @return JSONResponse<Http::STATUS_OK, array<string, mixed>, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceFiscalYearResult, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 200: Year is a draft again
      * 401: Authentication required
@@ -194,7 +198,7 @@ final class FiscalPeriodController extends ApiController {
      * @param string $startsOn Inclusive first day (YYYY-MM-DD)
      * @param string $endsOn Inclusive last day (YYYY-MM-DD)
      * @param int $expectedRevision Current revision of the parent year
-     * @return JSONResponse<Http::STATUS_CREATED, array<string, mixed>, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     * @return JSONResponse<Http::STATUS_CREATED, LibreFinanceFiscalYearResult, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 201: Parent year with the new period
      * 401: Authentication required
@@ -216,7 +220,7 @@ final class FiscalPeriodController extends ApiController {
      *
      * @param int $spaceId Workspace identifier
      * @param string $date Calendar day (YYYY-MM-DD)
-     * @return JSONResponse<Http::STATUS_OK, array<string, mixed>, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceFiscalLookup, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 200: Covering year and period, each null when absent
      * 401: Authentication required
@@ -228,8 +232,8 @@ final class FiscalPeriodController extends ApiController {
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/fiscal-periods/lookup')]
-    public function lookup(int $spaceId, string $date = ''): JSONResponse {
-        return $this->run(fn() => $this->periods->lookup($spaceId, $date));
+    public function lookup(int $spaceId, ?string $date): JSONResponse {
+        return $this->run(fn() => $this->periods->lookup($spaceId, $date ?? ''));
     }
 
     /**
@@ -241,7 +245,7 @@ final class FiscalPeriodController extends ApiController {
      * @param string $startsOn Inclusive first day (YYYY-MM-DD)
      * @param string $endsOn Inclusive last day (YYYY-MM-DD)
      * @param int $expectedRevision Revision the client last read
-     * @return JSONResponse<Http::STATUS_OK, array<string, mixed>, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceFiscalYearResult, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 200: Parent year with the updated period
      * 401: Authentication required
@@ -263,8 +267,8 @@ final class FiscalPeriodController extends ApiController {
      *
      * @param int $spaceId Workspace identifier
      * @param int $periodId Period identifier
-     * @param int $expectedRevision Revision the client last read
-     * @return JSONResponse<Http::STATUS_OK, array<string, mixed>, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     * @param int $expectedRevision Required revision the client last read (at least 1); omitting it or sending a non-positive value returns 422 invalid_revision
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceFiscalYearResult, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 200: Parent year without the period
      * 401: Authentication required
@@ -276,7 +280,7 @@ final class FiscalPeriodController extends ApiController {
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'DELETE', url: '/api/spaces/{spaceId}/fiscal-periods/{periodId}')]
-    public function deletePeriod(int $spaceId, int $periodId, int $expectedRevision = 0): JSONResponse {
-        return $this->run(fn() => $this->periods->deletePeriod($spaceId, $periodId, $expectedRevision));
+    public function deletePeriod(int $spaceId, int $periodId, ?int $expectedRevision): JSONResponse {
+        return $this->run(fn() => $this->periods->deletePeriod($spaceId, $periodId, $expectedRevision ?? 0));
     }
 }

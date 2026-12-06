@@ -164,10 +164,15 @@ foreach (['JPY' => [0, 5000, 1234], 'KWD' => [3, 12345, 2001]] as $code => [$sca
              'externalKey' => 'gl-' . $code . ':' . $tag . ':' . $sfx], 201);
     }
     $total = $amountA + $amountB;
-    $t->checkModule($code . ' general ledger uses book currency, precision and exact totals', $a, $app, 'GET',
+    $fLedger = $t->checkModule($code . ' general ledger uses book currency, precision and exact totals', $a, $app, 'GET',
         $fBase . '/general-ledger?accountId=' . $fCash . '&from=2026-01-01&through=2099-12-31', null, 200,
         static fn(array $v): bool => $v['currency'] === $code && $v['currencyPrecision'] === $scale
             && $v['openingMinor'] === '0' && $v['closingMinor'] === (string)$total && $v['rowCount'] === 2);
+    $t->checkModule($code . ' general-ledger export keeps the book currency and precision', $a, $app, 'GET',
+        $fBase . '/general-ledger/export?accountId=' . $fCash . '&from=2026-01-01&through=2099-12-31'
+            . '&snapshot=' . $fLedger['snapshot'], null, 200,
+        static fn(array $v): bool => $v['currency'] === $code && $v['currencyPrecision'] === $scale
+            && $v['closingMinor'] === (string)$total && $v['rowCount'] === 2 && count($v['rows']) === 2);
     $t->checkModule($code . ' trial balance agrees with ledger', $a, $app, 'GET',
         $fBase . '/trial-balance?through=2099-12-31', null, 200,
         static fn(array $v): bool => (int)array_column($v['accounts'], 'balanceMinor', 'id')[$fCash] === $total);

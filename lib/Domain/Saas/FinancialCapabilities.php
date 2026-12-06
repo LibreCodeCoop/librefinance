@@ -65,6 +65,11 @@ final class FinancialCapabilities {
         'modules.configure' => ['manager', 'owner'],
         'roles.read' => ['manager', 'owner'],
         'roles.manage' => ['owner'],
+        // Financial evidence references. These never imply native file access;
+        // the file node is authorized separately by Nextcloud Files.
+        'evidence.read' => ['auditor', 'operator', 'manager', 'owner'],
+        'evidence.link' => ['operator', 'manager', 'owner'],
+        'evidence.revoke' => ['manager', 'owner'],
         // Reserved for a future accounting audit reader, not administrative policy history.
         'audit.read' => ['auditor', 'manager', 'owner'],
     ];
