@@ -188,6 +188,25 @@ try {
         (string)$linked['versionId']);
     $t->record('seam link wrote exactly one audit record', $auditCount('evidence.linked', $linkedRow) === 1, 'audit');
 
+    // Download audit over real HTTP (moved here from company-logo.php, which is HTTP-only and
+    // cannot read the audit table): exactly one row per successful GET, none for a refused HEAD.
+    $evDownloadUrl = '/evidence/v1/spaces/' . $evSpace . '/evidence/' . $linked['evidenceId'] . '/download';
+    $auditBeforeGet = $auditCount('evidence.downloaded', $linkedRow);
+    $httpDownload = $t->requestImage($ownerUid, $evDownloadUrl);
+    $auditAfterGet = $auditCount('evidence.downloaded', $linkedRow);
+    $t->record('the successful GET download wrote exactly one evidence.downloaded audit row',
+        $httpDownload['code'] === 200 && $httpDownload['body'] === $evBytes && $auditAfterGet === $auditBeforeGet + 1,
+        'HTTP ' . $httpDownload['code'] . ', audit ' . $auditBeforeGet . '->' . $auditAfterGet);
+    $httpHead = $t->requestHead($ownerUid, $evDownloadUrl);
+    $t->record('the refused HEAD wrote no evidence.downloaded audit row',
+        $httpHead['code'] === 405 && $auditCount('evidence.downloaded', $linkedRow) === $auditAfterGet,
+        'HTTP ' . $httpHead['code']);
+    $afterHead = $t->requestImage($ownerUid, $evDownloadUrl);
+    $t->record('GET download after a refused HEAD adds exactly one audit row',
+        $afterHead['code'] === 200 && $afterHead['body'] === $evBytes
+            && $auditCount('evidence.downloaded', $linkedRow) === $auditAfterGet + 1,
+        'HTTP ' . $afterHead['code']);
+
     // The raw fileId literal is parsed by exact decimal arithmetic, observable only in process:
     // an HTTP check cannot tell 9007199254740993 from its rounded float 9007199254740992.
     $parser = new \ReflectionMethod(\OCA\LibreFinance\Controller\EvidenceController::class, 'parseFileIdLiteral');
