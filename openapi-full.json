@@ -4838,9 +4838,10 @@
                         ]
                     },
                     "id": {
-                        "anyOf": [
+                        "nullable": true,
+                        "oneOf": [
                             {
-                                "$ref": "#/components/schemas/NullableString"
+                                "type": "string"
                             },
                             {
                                 "type": "integer",

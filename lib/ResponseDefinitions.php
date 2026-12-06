@@ -1750,7 +1750,7 @@ namespace OCA\LibreFinance;
  *
  * @psalm-type LibreFinanceMcpMessage = array{
  *     jsonrpc: '2.0',
- *     id: LibreFinanceNullableString|int,
+ *     id: string|int|null,
  *     result?: object,
  *     error?: LibreFinanceMcpErrorObject,
  * }
