@@ -117,7 +117,10 @@ export async function downloadDerivedOfx(spaceId, { bankAccountId, from, through
       headers: { 'X-LibreFinance-Context': selection.context },
     })
   } catch (error) {
-    throw Object.assign(new Error('export_failed'), { exportCode: await exportFailureCode(error) })
+    const exportCode = await exportFailureCode(error)
+    // A delayed refusal must not surface in a different workspace selection.
+    if (readSelection !== reader || reader() !== selection) throw new Error(invalidRequestMessage())
+    throw Object.assign(new Error('export_failed'), { exportCode })
   }
   if (readSelection !== reader || reader() !== selection) throw new Error(invalidRequestMessage())
   return {

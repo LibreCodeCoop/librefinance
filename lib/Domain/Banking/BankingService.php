@@ -23,6 +23,7 @@ final class BankingService {
     private const MAX_MINOR = 9000000000000;
     /** Evidence subject type binding preserved statement bytes to their source. */
     public const SOURCE_SUBJECT = 'bank_statement_source';
+    private const MAX_CHAIN = 50;
     private const SOURCE_TOKEN = '/\A[A-Za-z0-9][A-Za-z0-9_.:]{0,63}\z/D';
 
     public function __construct(
@@ -136,7 +137,7 @@ final class BankingService {
     private function sourceChain(int $spaceId, int $bankAccountId, string $sourceId, bool $locked = false): array {
         $chain = [];
         $next = $sourceId;
-        for ($depth = 0; $depth < 50 && $next !== null; ++$depth) {
+        for ($depth = 0; $depth < self::MAX_CHAIN && $next !== null; ++$depth) {
             $row = $this->findSource($spaceId, $next, $bankAccountId, $locked);
             if ($row === null) {
                 throw new DomainException('source_not_found');
@@ -482,6 +483,10 @@ final class BankingService {
             // Never silently truncate a statement presented as complete.
             throw new DomainException('export_scope_incomplete');
         }
+        foreach ($rows as $index => $row) {
+            // Some connections return integers as numeric strings.
+            $rows[$index]['amount_minor'] = (int)$row['amount_minor'];
+        }
         $unpreserved = false;
         $sourceIds = [];
         foreach ($rows as $row) {
@@ -552,6 +557,10 @@ final class BankingService {
         $derivativeId = null;
         if ($supersedesSourceId !== null) {
             $chain = $this->sourceChain($spaceId, $bankAccountId, $supersedesSourceId, true);
+            // The new source must stay readable by sourceChain() (at most 50).
+            if (count($chain) >= self::MAX_CHAIN) {
+                throw new DomainException('source_chain_too_long');
+            }
             $original = $chain[array_key_last($chain)];
             $kind = 'correction';
             // Evidence derivatives share the original's subject binding.
