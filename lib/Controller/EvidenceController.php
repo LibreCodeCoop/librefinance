@@ -198,10 +198,13 @@ final class EvidenceController extends ApiController {
         }
         // A JSON body supplies both required fields itself: the revision is never taken from the
         // query or the merged parameters when the body omits it.
-        if ($this->isJsonBody()) {
-            $decoded = json_decode((string)file_get_contents('php://input'), true);
-            $workspaceRevision = is_array($decoded) ? ($decoded['workspaceRevision'] ?? null) : null;
+        if (!$this->isJsonBody()) {
+            // JSON-only contract: refused before any revision comparison, so the code never
+            // depends on the submitted revision.
+            return $this->failure(new DomainException('invalid_evidence_reference'));
         }
+        $decoded = $this->strictJsonBody();
+        $workspaceRevision = is_array($decoded) ? ($decoded['workspaceRevision'] ?? null) : null;
         if (!is_string($workspaceRevision)) {
             return $this->failure(new DomainException('invalid_request'));
         }
@@ -248,16 +251,12 @@ final class EvidenceController extends ApiController {
             $pageSize, $cursor));
     }
 
-    /** A paging query value: absent is null; otherwise a canonical positive decimal integer. */
+    /** A paging query value (raw query only): absent is null; otherwise a canonical positive decimal integer. */
     private function pagingValue(string $name): ?int {
-        $raw = $this->request->getParam($name);
+        $raw = $this->queryValues([$name])[$name] ?? null;
         if ($raw === null) {
             return null;
         }
-        if (!is_string($raw) && !is_int($raw)) {
-            throw new DomainException('invalid_evidence_reference');
-        }
-        $raw = (string)$raw;
         if (preg_match('/^[1-9][0-9]{0,17}$/D', $raw) !== 1) {
             throw new DomainException('invalid_evidence_reference');
         }
@@ -392,12 +391,22 @@ final class EvidenceController extends ApiController {
      * @return array{0:?string,1:?string}
      */
     private function subjectPair(): array {
-        // The filters come from the raw query string only: the merged request parameters also
-        // carry a body, which must not supply or complete a GET filter pair.
-        // The two names are extracted directly instead of with parse_str(), which silently
-        // drops parameters beyond max_input_vars: a truncated query must never make supplied
-        // filters look omitted. The last occurrence wins, as in PHP; a bracketed name (an
-        // array) is invalid.
+        $found = $this->queryValues(['subjectType', 'subjectId']);
+        return [$found['subjectType'] ?? null, $found['subjectId'] ?? null];
+    }
+
+    /**
+     * Values of the named parameters read from the raw query string only: the merged request
+     * parameters also carry a JSON or form body, which must not supply or override a GET filter
+     * or paging value. The names are extracted directly instead of with parse_str(), which
+     * silently drops parameters beyond max_input_vars: a truncated query must never make
+     * supplied values look omitted. The last occurrence wins, as in PHP; a bracketed name
+     * (an array) is invalid.
+     *
+     * @param list<string> $names
+     * @return array<string,string>
+     */
+    private function queryValues(array $names): array {
         $found = [];
         foreach (explode('&', (string)($this->request->server['QUERY_STRING'] ?? '')) as $part) {
             if ($part === '') {
@@ -406,7 +415,7 @@ final class EvidenceController extends ApiController {
             $eq = strpos($part, '=');
             $key = urldecode($eq === false ? $part : substr($part, 0, $eq));
             $value = $eq === false ? '' : urldecode(substr($part, $eq + 1));
-            foreach (['subjectType', 'subjectId'] as $name) {
+            foreach ($names as $name) {
                 if ($key === $name) {
                     $found[$name] = $value;
                 } elseif (str_starts_with($key, $name . '[')) {
@@ -414,7 +423,7 @@ final class EvidenceController extends ApiController {
                 }
             }
         }
-        return [$found['subjectType'] ?? null, $found['subjectId'] ?? null];
+        return $found;
     }
 
     /**
@@ -702,13 +711,24 @@ final class EvidenceController extends ApiController {
         return $out;
     }
 
+    /** The original request body decoded as strict JSON, or null when it is not valid JSON. */
+    private function strictJsonBody(): mixed {
+        return json_decode((string)file_get_contents('php://input'), true);
+    }
+
     /** A bulk member read from the raw JSON body (so exact integral fileId literals work). */
     private function bulkInput(string $name, mixed $fallback): mixed {
         // JSON-only contract: form or query input cannot carry an exact integer fileId.
         if (!$this->isJsonBody()) {
             return null;
         }
-        $raw = $this->normalizeBulkFileIds((string)file_get_contents('php://input'));
+        $original = (string)file_get_contents('php://input');
+        // One validity decision for preview and confirm: the original text must be strict JSON
+        // before the rewriter maps exact integral floats (07.0 is never made valid by rewriting).
+        if ($this->strictJsonBody() === null) {
+            return null;
+        }
+        $raw = $this->normalizeBulkFileIds($original);
         $decoded = json_decode($raw, true);
         // A JSON body is authoritative: a missing member is never filled from the query string.
         if (!is_array($decoded) || !array_key_exists($name, $decoded)) {

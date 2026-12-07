@@ -61,6 +61,16 @@ production accounting, fiscal or regulatory operation by this matrix.
 | Regulated credit-cooperative finance | Planned | Specialized domain #71 | No regulated banking or prudential workflow asserted | Establish permitted product boundary and regulatory requirements before implementing deposits, loans or regulated reporting. |
 | Optional regulatory and third-sector reporting | External | Optional jurisdiction provider #76, extension contract #49 | No qualified regulatory exporter asserted | Generate deterministic, authorized snapshots against versioned schemas; qualify each jurisdiction separately and distinguish generation from official submission. |
 
+## Migration inventory vocabulary
+
+The migration screen distinguishes **Observed: N** (a count returned by the
+server), **Verified empty** (an explicit zero) and **Unknown** (absent or
+unavailable); an absent count is never shown as zero. Only the supported
+catalog scope is applied, in resumable batches bound to the confirmed plan;
+preserve-only fields and unsupported resources are listed and not imported.
+A catalog migration does not prove financial-history equivalence, and
+matching counts do not demonstrate full parity.
+
 ## Reconciliation at an epic handoff
 
 1. Check out the exact candidate revision in a clean worktree. Run

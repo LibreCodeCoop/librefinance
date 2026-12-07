@@ -148,6 +148,8 @@ function reset(keepLinked = false) {
   if (!keepLinked) ++listGeneration
   // Cancel keeps the revocation guards so a stale read cannot restore a revoked row.
   if (!keepLinked) {
+    // An unknown confirmation outcome belongs to the record/workspace that produced it.
+    submissionUnknown = false
     mutations.clear()
     refreshSeq.clear()
     revokedIds.clear()
@@ -360,6 +362,7 @@ async function confirm(accepted) {
       // and the saved references are not claimed as reloaded.
       error.value = unknownMessage()
       await loadLinked()
+      if (token !== generation || spaceId !== props.spaceId) return
       if (submissionUnknown) error.value = unknownMessage()
     }
   }

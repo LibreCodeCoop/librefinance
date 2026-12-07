@@ -40,6 +40,9 @@ final class EvidenceService {
     /** Set by observe() when the live content exceeded MAX_BYTES; reset on every observation. */
     private bool $overLimit = false;
 
+    /** Set by link() after commit when this call inserted a row (false for a reused duplicate). */
+    private bool $linkInserted = false;
+
     public function __construct(
         private IDBConnection $db,
         private AccessService $access,
@@ -232,6 +235,8 @@ final class EvidenceService {
                 $this->audit($spaceId, $row, 'evidence.linked');
             }
             $this->db->commit();
+            // Only a real insert counts as a write of this call; a reused duplicate does not.
+            $this->linkInserted = $duplicate === null;
         } catch (\Throwable $e) {
             $this->db->rollBack();
             throw $e;
@@ -310,8 +315,24 @@ final class EvidenceService {
             $summary[$entry['status']]++;
             $entries[] = $entry;
         }
-        // The grant is checked again after the storage work: no preview outlives it.
+        // The workspace grant is checked again after the storage work, and the file-level
+        // download grant of every ok entry once more at the end; confirm() revalidates everything.
         $role = $this->access->requireFinancialCapability($spaceId, 'evidence.link');
+        foreach ($entries as $k => $entry) {
+            if ($entry['status'] !== 'ok') {
+                continue;
+            }
+            $node = $this->file($uid, $entry['fileId']);
+            $status = $node === null ? 'missing' : ($this->downloadGrant($node) === null ? 'unavailable' : null);
+            if ($status !== null) {
+                $entries[$k]['status'] = $status;
+                $entries[$k]['versionId'] = null;
+                $entries[$k]['sha256'] = null;
+                $entries[$k]['expectedRevision'] = null;
+                $summary['ok']--;
+                $summary[$status]++;
+            }
+        }
         return ['contractVersion' => EvidenceReference::CONTRACT_VERSION, 'spaceId' => $spaceId,
             'workspaceRevision' => $this->workspaceRevision($spaceId, $role),
             'summary' => $summary, 'entries' => $entries];
@@ -385,9 +406,11 @@ final class EvidenceService {
                         $evidence = $this->redacted($existing, EvidenceReference::UNAVAILABLE);
                     }
                 } else {
+                    $this->linkInserted = false;
                     $evidence = $this->link($spaceId, $item['fileId'], $item['subjectType'],
                         $item['subjectId'], EvidenceReference::ORIGINAL, null, $item['expectedRevision'], $workspaceRevision);
-                    $wrote = true;
+                    // The write signal comes from link(): a duplicate reused under the lock wrote nothing.
+                    $wrote = $wrote || $this->linkInserted;
                 }
                 // Linked items carry only the reference; refused items carry only the error code,
                 // so the published schema needs no null-only field.

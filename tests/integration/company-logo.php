@@ -1164,6 +1164,11 @@ $formConf=$t->requestWithContentType($a,'POST',$confApi,
     'application/x-www-form-urlencoded');
 $t->record('form-encoded confirm is refused and writes nothing',$formConf['code']===422
     &&($formConf['body']['error']??null)==='invalid_evidence_reference','HTTP '.$formConf['code'],$formConf['body']);
+// The unsupported media type is refused before the revision comparison: a stale revision gives the same code.
+$formStale=$t->requestWithContentType($a,'POST',$confApi,'workspaceRevision=wstale&'.$formItems,
+    'application/x-www-form-urlencoded');
+$t->record('form-encoded confirm with a stale revision gets the same refusal',$formStale['code']===422
+    &&($formStale['body']['error']??null)==='invalid_evidence_reference','HTTP '.$formStale['code'],$formStale['body']);
 $confirmItem=['fileId'=>$oldFileId,'subjectType'=>'commercial.invoice','subjectId'=>$bulkSubject,
     'expectedRevision'=>$entry['expectedRevision']];
 $t->check('confirm refuses a stale workspace revision and writes nothing',$a,'POST',$confApi,
@@ -1308,10 +1313,36 @@ $noBodyPreview=$t->requestWithContentType($a,'POST',$prevApi.'?'
     '{}','application/json');
 $t->record('a JSON preview without body items is refused despite query items',
     $noBodyPreview['code']===422&&($noBodyPreview['body']['error']??'')==='invalid_evidence_reference','HTTP '.$noBodyPreview['code']);
+// Paging comes from the raw query only: a JSON body on a GET never supplies or moves it.
+$bodyPaging=$t->requestWithContentType($a,'GET',
+    $evApi.'?subjectType=commercial.invoice&subjectId='.rawurlencode($bulkSubject),
+    '{"beforeId":1,"limit":0}','application/json');
+$t->record('a GET body cannot move the cursor or change the page size',
+    $bodyPaging['code']===200&&count($bodyPaging['body']['evidence']??[])===1,'HTTP '.$bodyPaging['code']);
+$t->check('a query page size of zero is still refused',$a,'GET',
+    $evApi.'?subjectType=commercial.invoice&subjectId='.rawurlencode($bulkSubject).'&limit=0',null,422,
+    static fn(array $v):bool=>($v['error']??null)==='invalid_evidence_reference');
+// Preview and confirm share one validity decision on the original body: a leading zero is
+// invalid JSON and is never made valid by the exact-integral rewriting of 7.0 or 7e0.
+$leadingZero='{"workspaceRevision":"'.$prev['workspaceRevision'].'","items":[{"fileId":0'.$oldFileId
+    .'.0,"subjectType":"commercial.invoice","subjectId":"zero-'.$tag.'","expectedRevision":"'.$entry['expectedRevision'].'"}]}';
+$zeroPreview=$t->requestWithContentType($a,'POST',$prevApi,$leadingZero,'application/json');
+$zeroConfirm=$t->requestWithContentType($a,'POST',$confApi,$leadingZero,'application/json');
+$t->record('preview and confirm both refuse a leading-zero fileId literal',
+    $zeroPreview['code']===422&&$zeroConfirm['code']===422,
+    'HTTP '.$zeroPreview['code'].'/'.$zeroConfirm['code']);
+$t->record('the refused leading-zero confirm persisted nothing',$evCount('zero-'.$tag)===0,'count '.$evCount('zero-'.$tag));
 // Replay limit: an identical confirmation repeated after the file changed fails the current
 // preflight (409) before any idempotent reuse; the original link stays listed, and the redacted
 // or full view never carries a hash the actor may no longer see. The unchanged replay above is the control.
-$changed=$t->davPut($a,'earlier-'.$fileName,'synthetic changed after confirm '.$tag,time());
+// The overwrite is conditional: the path must still name the fixture and the observed ETag is required.
+$changeIdentity=$t->davIdentity($a,'earlier-'.$fileName);
+$sameFixture=$changeIdentity['fileId']===$oldFileId&&$changeIdentity['etag']!=='';
+$t->record('the confirmed fixture path still names the linked file',$sameFixture,
+    'file '.$changeIdentity['fileId'].' expected '.$oldFileId);
+$changed=$sameFixture
+    ?$t->davPut($a,'earlier-'.$fileName,'synthetic changed after confirm '.$tag,time(),false,$changeIdentity['etag'])
+    :['code'=>0];
 $t->record('the confirmed file was modified through native Files',in_array($changed['code'],[200,201,204],true),
     'HTTP '.$changed['code']);
 $t->check('an identical replay after a file change is refused as stale',$a,'POST',$confApi,
@@ -1320,7 +1351,7 @@ $t->check('an identical replay after a file change is refused as stale',$a,'POST
 $t->record('the stale replay kept the original link listed once',$evCount($bulkSubject)===1,'count '.$evCount($bulkSubject));
 $t->check('the original link keeps its historical hash after the change',$a,'GET',
     $evApi.'?subjectType=commercial.invoice&subjectId='.rawurlencode($bulkSubject),null,200,
-    static fn(array $v):bool=>count($v['evidence'])===1&&($v['evidence'][0]['sha256']??hash('sha256',$bytes5))===hash('sha256',$bytes5));
+    static fn(array $v):bool=>count($v['evidence'])===1&&isset($v['evidence'][0]['sha256'])&&$v['evidence'][0]['sha256']===hash('sha256',$bytes5));
 // Evidence is additive: financial records created before it remain intact and readable.
 $t->check('pre-existing financial records are untouched by evidence',$a,'GET',$base.'/companies',null,200,
     static fn(array $v):bool=>count($v['companies']??[])===1&&(int)$v['companies'][0]['id']===$id);
