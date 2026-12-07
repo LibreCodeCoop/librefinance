@@ -734,7 +734,14 @@ final class InvoiceService {
             $signed=$inv['kind']==='invoice'?$amountMinor:-$amountMinor;
             // Lock order shared with posting: covering period first, then the
             // bank account, then the journal and claim rows.
-            $this->finance->lockJournalPeriod($spaceId,self::MODULE,$journalId);
+            try{
+                $this->finance->lockJournalPeriod($spaceId,self::MODULE,$journalId);
+            }catch(DomainException $e){
+                if($e->getMessage()==='journal_not_found'){
+                    throw new DomainException('journal_posting_not_found',previous:$e);
+                }
+                throw $e;
+            }
             $bankCurrencies=$this->finance->reserveBankAccountsForWrite($spaceId, self::MODULE, [$bankAccountId]);
             if(($bankCurrencies[$bankAccountId]??null)!==(string)$inv['currency']
                 ||(string)$inv['currency']!==$this->finance->currency($spaceId,self::MODULE)){

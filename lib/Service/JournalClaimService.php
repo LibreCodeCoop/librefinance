@@ -141,6 +141,12 @@ final class JournalClaimService {
     public function assertReversible(int $spaceId, int $journalId): void {
         $this->access->requireFinancialCapability($spaceId, 'ledger.reverse');
         $this->journal($spaceId, $journalId);
+        $this->assertNotClaimedLockFree($spaceId, $journalId);
+    }
+
+    /** Lock-free claim check; requires ledger.reverse, never takes a row lock. */
+    public function assertNotClaimedLockFree(int $spaceId, int $journalId): void {
+        $this->access->requireFinancialCapability($spaceId, 'ledger.reverse');
         $q = $this->db->getQueryBuilder();
         $q->select('id')->from('lf_journal_claims')
             ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))

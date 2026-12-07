@@ -539,6 +539,7 @@ $closeFirstFinal = $resolveHeld($heldClose, 'POST', $lockBase . '/journals', $cl
 $closeFirstAfter = $countJournals();
 $t->record('a post cannot commit while an in-flight close holds the period lock',
     $heldClose['observed']['keyed'] === 0 && $heldClose['observed']['journals'] === $beforeCloseFirst['journals']
+    && ($heldClose['waiting'] ?? null) !== false
     && ($heldClose['early'] === null || ($isSqlite && $isBusy($heldClose['early']))),
     $heldClose['early'] === null ? 'waited for the lock' : 'HTTP ' . $heldClose['early']['code'],
     ['early' => $heldClose['early'], 'observed' => $heldClose['observed']]);

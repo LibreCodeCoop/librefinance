@@ -1828,7 +1828,13 @@ final class LedgerService {
                 // lookup (before the period closed, or while we waited for the
                 // period lock): a replay is never denied. Without a recorded
                 // journal the closed-period error is rethrown below.
-                $existing = $this->findByKey($spaceId, $externalKey);
+                $existing = null;
+                for ($attempt = 0; $attempt < 3 && $existing === null; ++$attempt) {
+                    $existing = $this->findByKeyOnPrimary($spaceId, $externalKey);
+                    if ($existing === null && $attempt < 2) {
+                        usleep(30000);
+                    }
+                }
                 if ($existing !== null) {
                     if ($existing['request_hash'] !== $hash
                         && ($legacyHash === null || $existing['request_hash'] !== $legacyHash)) {
@@ -2006,8 +2012,34 @@ final class LedgerService {
             return null;
         }
         // Module claims still restrict a reversal replay (read-only, no lock).
-        $this->claims->assertReversible($spaceId, $journalId);
+        $this->claims->assertNotClaimedLockFree($spaceId, $journalId);
         return ['id' => (int)$probed, 'replayed' => true];
+    }
+
+    /**
+     * Idempotency-key lookup inside its own short transaction so Nextcloud
+     * routes it to the primary and a lagging replica cannot hide a winner.
+     * @return array<string,mixed>|null
+     */
+    private function findByKeyOnPrimary(int $spaceId, string $externalKey): ?array {
+        $open = false;
+        try {
+            $this->db->beginTransaction();
+            $open = true;
+            $existing = $this->findByKey($spaceId, $externalKey);
+            $this->db->commit();
+            $open = false;
+            return $existing;
+        } catch (\Throwable) {
+            if ($open) {
+                try {
+                    $this->db->rollBack();
+                } catch (\Throwable) {
+                    // lookup failed; caller treats it as not found
+                }
+            }
+            return null;
+        }
     }
 
     /** @return array<string,mixed> */
