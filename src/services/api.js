@@ -68,6 +68,69 @@ export async function financeApi(app, spaceId, route, method = 'GET', data) {
   return requestFinancialWorkspace(spaceId, generateUrl(base), method, data)
 }
 
+// Closed vocabulary of stable derived-export refusal codes. Anything else is
+// reported as the generic code; a response body is never echoed.
+const exportCodes = new Set([
+  'export_scope_required', 'export_scope_incomplete', 'export_too_large', 'export_unrepresentable',
+  'source_unpreserved', 'source_unverified', 'source_not_found', 'invalid_date', 'invalid_period',
+  'empty_export', 'permission_denied', 'module_disabled', 'bank_account_not_found',
+  'space_not_found', 'unsupported_currency',
+])
+
+async function exportFailureCode(error) {
+  let code = error?.response?.data?.error
+  const body = error?.response?.data
+  if (typeof Blob !== 'undefined' && body instanceof Blob) {
+    try {
+      code = JSON.parse(await body.text())?.error
+    } catch {
+      code = undefined
+    }
+  }
+  return exportCodes.has(code) ? code : 'export_failed'
+}
+
+/**
+ * Download the derived OFX of one account and closed period. The result is a
+ * Blob plus the server-declared derived/source status; a refusal throws an
+ * error that carries only a stable `exportCode`.
+ */
+export async function downloadDerivedOfx(spaceId, { bankAccountId, from, through,
+  requireVerified = false, correctionSourceId = '' }) {
+  const reader = readSelection
+  const selection = reader?.()
+  if (!selection?.context || selection.spaceId !== Number(spaceId)
+    || !Number.isSafeInteger(Number(bankAccountId)) || Number(bankAccountId) < 1
+    || !/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(through)
+    || (correctionSourceId && !/^[A-Za-z0-9][A-Za-z0-9_.:]{0,63}$/.test(correctionSourceId))) {
+    throw new Error(invalidRequestMessage())
+  }
+  const query = new URLSearchParams({ bankAccountId: String(Number(bankAccountId)), from, through })
+  if (requireVerified) query.set('requireVerified', '1')
+  if (correctionSourceId) query.set('correctionSourceId', correctionSourceId)
+  let response
+  try {
+    response = await axios({
+      url: generateUrl('/apps/librefinance/api/spaces/' + Number(spaceId)
+        + '/transactions/export?' + query.toString()),
+      method: 'GET', responseType: 'blob',
+      headers: { 'X-LibreFinance-Context': selection.context },
+    })
+  } catch (error) {
+    const exportCode = await exportFailureCode(error)
+    // A delayed refusal must not surface in a different workspace selection.
+    if (readSelection !== reader || reader() !== selection) throw new Error(invalidRequestMessage())
+    throw Object.assign(new Error('export_failed'), { exportCode })
+  }
+  if (readSelection !== reader || reader() !== selection) throw new Error(invalidRequestMessage())
+  return {
+    blob: response.data,
+    filename: 'derived-' + Number(bankAccountId) + '-' + from + '-' + through + '.ofx',
+    derived: response.headers?.['x-librefinance-derived'] === 'true',
+    sourceStatus: response.headers?.['x-librefinance-source-status'] ?? 'source_unpreserved',
+  }
+}
+
 function evidenceBase(spaceId) {
   if (!Number.isSafeInteger(Number(spaceId)) || Number(spaceId) < 1) {
     throw new Error(invalidRequestMessage())
@@ -90,6 +153,12 @@ export function confirmEvidenceLinks(spaceId, workspaceRevision, items) {
 export function linkEvidence(spaceId, fileId, subjectType, subjectId) {
   return requestFinancialWorkspace(spaceId, evidenceBase(spaceId), 'POST',
     { fileId, subjectType, subjectId })
+}
+
+/** List the evidence references of one explicit subject (never content). */
+export function listEvidence(spaceId, subjectType, subjectId) {
+  const query = new URLSearchParams({ subjectType, subjectId }).toString()
+  return requestFinancialWorkspace(spaceId, evidenceBase(spaceId) + '?' + query, 'GET')
 }
 
 /** Read the bounded metadata and status of one evidence reference (never content). */

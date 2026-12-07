@@ -3,7 +3,7 @@ SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
 SPDX-License-Identifier: AGPL-3.0-or-later
 -->
 <script setup>
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { t } from '@nextcloud/l10n'
 import { getFilePickerBuilder } from '@nextcloud/dialogs'
 import NcButton from '@nextcloud/vue/components/NcButton'
@@ -11,7 +11,7 @@ import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
 import NcLoadingIcon from '@nextcloud/vue/components/NcLoadingIcon'
 import EvidenceBulkPreview from './EvidenceBulkPreview.vue'
 import {
-  confirmEvidenceLinks, evidenceErrorCode, financeError, previewEvidenceLinks,
+  confirmEvidenceLinks, evidenceErrorCode, financeError, listEvidence, previewEvidenceLinks,
   readEvidence, revokeEvidence,
 } from '../services/api.js'
 
@@ -36,9 +36,34 @@ const error = ref('')
 const notice = ref('')
 const staleKind = ref('')
 let generation = 0
+let listGeneration = 0
+// Per-reference mutation counters: a status read started before a revocation is discarded.
+const mutations = new Map()
+function mutationMark(evidenceId) { return mutations.get(evidenceId) ?? 0 }
+function bumpMutation(evidenceId) { mutations.set(evidenceId, mutationMark(evidenceId) + 1) }
+
+// Saved references of the current workspace and record, so reopening the panel shows them.
+async function loadLinked() {
+  const token = ++listGeneration
+  const spaceId = props.spaceId
+  const type = props.subjectType
+  const id = props.subjectId
+  try {
+    const result = await listEvidence(spaceId, type, id)
+    if (token !== listGeneration || spaceId !== props.spaceId
+      || type !== props.subjectType || id !== props.subjectId) return
+    linked.value = (result.evidence || []).map(row => ({ ...row, checked: '' }))
+  } catch (cause) {
+    if (token !== listGeneration || spaceId !== props.spaceId) return
+    if ([401, 403].includes(Number(cause?.response?.status))) linked.value = []
+    error.value = failureMessage(cause)
+  }
+}
 
 function reset(keepLinked = false) {
   ++generation
+  ++listGeneration
+  mutations.clear()
   selectedIds.value = []
   preview.value = null
   phase.value = 'idle'
@@ -48,8 +73,12 @@ function reset(keepLinked = false) {
   if (!keepLinked) linked.value = []
 }
 // A different workspace or record invalidates every selection, preview and token.
-watch(() => [props.spaceId, props.subjectType, props.subjectId], () => reset())
-onBeforeUnmount(() => { ++generation })
+watch(() => [props.spaceId, props.subjectType, props.subjectId], () => {
+  reset()
+  loadLinked()
+})
+onMounted(loadLinked)
+onBeforeUnmount(() => { ++generation; ++listGeneration })
 
 const busy = computed(() => phase.value === 'previewing' || phase.value === 'confirming')
 const items = computed(() => selectedIds.value.map(fileId => ({
@@ -162,14 +191,17 @@ async function confirm(accepted) {
     const result = await confirmEvidenceLinks(spaceId, revision, accepted)
     if (token !== generation || spaceId !== props.spaceId) return
     const done = (result.results || []).filter(row => row.result === 'linked' && row.evidence)
-    linked.value = [...linked.value, ...done.map(row => ({ ...row.evidence, checked: '' }))]
     const refused = (result.results || []).length - done.length
     notice.value = refused
       ? t('librefinance', '{linked} linked, {refused} refused by the server.', { linked: done.length, refused }, { escape: false, sanitize: false })
       : t('librefinance', '{linked} file(s) linked as immutable evidence.', { linked: done.length }, { escape: false, sanitize: false })
-    selectedIds.value = []
+    // Refused files stay selected so a new review (retry) can be offered for exactly them.
+    selectedIds.value = (result.results || []).filter(row => row.result !== 'linked')
+      .map(row => row.fileId)
     preview.value = null
     phase.value = 'idle'
+    // The saved references come from the server, so a later reopen shows the same list.
+    await loadLinked()
   } catch (cause) {
     if (token !== generation || spaceId !== props.spaceId) return
     handleFailure(cause)
@@ -197,13 +229,18 @@ async function refresh(index) {
   const current = linked.value[index]
   if (!current || busy.value) return
   const spaceId = props.spaceId
+  const evidenceId = current.evidenceId
+  // A revocation that finishes while this read is in flight must not be undone by it.
+  const mark = mutationMark(evidenceId)
   error.value = ''
   try {
-    const fresh = await readEvidence(spaceId, current.evidenceId)
-    if (spaceId !== props.spaceId) return
+    const fresh = await readEvidence(spaceId, evidenceId)
+    if (spaceId !== props.spaceId || mutationMark(evidenceId) !== mark) return
+    const at = linked.value.findIndex(row => row.evidenceId === evidenceId)
+    if (at < 0) return
     // The original hash recorded at link time is kept; a redacted answer drops details.
     const next = [...linked.value]
-    next[index] = fresh.sha256
+    next[at] = fresh.sha256
       ? { ...fresh, checked: 'ok' }
       : { evidenceId: fresh.evidenceId, state: fresh.state, status: 'unavailable', checked: 'redacted' }
     linked.value = next
@@ -215,14 +252,20 @@ async function revoke(index) {
   const current = linked.value[index]
   if (!current || busy.value || !props.canRevoke) return
   const spaceId = props.spaceId
+  const evidenceId = current.evidenceId
+  bumpMutation(evidenceId)
   error.value = ''
   try {
-    await revokeEvidence(spaceId, current.evidenceId)
+    await revokeEvidence(spaceId, evidenceId)
+    bumpMutation(evidenceId)
     if (spaceId !== props.spaceId) return
+    const at = linked.value.findIndex(row => row.evidenceId === evidenceId)
+    if (at < 0) return
     const next = [...linked.value]
-    next[index] = { evidenceId: current.evidenceId, state: 'revoked', status: 'unavailable', checked: 'redacted' }
+    next[at] = { evidenceId, state: 'revoked', status: 'unavailable', checked: 'redacted' }
     linked.value = next
   } catch (cause) {
+    bumpMutation(evidenceId)
     if (spaceId === props.spaceId) error.value = failureMessage(cause)
   }
 }

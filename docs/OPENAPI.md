@@ -25,6 +25,16 @@ como no LibreSign. Versionar os três arquivos oficiais: [escopo padrão
 [especificação completa](../openapi-full.json). Todos integram o pacote
 do aplicativo. A versão do documento é independente da versão do app.
 
+A exportação OFX derivada (`GET /spaces/{spaceId}/transactions/export`) é
+uma operação tipada em `BankingController::exportOfx`: parâmetros
+`bankAccountId`, `from`, `through`, `correctionSourceId` e `requireVerified`,
+resposta 200 `application/x-ofx` (`DataDownloadResponse`, cabeçalhos
+`X-LibreFinance-Derived: true` e `X-LibreFinance-Source-Status`) e erros
+estáveis `LibreFinanceError`. A importação aceita `sourceFileId` e
+`supersedesSourceId`; os tipos `LibreFinanceBankStatementSource`,
+`LibreFinanceBankTransaction` e `LibreFinanceBankImportResult` vêm de
+`lib/ResponseDefinitions.php`. Os JSONs são regenerados apenas pelo extrator.
+
 O check executa novamente o extrator em um diretório temporário, compara
 todos os artefatos byte a byte e verifica a cobertura exata do inventário
 de rotas, além dos contratos de domínio. Não ignorar documentação ausente
@@ -133,6 +143,12 @@ revogada. Download (200) de original usa application/octet-stream,
 Cache-Control: private, no-store, Content-Disposition: attachment e
 X-Content-Type-Options: nosniff; uma versao indisponivel ou referencia
 derivada retorna 409 evidence_unavailable.
+
+A listagem por assunto (GET /evidence) usa LibreFinanceEvidenceList. O campo
+evidence nulo de um item recusado do confirm é publicado como alternativa tipada
+(alias LibreFinanceNullableString, como em custom_fields), sem nullable em uma
+união sem tipo; o esquema aceita ainda uma string, mais amplo que o contrato real,
+que continua sendo objeto completo, objeto redigido ou null.
 
 Preview (POST /evidence/preview) e confirm (POST /evidence/confirm) usam
 LibreFinanceEvidencePreview, LibreFinanceEvidenceConfirm e os itens

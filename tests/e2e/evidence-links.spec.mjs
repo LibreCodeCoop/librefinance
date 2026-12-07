@@ -48,9 +48,11 @@ test('evidence links: exact link, ambiguity, modified file, share revocation, de
   const shared = 'lf-evidence-e2e-shared-' + tag + '.txt'
   const other = await userApiContext(playwright, page, 'lfmaintestB')
   try {
+    // Each folder is registered for cleanup as soon as it exists.
     await makeSyntheticFolder(page, folderA)
+    created.push(folderA)
     await makeSyntheticFolder(page, folderB)
-    created.push(folderA, folderB)
+    created.push(folderB)
     const idA = await putSyntheticFile(page, folderA + '/' + sameName, contentA)
     const idB = await putSyntheticFile(page, folderB + '/' + sameName, contentB)
     expect(idA).not.toBe(idB)
@@ -117,6 +119,18 @@ test('evidence links: exact link, ambiguity, modified file, share revocation, de
     if (process.env.LF_EVIDENCE_CAPTURE === '1') {
       await page.screenshot({ path: 'test-results/evidence-linked.png', animations: 'disabled' })
     }
+
+    // Closing and reopening the same record loads the saved reference from the server.
+    await page.keyboard.press('Escape')
+    await expect(dialog).toHaveCount(0)
+    await row.getByRole('button', { name: 'Arquivos de evidência' }).click()
+    await expect(dialog).toBeVisible()
+    await expect(dialog.getByTestId('evidence-linked-row')).toHaveCount(1)
+    await expect(dialog.getByTestId('evidence-linked-row')).toContainText(sha256(contentA))
+    // The other record has no saved references, so no stale entry is shown for it.
+    const listOther = await request('GET', evidence + '?subjectType=movement&subjectId='
+      + encodeURIComponent('journal:' + journals[1].id), 200)
+    expect(listOther.evidence).toEqual([])
 
     // The same-name file of the other folder is a different file ID and a different record.
     const subject = id => ({ subjectType: 'movement', subjectId: 'journal:' + id })
@@ -208,7 +222,7 @@ test('evidence links: exact link, ambiguity, modified file, share revocation, de
     expect(await revokedDownload.text()).not.toContain('synthetic shared')
     // The owner still sees the original hash of the shared reference unchanged.
     const ownerView = await request('GET', evidence + '/' + sharedReference.evidenceId, 200)
-    expect(ownerView.sha256 ?? sha256('synthetic shared ' + tag)).toBe(sha256('synthetic shared ' + tag))
+    expect(ownerView.sha256).toBe(sha256('synthetic shared ' + tag))
 
     // Denied direct API: a non-member gets 404 for every operation and learns nothing.
     const otherSpace = await request('POST', app + '/spaces', 201, {
@@ -225,8 +239,18 @@ test('evidence links: exact link, ambiguity, modified file, share revocation, de
     expect([403, 404]).toContain(deniedRead.status())
     expect(await deniedRead.text()).not.toContain(sameName)
   } finally {
-    await other.dispose()
-    for (const id of shares) await unshareSyntheticFile(page, id)
-    for (const name of created.reverse()) await deleteSyntheticFile(page, name)
+    // Every removal is attempted; failures are collected and reported once at the end.
+    const cleanupFailures = []
+    const attempt = async (label, action) => {
+      try {
+        await action()
+      } catch (cause) {
+        cleanupFailures.push(label + ': ' + String(cause?.message ?? cause).slice(0, 200))
+      }
+    }
+    await attempt('dispose', () => other.dispose())
+    for (const id of shares) await attempt('unshare ' + id, () => unshareSyntheticFile(page, id))
+    for (const name of created.reverse()) await attempt('delete ' + name, () => deleteSyntheticFile(page, name))
+    if (cleanupFailures.length) console.error('Synthetic cleanup failures: ' + cleanupFailures.join(' | '))
   }
 })

@@ -94,7 +94,7 @@ final class EvidenceService {
         // the observation that is about to be written must equal the expected revision, or
         // the item is refused before any row exists.
         if ($expectedRevision !== null
-            && !hash_equals($versionId . ':' . $sha256, $expectedRevision)) {
+            && !$this->revisionMatches($versionId, $sha256, $expectedRevision)) {
             throw new DomainException('evidence_stale_revision');
         }
         $evidenceId = 'ev' . bin2hex(random_bytes(16));
@@ -304,27 +304,134 @@ final class EvidenceService {
             }
             [$versionId, $sha256] = $this->observe($uid, $node);
             if ($versionId === null || $sha256 === null
-                || !hash_equals($versionId . ':' . $sha256, (string)$item['expectedRevision'])) {
+                || !$this->revisionMatches($versionId, $sha256, (string)$item['expectedRevision'])) {
                 throw new DomainException('evidence_stale_revision');
             }
         }
         $this->access->requireFinancialCapability($spaceId, 'evidence.link');
+        // Two stages: everything above refuses the whole batch with nothing written. From here
+        // each item commits on its own, so a failure after the first write is reported per item
+        // ('refused') and earlier links remain; no compensation is attempted. A retry is
+        // idempotent: an item already linked at the same subject, file, version and hash is
+        // returned as linked without writing a second active reference.
         $results = [];
         foreach ($list as $item) {
+            $head = ['fileId' => $item['fileId'], 'subjectType' => $item['subjectType'],
+                'subjectId' => $item['subjectId']];
             try {
-                $evidence = $this->link($spaceId, $item['fileId'], $item['subjectType'], $item['subjectId'],
-                    EvidenceReference::ORIGINAL, null, $item['expectedRevision']);
-                $results[] = ['fileId' => $item['fileId'], 'subjectType' => $item['subjectType'],
-                    'subjectId' => $item['subjectId'], 'result' => 'linked', 'error' => null,
-                    'evidence' => $evidence];
+                $existing = $this->activeOriginal($spaceId, $item['subjectType'], $item['subjectId'],
+                    $item['fileId'], (string)$item['expectedRevision']);
+                if ($existing !== null) {
+                    $evidence = $this->existingView($existing, $uid);
+                } else {
+                    $evidence = $this->link($spaceId, $item['fileId'], $item['subjectType'],
+                        $item['subjectId'], EvidenceReference::ORIGINAL, null, $item['expectedRevision']);
+                }
+                $results[] = $head + ['result' => 'linked', 'error' => null, 'evidence' => $evidence];
             } catch (DomainException $e) {
-                $results[] = ['fileId' => $item['fileId'], 'subjectType' => $item['subjectType'],
-                    'subjectId' => $item['subjectId'], 'result' => 'refused',
-                    'error' => $e->getMessage(), 'evidence' => null];
+                $results[] = $head + ['result' => 'refused', 'error' => $e->getMessage(), 'evidence' => null];
+            } catch (\Throwable) {
+                // An unexpected failure of one item must not hide the items already committed.
+                $results[] = $head + ['result' => 'refused', 'error' => 'evidence_link_failed',
+                    'evidence' => null];
             }
         }
         return ['contractVersion' => EvidenceReference::CONTRACT_VERSION, 'spaceId' => $spaceId,
             'results' => $results];
+    }
+
+    /**
+     * The approved revision is the version identity without the provenance-only "-rN" suffix
+     * plus the exact SHA-256; a changed content hash or base identity never matches.
+     */
+    private function revisionMatches(string $versionId, string $sha256, string $expected): bool {
+        $pos = strpos($expected, ':');
+        if ($pos === false) {
+            return false;
+        }
+        return hash_equals($this->baseVersion(substr($expected, 0, $pos)), $this->baseVersion($versionId))
+            && hash_equals(substr($expected, $pos + 1), $sha256);
+    }
+
+    /**
+     * Active original already linked at exactly this subject, file, base version and hash.
+     *
+     * @return array<string,mixed>|null
+     */
+    private function activeOriginal(int $spaceId, string $subjectType, string $subjectId,
+        int $fileId, string $expectedRevision): ?array {
+        $pos = strpos($expectedRevision, ':');
+        if ($pos === false) {
+            return null;
+        }
+        $base = $this->baseVersion(substr($expectedRevision, 0, $pos));
+        $sha = substr($expectedRevision, $pos + 1);
+        $q = $this->db->getQueryBuilder();
+        $q->select('*')->from('lf_evidence')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('subject_type', $q->createNamedParameter($subjectType)))
+            ->andWhere($q->expr()->eq('subject_id', $q->createNamedParameter($subjectId)))
+            ->andWhere($q->expr()->eq('file_id', $q->createNamedParameter($fileId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('sha256', $q->createNamedParameter($sha)))
+            ->andWhere($q->expr()->eq('kind', $q->createNamedParameter(EvidenceReference::ORIGINAL)))
+            ->andWhere($q->expr()->eq('state', $q->createNamedParameter('active')))
+            ->orderBy('id', 'ASC')->setMaxResults(20);
+        foreach ($q->executeQuery()->fetchAllAssociative() as $row) {
+            if (hash_equals($base, $this->baseVersion((string)$row['version_id']))) {
+                return $row;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * View of an already committed reference, with the same disclosure rule as read().
+     *
+     * @param array<string,mixed> $row
+     * @return array<string,mixed>
+     */
+    private function existingView(array $row, string $uid): array {
+        try {
+            [$status, , $accessible, $state] = $this->resolve($row, $uid, null, null, false);
+        } catch (\Throwable) {
+            return $this->redacted($row, EvidenceReference::UNAVAILABLE);
+        }
+        $row['state'] = $state;
+        return $accessible && $state === 'active'
+            ? $this->view($row, $status)
+            : $this->redacted($row, EvidenceReference::UNAVAILABLE);
+    }
+
+    /**
+     * Read the active and revoked references of one subject (evidence.read). Each entry has the
+     * same disclosure rule as read(): without native access to the file only the redacted core
+     * is returned. Bounded to 50 references; never content.
+     *
+     * @return array<string,mixed>
+     */
+    public function listForSubject(int $spaceId, ?string $subjectType, ?string $subjectId): array {
+        $this->access->requireFinancialCapability($spaceId, 'evidence.read');
+        $uid = $this->access->uid();
+        $this->assertSubjectPair($subjectType, $subjectId);
+        if ($subjectType === null || $subjectId === null) {
+            throw new DomainException('invalid_evidence_reference');
+        }
+        $q = $this->db->getQueryBuilder();
+        $q->select('*')->from('lf_evidence')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('subject_type', $q->createNamedParameter($subjectType)))
+            ->andWhere($q->expr()->eq('subject_id', $q->createNamedParameter($subjectId)))
+            ->orderBy('id', 'ASC')->setMaxResults(50);
+        $out = [];
+        foreach ($q->executeQuery()->fetchAllAssociative() as $row) {
+            $entry = $this->existingView($row, $uid);
+            $this->audit($spaceId, $row, 'evidence.read');
+            $out[] = $entry;
+        }
+        // The grant is checked again after the storage work, as in read().
+        $this->access->requireFinancialCapability($spaceId, 'evidence.read');
+        return ['contractVersion' => EvidenceReference::CONTRACT_VERSION, 'spaceId' => $spaceId,
+            'evidence' => $out];
     }
 
     /**

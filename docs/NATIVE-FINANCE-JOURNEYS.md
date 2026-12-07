@@ -209,9 +209,16 @@ Movimentações row  [Evidence files]
 The native Files picker returns file IDs; matching never uses names. The
 server previews each pair (`POST /evidence/preview`) and the actor confirms only
 the accepted entries (`POST /evidence/confirm`), which revalidates the workspace
-scope, native file access and the exact version and SHA-256 before linking. A
-changed file, changed workspace scope or lost permission refuses the whole
-batch, writes nothing and asks for a new review. Unavailable, revoked and
+scope, native file access and the exact version and SHA-256 before linking.
+Confirmation has two stages. A change found during that pre-write revalidation
+(changed file, changed workspace scope or lost permission) refuses the whole
+batch with a typed error, writes nothing and asks for a new review. Once
+writing starts, each item commits on its own: a failure after the first write is
+shown per item as refused, earlier links remain, and the panel offers a new
+review of the refused files. Repeating a confirmation is safe: an item already
+linked at the same record, file, version and SHA-256 is returned as linked and
+never duplicated. Reopening a record lists its saved references from the
+server, so they can be checked or revoked later. Unavailable, revoked and
 denied states show no file name, path, link or bytes; the recorded original
 hash never changes when the file is later modified.
 

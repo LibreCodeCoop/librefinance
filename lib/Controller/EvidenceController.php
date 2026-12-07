@@ -41,6 +41,7 @@ use OCP\IRequest;
  * @psalm-import-type LibreFinanceEvidenceConfirmItem from ResponseDefinitions
  * @psalm-import-type LibreFinanceEvidencePreview from ResponseDefinitions
  * @psalm-import-type LibreFinanceEvidenceConfirm from ResponseDefinitions
+ * @psalm-import-type LibreFinanceEvidenceList from ResponseDefinitions
  */
 final class EvidenceController extends ApiController {
     public function __construct(string $appName, IRequest $request,
@@ -170,7 +171,7 @@ final class EvidenceController extends ApiController {
         if (($bad = $this->malformedSpace($spaceId)) !== null) {
             return $bad;
         }
-        return $this->run(fn(): array => $this->evidence->preview($spaceId, $items));
+        return $this->run(fn(): array => $this->evidence->preview($spaceId, $this->bulkInput('items', $items)));
     }
 
     /**
@@ -198,7 +199,37 @@ final class EvidenceController extends ApiController {
         if (!is_string($workspaceRevision)) {
             return $this->failure(new DomainException('invalid_request'));
         }
-        return $this->run(fn(): array => $this->evidence->confirm($spaceId, $workspaceRevision, $items));
+        return $this->run(fn(): array => $this->evidence->confirm($spaceId, $workspaceRevision,
+            $this->bulkInput('items', $items)));
+    }
+
+    /**
+     * List the evidence references of one explicit subject
+     *
+     * @param int $spaceId Workspace identifier
+     * @param string|null $subjectType Subject type (required, with subjectId)
+     * @param string|null $subjectId Subject identifier (required, with subjectType)
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceEvidenceList, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED, LibreFinanceFrameworkMessage|LibreFinanceError, array{}>|JSONResponse<Http::STATUS_FORBIDDEN, LibreFinanceFrameworkMessage|LibreFinanceError, array{}>|JSONResponse<Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: At most 50 references of the subject; each entry is the full metadata only with native access to the file and an active reference, otherwise the redacted core; never content
+     * 401: Authentication required; for JSON clients an unauthenticated request is rejected by the Nextcloud security middleware before the action runs, with the framework's JSON `message` rather than the LibreFinanceError `error` field. An unauthenticated HTML client (Accept: text/html) is redirected to login instead
+     * 403: Capability evidence.read denied
+     * 404: Workspace not found
+     * 422: Invalid request or missing subject
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'GET', url: '/api/evidence/v1/spaces/{spaceId}/evidence')]
+    public function index($spaceId, $subjectType = null, $subjectId = null): JSONResponse {
+        if (($bad = $this->malformedSpace($spaceId)) !== null) {
+            return $bad;
+        }
+        try {
+            [$subjectType, $subjectId] = $this->subjectPair();
+        } catch (DomainException $e) {
+            return $this->failure($e);
+        }
+        return $this->run(fn(): array => $this->evidence->listForSubject($spaceId, $subjectType, $subjectId));
     }
 
     /**
@@ -424,9 +455,16 @@ final class EvidenceController extends ApiController {
     /** Pure parser behind literalFileId(): the exact fileId of a raw JSON body, or null. */
     private function parseFileIdLiteral(string $body): ?int {
         $m = $this->topLevelNumberLiteral($body, 'fileId');
-        if ($m === null) {
-            return null;
-        }
+        return $m === null ? null : $this->exactIntegerFromParts($m);
+    }
+
+    /**
+     * Exact integer denoted by the parts of a JSON number literal
+     * (sign, integer digits, fraction digits, exponent), or null.
+     *
+     * @param array<int,string> $m
+     */
+    private function exactIntegerFromParts(array $m): ?int {
         // Trailing fractional zeros do not change the value, so they are normalized away
         // before the size bounds apply (7.000000000000000000000 is exactly 7).
         $fraction = rtrim($m[3] ?? '', '0');
@@ -580,6 +618,65 @@ final class EvidenceController extends ApiController {
             }
             return null;
         }
+    }
+
+    /**
+     * Bulk members of a JSON body: a nested fileId written as an exact integral literal
+     * (7.0, 7e0) is the integer it denotes, by the same lossless policy as the single link.
+     * Any other non-integer literal (7.5, 7.00000000000000001, 1e400, 0.0) becomes -1, which
+     * the service rejects with 422 invalid_evidence_reference; a float is never cast.
+     */
+    private function normalizeBulkFileIds(string $body): string {
+        $len = strlen($body);
+        $out = '';
+        $i = 0;
+        $lastKey = null;
+        while ($i < $len) {
+            $c = $body[$i];
+            if ($c === '"') {
+                $start = $i++;
+                while ($i < $len && $body[$i] !== '"') {
+                    $i += $body[$i] === '\\' ? 2 : 1;
+                }
+                $i = min($i + 1, $len);
+                $token = substr($body, $start, $i - $start);
+                $out .= $token;
+                $j = $i;
+                while ($j < $len && strpos(" \t\r\n", $body[$j]) !== false) {
+                    $j++;
+                }
+                if (($body[$j] ?? '') === ':') {
+                    $decoded = json_decode($token);
+                    $lastKey = is_string($decoded) ? $decoded : null;
+                }
+                continue;
+            }
+            if (($c === '-' || ctype_digit($c))
+                && preg_match('/-?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?/A', $body, $n, 0, $i) === 1) {
+                $literal = $n[0];
+                $i += strlen($literal);
+                if ($lastKey === 'fileId' && strpbrk($literal, '.eE') !== false) {
+                    $exact = preg_match('/^(-?)([0-9]+)(?:\.([0-9]+))?(?:[eE]([+-]?[0-9]+))?$/D', $literal, $parts) === 1
+                        ? $this->exactIntegerFromParts($parts) : null;
+                    $out .= (string)($exact ?? -1);
+                } else {
+                    $out .= $literal;
+                }
+                continue;
+            }
+            $out .= $c;
+            $i++;
+        }
+        return $out;
+    }
+
+    /** A bulk member read from the raw JSON body (so exact integral fileId literals work). */
+    private function bulkInput(string $name, mixed $fallback): mixed {
+        if (!$this->isJsonBody()) {
+            return $fallback;
+        }
+        $decoded = json_decode($this->normalizeBulkFileIds((string)file_get_contents('php://input')), true);
+        return is_array($decoded) && array_key_exists($name, $decoded) ? $decoded[$name] : $fallback;
     }
 
     private function stringOrNull(mixed $value): bool {

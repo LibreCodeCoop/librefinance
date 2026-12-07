@@ -1094,6 +1094,17 @@ $t->record('earlier-mtime evidence downloads exact bytes',$earlier['code']===200
 $prevApi=$evApi.'/preview';
 $confApi=$evApi.'/confirm';
 $bulkSubject='bulk-'.$tag;
+// Persisted references of the bulk subject, counted in the database of this installed instance.
+$evCount=static function(string $subject) use ($evId):int{
+    $db=\OC::$server->get(\OCP\IDBConnection::class);
+    $q=$db->getQueryBuilder();
+    $q->select($q->createFunction('COUNT(*)'))->from('lf_evidence')
+        ->where($q->expr()->eq('space_id',$q->createNamedParameter($evId,\OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+        ->andWhere($q->expr()->eq('subject_id',$q->createNamedParameter($subject)));
+    return (int)$q->executeQuery()->fetchOne();
+};
+$countStart=$evCount($bulkSubject);
+$t->record('the bulk subject starts with no persisted reference',$countStart===0,'count '.$countStart);
 $noNames=static fn(string $json):bool=>!str_contains($json,$fileName)&&!str_contains($json,$bytes5)
     &&!str_contains($json,'"name"')&&!str_contains($json,'"path"')&&!str_contains($json,'"content"');
 $prev=$t->check('preview classifies an exact explicit file ID as ok',$a,'POST',$prevApi,
@@ -1109,6 +1120,7 @@ $t->check('preview never resolves an ambiguous repeated file ID',$a,'POST',$prev
         ['fileId'=>$oldFileId,'subjectType'=>'commercial.invoice','subjectId'=>'amb-b-'.$tag]]],200,
     static fn(array $v):bool=>$v['summary']['ambiguous']===2&&$v['summary']['ok']===0
         &&$v['entries'][0]['sha256']===null&&$v['entries'][1]['expectedRevision']===null);
+$t->record('preview persisted nothing for the bulk subject',$evCount($bulkSubject)===0,'count '.$evCount($bulkSubject));
 $t->check('preview writes nothing: the bulk subject has no reference yet',$a,'GET',
     $evApi.'/'.$ev5['evidenceId'].'?subjectType=commercial.invoice&subjectId='.$bulkSubject,null,200,
     static fn(array $v):bool=>$v['status']==='unavailable');
@@ -1151,6 +1163,29 @@ $t->check('confirm refuses a repeated file ID',$a,'POST',$confApi,
     static fn(array $v):bool=>($v['error']??null)==='evidence_ambiguous_selection');
 $t->check('confirm requires the expected revision token',$a,'POST',$confApi,
     ['workspaceRevision'=>$prev['workspaceRevision'],'items'=>[array_diff_key($confirmItem,['expectedRevision'=>1])]],422);
+$t->record('refused confirmations persisted nothing for the bulk subject',$evCount($bulkSubject)===0,'count '.$evCount($bulkSubject));
+// Exact integral JSON file IDs (7.0, 7e0) are the integer they denote; inexact or non-integral
+// literals are rejected and nothing is linked for a rejected batch.
+$rawItems=static fn(string $literal,string $extra=''):string=>'{'.$extra.'"items":[{"fileId":'.$literal
+    .',"subjectType":"commercial.invoice","subjectId":"'.$bulkSubject.'"}]}';
+$floatOk=$t->requestWithContentType($a,'POST',$prevApi,$rawItems($oldFileId.'.0'),'application/json');
+$t->record('preview accepts an exact integral literal like an integer',
+    $floatOk['code']===200&&($floatOk['body']['entries'][0]['status']??'')==='ok'
+        &&($floatOk['body']['entries'][0]['fileId']??0)===$oldFileId,'HTTP '.$floatOk['code']);
+$expOk=$t->requestWithContentType($a,'POST',$prevApi,$rawItems($oldFileId.'e0'),'application/json');
+$t->record('preview accepts an exponent form of the exact ID',
+    $expOk['code']===200&&($expOk['body']['entries'][0]['fileId']??0)===$oldFileId,'HTTP '.$expOk['code']);
+foreach(['7.5','7.00000000000000001','1e400','0.0'] as $badLiteral){
+    $badFloat=$t->requestWithContentType($a,'POST',$prevApi,$rawItems($badLiteral),'application/json');
+    $t->record('preview rejects the inexact literal '.$badLiteral,
+        $badFloat['code']===422&&($badFloat['body']['error']??'')==='invalid_evidence_reference','HTTP '.$badFloat['code']);
+}
+$floatConfirm=$t->requestWithContentType($a,'POST',$confApi,
+    '{"workspaceRevision":"'.$prev['workspaceRevision'].'","items":[{"fileId":7.5,"subjectType":"commercial.invoice","subjectId":"'
+    .$bulkSubject.'","expectedRevision":"'.$entry['expectedRevision'].'"}]}','application/json');
+$t->record('confirm rejects a non-integral file ID literal',
+    $floatConfirm['code']===422&&($floatConfirm['body']['error']??'')==='invalid_evidence_reference','HTTP '.$floatConfirm['code']);
+$t->record('rejected batches persisted nothing',$evCount($bulkSubject)===0,'count '.$evCount($bulkSubject));
 $t->check('nothing was linked by the refused confirmations',$a,'GET',
     $evApi.'/'.$ev5['evidenceId'].'?subjectType=commercial.invoice&subjectId='.$bulkSubject,null,200,
     static fn(array $v):bool=>$v['status']==='unavailable');
@@ -1160,6 +1195,31 @@ $t->check('confirm links exactly the accepted pair through link()',$a,'POST',$co
         &&$v['results'][0]['evidence']['sha256']===hash('sha256',$bytes5)
         &&$v['results'][0]['evidence']['subjectId']===$bulkSubject
         &&$v['results'][0]['evidence']['versionId']===$entry['versionId']);
+$t->record('the accepted confirm persisted exactly one reference',$evCount($bulkSubject)===1,'count '.$evCount($bulkSubject));
+// A retried identical confirm is idempotent: the committed reference is returned, never duplicated.
+$retry=$t->check('retrying the identical confirm links nothing twice',$a,'POST',$confApi,
+    ['workspaceRevision'=>$prev['workspaceRevision'],'items'=>[$confirmItem]],200,
+    static fn(array $v):bool=>count($v['results'])===1&&$v['results'][0]['result']==='linked'
+        &&$v['results'][0]['evidence']['sha256']===hash('sha256',$bytes5));
+$t->record('the retry kept a single active reference',$evCount($bulkSubject)===1,'count '.$evCount($bulkSubject));
+// A different subject for the same approved file still creates its own link.
+$otherSubject='bulk-other-'.$tag;
+$t->check('a different subject still links the approved file',$a,'POST',$confApi,
+    ['workspaceRevision'=>$prev['workspaceRevision'],'items'=>[['subjectId'=>$otherSubject]+$confirmItem]],200,
+    static fn(array $v):bool=>$v['results'][0]['result']==='linked');
+$t->record('the other subject has its own single reference',$evCount($otherSubject)===1,'count '.$evCount($otherSubject));
+// The subject-scoped list returns only the references of that workspace and subject.
+$listed=$t->check('list returns only the references of the subject',$a,'GET',
+    $evApi.'?subjectType=commercial.invoice&subjectId='.$bulkSubject,null,200,
+    static fn(array $v):bool=>count($v['evidence'])===1&&$v['evidence'][0]['subjectId']===$bulkSubject
+        &&$v['evidence'][0]['sha256']===hash('sha256',$bytes5));
+$t->check('list requires both subject filters',$a,'GET',$evApi.'?subjectType=commercial.invoice',null,422);
+$t->check('list is not available across workspaces',$b,'GET',
+    $otherApi.'?subjectType=commercial.invoice&subjectId='.$bulkSubject,null,404);
+$t->check('list reveals no file data to an actor without native file access',$b,'GET',
+    $evApi.'?subjectType=commercial.invoice&subjectId='.$bulkSubject,null,200,
+    static fn(array $v):bool=>count($v['evidence'])===1&&!isset($v['evidence'][0]['sha256'])
+        &&!isset($v['evidence'][0]['fileId'])&&$noNames(json_encode($v)));
 // Evidence is additive: financial records created before it remain intact and readable.
 $t->check('pre-existing financial records are untouched by evidence',$a,'GET',$base.'/companies',null,200,
     static fn(array $v):bool=>count($v['companies']??[])===1&&(int)$v['companies'][0]['id']===$id);

@@ -336,6 +336,11 @@
       "route": "librefinance.banking.match"
     },
     {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/transactions/export",
+      "request": "GET",
+      "route": "librefinance.banking.exportofx"
+    },
+    {
       "path": "/apps/librefinance/api/spaces/{spaceId}/transactions/{transactionId}/reconciliation-candidates",
       "request": "GET",
       "route": "librefinance.reconciliation.candidates"
@@ -924,6 +929,11 @@
       "path": "/apps/librefinance/api/evidence/v1/spaces/{spaceId}/evidence/confirm",
       "request": "POST",
       "route": "librefinance.evidence.confirm"
+    },
+    {
+      "path": "/apps/librefinance/api/evidence/v1/spaces/{spaceId}/evidence",
+      "request": "GET",
+      "route": "librefinance.evidence.index"
     },
     {
       "path": "/apps/librefinance/api/evidence/v1/spaces/{spaceId}/evidence/{evidenceId}",

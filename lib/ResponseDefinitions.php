@@ -107,10 +107,24 @@ namespace OCA\LibreFinance;
  *     description: string,
  *     status: string,
  *     matched_journal_id: ?int,
+ *     source_id: ?string,
+ *     source_status: string,
+ * }
+ *
+ * @psalm-type LibreFinanceBankStatementSource = array{
+ *     sourceId: string,
+ *     kind: string,
+ *     sha256: ?string,
+ *     evidenceStatus: string,
+ *     format: string,
+ *     rowCount: int,
+ *     supersedesSourceId: ?string,
+ *     createdAt: int,
  * }
  *
  * @psalm-type LibreFinanceBankTransactionList = array{
  *     transactions: list<LibreFinanceBankTransaction>,
+ *     sources: list<LibreFinanceBankStatementSource>,
  *     nextAfterId: ?int,
  * }
  *
@@ -160,6 +174,9 @@ namespace OCA\LibreFinance;
  *     imported: int,
  *     skipped: int,
  *     currency: string,
+ *     sourceId?: string,
+ *     sourceSha256?: string,
+ *     sourceKind?: string,
  * }
  *
  * @psalm-type LibreFinanceBankMatch = array{
@@ -998,7 +1015,13 @@ namespace OCA\LibreFinance;
  *     subjectId: string,
  *     result: 'linked'|'refused',
  *     error: ?string,
- *     evidence: LibreFinanceEvidence|LibreFinanceEvidenceRedacted|null,
+ *     evidence: LibreFinanceEvidence|LibreFinanceEvidenceRedacted|LibreFinanceNullableString,
+ * }
+ *
+ * @psalm-type LibreFinanceEvidenceList = array{
+ *     contractVersion: int,
+ *     spaceId: int,
+ *     evidence: list<LibreFinanceEvidence|LibreFinanceEvidenceRedacted>,
  * }
  *
  * @psalm-type LibreFinanceEvidenceConfirm = array{

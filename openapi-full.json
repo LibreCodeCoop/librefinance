@@ -727,6 +727,15 @@
                     },
                     "currency": {
                         "type": "string"
+                    },
+                    "sourceId": {
+                        "type": "string"
+                    },
+                    "sourceSha256": {
+                        "type": "string"
+                    },
+                    "sourceKind": {
+                        "type": "string"
                     }
                 }
             },
@@ -829,6 +838,49 @@
                     }
                 }
             },
+            "BankStatementSource": {
+                "type": "object",
+                "required": [
+                    "sourceId",
+                    "kind",
+                    "sha256",
+                    "evidenceStatus",
+                    "format",
+                    "rowCount",
+                    "supersedesSourceId",
+                    "createdAt"
+                ],
+                "properties": {
+                    "sourceId": {
+                        "type": "string"
+                    },
+                    "kind": {
+                        "type": "string"
+                    },
+                    "sha256": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "evidenceStatus": {
+                        "type": "string"
+                    },
+                    "format": {
+                        "type": "string"
+                    },
+                    "rowCount": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "supersedesSourceId": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "createdAt": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                }
+            },
             "BankTransaction": {
                 "type": "object",
                 "required": [
@@ -839,7 +891,9 @@
                     "amount_minor",
                     "description",
                     "status",
-                    "matched_journal_id"
+                    "matched_journal_id",
+                    "source_id",
+                    "source_status"
                 ],
                 "properties": {
                     "id": {
@@ -870,6 +924,13 @@
                         "type": "integer",
                         "format": "int64",
                         "nullable": true
+                    },
+                    "source_id": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "source_status": {
+                        "type": "string"
                     }
                 }
             },
@@ -877,6 +938,7 @@
                 "type": "object",
                 "required": [
                     "transactions",
+                    "sources",
                     "nextAfterId"
                 ],
                 "properties": {
@@ -884,6 +946,12 @@
                         "type": "array",
                         "items": {
                             "$ref": "#/components/schemas/BankTransaction"
+                        }
+                    },
+                    "sources": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/BankStatementSource"
                         }
                     },
                     "nextAfterId": {
@@ -2296,15 +2364,48 @@
                         "nullable": true
                     },
                     "evidence": {
-                        "nullable": true,
                         "anyOf": [
                             {
                                 "$ref": "#/components/schemas/Evidence"
                             },
                             {
                                 "$ref": "#/components/schemas/EvidenceRedacted"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullableString"
                             }
                         ]
+                    }
+                }
+            },
+            "EvidenceList": {
+                "type": "object",
+                "required": [
+                    "contractVersion",
+                    "spaceId",
+                    "evidence"
+                ],
+                "properties": {
+                    "contractVersion": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "spaceId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "evidence": {
+                        "type": "array",
+                        "items": {
+                            "anyOf": [
+                                {
+                                    "$ref": "#/components/schemas/Evidence"
+                                },
+                                {
+                                    "$ref": "#/components/schemas/EvidenceRedacted"
+                                }
+                            ]
+                        }
                     }
                 }
             },
@@ -10479,6 +10580,19 @@
                                         "nullable": true,
                                         "default": null,
                                         "description": "Optional SHA-256 fingerprint of the reviewed preview"
+                                    },
+                                    "sourceFileId": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "Optional Nextcloud Files ID of the exact submitted bytes; preserves them as immutable evidence (requires previewHash)"
+                                    },
+                                    "supersedesSourceId": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "Optional earlier source this import corrects (requires sourceFileId)"
                                     }
                                 }
                             }
@@ -10509,7 +10623,7 @@
                 ],
                 "responses": {
                     "201": {
-                        "description": "Counts of created and replayed (skipped) rows",
+                        "description": "Counts of created and replayed (skipped) rows and, when preserved, the source and its hash",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -10544,7 +10658,7 @@
                         }
                     },
                     "403": {
-                        "description": "Capability bank.import_statement denied, imports disabled or format not allowed",
+                        "description": "Capability bank.import_statement or evidence.link denied, imports disabled or format not allowed",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -10554,7 +10668,7 @@
                         }
                     },
                     "404": {
-                        "description": "Workspace, module or bank account not found",
+                        "description": "Workspace, module, bank account, file or superseded source not found",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -10574,7 +10688,7 @@
                         }
                     },
                     "422": {
-                        "description": "Invalid statement",
+                        "description": "Invalid statement or the file's hash differs from the submitted bytes",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -10721,6 +10835,161 @@
                     },
                     "422": {
                         "description": "Invalid request",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/transactions/export": {
+            "get": {
+                "operationId": "banking-export-ofx",
+                "summary": "Download a derived OFX export of the stored bank evidence (read-only)",
+                "description": "The file is generated from normalized evidence and is explicitly marked as derived; it is never an original bank-issued statement.",
+                "tags": [
+                    "banking"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "bankAccountId",
+                        "in": "query",
+                        "description": "Bank account to export",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
+                            "default": 0
+                        }
+                    },
+                    {
+                        "name": "from",
+                        "in": "query",
+                        "description": "Inclusive booking date (YYYY-MM-DD)",
+                        "schema": {
+                            "type": "string",
+                            "default": ""
+                        }
+                    },
+                    {
+                        "name": "through",
+                        "in": "query",
+                        "description": "Inclusive booking date (YYYY-MM-DD)",
+                        "schema": {
+                            "type": "string",
+                            "default": ""
+                        }
+                    },
+                    {
+                        "name": "correctionSourceId",
+                        "in": "query",
+                        "description": "Optional preserved source (original or correction) whose version and original hash are carried",
+                        "schema": {
+                            "type": "string",
+                            "nullable": true,
+                            "default": null
+                        }
+                    },
+                    {
+                        "name": "requireVerified",
+                        "in": "query",
+                        "description": "Reject the export when any row has no preserved original source",
+                        "schema": {
+                            "type": "boolean",
+                            "default": false
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Derived OFX file (header X-LibreFinance-Derived: true)",
+                        "content": {
+                            "application/x-ofx": {
+                                "schema": {
+                                    "type": "string",
+                                    "format": "binary"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability bank.read denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, module, bank account or source not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Incomplete or unverified scope, too many rows or unrepresentable values",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -15898,6 +16167,144 @@
                     },
                     "422": {
                         "description": "Invalid reference or file too large",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "get": {
+                "operationId": "evidence-index",
+                "summary": "List the evidence references of one explicit subject",
+                "tags": [
+                    "evidence"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "subjectType",
+                        "in": "query",
+                        "description": "Subject type (required, with subjectId)",
+                        "schema": {
+                            "type": "string",
+                            "nullable": true,
+                            "default": null
+                        }
+                    },
+                    {
+                        "name": "subjectId",
+                        "in": "query",
+                        "description": "Subject identifier (required, with subjectType)",
+                        "schema": {
+                            "type": "string",
+                            "nullable": true,
+                            "default": null
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "At most 50 references of the subject; each entry is the full metadata only with native access to the file and an active reference, otherwise the redacted core; never content",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/EvidenceList"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required; for JSON clients an unauthenticated request is rejected by the Nextcloud security middleware before the action runs, with the framework's JSON `message` rather than the LibreFinanceError `error` field. An unauthenticated HTML client (Accept: text/html) is redirected to login instead",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "anyOf": [
+                                                {
+                                                    "$ref": "#/components/schemas/FrameworkMessage"
+                                                },
+                                                {
+                                                    "$ref": "#/components/schemas/Error"
+                                                }
+                                            ]
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability evidence.read denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/FrameworkMessage"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid request or missing subject",
                         "content": {
                             "application/json": {
                                 "schema": {
