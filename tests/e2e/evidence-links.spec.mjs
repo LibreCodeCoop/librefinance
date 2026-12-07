@@ -241,7 +241,9 @@ test('evidence links: exact link, ambiguity, modified file, share revocation, de
     await expect(dialog.getByTestId('evidence-linked-row')).toContainText(sha256(contentA))
     await page.unroute(singleRead)
     await page.route(singleRead, answer('space_not_found'))
-    await dialog.getByTestId('evidence-linked-row').getByRole('button', { name: 'Verificar situação' }).click()
+    // The row disappears as a result of this click, so it is dispatched once (no actionability
+    // retry against an element the panel itself removes).
+    await dialog.getByTestId('evidence-linked-row').getByRole('button', { name: 'Verificar situação' }).dispatchEvent('click')
     await expect(dialog.getByTestId('evidence-linked-row')).toHaveCount(0)
     await expect(dialog.getByText(sha256(contentA))).toHaveCount(0)
     await page.unroute(singleRead)
