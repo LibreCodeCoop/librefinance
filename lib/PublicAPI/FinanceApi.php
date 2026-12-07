@@ -129,6 +129,40 @@ final class FinanceApi {
         return $q->executeQuery()->fetchOne() !== false;
     }
 
+    /**
+     * Read-only preflight of the native company create rules. Returns the
+     * blocking reason (company_workspace_occupied or
+     * required_company_custom_field) or null when a create can proceed.
+     */
+    public function importCompanyCreateBlock(int $spaceId, string $moduleId): ?string {
+        $this->requireModuleCapability($spaceId, $moduleId, 'imports.read');
+        $q = $this->db->getQueryBuilder();
+        $q->select('id')->from('lf_environment_spaces')
+            ->where($q->expr()->eq('space_id',
+                $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)));
+        if ($q->executeQuery()->fetchOne() !== false) {
+            $q = $this->db->getQueryBuilder();
+            $q->select('id')->from('lf_companies')
+                ->where($q->expr()->eq('space_id',
+                    $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->setMaxResults(1);
+            if ($q->executeQuery()->fetchOne() !== false) {
+                return 'company_workspace_occupied';
+            }
+        }
+        $q = $this->db->getQueryBuilder();
+        $q->select('id')->from('lf_custom_fields')
+            ->where($q->expr()->eq('space_id',
+                $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('entity_kind', $q->createNamedParameter('company')))
+            ->andWhere($q->expr()->eq('required',
+                $q->createNamedParameter(true, IQueryBuilder::PARAM_BOOL)))
+            ->andWhere($q->expr()->eq('active',
+                $q->createNamedParameter(true, IQueryBuilder::PARAM_BOOL)))
+            ->setMaxResults(1);
+        return $q->executeQuery()->fetchOne() !== false ? 'required_company_custom_field' : null;
+    }
+
     public function importCategory(int $spaceId, string $moduleId, string $code,
         string $name, string $kind, ?int $parentId, ?int $accountId): array {
         $this->requireModuleCapability($spaceId, $moduleId, 'imports.apply');

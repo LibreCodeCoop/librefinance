@@ -764,7 +764,8 @@ final class ImportService {
                     'source_system' => $batch['source']['system'],
                     'source_company_id' => $batch['source']['companyId'],
                     'batch_hash' => self::recordEvidenceKey($planHash, $kind, $sourceId, $id),
-                    'created_count' => 1,
+                    // Non-counting marker: the batch summary accounts for it once.
+                    'created_count' => 0,
                     'skipped_count' => 0,
                     'actor_uid' => $this->actor(),
                     'occurred_at' => time(),
@@ -1399,6 +1400,12 @@ final class ImportService {
                 $issues[] = ['kind' => 'company', 'sourceId' => $row['sourceId'],
                     'reason' => 'company_tax_id_in_use'];
             }
+            if ($status === 'new' && $destinationCompanyId === 0
+                && ($block = $this->finance->importCompanyCreateBlock($spaceId, self::MODULE)) !== null) {
+                $status = 'conflict';
+                $issues[] = ['kind' => 'company', 'sourceId' => $row['sourceId'],
+                    'reason' => $block];
+            }
             if ($status === 'conflict' && $prior !== null) {
                 $issues[] = ['kind' => 'company', 'sourceId' => $row['sourceId'],
                     'reason' => 'source_record_changed'];
@@ -1585,7 +1592,10 @@ final class ImportService {
             }
             // The native category list resolves the category itself plus its
             // ancestors in at most 48 steps: the parent chain may hold 47 nodes.
-            if ($this->chainNodes($spaceId, $codeMap, $existing, $parent, $cache) > 47) {
+            // A leaf with its own ledger account never walks to the root, so
+            // native create's 48 ancestors are enough for it.
+            $maxParents = $category['accountCode'] !== null ? 48 : 47;
+            if ($this->chainNodes($spaceId, $codeMap, $existing, $parent, $cache) > $maxParents) {
                 $conflictCategory($category['sourceId'], 'category_depth_exceeded');
             }
         }

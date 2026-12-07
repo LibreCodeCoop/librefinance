@@ -1983,14 +1983,17 @@ $tax2Plan = $t->checkModule('selected destination company is not a duplicate cre
         && ($v['records'][0]['state'] ?? null) === 'create_candidate'
         && ($v['records'][0]['disposition'] ?? null) === 'skip_destination_company_selected'
         && ($v['records'][0]['destinationId'] ?? null) === $selectedCompany
-        && ($v['records'][1]['disposition'] ?? 'x') === null);
+        && array_key_exists('disposition', $v['records'][1] ?? [])
+        && $v['records'][1]['disposition'] === null);
 $plainCompany = $taxFixture('tx3-' . $tag, []);
 $plainCompany['company']['taxId'] = null;
 $t->checkModule('without a selection the source company stays a plain create', $a, $app,
     'POST', $base . '/mapping-plan', ['exportJson' => json_encode($plainCompany,
         JSON_THROW_ON_ERROR)], 200, static fn(array $v): bool => ($v['ready'] ?? null) === true
-        && ($v['records'][0]['disposition'] ?? 'x') === null
-        && ($v['records'][0]['destinationId'] ?? 'x') === null);
+        && array_key_exists('disposition', $v['records'][0] ?? [])
+        && $v['records'][0]['disposition'] === null
+        && array_key_exists('destinationId', $v['records'][0])
+        && $v['records'][0]['destinationId'] === null);
 $tax2Preview = $t->checkModule('preview of the selected-company source', $a, $app, 'POST',
     $base . '/preview', ['exportJson' => $tax2], 200);
 $t->checkModule('selected company is skipped and the catalog still imports', $a, $app, 'POST',
@@ -2104,6 +2107,27 @@ $t->checkModule('no company was committed by the refused plan', $a, $app, 'GET',
 $t->checkModule('a plan without new contacts stays ready under the required field', $a, $app,
     'POST', $rfBase . '/mapping-plan', ['exportJson' => json_encode($rfNoContact,
         JSON_THROW_ON_ERROR)], 200, static fn(array $v): bool => ($v['ready'] ?? null) === true);
+
+// A required company custom field cannot be satisfied by an export either.
+$cf = $t->check('create workspace for the required company field preflight', $a, 'POST',
+    '/spaces', ['name' => 'Synthetic required company field', 'kind' => 'organization',
+        'currency' => 'BRL'], 201);
+$cfBase = '/spaces/' . (int)$cf['id'];
+$cfFixture = $rfFixture;
+$cfFixture['source']['companyId'] = 'cf-' . $tag;
+$cfFixture['company']['sourceId'] = 'cf-' . $tag;
+$cfFixture['contacts'] = [];
+$cfJson = json_encode($cfFixture, JSON_THROW_ON_ERROR);
+$t->checkModule('without a required company field the company create is ready', $a, $app,
+    'POST', $cfBase . '/mapping-plan', ['exportJson' => $cfJson], 200,
+    static fn(array $v): bool => ($v['ready'] ?? null) === true);
+$t->check('define an active required company custom field', $a, 'POST',
+    $cfBase . '/custom-fields/company', ['key' => 'synthetic_company_ref',
+        'label' => 'Synthetic company ref', 'type' => 'text', 'required' => true], 201);
+$t->checkModule('a required company field makes the company create unready', $a, $app,
+    'POST', $cfBase . '/mapping-plan', ['exportJson' => $cfJson], 200,
+    static fn(array $v): bool => ($v['ready'] ?? null) === false
+        && ($v['records'][0]['reasons'] ?? null) === ['required_company_custom_field']);
 
 $t->checkModule('inventory parity reuses the identity report totals', $a, $app, 'POST',
     $inventoryPath, ['inventoryJson' => json_encode([

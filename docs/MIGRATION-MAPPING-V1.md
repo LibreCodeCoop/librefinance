@@ -110,7 +110,11 @@ mapped identities and category parent/ledger-account relations against live
 destination rows and lists the unsupported resources as `unresolved`.
 Readiness also reflects native create rules before the first write: an active
 required contact custom field (not suppliable by the export) marks every new
-contact `required_contact_custom_field`, and a category chain deeper than 48
+contact `required_contact_custom_field`, and a proposed company create (no
+mapping, no selected destination) is `company_workspace_occupied` in a SaaS
+workspace that already has a company or `required_company_custom_field` under
+an active required company field; an empty SaaS workspace or an explicit
+destination company stays eligible. A category chain deeper than 48
 levels (category plus ancestors, matching the native category list) is a
 `category_depth_exceeded` conflict. A source company with no mapping and a
 selected destination company shows `disposition:
