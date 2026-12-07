@@ -905,6 +905,7 @@ final class BankingService {
             // rows by external id AND amount. Stored rows absent from the file
             // are not statement evidence. Nothing is written.
             $stored = [];
+            $claimed = [];
             foreach (array_chunk($ofxIds, 100) as $chunk) {
                 $sq = $this->db->getQueryBuilder();
                 $sq->select('t.id', 't.external_id', 't.amount_minor', 't.booking_date', 't.status',
@@ -933,7 +934,16 @@ final class BankingService {
                     continue;
                 }
                 $s = $stored[$o['id']] ?? null;
+                // A stored row can be linked to only one submitted movement:
+                // case-variant ids resolving to the same row on a
+                // case-insensitive database must not claim it twice.
+                if ($s !== null && isset($claimed[(int)$s['id']])) {
+                    $s = null;
+                }
                 $same = $s !== null && (int)$s['amount_minor'] === (int)$o['amount_minor'];
+                if ($same) {
+                    $claimed[(int)$s['id']] = true;
+                }
                 // Same cutoff rule as the matched query and the ledger join.
                 if ($same && $s['status'] === 'matched' && $s['mj_status'] === 'posted'
                     && (string)$s['mj_effective'] <= $cutoff && (string)$s['booking_date'] <= $cutoff) {

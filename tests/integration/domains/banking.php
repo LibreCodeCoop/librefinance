@@ -1537,4 +1537,23 @@ $t->checkModule('a late-booked stored match stays statement-only and offsets the
         'ofx' => $fxOfx([["lc-1-$tag", '20261120', '100.00']], '100.00')], 200,
     static fn(array $v): bool => $v['status'] === 'matched' && $v['unresolvedDifferenceMinor'] === 0
         && $v['pendingStatementOnlyMinor'] === 10000 && $v['pendingLedgerOnlyMinor'] === 10000);
+// Case-variant FITIDs resolving to one stored row (case-insensitive databases) claim it only once.
+[$cvId, $cvBase, $cvCodes] = $fxSpace('case variant');
+$cvBank = $cvCodes['1000'];
+$cvJournal = $fxPost($cvBase, $cvCodes, 'case variant journal', 10000, '2026-11-20');
+$t->checkModule('case variant import', $a, $app, 'POST', $cvBase . '/imports',
+    ['bankAccountId' => $cvBank, 'csv' => "id,date,amount,description\ncv-1-$tag,2026-11-20,100.00,Synthetic case variant\n"], 201);
+$cvRow = $t->checkModule('case variant rows', $a, $app, 'GET', $cvBase . '/transactions', null, 200)['transactions'][0];
+$cvOfx = $fxOfx([["cv-1-$tag", '20261120', '100.00'], [strtoupper("cv-1-$tag"), '20261120', '100.00']], '200.00');
+$t->checkModule('case-variant ids against an ineligible stored row never repeat a pending id', $a, $app, 'POST',
+    $cvBase . '/statement-balance', ['bankAccountId' => $cvBank, 'cutoff' => '2026-11-30', 'ofx' => $cvOfx], 200,
+    static fn(array $v): bool => $v['pendingStatementOnlyMinor'] === 20000
+        && count(array_unique(array_column($v['pending'] ?? [], 'id'))) === count($v['pending'] ?? []));
+$t->checkModule('case variant match', $a, $app, 'POST', $cvBase . '/transactions/' . $cvRow['id'] . '/match',
+    ['journalId' => $cvJournal['id']], 200);
+$t->checkModule('case-variant ids against an eligible stored row count the second movement as statement-only', $a, $app, 'POST',
+    $cvBase . '/statement-balance', ['bankAccountId' => $cvBank, 'cutoff' => '2026-11-30', 'ofx' => $cvOfx], 200,
+    static fn(array $v): bool => $v['matched']['count'] === 1 && $v['matched']['amountMinor'] === 10000
+        && $v['pendingStatementOnlyMinor'] === 10000 && $v['pendingLedgerOnlyMinor'] === 0
+        && $v['status'] === 'matched' && $v['unresolvedDifferenceMinor'] === 0);
 $t->finish();
