@@ -1125,10 +1125,11 @@ test('unmocked server: mismatched bindings answer 409, replay is idempotent, inc
       const denied = await viewer.request.fetch(api + path, { method: 'POST', headers: viewerHeaders, data: body })
       expect(denied.status(), path).toBe(403)
     }
-    await expect(viewer.getByRole('textbox', { name: 'Ou cole o JSON normalizado' })).toBeVisible()
-    await viewer.getByRole('textbox', { name: 'Ou cole o JSON normalizado' }).fill(json)
-    await viewer.getByRole('button', { name: 'Validar e pré-visualizar' }).click()
-    await expect(viewer.getByRole('alert').first()).toBeVisible()
+    // The migration screen is not offered to a non-manager: the shell never
+    // renders the import form, so no plan or apply control can exist.
+    await expect(viewer.locator('[data-testid="librefinance-workspace"]')).toBeVisible()
+    await expect(viewer.getByRole('textbox', { name: 'Ou cole o JSON normalizado' })).toHaveCount(0)
+    await expect(viewer.getByRole('button', { name: 'Validar e pré-visualizar' })).toHaveCount(0)
     await expect(viewer.getByRole('region', { name: 'Plano de mapeamento' })).toHaveCount(0)
     await expect(viewer.getByRole('button', { name: 'Importar lote validado' })).toHaveCount(0)
     await expect(viewer.getByRole('heading', { name: 'Importação concluída' })).toHaveCount(0)
