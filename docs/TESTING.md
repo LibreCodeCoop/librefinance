@@ -215,6 +215,12 @@ suportada, não como aprovada. Isto não é backup de produção nem certificaç
    determinísticos. O snapshot histórico do passo 2 só cobre a conta com
    código `UPG_BANK_A`: use esse código na conta histórica a comparar; contas
    com outros códigos devem ser comparadas pela referência independente.
+    Inclua também, na origem, uma conta dedicada, ativa e com saldo
+    exatamente zero (sem lançamentos), com código sintético próprio (por
+    exemplo `UPG_ZERO_A`), e registre o seu ID antes do backup: o passo 5 usa
+    essa conta para a verificação de desativação no código anterior à
+    hierarquia. Se todas as contas ativas tiverem saldo diferente de zero, a
+    desativação responde 409 e a verificação não pode ser feita.
     Antes do backup, registre também uma gravação com chave de idempotência
     (guarde a chave, o corpo exato da requisição e o ID/resposta do registro
     criado) para repeti-la após a restauração.
@@ -266,8 +272,9 @@ suportada, não como aprovada. Isto não é backup de produção nem certificaç
     cópia, envie um PUT somente com `name` e confirme que ela continua
     inativa. Se o código restaurado for anterior à hierarquia, não use o PUT
     somente com `name` (o gravador legado reativaria a conta e a verificação
-     falharia numa restauração correta): escolha uma conta ativa com saldo
-     zero (a desativação exige saldo zero e, com saldo diferente de zero, a
+     falharia numa restauração correta): use a conta ativa com saldo zero
+     criada e registrada no passo 1 (não procure uma após a restauração; a
+     desativação exige saldo zero e, com saldo diferente de zero, a
      API responde 409) e envie um PUT com o `name` existente dessa conta e
      `active` explicitamente `false`; confirme que o status mudou como
      esperado. Um 409 causado por saldo diferente de zero indica que a conta
