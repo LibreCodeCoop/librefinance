@@ -108,6 +108,13 @@ row per batch keyed to the plan, source hash and destination options (no new
 column or migration). `GET /spaces/{spaceId}/import-report` verifies the
 mapped identities and category parent/ledger-account relations against live
 destination rows and lists the unsupported resources as `unresolved`.
+Concurrency guarantee: each batch is validated against the confirmed plan at
+its start, every record it writes is re-checked against that plan, and the
+unique source identity prevents duplicates. A mapping committed by another
+import outside the batch's write set after validation is not isolated through
+commit; it is detected as `import_mapping_stale` on the next request and is
+never rolled back or deleted. Stronger serialization would need a schema change
+that is not part of this stage.
 Importing financial history and full migration parity remain out of scope.
 
 ## Operational bulk entry is different from migration

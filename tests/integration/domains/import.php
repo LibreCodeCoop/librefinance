@@ -1997,6 +1997,12 @@ for ($n = 1; $n <= 50; ++$n) {
         'name' => 'Synthetic depth ' . $n, 'kind' => 'income',
         'parentSourceId' => $n === 1 ? null : 'd-' . ($n - 1), 'accountCode' => null];
 }
+$t->checkModule('preview marks an over-depth category as a conflict, not new', $a, $app,
+    'POST', $base . '/preview', ['exportJson' => json_encode($deep, JSON_THROW_ON_ERROR)], 200,
+    static fn(array $v): bool => ($v['ready'] ?? null) === false
+        && ($v['counts']['conflict'] ?? null) === 1 && ($v['counts']['new'] ?? null) === 49
+        && array_values(array_filter($v['records'], static fn(array $r): bool =>
+            $r['sourceId'] === 'd-50'))[0]['status'] === 'conflict');
 $t->checkModule('over-depth category chain is a conflict before any batch commits', $a, $app,
     'POST', $base . '/mapping-plan', ['exportJson' => json_encode($deep, JSON_THROW_ON_ERROR)], 200,
     static function (array $v): bool {

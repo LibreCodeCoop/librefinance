@@ -620,6 +620,13 @@ final class ImportService {
      * retry, an interrupted run or a concurrent replay cannot duplicate a record
      * and nothing is ever deleted.
      *
+     * Guarantee: each batch is validated against the confirmed plan at its start
+     * and every record it writes is re-checked against that plan; unique source
+     * identity prevents duplicates. A mapping committed by another import
+     * outside this batch's write set after validation is NOT isolated through
+     * commit; it is detected as import_mapping_stale on the next request and
+     * never rolled back or deleted.
+     *
      * @param array<string,mixed> $batch
      * @return array<string,mixed>
      */
@@ -1501,6 +1508,23 @@ final class ImportService {
                 $cycleMembers[$issue['sourceId']] = true;
             }
         }
+        // Row lookups and chain lengths are memoized for this inspection only.
+        $cache = ['live' => [], 'nodes' => []];
+        $recordIndex = [];
+        foreach ($records as $index => $record) {
+            $recordIndex[$record['kind'] . "\0" . $record['sourceId']] = $index;
+        }
+        // A record that fails a late check is a conflict in the preview too.
+        $conflictCategory = function (string $sourceId, string $reason) use (&$issues,
+            &$records, &$counts, $recordIndex): void {
+            $issues[] = ['kind' => 'category', 'sourceId' => $sourceId, 'reason' => $reason];
+            $index = $recordIndex['category' . "\0" . $sourceId] ?? null;
+            if ($index !== null && $records[$index]['status'] === 'new') {
+                $records[$index]['status'] = 'conflict';
+                --$counts['new'];
+                ++$counts['conflict'];
+            }
+        };
         foreach ($batch['categories'] as $category) {
             $parent = $category['parentSourceId'];
             if ($parent === null || isset($existing['category'][$category['sourceId']])
@@ -1509,16 +1533,14 @@ final class ImportService {
             }
             if (isset($existing['category'][$parent])) {
                 $live = $this->liveCategory($spaceId,
-                    (int)$existing['category'][$parent]['target_id']);
+                    (int)$existing['category'][$parent]['target_id'], $cache);
                 if ($live !== null && ($live['kind'] !== $category['kind']
                     || !(bool)$live['active'])) {
-                    $issues[] = ['kind' => 'category', 'sourceId' => $category['sourceId'],
-                        'reason' => 'incompatible_parent_kind'];
+                    $conflictCategory($category['sourceId'], 'incompatible_parent_kind');
                 }
             }
-            if ($this->chainNodes($spaceId, $codeMap, $existing, $parent) > 48) {
-                $issues[] = ['kind' => 'category', 'sourceId' => $category['sourceId'],
-                    'reason' => 'category_depth_exceeded'];
+            if ($this->chainNodes($spaceId, $codeMap, $existing, $parent, $cache) > 48) {
+                $conflictCategory($category['sourceId'], 'category_depth_exceeded');
             }
         }
         return [
@@ -1534,42 +1556,50 @@ final class ImportService {
 
     /** Nodes in the chain from this source category to its root (new or already mapped). */
     private function chainNodes(int $spaceId, array $codeMap, array $existing,
-        string $sourceId, int $guard = 0): int {
+        string $sourceId, array &$cache, int $guard = 0): int {
         if ($guard > self::MAX_RECORDS + 2) {
             return 99;
         }
         if (isset($existing['category'][$sourceId])) {
-            $nodes = 0;
+            if (isset($cache['nodes'][$sourceId])) {
+                return $cache['nodes'][$sourceId];
+            }
+            $result = 99;
             $cursor = (int)$existing['category'][$sourceId]['target_id'];
-            for (; $nodes < 50; ++$nodes) {
-                $row = $this->liveCategory($spaceId, $cursor);
+            for ($nodes = 0; $nodes < 50; ++$nodes) {
+                $row = $this->liveCategory($spaceId, $cursor, $cache);
                 if ($row === null) {
-                    return $nodes;
+                    $result = $nodes;
+                    break;
                 }
                 if ($row['parent_id'] === null) {
-                    return $nodes + 1;
+                    $result = $nodes + 1;
+                    break;
                 }
                 $cursor = (int)$row['parent_id'];
             }
-            return 99;
+            return $cache['nodes'][$sourceId] = $result;
         }
         if (!isset($codeMap[$sourceId])) {
             return 0;
         }
         $parent = $codeMap[$sourceId]['parentSourceId'];
         return 1 + ($parent === null ? 0
-            : $this->chainNodes($spaceId, $codeMap, $existing, $parent, $guard + 1));
+            : $this->chainNodes($spaceId, $codeMap, $existing, $parent, $cache, $guard + 1));
     }
 
     /** @return array<string,mixed>|null */
-    private function liveCategory(int $spaceId, int $id): ?array {
+    private function liveCategory(int $spaceId, int $id, array &$cache): ?array {
+        if (array_key_exists($id, $cache['live'])) {
+            return $cache['live'][$id];
+        }
         $q = $this->db->getQueryBuilder();
         $q->select('kind', 'active', 'parent_id')->from('lf_categories')
             ->where($q->expr()->eq('space_id',
                 $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->eq('id', $q->createNamedParameter($id, IQueryBuilder::PARAM_INT)));
         $row = $q->executeQuery()->fetchAssociative();
-        return $row === false ? null : $row;
+        return $cache['live'][$id] = ($row === false ? null : $row);
     }
 
     private function record(int $spaceId, array $batch, string $kind,
