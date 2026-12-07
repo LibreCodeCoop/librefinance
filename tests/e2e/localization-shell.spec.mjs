@@ -124,12 +124,49 @@ test('account and category screens localize real records and native actions', as
   await sort.focus()
   await page.keyboard.press('Enter')
   await expect(view.getByRole('columnheader', { name: /Account/ }).first()).toHaveAttribute('aria-sort', 'ascending')
+  const accountColumn = view.getByRole('columnheader', { name: /Account/ }).first()
+  await expect(accountColumn.getByTestId('account-tree-sort-state')).toHaveCount(0)
   await view.getByRole('button', { name: 'Create account', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: 'Create financial account' })
   await dialog.getByRole('textbox', { name: 'Account name' }).fill('Conta sintética locale')
   await dialog.getByRole('textbox', { name: 'Accounting code' }).fill('LOCALE-ACCOUNT')
   await dialog.getByRole('button', { name: 'Save account' }).click()
   await expect(view.getByRole('row', { name: /LOCALE-ACCOUNT/ })).toContainText('Conta sintética locale')
+  // Searching flattens the hierarchy, so the same column now has a total order.
+  const search = view.locator('.lf-search-field input[type="search"]')
+  await search.fill('LOCALE-ACCOUNT')
+  await expect(accountColumn).toHaveAttribute('aria-sort', 'ascending')
+  await expect(accountColumn.getByTestId('account-tree-sort-state')).toHaveCount(0)
+  await sort.click()
+  await expect(accountColumn).toHaveAttribute('aria-sort', 'descending')
+  await expect(view.getByRole('row', { name: /LOCALE-ACCOUNT/ })).toBeVisible()
+  await search.clear()
+  // A group with a child sharing a search term: without a search the tree order applies.
+  const headers = { requesttoken: await page.evaluate(() => OC.requestToken) }
+  const api = '/index.php/apps/librefinance/api/spaces/' + id
+  const groupCreate = await page.request.post(api + '/accounts', { headers, data: {
+    code: 'LOCALE-TREE', name: 'Grupo sintético', class: 'asset', kind: 'group',
+  } })
+  expect(groupCreate.status()).toBe(201)
+  const childCreate = await page.request.post(api + '/accounts', { headers, data: {
+    code: 'LOCALE-TREE-CHILD', name: 'Filha sintética', class: 'asset', parentId: (await groupCreate.json()).id,
+  } })
+  expect(childCreate.status()).toBe(201)
+  await page.reload()
+  await expect(view.getByRole('row', { name: /LOCALE-TREE-CHILD/ })).toBeVisible()
+  await sort.click()
+  await expect(accountColumn).toHaveAttribute('aria-sort', 'other')
+  await expect(accountColumn.getByTestId('account-tree-sort-state')).toBeVisible()
+  // A search matching both the group and its child flattens the tree into a total order.
+  await search.fill('LOCALE-TREE')
+  await expect(view.getByRole('row', { name: /LOCALE-TREE-CHILD/ })).toBeVisible()
+  await expect(view.getByRole('row', { name: /LOCALE-TREE Grupo sintético/ })).toBeVisible()
+  await expect(accountColumn).toHaveAttribute('aria-sort', 'ascending')
+  await expect(accountColumn.getByTestId('account-tree-sort-state')).toHaveCount(0)
+  await sort.click()
+  await expect(accountColumn).toHaveAttribute('aria-sort', 'descending')
+  await expect(view.getByRole('row', { name: /LOCALE-TREE-CHILD/ })).toBeVisible()
+  await search.clear()
   await page.goto(url + '&view=accounts&forceLanguage=pt_BR')
   await expect(view.getByRole('heading', { name: 'Plano de contas' })).toBeVisible()
   const row = view.getByRole('row', { name: /LOCALE-ACCOUNT/ })
