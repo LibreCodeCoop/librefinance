@@ -98,9 +98,13 @@ final class BankingService {
         foreach (array_keys($sourceIds) as $sourceId) {
             $source = $this->findSource($spaceId, (string)$sourceId);
             if ($source !== null) {
+                // A revoked or mismatching evidence link no longer discloses the digest.
+                $available = $this->evidenceVerified($spaceId, $source);
                 $sources[] = [
                     'sourceId' => $source['source_id'], 'kind' => $source['kind'],
-                    'sha256' => $source['sha256'], 'format' => $source['format'],
+                    'sha256' => $available ? $source['sha256'] : null,
+                    'evidenceStatus' => $available ? 'available' : 'unavailable',
+                    'format' => $source['format'],
                     'rowCount' => (int)$source['row_count'],
                     'supersedesSourceId' => $source['supersedes_source_id'],
                     'createdAt' => (int)$source['created_at'],
@@ -557,6 +561,12 @@ final class BankingService {
         $derivativeId = null;
         if ($supersedesSourceId !== null) {
             $chain = $this->sourceChain($spaceId, $bankAccountId, $supersedesSourceId, true);
+            // Same eligibility as export: every existing link must still be active.
+            foreach ($chain as $existing) {
+                if (!$this->evidenceVerified($spaceId, $existing)) {
+                    throw new DomainException('source_unverified');
+                }
+            }
             // The new source must stay readable by sourceChain() (at most 50).
             if (count($chain) >= self::MAX_CHAIN) {
                 throw new DomainException('source_chain_too_long');

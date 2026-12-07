@@ -846,6 +846,25 @@ try {
     $t->record('a revoked evidence link is reported as unverified, never exported',
         $unverified['code'] === 422 && json_decode($unverified['body'], true) === ['error' => 'source_unverified'],
         'HTTP ' . $unverified['code']);
+    // The list no longer discloses the digest of a revoked link.
+    $revokedList = $t->requestModule($a, $app, 'GET', $sbase . '/transactions');
+    $t->record('revoked evidence hides the digest in the banking list', $revokedList['code'] === 200
+        && count($revokedList['body']['sources']) === 2
+        && array_unique(array_column($revokedList['body']['sources'], 'sha256')) === [null]
+        && array_unique(array_column($revokedList['body']['sources'], 'evidenceStatus')) === ['unavailable']
+        && !str_contains(json_encode($revokedList['body']), $srcHash), 'digest redacted');
+    // A correction over a chain with an inactive link is refused and writes nothing.
+    $sourcesBefore = $countRows('lfb_statement_sources');
+    $rowsBefore = $countRows('lfb_transactions');
+    $freshPreview = $t->checkModule('fresh preview for an ineligible correction', $a, $app, 'POST',
+        $sbase . '/imports/preview', $fixedImport, 200, static fn(array $v): bool => $v['ready'] === true);
+    $t->checkModule('correction over a revoked chain is refused', $a, $app, 'POST', $sbase . '/imports',
+        $fixedImport + ['previewHash' => $freshPreview['previewHash'], 'sourceFileId' => $fixedFile,
+            'supersedesSourceId' => $correction['sourceId']], 422,
+        static fn(array $v): bool => $v === ['error' => 'source_unverified']);
+    $t->record('refused correction wrote no source or row',
+        $countRows('lfb_statement_sources') === $sourcesBefore && $countRows('lfb_transactions') === $rowsBefore,
+        'unchanged');
 } finally {
     $flip('active');
 }

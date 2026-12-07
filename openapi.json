@@ -844,6 +844,7 @@
                     "sourceId",
                     "kind",
                     "sha256",
+                    "evidenceStatus",
                     "format",
                     "rowCount",
                     "supersedesSourceId",
@@ -857,6 +858,10 @@
                         "type": "string"
                     },
                     "sha256": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "evidenceStatus": {
                         "type": "string"
                     },
                     "format": {

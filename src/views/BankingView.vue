@@ -543,7 +543,7 @@ onBeforeUnmount(() => { ++generation; ++formatPolicySequence })
                 {{row.source_status==='preserved'?t('librefinance', 'Original preserved'):t('librefinance', 'Original not preserved')}}</span>
               <template v-if="originalOf(row)">
                 <span v-if="originalOf(row).kind==='correction'" class="lf-muted"> · {{ t('librefinance', 'Correction') }}</span>
-                <br><small class="lf-muted" :title="originalOf(row).sha256">{{ t('librefinance', 'SHA-256 {hash}', { hash: originalOf(row).sha256.slice(0, 12) + '…' }, { escape: false, sanitize: false }) }}</small>
+                <br v-if="originalOf(row).sha256"><small v-if="originalOf(row).sha256" class="lf-muted" :title="originalOf(row).sha256">{{ t('librefinance', 'SHA-256 {hash}', { hash: originalOf(row).sha256.slice(0, 12) + '…' }, { escape: false, sanitize: false }) }}</small>
               </template>
             </td>
             <td v-if="writable"><NcButton v-if="row.status==='pending'"

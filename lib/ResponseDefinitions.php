@@ -114,7 +114,8 @@ namespace OCA\LibreFinance;
  * @psalm-type LibreFinanceBankStatementSource = array{
  *     sourceId: string,
  *     kind: string,
- *     sha256: string,
+ *     sha256: ?string,
+ *     evidenceStatus: string,
  *     format: string,
  *     rowCount: int,
  *     supersedesSourceId: ?string,
