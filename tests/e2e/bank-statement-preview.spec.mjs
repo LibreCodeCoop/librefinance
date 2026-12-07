@@ -146,7 +146,7 @@ test('derived OFX export downloads in the browser and denies another workspace',
   expect(direct.headers()['x-librefinance-export']).toBe('derived')
   expect(direct.headers()['x-librefinance-derived']).toBe('true')
   expect(direct.headers()['x-librefinance-source-status']).toBe('source_unpreserved')
-  expect(direct.headers()['content-disposition']).toMatch(/attachment; filename="derived-\d+-2026-11-01-2026-11-30\.ofx"/)
+  expect(direct.headers()['content-disposition']).toMatch(/^attachment; filename="?derived-\d+-2026-11-01-2026-11-30\.ofx"?$/)
   const text = await direct.text()
   expect(text).toContain('not issued by a bank')
   expect(text).toContain('source-status=source_unpreserved')
