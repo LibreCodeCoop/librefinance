@@ -2823,14 +2823,13 @@
                     }
                 }
             },
-            "EvidenceConfirmResult": {
+            "EvidenceConfirmLinked": {
                 "type": "object",
                 "required": [
                     "fileId",
                     "subjectType",
                     "subjectId",
                     "result",
-                    "error",
                     "evidence"
                 ],
                 "properties": {
@@ -2847,13 +2846,8 @@
                     "result": {
                         "type": "string",
                         "enum": [
-                            "linked",
-                            "refused"
+                            "linked"
                         ]
-                    },
-                    "error": {
-                        "type": "string",
-                        "nullable": true
                     },
                     "evidence": {
                         "anyOf": [
@@ -2862,13 +2856,51 @@
                             },
                             {
                                 "$ref": "#/components/schemas/EvidenceRedacted"
-                            },
-                            {
-                                "$ref": "#/components/schemas/NullableString"
                             }
                         ]
                     }
                 }
+            },
+            "EvidenceConfirmRefused": {
+                "type": "object",
+                "required": [
+                    "fileId",
+                    "subjectType",
+                    "subjectId",
+                    "result",
+                    "error"
+                ],
+                "properties": {
+                    "fileId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "subjectType": {
+                        "type": "string"
+                    },
+                    "subjectId": {
+                        "type": "string"
+                    },
+                    "result": {
+                        "type": "string",
+                        "enum": [
+                            "refused"
+                        ]
+                    },
+                    "error": {
+                        "type": "string"
+                    }
+                }
+            },
+            "EvidenceConfirmResult": {
+                "anyOf": [
+                    {
+                        "$ref": "#/components/schemas/EvidenceConfirmLinked"
+                    },
+                    {
+                        "$ref": "#/components/schemas/EvidenceConfirmRefused"
+                    }
+                ]
             },
             "EvidenceList": {
                 "type": "object",

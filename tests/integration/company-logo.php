@@ -1153,6 +1153,17 @@ $t->check('malformed workspace cannot preview',$a,'POST','/evidence/v1/spaces/'.
     ['items'=>[['fileId'=>$oldFileId,'subjectType'=>'commercial.invoice','subjectId'=>$bulkSubject]]],404,
     static fn(array $v):bool=>($v['error']??null)==='space_not_found');
 $entry=$prev['entries'][0];
+// Bulk preview and confirm are JSON-only: form-encoded input cannot carry an exact integer fileId.
+$formItems='items%5B0%5D%5BfileId%5D='.$oldFileId.'&items%5B0%5D%5BsubjectType%5D=commercial.invoice'
+    .'&items%5B0%5D%5BsubjectId%5D='.rawurlencode((string)$bulkSubject);
+$formPrev=$t->requestWithContentType($a,'POST',$prevApi,$formItems,'application/x-www-form-urlencoded');
+$t->record('form-encoded preview is refused',$formPrev['code']===422
+    &&($formPrev['body']['error']??null)==='invalid_evidence_reference','HTTP '.$formPrev['code'],$formPrev['body']);
+$formConf=$t->requestWithContentType($a,'POST',$confApi,
+    'workspaceRevision='.rawurlencode((string)$prev['workspaceRevision']).'&'.$formItems,
+    'application/x-www-form-urlencoded');
+$t->record('form-encoded confirm is refused and writes nothing',$formConf['code']===422
+    &&($formConf['body']['error']??null)==='invalid_evidence_reference','HTTP '.$formConf['code'],$formConf['body']);
 $confirmItem=['fileId'=>$oldFileId,'subjectType'=>'commercial.invoice','subjectId'=>$bulkSubject,
     'expectedRevision'=>$entry['expectedRevision']];
 $t->check('confirm refuses a stale workspace revision and writes nothing',$a,'POST',$confApi,
@@ -1223,6 +1234,14 @@ $retry=$t->check('retrying the identical confirm links nothing twice',$a,'POST',
     static fn(array $v):bool=>count($v['results'])===1&&$v['results'][0]['result']==='linked'
         &&$v['results'][0]['evidence']['sha256']===hash('sha256',$bytes5));
 $t->record('the retry kept a single active reference',$evCount($bulkSubject)===1,'count '.$evCount($bulkSubject));
+// The replay is a committed-read idempotency: the same reference ID comes back, never a second
+// active original and never a refusal for a pair that is already committed.
+$replayList=$t->check('the replayed confirm returns the committed reference ID',$a,'GET',
+    $evApi.'?subjectType=commercial.invoice&subjectId='.rawurlencode($bulkSubject),null,200,
+    static fn(array $v):bool=>count($v['evidence'])===1);
+$t->record('the retry returned the same reference ID as the committed original',
+    ($retry['results'][0]['evidence']['evidenceId']??null)===($replayList['evidence'][0]['evidenceId']??0),
+    'retry '.json_encode($retry['results'][0]['evidence']['evidenceId']??null));
 // A different subject for the same approved file still creates its own link.
 $otherSubject='bulk-other-'.$tag;
 $t->check('a different subject still links the approved file',$a,'POST',$confApi,

@@ -135,17 +135,21 @@ final class EvidenceService {
         // reference whose ID the caller never learned, so a retry cannot duplicate it.
         $this->db->beginTransaction();
         try {
-            // The grant must hold when the reference (original or derivative) becomes durable.
-            $this->access->requireFinancialCapability($spaceId, 'evidence.link');
             $duplicate = null;
             if ($derivativeId === null && $expectedRevision !== null) {
                 // A confirmed bulk original is idempotent: the workspace row lock (same-value
-                // update, no schema change) serializes overlapping confirmations, and the
-                // active-original lookup is repeated under it, immediately before the insert.
+                // update, no schema change) serializes overlapping confirmations. It is the FIRST
+                // statement of the transaction, so no earlier read can fix an older REPEATABLE READ
+                // snapshot; the reads after it (grant, active-original lookup) see rows committed
+                // by a confirmation that was waited for.
                 $wl = $this->db->getQueryBuilder();
                 $wl->update('lf_spaces')->set('id', 'id')
                     ->where($wl->expr()->eq('id', $wl->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)));
                 $wl->executeStatement();
+            }
+            // The grant must hold when the reference (original or derivative) becomes durable.
+            $this->access->requireFinancialCapability($spaceId, 'evidence.link');
+            if ($derivativeId === null && $expectedRevision !== null) {
                 // The lock may have been waited for: re-check the grant before anything is written,
                 // and the role the batch was approved under (a changed role refuses this item).
                 $roleLocked = $this->access->requireFinancialCapability($spaceId, 'evidence.link');
@@ -381,17 +385,51 @@ final class EvidenceService {
                     $evidence = $this->link($spaceId, $item['fileId'], $item['subjectType'],
                         $item['subjectId'], EvidenceReference::ORIGINAL, null, $item['expectedRevision'], $workspaceRevision);
                 }
-                $results[] = $head + ['result' => 'linked', 'error' => null, 'evidence' => $evidence];
-            } catch (DomainException $e) {
-                $results[] = $head + ['result' => 'refused', 'error' => $e->getMessage(), 'evidence' => null];
-            } catch (\Throwable) {
-                // An unexpected failure of one item must not hide the items already committed.
-                $results[] = $head + ['result' => 'refused', 'error' => 'evidence_link_failed',
-                    'evidence' => null];
+                // Linked items carry only the reference; refused items carry only the error code,
+                // so the published schema needs no null-only field.
+                $results[] = $head + ['result' => 'linked', 'evidence' => $evidence];
+            } catch (\Throwable $e) {
+                // An overlapping confirmation may have committed this exact pair meanwhile: a fresh
+                // committed read (outside any transaction) reports it as linked, never as refused.
+                $committed = $this->committedOriginal($spaceId, $item, $uid);
+                if ($committed !== null) {
+                    $results[] = $head + ['result' => 'linked', 'evidence' => $committed];
+                } elseif ($e instanceof DomainException) {
+                    $results[] = $head + ['result' => 'refused', 'error' => $e->getMessage()];
+                } else {
+                    // An unexpected failure of one item must not hide the items already committed.
+                    $results[] = $head + ['result' => 'refused', 'error' => 'evidence_link_failed'];
+                }
             }
         }
         return ['contractVersion' => EvidenceReference::CONTRACT_VERSION, 'spaceId' => $spaceId,
             'results' => $results];
+    }
+
+    /**
+     * Fresh committed lookup of the exact approved pair after a failed link(); null when absent
+     * or when anything fails, so the original error is then reported unchanged.
+     *
+     * @param array<string,mixed> $item
+     * @return array<string,mixed>|null
+     */
+    private function committedOriginal(int $spaceId, array $item, string $uid): ?array {
+        try {
+            $existing = $this->activeOriginal($spaceId, $item['subjectType'], $item['subjectId'],
+                $item['fileId'], (string)$item['expectedRevision']);
+            if ($existing === null) {
+                return null;
+            }
+            $evidence = $this->existingView($existing, $uid);
+            try {
+                $this->access->requireFinancialCapability($spaceId, 'evidence.link');
+            } catch (\Throwable) {
+                $evidence = $this->redacted($existing, EvidenceReference::UNAVAILABLE);
+            }
+            return $evidence;
+        } catch (\Throwable) {
+            return null;
+        }
     }
 
     /**

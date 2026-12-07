@@ -349,3 +349,64 @@ test('evidence links: exact link, ambiguity, modified file, share revocation, de
     expect.soft(cleanupFailures, 'synthetic cleanup').toEqual([])
   }
 })
+
+test('evidence links: a lost confirm answer followed by a failing reload keeps the unknown-outcome warning', async ({ page }) => {
+  test.setTimeout(180_000)
+  await login(page)
+  await makeSpace(page, 'personal')
+  const spaceId = new URL(page.url()).searchParams.get('spaceId')
+  const app = '/index.php/apps/librefinance/api'
+  const token = await page.evaluate(() => OC.requestToken)
+  const headers = { requesttoken: token, 'OCS-APIRequest': 'true' }
+  const accounts = (await (await page.request.fetch(app + '/spaces/' + spaceId + '/accounts', { headers })).json()).accounts
+  const tag = Date.now().toString(36)
+  const created = []
+  const folder = 'lf-evidence-e2e-lost-' + tag
+  const name = 'lost-' + tag + '.txt'
+  try {
+    const journal = await page.request.fetch(app + '/spaces/' + spaceId + '/journals', {
+      method: 'POST', headers,
+      data: {
+        debitId: accounts.find(a => a.code === '1000').id, creditId: accounts.find(a => a.code === '4000').id,
+        amountMinor: 500, date: '2026-11-20', memo: 'Synthetic lost answer ' + tag, externalKey: 'evidence-lost-' + tag,
+      },
+    })
+    expect(journal.status()).toBe(201)
+    await makeSyntheticFolder(page, folder)
+    created.push(folder)
+    await putSyntheticFile(page, folder + '/' + name, 'synthetic lost ' + tag)
+
+    await goToView(page, 'Movimentações')
+    const row = page.getByRole('row').filter({ hasText: 'Synthetic lost answer ' + tag })
+    await row.getByRole('button', { name: 'Arquivos de evidência' }).click()
+    const dialog = page.getByRole('dialog', { name: 'Arquivos de evidência' })
+    await expect(dialog).toBeVisible()
+
+    // The confirm request is dropped without any answer; every later list request fails.
+    let dropped = false
+    await page.route('**/evidence/v1/spaces/*/evidence/confirm', route => {
+      dropped = true
+      return route.abort('connectionreset')
+    })
+    await page.route(/\/evidence\/v1\/spaces\/\d+\/evidence\?/, route => (dropped
+      ? route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"server_error"}' })
+      : route.continue()))
+
+    await dialog.getByTestId('evidence-pick').click()
+    const picker = page.getByRole('dialog', { name: 'Selecionar arquivos como evidência' })
+    await expect(picker).toBeVisible()
+    await picker.getByText(folder).first().click()
+    await picker.getByText(name.replace(/\.[^.]+$/, '')).first().click()
+    await picker.getByRole('button', { name: 'Usar arquivos selecionados' }).click()
+    await dialog.getByTestId('evidence-confirm').click()
+
+    // The warning that the outcome is unknown survives the failed reload; reload stays offered.
+    await expect(dialog.getByTestId('evidence-error')).toContainText('desconhecido')
+    await expect(dialog.getByTestId('evidence-list-retry')).toBeVisible()
+    await expect(dialog.getByTestId('evidence-error')).not.toContainText('foram recarregadas')
+  } finally {
+    for (const entry of created.reverse()) {
+      await deleteSyntheticFile(page, entry).catch(() => {})
+    }
+  }
+})

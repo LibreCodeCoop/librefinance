@@ -407,8 +407,9 @@ CSRF permanece ativa); o `download` explícito não exige esse cabeçalho:
   query (ausente: 422 `invalid_request`); do mesmo modo `items` de `preview` e
   `confirm` vem só do corpo JSON e deve ser um array JSON (um objeto, como
   `{"0": {...}}`, retorna 422 `invalid_evidence_reference`): ausente no corpo, mesmo presente na query,
-  retorna 422 `invalid_evidence_reference` e nada é gravado (somente
-  requisições de formulário usam os parâmetros mesclados); arquivo ilegível ou sem a concessão
+  retorna 422 `invalid_evidence_reference` e nada é gravado (prévia e
+  confirmação aceitam somente corpo JSON; requisições de formulário ou de consulta são recusadas com 422
+  `invalid_evidence_reference`); arquivo ilegível ou sem a concessão
   de download vigente, 404 `file_not_found`; versão
   ou hash alterados, 409 `evidence_stale_revision`; `fileId` repetido, 422
   `evidence_ambiguous_selection`. Nesses casos nada é gravado. Cada par aceito
@@ -435,7 +436,9 @@ CSRF permanece ativa); o `download` explícito não exige esse cabeçalho:
   não lê nem calcula o hash do conteúdo e grava um único evento
   `evidence.read` por listagem. Os metadados armazenados (arquivo, versão e
   hash originais) só aparecem com acesso nativo ao arquivo e referência ativa,
-  com `status` `unverified`; caso contrário o núcleo redigido. A situação exata
+  com `status` `unverified` (restrito a referências ativas e acessíveis); uma
+  referência revogada ou um arquivo inacessível volta como núcleo redigido com
+  `status` `unavailable`. A situação exata
   (`available`, alterado ou `unavailable`) vem de `GET /evidence/{evidenceId}`.
   A comparação de `subjectType` e `subjectId` diferencia maiúsculas de
   minúsculas. Ambos os filtros são obrigatórios (422); nunca retorna conteúdo.

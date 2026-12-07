@@ -169,12 +169,14 @@ X-Content-Type-Options: nosniff; uma versao indisponivel ou referencia
 derivada retorna 409 evidence_unavailable.
 
 A listagem por assunto (GET /evidence) usa LibreFinanceEvidenceList, paginada
-por cursor (limit, beforeId; hasMore e nextCursor na resposta) e com o status
-unverified nas entradas, sem leitura do conteudo. O campo
-evidence nulo de um item recusado do confirm é publicado como alternativa tipada
-(alias LibreFinanceNullableString, como em custom_fields), sem nullable em uma
-união sem tipo; o esquema aceita ainda uma string, mais amplo que o contrato real,
-que continua sendo objeto completo, objeto redigido ou null.
+por cursor (limit, beforeId; hasMore e nextCursor na resposta), sem leitura do
+conteudo. O status unverified vale apenas para referencias ativas cujo arquivo
+o ator ainda acessa nativamente; referencias revogadas ou arquivos inacessiveis
+retornam uma entrada redigida com status unavailable.
+Cada item do confirm e linked (apenas evidence, objeto completo ou redigido) ou
+refused (apenas error, codigo string). Nenhum dos dois declara membro somente
+null, que o extrator publicaria como {nullable: true} sem tipo e aceitaria
+qualquer valor; o esquema nao aceita string em evidence.
 
 Preview (POST /evidence/preview) e confirm (POST /evidence/confirm) usam
 LibreFinanceEvidencePreview, LibreFinanceEvidenceConfirm e os itens

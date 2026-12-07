@@ -1223,16 +1223,33 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   assert.deepEqual(enumOf(revoked.properties.state), ['revoked'])
   assert.deepEqual(enumOf(revoked.properties.status), ['unavailable'])
   assert(operations.get('GET /apps/librefinance/api/evidence/v1/spaces/{spaceId}/evidence/{evidenceId}/download').responses['409'])
-  // A refused confirm item has evidence null: the schema carries it as a typed nullable
-  // alternative, never as nullable around an untyped anyOf.
-  const confirmResult = body('POST /apps/librefinance/api/evidence/v1/spaces/{spaceId}/evidence/confirm')
-    .properties.results.items.properties.evidence
-  assert(Array.isArray(confirmResult.anyOf) && !confirmResult.nullable,
-    'confirm evidence is an anyOf without a nullable wrapper')
-  assert(confirmResult.anyOf.some(v => v.type === 'string' && v.nullable === true),
-    'confirm evidence accepts null through a typed nullable alternative')
-  assert(confirmResult.anyOf.filter(v => v.properties?.evidenceId).length === 2,
-    'confirm evidence keeps the full and redacted object variants')
+  // A confirm result is two shapes: linked (evidence is a full or redacted reference object, no
+  // error member) and refused (a string error code, no evidence member). Neither shape declares a
+  // null-only member: the extractor renders such a member as an untyped {nullable:true}, which
+  // validates any value including a string.
+  const confirmItems = body('POST /apps/librefinance/api/evidence/v1/spaces/{spaceId}/evidence/confirm')
+    .properties.results.items
+  const confirmShapes = confirmItems.anyOf ?? confirmItems.oneOf
+  assert(Array.isArray(confirmShapes) && confirmShapes.length === 2, 'confirm result has linked and refused shapes')
+  const confirmLinked = confirmShapes.find(v => enumOf(v.properties?.result).includes('linked'))
+  const confirmRefused = confirmShapes.find(v => enumOf(v.properties?.result).includes('refused'))
+  assert(confirmLinked && confirmRefused, 'confirm linked and refused shapes are declared')
+  const untyped = schema => !schema.type && !schema.$ref && !schema.anyOf && !schema.oneOf && !schema.allOf
+  for (const shape of [confirmLinked, confirmRefused]) {
+    for (const [field, schema] of Object.entries(shape.properties)) {
+      assert(!untyped(schema), 'confirm result member ' + field + ' is typed (no bare nullable)')
+    }
+  }
+  const linkedEvidence = confirmLinked.properties.evidence
+  assert(Array.isArray(linkedEvidence.anyOf) && !linkedEvidence.nullable
+    && linkedEvidence.anyOf.filter(v => v.properties?.evidenceId).length === 2
+    && !linkedEvidence.anyOf.some(v => v.type === 'string'),
+  'linked evidence is exactly the full or redacted reference object')
+  assert(!('error' in confirmLinked.properties), 'linked results declare no error member')
+  assert(!('evidence' in confirmRefused.properties), 'refused results declare no evidence member')
+  assert.equal(confirmRefused.properties.error.type, 'string', 'refused error is a string code')
+  assert((confirmLinked.required ?? []).includes('evidence') && (confirmRefused.required ?? []).includes('error'),
+    'confirm shapes require their own member')
   // Native source contract checks replace the retired legacy-schema assertions.
   const evidencePath = '/apps/librefinance/api/evidence/v1/spaces/{spaceId}/evidence'
   const nativeLink = operations.get('POST ' + evidencePath)

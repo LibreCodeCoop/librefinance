@@ -704,8 +704,9 @@ final class EvidenceController extends ApiController {
 
     /** A bulk member read from the raw JSON body (so exact integral fileId literals work). */
     private function bulkInput(string $name, mixed $fallback): mixed {
+        // JSON-only contract: form or query input cannot carry an exact integer fileId.
         if (!$this->isJsonBody()) {
-            return $fallback;
+            return null;
         }
         $raw = $this->normalizeBulkFileIds((string)file_get_contents('php://input'));
         $decoded = json_decode($raw, true);

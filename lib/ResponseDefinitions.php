@@ -1171,14 +1171,23 @@ namespace OCA\LibreFinance;
  *     entries: list<LibreFinanceEvidencePreviewEntry>,
  * }
  *
- * @psalm-type LibreFinanceEvidenceConfirmResult = array{
+ * @psalm-type LibreFinanceEvidenceConfirmLinked = array{
  *     fileId: int,
  *     subjectType: string,
  *     subjectId: string,
- *     result: 'linked'|'refused',
- *     error: ?string,
- *     evidence: LibreFinanceEvidence|LibreFinanceEvidenceRedacted|LibreFinanceNullableString,
+ *     result: 'linked',
+ *     evidence: LibreFinanceEvidence|LibreFinanceEvidenceRedacted,
  * }
+ *
+ * @psalm-type LibreFinanceEvidenceConfirmRefused = array{
+ *     fileId: int,
+ *     subjectType: string,
+ *     subjectId: string,
+ *     result: 'refused',
+ *     error: string,
+ * }
+ *
+ * @psalm-type LibreFinanceEvidenceConfirmResult = LibreFinanceEvidenceConfirmLinked|LibreFinanceEvidenceConfirmRefused
  *
  * @psalm-type LibreFinanceEvidenceList = array{
  *     contractVersion: int,

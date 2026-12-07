@@ -34,6 +34,10 @@ const refreshSeq = new Map()
 let changeClock = 0
 const changedAt = new Map()
 function markChanged(evidenceId) { changedAt.set(evidenceId, ++changeClock) }
+// Start order of status reads and list requests (see loadLinked).
+let orderClock = 0
+const readStart = new Map()
+const refusedResults = ref([])
 const selectedIds = ref([])
 const preview = ref(null)
 const linked = ref([])
@@ -57,6 +61,7 @@ const listFailed = ref(false)
 async function loadLinked(more = false) {
   const token = ++listGeneration
   const startClock = changeClock
+  const listStart = ++orderClock
   const spaceId = props.spaceId
   const type = props.subjectType
   const id = props.subjectId
@@ -70,8 +75,12 @@ async function loadLinked(more = false) {
     // than the snapshot: the local row is kept instead of the older server answer.
     // A server row applied here supersedes every status read still in flight for it, so an older
     // answer can never restore details this snapshot redacted.
+    // Only reads that started before this list request are superseded; a read started later
+    // (during the reload) keeps its sequence and still applies.
     for (const row of result.evidence || []) {
-      refreshSeq.set(row.evidenceId, (refreshSeq.get(row.evidenceId) ?? 0) + 1)
+      if ((readStart.get(row.evidenceId) ?? 0) < listStart) {
+        refreshSeq.set(row.evidenceId, (refreshSeq.get(row.evidenceId) ?? 0) + 1)
+      }
     }
     const local = new Map(linked.value.map(row => [row.evidenceId, row]))
     const rows = (result.evidence || []).map(row => (
@@ -96,7 +105,9 @@ async function loadLinked(more = false) {
   } catch (cause) {
     if (token !== listGeneration || spaceId !== props.spaceId) return
     listFailed.value = true
-    if (!denyOnPermissionLoss(cause)) error.value = failureMessage(cause)
+    if (denyOnPermissionLoss(cause)) return
+    // An unknown confirmation outcome stays visible: a failed reload must not hide it.
+    if (!submissionUnknown) error.value = failureMessage(cause)
   }
 }
 
@@ -115,11 +126,13 @@ function denyOnPermissionLoss(cause) {
     && !(status === 404 && cause?.response?.data?.error === 'space_not_found')) return false
   ++generation
   ++listGeneration
+  submissionUnknown = false
   mutations.clear()
   refreshSeq.clear()
   revokedIds.clear()
   confirmedRows = []
   linked.value = []
+  refusedResults.value = []
   selectedIds.value = []
   preview.value = null
   hasMore.value = false
@@ -140,6 +153,7 @@ function reset(keepLinked = false) {
     revokedIds.clear()
   }
   selectedIds.value = []
+  refusedResults.value = []
   preview.value = null
   phase.value = 'idle'
   error.value = ''
@@ -183,6 +197,22 @@ function failureMessage(cause) {
       return t('librefinance', 'A selected file is too large to be used as evidence.')
     default:
       return financeError(cause)
+  }
+}
+function unknownMessage() {
+  return t('librefinance', 'The result of the confirmation is unknown. Reload the saved references and check them before trying again.')
+}
+// Per-item reason of a refused confirmation; unknown codes fall back to a generic message.
+function refusalReason(code) {
+  switch (code) {
+    case 'evidence_stale_revision':
+      return t('librefinance', 'The file changed after the preview.')
+    case 'evidence_stale_workspace':
+      return t('librefinance', 'The workspace or your permissions changed.')
+    case 'file_not_found':
+      return t('librefinance', 'The file is no longer available to you.')
+    default:
+      return t('librefinance', 'The server refused this file.')
   }
 }
 function handleFailure(cause) {
@@ -296,8 +326,10 @@ async function confirm(accepted) {
       ? t('librefinance', '{linked} linked, {refused} refused by the server.', { linked: done.length, refused }, { escape: false, sanitize: false })
       : t('librefinance', '{linked} file(s) linked as immutable evidence.', { linked: done.length }, { escape: false, sanitize: false })
     // Refused files stay selected so a new review (retry) can be offered for exactly them.
-    selectedIds.value = (result.results || []).filter(row => row.result !== 'linked')
-      .map(row => row.fileId)
+    const refusedRows = (result.results || []).filter(row => row.result !== 'linked')
+    selectedIds.value = refusedRows.map(row => row.fileId)
+    // Each refusal keeps its file ID and error code so the actor sees which file failed and why.
+    refusedResults.value = refusedRows.map(row => ({ fileId: row.fileId, error: row.error ?? '' }))
     preview.value = null
     phase.value = 'idle'
     // Rows the server just confirmed are shown at once, even if the list reload fails.
@@ -324,8 +356,11 @@ async function confirm(accepted) {
     // saved references are reloaded instead of claiming that nothing was linked.
     if (!cause?.response) {
       submissionUnknown = true
-      error.value = t('librefinance', 'The result of the confirmation is unknown. The saved references were reloaded; check them before trying again.')
+      // Set before and after the reload: a failing list request never replaces this warning,
+      // and the saved references are not claimed as reloaded.
+      error.value = unknownMessage()
       await loadLinked()
+      if (submissionUnknown) error.value = unknownMessage()
     }
   }
 }
@@ -363,13 +398,18 @@ async function refresh(index) {
   const evidenceId = current.evidenceId
   // A revocation that finishes while this read is in flight must not be undone by it.
   const mark = mutationMark(evidenceId)
+  // A local change (for example a redacted confirm answer) made while the read is pending wins.
+  const changeMark = changedAt.get(evidenceId) ?? 0
   // Only the newest read of one reference may write: an older, slower answer is dropped.
   const seq = (refreshSeq.get(evidenceId) ?? 0) + 1
   refreshSeq.set(evidenceId, seq)
+  // The start order lets a list snapshot supersede only reads that began before its request.
+  readStart.set(evidenceId, ++orderClock)
   error.value = ''
   try {
     const fresh = await readEvidence(spaceId, evidenceId)
     if (spaceId !== props.spaceId || mutationMark(evidenceId) !== mark
+      || (changedAt.get(evidenceId) ?? 0) !== changeMark
       || refreshSeq.get(evidenceId) !== seq) return
     const at = linked.value.findIndex(row => row.evidenceId === evidenceId)
     if (at < 0) return
@@ -429,6 +469,15 @@ async function revoke(index) {
     </NcNoteCard>
     <NcNoteCard v-if="error" type="error" role="alert" data-testid="evidence-error">{{ error }}</NcNoteCard>
     <NcNoteCard v-if="notice" type="success" role="status" data-testid="evidence-notice">{{ notice }}</NcNoteCard>
+
+    <NcNoteCard v-if="refusedResults.length" type="warning" role="status" data-testid="evidence-refused">
+      <strong>{{ t('librefinance', 'Refused by the server') }}</strong>
+      <ul>
+        <li v-for="item in refusedResults" :key="item.fileId" data-testid="evidence-refused-item">
+          {{ t('librefinance', 'File ID') }} <code>{{ item.fileId }}</code>: {{ refusalReason(item.error) }}
+        </li>
+      </ul>
+    </NcNoteCard>
 
     <div v-if="canLink" class="lf-form-actions">
       <NcButton variant="secondary" type="button" data-testid="evidence-pick"
