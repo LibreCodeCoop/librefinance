@@ -25,6 +25,16 @@ como no LibreSign. Versionar os três arquivos oficiais: [escopo padrão
 [especificação completa](../openapi-full.json). Todos integram o pacote
 do aplicativo. A versão do documento é independente da versão do app.
 
+A exportação OFX derivada (`GET /spaces/{spaceId}/transactions/export`) é
+uma operação tipada em `BankingController::exportOfx`: parâmetros
+`bankAccountId`, `from`, `through`, `correctionSourceId` e `requireVerified`,
+resposta 200 `application/x-ofx` (`DataDownloadResponse`, cabeçalhos
+`X-LibreFinance-Derived: true` e `X-LibreFinance-Source-Status`) e erros
+estáveis `LibreFinanceError`. A importação aceita `sourceFileId` e
+`supersedesSourceId`; os tipos `LibreFinanceBankStatementSource`,
+`LibreFinanceBankTransaction` e `LibreFinanceBankImportResult` vêm de
+`lib/ResponseDefinitions.php`. Os JSONs são regenerados apenas pelo extrator.
+
 O check executa novamente o extrator em um diretório temporário, compara
 todos os artefatos byte a byte e verifica a cobertura exata do inventário
 de rotas, além dos contratos de domínio. Não ignorar documentação ausente

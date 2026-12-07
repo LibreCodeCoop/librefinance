@@ -17,6 +17,7 @@ use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
 use OCP\AppFramework\Http\Attribute\OpenAPI;
+use OCP\AppFramework\Http\DataDownloadResponse;
 use OCP\AppFramework\Http\JSONResponse;
 use OCP\IRequest;
 
@@ -134,22 +135,26 @@ final class BankingController extends Controller {
      * @param string $format Statement format: csv or ofx
      * @param string $ofx OFX statement text (format ofx)
      * @param ?string $previewHash Optional SHA-256 fingerprint of the reviewed preview
+     * @param ?int $sourceFileId Optional Nextcloud Files ID of the exact submitted bytes; preserves them as immutable evidence (requires previewHash)
+     * @param ?string $supersedesSourceId Optional earlier source this import corrects (requires sourceFileId)
      * @return JSONResponse<Http::STATUS_CREATED, LibreFinanceBankImportResult, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
-     * 201: Counts of created and replayed (skipped) rows
+     * 201: Counts of created and replayed (skipped) rows and, when preserved, the source and its hash
      * 401: Authentication required
-     * 403: Capability bank.import_statement denied, imports disabled or format not allowed
-     * 404: Workspace, module or bank account not found
+     * 403: Capability bank.import_statement or evidence.link denied, imports disabled or format not allowed
+     * 404: Workspace, module, bank account, file or superseded source not found
      * 409: Conflicting rows, invalid or changed preview hash, or account reference busy
-     * 422: Invalid statement
+     * 422: Invalid statement or the file's hash differs from the submitted bytes
      */
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/imports')]
     public function import(int $spaceId, int $bankAccountId, string $csv = '',
-        string $format = 'csv', string $ofx = '', ?string $previewHash = null): JSONResponse {
+        string $format = 'csv', string $ofx = '', ?string $previewHash = null,
+        ?int $sourceFileId = null, ?string $supersedesSourceId = null): JSONResponse {
         return $this->respond(
-            fn() => $this->service->import($spaceId, $bankAccountId, $csv, $format, $ofx, $previewHash), 201);
+            fn() => $this->service->import($spaceId, $bankAccountId, $csv, $format, $ofx, $previewHash,
+                $sourceFileId, $supersedesSourceId), 201);
     }
 
     /**
@@ -174,6 +179,49 @@ final class BankingController extends Controller {
         return $this->respond(fn() => $this->service->match($spaceId, $transactionId, $journalId));
     }
 
+    /**
+     * Download a derived OFX export of the stored bank evidence (read-only)
+     *
+     * The file is generated from normalized evidence and is explicitly marked
+     * as derived; it is never an original bank-issued statement.
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $bankAccountId Bank account to export
+     * @param string $from Inclusive booking date (YYYY-MM-DD)
+     * @param string $through Inclusive booking date (YYYY-MM-DD)
+     * @param ?string $correctionSourceId Optional preserved source (original or correction) whose version and original hash are carried
+     * @param bool $requireVerified Reject the export when any row has no preserved original source
+     * @return DataDownloadResponse<Http::STATUS_OK, 'application/x-ofx', array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Derived OFX file (header X-LibreFinance-Derived: true)
+     * 401: Authentication required
+     * 403: Capability bank.read denied or module disabled
+     * 404: Workspace, module, bank account or source not found
+     * 422: Incomplete or unverified scope, too many rows or unrepresentable values
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/transactions/export')]
+    public function exportOfx(int $spaceId, int $bankAccountId = 0, string $from = '',
+        string $through = '', ?string $correctionSourceId = null,
+        bool $requireVerified = false): DataDownloadResponse|JSONResponse {
+        try {
+            $file = $this->service->exportStatement($spaceId, $bankAccountId, $from, $through,
+                $correctionSourceId === '' ? null : $correctionSourceId, $requireVerified);
+        } catch (DomainException $e) {
+            // Reuse the single status mapping; no row data is ever in an error.
+            return $this->respond(static function () use ($e): never {
+                throw $e;
+            });
+        }
+        $response = new DataDownloadResponse($file['content'], $file['filename'], 'application/x-ofx');
+        $response->addHeader('X-LibreFinance-Derived', 'true');
+        $response->addHeader('X-LibreFinance-Export', 'derived');
+        $response->addHeader('X-LibreFinance-Export-SHA256', $file['sha256']);
+        $response->addHeader('X-LibreFinance-Source-Status', $file['sourceStatus']);
+        return $response;
+    }
+
     private function respond(callable $operation, int $status = 200): JSONResponse {
         try {
             return new JSONResponse($operation(), $status);
@@ -181,7 +229,8 @@ final class BankingController extends Controller {
             $code = $exception->getMessage();
             return new JSONResponse(['error' => $code], match ($code) {
                 'space_not_found', 'module_not_found', 'bank_account_not_found',
-                'bank_transaction_not_found', 'journal_posting_not_found' => 404,
+                'bank_transaction_not_found', 'journal_posting_not_found',
+                'source_not_found', 'file_not_found', 'evidence_not_found' => 404,
                 'permission_denied', 'module_disabled' => 403,
                 'bank_import_conflict', 'bank_import_preview_changed', 'journal_already_matched', 'bank_transaction_matched',
                 'journal_already_claimed', 'journal_not_available',
