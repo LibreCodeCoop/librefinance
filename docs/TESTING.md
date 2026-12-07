@@ -266,9 +266,13 @@ suportada, não como aprovada. Isto não é backup de produção nem certificaç
     cópia, envie um PUT somente com `name` e confirme que ela continua
     inativa. Se o código restaurado for anterior à hierarquia, não use o PUT
     somente com `name` (o gravador legado reativaria a conta e a verificação
-    falharia numa restauração correta): envie, numa conta ativa, um PUT com
-    `active` explicitamente `false` e confirme que o status mudou como
-    esperado. Em ambos os casos, confirme também que nenhuma conta
+     falharia numa restauração correta): escolha uma conta ativa com saldo
+     zero (a desativação exige saldo zero e, com saldo diferente de zero, a
+     API responde 409) e envie um PUT com o `name` existente dessa conta e
+     `active` explicitamente `false`; confirme que o status mudou como
+     esperado. Um 409 causado por saldo diferente de zero indica que a conta
+     errada foi escolhida, não uma restauração com falha. Em ambos os casos,
+     confirme também que nenhuma conta
     inativa da cópia restaurada foi reativada. Nesse código anterior à
     hierarquia de contas, recuse, antes do gravador legado,
     criações token-less com `kind` ou `parentId` (inclusive null explícito),
