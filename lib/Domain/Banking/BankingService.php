@@ -867,13 +867,19 @@ final class BankingService {
         $same = $q->executeQuery()->fetchAssociative();
         $bookMinor = (int)$total['rows_total'] === (int)$same['rows_total'] ? (int)($same['balance_minor'] ?? 0) : null;
 
-        $bankBase = function () use ($spaceId, $bankAccountId, $cutoff, $int): IQueryBuilder {
+        $bankBase = function () use ($spaceId, $bankAccountId, $cutoff, $periodFrom, $int): IQueryBuilder {
             $t = $this->db->getQueryBuilder();
             $t->from('lfb_transactions', 't')
                 ->leftJoin('t', 'lf_journals', 'mj', 'mj.id = t.matched_journal_id AND mj.space_id = t.space_id')
                 ->where($t->expr()->eq('t.space_id', $t->createNamedParameter($spaceId, $int)))
                 ->andWhere($t->expr()->eq('t.bank_account_id', $t->createNamedParameter($bankAccountId, $int)))
                 ->andWhere($t->expr()->lte('t.booking_date', $t->createNamedParameter($cutoff)));
+            // One coverage window for both sides: with a known period start,
+            // stored bank evidence before it is excluded like ledger-only
+            // journals, so pre-period items cannot offset in-period differences.
+            if ($periodFrom !== null) {
+                $t->andWhere($t->expr()->gte('t.booking_date', $t->createNamedParameter($periodFrom)));
+            }
             return $t;
         };
         // Matched: status matched AND journal posted AND effective by the cutoff.

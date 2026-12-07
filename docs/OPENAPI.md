@@ -138,6 +138,30 @@ em execução:
   permanecem no escopo padrão; o acesso exige administrador da instância
   no serviço, independentemente do escopo da documentação.
 
+## Hierarquia de contas
+
+O grupo de contas e razão inclui mudança de tipo, movimentação de pai,
+listagem, prévia e aplicação de modelos. A aplicação retorna 201 quando
+cria contas, ou 200 na confirmação sem contas a criar. Se uma aplicação
+criou contas e a resposta se perdeu, reenviar o mesmo previewHash retorna
+422 preview_stale, não 200: o cliente deve solicitar uma nova prévia e
+inspecionar create. Enquanto as contas criadas existirem, o mesmo digest
+continua obsoleto (422). Se elas e seus grupos forem excluídos e o estado
+coberto voltar ao da prévia, o hash antigo volta a coincidir e recriaria
+as contas (201); após qualquer resultado incerto, solicite uma nova
+prévia e confira sua lista create antes de confirmar. O servidor
+exige o campo parentId em PUT /accounts/{accountId}/parent: null move à
+raiz e omissão retorna 422 invalid_parent. O extrator pode representar
+um parâmetro PHP anulável como opcional. Na edição combinada, omissão
+preserva o pai e null move à raiz; não publicar default null nessa
+operação. parentId aceita apenas inteiro positivo até 9007199254740991
+ou null. clientRequestId é opcional, tem de 8 a 64 caracteres de
+A-Z, a-z, 0-9, sublinhado ou hífen, e o serviço valida essas restrições.
+Os valores exatos de rollup_minor_exact são strings; rollup_minor é
+anulável quando o total excede o intervalo inteiro. As regras de
+idempotência, autorização, ciclos e limites são verificadas nos testes
+HTTP de account-deletion.php e não dependem do esquema gerado.
+
 ## Evidencia financeira
 
 As operacoes de EvidenceController usam os tipos PHP

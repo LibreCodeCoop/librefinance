@@ -41,7 +41,11 @@
                     "balance_minor",
                     "functional_balance_minor",
                     "currencyPrecision",
-                    "currencyMetadataVersion"
+                    "currencyMetadataVersion",
+                    "kind",
+                    "parent_id",
+                    "rollup_minor",
+                    "rollup_minor_exact"
                 ],
                 "properties": {
                     "id": {
@@ -115,6 +119,22 @@
                     "currencyMetadataVersion": {
                         "type": "integer",
                         "format": "int64"
+                    },
+                    "kind": {
+                        "type": "string"
+                    },
+                    "parent_id": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "rollup_minor": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "rollup_minor_exact": {
+                        "type": "string"
                     }
                 }
             },
@@ -128,7 +148,9 @@
                     "currency",
                     "is_bank",
                     "active",
-                    "balance_minor"
+                    "balance_minor",
+                    "kind",
+                    "parent_id"
                 ],
                 "properties": {
                     "id": {
@@ -156,6 +178,14 @@
                     "balance_minor": {
                         "type": "integer",
                         "format": "int64"
+                    },
+                    "kind": {
+                        "type": "string"
+                    },
+                    "parent_id": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
                     },
                     "institution_name": {
                         "type": "string",
@@ -226,6 +256,22 @@
                     }
                 }
             },
+            "AccountKindChanged": {
+                "type": "object",
+                "required": [
+                    "id",
+                    "kind"
+                ],
+                "properties": {
+                    "id": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "kind": {
+                        "type": "string"
+                    }
+                }
+            },
             "AccountList": {
                 "type": "object",
                 "required": [
@@ -240,6 +286,170 @@
                     }
                 }
             },
+            "AccountMoved": {
+                "type": "object",
+                "required": [
+                    "id",
+                    "parent_id"
+                ],
+                "properties": {
+                    "id": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "parent_id": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    }
+                }
+            },
+            "AccountTemplateAccount": {
+                "type": "object",
+                "required": [
+                    "code",
+                    "name",
+                    "class",
+                    "kind",
+                    "parent",
+                    "is_bank",
+                    "space_id"
+                ],
+                "properties": {
+                    "code": {
+                        "type": "string"
+                    },
+                    "name": {
+                        "type": "string"
+                    },
+                    "class": {
+                        "type": "string"
+                    },
+                    "kind": {
+                        "type": "string"
+                    },
+                    "parent": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "is_bank": {
+                        "type": "boolean"
+                    },
+                    "space_id": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    }
+                }
+            },
+            "AccountTemplateApplied": {
+                "type": "object",
+                "required": [
+                    "templateId",
+                    "version",
+                    "created",
+                    "unchanged"
+                ],
+                "properties": {
+                    "templateId": {
+                        "type": "string"
+                    },
+                    "version": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "created": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "unchanged": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    }
+                }
+            },
+            "AccountTemplateList": {
+                "type": "object",
+                "required": [
+                    "templates"
+                ],
+                "properties": {
+                    "templates": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/AccountTemplateSummary"
+                        }
+                    }
+                }
+            },
+            "AccountTemplatePreview": {
+                "type": "object",
+                "required": [
+                    "template_id",
+                    "version",
+                    "create",
+                    "unchanged",
+                    "requires_confirmation",
+                    "digest"
+                ],
+                "properties": {
+                    "template_id": {
+                        "type": "string"
+                    },
+                    "version": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "create": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/AccountTemplateAccount"
+                        }
+                    },
+                    "unchanged": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "requires_confirmation": {
+                        "type": "boolean"
+                    },
+                    "digest": {
+                        "type": "string"
+                    }
+                }
+            },
+            "AccountTemplateSummary": {
+                "type": "object",
+                "required": [
+                    "id",
+                    "version",
+                    "accountCount",
+                    "groupCount"
+                ],
+                "properties": {
+                    "id": {
+                        "type": "string"
+                    },
+                    "version": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "accountCount": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "groupCount": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                }
+            },
             "AccountUpdated": {
                 "type": "object",
                 "required": [
@@ -249,7 +459,9 @@
                     "class",
                     "currency",
                     "is_bank",
-                    "active"
+                    "active",
+                    "kind",
+                    "parent_id"
                 ],
                 "properties": {
                     "id": {
@@ -273,6 +485,14 @@
                     },
                     "active": {
                         "type": "boolean"
+                    },
+                    "kind": {
+                        "type": "string"
+                    },
+                    "parent_id": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
                     },
                     "institution_name": {
                         "type": "string",
@@ -8937,6 +9157,24 @@
                                                 "type": "string"
                                             }
                                         }
+                                    },
+                                    "kind": {
+                                        "type": "string",
+                                        "default": "leaf",
+                                        "description": "Account kind: leaf (postable) or group"
+                                    },
+                                    "parentId": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "Parent group id, or null for the root"
+                                    },
+                                    "clientRequestId": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "Optional idempotency token (8 to 64 characters of A-Z, a-z, 0-9, underscore or hyphen). A retry with the same token and fields returns the stored account without writing again; the same token with different fields is a conflict"
                                     }
                                 }
                             }
@@ -8967,7 +9205,7 @@
                 ],
                 "responses": {
                     "201": {
-                        "description": "Account created",
+                        "description": "Account created, or the account stored by an earlier attempt with the same token while that account still exists",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -9021,8 +9259,680 @@
                             }
                         }
                     },
+                    "409": {
+                        "description": "Parent account is referenced or busy, the token was used with different fields, or the token's account was deleted afterwards (account_create_request_consumed; the token cannot recreate it, use a new token)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
                     "422": {
-                        "description": "Invalid code, name, class or bank details",
+                        "description": "Invalid code, name, class, bank details, parent or token",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/accounts/{accountId}/kind": {
+            "put": {
+                "operationId": "account-set-kind",
+                "summary": "Change an account between postable leaf and group",
+                "tags": [
+                    "account"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "kind"
+                                ],
+                                "properties": {
+                                    "kind": {
+                                        "type": "string",
+                                        "description": "Account kind: leaf (postable) or group"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "accountId",
+                        "in": "path",
+                        "description": "Account identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Account kind changed",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/AccountKindChanged"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability accounts.manage denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace or account not found in this workspace",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Account is referenced, busy or still has children",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid kind or bank account conversion",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/accounts/{accountId}/parent": {
+            "put": {
+                "operationId": "account-move",
+                "summary": "Move an account under a group or to the root",
+                "tags": [
+                    "account"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": false,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "parentId": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "nullable": true,
+                                        "description": "Required; an explicit null moves the account to the root. The generated schema marks this nullable field optional (extractor limitation), but omitting it is rejected with 422 invalid_parent."
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "accountId",
+                        "in": "path",
+                        "description": "Account identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Account moved",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/AccountMoved"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability accounts.manage denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace or account not found in this workspace",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Account is referenced or busy",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid parent, cycle, class mismatch or depth",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/account-templates": {
+            "get": {
+                "operationId": "account-templates",
+                "summary": "List the built-in synthetic account templates",
+                "tags": [
+                    "account"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Available templates",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/AccountTemplateList"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability accounts.read denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace not found or not visible",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/account-templates/{templateId}/preview": {
+            "post": {
+                "operationId": "account-preview-template",
+                "summary": "Preview what applying a template would create; nothing is written",
+                "tags": [
+                    "account"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "templateId",
+                        "in": "path",
+                        "description": "Template identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Template preview with the digest to confirm",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/AccountTemplatePreview"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability accounts.manage denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace not found or not visible",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Unknown template, code conflict or invalid parent",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/account-templates/{templateId}/apply": {
+            "post": {
+                "operationId": "account-apply-template",
+                "summary": "Apply a previewed template after explicit confirmation",
+                "tags": [
+                    "account"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "previewHash",
+                                    "confirmed"
+                                ],
+                                "properties": {
+                                    "previewHash": {
+                                        "type": "string",
+                                        "description": "Digest returned by the preview"
+                                    },
+                                    "confirmed": {
+                                        "type": "boolean",
+                                        "enum": [
+                                            true
+                                        ],
+                                        "description": "Required to be true; only the JSON literal true confirms (any other value is rejected)."
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "templateId",
+                        "in": "path",
+                        "description": "Template identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Confirmed no-op; every account already existed",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/AccountTemplateApplied"
+                                }
+                            }
+                        }
+                    },
+                    "201": {
+                        "description": "Template applied and accounts were created",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/AccountTemplateApplied"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability accounts.manage denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace not found or not visible",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Concurrent change, retry",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Unknown template, stale preview (the same previewHash is stale while the accounts it created exist; if they and their groups are later deleted and the covered state matches the preview again, the old hash is accepted again and creates them again, so request a new preview after any uncertain result and check its create list), template code conflict, or confirmation missing or invalid",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -9050,23 +9960,29 @@
                     }
                 ],
                 "requestBody": {
-                    "required": true,
+                    "required": false,
                     "content": {
                         "application/json": {
                             "schema": {
                                 "type": "object",
-                                "required": [
-                                    "name"
-                                ],
                                 "properties": {
+                                    "parentId": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "nullable": true,
+                                        "description": "Optional parent group; omission keeps the parent and an explicit null moves to the root. Applied atomically with the other fields"
+                                    },
                                     "name": {
                                         "type": "string",
-                                        "description": "Account name, 1 to 150 characters"
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "Account name, 1 to 150 characters; omission preserves the current name"
                                     },
                                     "active": {
                                         "type": "boolean",
-                                        "default": true,
-                                        "description": "Whether the account accepts new postings; deactivation needs a zero balance"
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "Omitted or null preserves the current status; true reactivates and false deactivates (needs a zero balance)"
                                     },
                                     "bankDetails": {
                                         "type": "object",
@@ -9095,6 +10011,12 @@
                                                 "type": "string"
                                             }
                                         }
+                                    },
+                                    "kind": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "Optional leaf or group; applied atomically with the other fields"
                                     }
                                 }
                             }

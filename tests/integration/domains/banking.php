@@ -1195,6 +1195,22 @@ $t->checkModule('cross-cutoff matched pairs surface as pending items', $a, $app,
         && in_array('bank_transaction_date_mismatch', array_column($v['pending'], 'kind'), true)
         && in_array((int)$stJ2['id'], array_column($v['pending'], 'journalId'), true)
         && in_array((int)$stJ1['id'], array_column($v['pending'], 'journalId'), true));
+// Pre-period evidence (periodFrom 2026-11-01): an unmatched bank row +7.00 booked 2026-10-15 and
+// an unmatched journal +9.00 effective 2026-10-20 are outside the coverage window on both sides.
+//   Ledger = 15900, difference = 8000 - 15900 = -7900; statement-only stays 3000 (pre-period row
+//   excluded), ledger-only stays 10000 (pre-period journal excluded): unresolved = -7900 - 3000 + 10000 = -900.
+$stPost('journal before period', 900, '2026-10-20');
+$t->checkModule('pre-period bank row import', $a, $app, 'POST', $stBase . '/imports',
+    ['bankAccountId' => $stBank, 'csv' => "id,date,amount,description\n"
+        . "st-d-$tag,2026-10-15,7.00,Synthetic pre-period row\n"], 201,
+    static fn(array $v): bool => $v['imported'] === 1);
+$t->checkModule('pre-period items cannot offset an in-period difference', $a, $app, 'POST', $stPath,
+    ['bankAccountId' => $stBank, 'cutoff' => '2026-11-30', 'statementBalanceMinor' => 8000,
+        'statementDate' => '2026-11-30', 'periodFrom' => '2026-11-01', 'periodThrough' => '2026-11-30'], 200,
+    static fn(array $v): bool => $v['status'] !== 'matched' && $v['ledgerBalanceMinor'] === 15900
+        && $v['differenceMinor'] === -7900 && $v['pendingStatementOnlyMinor'] === 3000
+        && $v['pendingLedgerOnlyMinor'] === 10000 && $v['unresolvedDifferenceMinor'] === -900
+        && count($v['pending']) === 2);
 
 // More pending bank rows than the detail cap: totals stay exact, the list is bounded, the
 // result is unknown (never a difference computed from a truncated list), even without evidence.
