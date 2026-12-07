@@ -170,22 +170,32 @@ const destinationOptions = computed(() => {
   }
   return list
 })
+function clearDestinationSearch() {
+  clearTimeout(searchTimer)
+  ++searchToken
+  destinationSearch.value = ''
+  searchResults.value = []
+}
+// Search results belong to one workspace; never offer them in another.
+watch(activeId, clearDestinationSearch)
 function searchDestination(term) {
   destinationSearch.value = term
   clearTimeout(searchTimer)
   const token = ++searchToken
+  const space = activeId.value
   const value = String(term || '').trim()
   if (!value) { searchResults.value = []; return }
   searchTimer = setTimeout(async () => {
     try {
-      const data = await financeApi('librefinance', activeId.value,
-        '/companies?search=' + encodeURIComponent(value))
-      if (token === searchToken) searchResults.value = data.companies || []
+      const query = new URLSearchParams({ search: value }).toString()
+      const data = await financeApi('librefinance', space, '/companies?' + query)
+      if (token === searchToken && space === activeId.value) searchResults.value = data.companies || []
     } catch {
       if (token === searchToken) searchResults.value = []
     }
   }, 300)
 }
+onBeforeUnmount(() => { clearTimeout(searchTimer); ++searchToken })
 async function refreshAfterApply(token, origin) {
   if (step.value === 'catalog') {
     try {
