@@ -708,7 +708,8 @@ final class EvidenceController extends ApiController {
             return $fallback;
         }
         $decoded = json_decode($this->normalizeBulkFileIds((string)file_get_contents('php://input')), true);
-        return is_array($decoded) && array_key_exists($name, $decoded) ? $decoded[$name] : $fallback;
+        // A JSON body is authoritative: a missing member is never filled from the query string.
+        return is_array($decoded) && array_key_exists($name, $decoded) ? $decoded[$name] : null;
     }
 
     private function stringOrNull(mixed $value): bool {

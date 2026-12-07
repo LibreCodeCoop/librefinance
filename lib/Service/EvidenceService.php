@@ -56,7 +56,7 @@ final class EvidenceService {
      */
     public function link(int $spaceId, int $fileId, string $subjectType, string $subjectId,
         string $kind = EvidenceReference::ORIGINAL, ?string $derivativeId = null,
-        ?string $expectedRevision = null): array {
+        ?string $expectedRevision = null, ?string $approvedWorkspace = null): array {
         $this->access->requireFinancialCapability($spaceId, 'evidence.link');
         $uid = $this->access->uid();
         // Validate the typed contract before touching the file.
@@ -146,8 +146,13 @@ final class EvidenceService {
                 $wl->update('lf_spaces')->set('id', 'id')
                     ->where($wl->expr()->eq('id', $wl->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)));
                 $wl->executeStatement();
-                // The lock may have been waited for: re-check the grant before anything is written.
-                $this->access->requireFinancialCapability($spaceId, 'evidence.link');
+                // The lock may have been waited for: re-check the grant before anything is written,
+                // and the role the batch was approved under (a changed role refuses this item).
+                $roleLocked = $this->access->requireFinancialCapability($spaceId, 'evidence.link');
+                if ($approvedWorkspace !== null
+                    && !hash_equals($this->workspaceRevision($spaceId, $roleLocked), $approvedWorkspace)) {
+                    throw new DomainException('evidence_stale_workspace');
+                }
                 $duplicate = $this->activeOriginal($spaceId, $subjectType, $subjectId, $fileId,
                     $versionId . ':' . $sha256);
             }
@@ -363,7 +368,7 @@ final class EvidenceService {
                     }
                 } else {
                     $evidence = $this->link($spaceId, $item['fileId'], $item['subjectType'],
-                        $item['subjectId'], EvidenceReference::ORIGINAL, null, $item['expectedRevision']);
+                        $item['subjectId'], EvidenceReference::ORIGINAL, null, $item['expectedRevision'], $workspaceRevision);
                 }
                 $results[] = $head + ['result' => 'linked', 'error' => null, 'evidence' => $evidence];
             } catch (DomainException $e) {
@@ -477,12 +482,15 @@ final class EvidenceService {
         if ($limit < 1 || $limit > 50 || ($beforeId !== null && $beforeId < 1)) {
             throw new DomainException('invalid_evidence_reference');
         }
+        // A journal also lists the references made while it was a pending bank statement.
+        $subjectIds = [$subjectId, ...$this->matchedStatementSubjects($spaceId, $subjectType, $subjectId)];
         // Newest first, keyset-paged: a later page never overlaps and a new reference is on page one.
         $q = $this->db->getQueryBuilder();
         $q->select('*')->from('lf_evidence')
             ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->eq('subject_type', $q->createNamedParameter($subjectType)))
-            ->andWhere($q->expr()->eq('subject_id', $q->createNamedParameter($subjectId)));
+            ->andWhere($q->expr()->in('subject_id',
+                $q->createNamedParameter($subjectIds, IQueryBuilder::PARAM_STR_ARRAY)));
         if ($beforeId !== null) {
             $q->andWhere($q->expr()->lt('id', $q->createNamedParameter($beforeId, IQueryBuilder::PARAM_INT)));
         }
@@ -497,7 +505,8 @@ final class EvidenceService {
         while (true) {
             $window = $q->executeQuery()->fetchAllAssociative();
             foreach ($window as $row) {
-                if ((string)$row['subject_type'] === $subjectType && (string)$row['subject_id'] === $subjectId) {
+                if ((string)$row['subject_type'] === $subjectType
+                    && in_array((string)$row['subject_id'], $subjectIds, true)) {
                     $exact[] = $row;
                     if (count($exact) > $limit) {
                         break 2;
@@ -509,6 +518,20 @@ final class EvidenceService {
             }
             $q->andWhere($q->expr()->lt('id', $q->createNamedParameter((int)end($window)['id'], IQueryBuilder::PARAM_INT)));
         }
+        $page = array_slice($exact, 0, $limit);
+        // Current state of the page's references, read once just before disclosure: a reference
+        // revoked after the page query is redacted.
+        $current = [];
+        if ($page !== []) {
+            $s = $this->db->getQueryBuilder();
+            $s->select('id', 'state')->from('lf_evidence')
+                ->where($s->expr()->eq('space_id', $s->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($s->expr()->in('id', $s->createNamedParameter(
+                    array_map(static fn(array $r): int => (int)$r['id'], $page), IQueryBuilder::PARAM_INT_ARRAY)));
+            foreach ($s->executeQuery()->fetchAllAssociative() as $r) {
+                $current[(int)$r['id']] = (string)$r['state'];
+            }
+        }
         foreach ($exact as $row) {
             if (count($out) >= $limit) {
                 $hasMore = true;
@@ -516,15 +539,10 @@ final class EvidenceService {
             }
             $first ??= $row;
             $lastId = (int)$row['id'];
-            // Cheap, unverified view: native node access only (metadata lookup, no hashing, no
-            // content read). Exact status comes from the explicit single-reference read().
-            $node = $row['state'] === 'active' ? $this->file($uid, (int)$row['file_id'], false) : null;
-            // A view-only grant (mount denies download and no other share allows it) discloses no
-            // file identity, exactly as read() does; enumeration only runs for such mounts.
-            if ($node !== null && $this->downloadDisabled($node)) {
-                $node = null;
-            }
-            $out[] = $node !== null
+            $row['state'] = $current[(int)$row['id']] ?? 'revoked';
+            // Same disclosure predicate as read(): the node resolves with the download rule and
+            // a live effective download grant must exist (enumeration is safe, no row lock here).
+            $out[] = $row['state'] === 'active' && $this->disclosable($uid, (int)$row['file_id'])
                 ? $this->view($row, 'unverified')
                 : $this->redacted($row, EvidenceReference::UNAVAILABLE);
         }
@@ -536,6 +554,25 @@ final class EvidenceService {
         }
         return ['contractVersion' => EvidenceReference::CONTRACT_VERSION, 'spaceId' => $spaceId,
             'evidence' => $out, 'hasMore' => $hasMore, 'nextCursor' => $hasMore ? $lastId : null];
+    }
+
+    /**
+     * Statement subjects ("statement:<id>") of bank transactions matched to the journal subject
+     * "journal:<id>" of this workspace; read-only, empty for any other subject.
+     *
+     * @return list<string>
+     */
+    private function matchedStatementSubjects(int $spaceId, string $subjectType, string $subjectId): array {
+        if ($subjectType !== 'movement' || preg_match('/^journal:([1-9][0-9]{0,17})$/D', $subjectId, $m) !== 1) {
+            return [];
+        }
+        $s = $this->db->getQueryBuilder();
+        $s->select('id')->from('lfb_transactions')
+            ->where($s->expr()->eq('space_id', $s->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($s->expr()->eq('matched_journal_id', $s->createNamedParameter((int)$m[1], IQueryBuilder::PARAM_INT)))
+            ->setMaxResults(20);
+        return array_map(static fn(array $r): string => 'statement:' . (int)$r['id'],
+            $s->executeQuery()->fetchAllAssociative());
     }
 
     /**
@@ -933,6 +970,12 @@ final class EvidenceService {
             // Fail closed and generic; never reveal why the node is unavailable.
         }
         return null;
+    }
+
+    /** Whether the actor holds a live native read and download grant for the file. */
+    private function disclosable(string $uid, int $fileId): bool {
+        $node = $this->file($uid, $fileId, true);
+        return $node !== null && $this->downloadGrant($node) !== null;
     }
 
     /**

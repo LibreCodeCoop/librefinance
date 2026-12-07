@@ -1266,6 +1266,19 @@ $noBodyRevision=$t->requestWithContentType($a,'POST',$confApi.'?workspaceRevisio
 $t->record('a JSON confirm without a body revision is refused despite a query revision',
     $noBodyRevision['code']===422&&($noBodyRevision['body']['error']??'')==='invalid_request','HTTP '.$noBodyRevision['code']);
 $t->record('the refused confirm persisted nothing',$evCount('nobody-'.$tag)===0,'count '.$evCount('nobody-'.$tag));
+// The items list is body-authoritative too: a query-string list never fills a JSON body that omits it.
+$queryItems=http_build_query(['items'=>[['fileId'=>$oldFileId,'subjectType'=>'commercial.invoice',
+    'subjectId'=>'qitems-'.$tag,'expectedRevision'=>$entry['expectedRevision']]]]);
+$noBodyItems=$t->requestWithContentType($a,'POST',$confApi.'?'.$queryItems,
+    '{"workspaceRevision":"'.$prev['workspaceRevision'].'"}','application/json');
+$t->record('a JSON confirm without body items is refused despite query items',
+    $noBodyItems['code']===422&&($noBodyItems['body']['error']??'')==='invalid_evidence_reference','HTTP '.$noBodyItems['code']);
+$t->record('the confirm with query-only items persisted nothing',$evCount('qitems-'.$tag)===0,'count '.$evCount('qitems-'.$tag));
+$noBodyPreview=$t->requestWithContentType($a,'POST',$prevApi.'?'
+    .http_build_query(['items'=>[['fileId'=>$oldFileId,'subjectType'=>'commercial.invoice','subjectId'=>'qitems-'.$tag]]]),
+    '{}','application/json');
+$t->record('a JSON preview without body items is refused despite query items',
+    $noBodyPreview['code']===422&&($noBodyPreview['body']['error']??'')==='invalid_evidence_reference','HTTP '.$noBodyPreview['code']);
 // Evidence is additive: financial records created before it remain intact and readable.
 $t->check('pre-existing financial records are untouched by evidence',$a,'GET',$base.'/companies',null,200,
     static fn(array $v):bool=>count($v['companies']??[])===1&&(int)$v['companies'][0]['id']===$id);

@@ -28,6 +28,12 @@ const props = defineProps({
   canRevoke: { type: Boolean, default: false },
 })
 
+const emit = defineEmits(['update:busy'])
+const refreshSeq = new Map()
+// Logical clock of local row changes, so an older list snapshot never overwrites a newer row.
+let changeClock = 0
+const changedAt = new Map()
+function markChanged(evidenceId) { changedAt.set(evidenceId, ++changeClock) }
 const selectedIds = ref([])
 const preview = ref(null)
 const linked = ref([])
@@ -50,6 +56,7 @@ const listFailed = ref(false)
 // Pages are newest first; `more` appends the next page by cursor without overlap.
 async function loadLinked(more = false) {
   const token = ++listGeneration
+  const startClock = changeClock
   const spaceId = props.spaceId
   const type = props.subjectType
   const id = props.subjectId
@@ -59,7 +66,13 @@ async function loadLinked(more = false) {
     const result = await listEvidence(spaceId, type, id, cursor)
     if (token !== listGeneration || spaceId !== props.spaceId
       || type !== props.subjectType || id !== props.subjectId) return
-    const rows = (result.evidence || []).map(row => ({ ...row, checked: '' }))
+    // A row changed locally (redacted, revoked, replaced) after this request started is newer
+    // than the snapshot: the local row is kept instead of the older server answer.
+    const local = new Map(linked.value.map(row => [row.evidenceId, row]))
+    const rows = (result.evidence || []).map(row => (
+      (changedAt.get(row.evidenceId) ?? 0) > startClock && local.has(row.evidenceId)
+        ? local.get(row.evidenceId)
+        : { ...row, checked: '' }))
     if (more) {
       const known = new Set(linked.value.map(row => row.evidenceId))
       linked.value = [...linked.value, ...rows.filter(row => !known.has(row.evidenceId))]
@@ -98,6 +111,7 @@ function denyOnPermissionLoss(cause) {
   ++generation
   ++listGeneration
   mutations.clear()
+  refreshSeq.clear()
   revokedIds.clear()
   confirmedRows = []
   linked.value = []
@@ -117,6 +131,7 @@ function reset(keepLinked = false) {
   // Cancel keeps the revocation guards so a stale read cannot restore a revoked row.
   if (!keepLinked) {
     mutations.clear()
+    refreshSeq.clear()
     revokedIds.clear()
   }
   selectedIds.value = []
@@ -142,6 +157,9 @@ onMounted(loadLinked)
 onBeforeUnmount(() => { ++generation; ++listGeneration })
 
 const busy = computed(() => phase.value === 'previewing' || phase.value === 'confirming')
+// The parent keeps the dialog open while a preview or confirmation is in flight.
+watch(busy, value => emit('update:busy', value), { immediate: true })
+onBeforeUnmount(() => emit('update:busy', false))
 const items = computed(() => selectedIds.value.map(fileId => ({
   fileId, subjectType: props.subjectType, subjectId: props.subjectId,
 })))
@@ -277,10 +295,20 @@ async function confirm(accepted) {
     preview.value = null
     phase.value = 'idle'
     // Rows the server just confirmed are shown at once, even if the list reload fails.
+    // The newest server answer wins by evidenceId; a redacted answer drops earlier details.
+    const answers = new Map(done.map(row => {
+      const evidence = row.evidence
+      const shaped = evidence.sha256
+        ? { ...evidence, checked: '' }
+        : { evidenceId: evidence.evidenceId, state: evidence.state, status: 'unavailable', checked: 'redacted' }
+      return [evidence.evidenceId, revokedIds.has(evidence.evidenceId) ? revokedRow(evidence.evidenceId) : shaped]
+    }))
+    for (const id of answers.keys()) markChanged(id)
     const known = new Set(linked.value.map(row => row.evidenceId))
-    const added = done.map(row => ({ ...row.evidence, checked: '' })).filter(row => !known.has(row.evidenceId))
-    confirmedRows = [...added, ...confirmedRows]
-    linked.value = [...added, ...linked.value]
+    const added = [...answers.values()].filter(row => !known.has(row.evidenceId))
+    confirmedRows = [...added.filter(row => row.checked !== 'redacted'),
+      ...confirmedRows.filter(row => !answers.has(row.evidenceId))]
+    linked.value = [...added, ...linked.value.map(row => answers.get(row.evidenceId) ?? row)]
     // The saved references come from the server, so a later reopen shows the same list.
     await loadLinked()
   } catch (cause) {
@@ -314,10 +342,14 @@ async function refresh(index) {
   const evidenceId = current.evidenceId
   // A revocation that finishes while this read is in flight must not be undone by it.
   const mark = mutationMark(evidenceId)
+  // Only the newest read of one reference may write: an older, slower answer is dropped.
+  const seq = (refreshSeq.get(evidenceId) ?? 0) + 1
+  refreshSeq.set(evidenceId, seq)
   error.value = ''
   try {
     const fresh = await readEvidence(spaceId, evidenceId)
-    if (spaceId !== props.spaceId || mutationMark(evidenceId) !== mark) return
+    if (spaceId !== props.spaceId || mutationMark(evidenceId) !== mark
+      || refreshSeq.get(evidenceId) !== seq) return
     const at = linked.value.findIndex(row => row.evidenceId === evidenceId)
     if (at < 0) return
     // The original hash recorded at link time is kept; a redacted answer drops details.
@@ -326,6 +358,7 @@ async function refresh(index) {
       ? { ...fresh, checked: 'ok' }
       : { evidenceId: fresh.evidenceId, state: fresh.state, status: 'unavailable', checked: 'redacted' }
     linked.value = next
+    markChanged(evidenceId)
     // A redacted answer must not be undone by a retained confirmed row with details.
     confirmedRows = fresh.sha256
       ? confirmedRows.map(row => (row.evidenceId === evidenceId ? next[at] : row))
@@ -347,6 +380,7 @@ async function revoke(index) {
     bumpMutation(evidenceId)
     if (spaceId !== props.spaceId) return
     revokedIds.add(evidenceId)
+    markChanged(evidenceId)
     confirmedRows = confirmedRows.filter(row => row.evidenceId !== evidenceId)
     const at = linked.value.findIndex(row => row.evidenceId === evidenceId)
     if (at < 0) return

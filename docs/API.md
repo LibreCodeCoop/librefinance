@@ -257,6 +257,40 @@ ativação de espaços não-BRL, aplicação de pacotes financeiros históricos 
 novas demonstrações formais. A ativação é retida para combinações
 moeda/domínio não suportadas, e escala desconhecida é `null`, nunca zero.
 
+## Aging de contas a pagar e a receber
+
+Relatório gerencial somente leitura, derivado das obrigações e do histórico
+de baixas, sem adivinhar o estado de faturas. Exige a capacidade
+`obligations.read` (a exportação exige também `reports.export`), verificada
+pelo servidor em cada leitura, inclusive no detalhamento. O contato
+(`partyId`) precisa pertencer à gestão; caso contrário retorna 404.
+
+- `GET /spaces/{spaceId}/ageing-report?asOf=2026-03-31&direction=receivable`
+  (`direction`: `payable` ou `receivable`; `partyId` e `currency` opcionais)
+  retorna totais exatos por moeda, sem conversão.
+- `GET /spaces/{spaceId}/ageing-report/detail` usa os mesmos filtros mais
+  `afterId` e `limit` (1 a 50) e pagina por ID crescente (keyset estável).
+  O cursor precisa ser um título do mesmo escopo e da mesma data de corte.
+- `GET /spaces/{spaceId}/ageing-report/export` usa o mesmo construtor de
+  escopo e corte, com páginas de até 250 títulos.
+
+Regras: entram só títulos emitidos até `asOf` (inclusive). O saldo em aberto
+é o valor original menos apenas as baixas com `paid_on` até `asOf`; o
+`paid_minor` atual nunca é usado como saldo histórico (serve apenas para
+provar que as baixas datadas estão completas). Faixas inclusivas por dias de
+atraso na data de corte: `not_due` (0 ou menos), `days_1_30`, `days_31_60`,
+`days_61_90` e `over_90`. Um título vinculado a fatura conta uma vez
+(`linkedInvoiceId`). Totais são **strings decimais inteiras** em unidades
+mínimas; valores por título são inteiros.
+
+O esquema não guarda data de efeito de cancelamento ou estorno. Títulos
+cancelados e títulos cujas baixas datadas não somam o valor pago registrado
+retornam `state: evidence_unavailable` (`unavailableReason`), com
+`outstandingMinor: null`, e são contados à parte em `evidenceUnavailable`;
+nunca viram saldo zero. `verified_zero` só ocorre quando as baixas provam o
+saldo zero. O relatório compartilha o orçamento de leitura do razão
+(429 com `Retry-After`). Não há cobrança, lembrete nem lançamento.
+
 ## Razão contábil por conta
 
 `GET /spaces/{spaceId}/general-ledger?accountId=1&from=2026-01-01&through=2026-12-31`
@@ -356,7 +390,10 @@ CSRF permanece ativa); o `download` explícito não exige esse cabeçalho:
   gravação (primeira etapa, tudo ou nada): `workspaceRevision` diferente retorna 409
   `evidence_stale_workspace` (também se o papel do ator mudar durante a
   verificação); `workspaceRevision` é lido do próprio corpo JSON, nunca da
-  query (ausente: 422 `invalid_request`); arquivo ilegível ou sem a concessão
+  query (ausente: 422 `invalid_request`); do mesmo modo `items` de `preview` e
+  `confirm` vem só do corpo JSON: ausente no corpo, mesmo presente na query,
+  retorna 422 `invalid_evidence_reference` e nada é gravado (somente
+  requisições de formulário usam os parâmetros mesclados); arquivo ilegível ou sem a concessão
   de download vigente, 404 `file_not_found`; versão
   ou hash alterados, 409 `evidence_stale_revision`; `fileId` repetido, 422
   `evidence_ambiguous_selection`. Nesses casos nada é gravado. Cada par aceito

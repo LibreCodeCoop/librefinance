@@ -124,6 +124,34 @@ test('evidence links: exact link, ambiguity, modified file, share revocation, de
       await page.screenshot({ path: 'test-results/evidence-linked.png', animations: 'disabled' })
     }
 
+    // Overlapping status checks: a slow older full answer never undoes a newer redacted one.
+    const overlapRead = /\/evidence\/ev[0-9a-f]+$/
+    let reads = 0
+    let release = () => {}
+    const gate = new Promise(resolve => { release = resolve })
+    await page.route(overlapRead, async route => {
+      if (route.request().method() !== 'GET') return route.continue()
+      if (++reads === 1) {
+        const real = await route.fetch()
+        await gate
+        return route.fulfill({ response: real })
+      }
+      return route.fulfill({
+        status: 200, contentType: 'application/json',
+        body: JSON.stringify({
+          evidenceId: route.request().url().split('/').pop(), state: 'active', status: 'unavailable',
+        }),
+      })
+    })
+    const checkButton = dialog.getByTestId('evidence-linked-row').getByRole('button', { name: 'Verificar situação' })
+    await checkButton.click()
+    await checkButton.click()
+    await expect(dialog.getByTestId('evidence-linked-row')).not.toContainText(sha256(contentA))
+    release()
+    await page.waitForTimeout(500)
+    await expect(dialog.getByTestId('evidence-linked-row')).not.toContainText(sha256(contentA))
+    await page.unroute(overlapRead)
+
     // Closing and reopening the same record loads the saved reference from the server.
     await page.keyboard.press('Escape')
     await expect(dialog).toHaveCount(0)
@@ -135,6 +163,34 @@ test('evidence links: exact link, ambiguity, modified file, share revocation, de
     const listOther = await request('GET', evidence + '?subjectType=movement&subjectId='
       + encodeURIComponent('journal:' + journals[1].id), 200)
     expect(listOther.evidence).toEqual([])
+
+    // Matched statement: a reference made on the pending statement stays reachable from the
+    // journal it was matched to, while a journal without statement origin lists only its own.
+    const spaceApi = app + '/spaces/' + spaceId
+    await request('POST', spaceApi + '/imports', 201, {
+      bankAccountId: bank.id,
+      csv: 'id,date,amount,description\nevstmt-' + tag + ',2026-11-20,32.10,Synthetic evidence statement\n',
+    })
+    const statement = (await request('GET', spaceApi + '/transactions', 200)).transactions
+      .find(item => item.external_id === 'evstmt-' + tag)
+    const statementRef = await request('POST', evidence, 201, {
+      fileId: idA, subjectType: 'movement', subjectId: 'statement:' + statement.id,
+    })
+    const matchedJournal = await request('POST', spaceApi + '/journals', 201, {
+      debitId: bank.id, creditId: income.id, amountMinor: 3210, date: '2026-11-20',
+      memo: 'Synthetic evidence matched ' + tag, externalKey: 'evidence-' + tag + '-matched',
+    })
+    await request('POST', spaceApi + '/transactions/' + statement.id + '/match', 200, { journalId: matchedJournal.id })
+    const listJournal = id => request('GET', evidence + '?subjectType=movement&subjectId='
+      + encodeURIComponent('journal:' + id), 200)
+    const viaJournal = await listJournal(matchedJournal.id)
+    expect(viaJournal.evidence.map(item => item.evidenceId)).toEqual([statementRef.evidenceId])
+    expect(viaJournal.evidence[0].sha256).toBe(sha256(contentA))
+    expect((await listJournal(journals[1].id)).evidence).toEqual([])
+    // The same reference is revocable from the journal subject's listing.
+    await request('POST', evidence + '/' + statementRef.evidenceId + '/revoke', 200)
+    const afterRevoke = await listJournal(matchedJournal.id)
+    expect(afterRevoke.evidence.map(item => item.state)).toEqual(['revoked'])
 
     // The same-name file of the other folder is a different file ID and a different record.
     const subject = id => ({ subjectType: 'movement', subjectId: 'journal:' + id })
@@ -214,7 +270,9 @@ test('evidence links: exact link, ambiguity, modified file, share revocation, de
     expect(sharedLink.status()).toBe(201)
     const sharedReference = await sharedLink.json()
     expect(sharedReference.status).toBe('available')
-    await unshareSyntheticFile(page, shares.pop())
+    // The ID stays registered until the unshare succeeded, so `finally` can retry a failure.
+    await unshareSyntheticFile(page, shares[shares.length - 1])
+    shares.pop()
     const revoked = await other.get(evidence + '/' + sharedReference.evidenceId)
     expect(revoked.status()).toBe(200)
     const revokedBody = await revoked.json()
@@ -236,7 +294,13 @@ test('evidence links: exact link, ambiguity, modified file, share revocation, de
     })
     await expect(dialog.getByTestId('evidence-linked-row')).toHaveCount(1)
     await page.route(singleRead, answer('file_not_found'))
+    // The answered request is awaited before the route is replaced, so the 404 file_not_found
+    // can never be answered by the later space_not_found route.
+    const notFoundResponse = page.waitForResponse(response => singleRead.test(response.url())
+      && response.request().method() === 'GET' && response.status() === 404)
     await dialog.getByTestId('evidence-linked-row').getByRole('button', { name: 'Verificar situação' }).click()
+    await notFoundResponse
+    await expect(dialog.getByTestId('evidence-error')).toBeVisible()
     await expect(dialog.getByTestId('evidence-linked-row')).toHaveCount(1)
     await expect(dialog.getByTestId('evidence-linked-row')).toContainText(sha256(contentA))
     await page.unroute(singleRead)
