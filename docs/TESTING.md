@@ -257,7 +257,16 @@ suportada, não como aprovada. Isto não é backup de produção nem certificaç
    concessões revogadas); a repetição de uma gravação com a mesma chave de
    idempotência devolve o registro existente, sem duplicar lançamentos; use a
     chave e a requisição gravadas antes do backup (passo 1), para provar que o
-    estado de idempotência anterior ao backup foi restaurado.
+    estado de idempotência anterior ao backup foi restaurado. Antes de reabrir
+    as edições de conta no código restaurado, bloqueie os clientes e
+    integrações da versão nova ou comprove que todo cliente liberado usa o
+    contrato legado, com `active` sempre explícito (a API atual preserva o
+    status quando `active` é omitido ou nulo; um gravador legado pode assumir
+    ativo). Com uma conta inativa na cópia, envie um PUT somente com `name` e
+    confirme que ela continua inativa; confirme também que nenhuma conta
+    inativa da cópia restaurada foi reativada. Recuse, antes do gravador
+    legado, criações token-less com `kind` ou `parentId` (inclusive null
+    explícito), que não podem criar nada.
 6. **Evidência.** Guarde apenas a referência sintética, as saídas de
    comparação e o motor/versões usados. Combinações não executadas devem
    ser declaradas como não verificadas, não como suportadas.

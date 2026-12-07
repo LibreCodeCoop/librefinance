@@ -76,11 +76,11 @@ final class AccountController extends ApiController {
      * @param string|null $clientRequestId Optional idempotency token (8 to 64 characters of A-Z, a-z, 0-9, underscore or hyphen). A retry with the same token and fields returns the stored account without writing again; the same token with different fields is a conflict
      * @return JSONResponse<Http::STATUS_CREATED, LibreFinanceAccountCreated, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
-     * 201: Account created, or the account stored by an earlier attempt with the same token
+     * 201: Account created, or the account stored by an earlier attempt with the same token while that account still exists
      * 401: Authentication required
      * 403: Capability accounts.manage denied
      * 404: Workspace not found or not visible
-     * 409: Parent account is referenced or busy, or the token was used with different fields
+     * 409: Parent account is referenced or busy, the token was used with different fields, or the token's account was deleted afterwards (account_create_request_consumed; the token cannot recreate it, use a new token)
      * 422: Invalid code, name, class, bank details, parent or token
      */
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
@@ -338,7 +338,7 @@ final class AccountController extends ApiController {
      * 403: Capability accounts.manage denied
      * 404: Workspace not found or not visible
      * 409: Concurrent change, retry
-     * 422: Unknown template, stale preview (also when the same confirmation is repeated after it already created the accounts; request a new preview), template code conflict, or confirmation missing or invalid
+     * 422: Unknown template, stale preview (the same previewHash is stale while the accounts it created exist; if they and their groups are later deleted and the covered state matches the preview again, the old hash is accepted again and creates them again, so request a new preview after any uncertain result and check its create list), template code conflict, or confirmation missing or invalid
      */
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[\OCP\AppFramework\Http\Attribute\NoAdminRequired]

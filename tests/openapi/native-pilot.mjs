@@ -507,7 +507,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       ['templateId', 'version', 'created', 'unchanged'],
       [['spaceId', true], ['templateId', true]], [['previewHash', true], ['confirmed', true]]],
     'librefinance.account.update': ['200', ['401', '403', '404', '409', '422'],
-      ['id', 'code', 'name', 'class', 'currency', 'is_bank', 'active'],
+      ['id', 'code', 'name', 'class', 'currency', 'is_bank', 'active', 'kind', 'parent_id'],
       [['spaceId', true], ['accountId', true]],
       [['name', false], ['active', false], ['bankDetails', false], ['kind', false], ['parentId', false]]],
     'librefinance.account.deletionpreview': ['200', error, ['accountId', 'canDelete', 'reasons'],
@@ -676,6 +676,10 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   assert(account.required.includes('kind') && account.properties.kind.type === 'string')
   assert(created.required.includes('parent_id') && created.properties.parent_id.type === 'integer'
     && created.properties.parent_id.nullable === true, 'created account has nullable parent')
+  const updated = schemaOf('PUT ' + base + 'accounts/{accountId}', '200')
+  assert(updated.required.includes('kind') && updated.properties.kind.type === 'string', 'updated account exposes kind')
+  assert(updated.required.includes('parent_id') && updated.properties.parent_id.type === 'integer'
+    && updated.properties.parent_id.nullable === true, 'updated account has nullable parent')
   const createOp = operations.get('POST ' + base + 'accounts')
   const createBody = createOp.requestBody.content['application/json'].schema
   assert(!createBody.required.includes('clientRequestId') && createBody.properties.clientRequestId.type === 'string')

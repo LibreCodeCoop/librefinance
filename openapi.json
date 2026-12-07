@@ -8316,7 +8316,7 @@
                 ],
                 "responses": {
                     "201": {
-                        "description": "Account created, or the account stored by an earlier attempt with the same token",
+                        "description": "Account created, or the account stored by an earlier attempt with the same token while that account still exists",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -8371,7 +8371,7 @@
                         }
                     },
                     "409": {
-                        "description": "Parent account is referenced or busy, or the token was used with different fields",
+                        "description": "Parent account is referenced or busy, the token was used with different fields, or the token's account was deleted afterwards (account_create_request_consumed; the token cannot recreate it, use a new token)",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -9043,7 +9043,7 @@
                         }
                     },
                     "422": {
-                        "description": "Unknown template, stale preview (also when the same confirmation is repeated after it already created the accounts; request a new preview), template code conflict, or confirmation missing or invalid",
+                        "description": "Unknown template, stale preview (the same previewHash is stale while the accounts it created exist; if they and their groups are later deleted and the covered state matches the preview again, the old hash is accepted again and creates them again, so request a new preview after any uncertain result and check its create list), template code conflict, or confirmation missing or invalid",
                         "content": {
                             "application/json": {
                                 "schema": {
