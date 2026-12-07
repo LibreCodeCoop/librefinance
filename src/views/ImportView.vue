@@ -305,6 +305,14 @@ const destinationName = computed(() => {
   const found = (companies?.value || []).find(row => Number(row.id) === id)
   return found ? (found.legal_name || found.name || ('#' + id)) : ''
 })
+// Absent is unknown, never zero; only an explicit 0 is a verified empty state.
+function countLabel(value) {
+  if (value === undefined || value === null || value === '') return t('librefinance', 'Unknown')
+  if (Number(value) === 0) return t('librefinance', 'Verified empty')
+  return t('librefinance', 'Observed: {count}', { count: value }, { escape: false, sanitize: false })
+}
+const planConflicts = computed(() => (plan.value?.records || [])
+  .filter(row => row.state === 'conflict' || row.state === 'missing_relation'))
 const isInventory = computed(() => step.value === 'inventory')
 const rows = computed(() => isInventory.value
   ? preview.value?.resources || []
@@ -323,13 +331,17 @@ onBeforeUnmount(() => { ++generation })
     <NcNoteCard type="warning">
       {{ t('librefinance', 'Only import normalized data from authorized companies and review each preview before confirming. Source balances are kept for reference; no import posts journal entries automatically.') }}
     </NcNoteCard>
-    <div class="lf-import-progress" :aria-label="t('librefinance', 'Migration workflows')">
-      <NcButton v-for="item in kinds" :key="item.id"
-        :variant="step===item.id?'primary':'tertiary'"
-        :pressed="step===item.id" :disabled="busy" @click="switchStep(item.id)">
-        {{item.title}}
-      </NcButton>
-    </div>
+    <nav :aria-label="t('librefinance', 'Migration workflows')">
+      <ol class="lf-import-progress" style="list-style:none;padding:0;margin:0">
+        <li v-for="item in kinds" :key="item.id">
+          <NcButton :variant="step===item.id?'primary':'tertiary'"
+            :aria-current="step===item.id?'step':undefined"
+            :pressed="step===item.id" :disabled="busy" @click="switchStep(item.id)">
+            {{item.title}}
+          </NcButton>
+        </li>
+      </ol>
+    </nav>
     <NcNoteCard v-if="error" type="error" role="alert">{{error}}</NcNoteCard>
     <section class="lf-surface">
       <div class="lf-section-heading">
@@ -383,11 +395,11 @@ onBeforeUnmount(() => { ++generation })
       </p>
       <div v-if="!isInventory" class="lf-kpis">
         <div class="lf-kpi"><span>{{ t('librefinance', 'New records') }}</span>
-          <strong>{{count.new||0}}</strong></div>
+          <strong>{{countLabel(count.new)}}</strong></div>
         <div class="lf-kpi"><span>{{ t('librefinance', 'Existing records') }}</span>
-          <strong>{{count.unchanged||0}}</strong></div>
+          <strong>{{countLabel(count.unchanged)}}</strong></div>
         <div class="lf-kpi"><span>{{ t('librefinance', 'Conflicts') }}</span>
-          <strong>{{count.conflict||0}}</strong></div>
+          <strong>{{countLabel(count.conflict)}}</strong></div>
       </div>
       <div v-else class="lf-kpis">
         <div class="lf-kpi"><span>{{ t('librefinance', 'Resources examined') }}</span>
@@ -428,8 +440,21 @@ onBeforeUnmount(() => { ++generation })
             : t('librefinance', 'Destination company: none selected') }}</li>
           <li>{{ plan.cutoff ? t('librefinance', 'Cutoff: {date}', { date: plan.cutoff }, { escape: false, sanitize: false })
             : t('librefinance', 'Cutoff: not set') }}</li>
-          <li>{{ t('librefinance', 'Mapped: {mapped} · To create: {create} · Conflicts: {conflict} · Missing relations: {missing}', { mapped: plan.counts.mapped, create: plan.counts.create_candidate, conflict: plan.counts.conflict, missing: plan.counts.missing_relation }, { escape: false, sanitize: false }) }}</li>
+          <li>{{ t('librefinance', 'Mapped: {mapped} · To create: {create} · Conflicts: {conflict} · Missing relations: {missing}', { mapped: countLabel(plan.counts?.mapped), create: countLabel(plan.counts?.create_candidate), conflict: countLabel(plan.counts?.conflict), missing: countLabel(plan.counts?.missing_relation) }, { escape: false, sanitize: false }) }}</li>
         </ul>
+        <section v-if="planConflicts.length" role="region" aria-labelledby="lf-import-conflicts-title" class="lf-import-conflicts">
+          <h3 id="lf-import-conflicts-title">{{ t('librefinance', 'Conflict review') }}</h3>
+          <p class="lf-muted" role="status">
+            {{ t('librefinance', 'Resolve each conflict or missing relation in the source before applying. Nothing is written while conflicts remain.') }}
+          </p>
+          <ul>
+            <li v-for="row in planConflicts" :key="'conflict:'+row.kind+':'+row.sourceId">
+              <strong>{{ kindLabels[row.kind] || row.kind }}</strong>
+              <span class="lf-code"> {{row.sourceId}}</span> — <span>{{row.state}}</span>
+              <span v-if="row.reasons?.length"> ({{ row.reasons.join(', ') }})</span>
+            </li>
+          </ul>
+        </section>
         <!-- A list, not a second table: the preview table above stays the only row per source record. -->
         <ul class="lf-import-plan-records" :aria-label="t('librefinance', 'Mapping state of every source record')">
           <li v-for="row in plan.records" :key="'plan:'+row.kind+':'+row.sourceId" :data-state="row.state">
@@ -441,7 +466,7 @@ onBeforeUnmount(() => { ++generation })
         </ul>
         <NcNoteCard v-if="plan.unavailableResources?.length" type="info">
           {{ t('librefinance', 'Unsupported or unavailable resources are not imported and are not counted as zero:') }}
-          <ul><li v-for="item in plan.unavailableResources" :key="item.resource">{{item.resource}}: {{item.state}} — {{item.reason}}</li></ul>
+          <ul><li v-for="item in plan.unavailableResources" :key="item.resource">{{item.resource}}: {{item.state || t('librefinance', 'Unknown')}} — {{item.reason || t('librefinance', 'Unknown')}}<template v-if="'count' in item"> ({{ countLabel(item.count) }})</template></li></ul>
         </NcNoteCard>
         <NcNoteCard type="info">
           {{ t('librefinance', 'This plan writes nothing. Only the supported catalog scope can be applied, and only with exactly this plan.') }}

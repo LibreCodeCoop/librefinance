@@ -1034,6 +1034,113 @@ test('migration screen handles server 409, denial, conflicting plan and unknown 
   await page.unroute('**/inventory-preview')
 })
 
+test('migration resumes a failed batch without duplicates, replays idempotently and clears state on workspace change', async ({ page }) => {
+  test.setTimeout(240_000)
+  await login(page)
+  const firstSpace = await makeSpace(page, 'organization')
+  await makeSpace(page, 'organization')
+  const tag = Date.now().toString(36).toUpperCase()
+  const company = 'ui-resume-' + tag
+  const total = 30
+  const bundle = {
+    format: 'librefinance.normalized.v1',
+    source: { system: 'generic', companyId: company },
+    company: {
+      sourceId: company, legalName: 'Synthetic UI Resume Ltd', country: 'BR',
+      taxId: null, tradeName: null, municipalRegistration: null, stateRegistration: null,
+    },
+    accounts: [],
+    contacts: Array.from({ length: total }, (_, i) => ({
+      sourceId: 'c-' + (i + 1), name: 'Synthetic resume contact ' + (i + 1) + ' ' + tag,
+      kind: 'customer', email: null, taxId: null,
+    })),
+    categories: [],
+  }
+  await goToView(page, 'Migração de dados')
+  const box = page.getByRole('textbox', { name: 'Ou cole o JSON normalizado' })
+  const validate = page.getByRole('button', { name: 'Validar e pré-visualizar' })
+  const confirm = () => page.getByText('Confirmo a empresa de destino e autorizo somente os registros', { exact: false }).click()
+  const planRegion = page.getByRole('region', { name: 'Plano de mapeamento' })
+
+  // Native stepper: a labelled navigation with an ordered list and one current step.
+  const stepper = page.getByRole('navigation', { name: 'Fluxos da migração' })
+  await expect(stepper.getByRole('list')).toBeVisible()
+  await expect(stepper.getByRole('listitem')).toHaveCount(4)
+  await expect(stepper.locator('[aria-current="step"]')).toHaveCount(1)
+  await expect(stepper.locator('[aria-current="step"]')).toContainText('Cadastros e contas')
+
+  // Absent counts read "Desconhecido"; an explicit zero reads "Verificado vazio".
+  await page.route('**/preview', async route => {
+    const response = await route.fetch()
+    const data = await response.json()
+    data.counts = { unchanged: 3 }
+    await route.fulfill({ response, json: data })
+  })
+  await box.fill(JSON.stringify(bundle))
+  await validate.click()
+  await expect(planRegion).toBeVisible()
+  const kpis = page.locator('.lf-kpi')
+  await expect(kpis.first()).toContainText('Desconhecido')
+  await expect(kpis.first()).not.toContainText(/\b0\b/)
+  await expect(kpis.nth(1)).toContainText('Observado: 3')
+  await page.unroute('**/preview')
+  await page.route('**/preview', async route => {
+    const response = await route.fetch()
+    const data = await response.json()
+    data.counts = { new: 0, unchanged: 3, conflict: 0 }
+    await route.fulfill({ response, json: data })
+  })
+  await box.fill(JSON.stringify(bundle))
+  await validate.click()
+  await expect(planRegion).toBeVisible()
+  await expect(kpis.first()).toContainText('Verificado vazio')
+  await page.unroute('**/preview')
+
+  // Fresh, unmodified preview; the second /import batch fails.
+  await box.fill(JSON.stringify(bundle))
+  await validate.click()
+  await expect(planRegion).toBeVisible()
+  await confirm()
+  let imports = 0
+  await page.route('**/import', route => {
+    if (route.request().method() !== 'POST') return route.continue()
+    ++imports
+    return imports === 2
+      ? route.fulfill({ status: 500, json: { error: 'synthetic_failure' } })
+      : route.continue()
+  })
+  await page.getByRole('button', { name: 'Importar lote validado' }).click()
+  const resume = page.getByRole('button', { name: 'Retomar importação' })
+  await expect(resume).toBeVisible()
+  await expect(page.getByRole('alert').first()).toBeVisible()
+  await page.unroute('**/import')
+  await resume.click()
+  await expect(page.getByRole('heading', { name: 'Importação concluída' })).toBeVisible()
+  const ids = await page.locator('td.lf-code').allTextContents()
+  const contactIds = ids.map(id => id.trim()).filter(id => /^c-\d+$/.test(id))
+  expect(contactIds).toHaveLength(total)
+  expect(new Set(contactIds).size).toBe(total)
+
+  // Replay creates nothing new.
+  await box.fill(JSON.stringify(bundle))
+  await validate.click()
+  await expect(planRegion).toBeVisible()
+  await confirm()
+  await page.getByRole('button', { name: 'Importar lote validado' }).click()
+  await expect(page.getByRole('status').filter({ hasText: 'Novos: 0' })).toBeVisible()
+
+  // Workspace change clears plan, confirmation and results.
+  await box.fill(JSON.stringify(bundle))
+  await validate.click()
+  await expect(planRegion).toBeVisible()
+  await confirm()
+  await selectFinanceSpace(page, firstSpace)
+  await expect(planRegion).toHaveCount(0)
+  await expect(page.getByRole('checkbox')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Importar lote validado' })).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'Importação concluída' })).toHaveCount(0)
+})
+
 test('visual QA: desktop dashboard and native navigation fit a 1280-pixel viewport', async ({ page }) => {
   await login(page)
   await makeSpace(page)
