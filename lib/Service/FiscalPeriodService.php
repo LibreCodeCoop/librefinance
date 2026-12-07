@@ -422,7 +422,8 @@ class FiscalPeriodService {
             ->andWhere($q->expr()->lte('starts_on', $q->createNamedParameter($date)))
             ->andWhere($q->expr()->gte('ends_on', $q->createNamedParameter($date)))
             ->setMaxResults(1);
-        if ($this->db->getDatabaseProvider() === IDBConnection::PLATFORM_SQLITE) {
+        $sqlite = $this->db->getDatabaseProvider() === IDBConnection::PLATFORM_SQLITE;
+        if ($sqlite) {
             // SQLite has no row locks: take the single write lock now so close
             // and post serialize instead of failing later on snapshot promotion.
             $lock = $this->db->getQueryBuilder();
@@ -430,26 +431,12 @@ class FiscalPeriodService {
                 ->where($lock->expr()->eq('space_id', $lock->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
                 ->andWhere($lock->expr()->lte('starts_on', $lock->createNamedParameter($date)))
                 ->andWhere($lock->expr()->gte('ends_on', $lock->createNamedParameter($date)));
-            try {
-                $lock->executeStatement();
-            } catch (DatabaseException $e) {
-                // Same contract as AccountReferenceGuard: a stale SQLite read
-                // snapshot cannot be promoted to writer while another request
-                // holds the lock. Abort this transaction; the caller retries.
-                if (in_array($e->getReason(), [
-                    DatabaseException::REASON_DEADLOCK,
-                    DatabaseException::REASON_LOCK_WAIT_TIMEOUT,
-                ], true) || (str_contains(strtolower($e->getMessage()), 'database is locked')
-                    && str_contains(strtoupper($e->getMessage()), 'SQLSTATE[HY000]'))) {
-                    throw new DomainException('account_reference_busy', previous: $e);
-                }
-                throw $e;
-            }
+            $this->contended(static fn () => $lock->executeStatement());
         } else {
             $q->forUpdate();
         }
-        $row = $q->executeQuery()->fetchAssociative();
-        if ($row === false && $this->db->getDatabaseProvider() !== IDBConnection::PLATFORM_SQLITE) {
+        $row = $this->contended(static fn () => $q->executeQuery()->fetchAssociative());
+        if ($row === false && !$sqlite) {
             // No covering period: an empty locking read locks nothing on some
             // engines, so a period could be defined, prepared and closed over
             // this date while the caller's transaction is open. Definition and
@@ -460,20 +447,53 @@ class FiscalPeriodService {
             $space = $this->db->getQueryBuilder();
             $space->update('lf_spaces')->set('id', 'id')
                 ->where($space->expr()->eq('id', $space->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)));
-            try {
-                $space->executeStatement();
-            } catch (DatabaseException $e) {
-                if (in_array($e->getReason(), [
-                    DatabaseException::REASON_DEADLOCK,
-                    DatabaseException::REASON_LOCK_WAIT_TIMEOUT,
-                ], true)) {
-                    throw new DomainException('account_reference_busy', previous: $e);
-                }
-                throw $e;
-            }
-            $row = $q->executeQuery()->fetchAssociative();
+            $this->contended(static fn () => $space->executeStatement());
+            $row = $this->contended(static fn () => $q->executeQuery()->fetchAssociative());
         }
         return $row !== false && (string)$row['status'] === self::STATUS_CLOSED;
+    }
+
+    /**
+     * Runs one locking statement and maps lock contention to
+     * account_reference_busy, keeping the database exception as previous so
+     * callers can tell whether a retry is worthwhile.
+     *
+     * @template T
+     * @param callable():T $fn
+     * @return T
+     */
+    private function contended(callable $fn): mixed {
+        try {
+            return $fn();
+        } catch (DatabaseException $e) {
+            $message = strtolower($e->getMessage());
+            if (in_array($e->getReason(), [
+                DatabaseException::REASON_DEADLOCK,
+                DatabaseException::REASON_LOCK_WAIT_TIMEOUT,
+            ], true) || str_contains($message, 'database is locked') || str_contains($message, 'database is busy')) {
+                throw new DomainException('account_reference_busy', previous: $e);
+            }
+            throw $e;
+        }
+    }
+
+    /**
+     * Whether an account_reference_busy denial is transient and worth a retry
+     * from a fresh transaction: SQLite contention or a deadlock. A non-SQLite
+     * lock-wait timeout already waited a full timeout and is surfaced at once.
+     */
+    public static function isRetryableBusy(DomainException $e): bool {
+        if ($e->getMessage() !== 'account_reference_busy') {
+            return false;
+        }
+        $previous = $e->getPrevious();
+        if (!$previous instanceof DatabaseException) {
+            return true;
+        }
+        $message = strtolower($previous->getMessage());
+        return $previous->getReason() === DatabaseException::REASON_DEADLOCK
+            || str_contains($message, 'database is locked')
+            || str_contains($message, 'database is busy');
     }
 
     /** @param array<string,mixed> $row */

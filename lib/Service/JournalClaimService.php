@@ -25,7 +25,7 @@ final class JournalClaimService {
     /** Lock journal row on engines supporting SELECT FOR UPDATE. */
     private function journal(int $spaceId, int $journalId): array {
         $q = $this->db->getQueryBuilder();
-        $q->select('id', 'status', 'reversed_journal_id')->from('lf_journals')
+        $q->select('id', 'status', 'reversed_journal_id', 'effective_on')->from('lf_journals')
             ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->eq('id', $q->createNamedParameter($journalId, IQueryBuilder::PARAM_INT)));
         // SQLite obtains its write lock on insert; FOR UPDATE is unsupported.
@@ -58,6 +58,13 @@ final class JournalClaimService {
         $effectiveOn = $d->executeQuery()->fetchOne();
         $periodClosed = $effectiveOn !== false && $this->periods->lockPeriodClosed($spaceId, (string)$effectiveOn);
         $journal = $this->journal($spaceId, $journalId);
+        // The plain read above may use an older snapshot than the locking read
+        // (REPEATABLE READ). The locked row is authoritative: when the date was
+        // missed or differs, lock and evaluate the period of the locked date.
+        $lockedOn = (string)$journal['effective_on'];
+        if ($effectiveOn === false || (string)$effectiveOn !== $lockedOn) {
+            $periodClosed = $this->periods->lockPeriodClosed($spaceId, $lockedOn);
+        }
         if ($journal['status'] !== 'posted' || $journal['reversed_journal_id'] !== null) {
             throw new DomainException('journal_not_available');
         }

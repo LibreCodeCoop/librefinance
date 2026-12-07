@@ -635,7 +635,7 @@ final class LedgerService {
             } catch (DomainException $e) {
                 // The covering-period lock translates SQLite contention into
                 // account_reference_busy; retry it from a fresh transaction.
-                if ($e->getMessage() !== 'account_reference_busy' || $lockRetries >= 19) {
+                if (!FiscalPeriodService::isRetryableBusy($e) || $lockRetries >= 19) {
                     throw $e;
                 }
                 ++$lockRetries;
@@ -646,6 +646,19 @@ final class LedgerService {
 
     /** @return array<string,mixed> */
     private function reverseOnce(int $spaceId, int $journalId, bool $sqlite): array {
+        // Read-only replay probe before any lock: an already committed
+        // reversal is returned without contending for the period lock. The
+        // locked re-check below still covers a reversal committing after it.
+        $probe = $this->db->getQueryBuilder();
+        $probe->select('id')->from('lf_journals')
+            ->where($probe->expr()->eq('space_id', $probe->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($probe->expr()->eq('reversed_journal_id', $probe->createNamedParameter($journalId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($probe->expr()->eq('status', $probe->createNamedParameter('posted')))
+            ->orderBy('id', 'ASC')->setMaxResults(1);
+        $probed = $probe->executeQuery()->fetchOne();
+        if ($probed !== false) {
+            return ['id' => (int)$probed, 'replayed' => true];
+        }
         $this->db->beginTransaction();
         try {
             // Lock order: the period receiving the reversal first, then the

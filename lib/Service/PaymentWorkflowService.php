@@ -77,7 +77,7 @@ final class PaymentWorkflowService {
                 // The period lock maps SQLite contention to
                 // account_reference_busy; retry a genuinely new link from a
                 // fresh transaction, as LedgerService::reverse does.
-                if ($e->getMessage() !== 'account_reference_busy' || $busyRetries >= 19) {
+                if (!FiscalPeriodService::isRetryableBusy($e) || $busyRetries >= 19) {
                     throw $e;
                 }
                 ++$busyRetries;

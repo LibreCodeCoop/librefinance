@@ -215,6 +215,59 @@ $t->checkModule('denied match leaves all three lines pending', $a, $app, 'GET',
     $base . '/transactions?status=pending', null, 200,
     static fn(array $v): bool => count($v['transactions'] ?? []) === 3);
 $assertLedgerUnchanged('denied closed-period match does not change the ledger');
+// Stale read snapshot (#166): a direct claim whose transaction already holds a
+// snapshot must still be denied for a journal committed (and its period closed)
+// by another connection afterwards. SQLite has a single writer and no snapshot gap.
+$snapDb = \OC::$server->get(\OCP\IDBConnection::class);
+if ($snapDb->getDatabaseProvider() !== \OCP\IDBConnection::PLATFORM_SQLITE) {
+    $snapSpace = $t->check('create stale-snapshot workspace', $a, 'POST', '/spaces',
+        ['name' => 'Synthetic stale snapshot ' . $tag, 'kind' => 'personal', 'currency' => 'BRL'], 201);
+    $snapId = (int)$snapSpace['id'];
+    $snapBase = '/spaces/' . $snapId;
+    $snapYear = $t->check('create stale-snapshot year', $a, 'POST', $snapBase . '/fiscal-years',
+        ['key' => 'snap-2061', 'label' => 'Synthetic snapshot 2061', 'startsOn' => '2061-01-01', 'endsOn' => '2061-12-31'], 201)['year'];
+    $snapYear = $t->check('create stale-snapshot period', $a, 'POST', $snapBase . '/fiscal-years/' . $snapYear['id'] . '/periods',
+        ['key' => 'snap-2061-p', 'label' => 'Synthetic snapshot period', 'startsOn' => '2061-01-01', 'endsOn' => '2061-12-31',
+            'expectedRevision' => $snapYear['revision']], 201)['year'];
+    $snapYear = $t->check('prepare stale-snapshot year', $a, 'POST', $snapBase . '/fiscal-years/' . $snapYear['id'] . '/prepare',
+        ['expectedRevision' => $snapYear['revision']], 200)['year'];
+    $snapPeriod = $snapYear['periods'][0];
+    $snapCodes = array_column($t->check('read stale-snapshot accounts', $a, 'GET', $snapBase . '/accounts', null, 200)['accounts'], 'id', 'code');
+    $snapSession = \OC::$server->get(\OCP\IUserSession::class);
+    $snapSession->setUser(\OC::$server->get(\OCP\IUserManager::class)->get($a));
+    $snapClaims = static function () use ($snapDb, $snapId): int {
+        $q = $snapDb->getQueryBuilder();
+        $q->select($q->createFunction('COUNT(*)'))->from('lf_journal_claims')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($snapId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)));
+        return (int)$q->executeQuery()->fetchOne();
+    };
+    $snapDb->beginTransaction();
+    $snapError = null;
+    try {
+        // Fix this connection's read snapshot BEFORE the journal exists.
+        $q = $snapDb->getQueryBuilder();
+        $q->select('id')->from('lf_journals')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($snapId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)));
+        $q->executeQuery()->fetchAllAssociative();
+        $snapJournal = $t->check('another connection commits a journal', $a, 'POST', $snapBase . '/journals',
+            ['debitId' => (int)$snapCodes['5000'], 'creditId' => (int)$snapCodes['1000'], 'amountMinor' => 10,
+                'date' => '2061-05-05', 'memo' => 'Synthetic snapshot posting', 'externalKey' => 'bank:snap:' . $tag], 201);
+        $t->check('another connection closes the period', $a, 'POST', $snapBase . '/fiscal-periods/' . $snapPeriod['id'] . '/close',
+            ['expectedRevision' => $snapPeriod['revision'], 'reason' => 'Synthetic snapshot close'], 200);
+        try {
+            \OC::$server->get(\OCA\LibreFinance\Service\JournalClaimService::class)
+                ->claim($snapId, (int)$snapJournal['id'], $app, 'snap-' . $tag);
+        } catch (\DomainException $e) {
+            $snapError = $e->getMessage();
+        }
+    } finally {
+        $snapDb->rollBack();
+        $snapSession->setUser(null);
+    }
+    $t->record('a claim under a stale snapshot into a closed period is denied with no claim row',
+        $snapError === 'fiscal_period_closed' && $snapClaims() === 0,
+        'fiscal_period_closed, no lf_journal_claims row', ['error' => $snapError, 'claims' => $snapClaims()]);
+}
 $t->check('reopen so the bank reconciliation continues', $a, 'POST',
     $base . '/fiscal-periods/' . $bankPeriod['id'] . '/reopen',
     ['expectedRevision' => $bankPeriod['revision'] + 1, 'reason' => 'Synthetic bank reopen'], 200);
