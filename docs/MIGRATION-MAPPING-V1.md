@@ -137,6 +137,28 @@ never rolled back or deleted. Stronger serialization would need a schema change
 that is not part of this stage.
 Importing financial history and full migration parity remain out of scope.
 
+### Operator workflow, batches and resume
+
+The native migration screen is a labelled step navigation (`aria-current="step"`
+marks the active workflow). For the catalog step it shows the source profile,
+the selected authorized destination company, the cutoff and the plan counts,
+then lets the operator confirm the exact plan. Applying sends bounded batches
+of 25 records bound to `planHash`, destination and cutoff. If a batch fails
+(for example a transient 500), earlier batches stay committed, the per-record
+results already received remain visible, and the action becomes **Resume
+import** from the last offset. Resuming or replaying the same bundle never
+duplicates a record: replayed records are reported as existing (`New: 0`).
+Any change to the file, cutoff, destination or workspace, and any server `409`
+stale response, clears the plan, the confirmation and all earlier results.
+
+Count vocabulary: **Observed: N** is a count the server returned; **Verified
+empty** is shown only for an explicit `0`; **Unknown** is shown when the field
+is absent or the resource is unavailable. A missing count is never rendered as
+zero. Resources listed in `unavailableResources` and preserve-only fields
+(retained as evidence, not applied) are explained in the plan and are not
+imported. A successful catalog migration does not prove financial-history
+equivalence: balances, postings and reconciliations are not verified by it.
+
 ## Operational bulk entry is different from migration
 
 Both workflows need stable identity, bounded non-mutating preview,
