@@ -424,6 +424,7 @@ namespace OCA\LibreFinance;
  *     state: string,
  *     contentHash: string,
  *     destinationId: int|null,
+ *     disposition: string|null,
  *     reasons: list<string>,
  *     preserveOnly: list<string>,
  * }
@@ -445,6 +446,14 @@ namespace OCA\LibreFinance;
  *     applyHandoff: string,
  * }
  *
+ * @psalm-type LibreFinanceImportAppliedItem = array{
+ *     kind: string,
+ *     sourceId: string,
+ *     destinationId: int|null,
+ *     result: string,
+ *     reason: string|null,
+ * }
+ *
  * @psalm-type LibreFinanceImportApplied = array{
  *     created: int,
  *     skipped: int,
@@ -452,6 +461,39 @@ namespace OCA\LibreFinance;
  *     sourceSystem: string,
  *     previewHash: string,
  *     complete: bool,
+ *     replayed?: int,
+ *     planHash?: string,
+ *     offset?: int,
+ *     nextOffset?: int,
+ *     items?: list<LibreFinanceImportAppliedItem>,
+ * }
+ *
+ * @psalm-type LibreFinanceImportReportItem = array{
+ *     kind: string,
+ *     sourceId: string,
+ *     destinationId: int,
+ *     targetPresent: bool,
+ *     active: bool|null,
+ *     parent: ?array{destinationId: int|null, sourceId: string|null, status: string},
+ *     ledgerAccount: ?array{destinationId: int|null, sourceId: string|null, status: string},
+ *     snapshotPresent: bool|null,
+ * }
+ *
+ * @psalm-type LibreFinanceImportReport = array{
+ *     format: string,
+ *     source: array{system: string, companyId: string},
+ *     kinds: array{
+ *         company: LibreFinanceImportCoverageKind,
+ *         contact: LibreFinanceImportCoverageKind,
+ *         category: LibreFinanceImportCoverageKind,
+ *         account: LibreFinanceImportCoverageKind,
+ *     },
+ *     items: list<LibreFinanceImportReportItem>,
+ *     nextAfterId: int|null,
+ *     unresolvedResources: list<array{resource: string, state: string, reason: string}>,
+ *     sourceInventoryVerified: bool,
+ *     journalsCreated: bool,
+ *     readOnly: bool,
  * }
  *
  * @psalm-type LibreFinanceInventoryResource = array{

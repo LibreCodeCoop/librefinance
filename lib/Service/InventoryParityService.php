@@ -40,6 +40,7 @@ final class InventoryParityService {
     public function __construct(
         private FinanceApi $finance,
         private IDBConnection $db,
+        private ImportService $imports,
     ) {}
 
     /** @return array<string,mixed> */
@@ -87,6 +88,13 @@ final class InventoryParityService {
             }
         }
 
+        // Catalog kinds reuse the import report's verified totals (mapping joined
+        // to live destination rows) through its totals-only interface, so a
+        // count-only request never builds the identity detail page.
+        $catalogKinds = array_values(array_intersect(
+            ['company', 'account', 'contact', 'category'], $kinds));
+        $report = $catalogKinds === [] ? [] : $this->imports->coverage($spaceId,
+            $source['companyId'], $source['system'], $catalogKinds)['kinds'];
         $rows = [];
         $totalSource = 0;
         $totalPresent = 0;
@@ -103,7 +111,14 @@ final class InventoryParityService {
             if ($supported) {
                 [$kind, $targetTable] = self::MAPPINGS[$resource];
                 $mappedCount = $mapped[$kind] ?? 0;
-                $q = $this->db->getQueryBuilder();
+                if (isset($report[$kind])) {
+                    $mappedCount = $report[$kind]['mapped'];
+                    $present = $report[$kind]['targetPresent'];
+                    $q = null;
+                } else {
+                    $q = $this->db->getQueryBuilder();
+                }
+                if ($q !== null) {
                 $q->selectAlias($q->createFunction('COUNT(t.id)'), 'total')
                     ->from('lfm_records', 'm')
                     ->leftJoin('m', $targetTable, 't',
@@ -117,6 +132,7 @@ final class InventoryParityService {
                     ->andWhere($q->expr()->eq('m.record_kind',
                         $q->createNamedParameter($kind)));
                 $present = (int)$q->executeQuery()->fetchOne();
+                }
             }
             $missing = max(0, $expected - $present);
             $extra = max(0, $present - $expected);
