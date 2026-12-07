@@ -1207,7 +1207,7 @@ $t->checkModule('pre-period bank row import', $a, $app, 'POST', $stBase . '/impo
 $t->checkModule('pre-period items cannot offset an in-period difference', $a, $app, 'POST', $stPath,
     ['bankAccountId' => $stBank, 'cutoff' => '2026-11-30', 'statementBalanceMinor' => 8000,
         'statementDate' => '2026-11-30', 'periodFrom' => '2026-11-01', 'periodThrough' => '2026-11-30'], 200,
-    static fn(array $v): bool => $v['status'] !== 'matched' && $v['ledgerBalanceMinor'] === 15900
+    static fn(array $v): bool => $v['status'] === 'difference' && $v['ledgerBalanceMinor'] === 15900
         && $v['differenceMinor'] === -7900 && $v['pendingStatementOnlyMinor'] === 3000
         && $v['pendingLedgerOnlyMinor'] === 10000 && $v['unresolvedDifferenceMinor'] === -900
         && count($v['pending']) === 2);
@@ -1319,7 +1319,8 @@ foreach ([12.5, 10000.5, '12.5', '1e2', 'abc', '0x10', ' 100', '+100', '1_000', 
 $t->checkModule('empty string balance without a date is rejected', $a, $app, 'POST', $vxPath,
     ['bankAccountId' => $vxBank, 'cutoff' => '2026-11-30', 'statementBalanceMinor' => ''], 422,
     static fn(array $v): bool => $v['error'] === 'invalid_statement_amount');
-$t->checkModule('text zero is accepted evidence', $a, $app, 'POST', $vxPath,
+// Compatibility tolerance outside the generated schema (integer|null): canonical text is read exactly.
+$t->checkModule('compat tolerance (not in generated schema): text zero is accepted evidence', $a, $app, 'POST', $vxPath,
     $fxEvidence + ['bankAccountId' => $vxBank, 'statementBalanceMinor' => '0'], 200,
     static fn(array $v): bool => $v['statementBalanceMinor'] === 0);
 $t->checkModule('omitted balance reports the missing reason', $a, $app, 'POST', $vxPath,
@@ -1328,7 +1329,8 @@ $t->checkModule('omitted balance reports the missing reason', $a, $app, 'POST', 
 $t->checkModule('integer balance is accepted (control)', $a, $app, 'POST', $vxPath,
     $fxEvidence + ['bankAccountId' => $vxBank, 'statementBalanceMinor' => 10000], 200,
     static fn(array $v): bool => $v['statementBalanceMinor'] === 10000 && $v['ledgerBalanceMinor'] === 10000);
-$t->checkModule('canonical integer text is accepted', $a, $app, 'POST', $vxPath,
+// Compatibility tolerance outside the generated schema (integer|null).
+$t->checkModule('compat tolerance (not in generated schema): canonical integer text is accepted', $a, $app, 'POST', $vxPath,
     $fxEvidence + ['bankAccountId' => $vxBank, 'statementBalanceMinor' => '10000'], 200,
     static fn(array $v): bool => $v['statementBalanceMinor'] === 10000);
 $t->checkModule('zero is accepted evidence, not missing', $a, $app, 'POST', $vxPath,
@@ -1445,6 +1447,49 @@ $t->checkModule('out-of-range pending totals with a checkpoint are unknown', $a,
 $t->checkModule('out-of-range pending totals without a checkpoint are unknown', $a, $app, 'POST', $toBase . '/statement-balance',
     ['bankAccountId' => $toBank, 'cutoff' => '2026-11-30'], 200, $toCheck);
 
+// Matched rows booked before periodFrom cannot cover in-period journals (synthetic, hand-calculated).
+//   JA +10000 effective 2026-11-20 matched to a row booked 2026-11-01 (exactly periodFrom): covered.
+//   JB +4000 effective 2026-11-20 matched to a row booked 2026-10-31 (one day before): ledger-only +4000.
+//   Ledger = 14000; statement 14000 => difference 0; unresolved = 0 - 0 + 4000 = 4000 (explicit mode).
+[$lbId, $lbBase, $lbCodes] = $fxSpace('lower bound');
+$lbBank = $lbCodes['1000'];
+$lbJa = $fxPost($lbBase, $lbCodes, 'lower bound a', 10000, '2026-11-20');
+$lbJb = $fxPost($lbBase, $lbCodes, 'lower bound b', 4000, '2026-11-20');
+$t->checkModule('lower bound import rows', $a, $app, 'POST', $lbBase . '/imports',
+    ['bankAccountId' => $lbBank, 'csv' => "id,date,amount,description\n"
+        . "lb-a-$tag,2026-11-01,100.00,Synthetic boundary row\n"
+        . "lb-b-$tag,2026-10-31,40.00,Synthetic pre-period row\n"], 201,
+    static fn(array $v): bool => $v['imported'] === 2);
+$lbRows = [];
+foreach ($t->checkModule('lower bound read rows', $a, $app, 'GET', $lbBase . '/transactions', null, 200)['transactions'] as $row) {
+    $lbRows[$row['external_id']] = $row;
+}
+foreach ([['lb-a-', $lbJa], ['lb-b-', $lbJb]] as [$prefix, $journal]) {
+    $t->checkModule('lower bound match ' . $prefix, $a, $app, 'POST',
+        $lbBase . '/transactions/' . $lbRows[$prefix . $tag]['id'] . '/match', ['journalId' => $journal['id']], 200);
+}
+$lbExplicit = ['bankAccountId' => $lbBank, 'cutoff' => '2026-11-30', 'statementBalanceMinor' => 14000,
+    'statementDate' => '2026-11-30', 'periodFrom' => '2026-11-01', 'periodThrough' => '2026-11-30'];
+$t->checkModule('explicit mode: a pre-period matched row does not cover its in-period journal', $a, $app, 'POST',
+    $lbBase . '/statement-balance', $lbExplicit, 200,
+    static fn(array $v): bool => $v['ledgerBalanceMinor'] === 14000 && $v['differenceMinor'] === 0
+        && $v['pendingLedgerOnlyMinor'] === 4000 && $v['pendingStatementOnlyMinor'] === 0
+        && $v['unresolvedDifferenceMinor'] === 4000 && $v['status'] === 'difference'
+        && $v['matched']['count'] === 1 && $v['matched']['amountMinor'] === 10000
+        && in_array((int)$lbJb['id'], array_column($v['pending'], 'journalId'), true)
+        && !in_array((int)$lbJa['id'], array_column($v['pending'], 'journalId'), true));
+$lbOfx = '<OFX><STMTRS><CURDEF>BRL</CURDEF><BANKTRANLIST><DTSTART>20261101</DTSTART><DTEND>20261130</DTEND>'
+    . '<STMTTRN><DTPOSTED>20261101</DTPOSTED><TRNAMT>100.00</TRNAMT><FITID>lb-a-' . $tag . '</FITID><NAME>Synthetic a</NAME></STMTTRN>'
+    . '<STMTTRN><DTPOSTED>20261031</DTPOSTED><TRNAMT>40.00</TRNAMT><FITID>lb-b-' . $tag . '</FITID><NAME>Synthetic b</NAME></STMTTRN>'
+    . '</BANKTRANLIST><LEDGERBAL><BALAMT>100.00</BALAMT><DTASOF>20261130</DTASOF></LEDGERBAL></STMTRS></OFX>';
+$t->checkModule('ofx mode: a pre-period matched row does not cover its in-period journal', $a, $app, 'POST',
+    $lbBase . '/statement-balance', ['bankAccountId' => $lbBank, 'cutoff' => '2026-11-30', 'ofx' => $lbOfx], 200,
+    static fn(array $v): bool => $v['ledgerBalanceMinor'] === 14000 && $v['pendingLedgerOnlyMinor'] === 4000
+        && $v['pendingStatementOnlyMinor'] === 0
+        && $v['matched']['count'] === 1 && $v['matched']['amountMinor'] === 10000
+        && in_array((int)$lbJb['id'], array_column($v['pending'], 'journalId'), true)
+        && !in_array((int)$lbJa['id'], array_column($v['pending'], 'journalId'), true));
+
 // OFX evidence: the statement side comes from the submitted file, read-only.
 [$oxId, $oxBase, $oxCodes] = $fxSpace('ofx');
 $oxBank = $oxCodes['1000'];
@@ -1553,6 +1598,13 @@ $t->checkModule('a late-booked stored match stays statement-only and offsets the
         'ofx' => $fxOfx([["lc-1-$tag", '20261120', '100.00']], '100.00')], 200,
     static fn(array $v): bool => $v['status'] === 'matched' && $v['unresolvedDifferenceMinor'] === 0
         && $v['pendingStatementOnlyMinor'] === 10000 && $v['pendingLedgerOnlyMinor'] === 10000);
+$t->checkModule('an OFX date-mismatch item keeps its journal drill-down', $a, $app, 'POST',
+    $lcBase . '/statement-balance', ['bankAccountId' => $lcBank, 'cutoff' => '2026-11-30',
+        'ofx' => $fxOfx([["lc-1-$tag", '20261120', '100.00']], '100.00')], 200,
+    static fn(array $v): bool => count(array_filter($v['pending'] ?? [],
+        static fn(array $p): bool => $p['side'] === 'statement_only'
+            && $p['kind'] === 'bank_transaction_date_mismatch'
+            && $p['journalId'] === (int)$lcJournal['id'])) === 1);
 // Case-variant FITIDs resolving to one stored row (case-insensitive databases) claim it only once.
 [$cvId, $cvBase, $cvCodes] = $fxSpace('case variant');
 $cvBank = $cvCodes['1000'];
@@ -1564,6 +1616,9 @@ $cvOfx = $fxOfx([["cv-1-$tag", '20261120', '100.00'], [strtoupper("cv-1-$tag"), 
 $t->checkModule('case-variant ids against an ineligible stored row never repeat a pending id', $a, $app, 'POST',
     $cvBase . '/statement-balance', ['bankAccountId' => $cvBank, 'cutoff' => '2026-11-30', 'ofx' => $cvOfx], 200,
     static fn(array $v): bool => $v['pendingStatementOnlyMinor'] === 20000
+        && count($v['pending'] ?? []) === 3
+        && count(array_filter($v['pending'] ?? [], static fn(array $p): bool => $p['side'] === 'statement_only')) === 2
+        && count(array_filter($v['pending'] ?? [], static fn(array $p): bool => $p['side'] === 'ledger_only')) === 1
         && count(array_unique(array_column($v['pending'] ?? [], 'id'))) === count($v['pending'] ?? []));
 $t->checkModule('case variant match', $a, $app, 'POST', $cvBase . '/transactions/' . $cvRow['id'] . '/match',
     ['journalId' => $cvJournal['id']], 200);
@@ -1572,4 +1627,28 @@ $t->checkModule('case-variant ids against an eligible stored row count the secon
     static fn(array $v): bool => $v['matched']['count'] === 1 && $v['matched']['amountMinor'] === 10000
         && $v['pendingStatementOnlyMinor'] === 10000 && $v['pendingLedgerOnlyMinor'] === 0
         && $v['status'] === 'matched' && $v['unresolvedDifferenceMinor'] === 0);
+if ($declaredEquality === 'case-insensitive') {
+    // Both spellings must resolve to the single stored row before the claim-once
+    // guard is meaningful: re-importing the upper-case id is skipped as a replay.
+    $upperId = strtoupper("cv-1-$tag");
+    $t->checkModule('the upper-case FITID resolves to the stored row (case-insensitive equality)', $a, $app, 'POST',
+        $cvBase . '/imports',
+        ['bankAccountId' => $cvBank, 'csv' => "id,date,amount,description\n$upperId,2026-11-20,100.00,Synthetic case variant\n"], 201,
+        static fn(array $v): bool => $v['imported'] === 0 && $v['skipped'] === 1);
+    $t->checkModule('with both ids resolving to one row exactly one movement claims it', $a, $app, 'POST',
+        $cvBase . '/statement-balance', ['bankAccountId' => $cvBank, 'cutoff' => '2026-11-30', 'ofx' => $cvOfx], 200,
+        static fn(array $v): bool => $v['matched']['count'] === 1 && $v['matched']['amountMinor'] === 10000
+            && $v['pendingStatementOnlyMinor'] === 10000
+            && count(array_filter($v['pending'] ?? [], static fn(array $p): bool => $p['side'] === 'statement_only')) === 1);
+}
+// A valid statement with period and balance but zero movements is diagnosable; import still rejects it.
+[$zeId, $zeBase, $zeCodes] = $fxSpace('zero movement');
+$zeBank = $zeCodes['1000'];
+$zeOfx = $fxOfx([], '0.00');
+$t->checkModule('a zero-movement statement with a balance matches an empty ledger', $a, $app, 'POST',
+    $zeBase . '/statement-balance', ['bankAccountId' => $zeBank, 'cutoff' => '2026-11-30', 'ofx' => $zeOfx], 200,
+    static fn(array $v): bool => $v['status'] === 'matched' && $v['unresolvedDifferenceMinor'] === 0
+        && ($v['pending'] ?? []) === []);
+$t->checkModule('the same zero-movement file is still rejected by the import endpoint', $a, $app, 'POST',
+    $zeBase . '/imports', ['bankAccountId' => $zeBank, 'format' => 'ofx', 'ofx' => $zeOfx], 422);
 $t->finish();

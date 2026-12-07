@@ -148,17 +148,24 @@ postado e efetivo até o corte; caso contrário aparece como pendência
 `bank_transaction_date_mismatch` (com `journalId`). Um lançamento cuja linha
 bancária é posterior ao corte permanece `ledger_only`. Totais pendentes vêm de
 agregados SQL; a lista de detalhe é limitada a 500 itens e, se houver mais,
-o resultado é `unknown` com `pending_evidence_truncated`. Todas as leituras
-ocorrem em uma transação com verificação de consistência (nova tentativa e,
-por fim, erro `statement_state_changed`).
+o resultado é `unknown` com `pending_evidence_truncated`. As leituras de saldo,
+pendências e conciliações passam por verificação de consistência (nova tentativa
+e, por fim, erro `statement_state_changed`). Já `sources[].evidenceStatus` e
+`sha256` são uma verificação de disponibilidade ao vivo, feita depois dessa
+leitura: se o vínculo da evidência foi revogado, o resumo é omitido
+(`sha256: null`, `evidenceStatus: "unavailable"`). A janela de cobertura é única:
+com `periodFrom`, linhas bancárias com `booking_date` anterior ao início não
+reduzem nenhum dos lados (nem cobrem lançamentos do período no `ledger_only`).
 A resposta traz `statementEvidence.sha256` (proveniência por hash, sem
 persistir), `sources`, `matched`, `pending` para detalhamento,
 `certified: false` e `adjustment: null`. Erros: 403, 404 (conta de outro
 espaço ou não bancária) e 422 (`invalid_date`, `invalid_statement_evidence`,
 `invalid_statement_amount`). Não existe tabela de checkpoint durável nesta etapa.
 
-`statementBalanceMinor` aceita somente um inteiro JSON ou texto inteiro canônico
-(`"1250"`, `"-40"`, `"0"`); valores fracionários (`12.5`), em notação
+`statementBalanceMinor` tem esquema publicado `integer|null`; clientes devem
+enviar inteiros. Texto inteiro canônico (`"1250"`, `"-40"`, `"0"`) é apenas uma
+tolerância de compatibilidade em qualquer tipo de corpo, não declarada no
+esquema gerado. Valores fracionários (`12.5`), em notação
 exponencial (`1e2`), não numéricos ou acima de 9 000 000 000 000 retornam 422
 `invalid_statement_amount`, nunca são truncados; texto vazio (`""`) também é
 rejeitado: somente `null` ou a omissão significam "não informado". `0` e `"0"`

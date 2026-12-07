@@ -12150,7 +12150,7 @@
                                         "format": "int64",
                                         "nullable": true,
                                         "default": null,
-                                        "description": "Optional explicit closing balance in minor units (JSON integer or null; form-encoded canonical integer text is also read exactly; fractional, exponent, empty or non-numeric values are rejected with 422 invalid_statement_amount)"
+                                        "description": "Optional explicit closing balance in minor units (schema: integer|null; canonical integer text is a tolerated compatibility input in any body type but is not declared in the generated schema, so generated clients should send integers; fractional, exponent, empty or non-numeric values are rejected with 422 invalid_statement_amount)"
                                     },
                                     "statementDate": {
                                         "type": "string",

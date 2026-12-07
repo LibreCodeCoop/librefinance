@@ -192,7 +192,7 @@ final class BankingController extends Controller {
      * @param string $cutoff Common cutoff and accounting effective date (YYYY-MM-DD)
      * @param string $ofx Optional OFX statement text (exclusive with the explicit fields)
      * @psalm-param int|null $statementBalanceMinor
-     * @param mixed $statementBalanceMinor Optional explicit closing balance in minor units (JSON integer or null; form-encoded canonical integer text is also read exactly; fractional, exponent, empty or non-numeric values are rejected with 422 invalid_statement_amount)
+     * @param mixed $statementBalanceMinor Optional explicit closing balance in minor units (schema: integer|null; canonical integer text is a tolerated compatibility input in any body type but is not declared in the generated schema, so generated clients should send integers; fractional, exponent, empty or non-numeric values are rejected with 422 invalid_statement_amount)
      * @param ?string $statementDate Date of the explicit balance (YYYY-MM-DD)
      * @param ?string $periodFrom Optional first covered statement date (YYYY-MM-DD)
      * @param ?string $periodThrough Optional last covered statement date (YYYY-MM-DD)

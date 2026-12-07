@@ -194,14 +194,21 @@ final class StatementBalanceDiagnosticTest extends TestCase {
             'amount_minor' => 5000000000000, 'side' => 'statement_only'];
         $this->expectException(DomainException::class);
         $this->expectExceptionMessage('invalid_statement_amount');
-        StatementBalanceDiagnostic::compare($this->statement(), $this->book(), [$item('a'), $item('b')]);
+        // Raw difference 2e12 keeps the residual (2e12 - 1e13 = -8e12) in range,
+        // so only the final pending-total guard can reject this input.
+        StatementBalanceDiagnostic::compare(
+            $this->statement(['ledgerBalance' => ['date' => '2026-11-30', 'amount_minor' => 2000000000000, 'currency' => 'BRL']]),
+            $this->book(['balance_minor' => 0]), [$item('a'), $item('b')]);
     }
 
     public function testRejectsSingleMovementOutOfRange(): void {
         $this->expectException(DomainException::class);
         $this->expectExceptionMessage('invalid_statement_amount');
         StatementBalanceDiagnostic::compare($this->statement(), $this->book(), [
-            ['id' => 'big', 'account_id' => 'acc-1', 'amount_minor' => 9000000000001, 'side' => 'ledger_only']]);
+            ['id' => 'big', 'account_id' => 'acc-1', 'amount_minor' => 9000000000001, 'side' => 'ledger_only'],
+            // Offsetting in-range item keeps the total at 1, so only the
+            // per-movement guard can raise the error.
+            ['id' => 'other', 'account_id' => 'acc-1', 'amount_minor' => -9000000000000, 'side' => 'ledger_only']]);
     }
 
     public function testRejectsDifferenceOverflow(): void {

@@ -160,6 +160,28 @@ OFX;
         self::assertNull(OfxStatementParser::parse(self::XML)['statementPeriod']);
     }
 
+    public function testZeroMovementStatementIsOnlyAcceptedForDiagnostics(): void {
+        $source = '<OFX><STMTRS><CURDEF>BRL</CURDEF><BANKTRANLIST><DTSTART>20261101</DTSTART><DTEND>20261130</DTEND>'
+            . '</BANKTRANLIST><LEDGERBAL><BALAMT>10.00</BALAMT><DTASOF>20261130</DTASOF></LEDGERBAL></STMTRS></OFX>';
+        $statement = OfxStatementParser::parse($source, 2, 'BRL', true);
+        self::assertSame([], $statement['rows']);
+        self::assertSame(1000, $statement['ledgerBalance']['amount_minor']);
+        self::assertSame(['from' => '2026-11-01', 'through' => '2026-11-30'], $statement['statementPeriod']);
+        try {
+            OfxStatementParser::parse($source, 2, 'BRL');
+            self::fail('Import parsing must still require a movement.');
+        } catch (\DomainException $e) {
+            self::assertSame('invalid_ofx_row', $e->getMessage());
+        }
+        // No movement and no period or balance is not evidence.
+        try {
+            OfxStatementParser::parse('<OFX><STMTRS><CURDEF>BRL</CURDEF><BANKTRANLIST></BANKTRANLIST></STMTRS></OFX>', 2, 'BRL', true);
+            self::fail('An empty statement without evidence must be rejected.');
+        } catch (\DomainException $e) {
+            self::assertSame('invalid_ofx_row', $e->getMessage());
+        }
+    }
+
     public function testExplicitXmlStatementPeriodAndBalance(): void {
         $source = str_replace('<BANKTRANLIST>', '<BANKTRANLIST><DTSTART>20261101</DTSTART><DTEND>20261130</DTEND>', self::XML);
         $source = str_replace('</STMTRS>', '<LEDGERBAL><BALAMT>1.00</BALAMT><DTASOF>20261130</DTASOF></LEDGERBAL></STMTRS>', $source);

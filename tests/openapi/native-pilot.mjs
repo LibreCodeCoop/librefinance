@@ -433,6 +433,8 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     assert(admits(balance, 'null'), 'statementBalanceMinor admits explicit null')
     assert(admits(balance, 'integer'), 'statementBalanceMinor admits integer 0')
     assert(!balance.required, 'statementBalanceMinor omission stays valid')
+    // The generated schema is integer|null only; canonical text is an undeclared tolerance.
+    assert.equal(admits(balance, 'string'), false, 'statementBalanceMinor schema does not claim string')
     // The extractor cannot express int|string|null with a typed null branch; the
     // contract is integer|null. Canonical text is a runtime leniency (form bodies).
     assert.equal(admits({ nullable: true, oneOf: [{ type: 'integer' }, { type: 'string' }] }, 'null'), false,

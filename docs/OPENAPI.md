@@ -37,8 +37,10 @@ estáveis `LibreFinanceError`. O diagnóstico de saldo de extrato (`POST /spaces
 `null` quando não avaliados ou fora do intervalo exato). O corpo
 `statementBalanceMinor` é declarado como `int|null` (opcional; omissão, `null` e
 `0` são válidos) e lido sem tipo nativo para que o framework não trunque valores
-fracionários; texto inteiro canônico de formulários também é lido exatamente, e
-qualquer outro valor (inclusive texto vazio) retorna 422 `invalid_statement_amount`. A importação aceita `sourceFileId` e
+fracionários; o esquema publicado e gerado é somente `integer|null`. Texto
+inteiro canônico é uma tolerância de compatibilidade em qualquer tipo de corpo,
+lido exatamente, mas não declarada no esquema gerado (clientes gerados devem
+enviar inteiros). Qualquer outro valor (inclusive texto vazio) retorna 422 `invalid_statement_amount`. A importação aceita `sourceFileId` e
 `supersedesSourceId`; os tipos `LibreFinanceBankStatementSource`,
 `LibreFinanceBankTransaction` e `LibreFinanceBankImportResult` vêm de
 `lib/ResponseDefinitions.php`. Os JSONs são regenerados apenas pelo extrator.

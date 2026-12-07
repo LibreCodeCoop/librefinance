@@ -642,7 +642,7 @@ final class BankingService {
         $evidenceHash = null;
         $evidence = ['statementPeriod' => null, 'ledgerBalance' => null, 'availableBalance' => null];
         if ($ofx !== '') {
-            $parsed = OfxStatementParser::parse($ofx, $precision, $currency);
+            $parsed = OfxStatementParser::parse($ofx, $precision, $currency, true);
             if ($parsed['currency'] !== null && $parsed['currency'] !== $currency) {
                 throw new DomainException('bank_import_currency_mismatch');
             }
@@ -952,24 +952,28 @@ final class BankingService {
                 }
                 // Same cutoff rule as the matched query and the ledger join.
                 if ($same && $s['status'] === 'matched' && $s['mj_status'] === 'posted'
-                    && (string)$s['mj_effective'] <= $cutoff && (string)$s['booking_date'] <= $cutoff) {
+                    && (string)$s['mj_effective'] <= $cutoff && (string)$s['booking_date'] <= $cutoff
+                    && ($periodFrom === null || (string)$s['booking_date'] >= $periodFrom)) {
                     $eligibleIds[] = (int)$s['id'];
                     continue;
                 }
                 $statementOnlyCount++;
                 $statementOnlyMinor += (int)$o['amount_minor'];
                 $id = $same ? 'bank:' . (int)$s['id'] : 'ofx:' . $o['id'];
+                $linked = $same && $s['status'] === 'matched' && $s['matched_journal_id'] !== null;
                 if (count($rowList) <= $cap) {
                     $rowList[] = ['id' => $id, 'amount_minor' => (int)$o['amount_minor'],
-                        'kind' => $same ? 'bank_transaction' : 'statement_movement',
-                        'date' => (string)$o['date'], 'bank' => $same ? (int)$s['id'] : null];
+                        'kind' => $linked ? 'bank_transaction_date_mismatch'
+                            : ($same ? 'bank_transaction' : 'statement_movement'),
+                        'date' => (string)$o['date'], 'bank' => $same ? (int)$s['id'] : null,
+                        'journal' => $linked ? (int)$s['matched_journal_id'] : null];
                 }
             }
             foreach ($rowList as $r) {
                 $pending[] = ['id' => $r['id'], 'account_id' => (string)$bankAccountId,
                     'amount_minor' => $r['amount_minor'], 'side' => StatementBalanceDiagnostic::SIDE_STATEMENT_ONLY];
                 $detail[$r['id']] = ['kind' => $r['kind'], 'date' => $r['date'],
-                    'bankTransactionId' => $r['bank'], 'journalId' => null];
+                    'bankTransactionId' => $r['bank'], 'journalId' => $r['journal']];
             }
         }
         if ($ofxRows !== null) {
@@ -1035,7 +1039,8 @@ final class BankingService {
                     ->innerJoin('p', 'lf_journals', 'j', 'j.id = p.journal_id')
                     ->leftJoin('p', 'lfb_transactions', 't', 't.matched_journal_id = p.journal_id'
                         . ' AND t.space_id = p.space_id AND t.bank_account_id = p.account_id'
-                        . ' AND t.booking_date <= ' . $lq->createNamedParameter($cutoff) . $ofxJoin)
+                        . ' AND t.booking_date <= ' . $lq->createNamedParameter($cutoff)
+                        . ' AND t.booking_date >= ' . $lq->createNamedParameter($periodFrom) . $ofxJoin)
                     ->where($lq->expr()->eq('p.space_id', $lq->createNamedParameter($spaceId, $int)))
                     ->andWhere($lq->expr()->eq('j.space_id', $lq->createNamedParameter($spaceId, $int)))
                     ->andWhere($lq->expr()->eq('p.account_id', $lq->createNamedParameter($bankAccountId, $int)))
