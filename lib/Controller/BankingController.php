@@ -29,6 +29,7 @@ use OCP\IRequest;
  * @psalm-import-type LibreFinanceBankImportPreview from ResponseDefinitions
  * @psalm-import-type LibreFinanceBankImportResult from ResponseDefinitions
  * @psalm-import-type LibreFinanceBankMatch from ResponseDefinitions
+ * @psalm-import-type LibreFinanceBankStatementBalance from ResponseDefinitions
  */
 final class BankingController extends Controller {
     public function __construct(string $appName, IRequest $request, private BankingService $service,
@@ -177,6 +178,39 @@ final class BankingController extends Controller {
     #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/transactions/{transactionId}/match')]
     public function match(int $spaceId, int $transactionId, int $journalId): JSONResponse {
         return $this->respond(fn() => $this->service->match($spaceId, $transactionId, $journalId));
+    }
+
+    /**
+     * Compare explicit statement balance evidence with the ledger at a cutoff (read-only, never certified)
+     *
+     * Supply either OFX text or an explicit statement balance with its date
+     * and period. Missing or incomplete coverage is reported as unknown, never
+     * zero. Nothing is stored, posted or adjusted.
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $bankAccountId Bank account to review
+     * @param string $cutoff Common cutoff and accounting effective date (YYYY-MM-DD)
+     * @param string $ofx Optional OFX statement text (exclusive with the explicit fields)
+     * @param ?int $statementBalanceMinor Optional explicit closing balance in minor units
+     * @param ?string $statementDate Date of the explicit balance (YYYY-MM-DD)
+     * @param ?string $periodFrom Optional first covered statement date (YYYY-MM-DD)
+     * @param ?string $periodThrough Optional last covered statement date (YYYY-MM-DD)
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceBankStatementBalance, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Read-only diagnostic; status unknown, matched or difference
+     * 401: Authentication required
+     * 403: Capability bank.read denied or module disabled
+     * 404: Workspace, module or bank account not found
+     * 422: Invalid cutoff, statement evidence or amount
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/statement-balance')]
+    public function statementBalance(int $spaceId, int $bankAccountId, string $cutoff,
+        string $ofx = '', ?int $statementBalanceMinor = null, ?string $statementDate = null,
+        ?string $periodFrom = null, ?string $periodThrough = null): JSONResponse {
+        return $this->respond(fn() => $this->service->statementBalanceDiagnostic($spaceId, $bankAccountId,
+            $cutoff, $ofx, $statementBalanceMinor, $statementDate, $periodFrom, $periodThrough));
     }
 
     /**

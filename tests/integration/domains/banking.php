@@ -922,4 +922,223 @@ foreach (['orig', 'wrong', 'fix'] as $label) {
     $t->davDelete($a, 'lf-bank-src-' . $tag . '-' . $label . '.csv');
 }
 $t->davDelete($b, 'lf-bank-src-' . $tag . '-foreign.csv');
+
+// Statement balance diagnostic (#192): hand-calculated synthetic fixture in a
+// fresh workspace. Ledger postings on the bank account by effective date:
+//   2026-11-01 +100000 (opening), 2026-11-10 +30000, 2026-11-15 -5000,
+//   2026-11-20 -2000 (ledger only), 2026-12-05 +9999 (after cutoff, excluded)
+// => ledger at 2026-11-30 = 123000. Statement rows matched: the first three;
+// pending statement-only fee -1500 (2026-11-29). Statement closing = 123500.
+// difference = 123500 - 123000 = 500; unresolved = 500 - (-1500) + (-2000) = 0.
+$bsSpace = $t->check('balance diagnostic create space', $a, 'POST', '/spaces',
+    ['name' => 'Synthetic balance diagnostic', 'kind' => 'personal', 'currency' => 'BRL'], 201);
+$bsBase = '/spaces/' . (int)$bsSpace['id'];
+$bsChart = $t->check('balance diagnostic accounts', $a, 'GET', $bsBase . '/accounts', null, 200);
+$bsCodes = [];
+foreach ($bsChart['accounts'] as $account) {
+    $bsCodes[$account['code']] = (int)$account['id'];
+}
+$bsBank = $bsCodes['1000'];
+$bsPost = static function (string $label, int $debit, int $credit, int $amount, string $day) use ($t, $a, $bsBase, $tag): array {
+    return $t->check($label, $a, 'POST', $bsBase . '/journals', ['debitId' => $debit, 'creditId' => $credit,
+        'amountMinor' => $amount, 'date' => $day, 'memo' => 'Synthetic ' . $label,
+        'externalKey' => 'bs:' . str_replace(' ', '-', $label) . ':' . $tag], 201);
+};
+$bsOpen = $bsPost('opening', $bsBank, $bsCodes['4000'], 100000, '2026-11-01');
+$bsIn = $bsPost('income', $bsBank, $bsCodes['4000'], 30000, '2026-11-10');
+$bsOut = $bsPost('expense', $bsCodes['5000'], $bsBank, 5000, '2026-11-15');
+$bsPost('unstatemented', $bsCodes['5000'], $bsBank, 2000, '2026-11-20');
+$bsPost('after cutoff', $bsBank, $bsCodes['4000'], 9999, '2026-12-05');
+$t->checkModule('balance diagnostic import statement rows', $a, $app, 'POST', $bsBase . '/imports',
+    ['bankAccountId' => $bsBank, 'csv' => "id,date,amount,description\n"
+        . "bs-open-$tag,2026-11-01,1000.00,Synthetic opening\n"
+        . "bs-in-$tag,2026-11-10,300.00,Synthetic income\n"
+        . "bs-out-$tag,2026-11-15,-50.00,Synthetic expense\n"
+        . "bs-fee-$tag,2026-11-29,-15.00,Synthetic fee\n"], 201,
+    static fn(array $v): bool => $v['imported'] === 4);
+$bsRows = [];
+foreach ($t->checkModule('balance diagnostic read rows', $a, $app, 'GET', $bsBase . '/transactions', null, 200)['transactions'] as $row) {
+    $bsRows[$row['external_id']] = $row;
+}
+foreach (['open' => $bsOpen, 'in' => $bsIn, 'out' => $bsOut] as $key => $journal) {
+    $t->checkModule('balance diagnostic match ' . $key, $a, $app, 'POST',
+        $bsBase . '/transactions/' . $bsRows['bs-' . $key . '-' . $tag]['id'] . '/match',
+        ['journalId' => $journal['id']], 200);
+}
+$bsLedger = static function () use ($t, $a, $bsBase): array {
+    $journals = $t->check('balance diagnostic journal snapshot', $a, 'GET', $bsBase . '/journals', null, 200);
+    foreach ($journals['journals'] as &$journal) {
+        usort($journal['postings'], static fn(array $l, array $r): int =>
+            strcmp(json_encode($l, JSON_THROW_ON_ERROR), json_encode($r, JSON_THROW_ON_ERROR)));
+    }
+    unset($journal);
+    return [$journals, $t->check('balance diagnostic account snapshot', $a, 'GET', $bsBase . '/accounts', null, 200)];
+};
+$bsEvidence = static fn(): array => $t->checkModule('balance diagnostic evidence snapshot', $a, $app, 'GET',
+    $bsBase . '/transactions', null, 200);
+$bsLedgerBefore = $bsLedger();
+$bsEvidenceBefore = $bsEvidence();
+$bsPath = $bsBase . '/statement-balance';
+$bsExplicit = ['bankAccountId' => $bsBank, 'cutoff' => '2026-11-30', 'statementBalanceMinor' => 123500,
+    'statementDate' => '2026-11-30', 'periodFrom' => '2026-11-01', 'periodThrough' => '2026-11-30'];
+$bsResult = $t->checkModule('statement balance explained exactly by pending evidence', $a, $app, 'POST', $bsPath,
+    $bsExplicit, 200, static fn(array $v): bool => $v['status'] === 'matched'
+        && $v['statementBalanceMinor'] === 123500 && $v['ledgerBalanceMinor'] === 123000
+        && $v['differenceMinor'] === 500 && $v['pendingStatementOnlyMinor'] === -1500
+        && $v['pendingLedgerOnlyMinor'] === -2000 && $v['unresolvedDifferenceMinor'] === 0
+        && $v['currency'] === 'BRL' && $v['currencyPrecision'] === 2 && $v['matched']['count'] === 3
+        && $v['certified'] === false && $v['adjustment'] === null && $v['readOnly'] === true
+        && count($v['pending']) === 2 && $v['statementEvidence']['kind'] === 'explicit'
+        && strlen((string)$v['statementEvidence']['sha256']) === 64);
+$t->checkModule('repeated diagnostic is deterministic', $a, $app, 'POST', $bsPath, $bsExplicit, 200,
+    static fn(array $v): bool => $v === $bsResult);
+$t->checkModule('unexplained difference stays signed and unadjusted', $a, $app, 'POST', $bsPath,
+    array_replace($bsExplicit, ['statementBalanceMinor' => 123000]), 200,
+    static fn(array $v): bool => $v['status'] === 'difference' && $v['differenceMinor'] === 0
+        && $v['unresolvedDifferenceMinor'] === -500 && $v['adjustment'] === null);
+$t->checkModule('missing statement checkpoint is unknown, never zero', $a, $app, 'POST', $bsPath,
+    ['bankAccountId' => $bsBank, 'cutoff' => '2026-11-30'], 200,
+    static fn(array $v): bool => $v['status'] === 'unknown' && $v['statementBalanceMinor'] === null
+        && $v['differenceMinor'] === null && $v['unresolvedDifferenceMinor'] === null
+        && $v['ledgerBalanceMinor'] === 123000
+        && in_array('missing_statement_balance', $v['unknownReasons'], true));
+$t->checkModule('statement date differing from the cutoff is unknown', $a, $app, 'POST', $bsPath,
+    array_replace($bsExplicit, ['statementDate' => '2026-11-29']), 200,
+    static fn(array $v): bool => $v['status'] === 'unknown' && $v['differenceMinor'] === null
+        && in_array('statement_date_mismatch', $v['unknownReasons'], true));
+$t->checkModule('incomplete statement coverage is unknown', $a, $app, 'POST', $bsPath,
+    array_replace($bsExplicit, ['periodThrough' => '2026-11-29']), 200,
+    static fn(array $v): bool => $v['status'] === 'unknown' && $v['unresolvedDifferenceMinor'] === null
+        && in_array('incomplete_statement_coverage', $v['unknownReasons'], true));
+$t->checkModule('postings after the cutoff are excluded', $a, $app, 'POST', $bsPath,
+    ['bankAccountId' => $bsBank, 'cutoff' => '2026-12-31'], 200,
+    static fn(array $v): bool => $v['ledgerBalanceMinor'] === 132999);
+$t->checkModule('OFX and explicit evidence are exclusive', $a, $app, 'POST', $bsPath,
+    $bsExplicit + ['ofx' => '<OFX></OFX>'], 422, static fn(array $v): bool => $v['error'] === 'invalid_statement_evidence');
+$t->checkModule('invalid cutoff is rejected', $a, $app, 'POST', $bsPath,
+    ['bankAccountId' => $bsBank, 'cutoff' => '2026-02-31'], 422);
+$t->checkModule('non-bank account is rejected', $a, $app, 'POST', $bsPath,
+    ['bankAccountId' => $bsCodes['4000'], 'cutoff' => '2026-11-30'], 404);
+$t->checkModule('other workspace account is not found', $a, $app, 'POST', $bsPath,
+    ['bankAccountId' => $bankId, 'cutoff' => '2026-11-30'], 404);
+$t->checkModule('B denied statement balance of A', $b, $app, 'POST', $bsPath, $bsExplicit, 404);
+// OFX evidence path: the same hand-calculated closing balance 1235.00 at the cutoff.
+$bsOfx = '<OFX><STMTRS><CURDEF>BRL</CURDEF><BANKTRANLIST><DTSTART>20261101</DTSTART><DTEND>20261130</DTEND>'
+    . '<STMTTRN><DTPOSTED>20261129</DTPOSTED><TRNAMT>-15.00</TRNAMT><FITID>bs-fee-' . $tag . '</FITID>'
+    . '<NAME>Synthetic fee</NAME></STMTTRN></BANKTRANLIST>'
+    . '<LEDGERBAL><BALAMT>1235.00</BALAMT><DTASOF>20261130</DTASOF></LEDGERBAL></STMTRS></OFX>';
+$t->checkModule('OFX statement balance is compared at the cutoff', $a, $app, 'POST', $bsPath,
+    ['bankAccountId' => $bsBank, 'cutoff' => '2026-11-30', 'ofx' => $bsOfx], 200,
+    static fn(array $v): bool => $v['status'] === 'matched' && $v['statementBalanceMinor'] === 123500
+        && $v['ledgerBalanceMinor'] === 123000 && $v['unresolvedDifferenceMinor'] === 0
+        && $v['statementEvidence'] === ['kind' => 'ofx', 'sha256' => hash('sha256', $bsOfx)]
+        && $v['certified'] === false && $v['adjustment'] === null);
+$t->checkModule('OFX balance dated before the cutoff is unknown', $a, $app, 'POST', $bsPath,
+    ['bankAccountId' => $bsBank, 'cutoff' => '2026-11-30', 'ofx' => str_replace('<DTASOF>20261130', '<DTASOF>20261129', $bsOfx)], 200,
+    static fn(array $v): bool => $v['status'] === 'unknown' && $v['differenceMinor'] === null
+        && in_array('statement_date_mismatch', $v['unknownReasons'], true));
+$t->checkModule('OFX without a balance checkpoint is unknown, never zero', $a, $app, 'POST', $bsPath,
+    ['bankAccountId' => $bsBank, 'cutoff' => '2026-11-30',
+        'ofx' => preg_replace('~<LEDGERBAL>.*</LEDGERBAL>~', '', $bsOfx)], 200,
+    static fn(array $v): bool => $v['status'] === 'unknown' && $v['statementBalanceMinor'] === null
+        && in_array('missing_statement_balance', $v['unknownReasons'], true));
+$t->checkModule('OFX in another currency is refused', $a, $app, 'POST', $bsPath,
+    ['bankAccountId' => $bsBank, 'cutoff' => '2026-11-30', 'ofx' => str_replace('<CURDEF>BRL', '<CURDEF>USD', $bsOfx)], 422);
+$t->checkModule('malformed OFX is refused', $a, $app, 'POST', $bsPath,
+    ['bankAccountId' => $bsBank, 'cutoff' => '2026-11-30', 'ofx' => 'not an ofx file'], 422);
+// Capability: a viewer holds bank.read; a disabled module and a revoked member are denied.
+$t->check('grant B viewer in balance workspace', $a, 'POST', $bsBase . '/members', ['uid' => $b, 'role' => 'viewer'], 200);
+$t->checkModule('viewer with bank.read may read the diagnostic', $b, $app, 'POST', $bsPath, $bsExplicit, 200,
+    static fn(array $v): bool => $v['status'] === 'matched' && $v['certified'] === false);
+$t->check('disable bank extension in balance workspace', $a, 'PUT', $bsBase . '/modules/' . $app, ['enabled' => false], 200);
+$t->checkModule('disabled bank extension denies the diagnostic', $a, $app, 'POST', $bsPath, $bsExplicit, 403,
+    static fn(array $v): bool => $v === ['error' => 'module_disabled']);
+$t->checkModule('disabled bank extension denies a viewer too', $b, $app, 'POST', $bsPath, $bsExplicit, 403);
+$t->check('reactivate bank extension in balance workspace', $a, 'PUT', $bsBase . '/modules/' . $app, ['enabled' => true], 200);
+$t->check('revoke B from balance workspace', $a, 'DELETE', $bsBase . '/members/' . $b, null, 200);
+$t->checkModule('revoked member denied the diagnostic', $b, $app, 'POST', $bsPath, $bsExplicit, 404);
+$t->record('diagnostics left ledger and bank evidence unchanged',
+    $bsLedger() === $bsLedgerBefore && $bsEvidence() === $bsEvidenceBefore, 'exact facts');
+
+// Internal transfer between two bank accounts: each account sees exactly one leg and the
+// unrelated account never leaks into the other's balance. Hand-calculated:
+//   A: +50000 (2026-11-01), transfer -4000 (2026-11-25) => 46000, both matched to statement rows.
+//   B: transfer +4000 only; the transfer is not yet on B's statement (ledger only +4000).
+$xfSpace = $t->check('transfer diagnostic create space', $a, 'POST', '/spaces',
+    ['name' => 'Synthetic transfer diagnostic', 'kind' => 'personal', 'currency' => 'BRL'], 201);
+$xfBase = '/spaces/' . (int)$xfSpace['id'];
+$xfCodes = [];
+foreach ($t->check('transfer diagnostic accounts', $a, 'GET', $xfBase . '/accounts', null, 200)['accounts'] as $account) {
+    $xfCodes[$account['code']] = (int)$account['id'];
+}
+$xfA = $xfCodes['1000'];
+$xfB = (int)$t->check('transfer diagnostic second bank account', $a, 'POST', $xfBase . '/accounts',
+    ['code' => '1099', 'name' => 'Synthetic transfer destination', 'class' => 'asset', 'isBank' => true], 201)['id'];
+$xfPost = static fn(string $label, int $debit, int $credit, int $amount, string $day): array =>
+    $t->check($label, $a, 'POST', $xfBase . '/journals', ['debitId' => $debit, 'creditId' => $credit,
+        'amountMinor' => $amount, 'date' => $day, 'memo' => 'Synthetic ' . $label,
+        'externalKey' => 'xf:' . str_replace(' ', '-', $label) . ':' . $tag], 201);
+$xfFund = $xfPost('funding', $xfA, $xfCodes['4000'], 50000, '2026-11-01');
+$xfMove = $xfPost('internal transfer', $xfB, $xfA, 4000, '2026-11-25');
+$t->checkModule('transfer diagnostic import statement rows', $a, $app, 'POST', $xfBase . '/imports',
+    ['bankAccountId' => $xfA, 'csv' => "id,date,amount,description\n"
+        . "xf-fund-$tag,2026-11-01,500.00,Synthetic funding\n"
+        . "xf-move-$tag,2026-11-25,-40.00,Synthetic transfer out\n"], 201,
+    static fn(array $v): bool => $v['imported'] === 2);
+$xfRows = [];
+foreach ($t->checkModule('transfer diagnostic read rows', $a, $app, 'GET', $xfBase . '/transactions', null, 200)['transactions'] as $row) {
+    $xfRows[$row['external_id']] = $row;
+}
+$t->checkModule('transfer diagnostic match funding', $a, $app, 'POST',
+    $xfBase . '/transactions/' . $xfRows['xf-fund-' . $tag]['id'] . '/match', ['journalId' => $xfFund['id']], 200);
+$t->checkModule('transfer diagnostic match outgoing leg', $a, $app, 'POST',
+    $xfBase . '/transactions/' . $xfRows['xf-move-' . $tag]['id'] . '/match', ['journalId' => $xfMove['id']], 200);
+$xfPath = $xfBase . '/statement-balance';
+$xfEvidence = ['cutoff' => '2026-11-30', 'statementDate' => '2026-11-30',
+    'periodFrom' => '2026-11-01', 'periodThrough' => '2026-11-30'];
+$t->checkModule('transfer is counted once in the origin account', $a, $app, 'POST', $xfPath,
+    $xfEvidence + ['bankAccountId' => $xfA, 'statementBalanceMinor' => 46000], 200,
+    static fn(array $v): bool => $v['status'] === 'matched' && $v['ledgerBalanceMinor'] === 46000
+        && $v['pendingLedgerOnlyMinor'] === 0 && $v['pendingStatementOnlyMinor'] === 0
+        && $v['unresolvedDifferenceMinor'] === 0 && $v['pending'] === [] && $v['matched']['count'] === 2);
+$t->checkModule('transfer is counted once in the destination account', $a, $app, 'POST', $xfPath,
+    $xfEvidence + ['bankAccountId' => $xfB, 'statementBalanceMinor' => 0], 200,
+    static fn(array $v): bool => $v['status'] === 'matched' && $v['ledgerBalanceMinor'] === 4000
+        && $v['differenceMinor'] === -4000 && $v['pendingLedgerOnlyMinor'] === 4000
+        && $v['unresolvedDifferenceMinor'] === 0 && count($v['pending']) === 1
+        && $v['pending'][0]['side'] === 'ledger_only' && $v['pending'][0]['journalId'] === (int)$xfMove['id']);
+$t->checkModule('unrelated destination account does not alter the origin balance', $a, $app, 'POST', $xfPath,
+    $xfEvidence + ['bankAccountId' => $xfA, 'statementBalanceMinor' => 50000], 200,
+    static fn(array $v): bool => $v['status'] === 'difference' && $v['unresolvedDifferenceMinor'] === 4000);
+// Only posted journals are authoritative. Control: an unmatched posted journal of +777 on
+// account A is counted (ledger 46777, ledger-only +777); once it is no longer posted it is
+// excluded from both the ledger balance and the ledger-only evidence (46000, none).
+$xfExtra = $xfPost('extra posted', $xfA, $xfCodes['4000'], 777, '2026-11-26');
+$t->checkModule('a posted unmatched journal is counted as ledger and ledger-only evidence', $a, $app, 'POST', $xfPath,
+    $xfEvidence + ['bankAccountId' => $xfA, 'statementBalanceMinor' => 46000], 200,
+    static fn(array $v): bool => $v['ledgerBalanceMinor'] === 46777 && $v['pendingLedgerOnlyMinor'] === 777
+        && $v['unresolvedDifferenceMinor'] === 0 && count($v['pending']) === 1);
+$xfVoidDb = \OC::$server->get(\OCP\IDBConnection::class);
+$xfVoid = $xfVoidDb->getQueryBuilder();
+$xfVoid->update('lf_journals')->set('status', $xfVoid->createNamedParameter('voided'))
+    ->where($xfVoid->expr()->eq('space_id', $xfVoid->createNamedParameter((int)$xfSpace['id'], \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+    ->andWhere($xfVoid->expr()->eq('id', $xfVoid->createNamedParameter((int)$xfExtra['id'], \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+    ->executeStatement();
+$t->checkModule('a non-posted journal changes neither the ledger balance nor the pending evidence', $a, $app, 'POST', $xfPath,
+    $xfEvidence + ['bankAccountId' => $xfA, 'statementBalanceMinor' => 46000], 200,
+    static fn(array $v): bool => $v['status'] === 'matched' && $v['ledgerBalanceMinor'] === 46000
+        && $v['pendingLedgerOnlyMinor'] === 0 && $v['pending'] === [] && $v['unresolvedDifferenceMinor'] === 0);
+// A legacy posting whose unit differs from the account currency makes the ledger balance
+// unknown rather than a silently mixed sum. Synthetic fixture setup on the destination account only.
+$xfDb = \OC::$server->get(\OCP\IDBConnection::class);
+$xfUpdate = $xfDb->getQueryBuilder();
+$xfUpdate->update('lf_postings')->set('currency', $xfUpdate->createNamedParameter('USD'))
+    ->where($xfUpdate->expr()->eq('space_id', $xfUpdate->createNamedParameter((int)$xfSpace['id'], \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+    ->andWhere($xfUpdate->expr()->eq('account_id', $xfUpdate->createNamedParameter($xfB, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+    ->executeStatement();
+$t->checkModule('mixed-currency postings leave the ledger balance unknown', $a, $app, 'POST', $xfPath,
+    $xfEvidence + ['bankAccountId' => $xfB, 'statementBalanceMinor' => 0], 200,
+    static fn(array $v): bool => $v['status'] === 'unknown' && $v['ledgerBalanceMinor'] === null
+        && $v['unresolvedDifferenceMinor'] === null
+        && in_array('mixed_currency_postings', $v['unknownReasons'], true));
 $t->finish();

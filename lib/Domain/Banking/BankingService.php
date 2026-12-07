@@ -601,6 +601,217 @@ final class BankingService {
         return ['sourceId' => $sourceId, 'sha256' => $sha256, 'kind' => $kind];
     }
 
+    /**
+     * Read-only comparison of explicit statement balance evidence with the
+     * authorized ledger of ONE bank account at a common cutoff. Nothing is
+     * written, posted, adjusted or certified. Missing or incomplete statement
+     * coverage stays unknown. The statement is identified by its SHA-256 only.
+     *
+     * @return array<string,mixed>
+     */
+    public function statementBalanceDiagnostic(int $spaceId, int $bankAccountId, string $cutoff,
+        string $ofx = '', ?int $statementBalanceMinor = null, ?string $statementDate = null,
+        ?string $periodFrom = null, ?string $periodThrough = null): array {
+        $this->finance->requireModuleCapability($spaceId, self::MODULE, 'bank.read');
+        if (preg_match('/\A(?!0000)[0-9]{4}-[0-9]{2}-[0-9]{2}\z/', $cutoff) !== 1) {
+            throw new DomainException('invalid_date');
+        }
+        self::date($cutoff);
+        $aq = $this->db->getQueryBuilder();
+        $aq->select('currency', 'is_bank')->from('lf_accounts')
+            ->where($aq->expr()->eq('id', $aq->createNamedParameter($bankAccountId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($aq->expr()->eq('space_id', $aq->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)));
+        $account = $aq->executeQuery()->fetchAssociative();
+        if ($account === false || !(bool)$account['is_bank']) {
+            throw new DomainException('bank_account_not_found');
+        }
+        $currency = (string)$account['currency'];
+        $precision = CurrencyMetadata::precision($currency);
+
+        // Statement evidence: either parsed OFX or an explicit balance; never both.
+        $periodFrom = $periodFrom === '' ? null : $periodFrom;
+        $periodThrough = $periodThrough === '' ? null : $periodThrough;
+        $statementDate = $statementDate === '' ? null : $statementDate;
+        $explicit = $statementBalanceMinor !== null || $statementDate !== null
+            || $periodFrom !== null || $periodThrough !== null;
+        if ($ofx !== '' && $explicit) {
+            throw new DomainException('invalid_statement_evidence');
+        }
+        $kind = 'none';
+        $evidenceHash = null;
+        $evidence = ['statementPeriod' => null, 'ledgerBalance' => null, 'availableBalance' => null];
+        if ($ofx !== '') {
+            $parsed = OfxStatementParser::parse($ofx, $precision, $currency);
+            if ($parsed['currency'] !== null && $parsed['currency'] !== $currency) {
+                throw new DomainException('bank_import_currency_mismatch');
+            }
+            $evidence = $parsed;
+            $kind = 'ofx';
+            $evidenceHash = hash('sha256', $ofx);
+        } elseif ($explicit) {
+            if (($statementBalanceMinor === null) !== ($statementDate === null)) {
+                throw new DomainException('invalid_statement_evidence');
+            }
+            foreach ([$statementDate, $periodFrom, $periodThrough] as $date) {
+                if ($date !== null) {
+                    if (preg_match('/\A(?!0000)[0-9]{4}-[0-9]{2}-[0-9]{2}\z/', $date) !== 1) {
+                        throw new DomainException('invalid_statement_date');
+                    }
+                    self::date($date);
+                }
+            }
+            $evidence['ledgerBalance'] = $statementBalanceMinor === null ? null
+                : ['date' => $statementDate, 'amount_minor' => $statementBalanceMinor, 'currency' => $currency];
+            $evidence['statementPeriod'] = $periodFrom === null && $periodThrough === null ? null
+                : ['from' => $periodFrom, 'through' => $periodThrough];
+            $kind = 'explicit';
+            $evidenceHash = hash('sha256', json_encode([
+                'account' => $bankAccountId, 'currency' => $currency, 'balanceMinor' => $statementBalanceMinor,
+                'date' => $statementDate, 'from' => $periodFrom, 'through' => $periodThrough,
+            ], JSON_THROW_ON_ERROR));
+        }
+
+        // Ledger balance: this account's postings only (a transfer contributes
+        // exactly one leg here), by accounting effective date. Postings whose
+        // unit differs from the account currency make the balance unknown.
+        $q = $this->db->getQueryBuilder();
+        $q->selectAlias($q->createFunction('SUM(p.amount_minor)'), 'balance_minor')
+            ->selectAlias($q->createFunction('COUNT(*)'), 'rows_total')
+            ->from('lf_postings', 'p')
+            ->innerJoin('p', 'lf_journals', 'j', 'j.id = p.journal_id')
+            ->where($q->expr()->eq('p.space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('j.space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('p.account_id', $q->createNamedParameter($bankAccountId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('j.status', $q->createNamedParameter('posted')))
+            ->andWhere($q->expr()->lte('j.effective_on', $q->createNamedParameter($cutoff)));
+        $total = $q->executeQuery()->fetchAssociative();
+        $q->andWhere($q->expr()->eq('p.currency', $q->createNamedParameter($currency)));
+        $same = $q->executeQuery()->fetchAssociative();
+        $bookMinor = (int)$total['rows_total'] === (int)$same['rows_total'] ? (int)($same['balance_minor'] ?? 0) : null;
+
+        // Statement-only evidence: imported bank rows not yet matched to a journal.
+        $tq = $this->db->getQueryBuilder();
+        $tq->select('id', 'booking_date', 'amount_minor', 'status', 'source_id')->from('lfb_transactions')
+            ->where($tq->expr()->eq('space_id', $tq->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($tq->expr()->eq('bank_account_id', $tq->createNamedParameter($bankAccountId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($tq->expr()->lte('booking_date', $tq->createNamedParameter($cutoff)))
+            ->orderBy('id', 'ASC');
+        $pending = [];
+        $detail = [];
+        $matchedCount = 0;
+        $matchedMinor = 0;
+        $sourceIds = [];
+        foreach ($tq->executeQuery()->fetchAllAssociative() as $row) {
+            if ($row['source_id'] !== null && count($sourceIds) < 20) {
+                $sourceIds[(string)$row['source_id']] = true;
+            }
+            if ($row['status'] === 'matched') {
+                ++$matchedCount;
+                $matchedMinor += (int)$row['amount_minor'];
+                continue;
+            }
+            $id = 'bank:' . (int)$row['id'];
+            $pending[] = ['id' => $id, 'account_id' => (string)$bankAccountId,
+                'amount_minor' => (int)$row['amount_minor'], 'side' => StatementBalanceDiagnostic::SIDE_STATEMENT_ONLY];
+            $detail[$id] = ['kind' => 'bank_transaction', 'date' => (string)$row['booking_date'],
+                'bankTransactionId' => (int)$row['id'], 'journalId' => null];
+        }
+
+        // Ledger-only evidence: journals inside the statement period not matched
+        // to any bank row. Legs of one journal on this account net together.
+        if ($periodFrom === null && isset($evidence['statementPeriod']['from'])) {
+            $periodFrom = $evidence['statementPeriod']['from'];
+        }
+        if ($periodFrom !== null) {
+            $lq = $this->db->getQueryBuilder();
+            $lq->select('p.journal_id', 'j.effective_on')
+                ->selectAlias($lq->createFunction('SUM(p.amount_minor)'), 'net_minor')
+                ->selectAlias($lq->createFunction('COUNT(*)'), 'legs')
+                ->from('lf_postings', 'p')
+                ->innerJoin('p', 'lf_journals', 'j', 'j.id = p.journal_id')
+                ->leftJoin('p', 'lfb_transactions', 't', 't.matched_journal_id = p.journal_id'
+                    . ' AND t.space_id = p.space_id AND t.bank_account_id = p.account_id')
+                ->where($lq->expr()->eq('p.space_id', $lq->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($lq->expr()->eq('j.space_id', $lq->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($lq->expr()->eq('p.account_id', $lq->createNamedParameter($bankAccountId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($lq->expr()->eq('p.currency', $lq->createNamedParameter($currency)))
+                ->andWhere($lq->expr()->gte('j.effective_on', $lq->createNamedParameter($periodFrom)))
+                ->andWhere($lq->expr()->eq('j.status', $lq->createNamedParameter('posted')))
+                ->andWhere($lq->expr()->lte('j.effective_on', $lq->createNamedParameter($cutoff)))
+                ->andWhere($lq->expr()->isNull('t.id'))
+                ->groupBy('p.journal_id', 'j.effective_on')
+                ->having($lq->expr()->neq($lq->createFunction('SUM(p.amount_minor)'),
+                    $lq->createNamedParameter(0, IQueryBuilder::PARAM_INT)))
+                ->orderBy('p.journal_id', 'ASC')->setMaxResults(501);
+            foreach ($lq->executeQuery()->fetchAllAssociative() as $row) {
+                $id = 'journal:' . (int)$row['journal_id'];
+                $pending[] = ['id' => $id, 'account_id' => (string)$bankAccountId,
+                    'amount_minor' => (int)$row['net_minor'],
+                    'side' => StatementBalanceDiagnostic::SIDE_LEDGER_ONLY,
+                    'transfer_id' => (int)$row['legs'] > 1 ? $id : null];
+                $detail[$id] = ['kind' => 'journal', 'date' => (string)$row['effective_on'],
+                    'bankTransactionId' => null, 'journalId' => (int)$row['journal_id']];
+            }
+        }
+
+        $result = StatementBalanceDiagnostic::compare([
+            'account_id' => (string)$bankAccountId, 'currency' => $currency, 'precision' => $precision,
+            'cutoff' => $cutoff, 'statementPeriod' => $evidence['statementPeriod'],
+            'ledgerBalance' => $evidence['ledgerBalance'],
+            'availableBalance' => $evidence['availableBalance'] ?? null,
+        ], [
+            'account_id' => (string)$bankAccountId, 'currency' => $currency, 'precision' => $precision,
+            'cutoff' => $cutoff, 'balance_minor' => $bookMinor,
+        ], $pending);
+        if ($bookMinor === null) {
+            $result['unknown_reasons'][] = 'mixed_currency_postings';
+        }
+
+        $sources = [];
+        foreach (array_keys($sourceIds) as $sourceId) {
+            $source = $this->findSource($spaceId, (string)$sourceId, $bankAccountId);
+            if ($source !== null) {
+                $available = $this->evidenceVerified($spaceId, $source);
+                $sources[] = ['sourceId' => (string)$source['source_id'],
+                    'sha256' => $available ? (string)$source['sha256'] : null,
+                    'evidenceStatus' => $available ? 'available' : 'unavailable'];
+            }
+        }
+        $items = [];
+        foreach ($result['pending'] as $item) {
+            $meta = $detail[$item['id']];
+            $items[] = ['id' => $item['id'], 'amountMinor' => $item['amount_minor'], 'side' => $item['side'],
+                'transferId' => $item['transfer_id'], 'kind' => $meta['kind'], 'date' => $meta['date'],
+                'bankTransactionId' => $meta['bankTransactionId'], 'journalId' => $meta['journalId'],
+                'status' => 'pending'];
+        }
+        return [
+            'accountId' => $bankAccountId,
+            'currency' => $result['currency'],
+            'currencyPrecision' => $result['precision'],
+            'cutoff' => $result['cutoff'],
+            'status' => $result['status'],
+            'unknownReasons' => $result['unknown_reasons'],
+            'statementBalanceMinor' => $result['statement_balance_minor'],
+            'statementBalanceDate' => $result['statement_balance_date'],
+            'statementPeriod' => $result['statement_period'],
+            'ledgerBalanceMinor' => $result['ledger_balance_minor'],
+            'ledgerEffectiveDate' => $result['ledger_effective_date'],
+            'differenceMinor' => $result['difference_minor'],
+            'pendingStatementOnlyMinor' => $result['pending_statement_only_minor'],
+            'pendingLedgerOnlyMinor' => $result['pending_ledger_only_minor'],
+            'unresolvedDifferenceMinor' => $result['unresolved_difference_minor'],
+            'pending' => $items,
+            'matched' => ['count' => $matchedCount, 'amountMinor' => $matchedMinor],
+            'sources' => $sources,
+            'statementEvidence' => ['kind' => $kind, 'sha256' => $evidenceHash],
+            'certified' => false,
+            'periodClosed' => false,
+            'adjustment' => null,
+            'readOnly' => true,
+        ];
+    }
+
     /** @return array<string,mixed> */
     public function match(int $spaceId, int $transactionId, int $journalId): array {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'bank.reconcile');

@@ -26,7 +26,8 @@ import StatementImportPreview from '../components/StatementImportPreview.vue'
 import { useStatementImportPreview } from '../composables/useStatementImportPreview.js'
 import ReconciliationSuggestions from '../components/ReconciliationSuggestions.vue'
 import LfDateField from '../components/LfDateField.vue'
-import { downloadDerivedOfx, financeApi, financeError } from '../services/api.js'
+import { downloadDerivedOfx, financeApi, financeError, loadStatementBalance } from '../services/api.js'
+import { formatGeneralLedgerAmount } from '../generalLedger.js'
 import { formatLedgerDate } from '../date.js'
 const props=defineProps({ embedded:{type:Boolean,default:false} })
 const w=inject('lfWorkspace')
@@ -401,6 +402,76 @@ watch(focusedBank, focus => {
   clearPeriod()
   if(writable.value) chooseReconciliation(row)
 }, { immediate:true })
+// Read-only statement balance review. Nothing is stored, posted or adjusted,
+// and the result is never a certified reconciliation.
+const reviewCutoff=ref('')
+const reviewBalance=ref('')
+const reviewStatementDate=ref('')
+const reviewFrom=ref('')
+const reviewThrough=ref('')
+const reviewing=ref(false)
+const review=ref(null)
+const reviewError=ref('')
+let reviewGeneration=0
+const reviewOfx=ref('')
+const reviewOfxName=ref('')
+const canReview=computed(()=>Number(chosenAccount.value)>0 && Boolean(reviewCutoff.value) && !reviewing.value
+  && (reviewOfx.value !== '' || ((reviewBalance.value.trim()==='' || /^-?\d{1,13}$/.test(reviewBalance.value.trim()))
+    && (reviewBalance.value.trim()==='')===(reviewStatementDate.value===''))))
+async function pickReviewOfx(files) {
+  reviewError.value=''
+  if (!Array.isArray(files) || files.length!==1 || !files[0].name.toLowerCase().endsWith('.ofx')) {
+    reviewError.value=t('librefinance', 'Select a {format} file.', { format: 'OFX' }, { escape: false, sanitize: false })
+    return
+  }
+  if (!files[0].size || files[0].size>262144) {
+    reviewError.value=t('librefinance', 'The file must not be empty or exceed 256 KiB.')
+    return
+  }
+  reviewOfx.value=await files[0].text()
+  reviewOfxName.value=files[0].name
+}
+function clearReviewOfx() {
+  reviewOfx.value=''
+  reviewOfxName.value=''
+}
+// The API returns JSON integers; the exact formatter accepts canonical strings only.
+// A non-safe integer is refused by the formatter instead of being rounded.
+const reviewMoney=value=>value===null||value===undefined
+  ? t('librefinance', 'Unknown')
+  : formatGeneralLedgerAmount(Number.isSafeInteger(value) ? String(value) : value,
+    review.value.currency, review.value.currencyPrecision)
+const reviewStatusLabel=computed(()=>({
+  matched:t('librefinance', 'Matched'),
+  difference:t('librefinance', 'Unresolved difference'),
+  unknown:t('librefinance', 'Unknown'),
+}[review.value?.status] ?? t('librefinance', 'Unknown')))
+async function runReview() {
+  if (!canReview.value) return
+  const token=++reviewGeneration
+  reviewing.value=true
+  reviewError.value=''
+  try {
+    const raw=reviewBalance.value.trim()
+    const out=await loadStatementBalance(activeId.value,{
+      bankAccountId:Number(chosenAccount.value), cutoff:reviewCutoff.value, ofx:reviewOfx.value,
+      statementBalanceMinor:raw===''?null:Number(raw),
+      statementDate:reviewStatementDate.value, periodFrom:reviewFrom.value,
+      periodThrough:reviewThrough.value,
+    })
+    if (token===reviewGeneration) review.value=out
+  } catch (e) {
+    if (token===reviewGeneration) { review.value=null; reviewError.value=financeError(e) }
+  } finally {
+    if (token===reviewGeneration) reviewing.value=false
+  }
+}
+function openReviewItem(item) {
+  if (item.kind!=='bank_transaction') return
+  filter.value='pending'
+  clearPeriod()
+}
+watch([chosenAccount,activeId],()=>{ ++reviewGeneration; clearReviewOfx(); review.value=null; reviewError.value=''; reviewing.value=false })
 // The embedded toolbar uses the same resolved authority as this dialog.
 defineExpose({ canImport, openImportDialog })
 onMounted(load)
@@ -486,6 +557,58 @@ onBeforeUnmount(() => { ++generation; ++formatPolicySequence })
         </p>
         <NcNoteCard v-if="exportError" id="lf-bank-export-error" type="error" role="alert">{{ exportError }}</NcNoteCard>
       </template>
+      <section v-if="Number(chosenAccount)>0" id="lf-bank-review" class="lf-finance-explanation"
+        :aria-label="t('librefinance', 'Statement balance review')">
+        <h3>{{ t('librefinance', 'Statement balance review') }}</h3>
+        <form class="lf-filter-row" @submit.prevent="runReview">
+          <LfDateField id="lf-bank-review-cutoff" v-model="reviewCutoff" :label="t('librefinance', 'Cutoff')" />
+          <NcFilePicker id="lf-bank-review-ofx" :disabled="reviewing" variant="secondary"
+            :label="t('librefinance', 'Select {format} file', { format: 'OFX' }, { escape: false, sanitize: false })"
+            :accept="['.ofx','application/x-ofx']" @pick="pickReviewOfx" />
+          <span v-if="reviewOfxName" class="lf-muted">{{ reviewOfxName }}</span>
+          <NcButton v-if="reviewOfxName" variant="tertiary" type="button" @click="clearReviewOfx">{{ t('librefinance', 'Remove file') }}</NcButton>
+          <template v-if="!reviewOfx">
+            <NcTextField id="lf-bank-review-balance" v-model="reviewBalance" inputmode="numeric"
+              :label="t('librefinance', 'Statement balance (minor units)')" />
+            <LfDateField id="lf-bank-review-date" v-model="reviewStatementDate" :label="t('librefinance', 'Statement date')" />
+            <LfDateField id="lf-bank-review-from" v-model="reviewFrom" :label="t('librefinance', 'Coverage from')" />
+            <LfDateField id="lf-bank-review-through" v-model="reviewThrough" :label="t('librefinance', 'Coverage through')" />
+          </template>
+          <NcButton variant="secondary" type="submit" :disabled="!canReview">{{ t('librefinance', 'Review balance') }}</NcButton>
+        </form>
+        <NcNoteCard v-if="reviewError" id="lf-bank-review-error" type="error" role="alert">{{ reviewError }}</NcNoteCard>
+        <div v-if="review" id="lf-bank-review-result" role="status">
+          <NcNoteCard type="info">{{ t('librefinance', 'Not certified. This read-only diagnostic never posts an adjustment.') }}</NcNoteCard>
+          <dl class="lf-review-summary">
+            <dt>{{ t('librefinance', 'Account') }}</dt><dd>{{ bankName(review.accountId) }} · {{ review.currency }}</dd>
+            <dt>{{ t('librefinance', 'Cutoff') }}</dt><dd><time :datetime="review.cutoff">{{ formatLedgerDate(review.cutoff) }}</time></dd>
+            <dt>{{ t('librefinance', 'Status') }}</dt><dd id="lf-bank-review-status">{{ reviewStatusLabel }}</dd>
+            <dt>{{ t('librefinance', 'Statement balance') }}</dt><dd id="lf-bank-review-statement">{{ reviewMoney(review.statementBalanceMinor) }}</dd>
+            <dt>{{ t('librefinance', 'Ledger balance') }}</dt><dd id="lf-bank-review-ledger">{{ reviewMoney(review.ledgerBalanceMinor) }}</dd>
+            <dt>{{ t('librefinance', 'Statement-only evidence') }}</dt><dd>{{ reviewMoney(review.pendingStatementOnlyMinor) }}</dd>
+            <dt>{{ t('librefinance', 'Ledger-only evidence') }}</dt><dd>{{ reviewMoney(review.pendingLedgerOnlyMinor) }}</dd>
+            <dt>{{ t('librefinance', 'Unresolved difference') }}</dt><dd id="lf-bank-review-unresolved">{{ reviewMoney(review.unresolvedDifferenceMinor) }}</dd>
+            <dt>{{ t('librefinance', 'Reconciled movements') }}</dt><dd>{{ review.matched.count }}</dd>
+            <dt>{{ t('librefinance', 'Source') }}</dt>
+            <dd>{{ review.statementEvidence.sha256
+              ? t('librefinance', 'SHA-256 {hash}', { hash: review.statementEvidence.sha256.slice(0, 12) + '…' }, { escape: false, sanitize: false })
+              : t('librefinance', 'No statement evidence supplied') }}</dd>
+          </dl>
+          <p v-if="review.status==='unknown'" class="lf-muted">{{ t('librefinance', 'Statement coverage is missing or incomplete, so the difference is unknown.') }}</p>
+          <details v-if="review.pending.length" class="lf-finance-explanation">
+            <summary>{{ t('librefinance', 'Pending evidence ({count})', { count: review.pending.length }, { escape: false, sanitize: false }) }}</summary>
+            <ul>
+              <li v-for="item in review.pending" :key="item.id">
+                <time :datetime="item.date">{{ formatLedgerDate(item.date) }}</time> ·
+                {{ item.side==='statement_only' ? t('librefinance', 'On statement only') : t('librefinance', 'In ledger only') }} ·
+                {{ reviewMoney(item.amountMinor) }} · {{ t('librefinance', 'Pending') }}
+                <NcButton v-if="item.kind==='bank_transaction'" variant="tertiary" @click="openReviewItem(item)">{{ t('librefinance', 'Show pending movements') }}</NcButton>
+                <span v-else class="lf-muted">{{ t('librefinance', 'Journal entry #{id}', { id: item.journalId }, { escape: false, sanitize: false }) }}</span>
+              </li>
+            </ul>
+          </details>
+        </div>
+      </section>
       <p v-if="period.from || period.through" class="lf-muted">
         <span v-if="period.from">{{ t('librefinance', 'From') }}: <time :datetime="period.from">{{ formatLedgerDate(period.from) }}</time></span>
         <span v-if="period.from && period.through"> · </span>

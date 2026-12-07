@@ -30,7 +30,10 @@ uma operação tipada em `BankingController::exportOfx`: parâmetros
 `bankAccountId`, `from`, `through`, `correctionSourceId` e `requireVerified`,
 resposta 200 `application/x-ofx` (`DataDownloadResponse`, cabeçalhos
 `X-LibreFinance-Derived: true` e `X-LibreFinance-Source-Status`) e erros
-estáveis `LibreFinanceError`. A importação aceita `sourceFileId` e
+estáveis `LibreFinanceError`. O diagnóstico de saldo de extrato (`POST /spaces/{spaceId}/statement-balance`,
+`BankingController::statementBalance`, somente leitura, `bank.read`) retorna
+`LibreFinanceBankStatementBalance`, com valores desconhecidos como `null` e
+`certified` sempre falso. A importação aceita `sourceFileId` e
 `supersedesSourceId`; os tipos `LibreFinanceBankStatementSource`,
 `LibreFinanceBankTransaction` e `LibreFinanceBankImportResult` vêm de
 `lib/ResponseDefinitions.php`. Os JSONs são regenerados apenas pelo extrator.

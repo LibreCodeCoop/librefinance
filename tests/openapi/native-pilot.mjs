@@ -152,7 +152,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       [method.toUpperCase() + ' ' + path.replace(/^\/index\.php/, ''), item[method]]))
     .filter(([key]) => bankKeys.has(key)))
   const keyOf = route => route.request + ' ' + route.path
-  assert.equal(routes.length, 24)
+  assert.equal(routes.length, 25)
   assert.deepEqual([...operations.keys()].sort(), routes.map(keyOf).sort())
   {
     const key = exportRoute.request + ' ' + exportRoute.path
@@ -188,6 +188,11 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
         ['sourceFileId', false], ['supersedesSourceId', false]]],
     'librefinance.banking.match': ['200', ['401', '403', '404', '409', '422'], ['id', 'status', 'journalId'],
       [['spaceId', true], ['transactionId', true]], [['journalId', true]]],
+    'librefinance.banking.statementbalance': ['200', ['401', '403', '404', '422'],
+      ['accountId', 'cutoff', 'status', 'statementBalanceMinor', 'ledgerBalanceMinor', 'unresolvedDifferenceMinor',
+        'pending', 'certified', 'readOnly'],
+      [['spaceId', true]], [['bankAccountId', true], ['cutoff', true], ['ofx', false], ['statementBalanceMinor', false],
+        ['statementDate', false], ['periodFrom', false], ['periodThrough', false]]],
     'librefinance.report.profitloss': ['200', ['403', '404', '422'], ['from', 'through', 'revenueMinor', 'expenseMinor', 'resultMinor'],
       [['spaceId', true], ['from', true], ['through', true]], null],
     'librefinance.report.trialbalance': ['200', ['403', '404', '422'], ['through', 'accounts', 'nextAfterId'],
@@ -394,6 +399,36 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   }
   assert.equal(sourceAccount.properties.balanceReconciled.type, 'boolean')
   assert.equal(schemaOf('POST ' + base + 'imports/preview').properties.postingCreated.type, 'boolean')
+  // Statement balance diagnostic (#192): read-only, nullable unknowns, never certified.
+  const assertStatementBalance = specOperations => {
+    const operation = specOperations.get('POST ' + base + 'statement-balance')
+    assert(operation, 'statement-balance route')
+    const request = operation.requestBody.content['application/json'].schema
+    for (const field of ['bankAccountId', 'cutoff']) {
+      assert(request.required.includes(field), 'statement-balance requires ' + field)
+    }
+    for (const field of ['ofx', 'statementBalanceMinor', 'statementDate', 'periodFrom', 'periodThrough']) {
+      assert(request.properties[field] && !request.required.includes(field), 'statement-balance optional ' + field)
+    }
+    const result = operation.responses['200'].content['application/json'].schema
+    for (const field of ['statementBalanceMinor', 'ledgerBalanceMinor', 'unresolvedDifferenceMinor']) {
+      assert(result.properties[field] && result.required.includes(field), 'statement-balance ' + field)
+      assert.equal(result.properties[field].nullable, true, field + ' unknown is null, never zero')
+    }
+    for (const field of ['certified', 'readOnly', 'pending', 'sources', 'statementEvidence']) {
+      assert(result.properties[field] && result.required.includes(field), 'statement-balance ' + field)
+    }
+    assert.equal(result.properties.certified.type, 'boolean')
+  }
+  assertStatementBalance(operations)
+  const staleBalance = new Map(operations)
+  staleBalance.delete('POST ' + base + 'statement-balance')
+  assert.throws(() => assertStatementBalance(staleBalance), /statement-balance route/)
+  const staleBalanceShape = new Map(operations)
+  const staleBalanceOperation = structuredClone(operations.get('POST ' + base + 'statement-balance'))
+  delete staleBalanceOperation.responses['200'].content['application/json'].schema.properties.certified
+  staleBalanceShape.set('POST ' + base + 'statement-balance', staleBalanceOperation)
+  assert.throws(() => assertStatementBalance(staleBalanceShape), /statement-balance certified/)
   const preview = schemaOf('POST ' + base + 'imports/preview')
   const precision = preview.properties.currencyPrecision
   assert(preview.required.includes('currencyPrecision'))

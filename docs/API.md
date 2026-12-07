@@ -111,6 +111,30 @@ Preservação do original: `POST /spaces/{spaceId}/imports` aceita opcionalmente
 
 Decisão sobre o SHA-256 do original: o hash registrado na importação é **metadado do espaço de trabalho**, visível a quem tem `bank.read` (na listagem `sources` e no bloco de proveniência da exportação) enquanto o vínculo de evidência estiver ativo e com o mesmo hash. Ele é uma impressão digital, nunca os bytes, e a leitura bancária não verifica acesso nativo do usuário ao arquivo do Nextcloud; por isso um arquivo deixar de ser compartilhado não oculta o hash. Diferentemente, a leitura de metadados de `EvidenceService` (capacidade `evidence.read`) oculta o hash de quem não tem acesso nativo. Revogar o vínculo oculta o hash também no banking (`sha256: null`, `evidenceStatus: unavailable`) e bloqueia novas exportações (`source_unverified`). Os bytes só são obtidos pela API de evidências, com acesso nativo ao arquivo.
 
+### Diagnóstico do saldo do extrato (somente leitura)
+
+`POST /spaces/{spaceId}/statement-balance` compara a evidência explícita de
+saldo de extrato com o razão autorizado de **uma** conta bancária em um corte
+comum. Exige `bank.read`; nada é gravado, lançado, ajustado ou certificado.
+
+```json
+{"bankAccountId":1,"cutoff":"2026-11-30","statementBalanceMinor":123500,"statementDate":"2026-11-30","periodFrom":"2026-11-01","periodThrough":"2026-11-30"}
+```
+
+Informe `ofx` (texto OFX, exclusivo) ou o saldo explícito com `statementDate`;
+sem evidência o resultado é `status: "unknown"`. Valores são inteiros em
+unidades menores da moeda da conta. O saldo contábil soma somente os lançamentos
+**postados** (`status = posted`, como o razão geral) da própria conta com data efetiva até o corte (uma transferência interna conta
+uma única perna). Evidências pendentes vêm de `lfb_transactions` pendentes
+(`statement_only`) e de lançamentos do período não conciliados (`ledger_only`).
+Saldo ausente, data do extrato diferente do corte ou cobertura incompleta
+resultam em `unknown` (valores `null`, nunca zero) com `unknownReasons`.
+A resposta traz `statementEvidence.sha256` (proveniência por hash, sem
+persistir), `sources`, `matched`, `pending` para detalhamento,
+`certified: false` e `adjustment: null`. Erros: 403, 404 (conta de outro
+espaço ou não bancária) e 422 (`invalid_date`, `invalid_statement_evidence`,
+`invalid_statement_amount`). Não existe tabela de checkpoint durável nesta etapa.
+
 ### Prévia e confirmação da importação de extrato
 
 `POST /spaces/{spaceId}/imports/preview` recebe o mesmo arquivo e conta de
