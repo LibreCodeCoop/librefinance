@@ -134,6 +134,14 @@ Cache-Control: private, no-store, Content-Disposition: attachment e
 X-Content-Type-Options: nosniff; uma versao indisponivel ou referencia
 derivada retorna 409 evidence_unavailable.
 
+Preview (POST /evidence/preview) e confirm (POST /evidence/confirm) usam
+LibreFinanceEvidencePreview, LibreFinanceEvidenceConfirm e os itens
+LibreFinanceEvidencePreviewItem e LibreFinanceEvidenceConfirmItem. O preview
+e somente leitura e nunca devolve nome, caminho ou bytes; o confirm declara 409
+(evidence_stale_workspace, evidence_stale_revision) e 422
+(evidence_ambiguous_selection). Os tres artefatos OpenAPI sao regenerados
+pelo extrator oficial, nunca editados.
+
 O servidor aplica as regras de kind/derivativeId e do par
 subjectType/subjectId, inclusive 422 para combinacoes invalidas. O ID de
 arquivo e um inteiro JSON exato de 1 a 9223372036854775807; clientes

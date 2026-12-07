@@ -283,6 +283,24 @@ CSRF permanece ativa); o `download` explícito não exige esse cabeçalho:
   confirmado, o 201 traz apenas o núcleo redigido (`contractVersion`,
   `spaceId`, `evidenceId`, `state`, `status` `unavailable`, sem `fileId`,
   `versionId` nem `sha256`): o vínculo existe e não deve ser repetido.
+- `POST /evidence/preview` (`evidence.link`): pré-visualização em lote, sem
+  estado e somente leitura. Corpo `items`: de 1 a 50 pares explícitos
+  `fileId`, `subjectType`, `subjectId` (nunca nomes de arquivo). Cada
+  entrada é `ok`, `missing` (o ator não resolve o ID, qualquer que seja o
+  motivo), `ambiguous` (o mesmo `fileId` aparece mais de uma vez; nenhum par
+  é escolhido) ou `unavailable` (resolvido, mas sem uma versão exata
+  observável). Uma entrada `ok` traz `versionId`, `sha256` e
+  `expectedRevision` (`versionId:sha256`); a resposta traz
+  `workspaceRevision` (escopo e papel do ator) e `summary`. Nenhum nome,
+  caminho ou byte é devolvido. Sem `evidence.link`: 403; item inválido: 422.
+- `POST /evidence/confirm` (`evidence.link`): corpo `workspaceRevision` e
+  `items` com `expectedRevision`. Tudo é revalidado antes da primeira
+  gravação: `workspaceRevision` diferente retorna 409
+  `evidence_stale_workspace`; arquivo ilegível, 404 `file_not_found`; versão
+  ou hash alterados, 409 `evidence_stale_revision`; `fileId` repetido, 422
+  `evidence_ambiguous_selection`. Nesses casos nada é gravado. Cada par aceito
+  passa por `link` (mesmas verificações e auditoria) e a resposta 200 traz
+  `results` com `linked` ou `refused` e o código do erro por item.
 - `GET /evidence/{evidenceId}` (`evidence.read`): metadados limitados e
   `status` `available` ou `unavailable`; nunca o conteúdo. Custo: para
   manter a garantia byte a byte, cada leitura relê o arquivo até três vezes (16 MiB cada, no máximo 48 MiB;

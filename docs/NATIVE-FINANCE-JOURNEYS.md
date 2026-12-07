@@ -191,6 +191,35 @@ and data ownership. A group admin does not become a financial owner.
 Revocation, suspension and stale policy must cause a server denial on the
 next request; reload canonical state rather than retaining stale controls.
 
+### E. Evidence files on a movement
+
+```text
+Movimentações row  [Evidence files]
+  Dialog: Evidence files
+    Selected record: <movement description>
+    Note: selecting a file grants no financial or download permission
+    [Choose files from Files]      (native Nextcloud Files picker)
+    Preview table: file ID | status | version and SHA-256
+      Ready to link | Not found or not accessible | Ambiguous | Unavailable
+    [Cancel] [Link N accepted file(s)]
+    Linked table: file ID | version and SHA-256 | Original/Derived | Status
+      [Check status] [Revoke link]
+```
+
+The native Files picker returns file IDs; matching never uses names. The
+server previews each pair (`POST /evidence/preview`) and the actor confirms only
+the accepted entries (`POST /evidence/confirm`), which revalidates the workspace
+scope, native file access and the exact version and SHA-256 before linking. A
+changed file, changed workspace scope or lost permission refuses the whole
+batch, writes nothing and asks for a new review. Unavailable, revoked and
+denied states show no file name, path, link or bytes; the recorded original
+hash never changes when the file is later modified.
+
+Safe evidence linking: link only files you are authorized to use for the
+record; a share link or file ID alone is not permission; check the version and
+SHA-256 shown before confirming; after a file is replaced, link the new version
+explicitly instead of expecting the old reference to follow it.
+
 ## State and accessibility acceptance matrix for implementation
 
 | State | Required interaction |

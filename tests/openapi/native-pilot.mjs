@@ -682,7 +682,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   assert.deepEqual([...adminOperations.keys()].sort(), [...adminKeys].sort())
   for (const key of adminKeys) assert(!defaultOperations.has(key), key + ' stays out of the default scope')
   const operations = new Map([...defaultOperations, ...adminOperations])
-  assert.equal(routes.length, 93)
+  assert.equal(routes.length, 95)
   assert.deepEqual([...operations.keys()].sort(), routes.map(keyOf).sort())
   // Excluded, non-API route: the HTML page is never part of the specification.
   for (const spec of [native, admin]) {
@@ -742,6 +742,8 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     'librefinance.environment.recovergroup': ['200', conflict + ',423', environment, 'gid', 'reasonCode'],
     'librefinance.environment.provision': ['200', conflict + ',423', environment, 'environmentId', null],
     'librefinance.evidence.link': ['201', std, evidenceReference, 'spaceId', 'fileId,subjectType,subjectId,kind?,derivativeId?'],
+    'librefinance.evidence.preview': ['200', std, 'contractVersion,spaceId,workspaceRevision,summary,entries', 'spaceId', 'items'],
+    'librefinance.evidence.confirm': ['200', conflict, 'contractVersion,spaceId,results', 'spaceId', 'workspaceRevision,items'],
     'librefinance.evidence.read': ['200', std, evidenceReference, 'spaceId,evidenceId,subjectType?,subjectId?', null],
     'librefinance.evidence.revoke': ['200', std, evidenceReference, 'spaceId,evidenceId', null],
     'librefinance.evidence.download': ['200', conflict, null, 'spaceId,evidenceId,subjectType?,subjectId?', null],

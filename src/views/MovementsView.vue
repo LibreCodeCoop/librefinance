@@ -27,6 +27,7 @@ import CashPaymentDialog from '../components/CashPaymentDialog.vue'
 import StatementImportPreview from '../components/StatementImportPreview.vue'
 import { useStatementImportPreview } from '../composables/useStatementImportPreview.js'
 import CustomFieldsPanel from '../components/CustomFieldsPanel.vue'
+import EvidenceLinkPanel from '../components/EvidenceLinkPanel.vue'
 import { financeApi, financeError } from '../services/api.js'
 import { formatLedgerDate } from '../date.js'
 
@@ -347,6 +348,21 @@ function canPreviewRecurrence(row) {
     && Number.isSafeInteger(row.obligationId) && row.obligationId > 0
     && row.invoiceId === null && row.paidMinor === 0
 }
+
+// Evidence links use an explicit stable record identity (feed source and ID),
+// never a description or file name. The server enforces every capability.
+const evidenceRow = ref(null)
+const evidenceSubjectId = computed(() => evidenceRow.value
+  ? String(evidenceRow.value.source) + ':' + String(evidenceRow.value.sourceId) : '')
+function canLinkEvidence(row) {
+  return w.writable.value && /^[A-Za-z0-9][A-Za-z0-9_.-]{0,40}$/.test(String(row.source))
+    && /^[A-Za-z0-9][A-Za-z0-9_.-]{0,40}$/.test(String(row.sourceId))
+}
+function openEvidence(row) {
+  if (canLinkEvidence(row)) evidenceRow.value = row
+}
+// A workspace change closes the dialog and drops every selection and token.
+watch(() => w.activeId.value, () => { evidenceRow.value = null })
 
 const recurrenceRow = ref(null)
 const recurrenceLoading = ref(false)
@@ -830,6 +846,10 @@ const currency = row => w.money(row.amountMinor, row)
               <NcButton v-if="row.state==='pending' && canReviewBank && w.writable.value"
                 variant="tertiary" size="small"
                 @click="reviewStatement(row)">{{ t('librefinance', 'Review') }}</NcButton>
+              <NcButton v-if="canLinkEvidence(row)" variant="tertiary" size="small"
+                data-testid="evidence-open" @click="openEvidence(row)">
+                {{ t('librefinance', 'Evidence files') }}
+              </NcButton>
               <span v-if="row.state==='posted'" class="lf-muted">{{ t('librefinance', 'Recorded movement') }}</span>
             </td>
           </tr>
@@ -929,6 +949,15 @@ const currency = row => w.money(row.amountMinor, row)
           </NcButton>
         </div>
       </form>
+    </NcDialog>
+
+    <NcDialog :open="Boolean(evidenceRow)" size="large" content-classes="lf-finance-dialog-content"
+      :name="t('librefinance', 'Evidence files')"
+      @update:open="!$event && (evidenceRow = null)">
+      <EvidenceLinkPanel v-if="evidenceRow" :key="w.activeId.value + ':' + evidenceSubjectId"
+        :space-id="Number(w.activeId.value)" subject-type="movement"
+        :subject-id="evidenceSubjectId" :subject-label="evidenceRow.description"
+        :can-link="w.writable.value" :can-revoke="w.writable.value" />
     </NcDialog>
 
     <NcDialog :open="Boolean(recurrenceRow)" size="normal" content-classes="lf-finance-dialog-content"

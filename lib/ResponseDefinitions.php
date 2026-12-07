@@ -953,6 +953,60 @@ namespace OCA\LibreFinance;
  *     status: 'unavailable',
  * }
  *
+ * @psalm-type LibreFinanceEvidencePreviewItem = array{
+ *     fileId: int,
+ *     subjectType: string,
+ *     subjectId: string,
+ * }
+ *
+ * @psalm-type LibreFinanceEvidenceConfirmItem = array{
+ *     fileId: int,
+ *     subjectType: string,
+ *     subjectId: string,
+ *     expectedRevision: string,
+ * }
+ *
+ * @psalm-type LibreFinanceEvidencePreviewEntry = array{
+ *     index: int,
+ *     fileId: int,
+ *     subjectType: string,
+ *     subjectId: string,
+ *     status: 'ok'|'missing'|'ambiguous'|'unavailable',
+ *     versionId: ?string,
+ *     sha256: ?string,
+ *     expectedRevision: ?string,
+ * }
+ *
+ * @psalm-type LibreFinanceEvidencePreviewSummary = array{
+ *     ok: int,
+ *     missing: int,
+ *     ambiguous: int,
+ *     unavailable: int,
+ * }
+ *
+ * @psalm-type LibreFinanceEvidencePreview = array{
+ *     contractVersion: int,
+ *     spaceId: int,
+ *     workspaceRevision: string,
+ *     summary: LibreFinanceEvidencePreviewSummary,
+ *     entries: list<LibreFinanceEvidencePreviewEntry>,
+ * }
+ *
+ * @psalm-type LibreFinanceEvidenceConfirmResult = array{
+ *     fileId: int,
+ *     subjectType: string,
+ *     subjectId: string,
+ *     result: 'linked'|'refused',
+ *     error: ?string,
+ *     evidence: LibreFinanceEvidence|LibreFinanceEvidenceRedacted|null,
+ * }
+ *
+ * @psalm-type LibreFinanceEvidenceConfirm = array{
+ *     contractVersion: int,
+ *     spaceId: int,
+ *     results: list<LibreFinanceEvidenceConfirmResult>,
+ * }
+ *
  * @psalm-type LibreFinanceBankAccountLogo = array{
  *     accountId: int,
  *     logoVersion: ?int,

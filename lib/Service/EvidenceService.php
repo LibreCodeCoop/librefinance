@@ -55,7 +55,8 @@ final class EvidenceService {
      * @return array<string,mixed>
      */
     public function link(int $spaceId, int $fileId, string $subjectType, string $subjectId,
-        string $kind = EvidenceReference::ORIGINAL, ?string $derivativeId = null): array {
+        string $kind = EvidenceReference::ORIGINAL, ?string $derivativeId = null,
+        ?string $expectedRevision = null): array {
         $this->access->requireFinancialCapability($spaceId, 'evidence.link');
         $uid = $this->access->uid();
         // Validate the typed contract before touching the file.
@@ -88,6 +89,13 @@ final class EvidenceService {
             // An existing file beyond the limit (found while observing) is reported as such,
             // instead of as missing. Nothing has been written at this point.
             throw new DomainException($this->overLimit ? 'evidence_too_large' : 'file_not_found');
+        }
+        // A confirmed bulk item persists exactly the version and hash the operator approved:
+        // the observation that is about to be written must equal the expected revision, or
+        // the item is refused before any row exists.
+        if ($expectedRevision !== null
+            && !hash_equals($versionId . ':' . $sha256, $expectedRevision)) {
+            throw new DomainException('evidence_stale_revision');
         }
         $evidenceId = 'ev' . bin2hex(random_bytes(16));
         $reference = new EvidenceReference($spaceId, $evidenceId, $subjectType, $subjectId,
@@ -211,6 +219,154 @@ final class EvidenceService {
         return $accessible && $state === 'active'
             ? $this->view($row, $status)
             : $this->redacted($row, EvidenceReference::UNAVAILABLE);
+    }
+
+    /**
+     * Stateless, read-only bulk preview of explicit (file ID, subject) pairs. It requires
+     * evidence.link on the current workspace and native read access per file; nothing is
+     * written and no name, path or byte is ever returned. Each entry is classified ok, missing
+     * (the actor cannot resolve the ID, whatever the reason), ambiguous (the same file ID is
+     * listed more than once, so no pairing is chosen) or unavailable (resolved but not
+     * observable as one exact version). Matching is by explicit ID only, never by name.
+     *
+     * @param mixed $items list of {fileId, subjectType, subjectId}
+     * @return array<string,mixed>
+     */
+    public function preview(int $spaceId, mixed $items): array {
+        $role = $this->access->requireFinancialCapability($spaceId, 'evidence.link');
+        $uid = $this->access->uid();
+        $list = $this->bulkItems($items, false);
+        $counts = [];
+        foreach ($list as $item) {
+            $counts[$item['fileId']] = ($counts[$item['fileId']] ?? 0) + 1;
+        }
+        $entries = [];
+        $summary = ['ok' => 0, 'missing' => 0, 'ambiguous' => 0, 'unavailable' => 0];
+        foreach ($list as $index => $item) {
+            $entry = ['index' => $index, 'fileId' => $item['fileId'],
+                'subjectType' => $item['subjectType'], 'subjectId' => $item['subjectId'],
+                'status' => 'ok', 'versionId' => null, 'sha256' => null, 'expectedRevision' => null];
+            if ($counts[$item['fileId']] > 1) {
+                $entry['status'] = 'ambiguous';
+            } else {
+                $node = $this->file($uid, $item['fileId']);
+                if ($node === null) {
+                    $entry['status'] = 'missing';
+                } else {
+                    [$versionId, $sha256] = $this->observe($uid, $node);
+                    $grant = $versionId === null ? null : $this->downloadGrant($node);
+                    if ($versionId === null || $sha256 === null || $grant === null) {
+                        $entry['status'] = 'unavailable';
+                    } else {
+                        $entry['versionId'] = $versionId;
+                        $entry['sha256'] = $sha256;
+                        $entry['expectedRevision'] = $versionId . ':' . $sha256;
+                    }
+                }
+            }
+            $summary[$entry['status']]++;
+            $entries[] = $entry;
+        }
+        // The grant is checked again after the storage work: no preview outlives it.
+        $role = $this->access->requireFinancialCapability($spaceId, 'evidence.link');
+        return ['contractVersion' => EvidenceReference::CONTRACT_VERSION, 'spaceId' => $spaceId,
+            'workspaceRevision' => $this->workspaceRevision($spaceId, $role),
+            'summary' => $summary, 'entries' => $entries];
+    }
+
+    /**
+     * Confirm exact accepted links of a previewed batch. Everything is revalidated before the
+     * first write: the workspace revision (scope and role), native access to each file and the
+     * expected version and hash; any stale or missing item refuses the whole batch with a typed
+     * error and writes nothing. Each accepted pair then goes through link() itself.
+     *
+     * @param mixed $items list of {fileId, subjectType, subjectId, expectedRevision}
+     * @return array<string,mixed>
+     */
+    public function confirm(int $spaceId, string $workspaceRevision, mixed $items): array {
+        $role = $this->access->requireFinancialCapability($spaceId, 'evidence.link');
+        $uid = $this->access->uid();
+        if (!hash_equals($this->workspaceRevision($spaceId, $role), $workspaceRevision)) {
+            throw new DomainException('evidence_stale_workspace');
+        }
+        $list = $this->bulkItems($items, true);
+        $seen = [];
+        foreach ($list as $item) {
+            if (isset($seen[$item['fileId']])) {
+                throw new DomainException('evidence_ambiguous_selection');
+            }
+            $seen[$item['fileId']] = true;
+        }
+        foreach ($list as $item) {
+            $node = $this->file($uid, $item['fileId']);
+            if ($node === null) {
+                throw new DomainException('file_not_found');
+            }
+            [$versionId, $sha256] = $this->observe($uid, $node);
+            if ($versionId === null || $sha256 === null
+                || !hash_equals($versionId . ':' . $sha256, (string)$item['expectedRevision'])) {
+                throw new DomainException('evidence_stale_revision');
+            }
+        }
+        $this->access->requireFinancialCapability($spaceId, 'evidence.link');
+        $results = [];
+        foreach ($list as $item) {
+            try {
+                $evidence = $this->link($spaceId, $item['fileId'], $item['subjectType'], $item['subjectId'],
+                    EvidenceReference::ORIGINAL, null, $item['expectedRevision']);
+                $results[] = ['fileId' => $item['fileId'], 'subjectType' => $item['subjectType'],
+                    'subjectId' => $item['subjectId'], 'result' => 'linked', 'error' => null,
+                    'evidence' => $evidence];
+            } catch (DomainException $e) {
+                $results[] = ['fileId' => $item['fileId'], 'subjectType' => $item['subjectType'],
+                    'subjectId' => $item['subjectId'], 'result' => 'refused',
+                    'error' => $e->getMessage(), 'evidence' => null];
+            }
+        }
+        return ['contractVersion' => EvidenceReference::CONTRACT_VERSION, 'spaceId' => $spaceId,
+            'results' => $results];
+    }
+
+    /**
+     * Workspace scope token: it changes when the workspace or the actor's role in it changes,
+     * so a confirmation prepared under another scope is refused. No persistence is involved.
+     */
+    private function workspaceRevision(int $spaceId, string $role): string {
+        return 'w' . substr(hash('sha256', $spaceId . '|' . $role), 0, 24);
+    }
+
+    /**
+     * @return list<array{fileId:int,subjectType:string,subjectId:string,expectedRevision:?string}>
+     */
+    private function bulkItems(mixed $items, bool $withRevision): array {
+        if (!is_array($items) || $items === [] || count($items) > 50 || !array_is_list($items)) {
+            throw new DomainException('invalid_evidence_reference');
+        }
+        $keys = ['fileId', 'subjectType', 'subjectId'];
+        if ($withRevision) {
+            $keys[] = 'expectedRevision';
+        }
+        $out = [];
+        foreach ($items as $item) {
+            if (!is_array($item) || array_diff(array_keys($item), $keys) !== []
+                || !is_int($item['fileId'] ?? null) || $item['fileId'] < 1
+                || !is_string($item['subjectType'] ?? null) || !is_string($item['subjectId'] ?? null)
+                || preg_match(self::TOKEN, $item['subjectType']) !== 1
+                || preg_match(self::TOKEN, $item['subjectId']) !== 1) {
+                throw new DomainException('invalid_evidence_reference');
+            }
+            $revision = null;
+            if ($withRevision) {
+                $revision = $item['expectedRevision'] ?? null;
+                if (!is_string($revision)
+                    || preg_match('/^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}:[0-9a-f]{64}$/D', $revision) !== 1) {
+                    throw new DomainException('invalid_evidence_reference');
+                }
+            }
+            $out[] = ['fileId' => $item['fileId'], 'subjectType' => $item['subjectType'],
+                'subjectId' => $item['subjectId'], 'expectedRevision' => $revision];
+        }
+        return $out;
     }
 
     /**

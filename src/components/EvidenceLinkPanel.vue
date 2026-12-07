@@ -1,0 +1,293 @@
+<!--
+SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
+SPDX-License-Identifier: AGPL-3.0-or-later
+-->
+<script setup>
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { t } from '@nextcloud/l10n'
+import { getFilePickerBuilder } from '@nextcloud/dialogs'
+import NcButton from '@nextcloud/vue/components/NcButton'
+import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
+import NcLoadingIcon from '@nextcloud/vue/components/NcLoadingIcon'
+import EvidenceBulkPreview from './EvidenceBulkPreview.vue'
+import {
+  confirmEvidenceLinks, evidenceErrorCode, financeError, previewEvidenceLinks,
+  readEvidence, revokeEvidence,
+} from '../services/api.js'
+
+// Links existing Nextcloud files to ONE explicit record. Files are chosen with
+// the native Files picker and identified only by their numeric file ID; the
+// server decides permission, availability and the exact observed version.
+// Selecting a file never grants financial or download permission.
+const props = defineProps({
+  spaceId: { type: Number, required: true },
+  subjectType: { type: String, required: true },
+  subjectId: { type: String, required: true },
+  subjectLabel: { type: String, default: '' },
+  canLink: { type: Boolean, default: false },
+  canRevoke: { type: Boolean, default: false },
+})
+
+const selectedIds = ref([])
+const preview = ref(null)
+const linked = ref([])
+const phase = ref('idle') // idle | previewing | review | confirming
+const error = ref('')
+const notice = ref('')
+const staleKind = ref('')
+let generation = 0
+
+function reset(keepLinked = false) {
+  ++generation
+  selectedIds.value = []
+  preview.value = null
+  phase.value = 'idle'
+  error.value = ''
+  notice.value = ''
+  staleKind.value = ''
+  if (!keepLinked) linked.value = []
+}
+// A different workspace or record invalidates every selection, preview and token.
+watch(() => [props.spaceId, props.subjectType, props.subjectId], () => reset())
+onBeforeUnmount(() => { ++generation })
+
+const busy = computed(() => phase.value === 'previewing' || phase.value === 'confirming')
+const items = computed(() => selectedIds.value.map(fileId => ({
+  fileId, subjectType: props.subjectType, subjectId: props.subjectId,
+})))
+
+function failureMessage(cause) {
+  switch (evidenceErrorCode(cause)) {
+    case 'evidence_stale_workspace':
+      return t('librefinance', 'The workspace or your permissions changed. Nothing was linked; review the files again.')
+    case 'evidence_stale_revision':
+      return t('librefinance', 'A selected file changed since the preview. Nothing was linked; review the files again.')
+    case 'evidence_ambiguous_selection':
+      return t('librefinance', 'The selection is ambiguous. Nothing was linked.')
+    case 'file_not_found':
+      return t('librefinance', 'A selected file is no longer available to you. Nothing was linked.')
+    case 'evidence_too_large':
+      return t('librefinance', 'A selected file is too large to be used as evidence.')
+    default:
+      return financeError(cause)
+  }
+}
+function handleFailure(cause) {
+  const code = evidenceErrorCode(cause)
+  staleKind.value = ['evidence_stale_workspace', 'evidence_stale_revision', 'file_not_found'].includes(code)
+    ? 'stale' : ''
+  error.value = failureMessage(cause)
+  const status = Number(cause?.response?.status)
+  if ([401, 403].includes(status)) {
+    // Permission loss: discard everything that could disclose file details.
+    preview.value = null
+    selectedIds.value = []
+    linked.value = []
+    phase.value = 'idle'
+    return
+  }
+  // A stale token is never reused: the preview is dropped so the actor reviews again.
+  if (staleKind.value) preview.value = null
+  phase.value = selectedIds.value.length && staleKind.value ? 'idle' : (preview.value ? 'review' : 'idle')
+}
+
+function pickFiles() {
+  return new Promise(resolve => {
+    try {
+      const picker = getFilePickerBuilder(t('librefinance', 'Select files as evidence'))
+        .setMultiSelect(true)
+        .addButton({
+          label: t('librefinance', 'Use selected files'),
+          variant: 'primary',
+          callback: nodes => resolve(nodes),
+        })
+        .build()
+      // A closed picker rejects; selection is then simply cancelled.
+      picker.pick().then(() => resolve(null), () => resolve(null))
+    } catch {
+      resolve(null)
+    }
+  })
+}
+
+async function choose() {
+  if (busy.value || !props.canLink) return
+  error.value = ''
+  notice.value = ''
+  const nodes = await pickFiles()
+  if (!nodes || !nodes.length) {
+    notice.value = t('librefinance', 'No file was selected. Nothing was linked.')
+    return
+  }
+  // Only the actual native node identity is used, never a name.
+  const ids = nodes
+    .filter(node => node && node.type !== 'folder')
+    .map(node => Number(node.fileid))
+    .filter(id => Number.isSafeInteger(id) && id > 0)
+  if (!ids.length) {
+    error.value = t('librefinance', 'The selection has no file that can be linked.')
+    return
+  }
+  selectedIds.value = [...selectedIds.value, ...ids].slice(0, 50)
+  preview.value = null
+  await review()
+}
+
+async function review() {
+  if (busy.value || !selectedIds.value.length) return
+  const token = ++generation
+  const spaceId = props.spaceId
+  error.value = ''
+  staleKind.value = ''
+  phase.value = 'previewing'
+  try {
+    const result = await previewEvidenceLinks(spaceId, items.value)
+    if (token !== generation || spaceId !== props.spaceId) return
+    preview.value = result
+    phase.value = 'review'
+  } catch (cause) {
+    if (token !== generation || spaceId !== props.spaceId) return
+    handleFailure(cause)
+  }
+}
+
+async function confirm(accepted) {
+  if (busy.value || !preview.value || !accepted.length) return
+  const token = ++generation
+  const spaceId = props.spaceId
+  const revision = preview.value.workspaceRevision
+  error.value = ''
+  phase.value = 'confirming'
+  try {
+    const result = await confirmEvidenceLinks(spaceId, revision, accepted)
+    if (token !== generation || spaceId !== props.spaceId) return
+    const done = (result.results || []).filter(row => row.result === 'linked' && row.evidence)
+    linked.value = [...linked.value, ...done.map(row => ({ ...row.evidence, checked: '' }))]
+    const refused = (result.results || []).length - done.length
+    notice.value = refused
+      ? t('librefinance', '{linked} linked, {refused} refused by the server.', { linked: done.length, refused }, { escape: false, sanitize: false })
+      : t('librefinance', '{linked} file(s) linked as immutable evidence.', { linked: done.length }, { escape: false, sanitize: false })
+    selectedIds.value = []
+    preview.value = null
+    phase.value = 'idle'
+  } catch (cause) {
+    if (token !== generation || spaceId !== props.spaceId) return
+    handleFailure(cause)
+  }
+}
+
+function cancel() {
+  reset(true)
+  notice.value = t('librefinance', 'Cancelled. Nothing was linked.')
+}
+
+function kindLabel(evidence) {
+  if (!evidence.kind) return '—'
+  return evidence.kind === 'derivative'
+    ? t('librefinance', 'Derived version')
+    : t('librefinance', 'Original version')
+}
+function stateLabel(evidence) {
+  if (evidence.state === 'revoked') return t('librefinance', 'Revoked')
+  if (evidence.status === 'available') return t('librefinance', 'Available')
+  return t('librefinance', 'Unavailable')
+}
+
+async function refresh(index) {
+  const current = linked.value[index]
+  if (!current || busy.value) return
+  const spaceId = props.spaceId
+  error.value = ''
+  try {
+    const fresh = await readEvidence(spaceId, current.evidenceId)
+    if (spaceId !== props.spaceId) return
+    // The original hash recorded at link time is kept; a redacted answer drops details.
+    const next = [...linked.value]
+    next[index] = fresh.sha256
+      ? { ...fresh, checked: 'ok' }
+      : { evidenceId: fresh.evidenceId, state: fresh.state, status: 'unavailable', checked: 'redacted' }
+    linked.value = next
+  } catch (cause) {
+    if (spaceId === props.spaceId) error.value = failureMessage(cause)
+  }
+}
+async function revoke(index) {
+  const current = linked.value[index]
+  if (!current || busy.value || !props.canRevoke) return
+  const spaceId = props.spaceId
+  error.value = ''
+  try {
+    await revokeEvidence(spaceId, current.evidenceId)
+    if (spaceId !== props.spaceId) return
+    const next = [...linked.value]
+    next[index] = { evidenceId: current.evidenceId, state: 'revoked', status: 'unavailable', checked: 'redacted' }
+    linked.value = next
+  } catch (cause) {
+    if (spaceId === props.spaceId) error.value = failureMessage(cause)
+  }
+}
+</script>
+
+<template>
+  <section class="lf-evidence-panel" data-testid="evidence-panel"
+    :aria-label="t('librefinance', 'Evidence files')">
+    <p v-if="subjectLabel"><strong>{{ t('librefinance', 'Selected record') }}:</strong>
+      <span data-testid="evidence-subject">{{ subjectLabel }}</span></p>
+    <NcNoteCard type="info">
+      {{ t('librefinance', 'Selecting a file in Files does not grant financial or download permission. Only files you can already read are linked; the exact version and its SHA-256 are recorded and never change. Link only files that you are authorized to use as evidence for this record.') }}
+    </NcNoteCard>
+    <NcNoteCard v-if="!canLink" type="warning" role="status">
+      {{ t('librefinance', 'You do not have permission to link evidence in this workspace.') }}
+    </NcNoteCard>
+    <NcNoteCard v-if="error" type="error" role="alert" data-testid="evidence-error">{{ error }}</NcNoteCard>
+    <NcNoteCard v-if="notice" type="success" role="status" data-testid="evidence-notice">{{ notice }}</NcNoteCard>
+
+    <div v-if="canLink" class="lf-form-actions">
+      <NcButton variant="secondary" type="button" data-testid="evidence-pick"
+        :disabled="busy" @click="choose">
+        {{ t('librefinance', 'Choose files from Files') }}
+      </NcButton>
+      <NcButton v-if="selectedIds.length && !preview && phase === 'idle'" variant="tertiary"
+        type="button" data-testid="evidence-retry" @click="review">
+        {{ staleKind ? t('librefinance', 'Review again') : t('librefinance', 'Retry') }}
+      </NcButton>
+    </div>
+    <p v-if="phase === 'previewing' || phase === 'confirming'" role="status">
+      <NcLoadingIcon :size="20" />
+      {{ phase === 'previewing' ? t('librefinance', 'Checking files…') : t('librefinance', 'Linking files…') }}
+    </p>
+
+    <EvidenceBulkPreview v-if="preview" :preview="preview" :subject-label="subjectLabel"
+      :busy="busy" @confirm="confirm" @cancel="cancel" />
+
+    <div v-if="linked.length" class="lf-table-scroll">
+      <table class="lf-data-table" data-testid="evidence-linked">
+        <thead><tr>
+          <th scope="col">{{ t('librefinance', 'File ID') }}</th>
+          <th scope="col">{{ t('librefinance', 'Version and SHA-256') }}</th>
+          <th scope="col">{{ t('librefinance', 'Kind') }}</th>
+          <th scope="col">{{ t('librefinance', 'Status') }}</th>
+          <th scope="col">{{ t('librefinance', 'Actions') }}</th>
+        </tr></thead>
+        <tbody>
+          <tr v-for="(item, index) in linked" :key="item.evidenceId" data-testid="evidence-linked-row">
+            <td>{{ item.fileId ?? '—' }}</td>
+            <td>
+              <template v-if="item.sha256"><code>{{ item.versionId }}</code><br><code>{{ item.sha256 }}</code></template>
+              <span v-else class="lf-muted">{{ t('librefinance', 'Details hidden: you no longer have access to this file.') }}</span>
+            </td>
+            <td>{{ kindLabel(item) }}</td>
+            <td data-testid="evidence-state">{{ stateLabel(item) }}</td>
+            <td class="lf-row-actions">
+              <NcButton variant="tertiary" size="small" @click="refresh(index)">
+                {{ t('librefinance', 'Check status') }}
+              </NcButton>
+              <NcButton v-if="canRevoke && item.state !== 'revoked'" variant="tertiary" size="small"
+                @click="revoke(index)">{{ t('librefinance', 'Revoke link') }}</NcButton>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+</template>

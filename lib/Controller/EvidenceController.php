@@ -37,6 +37,10 @@ use OCP\IRequest;
  * @psalm-import-type LibreFinanceEvidence from ResponseDefinitions
  * @psalm-import-type LibreFinanceEvidenceRevoked from ResponseDefinitions
  * @psalm-import-type LibreFinanceEvidenceRedacted from ResponseDefinitions
+ * @psalm-import-type LibreFinanceEvidencePreviewItem from ResponseDefinitions
+ * @psalm-import-type LibreFinanceEvidenceConfirmItem from ResponseDefinitions
+ * @psalm-import-type LibreFinanceEvidencePreview from ResponseDefinitions
+ * @psalm-import-type LibreFinanceEvidenceConfirm from ResponseDefinitions
  */
 final class EvidenceController extends ApiController {
     public function __construct(string $appName, IRequest $request,
@@ -144,6 +148,57 @@ final class EvidenceController extends ApiController {
         // A missing subject is rejected by the service as an empty token.
         return $this->run(fn(): array => $this->evidence->link($spaceId, (int)$raw,
             $subjectType ?? '', $subjectId ?? '', $kind, $derivativeId), Http::STATUS_CREATED);
+    }
+
+    /**
+     * Preview a bulk link of explicit file IDs without writing anything
+     *
+     * @param int $spaceId Workspace identifier
+     * @param list<LibreFinanceEvidencePreviewItem> $items One to 50 explicit pairs of a Nextcloud file ID and a subject; matching never uses file names
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceEvidencePreview, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED, LibreFinanceFrameworkMessage|LibreFinanceError, array{}>|JSONResponse<Http::STATUS_FORBIDDEN, LibreFinanceFrameworkMessage|LibreFinanceError, array{}>|JSONResponse<Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Each entry is ok, missing, ambiguous or unavailable, with the expected-revision token (version and SHA-256) of an ok entry and the workspace revision; no file name, path or content is ever returned
+     * 401: Authentication required; for JSON clients an unauthenticated request is rejected by the Nextcloud security middleware before the action runs, with the framework's JSON `message` rather than the LibreFinanceError `error` field. An unauthenticated HTML client (Accept: text/html) is redirected to login instead
+     * 403: Capability evidence.link denied
+     * 404: Workspace not found
+     * 422: Invalid request
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'POST', url: '/api/evidence/v1/spaces/{spaceId}/evidence/preview')]
+    public function preview($spaceId, $items): JSONResponse {
+        if (($bad = $this->malformedSpace($spaceId)) !== null) {
+            return $bad;
+        }
+        return $this->run(fn(): array => $this->evidence->preview($spaceId, $items));
+    }
+
+    /**
+     * Confirm the exact accepted links of a previewed bulk request
+     *
+     * @param int $spaceId Workspace identifier
+     * @param string $workspaceRevision Workspace revision returned by the preview
+     * @param list<LibreFinanceEvidenceConfirmItem> $items Accepted pairs with the expected-revision token of the preview
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceEvidenceConfirm, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED, LibreFinanceFrameworkMessage|LibreFinanceError, array{}>|JSONResponse<Http::STATUS_FORBIDDEN, LibreFinanceFrameworkMessage|LibreFinanceError, array{}>|JSONResponse<Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Per-item result; every accepted pair was revalidated and linked through the link operation
+     * 401: Authentication required; for JSON clients an unauthenticated request is rejected by the Nextcloud security middleware before the action runs, with the framework's JSON `message` rather than the LibreFinanceError `error` field. An unauthenticated HTML client (Accept: text/html) is redirected to login instead
+     * 403: Capability evidence.link denied
+     * 404: Workspace or a file not found or not readable; nothing was linked
+     * 409: Stale workspace revision or changed file version (evidence_stale_workspace, evidence_stale_revision); nothing was linked
+     * 422: Invalid request or ambiguous selection
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'POST', url: '/api/evidence/v1/spaces/{spaceId}/evidence/confirm')]
+    public function confirm($spaceId, $workspaceRevision, $items): JSONResponse {
+        if (($bad = $this->malformedSpace($spaceId)) !== null) {
+            return $bad;
+        }
+        if (!is_string($workspaceRevision)) {
+            return $this->failure(new DomainException('invalid_request'));
+        }
+        return $this->run(fn(): array => $this->evidence->confirm($spaceId, $workspaceRevision, $items));
     }
 
     /**
@@ -546,12 +601,13 @@ final class EvidenceController extends ApiController {
             'authentication_required' => Http::STATUS_UNAUTHORIZED,
             'permission_denied' => Http::STATUS_FORBIDDEN,
             'space_not_found', 'evidence_not_found', 'file_not_found' => Http::STATUS_NOT_FOUND,
-            'evidence_unavailable' => Http::STATUS_CONFLICT,
+            'evidence_unavailable', 'evidence_stale_revision',
+            'evidence_stale_workspace' => Http::STATUS_CONFLICT,
             default => Http::STATUS_UNPROCESSABLE_ENTITY,
         };
         if ($status === Http::STATUS_UNPROCESSABLE_ENTITY
             && !in_array($code, ['invalid_evidence_reference', 'invalid_evidence_hash',
-                'invalid_evidence_kind', 'evidence_too_large'], true)) {
+                'invalid_evidence_kind', 'evidence_too_large', 'evidence_ambiguous_selection'], true)) {
             $code = 'invalid_request';
         }
         return new JSONResponse(['error' => $code], $status);

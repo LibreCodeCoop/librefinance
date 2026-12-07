@@ -1090,6 +1090,76 @@ $t->check('earlier-mtime evidence stays available on read',$a,'GET',$evApi.'/'.$
     static fn(array $v):bool=>$v['status']==='available');
 $earlier=$t->requestImage($a,$evApi.'/'.$ev5['evidenceId'].'/download');
 $t->record('earlier-mtime evidence downloads exact bytes',$earlier['code']===200&&$earlier['body']===$bytes5,'HTTP '.$earlier['code']);
+// ---- Bulk preview and confirm (issue #201): stateless preview, revalidating confirm ----
+$prevApi=$evApi.'/preview';
+$confApi=$evApi.'/confirm';
+$bulkSubject='bulk-'.$tag;
+$noNames=static fn(string $json):bool=>!str_contains($json,$fileName)&&!str_contains($json,$bytes5)
+    &&!str_contains($json,'"name"')&&!str_contains($json,'"path"')&&!str_contains($json,'"content"');
+$prev=$t->check('preview classifies an exact explicit file ID as ok',$a,'POST',$prevApi,
+    ['items'=>[['fileId'=>$oldFileId,'subjectType'=>'commercial.invoice','subjectId'=>$bulkSubject],
+        ['fileId'=>$oldFileId+9000000,'subjectType'=>'commercial.invoice','subjectId'=>'missing-'.$tag]]],200,
+    static fn(array $v):bool=>$v['summary']===['ok'=>1,'missing'=>1,'ambiguous'=>0,'unavailable'=>0]
+        &&$v['entries'][0]['status']==='ok'&&$v['entries'][0]['sha256']===hash('sha256',$bytes5)
+        &&$v['entries'][0]['expectedRevision']===$v['entries'][0]['versionId'].':'.$v['entries'][0]['sha256']
+        &&$v['entries'][1]['status']==='missing'&&$v['entries'][1]['expectedRevision']===null
+        &&is_string($v['workspaceRevision'])&&(int)$v['spaceId']===$evId&&$noNames(json_encode($v)));
+$t->check('preview never resolves an ambiguous repeated file ID',$a,'POST',$prevApi,
+    ['items'=>[['fileId'=>$oldFileId,'subjectType'=>'commercial.invoice','subjectId'=>'amb-a-'.$tag],
+        ['fileId'=>$oldFileId,'subjectType'=>'commercial.invoice','subjectId'=>'amb-b-'.$tag]]],200,
+    static fn(array $v):bool=>$v['summary']['ambiguous']===2&&$v['summary']['ok']===0
+        &&$v['entries'][0]['sha256']===null&&$v['entries'][1]['expectedRevision']===null);
+$t->check('preview writes nothing: the bulk subject has no reference yet',$a,'GET',
+    $evApi.'/'.$ev5['evidenceId'].'?subjectType=commercial.invoice&subjectId='.$bulkSubject,null,200,
+    static fn(array $v):bool=>$v['status']==='unavailable');
+$bPrev=$t->check('operator without native file access previews the file as missing',$b,'POST',$prevApi,
+    ['items'=>[['fileId'=>$oldFileId,'subjectType'=>'commercial.invoice','subjectId'=>$bulkSubject]]],200,
+    static fn(array $v):bool=>$v['summary']['missing']===1&&$v['entries'][0]['versionId']===null
+        &&$v['entries'][0]['sha256']===null&&$noNames(json_encode($v)));
+$t->check('a non-member of another workspace cannot preview there',$b,'POST',$otherApi.'/preview',
+    ['items'=>[['fileId'=>$oldFileId,'subjectType'=>'commercial.invoice','subjectId'=>$bulkSubject]]],404,
+    static fn(array $v):bool=>($v['error']??null)==='space_not_found');
+$t->check('preview rejects an empty list',$a,'POST',$prevApi,['items'=>[]],422,
+    static fn(array $v):bool=>($v['error']??null)==='invalid_evidence_reference');
+$t->check('preview rejects an unknown member',$a,'POST',$prevApi,
+    ['items'=>[['fileId'=>$oldFileId,'subjectType'=>'commercial.invoice','subjectId'=>$bulkSubject,'name'=>'x']]],422,
+    static fn(array $v):bool=>($v['error']??null)==='invalid_evidence_reference');
+$t->check('preview rejects a non-positive file ID',$a,'POST',$prevApi,
+    ['items'=>[['fileId'=>0,'subjectType'=>'commercial.invoice','subjectId'=>$bulkSubject]]],422);
+$t->check('malformed workspace cannot preview',$a,'POST','/evidence/v1/spaces/'.$evId.'abc/evidence/preview',
+    ['items'=>[['fileId'=>$oldFileId,'subjectType'=>'commercial.invoice','subjectId'=>$bulkSubject]]],404,
+    static fn(array $v):bool=>($v['error']??null)==='space_not_found');
+$entry=$prev['entries'][0];
+$confirmItem=['fileId'=>$oldFileId,'subjectType'=>'commercial.invoice','subjectId'=>$bulkSubject,
+    'expectedRevision'=>$entry['expectedRevision']];
+$t->check('confirm refuses a stale workspace revision and writes nothing',$a,'POST',$confApi,
+    ['workspaceRevision'=>'wstale','items'=>[$confirmItem]],409,
+    static fn(array $v):bool=>($v['error']??null)==='evidence_stale_workspace');
+$t->check('confirm refuses a changed expected revision and writes nothing',$a,'POST',$confApi,
+    ['workspaceRevision'=>$prev['workspaceRevision'],
+        'items'=>[['expectedRevision'=>$entry['versionId'].':'.str_repeat('0',64)]+$confirmItem]],409,
+    static fn(array $v):bool=>($v['error']??null)==='evidence_stale_revision');
+// The workspace token is scoped to the caller's role: B must present the token of B's own preview.
+$t->check('a token issued to another actor is a stale workspace scope for B',$b,'POST',$confApi,
+    ['workspaceRevision'=>$prev['workspaceRevision'],'items'=>[$confirmItem]],409,
+    static fn(array $v):bool=>($v['error']??null)==='evidence_stale_workspace');
+$t->check('confirm refuses an unreadable file',$b,'POST',$confApi,
+    ['workspaceRevision'=>$bPrev['workspaceRevision'],'items'=>[$confirmItem]],404,
+    static fn(array $v):bool=>($v['error']??null)==='file_not_found');
+$t->check('confirm refuses a repeated file ID',$a,'POST',$confApi,
+    ['workspaceRevision'=>$prev['workspaceRevision'],'items'=>[$confirmItem,$confirmItem]],422,
+    static fn(array $v):bool=>($v['error']??null)==='evidence_ambiguous_selection');
+$t->check('confirm requires the expected revision token',$a,'POST',$confApi,
+    ['workspaceRevision'=>$prev['workspaceRevision'],'items'=>[array_diff_key($confirmItem,['expectedRevision'=>1])]],422);
+$t->check('nothing was linked by the refused confirmations',$a,'GET',
+    $evApi.'/'.$ev5['evidenceId'].'?subjectType=commercial.invoice&subjectId='.$bulkSubject,null,200,
+    static fn(array $v):bool=>$v['status']==='unavailable');
+$t->check('confirm links exactly the accepted pair through link()',$a,'POST',$confApi,
+    ['workspaceRevision'=>$prev['workspaceRevision'],'items'=>[$confirmItem]],200,
+    static fn(array $v):bool=>count($v['results'])===1&&$v['results'][0]['result']==='linked'
+        &&$v['results'][0]['evidence']['sha256']===hash('sha256',$bytes5)
+        &&$v['results'][0]['evidence']['subjectId']===$bulkSubject
+        &&$v['results'][0]['evidence']['versionId']===$entry['versionId']);
 // Evidence is additive: financial records created before it remain intact and readable.
 $t->check('pre-existing financial records are untouched by evidence',$a,'GET',$base.'/companies',null,200,
     static fn(array $v):bool=>count($v['companies']??[])===1&&(int)$v['companies'][0]['id']===$id);

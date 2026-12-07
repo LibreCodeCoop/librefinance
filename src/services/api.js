@@ -68,6 +68,48 @@ export async function financeApi(app, spaceId, route, method = 'GET', data) {
   return requestFinancialWorkspace(spaceId, generateUrl(base), method, data)
 }
 
+function evidenceBase(spaceId) {
+  if (!Number.isSafeInteger(Number(spaceId)) || Number(spaceId) < 1) {
+    throw new Error(invalidRequestMessage())
+  }
+  return generateUrl('/apps/librefinance/api/evidence/v1/spaces/' + Number(spaceId) + '/evidence')
+}
+
+/** Read-only bulk preview of explicit file IDs; items are {fileId, subjectType, subjectId}. */
+export function previewEvidenceLinks(spaceId, items) {
+  return requestFinancialWorkspace(spaceId, evidenceBase(spaceId) + '/preview', 'POST', { items })
+}
+
+/** Confirm exactly the accepted preview entries; items add expectedRevision. */
+export function confirmEvidenceLinks(spaceId, workspaceRevision, items) {
+  return requestFinancialWorkspace(spaceId, evidenceBase(spaceId) + '/confirm', 'POST',
+    { workspaceRevision, items })
+}
+
+/** Link one file ID as original evidence of one explicit subject. */
+export function linkEvidence(spaceId, fileId, subjectType, subjectId) {
+  return requestFinancialWorkspace(spaceId, evidenceBase(spaceId), 'POST',
+    { fileId, subjectType, subjectId })
+}
+
+/** Read the bounded metadata and status of one evidence reference (never content). */
+export function readEvidence(spaceId, evidenceId) {
+  return requestFinancialWorkspace(spaceId, evidenceBase(spaceId) + '/' + encodeURIComponent(evidenceId), 'GET')
+}
+
+/** Revoke an evidence reference; it stays recorded as unavailable. */
+export function revokeEvidence(spaceId, evidenceId) {
+  return requestFinancialWorkspace(spaceId, evidenceBase(spaceId) + '/' + encodeURIComponent(evidenceId) + '/revoke', 'POST')
+}
+
+/** Closed vocabulary of evidence error codes; the server body is never echoed. */
+export function evidenceErrorCode(error) {
+  const code = error?.response?.data?.error
+  return ['evidence_stale_revision', 'evidence_stale_workspace', 'evidence_ambiguous_selection',
+    'file_not_found', 'evidence_unavailable', 'evidence_too_large', 'permission_denied',
+    'invalid_evidence_reference'].includes(code) ? code : ''
+}
+
 /**
  * Map a failed request to a localized, safe message. Response bodies, raw
  * server strings and identifiers are never echoed: only the HTTP status and a
