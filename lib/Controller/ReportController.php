@@ -10,6 +10,7 @@ use OCP\AppFramework\Http\Attribute\FrontpageRoute;
 
 use DomainException;
 use OCA\LibreFinance\PublicAPI\FinanceApi;
+use OCA\LibreFinance\Domain\Reports\AgeingReportService;
 use OCA\LibreFinance\Domain\Reports\GeneralLedgerService;
 use OCA\LibreFinance\ResponseDefinitions;
 use OCP\AppFramework\Controller;
@@ -26,10 +27,12 @@ use OCP\IRequest;
  * @psalm-import-type LibreFinanceReportCashFlow from ResponseDefinitions
  * @psalm-import-type LibreFinanceLedgerPage from ResponseDefinitions
  * @psalm-import-type LibreFinanceLedgerJournal from ResponseDefinitions
+ * @psalm-import-type LibreFinanceAgeingSummary from ResponseDefinitions
+ * @psalm-import-type LibreFinanceAgeingDetail from ResponseDefinitions
  */
 final class ReportController extends Controller {
     public function __construct(string $appName, IRequest $request, private FinanceApi $finance,
-        private GeneralLedgerService $generalLedger) {
+        private GeneralLedgerService $generalLedger, private AgeingReportService $ageing) {
         parent::__construct($appName, $request);
     }
 
@@ -177,6 +180,90 @@ final class ReportController extends Controller {
         return $this->respond(fn() => $this->generalLedger->journal($spaceId, $journalId));
     }
 
+    /**
+     * Get the management ageing of payables or receivables as of a cutoff date
+     *
+     * Buckets are inclusive days past due: not due (0 or fewer), 1-30, 31-60,
+     * 61-90 and over 90. Outstanding is the original amount minus only the
+     * settlements paid on or before the cutoff. Cancelled titles and titles
+     * without complete settlement evidence are reported as unavailable, never
+     * as a verified zero balance. Currencies are never converted or mixed.
+     *
+     * @param int $spaceId Workspace identifier
+     * @param string $asOf Cutoff date (YYYY-MM-DD)
+     * @param string $direction payable or receivable
+     * @param int $partyId Optional contact filter (0 means all)
+     * @param string $currency Optional ISO currency filter (empty means all)
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceAgeingSummary, array{}>|JSONResponse<Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>|JSONResponse<Http::STATUS_TOO_MANY_REQUESTS, LibreFinanceError, array{'Retry-After': string}>
+     *
+     * 200: Exact bucket totals per currency
+     * 403: Capability obligations.read denied or module disabled
+     * 404: Workspace, module or party not found
+     * 422: Invalid date, direction, currency or oversized scope
+     * 429: Report budget exhausted, retry after the Retry-After seconds
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/ageing-report')]
+    public function ageing(int $spaceId, string $asOf, string $direction, int $partyId = 0,
+        string $currency = ''): JSONResponse {
+        return $this->respond(fn() => $this->ageing->summary($spaceId, $asOf, $direction, $partyId, $currency));
+    }
+
+    /**
+     * Read one page of ageing drill-down rows, ordered by obligation identifier
+     *
+     * @param int $spaceId Workspace identifier
+     * @param string $asOf Cutoff date (YYYY-MM-DD)
+     * @param string $direction payable or receivable
+     * @param int $partyId Optional contact filter (0 means all)
+     * @param string $currency Optional ISO currency filter (empty means all)
+     * @param int $afterId Cursor: only obligations with a greater identifier
+     * @param int<1, 50> $limit Page size, 1 to 50
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceAgeingDetail, array{}>|JSONResponse<Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>|JSONResponse<Http::STATUS_TOO_MANY_REQUESTS, LibreFinanceError, array{'Retry-After': string}>
+     *
+     * 200: Page of obligations with their ageing state at the cutoff
+     * 403: Capability obligations.read denied or module disabled
+     * 404: Workspace, module or party not found
+     * 422: Invalid date, direction, currency, cursor or limit
+     * 429: Report budget exhausted, retry after the Retry-After seconds
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/ageing-report/detail')]
+    public function ageingDetail(int $spaceId, string $asOf, string $direction, int $partyId = 0,
+        string $currency = '', int $afterId = 0, int $limit = 50): JSONResponse {
+        return $this->respond(fn() => $this->ageing->detail(
+            $spaceId, $asOf, $direction, $partyId, $currency, $afterId, $limit));
+    }
+
+    /**
+     * Read one export page of the ageing report with the same scope and cutoff
+     *
+     * @param int $spaceId Workspace identifier
+     * @param string $asOf Cutoff date (YYYY-MM-DD)
+     * @param string $direction payable or receivable
+     * @param int $partyId Optional contact filter (0 means all)
+     * @param string $currency Optional ISO currency filter (empty means all)
+     * @param int $afterId Cursor: only obligations with a greater identifier
+     * @param int<1, 250> $limit Page size, 1 to 250
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceAgeingDetail, array{}>|JSONResponse<Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>|JSONResponse<Http::STATUS_TOO_MANY_REQUESTS, LibreFinanceError, array{'Retry-After': string}>
+     *
+     * 200: Export page of obligations with their ageing state at the cutoff
+     * 403: Capability reports.export or obligations.read denied, or module disabled
+     * 404: Workspace, module or party not found
+     * 422: Invalid date, direction, currency, cursor or limit
+     * 429: Report budget exhausted, retry after the Retry-After seconds
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/ageing-report/export')]
+    public function ageingExport(int $spaceId, string $asOf, string $direction, int $partyId = 0,
+        string $currency = '', int $afterId = 0, int $limit = 250): JSONResponse {
+        return $this->respond(fn() => $this->ageing->detail(
+            $spaceId, $asOf, $direction, $partyId, $currency, $afterId, $limit, true));
+    }
+
     private function respond(callable $operation): JSONResponse {
         try {
             return new JSONResponse($operation());
@@ -189,7 +276,7 @@ final class ReportController extends Controller {
             }
             return new JSONResponse(['error' => $code], match ($code) {
                 'module_not_found', 'space_not_found', 'bank_account_not_found',
-                'account_not_found', 'journal_not_found' => 404,
+                'account_not_found', 'journal_not_found', 'contact_not_found' => 404,
                 'ledger_report_changed' => 409,
                 'module_disabled', 'permission_denied' => 403,
                 default => 422,
