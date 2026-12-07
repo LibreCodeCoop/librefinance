@@ -73,6 +73,13 @@ authoritative source and destination controls.
 
 ## Destination mapping plan (catalog subset)
 
+The native migration screen (`ImportView`) is the operator workflow for this
+plan: validate, plan with the selected destination company and cutoff, review
+mapping state, preserve-only fields and unsupported resources, confirm, apply
+in resumable batches bound to `planHash`, then inspect per-record results and
+the coverage report. Changing the file, destination, cutoff or workspace, or a
+409 response, invalidates the confirmation and clears earlier results.
+
 `POST /spaces/{spaceId}/mapping-plan` is the first non-mutating destination
 planner. It covers only the kinds `ImportService` already supports (company,
 contact, category, liquid account) for an explicitly selected, capability
