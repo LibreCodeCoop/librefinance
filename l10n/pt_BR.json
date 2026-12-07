@@ -1137,6 +1137,7 @@
     "Import validated batch" : "Importar lote validado",
     "Import completed" : "Importação concluída",
     "Import in progress" : "Importação em andamento",
+    "Search destination company" : "Buscar empresa de destino",
     "Applied up to position {offset} of {total}. Retry to resume from the same position; records already applied are not duplicated." : "Aplicado até a posição {offset} de {total}. Tente novamente para retomar da mesma posição; registros já aplicados não são duplicados.",
     "Result per record" : "Resultado por registro",
     "Reason" : "Motivo",

@@ -150,8 +150,42 @@ async function review() {
     if (token === generation) busy.value = false
   }
 }
-const canApply = computed(() => !!preview.value?.ready && confirmed.value
-  && !!selected.value.apply && (step.value !== 'catalog' || plan.value?.ready === true))
+// The destination-bound plan is authoritative for the catalog step; the
+// unbound preview can report an unmapped company as blocked in an occupied workspace.
+const readyForStep = computed(() => !!preview.value && (isInventory.value
+  || (step.value === 'catalog' ? plan.value?.ready === true : !!preview.value.ready)))
+const canApply = computed(() => readyForStep.value && !isInventory.value && confirmed.value
+  && !!selected.value.apply)
+const destinationSearch = ref('')
+const searchResults = ref([])
+let searchTimer = null
+let searchToken = 0
+const destinationOptions = computed(() => {
+  const seen = new Set()
+  const list = []
+  for (const row of [...(companies?.value || []), ...searchResults.value]) {
+    if (seen.has(Number(row.id))) continue
+    seen.add(Number(row.id))
+    list.push(row)
+  }
+  return list
+})
+function searchDestination(term) {
+  destinationSearch.value = term
+  clearTimeout(searchTimer)
+  const token = ++searchToken
+  const value = String(term || '').trim()
+  if (!value) { searchResults.value = []; return }
+  searchTimer = setTimeout(async () => {
+    try {
+      const data = await financeApi('librefinance', activeId.value,
+        '/companies?search=' + encodeURIComponent(value))
+      if (token === searchToken) searchResults.value = data.companies || []
+    } catch {
+      if (token === searchToken) searchResults.value = []
+    }
+  }, 300)
+}
 async function refreshAfterApply(token, origin) {
   if (step.value === 'catalog') {
     try {
@@ -230,12 +264,17 @@ async function apply() {
   } catch (cause) {
     if (token !== generation) return
     error.value = financeError(cause)
+    const committed = step.value === 'catalog' && appliedItems.value.length > 0
     if (cause?.response?.status === 409) {
       // File, plan or destination changed: confirmation and old results are void.
       const message = error.value
       resetOutcome()
       stale.value = true
       error.value = message
+    }
+    if (committed) {
+      // Earlier batches are committed: refresh shared records, keep resume state.
+      try { await workspace.refreshCurrent({ preserveView: true }) } catch { /* the apply error stays visible */ }
     }
   } finally {
     if (token === generation) busy.value = false
@@ -304,11 +343,13 @@ onBeforeUnmount(() => { ++generation })
         :placeholder="t('librefinance', 'Paste a batch with the format, source company and authorized data')"
         :disabled="busy" @update:model-value="changed" />
       <div v-if="step === 'catalog'" class="lf-import-actions">
+        <NcTextField :model-value="destinationSearch" type="search" :disabled="busy"
+          :label="t('librefinance', 'Search destination company')" @update:model-value="searchDestination" />
         <label class="lf-field">
           <span>{{ t('librefinance', 'Destination company (optional)') }}</span>
           <select v-model.number="destinationCompanyId" class="lf-select" :disabled="busy">
             <option :value="0">{{ t('librefinance', 'None') }}</option>
-            <option v-for="company in (companies || [])" :key="company.id" :value="Number(company.id)">{{ company.legal_name }}</option>
+            <option v-for="company in destinationOptions" :key="company.id" :value="Number(company.id)">{{ company.legal_name }}</option>
           </select>
         </label>
         <NcTextField v-model="cutoff" type="date" :label="t('librefinance', 'Cutoff date (optional)')" :disabled="busy" />
@@ -323,8 +364,8 @@ onBeforeUnmount(() => { ++generation })
     </section>
     <section v-if="preview" class="lf-surface">
       <div class="lf-section-heading"><h2>{{ t('librefinance', 'Preview result') }}</h2>
-        <span :class="preview.ready || isInventory ? 'lf-state lf-state-good' : 'lf-state lf-state-warning'">
-          {{isInventory?t('librefinance', 'Read-only'):preview.ready?t('librefinance', 'Ready to confirm'):t('librefinance', 'Conflicts found')}}
+        <span :class="readyForStep ? 'lf-state lf-state-good' : 'lf-state lf-state-warning'">
+          {{isInventory?t('librefinance', 'Read-only'):readyForStep?t('librefinance', 'Ready to confirm'):t('librefinance', 'Conflicts found')}}
         </span>
       </div>
       <p v-if="preview.source" class="lf-muted">
@@ -346,7 +387,7 @@ onBeforeUnmount(() => { ++generation })
         <div class="lf-kpi"><span>{{ t('librefinance', 'Broken references') }}</span>
           <strong>{{count.brokenSourceMappings ?? t('librefinance', 'Unknown')}}</strong></div>
       </div>
-      <NcNoteCard v-if="preview.issues?.length" type="warning" role="alert">
+      <NcNoteCard v-if="preview.issues?.length && !readyForStep" type="warning" role="alert">
         {{ t('librefinance', 'Conflicts: {count}. Import is blocked until they are resolved.', { count: preview.issues.length }, { escape: false, sanitize: false }) }}
       </NcNoteCard>
       <div class="lf-table-scroll"><table class="lf-data-table">
@@ -379,20 +420,15 @@ onBeforeUnmount(() => { ++generation })
             : t('librefinance', 'Cutoff: not set') }}</li>
           <li>{{ t('librefinance', 'Mapped: {mapped} · To create: {create} · Conflicts: {conflict} · Missing relations: {missing}', { mapped: plan.counts.mapped, create: plan.counts.create_candidate, conflict: plan.counts.conflict, missing: plan.counts.missing_relation }, { escape: false, sanitize: false }) }}</li>
         </ul>
-        <div class="lf-table-scroll"><table class="lf-data-table">
-          <caption class="lf-visually-hidden">{{ t('librefinance', 'Mapping state of every source record') }}</caption>
-          <thead><tr><th>{{ t('librefinance', 'Type') }}</th><th>{{ t('librefinance', 'Source ID') }}</th>
-            <th>{{ t('librefinance', 'State') }}</th><th>{{ t('librefinance', 'Details') }}</th></tr></thead>
-          <tbody><tr v-for="row in plan.records" :key="'plan:'+row.kind+':'+row.sourceId">
-            <td>{{ kindLabels[row.kind] || row.kind }}</td>
-            <td class="lf-code">{{row.sourceId}}</td>
-            <td :data-state="row.state">{{row.state}}</td>
-            <td>
-              <span v-if="row.reasons?.length">{{ row.reasons.join(', ') }}</span>
-              <span v-if="row.preserveOnly?.length">{{ t('librefinance', 'Preserved only, not applied: {fields}', { fields: row.preserveOnly.join(', ') }, { escape: false, sanitize: false }) }}</span>
-            </td>
-          </tr></tbody>
-        </table></div>
+        <!-- A list, not a second table: the preview table above stays the only row per source record. -->
+        <ul class="lf-import-plan-records" :aria-label="t('librefinance', 'Mapping state of every source record')">
+          <li v-for="row in plan.records" :key="'plan:'+row.kind+':'+row.sourceId" :data-state="row.state">
+            <strong>{{ kindLabels[row.kind] || row.kind }}</strong>
+            <span class="lf-code"> {{row.sourceId}}</span> — <span>{{row.state}}</span>
+            <span v-if="row.reasons?.length"> ({{ row.reasons.join(', ') }})</span>
+            <span v-if="row.preserveOnly?.length"> {{ t('librefinance', 'Preserved only, not applied: {fields}', { fields: row.preserveOnly.join(', ') }, { escape: false, sanitize: false }) }}</span>
+          </li>
+        </ul>
         <NcNoteCard v-if="plan.unavailableResources?.length" type="info">
           {{ t('librefinance', 'Unsupported or unavailable resources are not imported and are not counted as zero:') }}
           <ul><li v-for="item in plan.unavailableResources" :key="item.resource">{{item.resource}}: {{item.state}} — {{item.reason}}</li></ul>
@@ -404,7 +440,7 @@ onBeforeUnmount(() => { ++generation })
       <NcNoteCard v-if="isInventory" type="info">
         {{ t('librefinance', 'Matching counts do not demonstrate equality of amounts, accounting links, fiscal issuance or complete historical coverage.') }}
       </NcNoteCard>
-      <template v-else-if="preview.ready && (step !== 'catalog' || plan?.ready)">
+      <template v-else-if="readyForStep">
         <NcCheckboxRadioSwitch v-model="confirmed" type="checkbox" :disabled="busy">
           {{ t('librefinance', 'I confirm the destination company and authorize only the records validated in this preview, leaving journal entries and reconciliations pending.') }}
         </NcCheckboxRadioSwitch>
@@ -424,7 +460,7 @@ onBeforeUnmount(() => { ++generation })
         {{ t('librefinance', 'Applied up to position {offset} of {total}. Retry to resume from the same position; records already applied are not duplicated.', { offset: resumeOffset, total: result.total }, { escape: false, sanitize: false }) }}
       </NcNoteCard>
       <NcNoteCard type="success" role="status">
-        {{ t('librefinance', 'New: {created}. Existing: {skipped}. No movement was posted automatically.', { created: result.created, skipped: result.skipped }, { escape: false, sanitize: false }) }}
+        {{ t('librefinance', 'New: {created}. Existing: {skipped}. No movement was posted automatically.', { created: result.created, skipped: (result.skipped || 0) + (result.replayed || 0) }, { escape: false, sanitize: false }) }}
       </NcNoteCard>
       <div v-if="appliedItems.length" class="lf-table-scroll">
         <h3>{{ t('librefinance', 'Result per record') }}</h3>
