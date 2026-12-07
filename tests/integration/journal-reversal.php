@@ -297,6 +297,78 @@ $t->check('multi-currency reversal retried replays the same journal', $owner, 'P
 $t->check('multi-currency reversal cannot itself be reversed', $owner, 'POST',
     $base . '/journals/' . $multiReversal['id'] . '/reverse', null, 404,
     static fn(array $v): bool => ($v['error'] ?? null) === 'journal_not_found');
+// Period-closure interleavings (#166). This process plays an in-flight posting:
+// it opens its own transaction and passes the guard every posting path calls.
+// While it holds that transaction a real HTTP request that must conflict with it
+// is sent. With the locks in place the request cannot commit (busy, lock timeout
+// or client timeout); without them it would commit at once and these fail.
+$lockSpace = $t->check('create isolated period-lock workspace', $owner, 'POST', '/spaces',
+    $workspace + ['name' => 'Synthetic period locks ' . $tag], 201);
+$lockSpaceId = (int)$lockSpace['id'];
+$lockBase = '/spaces/' . $lockSpaceId;
+$lockYear = $t->check('create period-lock year', $owner, 'POST', $lockBase . '/fiscal-years',
+    ['key' => 'lock-2051', 'label' => 'Synthetic lock 2051', 'startsOn' => '2051-01-01', 'endsOn' => '2051-12-31'], 201)['year'];
+$lockYear = $t->check('create period-lock period', $owner, 'POST', $lockBase . '/fiscal-years/' . $lockYear['id'] . '/periods',
+    ['key' => 'lock-2051-p', 'label' => 'Synthetic lock period', 'startsOn' => '2051-01-01', 'endsOn' => '2051-12-31',
+        'expectedRevision' => $lockYear['revision']], 201)['year'];
+$lockYear = $t->check('prepare period-lock year', $owner, 'POST', $lockBase . '/fiscal-years/' . $lockYear['id'] . '/prepare',
+    ['expectedRevision' => $lockYear['revision']], 200)['year'];
+$lockPeriod = $lockYear['periods'][0];
+$periodGuard = \OC::$server->get(\OCA\LibreFinance\Service\FiscalPeriodService::class);
+$whileHeld = static function (callable $guard, callable $request, callable $observe) use ($db): array {
+    $db->beginTransaction();
+    try {
+        $guard();
+        try {
+            $result = $request();
+        } catch (\RuntimeException) {
+            $result = null; // client timeout: the server request is still waiting on the lock
+        }
+        return ['result' => $result, 'observed' => $observe()]; // read before the lock is released
+    } finally {
+        $db->rollBack();
+    }
+};
+
+$held = $whileHeld(
+    static fn() => $periodGuard->assertPostingAllowed($lockSpaceId, '2051-04-01'),
+    static fn(): array => $t->request($owner, 'POST', $lockBase . '/fiscal-periods/' . $lockPeriod['id'] . '/close',
+        ['expectedRevision' => $lockPeriod['revision'], 'reason' => 'Synthetic held close']),
+    static function () use ($db, $lockPeriod): mixed {
+        $q = $db->getQueryBuilder();
+        $q->select('status')->from('lf_fiscal_periods')
+            ->where($q->expr()->eq('id', $q->createNamedParameter((int)$lockPeriod['id'], IQueryBuilder::PARAM_INT)));
+        return $q->executeQuery()->fetchOne();
+    },
+);
+$t->record('close cannot commit while an in-flight post holds the period check',
+    ($held['result'] === null || $held['result']['code'] !== 200) && $held['observed'] === 'open',
+    $held['result'] === null ? 'waited for the lock' : 'HTTP ' . $held['result']['code'],
+    ['result' => $held['result'], 'status' => $held['observed']]);
+
+$held = $whileHeld(
+    static fn() => $periodGuard->assertPostingAllowed($lockSpaceId, '2056-05-05'),
+    static fn(): array => $t->request($owner, 'POST', $lockBase . '/fiscal-years',
+        ['key' => 'lock-2056', 'label' => 'Synthetic lock 2056', 'startsOn' => '2056-01-01', 'endsOn' => '2056-12-31']),
+    static function () use ($db, $lockSpaceId): mixed {
+        $q = $db->getQueryBuilder();
+        $q->select($q->createFunction('COUNT(*)'))->from('lf_fiscal_years')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($lockSpaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('public_key', $q->createNamedParameter('lock-2056')));
+        return (int)$q->executeQuery()->fetchOne();
+    },
+);
+$t->record('a covering period cannot be defined over an in-flight uncovered post',
+    ($held['result'] === null || $held['result']['code'] !== 201) && $held['observed'] === 0,
+    $held['result'] === null ? 'waited for the lock' : 'HTTP ' . $held['result']['code'],
+    ['result' => $held['result'], 'definitions' => $held['observed']]);
+sleep(3); // let any request that was only waiting finish against the released lock
+$lockAccounts = array_column($t->check('read period-lock accounts', $owner, 'GET', $lockBase . '/accounts', null, 200)['accounts'], 'id', 'code');
+$t->check('an uncovered date still accepts a new posting', $owner, 'POST', $lockBase . '/journals',
+    ['debitId' => (int)$lockAccounts['5000'], 'creditId' => (int)$lockAccounts['1000'], 'amountMinor' => 10,
+        'date' => '2057-01-01', 'memo' => 'Synthetic uncovered posting', 'externalKey' => 'lock:uncovered:' . $tag],
+    201, static fn(array $v): bool => ($v['replayed'] ?? null) === false);
+
 \OC::$server->get(\OCP\IUserSession::class)->setUser(null);
 
 // Native OpenAPI contract (#184): the remaining group suites share this

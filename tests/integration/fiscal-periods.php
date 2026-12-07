@@ -581,67 +581,8 @@ $t->record('the losing close reports revision_conflict, not already-closed',
     $loser['code'] === 409 && $loser['body'] === ['error' => 'revision_conflict'],
     'HTTP ' . $loser['code'], $loser['body']);
 
-// Controlled interleaving. This process plays an in-flight posting: it opens its
-// own transaction and passes the very guard every posting path calls. While it
-// holds that transaction, a real HTTP request that must conflict with it is sent.
-// With the lock in place the request cannot commit (client timeout, busy or lock
-// timeout); without it the request would commit at once and these checks fail.
-$svc = \OC::$server->get(\OCA\LibreFinance\Service\FiscalPeriodService::class);
-$dbx = \OC::$server->get(\OCP\IDBConnection::class);
-$cSpaceId = (int)$cs['id'];
-$whileHeld = static function (callable $guard, callable $request, callable $observe) use ($dbx): array {
-    $dbx->beginTransaction();
-    try {
-        $guard();
-        try {
-            $result = $request();
-        } catch (\RuntimeException) {
-            $result = null; // client timeout: the server request is still waiting on the lock
-        }
-        return ['result' => $result, 'observed' => $observe()]; // read before the lock is released
-    } finally {
-        $dbx->rollBack();
-    }
-};
-
-// 1. A post that passed its guard on a covering open period blocks the close.
-$p2051 = $mkClosable('fy-2051', '2051-01-01', '2051-12-31');
-$held = $whileHeld(
-    static fn() => $svc->assertPostingAllowed($cSpaceId, '2051-04-01'),
-    static fn(): array => $t->request($a, 'POST', $cRoot . '/fiscal-periods/' . $p2051['id'] . '/close',
-        ['expectedRevision' => $p2051['revision'], 'reason' => 'Synthetic held close']),
-    static function () use ($dbx, $p2051): mixed {
-        $q = $dbx->getQueryBuilder();
-        $q->select('status')->from('lf_fiscal_periods')
-            ->where($q->expr()->eq('id', $q->createNamedParameter((int)$p2051['id'], \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)));
-        return $q->executeQuery()->fetchOne();
-    },
-);
-$t->record('close cannot commit while an in-flight post holds the period check',
-    ($held['result'] === null || $held['result']['code'] !== 200) && $held['observed'] === 'open',
-    $held['result'] === null ? 'waited for the lock' : 'HTTP ' . $held['result']['code'],
-    ['result' => $held['result'], 'status' => $held['observed']]);
-
-// 2. A post that found NO covering period blocks creating a covering period.
-$held = $whileHeld(
-    static fn() => $svc->assertPostingAllowed($cSpaceId, '2056-05-05'),
-    static fn(): array => $t->request($a, 'POST', $cRoot . '/fiscal-years',
-        ['key' => 'fy-2056', 'label' => 'Synthetic fy-2056', 'startsOn' => '2056-01-01', 'endsOn' => '2056-12-31']),
-    static function () use ($dbx, $cSpaceId): mixed {
-        $q = $dbx->getQueryBuilder();
-        $q->select($q->createFunction('COUNT(*)'))->from('lf_fiscal_years')
-            ->where($q->expr()->eq('space_id', $q->createNamedParameter($cSpaceId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
-            ->andWhere($q->expr()->eq('public_key', $q->createNamedParameter('fy-2056')));
-        return (int)$q->executeQuery()->fetchOne();
-    },
-);
-$t->record('a covering period cannot be defined over an in-flight uncovered post',
-    ($held['result'] === null || $held['result']['code'] !== 201) && $held['observed'] === 0,
-    $held['result'] === null ? 'waited for the lock' : 'HTTP ' . $held['result']['code'],
-    ['result' => $held['result'], 'definitions' => $held['observed']]);
-sleep(3); // let any request that was only waiting finish against the released lock
-$t->check('an uncovered date still accepts a new posting', $a, 'POST', $cRoot . '/journals',
-    $cPost('uncovered', '2057-01-01', 10), 201, static fn(array $r): bool => $r['replayed'] === false);
+// The controlled lock interleavings need the installed-Nextcloud process and
+// live in journal-reversal.php (basic suite); this standalone script is HTTP only.
 
 // A reversal dated in a closed current period is denied and changes nothing.
 $year = (int)date('Y');
