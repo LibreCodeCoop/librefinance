@@ -311,18 +311,42 @@ test('account review is reachable without movements, drops stale evidence and ig
   await review.locator('#lf-bank-review-balance').fill('100')
   await expect(page.locator('#lf-bank-review-result')).toHaveCount(0)
 
-  // A file read superseded by a newer pick must not attach.
+  // File reads are controlled deferred promises: one per File.text() call.
   await page.evaluate(() => {
     const original = File.prototype.text
+    window.__reads = []
     File.prototype.text = function () {
-      return new Promise(resolve => setTimeout(() => resolve(original.call(this)), 1500))
+      const file = this
+      return new Promise(resolve => {
+        window.__reads.push({ name: file.name, release: async () => {
+          resolve(await original.call(file))
+          // A macrotask runs after the app's continuation of this read.
+          await new Promise(done => setTimeout(done, 0))
+        } })
+      })
     }
   })
-  await review.locator('input[type=file]').setInputFiles({ name: 'late.ofx', mimeType: 'application/x-ofx', buffer: Buffer.from('<OFX></OFX>') })
-  await review.locator('input[type=file]').setInputFiles({ name: 'second.ofx', mimeType: 'application/x-ofx', buffer: Buffer.from('<OFX></OFX>') })
-  await expect(review.getByText('second.ofx')).toBeVisible({ timeout: 10_000 })
-  await page.waitForTimeout(1000)
+  const input = review.locator('input[type=file]')
+  const ofxFile = name => ({ name, mimeType: 'application/x-ofx', buffer: Buffer.from('<OFX></OFX>') })
+
+  // A read superseded by a newer pick must not attach, even when it settles last.
+  await input.setInputFiles(ofxFile('late.ofx'))
+  await input.setInputFiles(ofxFile('second.ofx'))
+  await expect.poll(() => page.evaluate(() => window.__reads.length)).toBe(2)
+  await page.evaluate(() => window.__reads[1].release())
+  await expect(review.getByText('second.ofx')).toBeVisible()
+  await page.evaluate(() => window.__reads[0].release())
+  await expect(review.getByText('second.ofx')).toBeVisible()
   await expect(review.getByText('late.ofx')).toHaveCount(0)
+
+  // An invalid pick between a valid pick and its read also discards that read.
+  await review.getByRole('button', { name: /remove|clear/i }).first().click().catch(() => {})
+  await page.evaluate(() => { window.__reads.length = 0 })
+  await input.setInputFiles(ofxFile('pending.ofx'))
+  await expect.poll(() => page.evaluate(() => window.__reads.length)).toBe(1)
+  await input.setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('x') })
+  await page.evaluate(() => window.__reads[0].release())
+  await expect(review.getByText('pending.ofx')).toHaveCount(0)
 })
 
 test('account statement preview invalidates on a destination account change', async ({ page }) => {

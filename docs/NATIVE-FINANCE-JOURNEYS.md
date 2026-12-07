@@ -168,6 +168,18 @@ posted facts change, reapply the report before continuing or exporting.
 The report does not change posting basis, create a saved model, or activate
 foreign-currency/dimension support.
 
+The Ageing template (payables or receivables) requires an explicit cutoff
+date, direction and optional party and currency. A native note explains the
+inclusive buckets (not due, 1-30, 31-60, 61-90, over 90 days past due), that
+only obligations issued by the cutoff are included, that the balance is the
+original amount minus settlements paid on or before the cutoff, and that
+cancelled titles or titles whose dated settlements cannot be proven are
+shown as "Evidence unavailable", never as a verified zero balance. Totals are
+per currency, never converted. Each title is a drill-down row (linked
+invoice shown once), paged by stable identifier, and the CSV export uses the
+same applied scope and cutoff. The view is read-only: no collection,
+reminder or posting.
+
 ### D. Workspace administration and instance policy
 
 ```text

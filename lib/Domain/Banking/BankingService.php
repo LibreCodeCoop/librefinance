@@ -708,19 +708,25 @@ final class BankingService {
         ], [
             'account_id' => (string)$bankAccountId, 'currency' => $currency, 'precision' => $precision,
             'cutoff' => $cutoff, 'balance_minor' => $bookMinor,
-        ], $pending);
+        ], $state['truncated'] ? [] : $pending);
         if ($bookMinor === null) {
             $result['unknown_reasons'][] = 'mixed_currency_postings';
         }
         if ($state['truncated']) {
             // Never present a complete difference computed from a bounded list:
-            // totals stay exact (SQL aggregates), the detail list is capped.
+            // the capped detail is not summed; SQL totals are exposed only when
+            // they are within the safe exact bound, otherwise they are unknown.
             $result['status'] = StatementBalanceDiagnostic::STATUS_UNKNOWN;
             $result['unknown_reasons'][] = 'pending_evidence_truncated';
             $result['unresolved_difference_minor'] = null;
-            $result['pending_statement_only_minor'] = $state['statementOnlyMinor'];
-            $result['pending_ledger_only_minor'] = $state['ledgerOnlyMinor'];
+            $safe = static fn (int $v): ?int => abs($v) <= self::MAX_MINOR ? $v : null;
+            $result['pending_statement_only_minor'] = $safe($state['statementOnlyMinor']);
+            $result['pending_ledger_only_minor'] = $safe($state['ledgerOnlyMinor']);
+            if ($result['pending_statement_only_minor'] === null || $result['pending_ledger_only_minor'] === null) {
+                $result['unknown_reasons'][] = 'pending_totals_out_of_range';
+            }
         }
+        $itemSource = $state['truncated'] ? $pending : $result['pending'];
 
         $sources = [];
         foreach (array_keys($sourceIds) as $sourceId) {
@@ -733,10 +739,10 @@ final class BankingService {
             }
         }
         $items = [];
-        foreach ($result['pending'] as $item) {
+        foreach ($itemSource as $item) {
             $meta = $detail[$item['id']];
             $items[] = ['id' => $item['id'], 'amountMinor' => $item['amount_minor'], 'side' => $item['side'],
-                'transferId' => $item['transfer_id'], 'kind' => $meta['kind'], 'date' => $meta['date'],
+                'transferId' => $item['transfer_id'] ?? null, 'kind' => $meta['kind'], 'date' => $meta['date'],
                 'bankTransactionId' => $meta['bankTransactionId'], 'journalId' => $meta['journalId'],
                 'status' => 'pending'];
         }

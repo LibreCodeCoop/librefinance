@@ -1209,7 +1209,42 @@ foreach ([0, 300] as $offset) {
 }
 $t->checkModule('600 pending rows return bounded detail and exact totals', $a, $app, 'POST', $capBase . '/statement-balance',
     ['bankAccountId' => $capBank, 'cutoff' => '2026-11-30'], 200,
-    static fn(array $v): bool => $v['status'] === 'unknown' && count($v['pending']) <= 500
-        && $v['pendingStatementOnlyMinor'] === 60000 && $v['unresolvedDifferenceMinor'] === null
-        && in_array('pending_evidence_truncated', $v['unknownReasons'], true));
+    static function (array $v): bool {
+        $ids = array_column($v['pending'], 'id');
+        $sorted = $ids;
+        sort($sorted, SORT_NATURAL);
+        return $v['status'] === 'unknown' && count($v['pending']) === 500
+            && count(array_unique($ids)) === 500
+            && array_unique(array_column($v['pending'], 'side')) === ['statement_only']
+            && array_unique(array_column($v['pending'], 'kind')) === ['bank_transaction']
+            && $ids === $sorted
+            && $v['pendingStatementOnlyMinor'] === 60000 && $v['unresolvedDifferenceMinor'] === null
+            && in_array('pending_evidence_truncated', $v['unknownReasons'], true);
+    });
+
+// Truncated detail whose capped rows would exceed the exact bound still returns unknown,
+// and SQL totals beyond the bound are reported as null instead of unsafe numbers.
+$bigSpace = $t->check('big cap diagnostic create space', $a, 'POST', '/spaces',
+    ['name' => 'Synthetic big cap diagnostic', 'kind' => 'personal', 'currency' => 'BRL'], 201);
+$bigBase = '/spaces/' . (int)$bigSpace['id'];
+$bigBank = 0;
+foreach ($t->check('big cap diagnostic accounts', $a, 'GET', $bigBase . '/accounts', null, 200)['accounts'] as $account) {
+    if ($account['code'] === '1000') {
+        $bigBank = (int)$account['id'];
+    }
+}
+foreach ([0, 300] as $offset) {
+    $bigCsv = "id,date,amount,description\n";
+    for ($i = $offset; $i < $offset + 300; ++$i) {
+        $bigCsv .= "big-$i-$tag,2026-11-10,200000000.00,Synthetic big row\n";
+    }
+    $t->checkModule('big cap diagnostic import batch ' . $offset, $a, $app, 'POST', $bigBase . '/imports',
+        ['bankAccountId' => $bigBank, 'csv' => $bigCsv], 201, static fn(array $v): bool => $v['imported'] === 300);
+}
+$t->checkModule('capped detail beyond the bound stays unknown with null totals', $a, $app, 'POST', $bigBase . '/statement-balance',
+    ['bankAccountId' => $bigBank, 'cutoff' => '2026-11-30'], 200,
+    static fn(array $v): bool => $v['status'] === 'unknown' && count($v['pending']) === 500
+        && $v['pendingStatementOnlyMinor'] === null && $v['unresolvedDifferenceMinor'] === null
+        && in_array('pending_evidence_truncated', $v['unknownReasons'], true)
+        && in_array('pending_totals_out_of_range', $v['unknownReasons'], true));
 $t->finish();

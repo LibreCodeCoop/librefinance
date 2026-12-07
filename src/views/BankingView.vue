@@ -421,6 +421,8 @@ const canReview=computed(()=>Number(chosenAccount.value)>0 && Boolean(reviewCuto
     && (reviewBalance.value.trim()==='')===(reviewStatementDate.value===''))))
 async function pickReviewOfx(files) {
   reviewError.value=''
+  // Any new pick, valid or not, invalidates reads still in flight.
+  const token=++fileToken
   if (!Array.isArray(files) || files.length!==1 || !files[0].name.toLowerCase().endsWith('.ofx')) {
     reviewError.value=t('librefinance', 'Select a {format} file.', { format: 'OFX' }, { escape: false, sanitize: false })
     return
@@ -429,7 +431,6 @@ async function pickReviewOfx(files) {
     reviewError.value=t('librefinance', 'The file must not be empty or exceed 256 KiB.')
     return
   }
-  const token=++fileToken
   const file=files[0]
   const text=await file.text()
   // A newer pick, a removal, or an account/workspace change discards this read.

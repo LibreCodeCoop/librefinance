@@ -68,6 +68,33 @@ export async function financeApi(app, spaceId, route, method = 'GET', data) {
   return requestFinancialWorkspace(spaceId, generateUrl(base), method, data)
 }
 
+function ageingQuery(scope, extra = {}) {
+  const query = new URLSearchParams({
+    asOf: scope.asOf, direction: scope.direction,
+  })
+  if (Number(scope.partyId) > 0) query.set('partyId', String(Number(scope.partyId)))
+  if (scope.currency) query.set('currency', scope.currency)
+  for (const [name, value] of Object.entries(extra)) query.set(name, String(value))
+  return query.toString()
+}
+
+/** Ageing totals per currency for one explicit cutoff, direction and party. */
+export function ageingSummary(spaceId, scope) {
+  return financeApi('librefinance_reports', spaceId, '/ageing-report?' + ageingQuery(scope))
+}
+
+/** One stable keyset page of ageing drill-down rows (same scope as the totals). */
+export function ageingDetail(spaceId, scope, afterId = 0, limit = 50) {
+  return financeApi('librefinance_reports', spaceId,
+    '/ageing-report/detail?' + ageingQuery(scope, { afterId, limit }))
+}
+
+/** One export page; the export uses exactly the scope and cutoff of the totals. */
+export function ageingExportPage(spaceId, scope, afterId = 0, limit = 250) {
+  return financeApi('librefinance_reports', spaceId,
+    '/ageing-report/export?' + ageingQuery(scope, { afterId, limit }))
+}
+
 /**
  * Read-only statement balance diagnostic for one bank account and cutoff.
  * Sends either OFX text or an explicit balance; nothing is stored or posted.
