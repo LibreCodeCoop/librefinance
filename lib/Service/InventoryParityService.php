@@ -88,10 +88,11 @@ final class InventoryParityService {
             }
         }
 
-        // Catalog kinds reuse the import identity report's verified totals
-        // (mapping joined to live destination rows) instead of a second query.
+        // Catalog kinds reuse the import report's verified totals (mapping joined
+        // to live destination rows) through its totals-only interface, so a
+        // count-only request never builds the identity detail page.
         $report = array_intersect(['company', 'account', 'contact', 'category'], $kinds) === []
-            ? [] : $this->imports->importReport($spaceId, $source['companyId'],
+            ? [] : $this->imports->coverage($spaceId, $source['companyId'],
                 $source['system'])['kinds'];
         $rows = [];
         $totalSource = 0;

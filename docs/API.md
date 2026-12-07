@@ -185,7 +185,13 @@ domínio existentes; nenhuma conta implícita, lançamento ou posting é criado.
 A resposta traz `created`, `skipped`, `replayed`, `total`, `complete`,
 `offset`, `nextOffset` (omitido ao concluir) e `items[]` com `kind`, `sourceId`,
 `destinationId`, `result` (`created`, `replayed` ou `skipped`) e `reason`.
-Cada lote é uma transação; repetir ou retomar um lote interrompido devolve
+O `offset` não pode pular registros: tudo antes dele precisa estar coberto
+(mapeado ou a empresa de destino selecionada); caso contrário, 422
+`invalid_import_plan_binding`. Ao retomar, só a deriva explicada pelas gravações
+do próprio plano (evidência por registro em `lfm_audit`) é aceita; outras
+mudanças de mapeamento respondem 409 `import_mapping_stale`. O ID da conta
+contábil resolvida de cada categoria compõe a revisão do plano e a profundidade
+máxima de categorias é validada antes do primeiro lote. Cada lote é uma transação; repetir ou retomar um lote interrompido devolve
 `replayed` pelo mapeamento único de origem, corridas de unicidade viram 409
 `import_conflict` e nenhum registro é removido. Com `destinationCompanyId`, a
 empresa de origem é `skipped` (`destination_company_selected`). A evidência de

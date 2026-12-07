@@ -3420,46 +3420,54 @@
                         "nullable": true
                     },
                     "parent": {
+                        "type": "object",
                         "nullable": true,
-                        "allOf": [
-                            {
-                                "$ref": "#/components/schemas/ImportReportRelation"
+                        "required": [
+                            "destinationId",
+                            "sourceId",
+                            "status"
+                        ],
+                        "properties": {
+                            "destinationId": {
+                                "type": "integer",
+                                "format": "int64",
+                                "nullable": true
+                            },
+                            "sourceId": {
+                                "type": "string",
+                                "nullable": true
+                            },
+                            "status": {
+                                "type": "string"
                             }
-                        ]
+                        }
                     },
                     "ledgerAccount": {
+                        "type": "object",
                         "nullable": true,
-                        "allOf": [
-                            {
-                                "$ref": "#/components/schemas/ImportReportRelation"
+                        "required": [
+                            "destinationId",
+                            "sourceId",
+                            "status"
+                        ],
+                        "properties": {
+                            "destinationId": {
+                                "type": "integer",
+                                "format": "int64",
+                                "nullable": true
+                            },
+                            "sourceId": {
+                                "type": "string",
+                                "nullable": true
+                            },
+                            "status": {
+                                "type": "string"
                             }
-                        ]
+                        }
                     },
                     "snapshotPresent": {
                         "type": "boolean",
                         "nullable": true
-                    }
-                }
-            },
-            "ImportReportRelation": {
-                "type": "object",
-                "required": [
-                    "destinationId",
-                    "sourceId",
-                    "status"
-                ],
-                "properties": {
-                    "destinationId": {
-                        "type": "integer",
-                        "format": "int64",
-                        "nullable": true
-                    },
-                    "sourceId": {
-                        "type": "string",
-                        "nullable": true
-                    },
-                    "status": {
-                        "type": "string"
                     }
                 }
             },

@@ -450,20 +450,14 @@ namespace OCA\LibreFinance;
  *     items?: list<LibreFinanceImportAppliedItem>,
  * }
  *
- * @psalm-type LibreFinanceImportReportRelation = array{
- *     destinationId: int|null,
- *     sourceId: string|null,
- *     status: string,
- * }
- *
  * @psalm-type LibreFinanceImportReportItem = array{
  *     kind: string,
  *     sourceId: string,
  *     destinationId: int,
  *     targetPresent: bool,
  *     active: bool|null,
- *     parent: LibreFinanceImportReportRelation|null,
- *     ledgerAccount: LibreFinanceImportReportRelation|null,
+ *     parent: ?array{destinationId: int|null, sourceId: string|null, status: string},
+ *     ledgerAccount: ?array{destinationId: int|null, sourceId: string|null, status: string},
  *     snapshotPresent: bool|null,
  * }
  *

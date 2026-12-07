@@ -1912,6 +1912,101 @@ $t->check('native categories keep the parent relation', $a, 'GET', $base . '/cat
     });
 $t->check('plan-bound apply created no journal entries', $a, 'GET', $base . '/journals',
     null, 200, static fn(array $v): bool => $v === $journalsPre);
+// Review hardening: offsets cannot skip records, drift must be explained by the
+// plan's own writes, a selected company is not a duplicate create, and depth is
+// validated before the first batch commits.
+$hardCo = 'hd-' . $tag;
+$hardContacts = [];
+foreach ([1, 2, 3] as $n) {
+    $hardContacts[] = ['sourceId' => 'hc-' . $n, 'name' => 'Synthetic hardening contact ' . $n . ' ' . $tag,
+        'kind' => 'customer', 'email' => null, 'taxId' => null];
+}
+$hard = ['format' => 'librefinance.normalized.v1',
+    'source' => ['system' => 'generic', 'companyId' => $hardCo],
+    'contacts' => $hardContacts, 'categories' => []];
+$hardJson = json_encode($hard, JSON_THROW_ON_ERROR);
+$hardPlan = $t->checkModule('plan for the hardening source', $a, $app, 'POST',
+    $base . '/mapping-plan', ['exportJson' => $hardJson], 200);
+$hardPreview = $t->checkModule('preview for the hardening source', $a, $app, 'POST',
+    $base . '/preview', ['exportJson' => $hardJson], 200);
+$hardBound = ['exportJson' => $hardJson, 'previewHash' => $hardPreview['previewHash'],
+    'planHash' => $hardPlan['planHash'], 'confirmed' => true];
+$t->checkModule('offset at the end of a fresh plan cannot fake completion', $a, $app, 'POST',
+    $base . '/import', ['offset' => 3] + $hardBound, 422);
+$t->checkModule('offset that skips unprocessed records is rejected', $a, $app, 'POST',
+    $base . '/import', ['offset' => 1] + $hardBound, 422);
+$t->checkModule('first hardening batch applies one contact', $a, $app, 'POST',
+    $base . '/import', ['limit' => 1] + $hardBound, 200,
+    static fn(array $v): bool => ($v['created'] ?? null) === 1 && ($v['nextOffset'] ?? null) === 1);
+$hardOther = $hard;
+$hardOther['contacts'] = [$hardContacts[1]];
+$hardOtherJson = json_encode($hardOther, JSON_THROW_ON_ERROR);
+$hardOtherPreview = $t->checkModule('independent import of the second contact', $a, $app,
+    'POST', $base . '/preview', ['exportJson' => $hardOtherJson], 200);
+$t->checkModule('unbound import maps the second contact', $a, $app, 'POST', $base . '/import',
+    ['exportJson' => $hardOtherJson, 'previewHash' => $hardOtherPreview['previewHash'],
+        'confirmed' => true], 200, static fn(array $v): bool => ($v['created'] ?? null) === 1);
+$t->checkModule('unrelated mapping drift makes the resumed plan stale', $a, $app, 'POST',
+    $base . '/import', ['limit' => 5, 'offset' => 1] + $hardBound, 409);
+$t->checkModule('third contact was not created under the stale plan', $a, $app, 'GET',
+    $base . '/import-report?sourceCompanyId=' . $hardCo, null, 200,
+    static fn(array $v): bool => count($v['items'] ?? []) === 2);
+
+$taxCo1 = 'tx1-' . $tag;
+$taxCo2 = 'tx2-' . $tag;
+$taxId = '12' . substr(preg_replace('/\D/', '', hash('sha256', $tag)) . '00000000000000', 0, 10) . '95';
+$taxFixture = static fn(string $co, array $contacts): array => [
+    'format' => 'librefinance.normalized.v1', 'source' => ['system' => 'generic', 'companyId' => $co],
+    'company' => ['sourceId' => $co, 'legalName' => 'Synthetic tax company ' . $co, 'country' => 'BR',
+        'taxId' => $taxId, 'tradeName' => null, 'municipalRegistration' => null,
+        'stateRegistration' => null],
+    'contacts' => $contacts, 'categories' => []];
+$tax1 = json_encode($taxFixture($taxCo1, []), JSON_THROW_ON_ERROR);
+$tax1Preview = $t->checkModule('preview of the tax identity company', $a, $app, 'POST',
+    $base . '/preview', ['exportJson' => $tax1], 200);
+$t->checkModule('tax identity company imported', $a, $app, 'POST', $base . '/import',
+    ['exportJson' => $tax1, 'previewHash' => $tax1Preview['previewHash'], 'confirmed' => true],
+    200, static fn(array $v): bool => ($v['created'] ?? null) === 1);
+$tax1Plan = $t->checkModule('plan of the first tax company exposes its destination', $a, $app,
+    'POST', $base . '/mapping-plan', ['exportJson' => $tax1], 200);
+$selectedCompany = (int)$tax1Plan['records'][0]['destinationId'];
+$tax2 = json_encode($taxFixture($taxCo2, [['sourceId' => 'tc-1', 'name' => 'Synthetic tax contact ' . $tag,
+    'kind' => 'vendor', 'email' => null, 'taxId' => null]]), JSON_THROW_ON_ERROR);
+$t->checkModule('unselected create with the same tax ID stays a conflict', $a, $app, 'POST',
+    $base . '/mapping-plan', ['exportJson' => $tax2], 200,
+    static fn(array $v): bool => ($v['ready'] ?? null) === false
+        && ($v['records'][0]['reasons'] ?? null) === ['company_tax_id_in_use']);
+$tax2Plan = $t->checkModule('selected destination company is not a duplicate create', $a, $app,
+    'POST', $base . '/mapping-plan', ['exportJson' => $tax2,
+        'destinationCompanyId' => $selectedCompany], 200,
+    static fn(array $v): bool => ($v['ready'] ?? null) === true);
+$tax2Preview = $t->checkModule('preview of the selected-company source', $a, $app, 'POST',
+    $base . '/preview', ['exportJson' => $tax2], 200);
+$t->checkModule('selected company is skipped and the catalog still imports', $a, $app, 'POST',
+    $base . '/import', ['exportJson' => $tax2, 'previewHash' => $tax2Preview['previewHash'],
+        'planHash' => $tax2Plan['planHash'], 'destinationCompanyId' => $selectedCompany,
+        'confirmed' => true], 200, static fn(array $v): bool => ($v['created'] ?? null) === 1
+        && ($v['skipped'] ?? null) === 1 && ($v['complete'] ?? null) === true
+        && ($v['items'][0]['reason'] ?? null) === 'destination_company_selected');
+
+$deep = ['format' => 'librefinance.normalized.v1',
+    'source' => ['system' => 'generic', 'companyId' => 'dp-' . $tag],
+    'contacts' => [], 'categories' => []];
+for ($n = 1; $n <= 50; ++$n) {
+    $deep['categories'][] = ['sourceId' => 'd-' . $n, 'code' => 'DP' . $n . '_' . $tag,
+        'name' => 'Synthetic depth ' . $n, 'kind' => 'income',
+        'parentSourceId' => $n === 1 ? null : 'd-' . ($n - 1), 'accountCode' => null];
+}
+$t->checkModule('over-depth category chain is a conflict before any batch commits', $a, $app,
+    'POST', $base . '/mapping-plan', ['exportJson' => json_encode($deep, JSON_THROW_ON_ERROR)], 200,
+    static function (array $v): bool {
+        $by = [];
+        foreach ($v['records'] as $r) { $by[$r['sourceId']] = $r; }
+        return ($v['ready'] ?? null) === false && ($v['counts']['conflict'] ?? null) === 1
+            && $by['d-50']['reasons'] === ['category_depth_exceeded']
+            && $by['d-49']['state'] === 'create_candidate';
+    });
+
 $t->checkModule('inventory parity reuses the identity report totals', $a, $app, 'POST',
     $inventoryPath, ['inventoryJson' => json_encode([
         'format' => 'librefinance.inventory.v1',
