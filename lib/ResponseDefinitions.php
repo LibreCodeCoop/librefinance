@@ -185,6 +185,44 @@ namespace OCA\LibreFinance;
  *     journalId: int,
  * }
  *
+ * @psalm-type LibreFinanceBankStatementBalanceItem = array{
+ *     id: string,
+ *     amountMinor: int,
+ *     side: string,
+ *     transferId: ?string,
+ *     kind: string,
+ *     date: string,
+ *     bankTransactionId: ?int,
+ *     journalId: ?int,
+ *     status: string,
+ * }
+ *
+ * @psalm-type LibreFinanceBankStatementBalance = array{
+ *     accountId: int,
+ *     currency: string,
+ *     currencyPrecision: int,
+ *     cutoff: string,
+ *     status: string,
+ *     unknownReasons: list<string>,
+ *     statementBalanceMinor: ?int,
+ *     statementBalanceDate: ?string,
+ *     statementPeriod: ?array{from: ?string, through: ?string},
+ *     ledgerBalanceMinor: ?int,
+ *     ledgerEffectiveDate: string,
+ *     differenceMinor: ?int,
+ *     pendingStatementOnlyMinor: ?int,
+ *     pendingLedgerOnlyMinor: ?int,
+ *     unresolvedDifferenceMinor: ?int,
+ *     pending: list<LibreFinanceBankStatementBalanceItem>,
+ *     matched: array{count: int, amountMinor: int},
+ *     sources: list<array{sourceId: string, sha256: ?string, evidenceStatus: string}>,
+ *     statementEvidence: array{kind: string, sha256: ?string},
+ *     certified: bool,
+ *     periodClosed: bool,
+ *     adjustment: ?string,
+ *     readOnly: bool,
+ * }
+ *
  * @psalm-type LibreFinanceReportProfitLoss = array{
  *     from: string,
  *     through: string,

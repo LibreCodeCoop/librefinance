@@ -1891,7 +1891,17 @@ $parallelOk = true;
 $parallelCodes = [];
 $typedConflicts = ['import_concurrent_change', 'import_conflict', 'category_code_conflict',
     'account_reference_busy', 'import_mapping_stale'];
-$cleanResponse = static fn(array $res): bool => $res['code'] === 200
+$validApply = static fn(array $res): bool => $res['code'] === 200
+    && is_array($res['body'] ?? null) && !array_key_exists('unexpected_non_json', $res['body'])
+    && is_int($res['body']['created'] ?? null) && is_int($res['body']['replayed'] ?? null)
+    && is_bool($res['body']['complete'] ?? null);
+$hasCompleted = static function (array $results) use ($validApply): bool {
+    foreach ($results as $res) {
+        if ($validApply($res) && $res['body']['complete'] === true) { return true; }
+    }
+    return false;
+};
+$cleanResponse = static fn(array $res): bool => $validApply($res)
     || ($res['code'] === 409 && in_array($res['body']['error'] ?? null, $typedConflicts, true));
 // Deterministic overlap: the harness arms both requests (headers and all but the last body
 // byte held open server-side) and only then releases both together, so overlap never depends
@@ -1902,15 +1912,18 @@ $witnessRounds = [];
 $otherRoundIds = [];
 $barrierApply = static function (array $request, string $label) use ($t): array {
     $run = $t->parallelBarrier($request, $request);
-    $t->record($label . ': both requests were armed in flight and released together',
-        $run['armed'] === 2 && $run['released'] === true && count($run['results']) === 2,
-        'armed ' . $run['armed'] . ' released ' . ($run['released'] ? 'yes' : 'no'));
+    $t->record($label . ': both requests were armed and their final bytes were sent together '
+        . '(overlap itself is not proven)',
+        $run['armed'] === 2 && $run['released'] === true && ($run['sent'] ?? 0) === 2
+        && count($run['results']) === 2,
+        'armed ' . $run['armed'] . ' sent ' . ($run['sent'] ?? 0) . ' released '
+        . ($run['released'] ? 'yes' : 'no'));
     return $run['results'];
 };
-$createdSum = static function (array $results): int {
+$createdSum = static function (array $results) use ($validApply): int {
     $sum = 0;
     foreach ($results as $res) {
-        if ($res['code'] === 200) { $sum += (int)($res['body']['created'] ?? 0); }
+        if ($validApply($res)) { $sum += (int)($res['body']['created'] ?? 0); }
     }
     return $sum;
 };
@@ -1938,6 +1951,8 @@ foreach ($barrierResults as $res) {
     $parallelOk = $parallelOk && $cleanResponse($res);
 }
 $roundSums[0] = $createdSum($barrierResults);
+$t->record('parallel round 0 pair itself finished the import exactly once',
+    $roundSums[0] === 7 && $hasCompleted($barrierResults), 'created sum ' . $roundSums[0]);
 $witnessRounds[] = 0;
 // Bounded extra rounds, each on a fresh source company with its own plan and preview.
 // Identity is verified every round.
@@ -1965,10 +1980,13 @@ for ($round = 1; $round <= 2; ++$round) {
     }
     $roundSums[$round] = $createdSum($qResults);
     $witnessRounds[] = $round;
+    $t->record('parallel round ' . $round . ' pair itself finished the import exactly once',
+        $roundSums[$round] === 7 && $hasCompleted($qResults),
+        'created sum ' . $roundSums[$round]);
     $replayQ = $t->checkModule('replay after parallel round ' . $round, $a, $app, 'POST',
         $base . '/import', $boundQ, 200, static fn(array $v): bool =>
             ($v['complete'] ?? null) === true
-            && ($v['created'] ?? 0) + ($v['replayed'] ?? 0) === 7);
+            && ($v['created'] ?? null) === 0 && ($v['replayed'] ?? null) === 7);
     $t->checkModule('second replay after parallel round ' . $round . ' creates nothing', $a, $app,
         'POST', $base . '/import', $boundQ, 200, static fn(array $v): bool =>
             ($v['created'] ?? null) === 0 && ($v['replayed'] ?? null) === 7);
@@ -1988,6 +2006,22 @@ for ($round = 1; $round <= 2; ++$round) {
     $contactDelta = array_values(array_diff($nativeIds($contactsQ, 'contacts'), $contactsQBefore));
     $categoryDelta = array_values(array_diff($nativeIds($categoriesQ, 'categories'),
         $categoriesQBefore));
+    $accountsQ = $t->check('accounts after parallel round ' . $round, $a, 'GET',
+        $base . '/accounts', null, 200);
+    $accountRowQ = static function (int $id) use ($accountsQ): ?array {
+        foreach ($accountsQ['accounts'] ?? [] as $row) {
+            if ((int)$row['id'] === $id) { return $row; }
+        }
+        return null;
+    };
+    $accA1 = $accountRowQ($mapQ['account:a-1'] ?? -1);
+    $accA2 = $accountRowQ($mapQ['account:a-2'] ?? -1);
+    $accountsOkQ = isset($mapQ['account:a-1'], $mapQ['account:a-2'])
+        && $mapQ['account:a-1'] !== $mapQ['account:a-2']
+        && $accA1 !== null && $accA2 !== null
+        && ($accA1['code'] ?? null) === strtoupper('XQ' . $round . 'BK_' . $tag)
+        && ($accA2['code'] ?? null) === strtoupper('XQ' . $round . 'CX_' . $tag)
+        && ($accA1['active'] ?? null) === true && ($accA2['active'] ?? null) === false;
     $mappedContacts = [$mapQ['contact:c-1'] ?? -1, $mapQ['contact:c-2'] ?? -1];
     $mappedCategories = [$mapQ['category:k-1'] ?? -1, $mapQ['category:k-2'] ?? -1];
     sort($mappedContacts);
@@ -2000,7 +2034,7 @@ for ($round = 1; $round <= 2; ++$round) {
     };
     $t->record('parallel round ' . $round . ' mappings are unique, equal the native delta and '
         . 'resolve to their own fixture records',
-        count($mapQ) === 7 && count(array_unique($destQ)) === 7
+        count($mapQ) === 7 && count(array_unique($destQ)) === 7 && $accountsOkQ
         && $contactDelta === $mappedContacts && $categoryDelta === $mappedCategories
         && $nameOf($contactsQ, 'contacts', $mapQ['contact:c-1'] ?? -1) === $fixQ['contacts'][0]['name']
         && $nameOf($contactsQ, 'contacts', $mapQ['contact:c-2'] ?? -1) === $fixQ['contacts'][1]['name']
@@ -2470,7 +2504,8 @@ $t->check('interrupted run plus retry added exactly one category', $a, 'GET',
 // create that takes the same code. This asserts the no-partial-state and no-5xx
 // invariant under real concurrency only; rollback of a write-loop failure is proven
 // deterministically above. A losing apply may legitimately be any typed 409
-// (import_conflict, import_mapping_stale, account_reference_busy, category_code_conflict).
+// (import_conflict, import_mapping_stale, account_reference_busy, category_code_conflict,
+// import_concurrent_change on SQLite lock contention).
 $raceWins = 0;
 $raceLosses = 0;
 for ($round = 0; $round < 6; ++$round) {
@@ -2540,7 +2575,8 @@ for ($round = 0; $round < 6; ++$round) {
         ++$raceLosses;
         $roundOk = $applyRes['code'] === 409 && $holdRes['code'] === 201
             && in_array($applyRes['body']['error'] ?? null, ['import_conflict', 'import_preview_changed',
-                'import_mapping_stale', 'account_reference_busy', 'category_code_conflict'], true)
+                'import_mapping_stale', 'account_reference_busy', 'category_code_conflict',
+                'import_concurrent_change'], true)
             && ($raceReportR['items'] ?? null) === []
             && $contactDeltaR === [] && $categoryDeltaR === [(int)($holdRes['body']['id'] ?? -1)];
         $t->record('race round ' . $round . ' losing apply is a typed 409, mapped nothing and '

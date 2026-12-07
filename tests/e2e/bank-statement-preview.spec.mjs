@@ -206,6 +206,164 @@ test('derived OFX export downloads in the browser and denies another workspace',
   expect(await (await page.request.get(api + '/transactions', { headers })).json()).toEqual(before)
 })
 
+test('account review compares an explicit statement balance read-only and never certifies', async ({ page }) => {
+  test.setTimeout(120_000)
+  await login(page)
+  await makeSpace(page, 'personal')
+  const spaceId = new URL(page.url()).searchParams.get('spaceId')
+  const api = '/index.php/apps/librefinance/api/spaces/' + spaceId
+  const headers = { requesttoken: await page.evaluate(() => OC.requestToken) }
+  const chart = (await (await page.request.get(api + '/accounts', { headers })).json()).accounts
+  const account = chart.find(row => row.is_bank && row.active)
+  const income = chart.find(row => row.code === '4000')
+  // Hand-calculated: ledger 10000 on 2026-11-20 is matched to the statement
+  // row; the statement also holds a pending fee of -1500, so closing 8500.
+  const journal = await page.request.post(api + '/journals', { headers, data: {
+    debitId: account.id, creditId: income.id, amountMinor: 10000, date: '2026-11-20',
+    memo: 'Synthetic review income', externalKey: 'review:income',
+  } })
+  expect(journal.status()).toBe(201)
+  const journalId = (await journal.json()).id
+  const imported = await page.request.post(api + '/imports', { headers, data: {
+    bankAccountId: account.id,
+    csv: 'id,date,amount,description\nreview-in,2026-11-20,100.00,Synthetic income\n'
+      + 'review-fee,2026-11-29,-15.00,Synthetic fee\n',
+  } })
+  expect(imported.status()).toBe(201)
+  const rows = (await (await page.request.get(api + '/transactions', { headers })).json()).transactions
+  const matched = await page.request.post(api + '/transactions/' + rows.find(r => r.external_id === 'review-in').id
+    + '/match', { headers, data: { journalId } })
+  expect(matched.status()).toBe(200)
+  const snapshot = async () => ({
+    accounts: await (await page.request.get(api + '/accounts', { headers })).json(),
+    journals: await (await page.request.get(api + '/journals', { headers })).json(),
+    transactions: await (await page.request.get(api + '/transactions', { headers })).json(),
+  })
+  const before = await snapshot()
+
+  await page.goto('/index.php/apps/librefinance/?spaceId=' + spaceId + '&view=banking&forceLanguage=en')
+  await page.locator('#lf-bank-filter').click()
+  await page.getByRole('button', { name: account.name }).first().click()
+  const review = page.locator('#lf-bank-review')
+  await expect(review).toBeVisible()
+  await review.locator('#lf-bank-review-cutoff').fill('2026-11-30')
+
+  // No statement evidence: unknown, never zero.
+  await review.getByRole('button', { name: 'Review balance', exact: true }).click()
+  await expect(page.locator('#lf-bank-review-status')).toHaveText('Unknown')
+  await expect(page.locator('#lf-bank-review-statement')).toHaveText('Unknown')
+  await expect(page.locator('#lf-bank-review-unresolved')).toHaveText('Unknown')
+  await expect(page.locator('#lf-bank-review-result')).toContainText('Not certified')
+  // The missing-evidence reason is specific, not a generic coverage message.
+  await expect(page.locator('#lf-bank-review-reasons [data-reason="missing_statement_balance"]'))
+    .toHaveText('No statement balance evidence was supplied.')
+
+  // Explicit complete evidence explains the difference exactly.
+  await review.locator('#lf-bank-review-balance').fill('8500')
+  await review.locator('#lf-bank-review-date').fill('2026-11-30')
+  await review.locator('#lf-bank-review-from').fill('2026-11-01')
+  await review.locator('#lf-bank-review-through').fill('2026-11-30')
+  await review.getByRole('button', { name: 'Review balance', exact: true }).click()
+  await expect(page.locator('#lf-bank-review-status')).toHaveText('Matched')
+  await expect(page.locator('#lf-bank-review-unresolved')).not.toHaveText('Unknown')
+  await expect(page.locator('#lf-bank-review-result')).toContainText('Not certified')
+  await expect(page.locator('#lf-bank-review-result')).toContainText('Pending evidence (1)')
+  // Exact amounts from the integer JSON payload render: 8500 and 10000 minor units.
+  await expect(page.locator('#lf-bank-review-statement')).toHaveText(/85[.,]00/)
+  await expect(page.locator('#lf-bank-review-ledger')).toHaveText(/100[.,]00/)
+  // Anchored: only an exact zero passes; 10,00 / 100,00 / -50,00 must not.
+  const exactZero = /^\s*(?:[^\d\s-]*\s*)?0[.,]00(?:\s*[^\d\s-]*)?\s*$/
+  await expect(page.locator('#lf-bank-review-unresolved')).toHaveText(exactZero)
+  for (const nonzero of ['10,00', '100.00', 'R$ 100,00', '-50,00', '0,01', '10.000,00']) {
+    expect(exactZero.test(nonzero)).toBe(false)
+  }
+  for (const zero of ['0,00', '0.00', 'R$ 0,00', '0,00 BRL']) {
+    expect(exactZero.test(zero)).toBe(true)
+  }
+  if (process.env.LF_STATEMENT_PREVIEW_CAPTURE === '1') {
+    await page.screenshot({ path: 'test-results/statement-balance-review.png', fullPage: true })
+  }
+
+  // A mismatched statement date is unknown, and nothing was written.
+  await review.locator('#lf-bank-review-date').fill('2026-11-29')
+  await review.getByRole('button', { name: 'Review balance', exact: true }).click()
+  await expect(page.locator('#lf-bank-review-status')).toHaveText('Unknown')
+  await expect(page.locator('#lf-bank-review-reasons [data-reason="statement_date_mismatch"]'))
+    .toHaveText('The statement balance date differs from the cutoff.')
+  await expect(page.locator('#lf-bank-review-reasons [data-reason="incomplete_statement_coverage"]')).toHaveCount(0)
+
+  // OFX evidence replaces the explicit fields; the same closing balance is matched.
+  const ofx = '<OFX><STMTRS><CURDEF>BRL</CURDEF><BANKTRANLIST><DTSTART>20261101</DTSTART><DTEND>20261130</DTEND>'
+    + '<STMTTRN><DTPOSTED>20261120</DTPOSTED><TRNAMT>100.00</TRNAMT><FITID>review-in</FITID><NAME>Synthetic income</NAME></STMTTRN>'
+    + '<STMTTRN><DTPOSTED>20261129</DTPOSTED><TRNAMT>-15.00</TRNAMT><FITID>review-fee</FITID><NAME>Synthetic fee</NAME></STMTTRN>'
+    + '</BANKTRANLIST><LEDGERBAL><BALAMT>85.00</BALAMT><DTASOF>20261130</DTASOF></LEDGERBAL></STMTRS></OFX>'
+  await review.locator('input[type=file]').setInputFiles({ name: 'review.ofx', mimeType: 'application/x-ofx', buffer: Buffer.from(ofx) })
+  await expect(review.locator('#lf-bank-review-balance')).toHaveCount(0)
+  await review.getByRole('button', { name: 'Review balance', exact: true }).click()
+  await expect(page.locator('#lf-bank-review-status')).toHaveText('Matched')
+  await expect(page.locator('#lf-bank-review-result')).toContainText('Not certified')
+  expect(await snapshot()).toEqual(before)
+})
+
+test('account review is reachable without movements, drops stale evidence and ignores late file reads', async ({ page }) => {
+  test.setTimeout(120_000)
+  await login(page)
+  await makeSpace(page, 'personal')
+  const spaceId = new URL(page.url()).searchParams.get('spaceId')
+  await page.goto('/index.php/apps/librefinance/?spaceId=' + spaceId + '&view=banking&forceLanguage=en')
+  // A registered bank account with no imported movement can still be chosen.
+  const picker = page.locator('#lf-bank-review-accounts')
+  await expect(picker).toBeVisible()
+  await picker.getByRole('button').first().click()
+  const review = page.locator('#lf-bank-review')
+  await expect(review).toBeVisible()
+  await review.locator('#lf-bank-review-cutoff').fill('2026-11-30')
+  await review.getByRole('button', { name: 'Review balance', exact: true }).click()
+  await expect(page.locator('#lf-bank-review-status')).toHaveText('Unknown')
+  await expect(page.locator('#lf-bank-review-statement')).toHaveText('Unknown')
+
+  // Editing any evidence field hides the result that no longer applies.
+  await review.locator('#lf-bank-review-balance').fill('100')
+  await expect(page.locator('#lf-bank-review-result')).toHaveCount(0)
+
+  // File reads are controlled deferred promises: one per File.text() call.
+  await page.evaluate(() => {
+    const original = File.prototype.text
+    window.__reads = []
+    File.prototype.text = function () {
+      const file = this
+      return new Promise(resolve => {
+        window.__reads.push({ name: file.name, release: async () => {
+          resolve(await original.call(file))
+          // A macrotask runs after the app's continuation of this read.
+          await new Promise(done => setTimeout(done, 0))
+        } })
+      })
+    }
+  })
+  const input = review.locator('input[type=file]')
+  const ofxFile = name => ({ name, mimeType: 'application/x-ofx', buffer: Buffer.from('<OFX></OFX>') })
+
+  // A read superseded by a newer pick must not attach, even when it settles last.
+  await input.setInputFiles(ofxFile('late.ofx'))
+  await input.setInputFiles(ofxFile('second.ofx'))
+  await expect.poll(() => page.evaluate(() => window.__reads.length)).toBe(2)
+  await page.evaluate(() => window.__reads[1].release())
+  await expect(review.getByText('second.ofx')).toBeVisible()
+  await page.evaluate(() => window.__reads[0].release())
+  await expect(review.getByText('second.ofx')).toBeVisible()
+  await expect(review.getByText('late.ofx')).toHaveCount(0)
+
+  // An invalid pick between a valid pick and its read also discards that read.
+  await review.getByRole('button', { name: /remove|clear/i }).first().click().catch(() => {})
+  await page.evaluate(() => { window.__reads.length = 0 })
+  await input.setInputFiles(ofxFile('pending.ofx'))
+  await expect.poll(() => page.evaluate(() => window.__reads.length)).toBe(1)
+  await input.setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('x') })
+  await page.evaluate(() => window.__reads[0].release())
+  await expect(review.getByText('pending.ofx')).toHaveCount(0)
+})
+
 test('account statement preview invalidates on a destination account change', async ({ page }) => {
   await login(page)
   await makeSpace(page, 'personal')

@@ -32,7 +32,7 @@ final class OfxStatementParser {
      *     rows:list<array{id:string,date:string,amount_minor:int,description:string}>
      * }
      */
-    public static function parse(string $source, int $precision = 2, ?string $expectedCurrency = null): array {
+    public static function parse(string $source, int $precision = 2, ?string $expectedCurrency = null, bool $allowEmpty = false): array {
         // The caller supplies the account currency's stored scale; never guess.
         if ($precision < 0 || $precision > 3) {
             throw new DomainException('unsupported_currency_precision');
@@ -67,7 +67,7 @@ final class OfxStatementParser {
 
         $found = preg_match_all('~<STMTTRN(?:\s[^>]*)?>(.*?)</STMTTRN\s*>~is',
             $banktranlistBlock, $transactions);
-        if (!$found || $found > self::MAX_ROWS) {
+        if ($found > self::MAX_ROWS || (!$found && !$allowEmpty)) {
             throw new DomainException('invalid_ofx_row');
         }
         if (preg_match_all('~<STMTTRN(?:\s[^>]*)?>~i', $banktranlistBlock) !== $found) {
@@ -119,6 +119,10 @@ final class OfxStatementParser {
         }
         $ledgerBalance = self::parseBalanceAggregate($balanceBlock, 'LEDGERBAL', $normalizedCurrency, $precision);
         $availableBalance = self::parseBalanceAggregate($balanceBlock, 'AVAILBAL', $normalizedCurrency, $precision);
+        if (!$found && $statementPeriod === null && $ledgerBalance === null) {
+            // An empty statement is only evidence when it declares a period or balance.
+            throw new DomainException('invalid_ofx_row');
+        }
 
         $ids = [];
         $rows = [];

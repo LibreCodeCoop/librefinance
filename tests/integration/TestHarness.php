@@ -1019,7 +1019,7 @@ final class TestHarness {
      *
      * @param array{user:string,method:string,path:string,data:array<string,mixed>} $a
      * @param array{user:string,method:string,path:string,data:array<string,mixed>} $b
-     * @return array{armed:int,released:bool,results:array<int,array{code:int,body:array<string,mixed>}>}
+     * @return array{armed:int,released:bool,sent:int,results:array<int,array{code:int,body:array<string,mixed>}>}
      */
     public function parallelBarrier(array $a, array $b, bool $release = true,
         float $armTimeout = 5.0, float $readTimeout = 20.0): array {
@@ -1085,11 +1085,15 @@ final class TestHarness {
                 ++$armed;
             }
             if ($armed !== 2 || !$release) {
-                return ['armed' => $armed, 'released' => false, 'results' => []];
+                return ['armed' => $armed, 'released' => false, 'sent' => 0, 'results' => []];
             }
             // Both are armed: release the final byte of each together.
+            $sentFinal = 0;
             foreach ($sockets as $i => $socket) {
-                @fwrite($socket, substr($requests[$i], -1));
+                if (@fwrite($socket, substr($requests[$i], -1)) !== 1) {
+                    return ['armed' => $armed, 'released' => false, 'sent' => $sentFinal, 'results' => []];
+                }
+                ++$sentFinal;
             }
             $buffers = ['', ''];
             $open = [0, 1];
@@ -1117,7 +1121,7 @@ final class TestHarness {
             foreach ($buffers as $raw) {
                 $results[] = self::decodeRaw($raw);
             }
-            return ['armed' => $armed, 'released' => true, 'results' => $results];
+            return ['armed' => $armed, 'released' => true, 'sent' => $sentFinal, 'results' => $results];
         } finally {
             foreach ($sockets as $socket) {
                 @fclose($socket);
