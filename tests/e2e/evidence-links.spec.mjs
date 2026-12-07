@@ -362,7 +362,9 @@ test('evidence links: a lost confirm answer followed by a failing reload keeps t
   const tag = Date.now().toString(36)
   const created = []
   const folder = 'lf-evidence-e2e-lost-' + tag
-  const name = 'lost-' + tag + '.txt'
+  // The base name must not be a substring of the folder name: the picker is matched by text,
+  // and the folder row or breadcrumb would otherwise be clicked instead of the file.
+  const name = 'proof-' + tag + '.txt'
   try {
     const journal = await page.request.fetch(app + '/spaces/' + spaceId + '/journals', {
       method: 'POST', headers,
@@ -396,8 +398,11 @@ test('evidence links: a lost confirm answer followed by a failing reload keeps t
     const picker = page.getByRole('dialog', { name: 'Selecionar arquivos como evidência' })
     await expect(picker).toBeVisible()
     await picker.getByText(folder).first().click()
-    await picker.getByText(name.replace(/\.[^.]+$/, '')).first().click()
+    const fileEntry = picker.getByText(name.replace(/\.[^.]+$/, '')).first()
+    await expect(fileEntry).toBeVisible()
+    await fileEntry.click()
     await picker.getByRole('button', { name: 'Usar arquivos selecionados' }).click()
+    await expect(dialog.locator('[data-status="ok"]')).toHaveCount(1)
     await dialog.getByTestId('evidence-confirm').click()
 
     // The warning that the outcome is unknown survives the failed reload; reload stays offered.
@@ -405,8 +410,15 @@ test('evidence links: a lost confirm answer followed by a failing reload keeps t
     await expect(dialog.getByTestId('evidence-list-retry')).toBeVisible()
     await expect(dialog.getByTestId('evidence-error')).not.toContainText('foram recarregadas')
   } finally {
+    const cleanupFailures = []
     for (const entry of created.reverse()) {
-      await deleteSyntheticFile(page, entry).catch(() => {})
+      try {
+        await deleteSyntheticFile(page, entry)
+      } catch (cause) {
+        cleanupFailures.push('delete ' + entry + ': ' + String(cause?.message ?? cause).slice(0, 200))
+      }
     }
+    if (cleanupFailures.length) console.error('Synthetic cleanup failures: ' + cleanupFailures.join(' | '))
+    expect.soft(cleanupFailures, 'synthetic cleanup').toEqual([])
   }
 })

@@ -1242,8 +1242,8 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   }
   const linkedEvidence = confirmLinked.properties.evidence
   assert(Array.isArray(linkedEvidence.anyOf) && !linkedEvidence.nullable
-    && linkedEvidence.anyOf.filter(v => v.properties?.evidenceId).length === 2
-    && !linkedEvidence.anyOf.some(v => v.type === 'string'),
+    && linkedEvidence.anyOf.length === 2
+    && linkedEvidence.anyOf.every(v => v.type === 'object' && v.properties?.evidenceId && !v.nullable),
   'linked evidence is exactly the full or redacted reference object')
   assert(!('error' in confirmLinked.properties), 'linked results declare no error member')
   assert(!('evidence' in confirmRefused.properties), 'refused results declare no evidence member')
