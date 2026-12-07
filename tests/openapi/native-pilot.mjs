@@ -140,8 +140,11 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   const native = native30.standard
   const prefixes = ['banking', 'import', 'inventory', 'report', 'savedreport']
     .map(name => 'librefinance.' + name + '.')
-  const routes = JSON.parse(readFileSync('tests/ci/routes-expected.json', 'utf8'))
+  const allRoutes = JSON.parse(readFileSync('tests/ci/routes-expected.json', 'utf8'))
     .librefinance.filter(route => prefixes.some(prefix => route.route.startsWith(prefix)))
+  // The derived OFX export is a file download, verified separately below.
+  const exportRoute = allRoutes.find(route => route.route === 'librefinance.banking.exportofx')
+  const routes = allRoutes.filter(route => route !== exportRoute)
   const methods = ['get', 'post', 'put', 'patch', 'delete']
   const bankKeys = new Set(routes.map(route => route.request + ' ' + route.path))
   const operations = new Map(Object.entries(native.paths).flatMap(([path, item]) =>
@@ -149,8 +152,22 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       [method.toUpperCase() + ' ' + path.replace(/^\/index\.php/, ''), item[method]]))
     .filter(([key]) => bankKeys.has(key)))
   const keyOf = route => route.request + ' ' + route.path
-  assert.equal(routes.length, 22)
+  assert.equal(routes.length, 23)
   assert.deepEqual([...operations.keys()].sort(), routes.map(keyOf).sort())
+  {
+    const key = exportRoute.request + ' ' + exportRoute.path
+    const op = Object.entries(native.paths).flatMap(([path, item]) => item.get
+      ? [[path.replace(/^\/index\.php/, ''), item.get]] : [])
+      .find(([path]) => 'GET ' + path === key)?.[1]
+    assert(op, 'derived OFX export operation is documented')
+    assert.deepEqual(op.parameters.filter(p => p.in !== 'header').map(p => [p.name, Boolean(p.required)]).sort(),
+      [['bankAccountId', false], ['correctionSourceId', false], ['from', false], ['requireVerified', false],
+        ['spaceId', true], ['through', false]])
+    assert(op.responses['200'].content['application/x-ofx'], 'OFX download media type')
+    for (const status of ['403', '404', '422']) {
+      assert(op.responses[status].content?.['application/json']?.schema, 'export ' + status)
+    }
+  }
 
   const base = '/apps/librefinance/api/spaces/{spaceId}/'
   // Declared contract per route: [success status, other statuses, required
@@ -159,7 +176,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   const contracts = {
     'librefinance.banking.providers': ['200', ['401', '403', '404', '422'], ['providers', 'automaticSyncEnabled'],
       [['spaceId', true]], null],
-    'librefinance.banking.index': ['200', ['401', '403', '404', '422'], ['transactions', 'nextAfterId'],
+    'librefinance.banking.index': ['200', ['401', '403', '404', '422'], ['transactions', 'sources', 'nextAfterId'],
       [['spaceId', true], ['bankAccountId', false], ['status', false], ['afterId', false], ['from', false], ['through', false]], null],
     'librefinance.banking.transfers': ['200', ['401', '403', '404', '422'], ['transfers', 'nextAfterId', 'allTransfersReconciled'],
       [['spaceId', true], ['afterId', false]], null],
@@ -167,7 +184,8 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       ['contractVersion', 'counts', 'rows', 'fileError', 'ready', 'previewHash', 'postingCreated'],
       [['spaceId', true]], [['bankAccountId', true], ['csv', false], ['format', false], ['ofx', false]]],
     'librefinance.banking.import': ['201', ['401', '403', '404', '409', '422'], ['imported', 'skipped', 'currency'],
-      [['spaceId', true]], [['bankAccountId', true], ['csv', false], ['format', false], ['ofx', false], ['previewHash', false]]],
+      [['spaceId', true]], [['bankAccountId', true], ['csv', false], ['format', false], ['ofx', false], ['previewHash', false],
+        ['sourceFileId', false], ['supersedesSourceId', false]]],
     'librefinance.banking.match': ['200', ['401', '403', '404', '409', '422'], ['id', 'status', 'journalId'],
       [['spaceId', true], ['transactionId', true]], [['journalId', true]]],
     'librefinance.report.profitloss': ['200', ['403', '404', '422'], ['from', 'through', 'revenueMinor', 'expenseMinor', 'resultMinor'],
@@ -208,6 +226,11 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     'librefinance.import.preview': ['200', ['401', '403', '404', '422'],
       ['source', 'previewHash', 'total', 'counts', 'records', 'issues', 'ready'],
       [['spaceId', true]], [['exportJson', true]]],
+    'librefinance.import.plan': ['200', ['401', '403', '404', '409', '422'],
+      ['format', 'source', 'destination', 'cutoff', 'sourceHash', 'mappingRevision', 'planHash', 'total',
+        'counts', 'records', 'unavailableResources', 'ready', 'writes', 'applyHandoff'],
+      [['spaceId', true]], [['exportJson', true], ['cutoff', false], ['destinationCompanyId', false],
+        ['sourceHash', false], ['mappingRevision', false]]],
     'librefinance.import.apply': ['200', ['401', '403', '404', '409', '422'],
       ['created', 'skipped', 'total', 'sourceSystem', 'previewHash', 'complete'],
       [['spaceId', true]], [['exportJson', true], ['previewHash', true], ['confirmed', false]]],

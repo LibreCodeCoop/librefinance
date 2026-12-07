@@ -107,10 +107,24 @@ namespace OCA\LibreFinance;
  *     description: string,
  *     status: string,
  *     matched_journal_id: ?int,
+ *     source_id: ?string,
+ *     source_status: string,
+ * }
+ *
+ * @psalm-type LibreFinanceBankStatementSource = array{
+ *     sourceId: string,
+ *     kind: string,
+ *     sha256: ?string,
+ *     evidenceStatus: string,
+ *     format: string,
+ *     rowCount: int,
+ *     supersedesSourceId: ?string,
+ *     createdAt: int,
  * }
  *
  * @psalm-type LibreFinanceBankTransactionList = array{
  *     transactions: list<LibreFinanceBankTransaction>,
+ *     sources: list<LibreFinanceBankStatementSource>,
  *     nextAfterId: ?int,
  * }
  *
@@ -160,6 +174,9 @@ namespace OCA\LibreFinance;
  *     imported: int,
  *     skipped: int,
  *     currency: string,
+ *     sourceId?: string,
+ *     sourceSha256?: string,
+ *     sourceKind?: string,
  * }
  *
  * @psalm-type LibreFinanceBankMatch = array{
@@ -399,6 +416,33 @@ namespace OCA\LibreFinance;
  *     records: list<LibreFinanceImportRecord>,
  *     issues: list<LibreFinanceImportIssue>,
  *     ready: bool,
+ * }
+ *
+ * @psalm-type LibreFinanceImportMappingRecord = array{
+ *     kind: string,
+ *     sourceId: string,
+ *     state: string,
+ *     contentHash: string,
+ *     destinationId: int|null,
+ *     reasons: list<string>,
+ *     preserveOnly: list<string>,
+ * }
+ *
+ * @psalm-type LibreFinanceImportMappingPlan = array{
+ *     format: string,
+ *     source: array{system: string, companyId: string},
+ *     destination: array{spaceId: int, companyId: int|null},
+ *     cutoff: string|null,
+ *     sourceHash: string,
+ *     mappingRevision: string,
+ *     planHash: string,
+ *     total: int,
+ *     counts: array{mapped: int, create_candidate: int, conflict: int, missing_relation: int, unavailable: int},
+ *     records: list<LibreFinanceImportMappingRecord>,
+ *     unavailableResources: list<array{resource: string, state: string, reason: string}>,
+ *     ready: bool,
+ *     writes: bool,
+ *     applyHandoff: string,
  * }
  *
  * @psalm-type LibreFinanceImportApplied = array{

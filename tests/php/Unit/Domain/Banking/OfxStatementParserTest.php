@@ -341,4 +341,119 @@ OFX;
         $this->expectExceptionMessageMatches('/\A' . preg_quote($error, '/') . '\z/');
         OfxStatementParser::parse($statement);
     }
+
+    /** @return list<array{external_id:string,booking_date:string,amount_minor:int,description:string}> */
+    private static function exportRows(): array {
+        return [
+            ['external_id' => 'syn-1', 'booking_date' => '2026-11-20', 'amount_minor' => -2505,
+                'description' => 'A & B <"synthetic"> ação'],
+            ['external_id' => 'syn-2', 'booking_date' => '2026-11-21', 'amount_minor' => 9000000000000,
+                'description' => 'Synthetic income'],
+            ['external_id' => 'syn-3', 'booking_date' => '2026-11-30', 'amount_minor' => 1,
+                'description' => 'One minor unit'],
+        ];
+    }
+
+    public function testExportRoundTripsExactRowsThroughTheParser(): void {
+        $rows = self::exportRows();
+        $file = OfxStatementParser::export($rows, 'BRL', 2, '2026-11-01', '2026-11-30', '20261201000000');
+        $parsed = OfxStatementParser::parse($file, 2, 'BRL');
+        $this->assertSame('BRL', $parsed['currency']);
+        $this->assertSame(['from' => '2026-11-01', 'through' => '2026-11-30'], $parsed['statementPeriod']);
+        // Unknown checkpoints stay unknown: none is invented.
+        $this->assertNull($parsed['ledgerBalance']);
+        $this->assertNull($parsed['availableBalance']);
+        $this->assertSame(array_map(static fn(array $r): array => [
+            'id' => $r['external_id'], 'date' => $r['booking_date'],
+            'amount_minor' => $r['amount_minor'], 'description' => $r['description'],
+        ], $rows), $parsed['rows']);
+        // Derived marker present; no bank identifier or balance aggregate.
+        $this->assertStringContainsString('not issued by a bank', $file);
+        $this->assertStringNotContainsString('BANKID', $file);
+        $this->assertStringNotContainsString('ACCTID', $file);
+        $this->assertStringNotContainsString('LEDGERBAL', $file);
+        $this->assertSame($file, OfxStatementParser::export($rows, 'BRL', 2, '2026-11-01', '2026-11-30', '20261201000000'));
+    }
+
+    public function testExportRoundTripsOtherPrecisions(): void {
+        foreach ([[0, 'JPY', '-5'], [3, 'KWD', '0.001']] as [$precision, $currency, $expected]) {
+            $file = OfxStatementParser::export([
+                ['external_id' => 'p1', 'booking_date' => '2026-11-20', 'amount_minor' => $precision === 0 ? -5 : 1,
+                    'description' => 'Synthetic'],
+            ], $currency, $precision, '2026-11-01', '2026-11-30', '20261201000000');
+            $this->assertStringContainsString('<TRNAMT>' . $expected . '</TRNAMT>', $file);
+            $parsed = OfxStatementParser::parse($file, $precision, $currency);
+            $this->assertSame($precision === 0 ? -5 : 1, $parsed['rows'][0]['amount_minor']);
+        }
+    }
+
+    /** @return array<string,array{0:list<array<string,mixed>>}> */
+    public static function unrepresentableExportRows(): array {
+        $row = ['external_id' => 'ok', 'booking_date' => '2026-11-20', 'amount_minor' => 100, 'description' => 'Synthetic'];
+        return [
+            'no rows' => [[]],
+            'zero amount' => [[array_replace($row, ['amount_minor' => 0])]],
+            'oversized amount' => [[array_replace($row, ['amount_minor' => 9000000000001])]],
+            'empty id' => [[array_replace($row, ['external_id' => ''])]],
+            'padded id' => [[array_replace($row, ['external_id' => ' ok'])]],
+            'control character' => [[array_replace($row, ['description' => "bad\x01"])]],
+            'invalid utf-8' => [[array_replace($row, ['description' => "bad\xC3\x28"])]],
+            'long memo' => [[array_replace($row, ['description' => str_repeat('x', 256)])]],
+            'bad date' => [[array_replace($row, ['booking_date' => '2026-02-30'])]],
+            'duplicate id' => [[$row, $row]],
+        ];
+    }
+
+    #[DataProvider('unrepresentableExportRows')]
+    public function testExportRejectsUnrepresentableValuesWithoutLeakingThem(array $rows): void {
+        try {
+            OfxStatementParser::export($rows, 'BRL', 2, '2026-11-01', '2026-11-30', '20261201000000');
+            $this->fail('expected rejection');
+        } catch (DomainException $e) {
+            $this->assertSame('export_unrepresentable', $e->getMessage());
+        }
+    }
+
+    public function testExportRejectsInvalidScope(): void {
+        $this->expectException(DomainException::class);
+        OfxStatementParser::export(self::exportRows(), 'BRL', 2, '2026-13-01', '2026-11-30', '20261201000000');
+    }
+
+    public function testParsesDerivedExportWithProvenanceCommentWithoutFinancialInstitution(): void {
+        $hash = str_repeat('ab', 32);
+        $file = OfxStatementParser::export(self::exportRows(), 'BRL', 2, '2026-11-01', '2026-11-30', '20261201000000');
+        // A leading comment (the provenance mark) must not change the parsed evidence.
+        $commented = str_replace('<OFX>', '<!-- derived-by=LibreFinance; not issued by a bank; source=src1; original-sha256='
+            . $hash . '; correction-version=1 -->' . "\n" . '<OFX>', $file);
+        $this->assertNotSame($file, $commented);
+        $this->assertSame(OfxStatementParser::parse($file, 2, 'BRL'), OfxStatementParser::parse($commented, 2, 'BRL'));
+        $this->assertStringNotContainsString('<FI>', $file);
+        $this->assertNull(OfxStatementParser::parse($commented, 2, 'BRL')['ledgerBalance']);
+    }
+
+    public function testParsesDerivedExportProfileWithoutInventedCheckpoints(): void {
+        // Same shape as BankingService::exportOfx(): derived marker, no
+        // bank identifiers and no statement balances.
+        $derived = '<?xml version="1.0" encoding="UTF-8"?>' . "\n"
+            . '<?OFX OFXHEADER="200" VERSION="220" SECURITY="NONE" OLDFILEUID="NONE" NEWFILEUID="NONE"?>' . "\n"
+            . '<OFX><SIGNONMSGSRSV1><SONRS><STATUS><CODE>0</CODE><SEVERITY>INFO</SEVERITY>'
+            . '<MESSAGE>Derived LibreFinance export of normalized evidence; not issued by a bank</MESSAGE></STATUS>'
+            . '<DTSERVER>20261120000000</DTSERVER><FI><ORG>LibreFinance derived export</ORG></FI></SONRS></SIGNONMSGSRSV1>'
+            . '<BANKMSGSRSV1><STMTTRNRS><TRNUID>0</TRNUID><STATUS><CODE>0</CODE><SEVERITY>INFO</SEVERITY></STATUS>'
+            . '<STMTRS><CURDEF>BRL</CURDEF><BANKTRANLIST><DTSTART>20261101</DTSTART><DTEND>20261130</DTEND>'
+            . '<STMTTRN><TRNTYPE>DEBIT</TRNTYPE><DTPOSTED>20261120</DTPOSTED><TRNAMT>-25.05</TRNAMT>'
+            . '<FITID>syn-1</FITID><MEMO>A &amp; B &lt;synthetic&gt;</MEMO></STMTTRN>'
+            . '<STMTTRN><TRNTYPE>CREDIT</TRNTYPE><DTPOSTED>20261121</DTPOSTED><TRNAMT>100.00</TRNAMT>'
+            . '<FITID>syn-2</FITID><MEMO>Synthetic income</MEMO></STMTTRN>'
+            . '</BANKTRANLIST></STMTRS></STMTTRNRS></BANKMSGSRSV1></OFX>' . "\n";
+        $parsed = OfxStatementParser::parse($derived, 2, 'BRL');
+        $this->assertSame('BRL', $parsed['currency']);
+        $this->assertSame(['from' => '2026-11-01', 'through' => '2026-11-30'], $parsed['statementPeriod']);
+        $this->assertNull($parsed['ledgerBalance']);
+        $this->assertNull($parsed['availableBalance']);
+        $this->assertSame([
+            ['id' => 'syn-1', 'date' => '2026-11-20', 'amount_minor' => -2505, 'description' => 'A & B <synthetic>'],
+            ['id' => 'syn-2', 'date' => '2026-11-21', 'amount_minor' => 10000, 'description' => 'Synthetic income'],
+        ], $parsed['rows']);
+    }
 }

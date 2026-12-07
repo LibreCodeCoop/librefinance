@@ -59,6 +59,18 @@ foreach ($tables as $table) {
                 unset($row[$column]);
             }
         }
+        if ($table === 'lfb_transactions') {
+            // Additive nullable source_id: historical imports keep NULL and are
+            // reported as source_unpreserved; no provenance is ever backfilled.
+            if (getenv('LF_UPGRADE_PHASE') === 'after'
+                && (!array_key_exists('source_id', $row) || $row['source_id'] !== null)) {
+                throw new RuntimeException('Missing or invented historical bank source_id');
+            }
+            if (array_key_exists('source_id', $row) && $row['source_id'] !== null) {
+                throw new RuntimeException('Unexpected populated bank source_id in legacy fixture');
+            }
+            unset($row['source_id']);
+        }
         if ($table === 'lf_items') {
             // Additive nullable catalog columns: legacy rows must stay NULL (missing)
             // and unit_price_minor must never be copied into sale/purchase price.
@@ -259,6 +271,26 @@ if (getenv('LF_UPGRADE_PHASE') === 'after') {
     }
     if (!$unique) throw new RuntimeException('Missing unique evidence index on (space_id, evidence_id)');
     if (!$subject) throw new RuntimeException('Missing evidence subject lookup index');
+    // Statement sources are additive: the table exists, is empty (no original hash
+    // or correction is fabricated for history) and keeps its unique source key.
+    $qb = $db->getQueryBuilder();
+    $count = $qb->selectAlias($qb->func()->count('*'), 'count')->from('lfb_statement_sources')->executeQuery()->fetchOne();
+    if ((int)$count !== 0) throw new RuntimeException('Upgrade invented statement sources');
+    $prefix = (string)\OC::$server->get(\OCP\IConfig::class)->getSystemValueString('dbtableprefix', 'oc_');
+    $sources = $schema->getTable($prefix . 'lfb_statement_sources');
+    foreach (['space_id', 'bank_account_id', 'source_id', 'evidence_id', 'sha256', 'format', 'row_count',
+        'kind', 'supersedes_source_id', 'created_by', 'created_at'] as $column) {
+        if (!$sources->hasColumn($column)) throw new RuntimeException('Missing statement source column: ' . $column);
+    }
+    $sourceUnique = false;
+    foreach ($sources->getIndexes() as $index) {
+        if ($index->isUnique() && !$index->isPrimary()
+            && array_map('strtolower', $index->getColumns()) === ['space_id', 'source_id']) $sourceUnique = true;
+    }
+    if (!$sourceUnique) throw new RuntimeException('Missing unique statement source index');
+    if (!$schema->getTable($prefix . 'lfb_transactions')->hasColumn('source_id')) {
+        throw new RuntimeException('Missing lfb_transactions.source_id');
+    }
     // Period definitions are additive: the tables exist and no definition is invented.
     foreach (['lf_fiscal_years', 'lf_fiscal_periods'] as $table) {
         $qb = $db->getQueryBuilder();

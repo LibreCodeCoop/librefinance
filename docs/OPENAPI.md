@@ -25,10 +25,26 @@ como no LibreSign. Versionar os três arquivos oficiais: [escopo padrão
 [especificação completa](../openapi-full.json). Todos integram o pacote
 do aplicativo. A versão do documento é independente da versão do app.
 
+A exportação OFX derivada (`GET /spaces/{spaceId}/transactions/export`) é
+uma operação tipada em `BankingController::exportOfx`: parâmetros
+`bankAccountId`, `from`, `through`, `correctionSourceId` e `requireVerified`,
+resposta 200 `application/x-ofx` (`DataDownloadResponse`, cabeçalhos
+`X-LibreFinance-Derived: true` e `X-LibreFinance-Source-Status`) e erros
+estáveis `LibreFinanceError`. A importação aceita `sourceFileId` e
+`supersedesSourceId`; os tipos `LibreFinanceBankStatementSource`,
+`LibreFinanceBankTransaction` e `LibreFinanceBankImportResult` vêm de
+`lib/ResponseDefinitions.php`. Os JSONs são regenerados apenas pelo extrator.
+
 O check executa novamente o extrator em um diretório temporário, compara
 todos os artefatos byte a byte e verifica a cobertura exata do inventário
 de rotas, além dos contratos de domínio. Não ignorar documentação ausente
 nem substituir a validação por um pós-processador.
+
+Verificação negativa de especificação desatualizada: npm run test:openapi
+copia os três arquivos para um diretório temporário, altera uma operação
+e um byte nas cópias e confirma que a comparação byte a byte e de inventário
+rejeita as cópias alteradas e aceita as originais. Os arquivos versionados
+não são modificados.
 
 ## Autenticação, autorização e tipos
 
@@ -173,6 +189,14 @@ gerado pelo middleware CSRF. Nao confundir estes retornos com os erros
 JSON do controller. Em redirecionamentos, confirmar a sessao e repetir
 a solicitacao original quando necessario, sem presumir que o POST
 foi executado. Ver docs/API.md para os detalhes de cada resposta.
+
+## Plano de mapeamento de importação
+
+A operação mapping-plan de ImportController (importação de origem) usa os
+tipos LibreFinanceImport* de lib/ResponseDefinitions.php e os atributos do
+controller como única fonte do contrato. É uma prévia sem escrita: não altera
+registros financeiros nem cadastros, e a aplicação confirmada continua sendo
+a operação import. Ver [mapeamento de migração](MIGRATION-MAPPING-V1.md).
 
 Ver [MCP e IA](MCP-AI.md), [contratos HTTP](API.md) e
 [testes](TESTING.md). Uma especificação válida isoladamente não

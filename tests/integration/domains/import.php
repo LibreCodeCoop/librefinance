@@ -1479,4 +1479,292 @@ $t->checkModule('untrusted non-BR tax identifier cannot carry markup',
     $a, $app, 'POST', $base.'/preview',
     ['exportJson'=>json_encode($badForeignTax, JSON_THROW_ON_ERROR)], 422);
 
+// Destination mapping plan (issue #196): read-only, bound to source hash,
+// destination mapping revision and workspace; never matches by label or code.
+$planTag = 'plan' . $tag;
+$planFixture = [
+    'format' => 'librefinance.normalized.v1',
+    'source' => ['system' => 'generic', 'companyId' => 'src-a-' . $planTag],
+    'contacts' => [['sourceId' => 'c-1', 'name' => 'Synthetic plan customer',
+        'kind' => 'customer', 'email' => null, 'taxId' => null]],
+    'categories' => [
+        ['sourceId' => 'k-1', 'code' => 'PLANA_' . $tag, 'name' => 'Plan parent',
+            'kind' => 'income', 'parentSourceId' => null, 'accountCode' => null],
+        ['sourceId' => 'k-2', 'code' => 'PLANB_' . $tag, 'name' => 'Plan child',
+            'kind' => 'income', 'parentSourceId' => 'k-1', 'accountCode' => null],
+    ],
+];
+$planJson = json_encode($planFixture, JSON_THROW_ON_ERROR);
+$contactsBefore = $t->check('contacts before mapping plan', $a, 'GET', $base . '/contacts',
+    null, 200, static fn(array $v): bool => is_array($v['contacts'] ?? null));
+$categoriesBefore = $t->check('categories before mapping plan', $a, 'GET', $base . '/categories',
+    null, 200, static fn(array $v): bool => is_array($v['categories'] ?? null));
+$t->checkModule('another user cannot plan a foreign workspace', $b, $app, 'POST',
+    $base . '/mapping-plan', ['exportJson' => $planJson], 404);
+$plan = $t->checkModule('new records are create candidates and nothing is written',
+    $a, $app, 'POST', $base . '/mapping-plan', ['exportJson' => $planJson,
+        'cutoff' => '2026-01-31'], 200, static fn(array $v): bool =>
+        ($v['writes'] ?? null) === false && ($v['ready'] ?? null) === true
+        && ($v['counts']['create_candidate'] ?? null) === 3
+        && ($v['cutoff'] ?? null) === '2026-01-31'
+        && strlen($v['planHash'] ?? '') === 64
+        && count($v['unavailableResources'] ?? []) > 0
+        && count($v['records'] ?? []) === 3);
+$t->check('mapping plan left contacts unmodified', $a, 'GET', $base . '/contacts',
+    null, 200, static fn(array $v): bool => $v === $contactsBefore);
+$t->check('mapping plan left categories unmodified', $a, 'GET', $base . '/categories',
+    null, 200, static fn(array $v): bool => $v === $categoriesBefore);
+$t->checkModule('invalid cutoff is rejected', $a, $app, 'POST', $base . '/mapping-plan',
+    ['exportJson' => $planJson, 'cutoff' => '2026-02-31'], 422);
+$t->checkModule('destination company outside the workspace is rejected', $a, $app, 'POST',
+    $base . '/mapping-plan', ['exportJson' => $planJson, 'destinationCompanyId' => 2147483000], 404);
+$t->checkModule('changed source content is rejected against the expected hash', $a, $app,
+    'POST', $base . '/mapping-plan', ['exportJson' => $planJson,
+        'sourceHash' => str_repeat('0', 64)], 409);
+$orphan = $planFixture;
+$orphan['categories'] = [array_replace($planFixture['categories'][1],
+    ['parentSourceId' => 'k-missing'])];
+$orphan['contacts'] = [];
+$t->checkModule('missing parent relation is explicit, never silently dropped', $a, $app,
+    'POST', $base . '/mapping-plan', ['exportJson' => json_encode($orphan,
+        JSON_THROW_ON_ERROR)], 200, static fn(array $v): bool =>
+        ($v['ready'] ?? null) === false
+        && ($v['counts']['missing_relation'] ?? null) === 1
+        && ($v['records'][0]['reasons'] ?? null) === ['parent_not_imported']);
+$duplicate = $planFixture;
+$duplicate['contacts'][] = $planFixture['contacts'][0];
+$t->checkModule('duplicate source identity is rejected', $a, $app, 'POST',
+    $base . '/mapping-plan', ['exportJson' => json_encode($duplicate,
+        JSON_THROW_ON_ERROR)], 422);
+$planPreview = $t->checkModule('preview of the planned batch', $a, $app, 'POST',
+    $base . '/preview', ['exportJson' => $planJson], 200);
+$t->checkModule('plan source hash equals the import preview hash', $a, $app, 'POST',
+    $base . '/mapping-plan', ['exportJson' => $planJson,
+        'sourceHash' => $planPreview['previewHash'],
+        'mappingRevision' => $plan['mappingRevision']], 200,
+    static fn(array $v): bool => $v['sourceHash'] === $planPreview['previewHash']);
+$t->checkModule('confirmed apply of the planned batch', $a, $app, 'POST', $base . '/import',
+    ['exportJson' => $planJson, 'previewHash' => $planPreview['previewHash'],
+        'confirmed' => true], 200, static fn(array $v): bool => ($v['created'] ?? null) === 3);
+$t->checkModule('stale destination mapping revision is a conflict', $a, $app, 'POST',
+    $base . '/mapping-plan', ['exportJson' => $planJson,
+        'mappingRevision' => $plan['mappingRevision']], 409);
+$t->checkModule('exact replay maps every record to an existing destination', $a, $app,
+    'POST', $base . '/mapping-plan', ['exportJson' => $planJson], 200,
+    static fn(array $v): bool => ($v['counts']['mapped'] ?? null) === 3
+        && ($v['ready'] ?? null) === true
+        && count(array_filter($v['records'], static fn(array $r): bool =>
+            is_int($r['destinationId']))) === 3);
+$changed = $planFixture;
+$changed['contacts'][0]['name'] = 'Changed after import';
+$t->checkModule('changed source record is a conflict', $a, $app, 'POST',
+    $base . '/mapping-plan', ['exportJson' => json_encode($changed,
+        JSON_THROW_ON_ERROR)], 200, static fn(array $v): bool =>
+        ($v['counts']['conflict'] ?? null) === 1 && ($v['ready'] ?? null) === false);
+$second = $planFixture;
+$second['source']['companyId'] = 'src-b-' . $planTag;
+$second['contacts'] = [];
+$t->checkModule('second source company never reuses the first mapping or matches by code',
+    $a, $app, 'POST', $base . '/mapping-plan', ['exportJson' => json_encode($second,
+        JSON_THROW_ON_ERROR)], 200, static fn(array $v): bool =>
+        ($v['counts']['mapped'] ?? null) === 0
+        && ($v['counts']['conflict'] ?? null) === 2
+        && in_array('category_code_in_use', $v['records'][0]['reasons'] ?? [], true));
+
+// Destination company authorization and company/account plan paths.
+$foreignSpace = $t->check('create a separate workspace owned by another user', $b, 'POST',
+    '/spaces', ['name' => 'Synthetic foreign workspace', 'kind' => 'organization',
+        'currency' => 'BRL'], 201);
+$foreignCompany = $t->check('company in the foreign workspace', $b, 'POST',
+    '/spaces/' . (int)$foreignSpace['id'] . '/companies',
+    ['legalName' => 'Synthetic foreign entity', 'country' => 'PT', 'taxId' => null], 201);
+$ownCompany = $t->check('unrelated company in the selected workspace', $a, 'POST',
+    $base . '/companies',
+    ['legalName' => 'Synthetic unrelated entity', 'country' => 'PT', 'taxId' => null], 201);
+$otherSameSpaceCompany = $t->check('second company in the selected workspace', $a, 'POST',
+    $base . '/companies',
+    ['legalName' => 'Synthetic second entity', 'country' => 'PT', 'taxId' => null], 201);
+$t->checkModule('company id from another workspace is rejected as destination', $a, $app,
+    'POST', $base . '/mapping-plan', ['exportJson' => $planJson,
+        'destinationCompanyId' => (int)$foreignCompany['id']], 404,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'destination_company_not_found');
+$t->checkModule('control: a company of the selected workspace is accepted', $a, $app,
+    'POST', $base . '/mapping-plan', ['exportJson' => $planJson,
+        'destinationCompanyId' => (int)$ownCompany['id']], 200,
+    static fn(array $v): bool => ($v['destination']['companyId'] ?? null) === (int)$ownCompany['id']);
+$t->checkModule('cutoff with a NUL byte is a 422 invalid_import_cutoff', $a, $app, 'POST',
+    $base . '/mapping-plan', ['exportJson' => $planJson, 'cutoff' => "2026-01-01\0"], 422,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'invalid_import_cutoff');
+$revPlan = $t->checkModule('plan for the unrelated company yields a revision', $a, $app,
+    'POST', $base . '/mapping-plan', ['exportJson' => $planJson,
+        'destinationCompanyId' => (int)$ownCompany['id']], 200);
+$t->checkModule('mapping revision is bound to the selected company', $a, $app, 'POST',
+    $base . '/mapping-plan', ['exportJson' => $planJson,
+        'destinationCompanyId' => (int)$otherSameSpaceCompany['id'],
+        'mappingRevision' => (string)($revPlan['mappingRevision'] ?? '')], 409,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'import_mapping_stale');
+
+$faSource = 'fa-' . $tag;
+$faFixture = [
+    'format' => 'librefinance.normalized.v1',
+    'source' => ['system' => 'generic', 'companyId' => $faSource],
+    'company' => ['sourceId' => $faSource, 'legalName' => 'Synthetic planned entity',
+        'country' => 'PT', 'taxId' => null, 'tradeName' => null,
+        'municipalRegistration' => null, 'stateRegistration' => null],
+    'contacts' => [], 'categories' => [],
+    'accounts' => [['sourceId' => 'fa-1', 'code' => 'FAPLAN_' . $tag,
+        'name' => 'Synthetic planned bank', 'kind' => 'bank', 'currency' => 'BRL',
+        'openingBalanceMinor' => 1000, 'currentBalanceMinor' => 2500,
+        'balanceAsOf' => '2026-11-20', 'bankName' => null, 'number' => null,
+        'enabled' => true]],
+];
+$faJson = json_encode($faFixture, JSON_THROW_ON_ERROR);
+$faPreview = $t->checkModule('preview company and account before import', $a, $app, 'POST',
+    $base . '/preview', ['exportJson' => $faJson], 200);
+$t->checkModule('import company and account', $a, $app, 'POST', $base . '/import',
+    ['exportJson' => $faJson, 'previewHash' => $faPreview['previewHash'],
+        'confirmed' => true], 200, static fn(array $v): bool => ($v['created'] ?? null) === 2);
+$mappedCompanyId = null;
+$t->check('discover the imported company id', $a, 'GET', $base . '/companies', null, 200,
+    static function(array $v) use (&$mappedCompanyId): bool {
+        foreach ($v['companies'] ?? [] as $row) {
+            if ($row['legal_name'] === 'Synthetic planned entity') {
+                $mappedCompanyId = (int)$row['id'];
+            }
+        }
+        return $mappedCompanyId !== null;
+    });
+$accountsBefore = $t->check('accounts and balances before planning', $a, 'GET',
+    $base . '/accounts', null, 200, static fn(array $v): bool => is_array($v['accounts'] ?? null));
+$journalsBefore = $t->check('journals before planning', $a, 'GET', $base . '/journals',
+    null, 200);
+$t->checkModule('mapped company under a different destination is a foreign reference and '
+    . 'a balance after the cutoff is reported', $a, $app, 'POST', $base . '/mapping-plan',
+    ['exportJson' => $faJson, 'destinationCompanyId' => (int)$ownCompany['id'],
+        'cutoff' => '2026-11-01'], 200, static function(array $v): bool {
+        $by = [];
+        foreach ($v['records'] ?? [] as $r) { $by[$r['kind']] = $r; }
+        return ($v['ready'] ?? null) === false
+            && in_array('foreign_destination_reference', $by['company']['reasons'] ?? [], true)
+            && $by['company']['state'] === 'conflict'
+            && in_array('source_after_cutoff', $by['account']['reasons'] ?? [], true)
+            && $by['account']['preserveOnly'] === ['balance_snapshot'];
+    });
+$t->checkModule('control: matching destination company and cutoff map both records', $a,
+    $app, 'POST', $base . '/mapping-plan', ['exportJson' => $faJson,
+        'destinationCompanyId' => $mappedCompanyId, 'cutoff' => '2026-11-20'], 200,
+    static fn(array $v): bool => ($v['ready'] ?? null) === true
+        && ($v['counts']['mapped'] ?? null) === 2
+        && ($v['counts']['conflict'] ?? null) === 0);
+$usdFixture = $faFixture;
+$usdFixture['source']['companyId'] = 'fu-' . $tag;
+unset($usdFixture['company']);
+$usdFixture['accounts'][0]['sourceId'] = 'fu-1';
+$usdFixture['accounts'][0]['code'] = 'FUPLAN_' . $tag;
+$usdFixture['accounts'][0]['currency'] = 'USD';
+$t->checkModule('account in a currency unlike the workspace is unavailable, not omitted',
+    $a, $app, 'POST', $base . '/mapping-plan', ['exportJson' => json_encode($usdFixture,
+        JSON_THROW_ON_ERROR)], 200, static fn(array $v): bool =>
+        ($v['counts']['unavailable'] ?? null) === 1 && ($v['total'] ?? null) === 1
+        && ($v['records'][0]['state'] ?? null) === 'unavailable');
+// Ambiguous contact identity and incompatible/cyclic category relations.
+$existingContactId = null;
+$contactsAmbBefore = $t->check('contacts before ambiguity planning', $a, 'GET',
+    $base . '/contacts', null, 200, static function(array $v) use (&$existingContactId): bool {
+        foreach ($v['contacts'] ?? [] as $row) {
+            if ($row['name'] === 'Synthetic plan customer') {
+                $existingContactId = (int)$row['id'];
+            }
+        }
+        return $existingContactId !== null;
+    });
+$categoriesAmbBefore = $t->check('categories before ambiguity planning', $a, 'GET',
+    $base . '/categories', null, 200);
+$ambTag = 'amb-' . $tag;
+$ambiguousContacts = [
+    'format' => 'librefinance.normalized.v1',
+    'source' => ['system' => 'generic', 'companyId' => $ambTag],
+    'contacts' => [
+        // Same display label as an already imported contact, different identity.
+        ['sourceId' => 'amb-1', 'name' => 'Synthetic plan customer', 'kind' => 'customer',
+            'email' => null, 'taxId' => null],
+        ['sourceId' => 'amb-2', 'name' => 'Synthetic plan customer', 'kind' => 'customer',
+            'email' => null, 'taxId' => null],
+        // Source id coincides with the destination numeric id of an existing contact.
+        ['sourceId' => (string)$existingContactId, 'name' => 'Synthetic plan customer',
+            'kind' => 'customer', 'email' => null, 'taxId' => null],
+    ],
+    'categories' => [],
+];
+$t->checkModule('equal labels and coincident numeric ids are never implicit mappings',
+    $a, $app, 'POST', $base . '/mapping-plan', ['exportJson' => json_encode($ambiguousContacts,
+        JSON_THROW_ON_ERROR)], 200, static fn(array $v): bool =>
+        ($v['total'] ?? null) === 3 && ($v['counts']['create_candidate'] ?? null) === 3
+        && ($v['counts']['mapped'] ?? null) === 0 && ($v['ready'] ?? null) === true
+        && count(array_filter($v['records'] ?? [], static fn(array $r): bool =>
+            $r['state'] === 'create_candidate' && $r['destinationId'] === null
+            && $r['reasons'] === [])) === 3);
+$duplicateContact = $ambiguousContacts;
+$duplicateContact['contacts'][1]['sourceId'] = 'amb-1';
+$t->checkModule('duplicate source contact identity is rejected, not merged', $a, $app,
+    'POST', $base . '/mapping-plan', ['exportJson' => json_encode($duplicateContact,
+        JSON_THROW_ON_ERROR)], 422);
+
+$badParents = [
+    'format' => 'librefinance.normalized.v1',
+    'source' => ['system' => 'generic', 'companyId' => 'par-' . $tag],
+    'contacts' => [],
+    'categories' => [
+        ['sourceId' => 'p-root', 'code' => 'PROOT_' . $tag, 'name' => 'Plan root',
+            'kind' => 'income', 'parentSourceId' => null, 'accountCode' => null],
+        ['sourceId' => 'p-bad', 'code' => 'PBAD_' . $tag, 'name' => 'Plan mismatched child',
+            'kind' => 'expense', 'parentSourceId' => 'p-root', 'accountCode' => null],
+        ['sourceId' => 'p-ok', 'code' => 'POK_' . $tag, 'name' => 'Plan compatible child',
+            'kind' => 'income', 'parentSourceId' => 'p-root', 'accountCode' => null],
+    ],
+];
+$t->checkModule('incompatible parent kind is a conflict while the compatible control is a '
+    . 'create candidate', $a, $app, 'POST', $base . '/mapping-plan',
+    ['exportJson' => json_encode($badParents, JSON_THROW_ON_ERROR)], 200,
+    static function(array $v): bool {
+        $by = [];
+        foreach ($v['records'] ?? [] as $r) { $by[$r['sourceId']] = $r; }
+        return ($v['ready'] ?? null) === false && ($v['total'] ?? null) === 3
+            && ($v['counts']['conflict'] ?? null) === 1
+            && ($v['counts']['create_candidate'] ?? null) === 2
+            && $by['p-bad']['state'] === 'conflict'
+            && $by['p-bad']['reasons'] === ['incompatible_parent_kind']
+            && $by['p-root']['state'] === 'create_candidate'
+            && $by['p-ok']['state'] === 'create_candidate'
+            && $by['p-ok']['reasons'] === [];
+    });
+$cyclic = $badParents;
+$cyclic['source']['companyId'] = 'cyc-' . $tag;
+$cyclic['categories'] = [
+    ['sourceId' => 'y-1', 'code' => 'PCY1_' . $tag, 'name' => 'Plan cycle one',
+        'kind' => 'income', 'parentSourceId' => 'y-2', 'accountCode' => null],
+    ['sourceId' => 'y-2', 'code' => 'PCY2_' . $tag, 'name' => 'Plan cycle two',
+        'kind' => 'income', 'parentSourceId' => 'y-1', 'accountCode' => null],
+    ['sourceId' => 'y-3', 'code' => 'PCY3_' . $tag, 'name' => 'Plan acyclic control',
+        'kind' => 'income', 'parentSourceId' => null, 'accountCode' => null],
+];
+$t->checkModule('parent cycle is an explicit conflict for each member, control unaffected',
+    $a, $app, 'POST', $base . '/mapping-plan', ['exportJson' => json_encode($cyclic,
+        JSON_THROW_ON_ERROR)], 200, static function(array $v): bool {
+        $by = [];
+        foreach ($v['records'] ?? [] as $r) { $by[$r['sourceId']] = $r; }
+        return ($v['ready'] ?? null) === false && ($v['total'] ?? null) === 3
+            && $by['y-1']['state'] === 'conflict' && $by['y-1']['reasons'] === ['parent_cycle']
+            && $by['y-2']['state'] === 'conflict' && $by['y-2']['reasons'] === ['parent_cycle']
+            && $by['y-3']['state'] === 'create_candidate' && $by['y-3']['reasons'] === [];
+    });
+$t->check('ambiguity planning left contacts unchanged', $a, 'GET', $base . '/contacts',
+    null, 200, static fn(array $v): bool => $v === $contactsAmbBefore);
+$t->check('ambiguity planning left categories unchanged', $a, 'GET', $base . '/categories',
+    null, 200, static fn(array $v): bool => $v === $categoriesAmbBefore);
+$t->check('planning left account balances unchanged', $a, 'GET', $base . '/accounts',
+    null, 200, static fn(array $v): bool => $v === $accountsBefore);
+$t->check('planning left the ledger unchanged', $a, 'GET', $base . '/journals',
+    null, 200, static fn(array $v): bool => $v === $journalsBefore);
+
 $t->finish();

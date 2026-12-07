@@ -231,6 +231,175 @@ final class ImportService {
         return $this->inspect($spaceId, $batch, $existing);
     }
 
+    /**
+     * Non-mutating destination mapping plan for the catalog kinds this
+     * importer supports. The selected workspace is authorized by the imports.read
+     * capability; identities are matched ONLY through durable source mappings
+     * (system, source company, kind, source id), never by label, code or a
+     * coincident numeric id. Nothing is written.
+     *
+     * @return array<string,mixed>
+     */
+    public function mappingPlan(int $spaceId, string $exportJson, string $cutoff = '',
+        int $destinationCompanyId = 0, string $sourceHash = '',
+        string $mappingRevision = ''): array {
+        $this->finance->requireModuleCapability($spaceId, self::MODULE, 'imports.read');
+        if ($cutoff !== '') {
+            $day = preg_match('/^\d{4}-\d{2}-\d{2}$/D', $cutoff) === 1
+                ? \DateTimeImmutable::createFromFormat('!Y-m-d', $cutoff) : false;
+            if ($day === false || $day->format('Y-m-d') !== $cutoff) {
+                throw new DomainException('invalid_import_cutoff');
+            }
+        }
+        if ($destinationCompanyId < 0
+            || ($sourceHash !== '' && !preg_match('/^[0-9a-f]{64}$/D', $sourceHash))
+            || ($mappingRevision !== '' && !preg_match('/^[0-9a-f]{64}$/D', $mappingRevision))) {
+            throw new DomainException('invalid_import_plan_binding');
+        }
+        $batch = $this->parse($exportJson);
+        if ($sourceHash !== '' && !hash_equals($batch['digest'], $sourceHash)) {
+            throw new DomainException('import_preview_changed');
+        }
+        if ($destinationCompanyId > 0) {
+            $c = $this->db->getQueryBuilder();
+            $c->select('id')->from('lf_companies')
+                ->where($c->expr()->eq('id',
+                    $c->createNamedParameter($destinationCompanyId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($c->expr()->eq('space_id',
+                    $c->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)));
+            if ($c->executeQuery()->fetchOne() === false) {
+                throw new DomainException('destination_company_not_found');
+            }
+        }
+        $existing = $this->existing($spaceId, $batch);
+        $inspection = $this->inspect($spaceId, $batch, $existing);
+        $present = $this->presentTargets($spaceId, $existing);
+
+        $reasonsBy = [];
+        foreach ($inspection['issues'] as $issue) {
+            $reasonsBy[$issue['kind'] . "\0" . $issue['sourceId']][] = $issue['reason'];
+        }
+        $rows = [];
+        if (($batch['company'] ?? null) !== null) {
+            $rows[] = ['company', $batch['company']];
+        }
+        foreach (['account' => 'accounts', 'contact' => 'contacts',
+            'category' => 'categories'] as $kind => $field) {
+            foreach (($batch[$field] ?? []) as $row) {
+                $rows[] = [$kind, $row];
+            }
+        }
+        $missingRelation = ['parent_not_imported', 'account_not_found_or_incompatible',
+            'parent_target_missing'];
+        $unavailable = ['currency_mismatch', 'unsupported_currency'];
+        $records = [];
+        $counts = ['mapped' => 0, 'create_candidate' => 0, 'conflict' => 0,
+            'missing_relation' => 0, 'unavailable' => 0];
+        $revisionBasis = [];
+        foreach ($rows as [$kind, $row]) {
+            $sourceId = $row['sourceId'];
+            $prior = $existing[$kind][$sourceId] ?? null;
+            $reasons = $reasonsBy[$kind . "\0" . $sourceId] ?? [];
+            $targetId = $prior === null ? null : (int)$prior['target_id'];
+            if ($prior !== null && !isset($present[$kind][$targetId])) {
+                $reasons[] = 'mapped_target_missing';
+            }
+            if ($kind === 'company' && $targetId !== null && $destinationCompanyId > 0
+                && $targetId !== $destinationCompanyId) {
+                $reasons[] = 'foreign_destination_reference';
+            }
+            if ($kind === 'account' && $cutoff !== '' && $row['balanceAsOf'] > $cutoff) {
+                $reasons[] = 'source_after_cutoff';
+            }
+            if ($kind === 'category' && ($row['parentSourceId'] ?? null) !== null) {
+                $parentPrior = $existing['category'][$row['parentSourceId']] ?? null;
+                if ($parentPrior !== null
+                    && !isset($present['category'][(int)$parentPrior['target_id']])) {
+                    $reasons[] = 'parent_target_missing';
+                }
+            }
+            $reasons = array_values(array_unique($reasons));
+            sort($reasons);
+            $state = match (true) {
+                array_intersect($reasons, $missingRelation) !== [] => 'missing_relation',
+                array_intersect($reasons, $unavailable) !== [] => 'unavailable',
+                $reasons !== [] => 'conflict',
+                $prior !== null => 'mapped',
+                default => 'create_candidate',
+            };
+            ++$counts[$state];
+            $records[] = [
+                'kind' => $kind, 'sourceId' => $sourceId, 'state' => $state,
+                'contentHash' => self::rowHash($row),
+                'destinationId' => $state === 'mapped' ? $targetId : null,
+                'reasons' => $reasons,
+                'preserveOnly' => $kind === 'account' ? ['balance_snapshot'] : [],
+            ];
+            $revisionBasis[] = [$kind, $sourceId, $targetId,
+                $prior['payload_hash'] ?? null, $state, $reasons];
+        }
+        sort($revisionBasis);
+        $revision = hash('sha256', json_encode([$spaceId,
+            $destinationCompanyId > 0 ? $destinationCompanyId : null, $revisionBasis],
+            JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
+        if ($mappingRevision !== '' && !hash_equals($revision, $mappingRevision)) {
+            throw new DomainException('import_mapping_stale');
+        }
+        $companyId = $destinationCompanyId > 0 ? $destinationCompanyId : null;
+        return [
+            'format' => 'librefinance.mapping-plan.v1',
+            'source' => $batch['source'],
+            'destination' => ['spaceId' => $spaceId, 'companyId' => $companyId],
+            'cutoff' => $cutoff === '' ? null : $cutoff,
+            'sourceHash' => $batch['digest'],
+            'mappingRevision' => $revision,
+            'planHash' => hash('sha256', json_encode([
+                'librefinance.mapping-plan.v1', $spaceId, $companyId,
+                $cutoff, $batch['digest'], $revision], JSON_THROW_ON_ERROR)),
+            'total' => count($records),
+            'counts' => $counts,
+            'records' => $records,
+            'unavailableResources' => array_map(static fn(string $r): array => [
+                'resource' => $r, 'state' => 'unavailable',
+                'reason' => 'resource_not_supported_by_planner',
+            ], ['journal_entries', 'documents', 'settlements', 'workforce',
+                'fiscal_artifacts']),
+            'ready' => $counts['conflict'] + $counts['missing_relation']
+                + $counts['unavailable'] === 0,
+            'writes' => false,
+            'applyHandoff' => 'Review in the native mapping UI, then use the confirmed '
+                . 'import step with the same previewHash (equal to sourceHash); this plan '
+                . 'applies nothing and its planHash is not an apply authorization.',
+        ];
+    }
+
+    /**
+     * @param array<string,array<string,array<string,mixed>>> $existing
+     * @return array<string,array<int,bool>>
+     */
+    private function presentTargets(int $spaceId, array $existing): array {
+        $out = [];
+        foreach (['company' => 'lf_companies', 'contact' => 'lf_contacts',
+            'category' => 'lf_categories', 'account' => 'lf_accounts'] as $kind => $table) {
+            $out[$kind] = [];
+            $ids = array_values(array_unique(array_map(static fn(array $r): int =>
+                (int)$r['target_id'], $existing[$kind] ?? [])));
+            if ($ids === []) {
+                continue;
+            }
+            $q = $this->db->getQueryBuilder();
+            $q->select('id')->from($table)
+                ->where($q->expr()->eq('space_id',
+                    $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->in('id',
+                    $q->createNamedParameter($ids, IQueryBuilder::PARAM_INT_ARRAY)));
+            foreach ($q->executeQuery()->fetchAllAssociative() as $r) {
+                $out[$kind][(int)$r['id']] = true;
+            }
+        }
+        return $out;
+    }
+
     /** @return array<string,mixed> */
     public function apply(int $spaceId, string $exportJson, string $previewHash, bool $confirmed): array {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'imports.apply');
