@@ -1826,8 +1826,53 @@ $t->checkModule('final batch resolves a parent created in an earlier batch', $a,
     $base . '/import', ['confirmed' => true, 'limit' => 3, 'offset' => 6] + $bound, 200,
     static fn(array $v): bool => ($v['created'] ?? null) === 1 && ($v['complete'] ?? null) === true
         && ($v['nextOffset'] ?? null) === null);
-$t->checkModule('concurrent or repeated whole replay creates nothing', $a, $app, 'POST',
+$t->checkModule('repeated whole replay creates nothing', $a, $app, 'POST',
     $base . '/import', ['confirmed' => true, 'limit' => 100] + $bound, 200,
+    static fn(array $v): bool => ($v['created'] ?? null) === 0 && ($v['replayed'] ?? null) === 7
+        && ($v['complete'] ?? null) === true);
+
+// Truly parallel plan-bound applies against one fresh source company.
+$coP = 'bp-p-' . $tag;
+$jsonP = json_encode($catalogFor($coP, 'XP'), JSON_THROW_ON_ERROR);
+$planP = $t->checkModule('plan for the parallel source company', $a, $app, 'POST',
+    $base . '/mapping-plan', ['exportJson' => $jsonP], 200,
+    static fn(array $v): bool => ($v['ready'] ?? null) === true && ($v['total'] ?? null) === 7);
+$prevP = $t->checkModule('preview for the parallel source company', $a, $app, 'POST',
+    $base . '/preview', ['exportJson' => $jsonP], 200);
+$boundP = ['exportJson' => $jsonP, 'previewHash' => $prevP['previewHash'],
+    'planHash' => $planP['planHash'], 'confirmed' => true, 'limit' => 100];
+$parallelReq = ['user' => $a, 'method' => 'POST', 'path' => $base . '/import',
+    'data' => $boundP, 'module' => $app];
+$parallelOk = true;
+$parallelCodes = [];
+for ($round = 0; $round < 2; ++$round) {
+    foreach ($t->parallel($parallelReq, $parallelReq) as $res) {
+        $parallelCodes[] = $res['code'];
+        $err = $res['body']['error'] ?? null;
+        $parallelOk = $parallelOk && ($res['code'] === 200
+            || ($res['code'] === 409 && in_array($err, ['import_concurrent_change',
+                'import_conflict', 'category_code_conflict', 'account_reference_busy',
+                'import_mapping_stale'], true)));
+    }
+}
+$t->record('parallel plan-bound applies are 200 or typed 409 and never 5xx', $parallelOk,
+    'codes ' . implode(',', $parallelCodes));
+$t->record('at least one parallel apply succeeded', in_array(200, $parallelCodes, true),
+    'codes ' . implode(',', $parallelCodes));
+$t->checkModule('parallel apply left no duplicate source mappings', $a, $app, 'GET',
+    $base . '/import-report?sourceCompanyId=' . $coP, null, 200,
+    static function (array $v): bool {
+        $keys = [];
+        $dest = [];
+        foreach ($v['items'] ?? [] as $i) {
+            $keys[] = $i['kind'] . ':' . $i['sourceId'];
+            $dest[] = $i['kind'] . ':' . $i['destinationId'];
+        }
+        return count($keys) === 7 && count(array_unique($keys)) === 7
+            && count(array_unique($dest)) === 7;
+    });
+$t->checkModule('final sequential replay after the race creates nothing', $a, $app, 'POST',
+    $base . '/import', $boundP, 200,
     static fn(array $v): bool => ($v['created'] ?? null) === 0 && ($v['replayed'] ?? null) === 7
         && ($v['complete'] ?? null) === true);
 $changedA = $fixA;
@@ -1914,6 +1959,117 @@ $t->check('native categories keep the parent relation', $a, 'GET', $base . '/cat
     });
 $t->check('plan-bound apply created no journal entries', $a, 'GET', $base . '/journals',
     null, 200, static fn(array $v): bool => $v === $journalsPre);
+$t->check('native account list matches the identity report ids and archive state', $a, 'GET',
+    $base . '/accounts', null, 200, static function (array $v) use ($reportA): bool {
+        $rows = [];
+        foreach ($v['accounts'] as $acc) { $rows[(int)$acc['id']] = $acc; }
+        $seen = 0;
+        foreach ($reportA['items'] as $i) {
+            if ($i['kind'] !== 'account') { continue; }
+            $row = $rows[(int)$i['destinationId']] ?? null;
+            if ($row === null || $row['active'] !== $i['active']) { return false; }
+            ++$seen;
+        }
+        return $seen === 2;
+    });
+$t->check('native category list matches the identity report parent relation', $a, 'GET',
+    $base . '/categories', null, 200, static function (array $v) use ($reportA): bool {
+        $rows = [];
+        foreach ($v['categories'] as $c) { $rows[(int)$c['id']] = $c; }
+        $seen = 0;
+        foreach ($reportA['items'] as $i) {
+            if ($i['kind'] !== 'category') { continue; }
+            $row = $rows[(int)$i['destinationId']] ?? null;
+            $parent = $i['parent']['destinationId'] ?? null;
+            if ($row === null || ($row['parent_id'] ?? null) !== $parent) { return false; }
+            ++$seen;
+        }
+        return $seen === 2;
+    });
+$t->check('native contact list holds exactly the reported contacts once', $a, 'GET',
+    $base . '/contacts', null, 200, static function (array $v) use ($reportA): bool {
+        $ids = array_map(static fn(array $c): int => (int)$c['id'], $v['contacts']);
+        $counts = array_count_values($ids);
+        foreach ($reportA['items'] as $i) {
+            if ($i['kind'] === 'contact' && ($counts[(int)$i['destinationId']] ?? 0) !== 1) {
+                return false;
+            }
+        }
+        return true;
+    });
+$t->check('viewer B granted read-only access for native catalog checks', $a, 'POST',
+    $base . '/members', ['uid' => $b, 'role' => 'viewer'], 200);
+foreach (['contacts', 'accounts', 'categories'] as $catalog) {
+    $t->check('viewer can read native ' . $catalog . ' after import', $b, 'GET',
+        $base . '/' . $catalog, null, 200);
+}
+$t->check('viewer cannot create a category after import', $b, 'POST', $base . '/categories',
+    ['code' => 'VWR_' . $tag, 'name' => 'Viewer denied', 'kind' => 'income'], 403);
+$t->check('viewer B removed after native catalog checks', $a, 'DELETE', $base . '/members/' . $b,
+    null, 200);
+
+// Interrupted batch: a record that conflicts at write time rolls the whole batch back.
+$coI = 'bp-i-' . $tag;
+$interruptFixture = static fn(string $code): array => [
+    'format' => 'librefinance.normalized.v1',
+    'source' => ['system' => 'generic', 'companyId' => $coI],
+    'contacts' => [
+        ['sourceId' => 'ic-1', 'name' => 'Synthetic interrupt one ' . $tag, 'kind' => 'customer',
+            'email' => null, 'taxId' => null],
+        ['sourceId' => 'ic-2', 'name' => 'Synthetic interrupt two ' . $tag, 'kind' => 'vendor',
+            'email' => null, 'taxId' => null]],
+    'categories' => [['sourceId' => 'ik-1', 'code' => $code, 'name' => 'Interrupt category',
+        'kind' => 'income', 'parentSourceId' => null, 'accountCode' => null]]];
+$collide = 'ICOLL_' . $tag;
+$interruptJson = json_encode($interruptFixture($collide), JSON_THROW_ON_ERROR);
+$interruptPlan = $t->checkModule('plan for the interrupted source', $a, $app, 'POST',
+    $base . '/mapping-plan', ['exportJson' => $interruptJson], 200,
+    static fn(array $v): bool => ($v['ready'] ?? null) === true);
+$interruptPreview = $t->checkModule('preview for the interrupted source', $a, $app, 'POST',
+    $base . '/preview', ['exportJson' => $interruptJson], 200);
+$t->check('unrelated category takes the code after the plan', $a, 'POST', $base . '/categories',
+    ['code' => $collide, 'name' => 'Synthetic unrelated holder', 'kind' => 'income'], 201);
+$contactsMid = $t->check('contacts before the interrupted apply', $a, 'GET', $base . '/contacts',
+    null, 200);
+$accountsMid = $t->check('accounts before the interrupted apply', $a, 'GET', $base . '/accounts',
+    null, 200);
+$categoriesMid = $t->check('categories before the interrupted apply', $a, 'GET',
+    $base . '/categories', null, 200);
+$journalsMid = $t->check('journals before the interrupted apply', $a, 'GET', $base . '/journals',
+    null, 200);
+$t->checkModule('conflicting third record rolls the whole batch back', $a, $app, 'POST',
+    $base . '/import', ['exportJson' => $interruptJson, 'previewHash' => $interruptPreview['previewHash'],
+        'planHash' => $interruptPlan['planHash'], 'confirmed' => true, 'limit' => 100], 409);
+$t->checkModule('no mapping remains after the rolled back batch', $a, $app, 'GET',
+    $base . '/import-report?sourceCompanyId=' . $coI, null, 200,
+    static fn(array $v): bool => ($v['items'] ?? null) === []);
+$t->check('no partial contacts remain and unrelated contacts are unchanged', $a, 'GET',
+    $base . '/contacts', null, 200, static fn(array $v): bool => $v === $contactsMid);
+$t->check('unrelated accounts are unchanged', $a, 'GET', $base . '/accounts', null, 200,
+    static fn(array $v): bool => $v === $accountsMid);
+$t->check('unrelated categories are unchanged', $a, 'GET', $base . '/categories', null, 200,
+    static fn(array $v): bool => $v === $categoriesMid);
+$t->check('rolled back batch created no journals', $a, 'GET', $base . '/journals', null, 200,
+    static fn(array $v): bool => $v === $journalsMid);
+$retryJson = json_encode($interruptFixture('IOK_' . $tag), JSON_THROW_ON_ERROR);
+$retryPlan = $t->checkModule('plan after the conflict is removed from the source', $a, $app, 'POST',
+    $base . '/mapping-plan', ['exportJson' => $retryJson], 200,
+    static fn(array $v): bool => ($v['ready'] ?? null) === true);
+$retryPreview = $t->checkModule('preview after the conflict is removed', $a, $app, 'POST',
+    $base . '/preview', ['exportJson' => $retryJson], 200);
+$retryBody = ['exportJson' => $retryJson, 'previewHash' => $retryPreview['previewHash'],
+    'planHash' => $retryPlan['planHash'], 'confirmed' => true, 'limit' => 100];
+$t->checkModule('retry creates each record exactly once', $a, $app, 'POST', $base . '/import',
+    $retryBody, 200, static fn(array $v): bool => ($v['created'] ?? null) === 3
+        && ($v['complete'] ?? null) === true);
+$t->checkModule('second retry replays without duplicates', $a, $app, 'POST', $base . '/import',
+    $retryBody, 200, static fn(array $v): bool => ($v['created'] ?? null) === 0
+        && ($v['replayed'] ?? null) === 3);
+$t->check('retry added exactly two contacts and one category', $a, 'GET', $base . '/contacts',
+    null, 200, static fn(array $v): bool => count($v['contacts']) === count($contactsMid['contacts']) + 2);
+$t->check('retry added exactly one category and kept the unrelated holder', $a, 'GET',
+    $base . '/categories', null, 200, static fn(array $v): bool =>
+        count($v['categories']) === count($categoriesMid['categories']) + 1);
 // Review hardening: offsets cannot skip records, drift must be explained by the
 // plan's own writes, a selected company is not a duplicate create, and depth is
 // validated before the first batch commits.
