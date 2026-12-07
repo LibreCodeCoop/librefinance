@@ -882,8 +882,11 @@ test('plan-bound catalog import applies, replays, rejects stale input and stays 
   await expect(page.getByRole('row').filter({ hasText: 'Synthetic XB vendor' })).toBeVisible()
   await page.screenshot({ path: 'test-results/catalog-import-contacts.png', animations: 'disabled' })
   await goToView(page, 'Categorias')
-  await expect(page.getByRole('row', { name: /Parent XA/ })).toBeVisible()
-  await expect(page.getByRole('row', { name: /Child XA/ })).toBeVisible()
+  // The child row repeats the parent name in its parent cell, so select by unique code.
+  await expect(page.getByRole('row').filter({ hasText: 'XAPA_' + tag })).toHaveCount(1)
+  await expect(page.getByRole('row').filter({ hasText: 'XAPA_' + tag })).toContainText('Parent XA')
+  await expect(page.getByRole('row').filter({ hasText: 'XACH_' + tag })).toHaveCount(1)
+  await expect(page.getByRole('row').filter({ hasText: 'XACH_' + tag })).toContainText('Child XA')
   await page.screenshot({ path: 'test-results/catalog-import-categories.png', animations: 'disabled' })
 })
 
