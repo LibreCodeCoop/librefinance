@@ -365,6 +365,25 @@ use ($db, $t, $owner, $prepareCurl, $decodeCurl): array {
         if ($running === 0) {
             $early = $decodeCurl->invoke($t, $handle, curl_multi_getcontent($handle));
         }
+        // Pending is not proof of contention: on MySQL/MariaDB and PostgreSQL
+        // confirm that another session is really waiting on a database lock
+        // (the request reached the guarded row) before releasing ours.
+        $waiting = null;
+        if ($early === null && $db->getDatabaseProvider() !== \OCP\IDBConnection::PLATFORM_SQLITE) {
+            $sql = $db->getDatabaseProvider() === \OCP\IDBConnection::PLATFORM_POSTGRES
+                ? "SELECT COUNT(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()"
+                : "SELECT COUNT(*) FROM information_schema.INNODB_TRX WHERE trx_state = 'LOCK WAIT'";
+            $waiting = false;
+            $probeUntil = microtime(true) + 5;
+            do {
+                curl_multi_exec($multi, $running);
+                if ((int)$db->executeQuery($sql)->fetchOne() > 0) {
+                    $waiting = true;
+                    break;
+                }
+                usleep(100000);
+            } while ($running > 0 && microtime(true) < $probeUntil);
+        }
         $observed = $observe(); // read before the lock is released
         $db->commit();
     } catch (\Throwable $e) {
@@ -386,7 +405,7 @@ use ($db, $t, $owner, $prepareCurl, $decodeCurl): array {
             } while ($running > 0);
             $final = $decodeCurl->invoke($t, $handle, curl_multi_getcontent($handle));
         }
-        return ['early' => $early, 'final' => $final, 'observed' => $observed];
+        return ['early' => $early, 'final' => $final, 'observed' => $observed, 'waiting' => $waiting];
     } finally {
         curl_multi_remove_handle($multi, $handle);
         curl_multi_close($multi);
@@ -405,7 +424,8 @@ $held = $heldRun(
     },
 );
 $t->record('close cannot commit while an in-flight post holds the period check',
-    $held['observed'] === 'open' && ($held['early'] === null || ($isSqlite && $isBusy($held['early']))),
+    $held['observed'] === 'open' && $held['waiting'] !== false
+        && ($held['early'] === null || ($isSqlite && $isBusy($held['early']))),
     $held['early'] === null ? 'waited for the lock' : 'HTTP ' . $held['early']['code'],
     ['early' => $held['early'], 'status' => $held['observed']]);
 $heldCloseFinal = $resolveHeld($held, 'POST', $lockBase . '/fiscal-periods/' . $lockPeriod['id'] . '/close',
@@ -426,7 +446,8 @@ $held = $heldRun(
     },
 );
 $t->record('a covering period cannot be defined over an in-flight uncovered post',
-    $held['observed'] === 0 && ($held['early'] === null || ($isSqlite && $isBusy($held['early']))),
+    $held['observed'] === 0 && $held['waiting'] !== false
+        && ($held['early'] === null || ($isSqlite && $isBusy($held['early']))),
     $held['early'] === null ? 'waited for the lock' : 'HTTP ' . $held['early']['code'],
     ['early' => $held['early'], 'definitions' => $held['observed']]);
 $heldDefinitionFinal = $resolveHeld($held, 'POST', $lockBase . '/fiscal-years',

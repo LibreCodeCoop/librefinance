@@ -62,7 +62,11 @@ final class JournalClaimService {
             throw new DomainException('journal_not_found');
         }
         $periodClosed = $this->periods->lockPeriodClosed($spaceId, (string)$effectiveOn);
-        $journal = $this->journal($spaceId, $journalId);
+        try {
+            $journal = $this->journal($spaceId, $journalId);
+        } catch (\OCP\DB\Exception $e) {
+            throw $this->concurrentModification($e);
+        }
         // A posted effective date never changes; fail closed rather than
         // lock a different period after the journal lock is held.
         if ((string)$journal['effective_on'] !== (string)$effectiveOn) {
@@ -92,7 +96,12 @@ final class JournalClaimService {
         if ($this->db->getDatabaseProvider() !== IDBConnection::PLATFORM_SQLITE) {
             $q->forUpdate();
         }
-        if ($q->executeQuery()->fetchOne() !== false) {
+        try {
+            $reversed = $q->executeQuery()->fetchOne() !== false;
+        } catch (\OCP\DB\Exception $e) {
+            throw $this->concurrentModification($e);
+        }
+        if ($reversed) {
             throw new DomainException('journal_not_available');
         }
         $q = $this->db->getQueryBuilder();
@@ -112,6 +121,21 @@ final class JournalClaimService {
             }
             throw $e;
         }
+    }
+
+    /**
+     * MariaDB with snapshot isolation (error 1020, "record has changed since
+     * last read") rejects a locking read of a row another connection changed
+     * after this transaction's snapshot. The journal was modified concurrently,
+     * so it is no longer available; any other database error propagates.
+     */
+    private function concurrentModification(\OCP\DB\Exception $e): \Throwable {
+        $driver = $e->getPrevious();
+        $code = $driver !== null ? (int)$driver->getCode() : 0;
+        if ($code === 1020 || str_contains($e->getMessage(), 'Record has changed since last read')) {
+            return new DomainException('journal_not_available', previous: $e);
+        }
+        return $e;
     }
 
     public function assertReversible(int $spaceId, int $journalId): void {
