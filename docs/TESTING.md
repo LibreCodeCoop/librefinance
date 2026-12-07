@@ -272,8 +272,10 @@ conhecido) e `tests/ci/upgrade-saas-snapshot.php`, que emite, ordenadas e
 comparáveis byte a byte, todas as linhas de livros, contas, lançamentos,
 lançamentos contábeis, concessões, auditoria, extratos, faturas, obrigações e
 liquidações. Para o ensaio, use esse snapshot (com `LF_SYNTHETIC_SAAS_UPGRADE=yes`
-e `LF_UPGRADE_PHASE=before`) como saída de referência do passo 2 e repita-o na
-instância restaurada. Ele cobre todos os livros do banco, não um livro por
+e `LF_UPGRADE_PHASE=after`) como saída de referência do passo 2 e repita-o na
+instância restaurada. A fase `before` é reservada à captura do esquema legado
+antes da atualização; não a use para o ensaio de restauração de uma instância
+já migrada. Ele cobre todos os livros do banco, não um livro por
 vez; as colunas de perfil de contato aditivas são tratadas no próprio script.
 Os valores esperados (por exemplo 12345 e 345 centavos) vêm do seed e devem
 ser recalculados de forma independente, não lidos do resultado a verificar.
