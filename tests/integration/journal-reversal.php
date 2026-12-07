@@ -321,8 +321,15 @@ $whileHeld = static function (callable $guard, callable $request, callable $obse
         $guard();
         try {
             $result = $request();
-        } catch (\RuntimeException) {
-            $result = null; // client timeout: the server request is still waiting on the lock
+        } catch (\RuntimeException $e) {
+            // Only a read timeout after dispatch proves the server request was
+            // waiting on the lock. curl_init failures, refused or timed-out
+            // connections never reached the server and must fail the test.
+            if (preg_match('/^Test network error: Operation timed out after \d+ milliseconds with 0 bytes received$/D',
+                $e->getMessage()) !== 1) {
+                throw $e;
+            }
+            $result = null;
         }
         return ['result' => $result, 'observed' => $observe()]; // read before the lock is released
     } finally {
