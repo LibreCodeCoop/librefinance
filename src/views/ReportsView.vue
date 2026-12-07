@@ -20,9 +20,9 @@ import LfSelect from '../components/LfSelect.vue'
 import GeneralLedgerReport from '../components/GeneralLedgerReport.vue'
 import { formatLedgerDate } from '../date.js'
 import { cashFlowCsv } from '../reportCsv.js'
-import { financeApi, financeError } from '../services/api.js'
+import { ageingDetail, ageingExportPage, ageingSummary, financeApi, financeError } from '../services/api.js'
 const w = inject('lfWorkspace')
-const { activeId, money, manager } = w
+const { activeId, money, manager, contacts, contactNextAfterId, loadMoreCatalog } = w
 const today = new Date().toLocaleDateString('sv-SE')
 const startYear = today.slice(0, 4) + '-01-01'
 const reportKinds = [
@@ -30,8 +30,134 @@ const reportKinds = [
   { value: 'cash_flow', label: t('librefinance', 'Actual cash flow'), help: t('librefinance', 'Cash inflows, outflows and ledger balance'), icon: mdiCashMultiple },
   { value: 'trial_balance', label: t('librefinance', 'Trial balance'), help: t('librefinance', 'Ledger balance by account and class'), icon: mdiTableLarge },
   { value: 'general_ledger', label: t('librefinance', 'General ledger'), help: t('librefinance', 'Posted movements and running balance by account'), icon: mdiTableLarge },
+  { value: 'ageing', label: t('librefinance', 'Ageing of payables and receivables'), help: t('librefinance', 'Outstanding balances by days past due at a cutoff date'), icon: mdiTableLarge },
 ]
-const savedReportKinds = reportKinds.filter(item => item.value !== 'general_ledger')
+const savedReportKinds = reportKinds.filter(item => !['general_ledger', 'ageing'].includes(item.value))
+
+// Ageing report: read-only management view; no collection, reminder or posting.
+const ageingBucketLabels = {
+  not_due: t('librefinance', 'Not due'),
+  days_1_30: t('librefinance', '1-30 days past due'),
+  days_31_60: t('librefinance', '31-60 days past due'),
+  days_61_90: t('librefinance', '61-90 days past due'),
+  over_90: t('librefinance', 'Over 90 days past due'),
+}
+const ageingStateLabels = {
+  outstanding: t('librefinance', 'Outstanding'),
+  verified_zero: t('librefinance', 'Verified zero balance'),
+  evidence_unavailable: t('librefinance', 'Evidence unavailable'),
+}
+const ageingReasonLabels = {
+  cancelled_without_effective_date: t('librefinance', 'Cancelled; the cancellation has no effective date, so the balance at the cutoff cannot be proven.'),
+  settlement_history_incomplete: t('librefinance', 'The dated settlements do not add up to the recorded payments, so the balance at the cutoff cannot be proven.'),
+}
+const ageingAsOf = ref(today)
+const ageingDirection = ref('receivable')
+const ageingCurrency = ref('')
+const ageingPartyId = ref(0)
+const ageingSummaryData = ref(null)
+const ageingRows = ref([])
+const ageingNext = ref(null)
+const ageingBusy = ref(false)
+const ageingExporting = ref(false)
+const ageingError = ref('')
+let ageingGeneration = 0
+let ageingApplied = null
+const ageingDirectionOptions = [
+  { value: 'receivable', label: t('librefinance', 'Receivables') },
+  { value: 'payable', label: t('librefinance', 'Payables') },
+]
+const ageingPartyOptions = computed(() => [
+  { value: 0, label: t('librefinance', 'All parties') },
+  ...(contacts?.value ?? []).map(contact => ({ value: Number(contact.id), label: contact.name })),
+])
+const ageingAmount = (minor, currency) => money(minor, { currency })
+function ageingScope() {
+  return { asOf: ageingAsOf.value, direction: ageingDirection.value,
+    partyId: Number(ageingPartyId.value) || 0, currency: ageingCurrency.value.trim().toUpperCase() }
+}
+function resetAgeing() {
+  ageingGeneration++
+  ageingSummaryData.value = null
+  ageingRows.value = []
+  ageingNext.value = null
+  ageingBusy.value = false
+  ageingExporting.value = false
+  ageingError.value = ''
+  ageingApplied = null
+}
+async function applyAgeing() {
+  if (ageingBusy.value || !/^\d{4}-\d{2}-\d{2}$/.test(ageingAsOf.value)) return
+  resetAgeing()
+  const token = ageingGeneration
+  const spaceId = Number(activeId.value)
+  const scope = ageingScope()
+  ageingBusy.value = true
+  try {
+    const [summary, page] = await Promise.all([ageingSummary(spaceId, scope), ageingDetail(spaceId, scope)])
+    if (token !== ageingGeneration) return
+    ageingApplied = { spaceId, scope }
+    ageingSummaryData.value = summary
+    ageingRows.value = page.items
+    ageingNext.value = page.nextAfterId
+  } catch (e) { if (token === ageingGeneration) ageingError.value = financeError(e) }
+  finally { if (token === ageingGeneration) ageingBusy.value = false }
+}
+async function moreAgeing() {
+  if (!ageingApplied || !ageingNext.value || ageingBusy.value || ageingApplied.spaceId !== Number(activeId.value)) return
+  const token = ageingGeneration
+  ageingBusy.value = true
+  try {
+    // The cursor continues the SAME applied scope and cutoff, never the form.
+    const page = await ageingDetail(ageingApplied.spaceId, ageingApplied.scope, ageingNext.value)
+    if (token !== ageingGeneration) return
+    ageingRows.value = [...ageingRows.value, ...page.items]
+    ageingNext.value = page.nextAfterId
+  } catch (e) { if (token === ageingGeneration) ageingError.value = financeError(e) }
+  finally { if (token === ageingGeneration) ageingBusy.value = false }
+}
+function csvCell(value) {
+  let text = value === null || value === undefined ? '' : String(value)
+  // Neutralize spreadsheet formulas in free text.
+  if (/^[=+\-@\t\r]/.test(text) && !/^-?\d+$/.test(text)) text = "'" + text
+  return '"' + text.replace(/"/g, '""') + '"'
+}
+async function exportAgeing() {
+  if (!ageingApplied || ageingBusy.value || ageingExporting.value || ageingApplied.spaceId !== Number(activeId.value)) return
+  const token = ageingGeneration
+  const { spaceId, scope } = ageingApplied
+  ageingExporting.value = true
+  ageingError.value = ''
+  try {
+    const header = ['id', 'reference', 'party', 'linked_invoice', 'currency', 'issued_on', 'due_on',
+      'original_minor', 'settled_by_cutoff_minor', 'outstanding_minor', 'days_past_due', 'bucket', 'state']
+    const lines = [header.join(',')]
+    let next = 0
+    do {
+      const page = await ageingExportPage(spaceId, scope, next)
+      if (token !== ageingGeneration) return
+      for (const row of page.items) {
+        lines.push([row.id, row.reference, row.partyId, row.linkedInvoiceId, row.currency, row.issuedOn,
+          row.dueOn, row.amountMinor, row.settledByCutoffMinor, row.outstandingMinor, row.daysPastDue,
+          row.bucket, row.state].map(csvCell).join(','))
+      }
+      next = page.nextAfterId
+    } while (next !== null)
+    lines.push(csvCell('# as_of=' + scope.asOf + ' direction=' + scope.direction))
+    const blob = new Blob([lines.join('\r\n') + '\r\n'], { type: 'text/csv;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    try {
+      const anchor = document.createElement('a')
+      anchor.href = url
+      anchor.download = 'librefinance-ageing-' + scope.direction + '-' + scope.asOf + '.csv'
+      document.body.appendChild(anchor)
+      anchor.click()
+      anchor.remove()
+    } finally { URL.revokeObjectURL(url) }
+  } catch (e) { if (token === ageingGeneration) ageingError.value = financeError(e) }
+  finally { if (token === ageingGeneration) ageingExporting.value = false }
+}
+watch([activeId, ageingAsOf, ageingDirection, ageingCurrency, ageingPartyId], resetAgeing, { flush: 'sync' })
 const catalog = ref([])
 const catalogNext = ref(null)
 const selected = ref('profit_loss')
@@ -132,7 +258,7 @@ async function execute() {
   const token = ++generation
   const query = { spaceId: Number(activeId.value), path: currentPath(), kind: currentKind.value }
   appliedQuery = null
-  if (query.kind === 'general_ledger') {
+  if (query.kind === 'general_ledger' || query.kind === 'ageing') {
     busy.value = false
     error.value = ''
     result.value = null
@@ -212,7 +338,7 @@ function selectReport(key) {
 }
 function beginCreate() {
   modalError.value = ''
-  draft.value = { id: 0, name: '', kind: currentKind.value === 'general_ledger' ? 'profit_loss' : currentKind.value, from: from.value,
+  draft.value = { id: 0, name: '', kind: ['general_ledger', 'ageing'].includes(currentKind.value) ? 'profit_loss' : currentKind.value, from: from.value,
     through: through.value, columns: currentKind.value === 'trial_balance'
       ? [...defaultBalanceColumns] : [], accountClass: '' }
   editorOpen.value = true
@@ -280,7 +406,7 @@ async function deleteReport() {
   finally { catalogBusy.value = false }
 }
 onMounted(async () => { await Promise.all([loadSaved(), execute()]) })
-onBeforeUnmount(() => ++generation)
+onBeforeUnmount(() => { ++generation; resetAgeing() })
 </script>
 <template>
   <div class="lf-view lf-report-workspace">
@@ -294,7 +420,7 @@ onBeforeUnmount(() => ++generation)
       </template>
     </LfPageHeader>
     <NcNoteCard v-if="error" type="error" role="alert">{{ error }}</NcNoteCard>
-    <NcButton v-if="error && !result && !busy && currentKind !== 'general_ledger'"
+    <NcButton v-if="error && !result && !busy && !['general_ledger', 'ageing'].includes(currentKind)"
       variant="secondary" @click="execute">{{ t('librefinance', 'Try again') }}</NcButton>
     <NcNoteCard v-if="catalogError" type="error" role="alert">{{ catalogError }}</NcNoteCard>
     <NcButton v-if="catalogFailed" variant="secondary" :disabled="catalogBusy"
@@ -344,6 +470,78 @@ onBeforeUnmount(() => ++generation)
           </div>
         </div>
         <GeneralLedgerReport v-if="currentKind === 'general_ledger'" />
+        <section v-else-if="currentKind === 'ageing'" class="lf-ageing-report" :aria-label="t('librefinance', 'Ageing of payables and receivables')">
+          <form class="lf-filter-row lf-report-period" @submit.prevent="applyAgeing">
+            <LfDateField id="lf-ageing-as-of" v-model="ageingAsOf" :label="t('librefinance', 'Cutoff date')" />
+            <LfSelect id="lf-ageing-direction" v-model="ageingDirection" :label="t('librefinance', 'Direction')" :options="ageingDirectionOptions" />
+            <LfSelect id="lf-ageing-party" v-model="ageingPartyId" :label="t('librefinance', 'Party')" :options="ageingPartyOptions" />
+            <NcButton v-if="contactNextAfterId" id="lf-ageing-more-contacts" variant="tertiary"
+              @click="loadMoreCatalog('contacts')">{{ t('librefinance', 'Load more contacts') }}</NcButton>
+            <NcTextField id="lf-ageing-currency" v-model="ageingCurrency" :label="t('librefinance', 'Currency (optional)')" maxlength="3" />
+            <NcButton variant="secondary" type="submit" :disabled="ageingBusy">{{ t('librefinance', 'Apply cutoff') }}</NcButton>
+          </form>
+          <NcNoteCard type="info">
+            <p>{{ t('librefinance', 'Only obligations issued on or before the cutoff are included. The outstanding balance is the original amount minus the settlements paid on or before the cutoff; today’s paid amount is never used for a past date.') }}</p>
+            <p>{{ t('librefinance', 'Buckets count days past due at the cutoff, with inclusive limits: not due (0 days or less), 1-30, 31-60, 61-90 and over 90 days. Currencies are never converted or added together.') }}</p>
+            <p>{{ t('librefinance', 'Cancelled titles and titles whose dated settlements cannot be proven are shown as evidence unavailable, never as a verified zero balance. This report is read-only: it does not collect, remind or post.') }}</p>
+          </NcNoteCard>
+          <NcNoteCard v-if="ageingError" type="error" role="alert">{{ ageingError }}</NcNoteCard>
+          <div v-if="ageingBusy && !ageingSummaryData" class="lf-loading" role="status"><NcLoadingIcon :size="30" /><p>{{ t('librefinance', 'Calculating report…') }}</p></div>
+          <template v-if="ageingSummaryData">
+            <p class="lf-muted">{{ t('librefinance', 'Cutoff date') }}: <time :datetime="ageingSummaryData.asOf">{{ formatLedgerDate(ageingSummaryData.asOf) }}</time></p>
+            <NcEmptyContent v-if="!ageingSummaryData.currencies.length" :name="t('librefinance', 'No obligations effective at this cutoff')" />
+            <div v-for="entry in ageingSummaryData.currencies" :key="entry.currency" class="lf-table-scroll lf-ageing-currency">
+              <h3>{{ entry.currency }}</h3>
+              <table class="lf-data-table">
+                <thead><tr>
+                  <th>{{ t('librefinance', 'Bucket') }}</th>
+                  <th class="lf-numeric">{{ t('librefinance', 'Titles') }}</th>
+                  <th class="lf-numeric">{{ t('librefinance', 'Outstanding') }}</th>
+                </tr></thead>
+                <tbody>
+                  <tr v-for="bucket in entry.buckets" :key="bucket.key" :data-bucket="bucket.key">
+                    <td>{{ ageingBucketLabels[bucket.key] }}</td>
+                    <td class="lf-numeric">{{ bucket.count }}</td>
+                    <td class="lf-numeric">{{ ageingAmount(bucket.outstandingMinor, entry.currency) }}</td>
+                  </tr>
+                  <tr class="lf-ageing-total">
+                    <th>{{ t('librefinance', 'Total outstanding') }}</th>
+                    <th class="lf-numeric">{{ entry.buckets.reduce((sum, bucket) => sum + bucket.count, 0) }}</th>
+                    <th class="lf-numeric" data-total>{{ ageingAmount(entry.outstandingMinor, entry.currency) }}</th>
+                  </tr>
+                </tbody>
+              </table>
+              <p class="lf-muted">{{ t('librefinance', 'Verified zero balance: {count} titles', { count: entry.verifiedZeroCount }, { escape: false, sanitize: false }) }}</p>
+              <p v-if="entry.evidenceUnavailable.count" class="lf-muted" data-unavailable>{{ t('librefinance', 'Evidence unavailable: {count} titles, original amount {amount}. Their balance at the cutoff is not included above.', { count: entry.evidenceUnavailable.count, amount: ageingAmount(entry.evidenceUnavailable.originalAmountMinor, entry.currency) }, { escape: false, sanitize: false }) }}</p>
+            </div>
+            <div class="lf-report-actions">
+              <NcButton :disabled="ageingBusy || ageingExporting" @click="exportAgeing">{{ t('librefinance', 'Export CSV') }}</NcButton>
+            </div>
+            <h3>{{ t('librefinance', 'Titles at the cutoff') }}</h3>
+            <div v-if="ageingRows.length" class="lf-table-scroll"><table class="lf-data-table">
+              <thead><tr>
+                <th>{{ t('librefinance', 'Reference') }}</th>
+                <th>{{ t('librefinance', 'Due date') }}</th>
+                <th>{{ t('librefinance', 'Currency') }}</th>
+                <th class="lf-numeric">{{ t('librefinance', 'Original amount') }}</th>
+                <th class="lf-numeric">{{ t('librefinance', 'Outstanding') }}</th>
+                <th>{{ t('librefinance', 'Bucket') }}</th>
+                <th>{{ t('librefinance', 'Status') }}</th>
+              </tr></thead>
+              <tbody><tr v-for="row in ageingRows" :key="row.id" :data-state="row.state">
+                <td><strong>{{ row.reference }}</strong><small v-if="row.linkedInvoiceId"> {{ t('librefinance', 'Invoice #{id}', { id: row.linkedInvoiceId }, { escape: false, sanitize: false }) }}</small></td>
+                <td><time :datetime="row.dueOn">{{ formatLedgerDate(row.dueOn) }}</time></td>
+                <td>{{ row.currency }}</td>
+                <td class="lf-numeric">{{ ageingAmount(row.amountMinor, row.currency) }}</td>
+                <td class="lf-numeric">{{ row.outstandingMinor === null ? '—' : ageingAmount(row.outstandingMinor, row.currency) }}</td>
+                <td>{{ row.bucket ? ageingBucketLabels[row.bucket] : '—' }}</td>
+                <td>{{ ageingStateLabels[row.state] }}<small v-if="row.unavailableReason"> {{ ageingReasonLabels[row.unavailableReason] }}</small></td>
+              </tr></tbody>
+            </table></div>
+            <NcEmptyContent v-else :name="t('librefinance', 'No obligations effective at this cutoff')" />
+            <div v-if="ageingNext" class="lf-table-footer"><NcButton :disabled="ageingBusy" @click="moreAgeing">{{ t('librefinance', 'More titles') }}</NcButton></div>
+          </template>
+        </section>
         <template v-else>
         <form class="lf-filter-row lf-report-period" @submit.prevent="execute">
           <LfDateField v-if="canUsePeriod" id="lf-report-from" v-model="from" :label="t('librefinance', 'From')" />
