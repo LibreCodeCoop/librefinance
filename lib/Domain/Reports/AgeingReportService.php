@@ -135,23 +135,25 @@ final class AgeingReportService {
             return [];
         }
         $ids = array_map(static fn(array $r): int => (int)$r['id'], $rows);
-        $all = $this->settled($scope['spaceId'], $ids, null);
-        $upTo = $this->settled($scope['spaceId'], $ids, $scope['asOf']);
+        $sums = $this->settled($scope['spaceId'], $ids, $scope['asOf']);
+        $current = $this->currentPaid($scope['spaceId'], $ids);
         $links = $this->links($scope['spaceId'], $ids);
         $out = [];
         foreach ($rows as $row) {
             $id = (int)$row['id'];
             $amount = (int)$row['amount_minor'];
-            $totalSettled = $all[$id] ?? 0;
-            $settledByCutoff = $upTo[$id] ?? 0;
+            $totalSettled = $sums[$id]['all'] ?? 0;
+            $settledByCutoff = $sums[$id]['upTo'] ?? 0;
             $evidence = 'verified';
             $reason = null;
             // The immutable settlement rows must add up to the stored paid
-            // amount; otherwise some payment has no dated evidence.
+            // amount, both as first read and when re-read after the sums;
+            // otherwise some payment has no dated evidence or changed meanwhile.
             if ($row['status'] === 'cancelled') {
                 $evidence = 'evidence_unavailable';
                 $reason = 'cancelled_without_effective_date';
-            } elseif ($totalSettled !== (int)$row['paid_minor'] || $totalSettled > $amount) {
+            } elseif ($totalSettled !== (int)$row['paid_minor'] || $totalSettled > $amount
+                || ($current[$id] ?? null) !== $totalSettled) {
                 $evidence = 'evidence_unavailable';
                 $reason = 'settlement_history_incomplete';
             }
@@ -194,26 +196,48 @@ final class AgeingReportService {
     }
 
     /**
+     * Both sums are computed by one statement over the same settlement rows,
+     * so the all-time and cutoff totals can never come from mixed states.
+     *
      * @param list<int> $ids
-     * @return array<int,int>
+     * @return array<int,array{all:int,upTo:int}>
      */
-    private function settled(int $spaceId, array $ids, ?string $through): array {
+    private function settled(int $spaceId, array $ids, string $through): array {
         $q = $this->db->getQueryBuilder();
+        $cutoff = $q->createNamedParameter($through);
         $q->select('obligation_id')
-            ->selectAlias($q->createFunction('SUM(amount_minor)'), 'paid_minor')
+            ->selectAlias($q->createFunction('SUM(amount_minor)'), 'all_minor')
+            ->selectAlias($q->createFunction('SUM(CASE WHEN paid_on <= ' . $cutoff
+                . ' THEN amount_minor ELSE 0 END)'), 'up_to_minor')
             ->from('lfob_settlements')
             ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->in('obligation_id',
                 $q->createNamedParameter($ids, IQueryBuilder::PARAM_INT_ARRAY)))
             ->groupBy('obligation_id');
-        if ($through !== null) {
-            $q->andWhere($q->expr()->lte('paid_on', $q->createNamedParameter($through)));
-        }
         $sums = [];
         foreach ($q->executeQuery()->fetchAllAssociative() as $row) {
-            $sums[(int)$row['obligation_id']] = (int)$row['paid_minor'];
+            $sums[(int)$row['obligation_id']] = ['all' => (int)$row['all_minor'], 'upTo' => (int)$row['up_to_minor']];
         }
         return $sums;
+    }
+
+    /**
+     * Current stored paid amounts, re-read after the settlement sums so a
+     * settlement committed in between is detected.
+     *
+     * @param list<int> $ids
+     * @return array<int,int>
+     */
+    private function currentPaid(int $spaceId, array $ids): array {
+        $q = $this->db->getQueryBuilder();
+        $q->select('id', 'paid_minor')->from('lfob_obligations')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->in('id', $q->createNamedParameter($ids, IQueryBuilder::PARAM_INT_ARRAY)));
+        $paid = [];
+        foreach ($q->executeQuery()->fetchAllAssociative() as $row) {
+            $paid[(int)$row['id']] = (int)$row['paid_minor'];
+        }
+        return $paid;
     }
 
     /**

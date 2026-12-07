@@ -26779,21 +26779,17 @@
                         "in": "query",
                         "description": "Cursor: only obligations with a greater identifier",
                         "schema": {
-                            "type": "integer",
-                            "format": "int64",
-                            "default": 0
+                            "type": "string",
+                            "default": "0"
                         }
                     },
                     {
                         "name": "limit",
                         "in": "query",
-                        "description": "Page size, 1 to 50",
+                        "description": "Page size, 1 to 50 (validated: 422 outside the range)",
                         "schema": {
-                            "type": "integer",
-                            "format": "int64",
-                            "default": 50,
-                            "minimum": 1,
-                            "maximum": 50
+                            "type": "string",
+                            "default": "50"
                         }
                     },
                     {
@@ -26954,21 +26950,17 @@
                         "in": "query",
                         "description": "Cursor: only obligations with a greater identifier",
                         "schema": {
-                            "type": "integer",
-                            "format": "int64",
-                            "default": 0
+                            "type": "string",
+                            "default": "0"
                         }
                     },
                     {
                         "name": "limit",
                         "in": "query",
-                        "description": "Page size, 1 to 250",
+                        "description": "Page size, 1 to 250 (validated: 422 outside the range)",
                         "schema": {
-                            "type": "integer",
-                            "format": "int64",
-                            "default": 250,
-                            "minimum": 1,
-                            "maximum": 250
+                            "type": "string",
+                            "default": "250"
                         }
                     },
                     {

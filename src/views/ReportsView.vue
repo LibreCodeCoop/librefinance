@@ -22,7 +22,7 @@ import { formatLedgerDate } from '../date.js'
 import { cashFlowCsv } from '../reportCsv.js'
 import { ageingDetail, ageingExportPage, ageingSummary, financeApi, financeError } from '../services/api.js'
 const w = inject('lfWorkspace')
-const { activeId, money, manager, contacts } = w
+const { activeId, money, manager, contacts, contactNextAfterId, loadMoreCatalog } = w
 const today = new Date().toLocaleDateString('sv-SE')
 const startYear = today.slice(0, 4) + '-01-01'
 const reportKinds = [
@@ -406,7 +406,7 @@ async function deleteReport() {
   finally { catalogBusy.value = false }
 }
 onMounted(async () => { await Promise.all([loadSaved(), execute()]) })
-onBeforeUnmount(() => ++generation)
+onBeforeUnmount(() => { ++generation; resetAgeing() })
 </script>
 <template>
   <div class="lf-view lf-report-workspace">
@@ -475,6 +475,8 @@ onBeforeUnmount(() => ++generation)
             <LfDateField id="lf-ageing-as-of" v-model="ageingAsOf" :label="t('librefinance', 'Cutoff date')" />
             <LfSelect id="lf-ageing-direction" v-model="ageingDirection" :label="t('librefinance', 'Direction')" :options="ageingDirectionOptions" />
             <LfSelect id="lf-ageing-party" v-model="ageingPartyId" :label="t('librefinance', 'Party')" :options="ageingPartyOptions" />
+            <NcButton v-if="contactNextAfterId" id="lf-ageing-more-contacts" variant="tertiary"
+              @click="loadMoreCatalog('contacts')">{{ t('librefinance', 'Load more contacts') }}</NcButton>
             <NcTextField id="lf-ageing-currency" v-model="ageingCurrency" :label="t('librefinance', 'Currency (optional)')" maxlength="3" />
             <NcButton variant="secondary" type="submit" :disabled="ageingBusy">{{ t('librefinance', 'Apply cutoff') }}</NcButton>
           </form>
