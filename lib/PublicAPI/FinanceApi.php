@@ -310,7 +310,22 @@ final class FinanceApi {
      */
     public function periodState(int $spaceId, string $moduleId, string $date): array {
         $this->requireModuleCapability($spaceId, $moduleId, 'ledger.post');
-        $period = $this->periods->resolve($spaceId, $date)['period'];
+        try {
+            $period = $this->periods->resolve($spaceId, $date)['period'];
+        } catch (DomainException $e) {
+            if ($e->getMessage() !== 'invalid_fiscal_date') {
+                throw $e;
+            }
+            // A well-formed calendar day outside the supported fiscal years is
+            // covered by no definition and stays open, as the ledger accepts it.
+            $day = preg_match('/^\d{4}-\d{2}-\d{2}$/D', $date) === 1
+                ? \DateTimeImmutable::createFromFormat('!Y-m-d', $date, new \DateTimeZone('UTC'))
+                : false;
+            if ($day === false || $day->format('Y-m-d') !== $date) {
+                throw $e;
+            }
+            $period = null;
+        }
         $closed = $period !== null && $period['status'] === FiscalPeriodService::STATUS_CLOSED;
         return [
             'date' => $date,

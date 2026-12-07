@@ -56,14 +56,17 @@ final class JournalClaimService {
             ->where($d->expr()->eq('space_id', $d->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
             ->andWhere($d->expr()->eq('id', $d->createNamedParameter($journalId, IQueryBuilder::PARAM_INT)));
         $effectiveOn = $d->executeQuery()->fetchOne();
-        $periodClosed = $effectiveOn !== false && $this->periods->lockPeriodClosed($spaceId, (string)$effectiveOn);
+        if ($effectiveOn === false) {
+            // A journal not visible to this snapshot cannot be claimed; the
+            // journal row is never locked before its period.
+            throw new DomainException('journal_not_found');
+        }
+        $periodClosed = $this->periods->lockPeriodClosed($spaceId, (string)$effectiveOn);
         $journal = $this->journal($spaceId, $journalId);
-        // The plain read above may use an older snapshot than the locking read
-        // (REPEATABLE READ). The locked row is authoritative: when the date was
-        // missed or differs, lock and evaluate the period of the locked date.
-        $lockedOn = (string)$journal['effective_on'];
-        if ($effectiveOn === false || (string)$effectiveOn !== $lockedOn) {
-            $periodClosed = $this->periods->lockPeriodClosed($spaceId, $lockedOn);
+        // A posted effective date never changes; fail closed rather than
+        // lock a different period after the journal lock is held.
+        if ((string)$journal['effective_on'] !== (string)$effectiveOn) {
+            throw new DomainException('journal_not_available');
         }
         if ($journal['status'] !== 'posted' || $journal['reversed_journal_id'] !== null) {
             throw new DomainException('journal_not_available');
@@ -84,6 +87,11 @@ final class JournalClaimService {
         $q->select('id')->from('lf_journals')
             ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->eq('reversed_journal_id', $q->createNamedParameter($journalId, IQueryBuilder::PARAM_INT)));
+        // Locking read so a reversal committed after this transaction's
+        // snapshot is still seen (REPEATABLE READ engines).
+        if ($this->db->getDatabaseProvider() !== IDBConnection::PLATFORM_SQLITE) {
+            $q->forUpdate();
+        }
         if ($q->executeQuery()->fetchOne() !== false) {
             throw new DomainException('journal_not_available');
         }

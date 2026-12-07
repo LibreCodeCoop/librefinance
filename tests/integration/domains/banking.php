@@ -215,6 +215,33 @@ $t->checkModule('denied match leaves all three lines pending', $a, $app, 'GET',
     $base . '/transactions?status=pending', null, 200,
     static fn(array $v): bool => count($v['transactions'] ?? []) === 3);
 $assertLedgerUnchanged('denied closed-period match does not change the ledger');
+// Advisory FinanceApi::periodState agrees with the authoritative ledger rules:
+// a well-formed date outside every definition is open, malformed dates fail.
+$stateSession = \OC::$server->get(\OCP\IUserSession::class);
+$stateSession->setUser(\OC::$server->get(\OCP\IUserManager::class)->get($a));
+try {
+    $stateApi = \OC::$server->get(\OCA\LibreFinance\PublicAPI\FinanceApi::class);
+    $stateClosed = $stateApi->periodState($spaceId, $app, '2026-11-20');
+    $t->record('periodState reports a date inside a closed period as closed',
+        $stateClosed['status'] === 'closed' && $stateClosed['postingAllowed'] === false
+        && $stateClosed['periodId'] === (int)$bankPeriod['id'], 'closed', $stateClosed);
+    $stateOld = $stateApi->periodState($spaceId, $app, '1899-12-31');
+    $t->record('periodState treats a well-formed date before the fiscal range as open',
+        $stateOld['status'] === 'open' && $stateOld['postingAllowed'] === true
+        && $stateOld['periodId'] === null && $stateOld['cutoff'] === null, 'open', $stateOld);
+    foreach (['2024-02-30', '2024-1-1'] as $badDate) {
+        $stateError = null;
+        try {
+            $stateApi->periodState($spaceId, $app, $badDate);
+        } catch (\DomainException $e) {
+            $stateError = $e->getMessage();
+        }
+        $t->record('periodState rejects malformed date ' . $badDate,
+            $stateError === 'invalid_fiscal_date', 'invalid_fiscal_date', ['error' => $stateError]);
+    }
+} finally {
+    $stateSession->setUser(null);
+}
 // Stale read snapshot (#166): a direct claim whose transaction already holds a
 // snapshot must still be denied for a journal committed (and its period closed)
 // by another connection afterwards. SQLite has a single writer and no snapshot gap.
@@ -267,6 +294,76 @@ if ($snapDb->getDatabaseProvider() !== \OCP\IDBConnection::PLATFORM_SQLITE) {
     $t->record('a claim under a stale snapshot into a closed period is denied with no claim row',
         $snapError === 'fiscal_period_closed' && $snapClaims() === 0,
         'fiscal_period_closed, no lf_journal_claims row', ['error' => $snapError, 'claims' => $snapClaims()]);
+
+    // A journal invisible to the snapshot is rejected before any lock is taken
+    // (period-then-journal lock order), and a reversal committed after the
+    // snapshot is still seen by the claim. The date is outside every definition.
+    // MySQL/MariaDB are switched to REPEATABLE READ so the snapshot is real; the
+    // level is restored to READ COMMITTED afterwards. Other engines run at READ
+    // COMMITTED, where only the visible-reversal case is meaningful.
+    $snapMysql = $snapDb->getDatabaseProvider() === \OCP\IDBConnection::PLATFORM_MYSQL;
+    $snapRun = static function (bool $reverseAfterSnapshot, string $key, string $date)
+        use ($t, $a, $snapDb, $snapSession, $snapId, $snapBase, $snapCodes, $app, $tag, $snapMysql): array {
+        $snapSession->setUser(\OC::$server->get(\OCP\IUserManager::class)->get($a));
+        if ($snapMysql) {
+            $snapDb->executeStatement('SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+        }
+        $snapDb->beginTransaction();
+        $error = null;
+        $journalId = 0;
+        $visible = null;
+        try {
+            $scan = static function (?int $id = null) use ($snapDb, $snapId): array {
+                $q = $snapDb->getQueryBuilder();
+                $q->select('id')->from('lf_journals')
+                    ->where($q->expr()->eq('space_id', $q->createNamedParameter($snapId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)));
+                if ($id !== null) {
+                    $q->andWhere($q->expr()->eq('id', $q->createNamedParameter($id, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)));
+                }
+                return $q->executeQuery()->fetchAllAssociative();
+            };
+            if (!$reverseAfterSnapshot) {
+                $scan();
+            }
+            $journal = $t->check('another connection commits ' . $key, $a, 'POST', $snapBase . '/journals',
+                ['debitId' => (int)$snapCodes['5000'], 'creditId' => (int)$snapCodes['1000'], 'amountMinor' => 10,
+                    'date' => $date, 'memo' => 'Synthetic ' . $key, 'externalKey' => 'bank:' . $key . ':' . $tag], 201);
+            $journalId = (int)$journal['id'];
+            if ($reverseAfterSnapshot) {
+                $scan();
+                $t->check('another connection reverses ' . $key, $a, 'POST',
+                    $snapBase . '/journals/' . $journalId . '/reverse', null, 201);
+            } else {
+                // The pre-claim plain read must still miss the committed journal,
+                // so the claim really exercises the invisible-journal path.
+                $visible = $scan($journalId) !== [];
+            }
+            try {
+                \OC::$server->get(\OCA\LibreFinance\Service\JournalClaimService::class)
+                    ->claim($snapId, $journalId, $app, $key . '-' . $tag);
+            } catch (\DomainException $e) {
+                $error = $e->getMessage();
+            }
+        } finally {
+            $snapDb->rollBack();
+            if ($snapMysql) {
+                $snapDb->executeStatement('SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED');
+            }
+            $snapSession->setUser(null);
+        }
+        return [$error, $journalId, $visible];
+    };
+    if ($snapMysql) {
+        [$invisibleError, , $invisibleVisible] = $snapRun(false, 'snap-invisible', '2062-03-03');
+        $t->record('a claim for a journal invisible to the snapshot fails with journal_not_found and no claim row',
+            $invisibleVisible === false && $invisibleError === 'journal_not_found' && $snapClaims() === 0,
+            'snapshot misses the journal, journal_not_found, no lf_journal_claims row',
+            ['error' => $invisibleError, 'visible' => $invisibleVisible, 'claims' => $snapClaims()]);
+    }
+    [$reversedError] = $snapRun(true, 'snap-reversed', '2062-03-04');
+    $t->record('a claim under a stale snapshot for a journal reversed afterwards is not available and leaves no claim row',
+        $reversedError === 'journal_not_available' && $snapClaims() === 0,
+        'journal_not_available, no lf_journal_claims row', ['error' => $reversedError, 'claims' => $snapClaims()]);
 }
 $t->check('reopen so the bank reconciliation continues', $a, 'POST',
     $base . '/fiscal-periods/' . $bankPeriod['id'] . '/reopen',

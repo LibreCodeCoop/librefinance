@@ -152,7 +152,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       [method.toUpperCase() + ' ' + path.replace(/^\/index\.php/, ''), item[method]]))
     .filter(([key]) => bankKeys.has(key)))
   const keyOf = route => route.request + ' ' + route.path
-  assert.equal(routes.length, 24)
+  assert.equal(routes.length, 27)
   assert.deepEqual([...operations.keys()].sort(), routes.map(keyOf).sort())
   {
     const key = exportRoute.request + ' ' + exportRoute.path
@@ -203,6 +203,17 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       [['spaceId', true], ['accountId', true], ['from', true], ['through', true], ['snapshot', true], ['afterDate', false], ['afterId', false]], null],
     'librefinance.report.generalledgerjournal': ['200', ['403', '404', '422'], ['id', 'date', 'memo', 'reversedJournalId', 'postings'],
       [['spaceId', true], ['journalId', true]], null],
+    'librefinance.report.ageing': ['200', ['403', '404', '422', '429'],
+      ['asOf', 'direction', 'partyId', 'currencyFilter', 'basis', 'bucketBoundaries', 'currencies'],
+      [['spaceId', true], ['asOf', true], ['direction', true], ['partyId', false], ['currency', false]], null],
+    'librefinance.report.ageingdetail': ['200', ['403', '404', '422', '429'],
+      ['asOf', 'direction', 'partyId', 'currencyFilter', 'items', 'nextAfterId'],
+      [['spaceId', true], ['asOf', true], ['direction', true], ['partyId', false], ['currency', false],
+        ['afterId', false], ['limit', false]], null],
+    'librefinance.report.ageingexport': ['200', ['403', '404', '422', '429'],
+      ['asOf', 'direction', 'partyId', 'currencyFilter', 'items', 'nextAfterId'],
+      [['spaceId', true], ['asOf', true], ['direction', true], ['partyId', false], ['currency', false],
+        ['afterId', false], ['limit', false]], null],
     'librefinance.savedreport.index': ['200', ['401', '403', '404', '422'], ['reports', 'nextAfterId', 'supportedKinds'],
       [['spaceId', true], ['afterId', false]], null],
     'librefinance.savedreport.create': ['201', ['401', '403', '404', '422'],
@@ -400,10 +411,39 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   assert.equal(precision.type, 'integer')
   assert.equal(precision.nullable, true,
     'statement preview reports unknown historical currency precision as null')
-  for (const name of ['GET ' + base + 'general-ledger', 'GET ' + base + 'general-ledger/export']) {
+  for (const name of ['GET ' + base + 'general-ledger', 'GET ' + base + 'general-ledger/export',
+    'GET ' + base + 'ageing-report', 'GET ' + base + 'ageing-report/detail',
+    'GET ' + base + 'ageing-report/export']) {
     const busy = operations.get(name).responses['429']
     assert.equal(busy.headers['Retry-After'].schema.type, 'string', name)
   }
+  // Ageing report (#181): exact string totals, explicit boundaries, nullable
+  // outstanding for unavailable evidence. A stale spec must be rejected.
+  const assertAgeing = specOperations => {
+    const summary = specOperations.get('GET ' + base + 'ageing-report')
+      .responses['200'].content['application/json'].schema
+    const currency = summary.properties.currencies.items
+    assert.equal(currency.properties.outstandingMinor.type, 'string', 'ageing total is an exact string')
+    assert(currency.properties.evidenceUnavailable, 'ageing lacks unavailable evidence')
+    assert.equal(currency.properties.buckets.items.properties.outstandingMinor.type, 'string')
+    assert(summary.properties.bucketBoundaries, 'ageing lacks bucket boundaries')
+    const detail = specOperations.get('GET ' + base + 'ageing-report/detail')
+      .responses['200'].content['application/json'].schema
+    const item = detail.properties.items.items
+    for (const field of ['outstandingMinor', 'state', 'unavailableReason', 'linkedInvoiceId', 'bucket']) {
+      assert(item.properties[field], 'ageing item lacks ' + field)
+    }
+    assert(specOperations.get('GET ' + base + 'ageing-report/export'), 'ageing export route')
+  }
+  assertAgeing(operations)
+  const staleAgeing = new Map(operations)
+  const staleSummary = structuredClone(operations.get('GET ' + base + 'ageing-report'))
+  delete staleSummary.responses['200'].content['application/json'].schema.properties.bucketBoundaries
+  staleAgeing.set('GET ' + base + 'ageing-report', staleSummary)
+  assert.throws(() => assertAgeing(staleAgeing), /ageing lacks bucket boundaries/)
+  const staleExport = new Map(operations)
+  staleExport.delete('GET ' + base + 'ageing-report/export')
+  assert.throws(() => assertAgeing(staleExport), /ageing export route/)
   assert(operations.get('POST ' + base + 'imports').responses['201'])
   assert(!operations.get('POST ' + base + 'imports').responses['200'])
   assert(operations.get('POST ' + base + 'saved-reports').responses['201'])

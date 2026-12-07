@@ -288,6 +288,71 @@ namespace OCA\LibreFinance;
  *     postings: list<LibreFinanceLedgerPosting>,
  * }
  *
+ * @psalm-type LibreFinanceAgeingBucketBoundary = array{
+ *     key: string,
+ *     fromDays: ?int,
+ *     toDays: ?int,
+ * }
+ *
+ * @psalm-type LibreFinanceAgeingBucket = array{
+ *     key: string,
+ *     fromDays: ?int,
+ *     toDays: ?int,
+ *     count: int,
+ *     outstandingMinor: string,
+ * }
+ *
+ * @psalm-type LibreFinanceAgeingUnavailable = array{
+ *     count: int,
+ *     originalAmountMinor: string,
+ * }
+ *
+ * @psalm-type LibreFinanceAgeingCurrency = array{
+ *     currency: string,
+ *     obligationCount: int,
+ *     outstandingMinor: string,
+ *     verifiedZeroCount: int,
+ *     evidenceUnavailable: LibreFinanceAgeingUnavailable,
+ *     buckets: list<LibreFinanceAgeingBucket>,
+ * }
+ *
+ * @psalm-type LibreFinanceAgeingSummary = array{
+ *     asOf: string,
+ *     direction: string,
+ *     partyId: ?int,
+ *     currencyFilter: ?string,
+ *     basis: string,
+ *     bucketBoundaries: list<LibreFinanceAgeingBucketBoundary>,
+ *     currencies: list<LibreFinanceAgeingCurrency>,
+ * }
+ *
+ * @psalm-type LibreFinanceAgeingItem = array{
+ *     id: int,
+ *     reference: string,
+ *     description: string,
+ *     partyId: ?int,
+ *     linkedInvoiceId: ?int,
+ *     currency: string,
+ *     issuedOn: string,
+ *     dueOn: string,
+ *     amountMinor: int,
+ *     settledByCutoffMinor: ?int,
+ *     outstandingMinor: ?int,
+ *     daysPastDue: ?int,
+ *     bucket: ?string,
+ *     state: string,
+ *     unavailableReason: ?string,
+ * }
+ *
+ * @psalm-type LibreFinanceAgeingDetail = array{
+ *     asOf: string,
+ *     direction: string,
+ *     partyId: ?int,
+ *     currencyFilter: ?string,
+ *     items: list<LibreFinanceAgeingItem>,
+ *     nextAfterId: ?int,
+ * }
+ *
  * @psalm-type LibreFinanceSavedReport = array{
  *     id: int,
  *     name: string,

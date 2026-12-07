@@ -659,4 +659,36 @@ foreach (['JPY'=>0, 'KWD'=>3] as $unit=>$scale) {
     $t->checkModule('other user cannot pay in the '.$unit.' book', $b, $oblig, 'POST', $obPath,
         array_replace($obPay,['operationKey'=>'scale:ob4:'.$unit.':'.$tag]), 404);
 }
+
+// Ageing report (#181) over ledger-backed invoice payments. The invoice and its
+// single linked receivable were issued 2026-11-21, due 2026-12-21, total 10000,
+// and fully paid by two journal-backed receipts dated 2026-11-21 (2500 + 7500).
+$ageingFor = static function (string $cutoff, string $direction) use ($base): string {
+    return $base.'/ageing-report/detail?direction='.$direction.'&asOf='.$cutoff.'&currency=BRL&limit=50';
+};
+$linked = static fn(array $v, int $invoice): array => array_values(array_filter($v['items'] ?? [],
+    static fn(array $i): bool => ($i['linkedInvoiceId'] ?? null) === $invoice));
+$t->checkModule('ageing before issue date excludes the linked invoice title', $a, $oblig, 'GET',
+    $ageingFor('2026-11-20', 'receivable'), null, 200,
+    static fn(array $v): bool => $linked($v, $invoiceId) === []);
+$t->checkModule('ageing on the issue date counts the linked invoice exactly once with both receipts', $a, $oblig, 'GET',
+    $ageingFor('2026-11-21', 'receivable'), null, 200,
+    static function (array $v) use ($linked, $invoiceId): bool {
+        $rows = $linked($v, $invoiceId);
+        return count($rows) === 1 && $rows[0]['amountMinor'] === 10000
+            && $rows[0]['settledByCutoffMinor'] === 10000 && $rows[0]['outstandingMinor'] === 0
+            && $rows[0]['state'] === 'verified_zero' && $rows[0]['bucket'] === null;
+    });
+$t->checkModule('ageing of the purchase document is a verified zero payable', $a, $oblig, 'GET',
+    $ageingFor('2026-12-31', 'payable'), null, 200,
+    static function (array $v) use ($linked, $billId): bool {
+        $rows = $linked($v, $billId);
+        return count($rows) === 1 && $rows[0]['state'] === 'verified_zero' && $rows[0]['outstandingMinor'] === 0;
+    });
+$t->checkModule('ageing summary exposes no collection or posting action', $a, $oblig, 'GET',
+    $base.'/ageing-report?direction=receivable&asOf=2026-12-31&currency=BRL', null, 200,
+    static fn(array $v): bool => !array_key_exists('journalId', $v) && !array_key_exists('collection', $v)
+        && ($v['basis'] ?? '') === 'original_amount_less_settlements_paid_on_or_before_cutoff');
+$t->checkModule('other user cannot read the ageing report of this workspace', $b, $oblig, 'GET',
+    $ageingFor('2026-12-31', 'receivable'), null, 404);
 $t->finish();

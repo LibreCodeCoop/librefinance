@@ -182,6 +182,19 @@ leitura. O extrator oficial do Nextcloud é o único gerador; o teste
 tests/openapi/native-pilot.mjs inclui uma verificação negativa de
 especificação desatualizada. Ver [mapeamento de migração](MIGRATION-MAPPING-V1.md).
 
+## Aging de contas a pagar e a receber
+
+As operações ageing, ageingDetail e ageingExport de ReportController usam os
+tipos LibreFinanceAgeing* de lib/ResponseDefinitions.php e os atributos do
+controller como única fonte do contrato; o extrator oficial gera o JSON e
+nenhum arquivo gerado é editado à mão. Totais por moeda e por faixa são
+strings decimais inteiras (`outstandingMinor`), os limites das faixas são
+expostos em `bucketBoundaries`, e `outstandingMinor` por título é `null`
+quando a evidência histórica está indisponível. As três rotas respondem 403,
+404, 422 e 429 (com `Retry-After`). O teste tests/openapi/native-pilot.mjs
+verifica o contrato e inclui uma verificação negativa de especificação
+desatualizada. A rota de inventário está em tests/ci/routes-expected.json.
+
 Ver [MCP e IA](MCP-AI.md), [contratos HTTP](API.md) e
 [testes](TESTING.md). Uma especificação válida isoladamente não
 comprova autorização nem equivalência contábil. As suítes de integração,
@@ -203,8 +216,11 @@ e responda 422 (`invalid_revision`, `invalid_fiscal_reason`), como nas
 rotas DELETE. Contenção transitória no
 fechamento ou na reabertura é repetida pelo servidor, de forma limitada, em
 nova transação; só se persistir após as tentativas responde 409
-`fiscal_period_busy`, e então basta repetir a requisição. Uma reexecução idêntica de lançamento ou estorno (mesma chave
-de idempotência) devolve o resultado anterior sem novo lançamento. Repetir
+`fiscal_period_busy`, e então basta repetir a requisição. Na criação de
+lançamento, repetir a mesma requisição com o mesmo `externalKey` e conteúdo
+idêntico devolve o lançamento anterior (`replayed: true`) sem novo lançamento.
+O estorno não tem chave do cliente: repetir o pedido autorizado de estorno do
+mesmo lançamento original devolve o estorno existente, sem novo lançamento.
 um fechamento ou uma reabertura já confirmada com o mesmo
 `expectedRevision` responde 409 `revision_conflict`; recarregue o período
 antes de agir de novo. Os tipos de resposta ficam em

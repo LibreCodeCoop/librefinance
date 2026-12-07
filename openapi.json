@@ -396,6 +396,277 @@
                     }
                 }
             },
+            "AgeingBucket": {
+                "type": "object",
+                "required": [
+                    "key",
+                    "fromDays",
+                    "toDays",
+                    "count",
+                    "outstandingMinor"
+                ],
+                "properties": {
+                    "key": {
+                        "type": "string"
+                    },
+                    "fromDays": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "toDays": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "count": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "outstandingMinor": {
+                        "type": "string"
+                    }
+                }
+            },
+            "AgeingBucketBoundary": {
+                "type": "object",
+                "required": [
+                    "key",
+                    "fromDays",
+                    "toDays"
+                ],
+                "properties": {
+                    "key": {
+                        "type": "string"
+                    },
+                    "fromDays": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "toDays": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    }
+                }
+            },
+            "AgeingCurrency": {
+                "type": "object",
+                "required": [
+                    "currency",
+                    "obligationCount",
+                    "outstandingMinor",
+                    "verifiedZeroCount",
+                    "evidenceUnavailable",
+                    "buckets"
+                ],
+                "properties": {
+                    "currency": {
+                        "type": "string"
+                    },
+                    "obligationCount": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "outstandingMinor": {
+                        "type": "string"
+                    },
+                    "verifiedZeroCount": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "evidenceUnavailable": {
+                        "$ref": "#/components/schemas/AgeingUnavailable"
+                    },
+                    "buckets": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/AgeingBucket"
+                        }
+                    }
+                }
+            },
+            "AgeingDetail": {
+                "type": "object",
+                "required": [
+                    "asOf",
+                    "direction",
+                    "partyId",
+                    "currencyFilter",
+                    "items",
+                    "nextAfterId"
+                ],
+                "properties": {
+                    "asOf": {
+                        "type": "string"
+                    },
+                    "direction": {
+                        "type": "string"
+                    },
+                    "partyId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "currencyFilter": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "items": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/AgeingItem"
+                        }
+                    },
+                    "nextAfterId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    }
+                }
+            },
+            "AgeingItem": {
+                "type": "object",
+                "required": [
+                    "id",
+                    "reference",
+                    "description",
+                    "partyId",
+                    "linkedInvoiceId",
+                    "currency",
+                    "issuedOn",
+                    "dueOn",
+                    "amountMinor",
+                    "settledByCutoffMinor",
+                    "outstandingMinor",
+                    "daysPastDue",
+                    "bucket",
+                    "state",
+                    "unavailableReason"
+                ],
+                "properties": {
+                    "id": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "reference": {
+                        "type": "string"
+                    },
+                    "description": {
+                        "type": "string"
+                    },
+                    "partyId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "linkedInvoiceId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "currency": {
+                        "type": "string"
+                    },
+                    "issuedOn": {
+                        "type": "string"
+                    },
+                    "dueOn": {
+                        "type": "string"
+                    },
+                    "amountMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "settledByCutoffMinor": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "outstandingMinor": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "daysPastDue": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "bucket": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "state": {
+                        "type": "string"
+                    },
+                    "unavailableReason": {
+                        "type": "string",
+                        "nullable": true
+                    }
+                }
+            },
+            "AgeingSummary": {
+                "type": "object",
+                "required": [
+                    "asOf",
+                    "direction",
+                    "partyId",
+                    "currencyFilter",
+                    "basis",
+                    "bucketBoundaries",
+                    "currencies"
+                ],
+                "properties": {
+                    "asOf": {
+                        "type": "string"
+                    },
+                    "direction": {
+                        "type": "string"
+                    },
+                    "partyId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "currencyFilter": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "basis": {
+                        "type": "string"
+                    },
+                    "bucketBoundaries": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/AgeingBucketBoundary"
+                        }
+                    },
+                    "currencies": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/AgeingCurrency"
+                        }
+                    }
+                }
+            },
+            "AgeingUnavailable": {
+                "type": "object",
+                "required": [
+                    "count",
+                    "originalAmountMinor"
+                ],
+                "properties": {
+                    "count": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "originalAmountMinor": {
+                        "type": "string"
+                    }
+                }
+            },
             "AiCapabilities": {
                 "type": "object",
                 "required": [
@@ -26487,6 +26758,502 @@
                     },
                     "422": {
                         "description": "Unsupported currency",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Current user is not logged in",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": [
+                                        "message"
+                                    ],
+                                    "properties": {
+                                        "message": {
+                                            "type": "string"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/ageing-report": {
+            "get": {
+                "operationId": "report-ageing",
+                "summary": "Get the management ageing of payables or receivables as of a cutoff date",
+                "description": "Buckets are inclusive days past due: not due (0 or fewer), 1-30, 31-60, 61-90 and over 90. Outstanding is the original amount minus only the settlements paid on or before the cutoff. Cancelled titles and titles without complete settlement evidence are reported as unavailable, never as a verified zero balance. Currencies are never converted or mixed.",
+                "tags": [
+                    "report"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "asOf",
+                        "in": "query",
+                        "description": "Cutoff date (YYYY-MM-DD)",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "direction",
+                        "in": "query",
+                        "description": "payable or receivable",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "partyId",
+                        "in": "query",
+                        "description": "Optional contact filter (0 means all)",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
+                            "default": 0
+                        }
+                    },
+                    {
+                        "name": "currency",
+                        "in": "query",
+                        "description": "Optional ISO currency filter (empty means all)",
+                        "schema": {
+                            "type": "string",
+                            "default": ""
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Exact bucket totals per currency",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/AgeingSummary"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability obligations.read denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, module or party not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid date, direction, currency or oversized scope",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "Report budget exhausted, retry after the Retry-After seconds",
+                        "headers": {
+                            "Retry-After": {
+                                "schema": {
+                                    "type": "string"
+                                }
+                            }
+                        },
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Current user is not logged in",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": [
+                                        "message"
+                                    ],
+                                    "properties": {
+                                        "message": {
+                                            "type": "string"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/ageing-report/detail": {
+            "get": {
+                "operationId": "report-ageing-detail",
+                "summary": "Read one page of ageing drill-down rows, ordered by obligation identifier",
+                "tags": [
+                    "report"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "asOf",
+                        "in": "query",
+                        "description": "Cutoff date (YYYY-MM-DD)",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "direction",
+                        "in": "query",
+                        "description": "payable or receivable",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "partyId",
+                        "in": "query",
+                        "description": "Optional contact filter (0 means all)",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
+                            "default": 0
+                        }
+                    },
+                    {
+                        "name": "currency",
+                        "in": "query",
+                        "description": "Optional ISO currency filter (empty means all)",
+                        "schema": {
+                            "type": "string",
+                            "default": ""
+                        }
+                    },
+                    {
+                        "name": "afterId",
+                        "in": "query",
+                        "description": "Cursor: only obligations with a greater identifier",
+                        "schema": {
+                            "type": "string",
+                            "default": "0"
+                        }
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "description": "Page size, 1 to 50 (validated: 422 outside the range)",
+                        "schema": {
+                            "type": "string",
+                            "default": "50"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Page of obligations with their ageing state at the cutoff",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/AgeingDetail"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability obligations.read denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, module or party not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid date, direction, currency, cursor or limit",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "Report budget exhausted, retry after the Retry-After seconds",
+                        "headers": {
+                            "Retry-After": {
+                                "schema": {
+                                    "type": "string"
+                                }
+                            }
+                        },
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Current user is not logged in",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": [
+                                        "message"
+                                    ],
+                                    "properties": {
+                                        "message": {
+                                            "type": "string"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/ageing-report/export": {
+            "get": {
+                "operationId": "report-ageing-export",
+                "summary": "Read one export page of the ageing report with the same scope and cutoff",
+                "tags": [
+                    "report"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "asOf",
+                        "in": "query",
+                        "description": "Cutoff date (YYYY-MM-DD)",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "direction",
+                        "in": "query",
+                        "description": "payable or receivable",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "partyId",
+                        "in": "query",
+                        "description": "Optional contact filter (0 means all)",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
+                            "default": 0
+                        }
+                    },
+                    {
+                        "name": "currency",
+                        "in": "query",
+                        "description": "Optional ISO currency filter (empty means all)",
+                        "schema": {
+                            "type": "string",
+                            "default": ""
+                        }
+                    },
+                    {
+                        "name": "afterId",
+                        "in": "query",
+                        "description": "Cursor: only obligations with a greater identifier",
+                        "schema": {
+                            "type": "string",
+                            "default": "0"
+                        }
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "description": "Page size, 1 to 250 (validated: 422 outside the range)",
+                        "schema": {
+                            "type": "string",
+                            "default": "250"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Export page of obligations with their ageing state at the cutoff",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/AgeingDetail"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability reports.export or obligations.read denied, or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, module or party not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid date, direction, currency, cursor or limit",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "Report budget exhausted, retry after the Retry-After seconds",
+                        "headers": {
+                            "Retry-After": {
+                                "schema": {
+                                    "type": "string"
+                                }
+                            }
+                        },
                         "content": {
                             "application/json": {
                                 "schema": {

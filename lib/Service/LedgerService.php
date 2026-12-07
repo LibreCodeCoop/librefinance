@@ -564,9 +564,12 @@ final class LedgerService {
             return ['id' => $id, 'replayed' => false];
         } catch (\Throwable $e) {
             $this->db->rollBack();
-            if ($e instanceof DomainException && $e->getMessage() === 'fiscal_period_closed') {
+            if ($e instanceof DomainException
+                && ($e->getMessage() === 'fiscal_period_closed' || $e->getMessage() === 'account_reference_busy')) {
                 // An identical request may have committed after our replay
-                // lookup and before the period closed: a replay is never denied.
+                // lookup (before the period closed, or while we waited for the
+                // period lock): a replay is never denied. A busy error with no
+                // recorded journal is rethrown below.
                 $existing = $this->findByKey($spaceId, $externalKey);
                 if ($existing !== null) {
                     if ($existing['request_hash'] !== $hash

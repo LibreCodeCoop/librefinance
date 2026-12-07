@@ -326,6 +326,16 @@ $periodGuard = \OC::$server->get(\OCA\LibreFinance\Service\FiscalPeriodService::
 $isSqlite = $db->getDatabaseProvider() === \OCP\IDBConnection::PLATFORM_SQLITE;
 $isBusy = static fn(array $r): bool => $r['code'] === 409
     && in_array($r['body']['error'] ?? null, ['fiscal_period_busy', 'account_reference_busy'], true);
+// The response of a held request once the lock is released. A documented SQLite
+// busy 409 (arriving early or after the 4 second window) is re-sent after the
+// release; any other response, including transport errors, is returned as is.
+$resolveHeld = static function (array $held, string $method, string $path, array $data) use ($t, $owner, $isSqlite, $isBusy): array {
+    $response = $held['early'] ?? $held['final'];
+    if ($isSqlite && $isBusy($response)) {
+        return $t->request($owner, $method, $path, $data);
+    }
+    return $held['early'] === null ? $held['final'] : $t->request($owner, $method, $path, $data);
+};
 $prepareCurl = new \ReflectionMethod($t, 'prepareCurl');
 $decodeCurl = new \ReflectionMethod($t, 'decode');
 // The held transaction is the guarded in-flight operation. The real HTTP request is
@@ -398,9 +408,8 @@ $t->record('close cannot commit while an in-flight post holds the period check',
     $held['observed'] === 'open' && ($held['early'] === null || ($isSqlite && $isBusy($held['early']))),
     $held['early'] === null ? 'waited for the lock' : 'HTTP ' . $held['early']['code'],
     ['early' => $held['early'], 'status' => $held['observed']]);
-$heldCloseFinal = $held['early'] === null ? $held['final']
-    : $t->request($owner, 'POST', $lockBase . '/fiscal-periods/' . $lockPeriod['id'] . '/close',
-        ['expectedRevision' => $lockPeriod['revision'], 'reason' => 'Synthetic held close']);
+$heldCloseFinal = $resolveHeld($held, 'POST', $lockBase . '/fiscal-periods/' . $lockPeriod['id'] . '/close',
+    ['expectedRevision' => $lockPeriod['revision'], 'reason' => 'Synthetic held close']);
 $t->record('the waiting close succeeds once the in-flight post releases the period',
     $heldCloseFinal['code'] === 200, 'HTTP ' . $heldCloseFinal['code'], ['final' => $heldCloseFinal]);
 
@@ -420,10 +429,10 @@ $t->record('a covering period cannot be defined over an in-flight uncovered post
     $held['observed'] === 0 && ($held['early'] === null || ($isSqlite && $isBusy($held['early']))),
     $held['early'] === null ? 'waited for the lock' : 'HTTP ' . $held['early']['code'],
     ['early' => $held['early'], 'definitions' => $held['observed']]);
-if ($held['early'] === null) {
-    $t->record('the waiting definition succeeds once the in-flight post releases the workspace',
-        $held['final']['code'] === 201, 'HTTP ' . $held['final']['code'], ['final' => $held['final']]);
-}
+$heldDefinitionFinal = $resolveHeld($held, 'POST', $lockBase . '/fiscal-years',
+    ['key' => 'lock-2056', 'label' => 'Synthetic lock 2056', 'startsOn' => '2056-01-01', 'endsOn' => '2056-12-31']);
+$t->record('the waiting definition succeeds once the in-flight post releases the workspace',
+    $heldDefinitionFinal['code'] === 201, 'HTTP ' . $heldDefinitionFinal['code'], ['final' => $heldDefinitionFinal]);
 $lockAccounts = array_column($t->check('read period-lock accounts', $owner, 'GET', $lockBase . '/accounts', null, 200)['accounts'], 'id', 'code');
 $t->check('an uncovered date still accepts a new posting', $owner, 'POST', $lockBase . '/journals',
     ['debitId' => (int)$lockAccounts['5000'], 'creditId' => (int)$lockAccounts['1000'], 'amountMinor' => 10,
@@ -474,8 +483,7 @@ $heldClose = $heldRun(
     'POST', $lockBase . '/journals', $closeFirstPost,
     static fn(): array => $countJournals(), // read while the in-flight close still holds the lock
 );
-$closeFirstFinal = $heldClose['early'] === null ? $heldClose['final']
-    : $t->request($owner, 'POST', $lockBase . '/journals', $closeFirstPost); // SQLite: busy while held, replayed after commit
+$closeFirstFinal = $resolveHeld($heldClose, 'POST', $lockBase . '/journals', $closeFirstPost); // SQLite: busy while held, re-sent after commit
 $closeFirstAfter = $countJournals();
 $t->record('a post cannot commit while an in-flight close holds the period lock',
     $heldClose['observed']['keyed'] === 0 && $heldClose['observed']['journals'] === $beforeCloseFirst['journals']
