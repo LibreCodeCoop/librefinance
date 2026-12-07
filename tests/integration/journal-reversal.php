@@ -370,19 +370,50 @@ use ($db, $t, $owner, $prepareCurl, $decodeCurl): array {
         // (the request reached the guarded row) before releasing ours.
         $waiting = null;
         if ($early === null && $db->getDatabaseProvider() !== \OCP\IDBConnection::PLATFORM_SQLITE) {
-            $sql = $db->getDatabaseProvider() === \OCP\IDBConnection::PLATFORM_POSTGRES
-                ? "SELECT COUNT(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()"
-                : "SELECT COUNT(*) FROM information_schema.INNODB_TRX WHERE trx_state = 'LOCK WAIT'";
+            $isPg = $db->getDatabaseProvider() === \OCP\IDBConnection::PLATFORM_POSTGRES;
+            // MySQL/MariaDB expose other sessions' transactions only with the PROCESS
+            // privilege. Without it INNODB_TRX lists just our own transaction; that is
+            // detected (fewer than two rows ever visible) and reported as an explicit
+            // unobservable state (null) instead of a false negative.
+            $sql = $isPg
+                ? "SELECT COUNT(*), COUNT(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()"
+                : "SELECT COALESCE(SUM(CASE WHEN trx_state = 'LOCK WAIT' THEN 1 ELSE 0 END), 0), COUNT(*) FROM information_schema.INNODB_TRX";
             $waiting = false;
+            $observable = $isPg;
             $probeUntil = microtime(true) + 5;
             do {
                 curl_multi_exec($multi, $running);
-                if ((int)$db->executeQuery($sql)->fetchOne() > 0) {
+                if ($isPg) {
+                    // pg_stat_activity is snapshotted per transaction: refresh it each poll.
+                    $db->executeQuery('SELECT pg_stat_clear_snapshot()')->fetchOne();
+                }
+                try {
+                    $row = $db->executeQuery($sql)->fetchNumeric();
+                } catch (\Throwable $probeError) {
+                    // Without the PROCESS privilege MariaDB rejects INNODB_TRX
+                    // (access denied) instead of listing only our own rows. This
+                    // does not abort a MariaDB transaction: report unobservable.
+                    if ($isPg) {
+                        throw $probeError;
+                    }
+                    $observable = false;
+                    break;
+                }
+                if ((int)$row[1] >= 2) {
+                    $observable = true;
+                }
+                if ((int)$row[0] > 0) {
                     $waiting = true;
                     break;
                 }
                 usleep(100000);
             } while ($running > 0 && microtime(true) < $probeUntil);
+            if (!$waiting && !$observable) {
+                // Lock waits cannot be seen by this database account (no PROCESS
+                // privilege): contention is proven only by the request staying
+                // pending past the deadline and by the observed row state.
+                $waiting = null;
+            }
         }
         $observed = $observe(); // read before the lock is released
         $db->commit();

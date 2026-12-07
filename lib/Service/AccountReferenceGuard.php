@@ -27,7 +27,11 @@ use OCP\IDBConnection;
 final class AccountReferenceGuard {
     public function __construct(private IDBConnection $db) {}
 
-    public function reserve(int $spaceId, int $accountId, bool $bankOnly = false): string {
+    /**
+     * @param bool $includeInactive lock the row even when inactive (hierarchy
+     *        maintenance only; never use for creating posting references)
+     */
+    public function reserve(int $spaceId, int $accountId, bool $bankOnly = false, bool $includeInactive = false): string {
         if (!$this->db->inTransaction()) {
             throw new LogicException('account_reference_guard_requires_transaction');
         }
@@ -36,11 +40,18 @@ final class AccountReferenceGuard {
         }
 
         $q = $this->db->getQueryBuilder();
-        $q->update('lf_accounts')
-            ->set('active', $q->createNamedParameter(true, IQueryBuilder::PARAM_BOOL))
-            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
-            ->andWhere($q->expr()->eq('id', $q->createNamedParameter($accountId, IQueryBuilder::PARAM_INT)))
-            ->andWhere($q->expr()->eq('active', $q->createNamedParameter(true, IQueryBuilder::PARAM_BOOL)));
+        $q->update('lf_accounts');
+        if ($includeInactive) {
+            // Same-value write: locks the row without reactivating it.
+            $q->set('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT));
+        } else {
+            $q->set('active', $q->createNamedParameter(true, IQueryBuilder::PARAM_BOOL));
+        }
+        $q->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('id', $q->createNamedParameter($accountId, IQueryBuilder::PARAM_INT)));
+        if (!$includeInactive) {
+            $q->andWhere($q->expr()->eq('active', $q->createNamedParameter(true, IQueryBuilder::PARAM_BOOL)));
+        }
         if ($bankOnly) {
             $q->andWhere($q->expr()->eq('is_bank', $q->createNamedParameter(true, IQueryBuilder::PARAM_BOOL)));
         }
@@ -66,8 +77,17 @@ final class AccountReferenceGuard {
         if ($this->db->getDatabaseProvider() !== IDBConnection::PLATFORM_SQLITE) {
             $q->forUpdate();
         }
-        $account = $q->executeQuery()->fetchAssociative();
-        if ($account === false || !(bool)$account['active']
+        try {
+            $account = $q->executeQuery()->fetchAssociative();
+        } catch (\OCP\DB\Exception $e) {
+            // The locking read can wait on a hierarchy edit (e.g. for an inactive row the
+            // UPDATE skipped) and time out; same retryable mapping as the UPDATE.
+            if (self::isRetryableAccountLock($e)) {
+                throw new DomainException('account_reference_busy', previous: $e);
+            }
+            throw $e;
+        }
+        if ($account === false || (!$includeInactive && !(bool)$account['active'])
             || ($bankOnly && !(bool)$account['is_bank'])) {
             throw new DomainException($bankOnly ? 'bank_account_not_found' : 'account_not_found');
         }
@@ -78,16 +98,61 @@ final class AccountReferenceGuard {
      * Restrict transient handling to recognized locking conditions; do not
      * convert arbitrary SQL errors, missing tables or authorization failures.
      */
-    private static function isRetryableAccountLock(\OCP\DB\Exception $e): bool {
+    /**
+     * Same recognized contention conditions for any database failure, including the
+     * raw driver/DBAL exception that COMMIT can propagate instead of an OCP exception.
+     * Unrelated errors are never classified as retryable.
+     */
+    public static function isRetryableLockFailure(\Throwable $e): bool {
+        if ($e instanceof \OCP\DB\Exception) {
+            return self::isRetryableAccountLock($e);
+        }
+        if (!($e instanceof \PDOException) && !($e instanceof \Doctrine\DBAL\Exception)) {
+            return false;
+        }
+        for ($p = $e; $p !== null; $p = $p->getPrevious()) {
+            $message = $p->getMessage();
+            if (str_contains($message, 'SQLSTATE[55P03]') || str_contains($message, 'SQLSTATE[40001]')
+                || str_contains($message, 'SQLSTATE[40P01]')) {
+                return true;
+            }
+            if (str_contains($message, 'SQLSTATE[HY000]')
+                && (str_contains(strtolower($message), 'database is locked')
+                    || str_contains(strtolower($message), 'database is busy'))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public static function isRetryableAccountLock(\OCP\DB\Exception $e): bool {
         if (in_array($e->getReason(), [
             \OCP\DB\Exception::REASON_DEADLOCK,
             \OCP\DB\Exception::REASON_LOCK_WAIT_TIMEOUT,
         ], true)) {
             return true;
         }
+        // PostgreSQL lock_timeout (lock_not_available) is surfaced by DBAL as a
+        // generic driver error; recognize only that exact SQLSTATE.
+        for ($p = $e; $p !== null; $p = $p->getPrevious()) {
+            // 40001 (serialization_failure) is raised at PostgreSQL REPEATABLE READ /
+            // SERIALIZABLE when a competing writer committed after the snapshot; the
+            // whole transaction was rolled back and a fresh attempt can succeed.
+            if (str_contains($p->getMessage(), 'SQLSTATE[55P03]')
+                || str_contains($p->getMessage(), 'SQLSTATE[40001]')) {
+                return true;
+            }
+        }
         // SQLite lock upgrade in an existing read transaction is not
         // necessarily classified as retryable by DBAL/Nextcloud.
-        return str_contains(strtolower($e->getMessage()), 'database is locked')
-            && str_contains(strtoupper($e->getMessage()), 'SQLSTATE[HY000]');
+        // The same SQLSTATE and message checks as for a raw PDO error, over the whole chain.
+        for ($p = $e; $p !== null; $p = $p->getPrevious()) {
+            $message = strtolower($p->getMessage());
+            if (str_contains($message, 'sqlstate[hy000]')
+                && (str_contains($message, 'database is locked') || str_contains($message, 'database is busy'))) {
+                return true;
+            }
+        }
+        return false;
     }
 }

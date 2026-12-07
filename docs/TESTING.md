@@ -215,6 +215,12 @@ suportada, não como aprovada. Isto não é backup de produção nem certificaç
    determinísticos. O snapshot histórico do passo 2 só cobre a conta com
    código `UPG_BANK_A`: use esse código na conta histórica a comparar; contas
    com outros códigos devem ser comparadas pela referência independente.
+    Inclua também, na origem, uma conta dedicada, ativa e com saldo
+    exatamente zero (sem lançamentos), com código sintético próprio (por
+    exemplo `UPG_ZERO_A`), e registre o seu ID antes do backup: o passo 5 usa
+    essa conta para a verificação de desativação no código anterior à
+    hierarquia. Se todas as contas ativas tiverem saldo diferente de zero, a
+    desativação responde 409 e a verificação não pode ser feita.
     Antes do backup, registre também uma gravação com chave de idempotência
     (guarde a chave, o corpo exato da requisição e o ID/resposta do registro
     criado) para repeti-la após a restauração.
@@ -257,7 +263,32 @@ suportada, não como aprovada. Isto não é backup de produção nem certificaç
    concessões revogadas); a repetição de uma gravação com a mesma chave de
    idempotência devolve o registro existente, sem duplicar lançamentos; use a
     chave e a requisição gravadas antes do backup (passo 1), para provar que o
-    estado de idempotência anterior ao backup foi restaurado.
+    estado de idempotência anterior ao backup foi restaurado. Antes de reabrir
+    as edições de conta no código restaurado, bloqueie os clientes e
+    integrações da versão nova ou comprove que todo cliente liberado usa o
+    contrato legado, com `active` sempre explícito (a API atual preserva o
+    status quando `active` é omitido ou nulo; um gravador legado pode assumir
+     ativo). Se o código restaurado for o atual, com uma conta inativa na
+    cópia, envie um PUT somente com `name` e confirme que ela continua
+    inativa. Se o código restaurado for anterior à hierarquia, não use o PUT
+    somente com `name` (o gravador legado reativaria a conta e a verificação
+     falharia numa restauração correta): use a conta ativa com saldo zero
+     criada e registrada no passo 1 (não procure uma após a restauração; a
+     desativação exige saldo zero e, com saldo diferente de zero, a
+     API responde 409) e envie um PUT com o `name` existente dessa conta e
+     `active` explicitamente `false`; confirme que o status mudou como
+     esperado. Um 409 causado por saldo diferente de zero indica que a conta
+     errada foi escolhida, não uma restauração com falha. Em ambos os casos,
+     confirme também que nenhuma conta
+    inativa da cópia restaurada foi reativada. Nesse código anterior à
+    hierarquia de contas, recuse, antes do gravador legado,
+    criações token-less com `kind` ou `parentId` (inclusive null explícito),
+    que não podem criar nada. Se a restauração usar o código atual (mesma
+    versão migrada), não imponha essa recusa externa: verifique o
+    comportamento suportado, isto é, a criação de grupo (`kind` group) e de
+    conta com pai (`parentId`), a rejeição de pai inválido e a idempotência
+    com `clientRequestId` (a repetição devolve o mesmo registro, sem
+    duplicar).
 6. **Evidência.** Guarde apenas a referência sintética, as saídas de
    comparação e o motor/versões usados. Combinações não executadas devem
    ser declaradas como não verificadas, não como suportadas.
@@ -272,8 +303,10 @@ conhecido) e `tests/ci/upgrade-saas-snapshot.php`, que emite, ordenadas e
 comparáveis byte a byte, todas as linhas de livros, contas, lançamentos,
 lançamentos contábeis, concessões, auditoria, extratos, faturas, obrigações e
 liquidações. Para o ensaio, use esse snapshot (com `LF_SYNTHETIC_SAAS_UPGRADE=yes`
-e `LF_UPGRADE_PHASE=before`) como saída de referência do passo 2 e repita-o na
-instância restaurada. Ele cobre todos os livros do banco, não um livro por
+e `LF_UPGRADE_PHASE=after`) como saída de referência do passo 2 e repita-o na
+instância restaurada. A fase `before` é reservada à captura do esquema legado
+antes da atualização; não a use para o ensaio de restauração de uma instância
+já migrada. Ele cobre todos os livros do banco, não um livro por
 vez; as colunas de perfil de contato aditivas são tratadas no próprio script.
 Os valores esperados (por exemplo 12345 e 345 centavos) vêm do seed e devem
 ser recalculados de forma independente, não lidos do resultado a verificar.
