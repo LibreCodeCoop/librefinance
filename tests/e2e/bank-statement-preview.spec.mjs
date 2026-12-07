@@ -254,6 +254,9 @@ test('account review compares an explicit statement balance read-only and never 
   await expect(page.locator('#lf-bank-review-statement')).toHaveText('Unknown')
   await expect(page.locator('#lf-bank-review-unresolved')).toHaveText('Unknown')
   await expect(page.locator('#lf-bank-review-result')).toContainText('Not certified')
+  // The missing-evidence reason is specific, not a generic coverage message.
+  await expect(page.locator('#lf-bank-review-reasons [data-reason="missing_statement_balance"]'))
+    .toHaveText('No statement balance evidence was supplied.')
 
   // Explicit complete evidence explains the difference exactly.
   await review.locator('#lf-bank-review-balance').fill('8500')
@@ -268,7 +271,15 @@ test('account review compares an explicit statement balance read-only and never 
   // Exact amounts from the integer JSON payload render: 8500 and 10000 minor units.
   await expect(page.locator('#lf-bank-review-statement')).toHaveText(/85[.,]00/)
   await expect(page.locator('#lf-bank-review-ledger')).toHaveText(/100[.,]00/)
-  await expect(page.locator('#lf-bank-review-unresolved')).toHaveText(/0[.,]00/)
+  // Anchored: only an exact zero passes; 10,00 / 100,00 / -50,00 must not.
+  const exactZero = /^\s*(?:[^\d\s-]*\s*)?0[.,]00(?:\s*[^\d\s-]*)?\s*$/
+  await expect(page.locator('#lf-bank-review-unresolved')).toHaveText(exactZero)
+  for (const nonzero of ['10,00', '100.00', 'R$ 100,00', '-50,00', '0,01', '10.000,00']) {
+    expect(exactZero.test(nonzero)).toBe(false)
+  }
+  for (const zero of ['0,00', '0.00', 'R$ 0,00', '0,00 BRL']) {
+    expect(exactZero.test(zero)).toBe(true)
+  }
   if (process.env.LF_STATEMENT_PREVIEW_CAPTURE === '1') {
     await page.screenshot({ path: 'test-results/statement-balance-review.png', fullPage: true })
   }
@@ -277,6 +288,9 @@ test('account review compares an explicit statement balance read-only and never 
   await review.locator('#lf-bank-review-date').fill('2026-11-29')
   await review.getByRole('button', { name: 'Review balance', exact: true }).click()
   await expect(page.locator('#lf-bank-review-status')).toHaveText('Unknown')
+  await expect(page.locator('#lf-bank-review-reasons [data-reason="statement_date_mismatch"]'))
+    .toHaveText('The statement balance date differs from the cutoff.')
+  await expect(page.locator('#lf-bank-review-reasons [data-reason="incomplete_statement_coverage"]')).toHaveCount(0)
 
   // OFX evidence replaces the explicit fields; the same closing balance is matched.
   const ofx = '<OFX><STMTRS><CURDEF>BRL</CURDEF><BANKTRANLIST><DTSTART>20261101</DTSTART><DTEND>20261130</DTEND>'

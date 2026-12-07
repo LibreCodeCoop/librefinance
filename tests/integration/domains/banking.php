@@ -1247,4 +1247,194 @@ $t->checkModule('capped detail beyond the bound stays unknown with null totals',
         && $v['pendingStatementOnlyMinor'] === null && $v['unresolvedDifferenceMinor'] === null
         && in_array('pending_evidence_truncated', $v['unknownReasons'], true)
         && in_array('pending_totals_out_of_range', $v['unknownReasons'], true));
+
+// ---- Review repairs: exact input, bounded unknown results, OFX evidence, multi-leg journals ----
+$fxIds = \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT;
+$fxDb = \OC::$server->get(\OCP\IDBConnection::class);
+$fxSpace = static function (string $name) use ($t, $a): array {
+    $space = $t->check('repair create space ' . $name, $a, 'POST', '/spaces',
+        ['name' => 'Synthetic repair ' . $name, 'kind' => 'personal', 'currency' => 'BRL'], 201);
+    $base = '/spaces/' . (int)$space['id'];
+    $codes = [];
+    foreach ($t->check('repair accounts ' . $name, $a, 'GET', $base . '/accounts', null, 200)['accounts'] as $account) {
+        $codes[$account['code']] = (int)$account['id'];
+    }
+    return [(int)$space['id'], $base, $codes];
+};
+$fxPost = static fn(string $base, array $codes, string $label, int $amount, string $day): array =>
+    $t->check($label, $a, 'POST', $base . '/journals', ['debitId' => $codes['1000'], 'creditId' => $codes['4000'],
+        'amountMinor' => $amount, 'date' => $day, 'memo' => 'Synthetic ' . $label,
+        'externalKey' => 'fx:' . str_replace(' ', '-', $label) . ':' . $tag], 201);
+// Fixture-only: add a balanced pair of legs to an existing synthetic journal.
+$fxLegs = static function (int $spaceId, int $journalId, int $bank, int $counter, int $amount) use ($fxDb, $fxIds): void {
+    foreach ([[$bank, $amount], [$counter, -$amount]] as [$account, $value]) {
+        $ins = $fxDb->getQueryBuilder();
+        $ins->insert('lf_postings')->values([
+            'space_id' => $ins->createNamedParameter($spaceId, $fxIds),
+            'journal_id' => $ins->createNamedParameter($journalId, $fxIds),
+            'account_id' => $ins->createNamedParameter($account, $fxIds),
+            'amount_minor' => $ins->createNamedParameter($value, $fxIds),
+            'currency' => $ins->createNamedParameter('BRL'),
+        ])->executeStatement();
+    }
+};
+$fxEvidence = ['cutoff' => '2026-11-30', 'statementDate' => '2026-11-30',
+    'periodFrom' => '2026-11-01', 'periodThrough' => '2026-11-30'];
+
+// Exact minor-unit input. Ledger 10000 (one journal, no bank row).
+[$vxId, $vxBase, $vxCodes] = $fxSpace('amount');
+$vxBank = $vxCodes['1000'];
+$fxPost($vxBase, $vxCodes, 'amount journal', 10000, '2026-11-20');
+$vxPath = $vxBase . '/statement-balance';
+foreach ([12.5, 10000.5, '12.5', '1e2', 'abc', '0x10', ' 100', '+100', '1_000', 9000000000001, 100.0] as $bad) {
+    $t->checkModule('fractional, exponent or non-numeric balance is rejected: ' . json_encode($bad), $a, $app, 'POST',
+        $vxPath, $fxEvidence + ['bankAccountId' => $vxBank, 'statementBalanceMinor' => $bad], 422);
+}
+$t->checkModule('integer balance is accepted (control)', $a, $app, 'POST', $vxPath,
+    $fxEvidence + ['bankAccountId' => $vxBank, 'statementBalanceMinor' => 10000], 200,
+    static fn(array $v): bool => $v['statementBalanceMinor'] === 10000 && $v['ledgerBalanceMinor'] === 10000);
+$t->checkModule('canonical integer text is accepted', $a, $app, 'POST', $vxPath,
+    $fxEvidence + ['bankAccountId' => $vxBank, 'statementBalanceMinor' => '10000'], 200,
+    static fn(array $v): bool => $v['statementBalanceMinor'] === 10000);
+$t->checkModule('zero is accepted evidence, not missing', $a, $app, 'POST', $vxPath,
+    $fxEvidence + ['bankAccountId' => $vxBank, 'statementBalanceMinor' => 0], 200,
+    static fn(array $v): bool => $v['statementBalanceMinor'] === 0 && $v['differenceMinor'] === -10000);
+$t->checkModule('omitted balance stays unknown', $a, $app, 'POST', $vxPath,
+    ['bankAccountId' => $vxBank, 'cutoff' => '2026-11-30'], 200,
+    static fn(array $v): bool => $v['status'] === 'unknown' && $v['statementBalanceMinor'] === null);
+// Without a period start the ledger-only total was never evaluated: null, not 0.
+$t->checkModule('no period start leaves the ledger-only total null', $a, $app, 'POST', $vxPath,
+    ['bankAccountId' => $vxBank, 'cutoff' => '2026-11-30', 'statementBalanceMinor' => 10000,
+        'statementDate' => '2026-11-30'], 200,
+    static fn(array $v): bool => $v['status'] === 'unknown' && $v['pendingLedgerOnlyMinor'] === null
+        && $v['unresolvedDifferenceMinor'] === null
+        && in_array('incomplete_statement_coverage', $v['unknownReasons'], true));
+$t->checkModule('with a period the same fixture reports the signed ledger-only amount', $a, $app, 'POST', $vxPath,
+    $fxEvidence + ['bankAccountId' => $vxBank, 'statementBalanceMinor' => 10000], 200,
+    static fn(array $v): bool => $v['pendingLedgerOnlyMinor'] === 10000);
+
+// Multi-leg journal: legs +5000 and +7000 on the bank account, bank row +5000 matched.
+// Ledger 12000, statement 5000: difference -7000, ledger-only 12000 - 5000 = 7000, unresolved 0.
+[$mlId, $mlBase, $mlCodes] = $fxSpace('multi leg');
+$mlBank = $mlCodes['1000'];
+$mlJournal = $fxPost($mlBase, $mlCodes, 'multi leg journal', 5000, '2026-11-10');
+$fxLegs($mlId, (int)$mlJournal['id'], $mlBank, $mlCodes['4000'], 7000);
+$t->checkModule('multi leg import', $a, $app, 'POST', $mlBase . '/imports',
+    ['bankAccountId' => $mlBank, 'csv' => "id,date,amount,description\nml-a-$tag,2026-11-10,50.00,Synthetic leg\n"], 201,
+    static fn(array $v): bool => $v['imported'] === 1);
+$mlRow = $t->checkModule('multi leg rows', $a, $app, 'GET', $mlBase . '/transactions', null, 200)['transactions'][0];
+$t->checkModule('multi leg match', $a, $app, 'POST', $mlBase . '/transactions/' . $mlRow['id'] . '/match',
+    ['journalId' => $mlJournal['id']], 200);
+$t->checkModule('uncovered leg of a partly matched journal stays ledger-only', $a, $app, 'POST', $mlBase . '/statement-balance',
+    $fxEvidence + ['bankAccountId' => $mlBank, 'statementBalanceMinor' => 5000], 200,
+    static fn(array $v): bool => $v['status'] === 'matched' && $v['ledgerBalanceMinor'] === 12000
+        && $v['differenceMinor'] === -7000 && $v['pendingLedgerOnlyMinor'] === 7000
+        && $v['pendingStatementOnlyMinor'] === 0 && $v['unresolvedDifferenceMinor'] === 0
+        && count($v['pending']) === 1 && $v['pending'][0]['amountMinor'] === 7000
+        && $v['pending'][0]['transferId'] !== null && $v['matched']['count'] === 1);
+$t->checkModule('wrong statement balance is not hidden by the matched journal', $a, $app, 'POST', $mlBase . '/statement-balance',
+    $fxEvidence + ['bankAccountId' => $mlBank, 'statementBalanceMinor' => 12000], 200,
+    static fn(array $v): bool => $v['status'] === 'difference' && $v['differenceMinor'] === 0
+        && $v['pendingLedgerOnlyMinor'] === 7000 && $v['unresolvedDifferenceMinor'] === 7000);
+// Control: a fully matched single-leg journal contributes no ledger-only item.
+$mlSingle = $fxPost($mlBase, $mlCodes, 'multi leg single', 100, '2026-11-12');
+$t->checkModule('multi leg single import', $a, $app, 'POST', $mlBase . '/imports',
+    ['bankAccountId' => $mlBank, 'csv' => "id,date,amount,description\nml-b-$tag,2026-11-12,1.00,Synthetic single\n"], 201);
+foreach ($t->checkModule('multi leg single rows', $a, $app, 'GET', $mlBase . '/transactions', null, 200)['transactions'] as $row) {
+    if ($row['external_id'] === 'ml-b-' . $tag) {
+        $t->checkModule('multi leg single match', $a, $app, 'POST', $mlBase . '/transactions/' . $row['id'] . '/match',
+            ['journalId' => $mlSingle['id']], 200);
+    }
+}
+$t->checkModule('single leg fully matched stays excluded', $a, $app, 'POST', $mlBase . '/statement-balance',
+    $fxEvidence + ['bankAccountId' => $mlBank, 'statementBalanceMinor' => 5100], 200,
+    static fn(array $v): bool => $v['status'] === 'matched' && $v['pendingLedgerOnlyMinor'] === 7000
+        && count($v['pending']) === 1 && $v['matched']['count'] === 2);
+
+// Cumulative ledger balance above the per-entry bound: bounded unknown, never a 422.
+[$brId, $brBase, $brCodes] = $fxSpace('book range');
+$brBank = $brCodes['1000'];
+$brJournal = $fxPost($brBase, $brCodes, 'book range journal', 100, '2026-11-20');
+$fxLegs($brId, (int)$brJournal['id'], $brBank, $brCodes['4000'], 9000000000000);
+$fxLegs($brId, (int)$brJournal['id'], $brBank, $brCodes['4000'], 9000000000000);
+$t->checkModule('out-of-range ledger balance without evidence is unknown', $a, $app, 'POST', $brBase . '/statement-balance',
+    ['bankAccountId' => $brBank, 'cutoff' => '2026-11-30'], 200,
+    static fn(array $v): bool => $v['status'] === 'unknown' && $v['ledgerBalanceMinor'] === null
+        && in_array('book_balance_out_of_range', $v['unknownReasons'], true)
+        && in_array('missing_statement_balance', $v['unknownReasons'], true)
+        && !in_array('mixed_currency_postings', $v['unknownReasons'], true));
+$t->checkModule('out-of-range ledger balance with evidence is unknown', $a, $app, 'POST', $brBase . '/statement-balance',
+    $fxEvidence + ['bankAccountId' => $brBank, 'statementBalanceMinor' => 100], 200,
+    static fn(array $v): bool => $v['status'] === 'unknown' && $v['unresolvedDifferenceMinor'] === null
+        && in_array('book_balance_out_of_range', $v['unknownReasons'], true));
+
+// Truncated pending evidence with an out-of-range difference (+9e12 vs -9e12): bounded unknown.
+[$tdId, $tdBase, $tdCodes] = $fxSpace('truncated difference');
+$tdBank = $tdCodes['1000'];
+$tdJournal = $t->check('truncated difference journal', $a, 'POST', $tdBase . '/journals',
+    ['debitId' => $tdCodes['5000'], 'creditId' => $tdBank, 'amountMinor' => 100, 'date' => '2026-11-20',
+        'memo' => 'Synthetic outflow', 'externalKey' => 'fx:td:' . $tag], 201);
+$fxLegs($tdId, (int)$tdJournal['id'], $tdBank, $tdCodes['5000'], -8999999999900);
+foreach ([0, 300] as $offset) {
+    $tdCsv = "id,date,amount,description\n";
+    for ($i = $offset; $i < $offset + 300; ++$i) {
+        $tdCsv .= "td-$i-$tag,2026-11-10,1.00,Synthetic truncated row\n";
+    }
+    $t->checkModule('truncated difference import ' . $offset, $a, $app, 'POST', $tdBase . '/imports',
+        ['bankAccountId' => $tdBank, 'csv' => $tdCsv], 201, static fn(array $v): bool => $v['imported'] === 300);
+}
+$t->checkModule('truncated evidence with out-of-range difference is unknown, not 422', $a, $app, 'POST', $tdBase . '/statement-balance',
+    $fxEvidence + ['bankAccountId' => $tdBank, 'statementBalanceMinor' => 9000000000000], 200,
+    static fn(array $v): bool => $v['status'] === 'unknown' && $v['ledgerBalanceMinor'] === -9000000000000
+        && $v['differenceMinor'] === null && $v['unresolvedDifferenceMinor'] === null
+        && in_array('pending_evidence_truncated', $v['unknownReasons'], true) && count($v['pending']) === 500);
+$t->checkModule('truncated evidence with a small difference stays unknown (control)', $a, $app, 'POST', $tdBase . '/statement-balance',
+    $fxEvidence + ['bankAccountId' => $tdBank, 'statementBalanceMinor' => -9000000000000], 200,
+    static fn(array $v): bool => $v['status'] === 'unknown' && $v['unresolvedDifferenceMinor'] === null
+        && in_array('pending_evidence_truncated', $v['unknownReasons'], true));
+
+// Two valid 5e12 statement-only rows: totals leave the exact bound without truncation.
+[$toId, $toBase, $toCodes] = $fxSpace('totals range');
+$toBank = $toCodes['1000'];
+$t->checkModule('totals range import', $a, $app, 'POST', $toBase . '/imports',
+    ['bankAccountId' => $toBank, 'csv' => "id,date,amount,description\n"
+        . "to-a-$tag,2026-11-10,50000000000.00,Synthetic large A\n"
+        . "to-b-$tag,2026-11-11,50000000000.00,Synthetic large B\n"], 201,
+    static fn(array $v): bool => $v['imported'] === 2);
+$toCheck = static fn(array $v): bool => $v['status'] === 'unknown' && count($v['pending']) === 2
+    && $v['pendingStatementOnlyMinor'] === null && $v['unresolvedDifferenceMinor'] === null
+    && in_array('pending_totals_out_of_range', $v['unknownReasons'], true)
+    && !in_array('pending_evidence_truncated', $v['unknownReasons'], true);
+$t->checkModule('out-of-range pending totals with a checkpoint are unknown', $a, $app, 'POST', $toBase . '/statement-balance',
+    $fxEvidence + ['bankAccountId' => $toBank, 'statementBalanceMinor' => 0], 200, $toCheck);
+$t->checkModule('out-of-range pending totals without a checkpoint are unknown', $a, $app, 'POST', $toBase . '/statement-balance',
+    ['bankAccountId' => $toBank, 'cutoff' => '2026-11-30'], 200, $toCheck);
+
+// OFX evidence: the statement side comes from the submitted file, read-only.
+[$oxId, $oxBase, $oxCodes] = $fxSpace('ofx');
+$oxBank = $oxCodes['1000'];
+$fxPost($oxBase, $oxCodes, 'ofx journal', 10000, '2026-11-20');
+$oxOfx = static fn(string $fitid): string => '<OFX><STMTRS><CURDEF>BRL</CURDEF><BANKTRANLIST><DTSTART>20261101</DTSTART>'
+    . '<DTEND>20261130</DTEND><STMTTRN><DTPOSTED>20261120</DTPOSTED><TRNAMT>100.00</TRNAMT><FITID>' . $fitid
+    . '</FITID><NAME>Synthetic ofx movement</NAME></STMTTRN></BANKTRANLIST><LEDGERBAL><BALAMT>100.00</BALAMT>'
+    . '<DTASOF>20261130</DTASOF></LEDGERBAL></STMTRS></OFX>';
+$t->checkModule('ofx not stored: a stored row absent from the file is not counted', $a, $app, 'POST', $oxBase . '/imports',
+    ['bankAccountId' => $oxBank, 'csv' => "id,date,amount,description\nox-extra-$tag,2026-11-25,-15.00,Synthetic absent row\n"], 201);
+$oxBefore = $t->checkModule('ofx rows before', $a, $app, 'GET', $oxBase . '/transactions', null, 200);
+$t->checkModule('ofx movement not yet imported is pending statement evidence', $a, $app, 'POST', $oxBase . '/statement-balance',
+    ['bankAccountId' => $oxBank, 'cutoff' => '2026-11-30', 'ofx' => $oxOfx('ox-1-' . $tag)], 200,
+    static fn(array $v): bool => $v['status'] === 'matched' && $v['ledgerBalanceMinor'] === 10000
+        && $v['pendingStatementOnlyMinor'] === 10000 && $v['pendingLedgerOnlyMinor'] === 10000
+        && $v['unresolvedDifferenceMinor'] === 0 && $v['statementEvidence']['kind'] === 'ofx'
+        && in_array('statement_movement', array_column($v['pending'], 'kind'), true)
+        && !in_array(-1500, array_column($v['pending'], 'amountMinor'), true));
+$t->checkModule('ofx diagnostic wrote no bank rows', $a, $app, 'GET', $oxBase . '/transactions', null, 200,
+    static fn(array $v): bool => $v === $oxBefore);
+$t->checkModule('ofx import of the same file keeps the result consistent', $a, $app, 'POST', $oxBase . '/imports',
+    ['bankAccountId' => $oxBank, 'format' => 'ofx', 'ofx' => $oxOfx('ox-1-' . $tag)], 201);
+$t->checkModule('ofx after import dedupes by id and amount', $a, $app, 'POST', $oxBase . '/statement-balance',
+    ['bankAccountId' => $oxBank, 'cutoff' => '2026-11-30', 'ofx' => $oxOfx('ox-1-' . $tag)], 200,
+    static fn(array $v): bool => $v['status'] === 'matched' && $v['unresolvedDifferenceMinor'] === 0
+        && in_array('bank_transaction', array_column($v['pending'], 'kind'), true)
+        && !in_array('statement_movement', array_column($v['pending'], 'kind'), true));
 $t->finish();

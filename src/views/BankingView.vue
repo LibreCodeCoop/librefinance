@@ -449,6 +449,23 @@ const reviewMoney=value=>value===null||value===undefined
   ? t('librefinance', 'Unknown')
   : formatGeneralLedgerAmount(Number.isSafeInteger(value) ? String(value) : value,
     review.value.currency, review.value.currencyPrecision)
+// One translated explanation per server reason code; unknown codes fall back.
+const reviewReasonText=code=>({
+  missing_statement_balance:t('librefinance', 'No statement balance evidence was supplied.'),
+  statement_date_mismatch:t('librefinance', 'The statement balance date differs from the cutoff.'),
+  incomplete_statement_coverage:t('librefinance', 'Statement coverage is missing or incomplete.'),
+  missing_book_balance:t('librefinance', 'The ledger balance is not available.'),
+  book_effective_date_mismatch:t('librefinance', 'The ledger effective date differs from the cutoff.'),
+  mixed_currency_postings:t('librefinance', 'The account has postings in more than one currency.'),
+  book_balance_out_of_range:t('librefinance', 'The ledger balance is outside the exactly representable range.'),
+  pending_evidence_truncated:t('librefinance', 'Pending evidence was truncated, so totals are not summed.'),
+  pending_totals_out_of_range:t('librefinance', 'Pending evidence totals are outside the exactly representable range.'),
+  difference_out_of_range:t('librefinance', 'The difference is outside the exactly representable range.'),
+}[code] ?? t('librefinance', 'The difference is unknown for a reason this version cannot describe.'))
+const reviewReasons=computed(()=>{
+  const codes=review.value?.unknownReasons ?? []
+  return [...new Set(codes)].map(code=>({ code, text:reviewReasonText(code) }))
+})
 const reviewStatusLabel=computed(()=>({
   matched:t('librefinance', 'Matched'),
   difference:t('librefinance', 'Unresolved difference'),
@@ -626,7 +643,13 @@ onBeforeUnmount(() => { ++generation; ++formatPolicySequence })
               ? t('librefinance', 'SHA-256 {hash}', { hash: review.statementEvidence.sha256.slice(0, 12) + '…' }, { escape: false, sanitize: false })
               : t('librefinance', 'No statement evidence supplied') }}</dd>
           </dl>
-          <p v-if="review.status==='unknown'" class="lf-muted">{{ t('librefinance', 'Statement coverage is missing or incomplete, so the difference is unknown.') }}</p>
+          <div v-if="review.status==='unknown'" id="lf-bank-review-reasons" class="lf-muted">
+            <p>{{ t('librefinance', 'The difference is unknown:') }}</p>
+            <ul>
+              <li v-for="reason in reviewReasons" :key="reason.code" :data-reason="reason.code">{{ reason.text }}</li>
+              <li v-if="!reviewReasons.length">{{ t('librefinance', 'The difference is unknown for a reason this version cannot describe.') }}</li>
+            </ul>
+          </div>
           <details v-if="review.pending.length" class="lf-finance-explanation">
             <summary>{{ t('librefinance', 'Pending evidence ({count})', { count: review.pending.length }, { escape: false, sanitize: false }) }}</summary>
             <ul>

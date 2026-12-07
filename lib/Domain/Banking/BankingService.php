@@ -638,6 +638,7 @@ final class BankingService {
             throw new DomainException('invalid_statement_evidence');
         }
         $kind = 'none';
+        $ofxRows = null;
         $evidenceHash = null;
         $evidence = ['statementPeriod' => null, 'ledgerBalance' => null, 'availableBalance' => null];
         if ($ofx !== '') {
@@ -646,6 +647,7 @@ final class BankingService {
                 throw new DomainException('bank_import_currency_mismatch');
             }
             $evidence = $parsed;
+            $ofxRows = $parsed['rows'];
             $kind = 'ofx';
             $evidenceHash = hash('sha256', $ofx);
         } elseif ($explicit) {
@@ -679,7 +681,7 @@ final class BankingService {
             $this->db->beginTransaction();
             try {
                 $before = $this->statementReadFingerprint($spaceId, $bankAccountId);
-                $candidate = $this->statementLedgerState($spaceId, $bankAccountId, $cutoff, $currency, $periodFrom);
+                $candidate = $this->statementLedgerState($spaceId, $bankAccountId, $cutoff, $currency, $periodFrom, $ofxRows);
                 $after = $this->statementReadFingerprint($spaceId, $bankAccountId);
                 $this->db->commit();
             } catch (\Throwable $e) {
@@ -700,33 +702,70 @@ final class BankingService {
         $matchedMinor = $state['matchedMinor'];
         $sourceIds = $state['sourceIds'];
 
-        $result = StatementBalanceDiagnostic::compare([
+        // A cumulative balance is not a single entry: outside the exact range it
+        // is unknown with its own reason, never an amount error.
+        $bookOutOfRange = $bookMinor !== null && abs($bookMinor) > self::MAX_MINOR;
+        $bookForCompare = $bookOutOfRange ? null : $bookMinor;
+        $ledgerOnlyTotal = $state['ledgerOnlyMinor'];
+        $totalsOutOfRange = abs($state['statementOnlyMinor']) > self::MAX_MINOR
+            || ($ledgerOnlyTotal !== null && abs($ledgerOnlyTotal) > self::MAX_MINOR);
+        $bounded = $state['truncated'] || $totalsOutOfRange;
+        $statementIn = [
             'account_id' => (string)$bankAccountId, 'currency' => $currency, 'precision' => $precision,
             'cutoff' => $cutoff, 'statementPeriod' => $evidence['statementPeriod'],
             'ledgerBalance' => $evidence['ledgerBalance'],
             'availableBalance' => $evidence['availableBalance'] ?? null,
-        ], [
+        ];
+        $bookIn = static fn (?int $balance): array => [
             'account_id' => (string)$bankAccountId, 'currency' => $currency, 'precision' => $precision,
-            'cutoff' => $cutoff, 'balance_minor' => $bookMinor,
-        ], $state['truncated'] ? [] : $pending);
-        if ($bookMinor === null) {
+            'cutoff' => $cutoff, 'balance_minor' => $balance,
+        ];
+        $differenceOverflow = false;
+        try {
+            $result = StatementBalanceDiagnostic::compare($statementIn, $bookIn($bookForCompare), $bounded ? [] : $pending);
+        } catch (DomainException $e) {
+            $statementMinor = $evidence['ledgerBalance']['amount_minor'] ?? null;
+            if ($e->getMessage() !== 'invalid_statement_amount' || $bookForCompare === null
+                || !is_int($statementMinor)) {
+                throw $e;
+            }
+            // Two individually valid amounts whose difference (or the pending
+            // arithmetic) leaves the exact range: bounded unknown, not a 422.
+            // An invalid statement amount itself still fails here again.
+            $differenceOverflow = true;
+            $result = StatementBalanceDiagnostic::compare($statementIn, $bookIn($statementMinor), []);
+            $result['ledger_balance_minor'] = $bookForCompare;
+            $result['difference_minor'] = null;
+        }
+        if ($bookOutOfRange) {
+            $result['unknown_reasons'][] = 'book_balance_out_of_range';
+        } elseif ($bookMinor === null) {
             $result['unknown_reasons'][] = 'mixed_currency_postings';
         }
-        if ($state['truncated']) {
+        if ($periodFrom === null) {
+            // The ledger-only total was never evaluated without a period start.
+            $result['pending_ledger_only_minor'] = null;
+        }
+        if ($bounded || $differenceOverflow) {
             // Never present a complete difference computed from a bounded list:
             // the capped detail is not summed; SQL totals are exposed only when
             // they are within the safe exact bound, otherwise they are unknown.
             $result['status'] = StatementBalanceDiagnostic::STATUS_UNKNOWN;
-            $result['unknown_reasons'][] = 'pending_evidence_truncated';
             $result['unresolved_difference_minor'] = null;
-            $safe = static fn (int $v): ?int => abs($v) <= self::MAX_MINOR ? $v : null;
+            $safe = static fn (?int $v): ?int => $v !== null && abs($v) <= self::MAX_MINOR ? $v : null;
             $result['pending_statement_only_minor'] = $safe($state['statementOnlyMinor']);
-            $result['pending_ledger_only_minor'] = $safe($state['ledgerOnlyMinor']);
-            if ($result['pending_statement_only_minor'] === null || $result['pending_ledger_only_minor'] === null) {
+            $result['pending_ledger_only_minor'] = $safe($ledgerOnlyTotal);
+            if ($state['truncated']) {
+                $result['unknown_reasons'][] = 'pending_evidence_truncated';
+            }
+            if ($totalsOutOfRange) {
                 $result['unknown_reasons'][] = 'pending_totals_out_of_range';
             }
+            if ($differenceOverflow && !$bounded) {
+                $result['unknown_reasons'][] = 'difference_out_of_range';
+            }
         }
-        $itemSource = $state['truncated'] ? $pending : $result['pending'];
+        $itemSource = $bounded || $differenceOverflow ? $pending : $result['pending'];
 
         $sources = [];
         foreach (array_keys($sourceIds) as $sourceId) {
@@ -803,7 +842,7 @@ final class BankingService {
      * @return array<string,mixed>
      */
     private function statementLedgerState(int $spaceId, int $bankAccountId, string $cutoff,
-        string $currency, ?string $periodFrom): array {
+        string $currency, ?string $periodFrom, ?array $ofxRows = null): array {
         $cap = 500;
         $int = IQueryBuilder::PARAM_INT;
         $q = $this->db->getQueryBuilder();
@@ -846,21 +885,73 @@ final class BankingService {
                 $t->expr()->gt('mj.effective_on', $t->createNamedParameter($cutoff)),
             ));
         };
+        $ofxIds = $ofxRows === null ? null : array_map(static fn (array $r): string => (string)$r['id'], $ofxRows);
+        $pending = [];
+        $detail = [];
+        $statementOnlyCount = 0;
+        $statementOnlyMinor = 0;
+        $rowList = [];
+        if ($ofxRows !== null) {
+            // Submitted OFX evidence: the statement side is the file's own
+            // movements in [period start, cutoff], deduplicated against stored
+            // rows by external id AND amount. Stored rows absent from the file
+            // are not statement evidence. Nothing is written.
+            $stored = [];
+            foreach (array_chunk($ofxIds, 100) as $chunk) {
+                $sq = $this->db->getQueryBuilder();
+                $sq->select('t.id', 't.external_id', 't.amount_minor', 't.status', 'mj.status AS mj_status',
+                    'mj.effective_on AS mj_effective', 't.matched_journal_id')
+                    ->from('lfb_transactions', 't')
+                    ->leftJoin('t', 'lf_journals', 'mj', 'mj.id = t.matched_journal_id AND mj.space_id = t.space_id')
+                    ->where($sq->expr()->eq('t.space_id', $sq->createNamedParameter($spaceId, $int)))
+                    ->andWhere($sq->expr()->eq('t.bank_account_id', $sq->createNamedParameter($bankAccountId, $int)))
+                    ->andWhere($sq->expr()->in('t.external_id', $sq->createNamedParameter($chunk, IQueryBuilder::PARAM_STR_ARRAY)));
+                foreach ($sq->executeQuery()->fetchAllAssociative() as $row) {
+                    $stored[(string)$row['external_id']] = $row;
+                }
+            }
+            foreach ($ofxRows as $o) {
+                if ($o['date'] > $cutoff || ($periodFrom !== null && $o['date'] < $periodFrom)) {
+                    continue;
+                }
+                $s = $stored[$o['id']] ?? null;
+                $same = $s !== null && (int)$s['amount_minor'] === (int)$o['amount_minor'];
+                if ($same && $s['status'] === 'matched' && $s['mj_status'] === 'posted'
+                    && (string)$s['mj_effective'] <= $cutoff) {
+                    continue;
+                }
+                $statementOnlyCount++;
+                $statementOnlyMinor += (int)$o['amount_minor'];
+                $id = $same ? 'bank:' . (int)$s['id'] : 'ofx:' . $o['id'];
+                if (count($rowList) <= $cap) {
+                    $rowList[] = ['id' => $id, 'amount_minor' => (int)$o['amount_minor'],
+                        'kind' => $same ? 'bank_transaction' : 'statement_movement',
+                        'date' => (string)$o['date'], 'bank' => $same ? (int)$s['id'] : null];
+                }
+            }
+            foreach ($rowList as $r) {
+                $pending[] = ['id' => $r['id'], 'account_id' => (string)$bankAccountId,
+                    'amount_minor' => $r['amount_minor'], 'side' => StatementBalanceDiagnostic::SIDE_STATEMENT_ONLY];
+                $detail[$r['id']] = ['kind' => $r['kind'], 'date' => $r['date'],
+                    'bankTransactionId' => $r['bank'], 'journalId' => null];
+            }
+        }
         $agg = $bankBase();
         $agg->selectAlias($agg->createFunction('COUNT(*)'), 'n')
             ->selectAlias($agg->createFunction('SUM(t.amount_minor)'), 'sum_minor');
         $notMatched($agg);
-        $bankAgg = $agg->executeQuery()->fetchAssociative();
-        $statementOnlyCount = (int)$bankAgg['n'];
-        $statementOnlyMinor = (int)($bankAgg['sum_minor'] ?? 0);
-
         $rows = $bankBase();
         $rows->select('t.id', 't.booking_date', 't.amount_minor', 't.status', 't.matched_journal_id')
             ->orderBy('t.id', 'ASC')->setMaxResults($cap + 1);
         $notMatched($rows);
-        $pending = [];
-        $detail = [];
-        foreach ($rows->executeQuery()->fetchAllAssociative() as $row) {
+        $sqlRows = [];
+        if ($ofxRows === null) {
+            $bankAgg = $agg->executeQuery()->fetchAssociative();
+            $statementOnlyCount = (int)$bankAgg['n'];
+            $statementOnlyMinor = (int)($bankAgg['sum_minor'] ?? 0);
+            $sqlRows = $rows->executeQuery()->fetchAllAssociative();
+        }
+        foreach ($sqlRows as $row) {
             $id = 'bank:' . (int)$row['id'];
             $mismatch = $row['status'] === 'matched';
             $pending[] = ['id' => $id, 'account_id' => (string)$bankAccountId,
@@ -881,12 +972,20 @@ final class BankingService {
         // Ledger-only: journals in the period whose bank row is absent or booked
         // after the cutoff. Legs of one journal on this account net together.
         $ledgerOnlyCount = 0;
-        $ledgerOnlyMinor = 0;
+        // Without a statement period start the ledger-only total is not
+        // evaluated at all: it stays null (unknown), never zero.
+        $ledgerOnlyMinor = null;
         if ($periodFrom !== null) {
-            $ledgerBase = function () use ($spaceId, $bankAccountId, $cutoff, $currency, $periodFrom, $int): IQueryBuilder {
+            $ledgerOnlyMinor = 0;
+            // Per journal: net on this account minus the amount covered by its
+            // matched bank row (at most one row claims a journal), so uncovered
+            // legs of a partly matched journal remain ledger-only evidence.
+            $coveredExpr = 'SUM(p.amount_minor) - COALESCE(MAX(t.amount_minor), 0)';
+            $ledgerBase = function () use ($spaceId, $bankAccountId, $cutoff, $currency, $periodFrom, $int,
+                $coveredExpr): IQueryBuilder {
                 $lq = $this->db->getQueryBuilder();
                 $lq->select('p.journal_id', 'j.effective_on')
-                    ->selectAlias($lq->createFunction('SUM(p.amount_minor)'), 'net_minor')
+                    ->selectAlias($lq->createFunction($coveredExpr), 'net_minor')
                     ->selectAlias($lq->createFunction('COUNT(*)'), 'legs')
                     ->from('lf_postings', 'p')
                     ->innerJoin('p', 'lf_journals', 'j', 'j.id = p.journal_id')
@@ -900,9 +999,8 @@ final class BankingService {
                     ->andWhere($lq->expr()->gte('j.effective_on', $lq->createNamedParameter($periodFrom)))
                     ->andWhere($lq->expr()->eq('j.status', $lq->createNamedParameter('posted')))
                     ->andWhere($lq->expr()->lte('j.effective_on', $lq->createNamedParameter($cutoff)))
-                    ->andWhere($lq->expr()->isNull('t.id'))
                     ->groupBy('p.journal_id', 'j.effective_on')
-                    ->having($lq->expr()->neq($lq->createFunction('SUM(p.amount_minor)'),
+                    ->having($lq->expr()->neq($lq->createFunction($coveredExpr),
                         $lq->createNamedParameter(0, $int)));
                 return $lq;
             };

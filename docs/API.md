@@ -143,6 +143,28 @@ persistir), `sources`, `matched`, `pending` para detalhamento,
 espaço ou não bancária) e 422 (`invalid_date`, `invalid_statement_evidence`,
 `invalid_statement_amount`). Não existe tabela de checkpoint durável nesta etapa.
 
+`statementBalanceMinor` aceita somente um inteiro JSON ou texto inteiro canônico
+(`"1250"`, `"-40"`, `"0"`); valores fracionários (`12.5`), em notação
+exponencial (`1e2`), não numéricos ou acima de 9 000 000 000 000 retornam 422
+`invalid_statement_amount`, nunca são truncados. `0` é evidência válida; omitir
+o campo mantém o saldo desconhecido.
+
+Com `ofx`, o lado do extrato vem dos movimentos do próprio arquivo enviado
+(entre o início do período e o corte): cada movimento é deduplicado contra as
+linhas armazenadas por `external_id` e valor (`kind: bank_transaction`, ou
+`statement_movement` quando ainda não foi importado) e nada é gravado; linhas
+armazenadas ausentes do arquivo não contam como evidência do extrato. Um
+lançamento com mais de uma perna na conta contribui com o líquido menos o valor
+da linha bancária conciliada (a perna não coberta permanece `ledger_only`).
+
+Resultados limitados (`unknown`, sem erro 422): `book_balance_out_of_range`
+(saldo contábil acumulado fora de ±9 000 000 000 000; `ledgerBalanceMinor: null`),
+`pending_totals_out_of_range` (totais pendentes fora do limite; o total afetado e
+`unresolvedDifferenceMinor` são `null`, a lista de detalhe permanece),
+`pending_evidence_truncated` e `difference_out_of_range`. Sem `periodFrom`
+(ou início do período no OFX), `pendingLedgerOnlyMinor` é `null` (não avaliado),
+não `0`.
+
 ### Prévia e confirmação da importação de extrato
 
 `POST /spaces/{spaceId}/imports/preview` recebe o mesmo arquivo e conta de

@@ -191,7 +191,7 @@ final class BankingController extends Controller {
      * @param int $bankAccountId Bank account to review
      * @param string $cutoff Common cutoff and accounting effective date (YYYY-MM-DD)
      * @param string $ofx Optional OFX statement text (exclusive with the explicit fields)
-     * @param ?int $statementBalanceMinor Optional explicit closing balance in minor units
+     * @param int|string|null $statementBalanceMinor Optional explicit closing balance in minor units (integer or canonical integer text; fractional, exponent or non-numeric values are rejected with 422)
      * @param ?string $statementDate Date of the explicit balance (YYYY-MM-DD)
      * @param ?string $periodFrom Optional first covered statement date (YYYY-MM-DD)
      * @param ?string $periodThrough Optional last covered statement date (YYYY-MM-DD)
@@ -207,10 +207,27 @@ final class BankingController extends Controller {
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/statement-balance')]
     public function statementBalance(int $spaceId, int $bankAccountId, string $cutoff,
-        string $ofx = '', ?int $statementBalanceMinor = null, ?string $statementDate = null,
+        string $ofx = '', $statementBalanceMinor = null, ?string $statementDate = null,
         ?string $periodFrom = null, ?string $periodThrough = null): JSONResponse {
         return $this->respond(fn() => $this->service->statementBalanceDiagnostic($spaceId, $bankAccountId,
-            $cutoff, $ofx, $statementBalanceMinor, $statementDate, $periodFrom, $periodThrough));
+            $cutoff, $ofx, self::exactMinor($statementBalanceMinor), $statementDate, $periodFrom, $periodThrough));
+    }
+
+    /**
+     * The balance is deliberately untyped so the framework cannot truncate or
+     * coerce it: only null, a JSON integer or canonical integer text is exact.
+     */
+    private static function exactMinor(mixed $value): ?int {
+        if ($value === null || $value === '') {
+            return null;
+        }
+        if (is_string($value) && preg_match('/\A-?(?:0|[1-9][0-9]{0,15})\z/', $value) === 1) {
+            $value = (int)$value;
+        }
+        if (!is_int($value) || abs($value) > 9000000000000) {
+            throw new DomainException('invalid_statement_amount');
+        }
+        return $value;
     }
 
     /**
