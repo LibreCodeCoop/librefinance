@@ -195,6 +195,17 @@ final class EvidenceService {
                 || !$this->grantHolds($nodeLocked, $nodeGrant)) {
                 throw new DomainException('file_not_found');
             }
+            // A confirmed bulk item persists exactly the approved version: the metadata identity is
+            // read again under the workspace lock (no content read here), so a file replaced
+            // while the lock was awaited is refused and nothing is written.
+            if ($expectedRevision !== null
+                && !hash_equals(
+                    // The observation adds a content/generation tag and an optional revision
+                    // suffix to the metadata identity; only the metadata identity is compared here.
+                    preg_replace('/-h[0-9a-f]{16}(-g[0-9a-f]{16})?$/D', '', $this->baseVersion($versionId)) ?? '',
+                    $this->versionOf($uid, $nodeLocked, false))) {
+                throw new DomainException('evidence_stale_revision');
+            }
             if ($duplicate !== null) {
                 // The same pair was committed meanwhile: return it, write nothing.
                 $row = $duplicate;
@@ -458,7 +469,9 @@ final class EvidenceService {
             return $this->redacted($row, EvidenceReference::UNAVAILABLE);
         }
         $row['state'] = $state;
-        return $accessible && $state === 'active'
+        // Same rule as listForSubject(): a live read and download grant is also required, since a
+        // cached mount object can outlive a deleted share within one request.
+        return $accessible && $state === 'active' && $this->disclosable($uid, (int)$row['file_id'])
             ? $this->view($row, $status)
             : $this->redacted($row, EvidenceReference::UNAVAILABLE);
     }

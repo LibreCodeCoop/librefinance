@@ -461,7 +461,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   const operations = new Map(Object.entries(native.paths).flatMap(([path, item]) =>
     methods.filter(method => item[method]).map(method =>
       [method.toUpperCase() + ' ' + path.replace(/^\/index\.php/, ''), item[method]])))
-  assert.equal(routes.length, 20)
+  assert.equal(routes.length, 25)
   // The group's operations are exactly its route inventory.
   assert.deepEqual([...operations.keys()].filter(key => ledgerGroupKeys.has(key)).sort(),
     routes.map(keyOf).sort())
@@ -557,17 +557,34 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   const importBody = [['exportJson', true]]
   const applyBody = [['exportJson', true], ['previewHash', true], ['confirmed', false]]
   const coverageParams = [['spaceId', true], ['sourceCompanyId', true], ['sourceSystem', false]]
-  const accountBank = [['code', true], ['name', true], ['class', true], ['isBank', false], ['bankDetails', false]]
+  const accountBank = [['code', true], ['name', true], ['class', true], ['isBank', false], ['bankDetails', false],
+    ['kind', false], ['parentId', false], ['clientRequestId', false]]
+  const accountHierarchyErrors = ['401', '403', '404', '409', '422']
   // [success status, other statuses, required response fields, parameters, body].
   // Mirrors the PHP signatures and the controllers' existing error maps.
   const contracts = {
     'librefinance.account.index': ['200', error, ['accounts'], [['spaceId', true]], null],
-    'librefinance.account.create': ['201', ['401', '403', '404', '422'],
-      ['id', 'code', 'name', 'class', 'currency', 'is_bank', 'active', 'balance_minor'],
+    'librefinance.account.create': ['201', ['401', '403', '404', '409', '422'],
+      ['id', 'code', 'name', 'class', 'currency', 'is_bank', 'active', 'balance_minor', 'kind', 'parent_id'],
       [['spaceId', true]], accountBank],
+    'librefinance.account.setkind': ['200', accountHierarchyErrors, ['id', 'kind'],
+      [['spaceId', true], ['accountId', true]], [['kind', true]]],
+    'librefinance.account.move': ['200', accountHierarchyErrors, ['id', 'parent_id'],
+      // The native extractor marks this nullable field optional;
+      // the HTTP contract requires presence: omission is 422 invalid_parent.
+      [['spaceId', true], ['accountId', true]], [['parentId', false]]],
+    'librefinance.account.templates': ['200', error, ['templates'], [['spaceId', true]], null],
+    'librefinance.account.previewtemplate': ['200', ['401', '403', '404', '422'],
+      ['template_id', 'version', 'create', 'unchanged', 'requires_confirmation', 'digest'],
+      [['spaceId', true], ['templateId', true]], null],
+    // 201 when accounts were created, 200 for a confirmed no-op replay.
+    'librefinance.account.applytemplate': [['201', '200'], accountHierarchyErrors,
+      ['templateId', 'version', 'created', 'unchanged'],
+      [['spaceId', true], ['templateId', true]], [['previewHash', true], ['confirmed', true]]],
     'librefinance.account.update': ['200', ['401', '403', '404', '409', '422'],
-      ['id', 'code', 'name', 'class', 'currency', 'is_bank', 'active'],
-      [['spaceId', true], ['accountId', true]], [['name', true], ['active', false], ['bankDetails', false]]],
+      ['id', 'code', 'name', 'class', 'currency', 'is_bank', 'active', 'kind', 'parent_id'],
+      [['spaceId', true], ['accountId', true]],
+      [['name', false], ['active', false], ['bankDetails', false], ['kind', false], ['parentId', false]]],
     'librefinance.account.deletionpreview': ['200', error, ['accountId', 'canDelete', 'reasons'],
       [['spaceId', true], ['accountId', true]], null],
     'librefinance.account.delete': ['200', ['401', '403', '404', '409'], ['id', 'deleted'],
@@ -635,12 +652,15 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       assert.deepEqual(sorted(Object.keys(schema.properties).map(name =>
         [name, (schema.required ?? []).includes(name)])), sorted(body), key)
     }
-    // Exactly the declared statuses; the create routes answer 201, never 200.
-    assert.deepEqual(Object.keys(op.responses).sort(), [success, ...errors].sort(), key)
-    const ok = op.responses[success].content['application/json'].schema
-    assert.equal(ok.type, 'object', key)
-    for (const field of fields) {
-      assert(ok.required.includes(field) && ok.properties[field], key + ': ' + field)
+    // A confirmed template no-op uses 200; initial application uses 201.
+    const successes = Array.isArray(success) ? success : [success]
+    assert.deepEqual(Object.keys(op.responses).sort(), [...successes, ...errors].sort(), key)
+    for (const status of successes) {
+      const ok = op.responses[status].content['application/json'].schema
+      assert.equal(ok.type, 'object', key)
+      for (const field of fields) {
+        assert(ok.required.includes(field) && ok.properties[field], key + ': ' + status + ' ' + field)
+      }
     }
     for (const status of errors) {
       const schema = op.responses[status].content?.['application/json']?.schema
@@ -722,6 +742,46 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   }
   const created = schemaOf('POST ' + base + 'accounts', '201')
   assert(created.properties.iban && !created.required.includes('iban'), 'created bank details are optional')
+  // Native hierarchy response typing (3.0.3 nullable is meaningful).
+  for (const name of ['parent_id', 'rollup_minor']) {
+    assert(account.required.includes(name) && account.properties[name].type === 'integer'
+      && account.properties[name].nullable === true, 'account ' + name + ' is a nullable integer')
+  }
+  assert(account.required.includes('rollup_minor_exact') && account.properties.rollup_minor_exact.type === 'string')
+  assert(account.required.includes('kind') && account.properties.kind.type === 'string')
+  assert(created.required.includes('parent_id') && created.properties.parent_id.type === 'integer'
+    && created.properties.parent_id.nullable === true, 'created account has nullable parent')
+  const updated = schemaOf('PUT ' + base + 'accounts/{accountId}', '200')
+  assert(updated.required.includes('kind') && updated.properties.kind.type === 'string', 'updated account exposes kind')
+  assert(updated.required.includes('parent_id') && updated.properties.parent_id.type === 'integer'
+    && updated.properties.parent_id.nullable === true, 'updated account has nullable parent')
+  const createOp = operations.get('POST ' + base + 'accounts')
+  const createBody = createOp.requestBody.content['application/json'].schema
+  assert(!createBody.required.includes('clientRequestId') && createBody.properties.clientRequestId.type === 'string')
+  assert(/8 to 64/.test(createBody.properties.clientRequestId.description))
+  assert(createBody.properties.parentId.type === 'integer' && createBody.properties.parentId.nullable === true)
+  const updateOp = operations.get('PUT ' + base + 'accounts/{accountId}')
+  const updateBody = updateOp.requestBody.content['application/json'].schema
+  for (const [name, type] of [['parentId', 'integer'], ['active', 'boolean'], ['kind', 'string']]) {
+    const prop = updateBody.properties[name]
+    assert(prop.type === type && prop.nullable === true, 'update ' + name + ' accepts null')
+    assert(!(updateBody.required ?? []).includes(name), 'update ' + name + ' may be omitted')
+  }
+  assert(!('default' in updateBody.properties.parentId), 'omission must not be transformed into moving to root')
+  const moveOp = operations.get('PUT ' + base + 'accounts/{accountId}/parent')
+  const moveBody = moveOp.requestBody.content['application/json'].schema
+  assert(moveBody.properties.parentId.type === 'integer' && moveBody.properties.parentId.nullable === true)
+  assert(/Required/.test(moveBody.properties.parentId.description), 'missing parent is rejected by HTTP')
+  // Documented extractor limitation: a nullable parameter is published as optional, so the
+  // schema cannot enforce presence; the description must say the server rejects omission.
+  assert(!(moveBody.required ?? []).includes('parentId'), 'extractor publishes the nullable parent as optional')
+  assert(/extractor limitation/.test(moveBody.properties.parentId.description)
+    && /422 invalid_parent/.test(moveBody.properties.parentId.description), 'limitation is documented in the operation')
+  const apply = operations.get('POST ' + base + 'account-templates/{templateId}/apply')
+  assert.deepEqual(apply.requestBody.content['application/json'].schema.properties.confirmed.enum, [true])
+  assert(apply.requestBody.content['application/json'].schema.required.includes('confirmed'))
+  // HTTP controls for business bounds, replay, exact tokens and null/omission
+  // live in account-deletion.php.
   // Activity: source-specific fields are optional, links are nullable.
   const item = schemaOf('GET ' + base + 'activity').properties.items.items
   for (const name of ['totalMinor', 'paidMinor', 'reversal', 'reference']) {
@@ -746,7 +806,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   for (const name of ['POST ' + base + 'movement-import', 'POST ' + base + 'transfer-import']) {
     assert(operations.get(name).responses['200'] && !operations.get(name).responses['201'], name)
   }
-  console.log('Strict native OpenAPI ledger group: 20 account, journal, activity, movement, transfer and payment-method operations verified ('
+  console.log('Strict native OpenAPI ledger group: 25 account, journal, activity, movement, transfer and payment-method operations verified ('
     + excluded.length + ' HTML route excluded)')
 }
 

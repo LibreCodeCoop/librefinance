@@ -68,6 +68,11 @@ async function loadLinked(more = false) {
       || type !== props.subjectType || id !== props.subjectId) return
     // A row changed locally (redacted, revoked, replaced) after this request started is newer
     // than the snapshot: the local row is kept instead of the older server answer.
+    // A server row applied here supersedes every status read still in flight for it, so an older
+    // answer can never restore details this snapshot redacted.
+    for (const row of result.evidence || []) {
+      refreshSeq.set(row.evidenceId, (refreshSeq.get(row.evidenceId) ?? 0) + 1)
+    }
     const local = new Map(linked.value.map(row => [row.evidenceId, row]))
     const rows = (result.evidence || []).map(row => (
       (changedAt.get(row.evidenceId) ?? 0) > startClock && local.has(row.evidenceId)
@@ -284,6 +289,7 @@ async function confirm(accepted) {
   try {
     const result = await confirmEvidenceLinks(spaceId, revision, accepted)
     if (token !== generation || spaceId !== props.spaceId) return
+    submissionUnknown = false
     const done = (result.results || []).filter(row => row.result === 'linked' && row.evidence)
     const refused = (result.results || []).length - done.length
     notice.value = refused
@@ -314,12 +320,27 @@ async function confirm(accepted) {
   } catch (cause) {
     if (token !== generation || spaceId !== props.spaceId) return
     handleFailure(cause)
+    // Without any HTTP answer the server may have committed: the outcome is unknown, so the
+    // saved references are reloaded instead of claiming that nothing was linked.
+    if (!cause?.response) {
+      submissionUnknown = true
+      error.value = t('librefinance', 'The result of the confirmation is unknown. The saved references were reloaded; check them before trying again.')
+      await loadLinked()
+    }
   }
 }
 
+// True after a confirmation whose outcome the client never learned.
+let submissionUnknown = false
+
 function cancel() {
+  const unknown = submissionUnknown
   reset(true)
-  notice.value = t('librefinance', 'Cancelled. Nothing was linked.')
+  submissionUnknown = false
+  notice.value = unknown
+    ? t('librefinance', 'Cancelled. The result of the last confirmation was unknown; check the saved references.')
+    : t('librefinance', 'Cancelled. Nothing was linked.')
+  if (unknown) loadLinked()
 }
 
 function kindLabel(evidence) {

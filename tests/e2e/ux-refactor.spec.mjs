@@ -514,8 +514,10 @@ test('list pages use an unboxed Nextcloud content surface and sortable headers',
   const column = page.getByRole('columnheader', {name: /Conta/}).first()
   await column.getByRole('button',{name:/Ordenar registros carregados por Conta/}).click()
   await expect(column).toHaveAttribute('aria-sort','ascending')
+  await expect(column.getByTestId('account-tree-sort-state')).toHaveCount(0)
   await column.getByRole('button',{name:/Ordenar registros carregados por Conta/}).click()
   await expect(column).toHaveAttribute('aria-sort','descending')
+  await expect(column.getByTestId('account-tree-sort-state')).toHaveCount(0)
   await expect(page.locator('.lf-data-table tbody tr')).toHaveCount(4)
 })
 

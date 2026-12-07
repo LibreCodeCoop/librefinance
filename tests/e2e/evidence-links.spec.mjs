@@ -128,13 +128,17 @@ test('evidence links: exact link, ambiguity, modified file, share revocation, de
     const overlapRead = /\/evidence\/ev[0-9a-f]+$/
     let reads = 0
     let release = () => {}
+    let heldDone = () => {}
     const gate = new Promise(resolve => { release = resolve })
+    const held = new Promise(resolve => { heldDone = resolve })
     await page.route(overlapRead, async route => {
       if (route.request().method() !== 'GET') return route.continue()
       if (++reads === 1) {
         const real = await route.fetch()
         await gate
-        return route.fulfill({ response: real })
+        await route.fulfill({ response: real })
+        heldDone()
+        return
       }
       return route.fulfill({
         status: 200, contentType: 'application/json',
@@ -148,7 +152,9 @@ test('evidence links: exact link, ambiguity, modified file, share revocation, de
     await checkButton.click()
     await expect(dialog.getByTestId('evidence-linked-row')).not.toContainText(sha256(contentA))
     release()
-    await page.waitForTimeout(500)
+    // Wait for the held older answer to be delivered, never a fixed sleep.
+    await held
+    await expect(dialog.getByTestId('evidence-linked-row').getByTestId('evidence-state')).toHaveText('Indisponível')
     await expect(dialog.getByTestId('evidence-linked-row')).not.toContainText(sha256(contentA))
     await page.unroute(overlapRead)
 

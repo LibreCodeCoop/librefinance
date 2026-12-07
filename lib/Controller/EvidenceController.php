@@ -182,7 +182,7 @@ final class EvidenceController extends ApiController {
      * @param list<LibreFinanceEvidenceConfirmItem> $items Accepted pairs with the expected-revision token of the preview
      * @return JSONResponse<Http::STATUS_OK, LibreFinanceEvidenceConfirm, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED, LibreFinanceFrameworkMessage|LibreFinanceError, array{}>|JSONResponse<Http::STATUS_FORBIDDEN, LibreFinanceFrameworkMessage|LibreFinanceError, array{}>|JSONResponse<Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
-     * 200: Per-item result; every accepted pair was revalidated and linked through the link operation
+     * 200: Per-item result; each accepted pair is reported as linked or refused (for example evidence_link_failed); links committed earlier in the batch stay committed, and an exact replay returns linked without a second write
      * 401: Authentication required; for JSON clients an unauthenticated request is rejected by the Nextcloud security middleware before the action runs, with the framework's JSON `message` rather than the LibreFinanceError `error` field. An unauthenticated HTML client (Accept: text/html) is redirected to login instead
      * 403: Capability evidence.link denied
      * 404: Workspace or a file not found or not readable; nothing was linked
@@ -707,9 +707,19 @@ final class EvidenceController extends ApiController {
         if (!$this->isJsonBody()) {
             return $fallback;
         }
-        $decoded = json_decode($this->normalizeBulkFileIds((string)file_get_contents('php://input')), true);
+        $raw = $this->normalizeBulkFileIds((string)file_get_contents('php://input'));
+        $decoded = json_decode($raw, true);
         // A JSON body is authoritative: a missing member is never filled from the query string.
-        return is_array($decoded) && array_key_exists($name, $decoded) ? $decoded[$name] : null;
+        if (!is_array($decoded) || !array_key_exists($name, $decoded)) {
+            return null;
+        }
+        // The contract is a JSON array: an object member (which associative decoding would turn
+        // into a PHP list) is refused as an invalid reference list.
+        $strict = json_decode($raw, false);
+        if (is_object($strict) && isset($strict->$name) && !is_array($strict->$name)) {
+            return 'invalid';
+        }
+        return $decoded[$name];
     }
 
     private function stringOrNull(mixed $value): bool {

@@ -1196,6 +1196,16 @@ $floatConfirm=$t->requestWithContentType($a,'POST',$confApi,
     .$bulkSubject.'","expectedRevision":"'.$entry['expectedRevision'].'"}]}','application/json');
 $t->record('confirm rejects a non-integral file ID literal',
     $floatConfirm['code']===422&&($floatConfirm['body']['error']??'')==='invalid_evidence_reference','HTTP '.$floatConfirm['code']);
+// The contract is a JSON array: an object member is refused, the same item in an array still previews.
+$objItems=$t->requestWithContentType($a,'POST',$prevApi,
+    '{"items":{"0":{"fileId":'.$oldFileId.',"subjectType":"commercial.invoice","subjectId":"'.$bulkSubject.'"}}}','application/json');
+$t->record('preview rejects an object items member',
+    $objItems['code']===422&&($objItems['body']['error']??'')==='invalid_evidence_reference','HTTP '.$objItems['code']);
+$objConfirm=$t->requestWithContentType($a,'POST',$confApi,
+    '{"workspaceRevision":"'.$prev['workspaceRevision'].'","items":{"0":{"fileId":'.$oldFileId
+    .',"subjectType":"commercial.invoice","subjectId":"'.$bulkSubject.'","expectedRevision":"'.$entry['expectedRevision'].'"}}}','application/json');
+$t->record('confirm rejects an object items member',
+    $objConfirm['code']===422&&($objConfirm['body']['error']??'')==='invalid_evidence_reference','HTTP '.$objConfirm['code']);
 $t->record('rejected batches persisted nothing',$evCount($bulkSubject)===0,'count '.$evCount($bulkSubject));
 $t->check('nothing was linked by the refused confirmations',$a,'GET',
     $evApi.'/'.$ev5['evidenceId'].'?subjectType=commercial.invoice&subjectId='.$bulkSubject,null,200,
