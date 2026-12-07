@@ -1094,14 +1094,14 @@ $t->record('earlier-mtime evidence downloads exact bytes',$earlier['code']===200
 $prevApi=$evApi.'/preview';
 $confApi=$evApi.'/confirm';
 $bulkSubject='bulk-'.$tag;
-// Persisted references of the bulk subject, counted in the database of this installed instance.
-$evCount=static function(string $subject) use ($evId):int{
-    $db=\OC::$server->get(\OCP\IDBConnection::class);
-    $q=$db->getQueryBuilder();
-    $q->select($q->createFunction('COUNT(*)'))->from('lf_evidence')
-        ->where($q->expr()->eq('space_id',$q->createNamedParameter($evId,\OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
-        ->andWhere($q->expr()->eq('subject_id',$q->createNamedParameter($subject)));
-    return (int)$q->executeQuery()->fetchOne();
+// Persisted references of a subject, counted through the authorized subject-scoped list (this
+// suite is HTTP-only: it has no Nextcloud runtime to reach the database). The list includes
+// active and revoked references of that workspace and subject, so any new row is counted.
+$evCount=static function(string $subject) use ($t,$a,$evApi):int{
+    $v=$t->check('count persisted references of '.$subject,$a,'GET',
+        $evApi.'?subjectType=commercial.invoice&subjectId='.rawurlencode($subject),null,200,
+        static fn(array $r):bool=>is_array($r['evidence']??null));
+    return count($v['evidence']);
 };
 $countStart=$evCount($bulkSubject);
 $t->record('the bulk subject starts with no persisted reference',$countStart===0,'count '.$countStart);
