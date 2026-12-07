@@ -264,9 +264,15 @@ suportada, não como aprovada. Isto não é backup de produção nem certificaç
     status quando `active` é omitido ou nulo; um gravador legado pode assumir
     ativo). Com uma conta inativa na cópia, envie um PUT somente com `name` e
     confirme que ela continua inativa; confirme também que nenhuma conta
-    inativa da cópia restaurada foi reativada. Recuse, antes do gravador
-    legado, criações token-less com `kind` ou `parentId` (inclusive null
-    explícito), que não podem criar nada.
+    inativa da cópia restaurada foi reativada. Se o código restaurado for
+    anterior à hierarquia de contas, recuse, antes do gravador legado,
+    criações token-less com `kind` ou `parentId` (inclusive null explícito),
+    que não podem criar nada. Se a restauração usar o código atual (mesma
+    versão migrada), não imponha essa recusa externa: verifique o
+    comportamento suportado, isto é, a criação de grupo (`kind` group) e de
+    conta com pai (`parentId`), a rejeição de pai inválido e a idempotência
+    com `clientRequestId` (a repetição devolve o mesmo registro, sem
+    duplicar).
 6. **Evidência.** Guarde apenas a referência sintética, as saídas de
    comparação e o motor/versões usados. Combinações não executadas devem
    ser declaradas como não verificadas, não como suportadas.
