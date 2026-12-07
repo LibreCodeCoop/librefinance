@@ -188,9 +188,59 @@ silêncio. `sourceHash` (igual ao `previewHash`), `mappingRevision` e `cutoff`
 compõem `planHash`. Conteúdo de origem alterado responde 409
 `import_preview_changed`; mapeamento de destino desatualizado, 409
 `import_mapping_stale`; empresa de destino alheia, 404
-`destination_company_not_found`. Nada é gravado (`writes: false`). A
-aplicação continua em `POST /spaces/{spaceId}/import` com confirmação e
-`previewHash`; o `planHash` não autoriza aplicação.
+`destination_company_not_found`. Nada é gravado (`writes: false`).
+
+### Aplicação vinculada ao plano, em lotes retomáveis
+
+`POST /spaces/{spaceId}/import` (capacidade `imports.apply`) continua aceitando
+só `previewHash` + `confirmed` (compatível). Com `planHash` (mais
+`destinationCompanyId` e `cutoff` iguais aos do plano, `limit` de 1 a 100,
+padrão 25, e `offset`), o plano é recalculado dentro da transação de cada lote.
+Sem `confirmed: true` nada é gravado (422). `planHash`, origem ou revisão de
+mapeamento divergentes respondem 409 `import_preview_changed` ou
+`import_mapping_stale`; qualquer `conflict`, `missing_relation` ou
+`unavailable` responde 409 `import_conflict`. Opções de plano sem `planHash`
+respondem 422 `invalid_import_plan_binding`. Só empresa, conta líquida
+(estado `enabled` original e snapshot de saldo em `lfm_liquid_origins`),
+contato e categoria (pais antes dos filhos) são aplicados, pelas operações de
+domínio existentes; nenhuma conta implícita, lançamento ou posting é criado.
+A resposta traz `created`, `skipped`, `replayed`, `total`, `complete`,
+`offset`, `nextOffset` (omitido ao concluir) e `items[]` com `kind`, `sourceId`,
+`destinationId`, `result` (`created`, `replayed` ou `skipped`) e `reason`.
+No plano, uma empresa de origem sem mapeamento com `destinationCompanyId`
+selecionado mostra `disposition: skip_destination_company_selected` e
+`destinationId` igual à empresa escolhida; sem seleção, `disposition` é `null`
+e a empresa é criada. Um campo personalizado obrigatório e ativo de contato
+torna o plano não pronto (`required_contact_custom_field`) antes de qualquer
+gravação, pois a exportação não o fornece. A cadeia de categorias aceita tem
+no máximo 48 níveis (categoria mais 47 ancestrais), o mesmo limite de leitura
+nativa. Registros anteriores ao `offset` passam pelas mesmas verificações do
+plano (409 `import_conflict` em divergência).
+O `offset` não pode pular registros: tudo antes dele precisa estar coberto
+(mapeado ou a empresa de destino selecionada); caso contrário, 422
+`invalid_import_plan_binding`. Ao retomar, só a deriva explicada pelas gravações
+do próprio plano (evidência por registro em `lfm_audit`) é aceita; outras
+mudanças de mapeamento respondem 409 `import_mapping_stale`. O ID da conta
+contábil resolvida de cada categoria compõe a revisão do plano e a profundidade
+máxima de categorias é validada antes do primeiro lote. Cada lote é uma transação; repetir ou retomar um lote interrompido devolve
+`replayed` pelo mapeamento único de origem, corridas de unicidade viram 409
+`import_conflict` e nenhum registro é removido. Com `destinationCompanyId`, a
+empresa de origem é `skipped` (`destination_company_selected`). A evidência de
+reexecução é uma linha de `lfm_audit` por lote, ligada ao plano, ao hash da
+origem e às opções de destino.
+
+### Relatório de identidade e relações (somente leitura)
+
+`GET /spaces/{spaceId}/import-report?sourceCompanyId=ID_DA_EMPRESA_DE_ORIGEM`
+(capacidade `imports.read`); `sourceSystem` (padrão `generic`; um valor vazio
+responde 422 `invalid_import_source`) e `afterId` (cursor numérico, padrão 0)
+são opcionais. Lista, por tipo, ID de origem → ID de destino,
+presença e estado `active` na linha viva, o pai e a conta contábil de cada
+categoria verificados nas linhas vivas (`verified`, `not_source_mapped`,
+`missing_target`, `none`) e a presença do snapshot de cada conta. Totais por
+tipo em `kinds`; `journal_entries`, `documents`, `settlements`, `workforce` e
+`fiscal_artifacts` aparecem em `unresolvedResources`. A prévia de inventário
+reutiliza esses totais.
 
 ## Relatórios e snapshots de origem: moeda e escala
 
@@ -220,6 +270,40 @@ Operações ainda não qualificadas: consolidação multimoeda, conversão de mo
 ativação de espaços não-BRL, aplicação de pacotes financeiros históricos e
 novas demonstrações formais. A ativação é retida para combinações
 moeda/domínio não suportadas, e escala desconhecida é `null`, nunca zero.
+
+## Aging de contas a pagar e a receber
+
+Relatório gerencial somente leitura, derivado das obrigações e do histórico
+de baixas, sem adivinhar o estado de faturas. Exige a capacidade
+`obligations.read` (a exportação exige também `reports.export`), verificada
+pelo servidor em cada leitura, inclusive no detalhamento. O contato
+(`partyId`) precisa pertencer à gestão; caso contrário retorna 404.
+
+- `GET /spaces/{spaceId}/ageing-report?asOf=2026-03-31&direction=receivable`
+  (`direction`: `payable` ou `receivable`; `partyId` e `currency` opcionais)
+  retorna totais exatos por moeda, sem conversão.
+- `GET /spaces/{spaceId}/ageing-report/detail` usa os mesmos filtros mais
+  `afterId` e `limit` (1 a 50) e pagina por ID crescente (keyset estável).
+  O cursor precisa ser um título do mesmo escopo e da mesma data de corte.
+- `GET /spaces/{spaceId}/ageing-report/export` usa o mesmo construtor de
+  escopo e corte, com páginas de até 250 títulos.
+
+Regras: entram só títulos emitidos até `asOf` (inclusive). O saldo em aberto
+é o valor original menos apenas as baixas com `paid_on` até `asOf`; o
+`paid_minor` atual nunca é usado como saldo histórico (serve apenas para
+provar que as baixas datadas estão completas). Faixas inclusivas por dias de
+atraso na data de corte: `not_due` (0 ou menos), `days_1_30`, `days_31_60`,
+`days_61_90` e `over_90`. Um título vinculado a fatura conta uma vez
+(`linkedInvoiceId`). Totais são **strings decimais inteiras** em unidades
+mínimas; valores por título são inteiros.
+
+O esquema não guarda data de efeito de cancelamento ou estorno. Títulos
+cancelados e títulos cujas baixas datadas não somam o valor pago registrado
+retornam `state: evidence_unavailable` (`unavailableReason`), com
+`outstandingMinor: null`, e são contados à parte em `evidenceUnavailable`;
+nunca viram saldo zero. `verified_zero` só ocorre quando as baixas provam o
+saldo zero. O relatório compartilha o orçamento de leitura do razão
+(429 com `Retry-After`). Não há cobrança, lembrete nem lançamento.
 
 ## Razão contábil por conta
 

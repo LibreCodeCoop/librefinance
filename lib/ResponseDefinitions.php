@@ -288,6 +288,71 @@ namespace OCA\LibreFinance;
  *     postings: list<LibreFinanceLedgerPosting>,
  * }
  *
+ * @psalm-type LibreFinanceAgeingBucketBoundary = array{
+ *     key: string,
+ *     fromDays: ?int,
+ *     toDays: ?int,
+ * }
+ *
+ * @psalm-type LibreFinanceAgeingBucket = array{
+ *     key: string,
+ *     fromDays: ?int,
+ *     toDays: ?int,
+ *     count: int,
+ *     outstandingMinor: string,
+ * }
+ *
+ * @psalm-type LibreFinanceAgeingUnavailable = array{
+ *     count: int,
+ *     originalAmountMinor: string,
+ * }
+ *
+ * @psalm-type LibreFinanceAgeingCurrency = array{
+ *     currency: string,
+ *     obligationCount: int,
+ *     outstandingMinor: string,
+ *     verifiedZeroCount: int,
+ *     evidenceUnavailable: LibreFinanceAgeingUnavailable,
+ *     buckets: list<LibreFinanceAgeingBucket>,
+ * }
+ *
+ * @psalm-type LibreFinanceAgeingSummary = array{
+ *     asOf: string,
+ *     direction: string,
+ *     partyId: ?int,
+ *     currencyFilter: ?string,
+ *     basis: string,
+ *     bucketBoundaries: list<LibreFinanceAgeingBucketBoundary>,
+ *     currencies: list<LibreFinanceAgeingCurrency>,
+ * }
+ *
+ * @psalm-type LibreFinanceAgeingItem = array{
+ *     id: int,
+ *     reference: string,
+ *     description: string,
+ *     partyId: ?int,
+ *     linkedInvoiceId: ?int,
+ *     currency: string,
+ *     issuedOn: string,
+ *     dueOn: string,
+ *     amountMinor: int,
+ *     settledByCutoffMinor: ?int,
+ *     outstandingMinor: ?int,
+ *     daysPastDue: ?int,
+ *     bucket: ?string,
+ *     state: string,
+ *     unavailableReason: ?string,
+ * }
+ *
+ * @psalm-type LibreFinanceAgeingDetail = array{
+ *     asOf: string,
+ *     direction: string,
+ *     partyId: ?int,
+ *     currencyFilter: ?string,
+ *     items: list<LibreFinanceAgeingItem>,
+ *     nextAfterId: ?int,
+ * }
+ *
  * @psalm-type LibreFinanceSavedReport = array{
  *     id: int,
  *     name: string,
@@ -424,6 +489,7 @@ namespace OCA\LibreFinance;
  *     state: string,
  *     contentHash: string,
  *     destinationId: int|null,
+ *     disposition: string|null,
  *     reasons: list<string>,
  *     preserveOnly: list<string>,
  * }
@@ -445,6 +511,14 @@ namespace OCA\LibreFinance;
  *     applyHandoff: string,
  * }
  *
+ * @psalm-type LibreFinanceImportAppliedItem = array{
+ *     kind: string,
+ *     sourceId: string,
+ *     destinationId: int|null,
+ *     result: string,
+ *     reason: string|null,
+ * }
+ *
  * @psalm-type LibreFinanceImportApplied = array{
  *     created: int,
  *     skipped: int,
@@ -452,6 +526,39 @@ namespace OCA\LibreFinance;
  *     sourceSystem: string,
  *     previewHash: string,
  *     complete: bool,
+ *     replayed?: int,
+ *     planHash?: string,
+ *     offset?: int,
+ *     nextOffset?: int,
+ *     items?: list<LibreFinanceImportAppliedItem>,
+ * }
+ *
+ * @psalm-type LibreFinanceImportReportItem = array{
+ *     kind: string,
+ *     sourceId: string,
+ *     destinationId: int,
+ *     targetPresent: bool,
+ *     active: bool|null,
+ *     parent: ?array{destinationId: int|null, sourceId: string|null, status: string},
+ *     ledgerAccount: ?array{destinationId: int|null, sourceId: string|null, status: string},
+ *     snapshotPresent: bool|null,
+ * }
+ *
+ * @psalm-type LibreFinanceImportReport = array{
+ *     format: string,
+ *     source: array{system: string, companyId: string},
+ *     kinds: array{
+ *         company: LibreFinanceImportCoverageKind,
+ *         contact: LibreFinanceImportCoverageKind,
+ *         category: LibreFinanceImportCoverageKind,
+ *         account: LibreFinanceImportCoverageKind,
+ *     },
+ *     items: list<LibreFinanceImportReportItem>,
+ *     nextAfterId: int|null,
+ *     unresolvedResources: list<array{resource: string, state: string, reason: string}>,
+ *     sourceInventoryVerified: bool,
+ *     journalsCreated: bool,
+ *     readOnly: bool,
  * }
  *
  * @psalm-type LibreFinanceInventoryResource = array{

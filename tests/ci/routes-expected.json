@@ -486,6 +486,21 @@
       "route": "librefinance.report.generalledgerjournal"
     },
     {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/ageing-report",
+      "request": "GET",
+      "route": "librefinance.report.ageing"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/ageing-report/detail",
+      "request": "GET",
+      "route": "librefinance.report.ageingdetail"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/ageing-report/export",
+      "request": "GET",
+      "route": "librefinance.report.ageingexport"
+    },
+    {
       "path": "/apps/librefinance/api/spaces/{spaceId}/saved-reports",
       "request": "GET",
       "route": "librefinance.savedreport.index"
@@ -534,6 +549,11 @@
       "path": "/apps/librefinance/api/spaces/{spaceId}/import",
       "request": "POST",
       "route": "librefinance.import.apply"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/import-report",
+      "request": "GET",
+      "route": "librefinance.import.report"
     },
     {
       "path": "/apps/librefinance/api/spaces/{spaceId}/movement-preview",

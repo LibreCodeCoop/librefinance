@@ -199,7 +199,25 @@ A operação mapping-plan de ImportController (importação de origem) usa os
 tipos LibreFinanceImport* de lib/ResponseDefinitions.php e os atributos do
 controller como única fonte do contrato. É uma prévia sem escrita: não altera
 registros financeiros nem cadastros, e a aplicação confirmada continua sendo
-a operação import. Ver [mapeamento de migração](MIGRATION-MAPPING-V1.md).
+a operação import, que aceita opcionalmente planHash, destinationCompanyId,
+cutoff, limit e offset e devolve replayed, planHash, offset, nextOffset e items
+(campos opcionais, compatíveis). A operação report (import-report) é somente
+leitura. O extrator oficial do Nextcloud é o único gerador; o teste
+tests/openapi/native-pilot.mjs inclui uma verificação negativa de
+especificação desatualizada. Ver [mapeamento de migração](MIGRATION-MAPPING-V1.md).
+
+## Aging de contas a pagar e a receber
+
+As operações ageing, ageingDetail e ageingExport de ReportController usam os
+tipos LibreFinanceAgeing* de lib/ResponseDefinitions.php e os atributos do
+controller como única fonte do contrato; o extrator oficial gera o JSON e
+nenhum arquivo gerado é editado à mão. Totais por moeda e por faixa são
+strings decimais inteiras (`outstandingMinor`), os limites das faixas são
+expostos em `bucketBoundaries`, e `outstandingMinor` por título é `null`
+quando a evidência histórica está indisponível. As três rotas respondem 403,
+404, 422 e 429 (com `Retry-After`). O teste tests/openapi/native-pilot.mjs
+verifica o contrato e inclui uma verificação negativa de especificação
+desatualizada. A rota de inventário está em tests/ci/routes-expected.json.
 
 Ver [MCP e IA](MCP-AI.md), [contratos HTTP](API.md) e
 [testes](TESTING.md). Uma especificação válida isoladamente não

@@ -152,7 +152,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       [method.toUpperCase() + ' ' + path.replace(/^\/index\.php/, ''), item[method]]))
     .filter(([key]) => bankKeys.has(key)))
   const keyOf = route => route.request + ' ' + route.path
-  assert.equal(routes.length, 23)
+  assert.equal(routes.length, 27)
   assert.deepEqual([...operations.keys()].sort(), routes.map(keyOf).sort())
   {
     const key = exportRoute.request + ' ' + exportRoute.path
@@ -203,6 +203,17 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       [['spaceId', true], ['accountId', true], ['from', true], ['through', true], ['snapshot', true], ['afterDate', false], ['afterId', false]], null],
     'librefinance.report.generalledgerjournal': ['200', ['403', '404', '422'], ['id', 'date', 'memo', 'reversedJournalId', 'postings'],
       [['spaceId', true], ['journalId', true]], null],
+    'librefinance.report.ageing': ['200', ['403', '404', '422', '429'],
+      ['asOf', 'direction', 'partyId', 'currencyFilter', 'basis', 'bucketBoundaries', 'currencies'],
+      [['spaceId', true], ['asOf', true], ['direction', true], ['partyId', false], ['currency', false]], null],
+    'librefinance.report.ageingdetail': ['200', ['403', '404', '422', '429'],
+      ['asOf', 'direction', 'partyId', 'currencyFilter', 'items', 'nextAfterId'],
+      [['spaceId', true], ['asOf', true], ['direction', true], ['partyId', false], ['currency', false],
+        ['afterId', false], ['limit', false]], null],
+    'librefinance.report.ageingexport': ['200', ['403', '404', '422', '429'],
+      ['asOf', 'direction', 'partyId', 'currencyFilter', 'items', 'nextAfterId'],
+      [['spaceId', true], ['asOf', true], ['direction', true], ['partyId', false], ['currency', false],
+        ['afterId', false], ['limit', false]], null],
     'librefinance.savedreport.index': ['200', ['401', '403', '404', '422'], ['reports', 'nextAfterId', 'supportedKinds'],
       [['spaceId', true], ['afterId', false]], null],
     'librefinance.savedreport.create': ['201', ['401', '403', '404', '422'],
@@ -233,7 +244,13 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
         ['sourceHash', false], ['mappingRevision', false]]],
     'librefinance.import.apply': ['200', ['401', '403', '404', '409', '422'],
       ['created', 'skipped', 'total', 'sourceSystem', 'previewHash', 'complete'],
-      [['spaceId', true]], [['exportJson', true], ['previewHash', true], ['confirmed', false]]],
+      [['spaceId', true]], [['exportJson', true], ['previewHash', true], ['confirmed', false],
+        ['planHash', false], ['destinationCompanyId', false], ['cutoff', false],
+        ['limit', false], ['offset', false]]],
+    'librefinance.import.report': ['200', ['401', '403', '404', '422'],
+      ['format', 'source', 'kinds', 'items', 'nextAfterId', 'unresolvedResources',
+        'sourceInventoryVerified', 'journalsCreated', 'readOnly'],
+      [['spaceId', true], ['sourceCompanyId', true], ['sourceSystem', false], ['afterId', false]], null],
     'librefinance.inventory.preview': ['200', ['401', '403', '404', '422'],
       ['format', 'source', 'manifestHash', 'resources', 'summary', 'readOnly', 'notes'],
       [['spaceId', true]], [['inventoryJson', true]]],
@@ -331,6 +348,35 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     }
   }
 
+  // Plan-bound apply and identity report (#197): the contract must expose the
+  // plan binding, resumable cursor and per-item results as optional additions.
+  const assertPlanBinding = specOperations => {
+    const apply = specOperations.get('POST ' + base + 'import')
+    const request = apply.requestBody.content['application/json'].schema
+    for (const field of ['planHash', 'destinationCompanyId', 'cutoff', 'limit', 'offset']) {
+      assert(request.properties[field], 'apply request lacks ' + field)
+      assert(!(request.required ?? []).includes(field), 'apply ' + field + ' stays optional')
+    }
+    const applied = apply.responses['200'].content['application/json'].schema
+    for (const field of ['replayed', 'planHash', 'offset', 'nextOffset', 'items']) {
+      assert(applied.properties[field], 'apply response lacks ' + field)
+      assert(!applied.required.includes(field), 'apply response ' + field + ' stays optional')
+    }
+    assert(applied.properties.items.items.properties.result, 'per-item result')
+    assert(specOperations.get('GET ' + base + 'import-report'), 'identity report route')
+  }
+  assertPlanBinding(operations)
+  // Deliberate stale-spec negative check: a specification generated before the
+  // plan binding existed must be rejected by the same assertion.
+  const staleOperations = new Map(operations)
+  const staleApply = structuredClone(operations.get('POST ' + base + 'import'))
+  delete staleApply.requestBody.content['application/json'].schema.properties.planHash
+  staleOperations.set('POST ' + base + 'import', staleApply)
+  assert.throws(() => assertPlanBinding(staleOperations), /apply request lacks planHash/)
+  const staleReport = new Map(operations)
+  staleReport.delete('GET ' + base + 'import-report')
+  assert.throws(() => assertPlanBinding(staleReport), /identity report route/)
+
   // Exact monetary and nullable semantics visible to clients.
   const schemaOf = (name, status = '200') =>
     operations.get(name).responses[status].content['application/json'].schema
@@ -365,10 +411,39 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   assert.equal(precision.type, 'integer')
   assert.equal(precision.nullable, true,
     'statement preview reports unknown historical currency precision as null')
-  for (const name of ['GET ' + base + 'general-ledger', 'GET ' + base + 'general-ledger/export']) {
+  for (const name of ['GET ' + base + 'general-ledger', 'GET ' + base + 'general-ledger/export',
+    'GET ' + base + 'ageing-report', 'GET ' + base + 'ageing-report/detail',
+    'GET ' + base + 'ageing-report/export']) {
     const busy = operations.get(name).responses['429']
     assert.equal(busy.headers['Retry-After'].schema.type, 'string', name)
   }
+  // Ageing report (#181): exact string totals, explicit boundaries, nullable
+  // outstanding for unavailable evidence. A stale spec must be rejected.
+  const assertAgeing = specOperations => {
+    const summary = specOperations.get('GET ' + base + 'ageing-report')
+      .responses['200'].content['application/json'].schema
+    const currency = summary.properties.currencies.items
+    assert.equal(currency.properties.outstandingMinor.type, 'string', 'ageing total is an exact string')
+    assert(currency.properties.evidenceUnavailable, 'ageing lacks unavailable evidence')
+    assert.equal(currency.properties.buckets.items.properties.outstandingMinor.type, 'string')
+    assert(summary.properties.bucketBoundaries, 'ageing lacks bucket boundaries')
+    const detail = specOperations.get('GET ' + base + 'ageing-report/detail')
+      .responses['200'].content['application/json'].schema
+    const item = detail.properties.items.items
+    for (const field of ['outstandingMinor', 'state', 'unavailableReason', 'linkedInvoiceId', 'bucket']) {
+      assert(item.properties[field], 'ageing item lacks ' + field)
+    }
+    assert(specOperations.get('GET ' + base + 'ageing-report/export'), 'ageing export route')
+  }
+  assertAgeing(operations)
+  const staleAgeing = new Map(operations)
+  const staleSummary = structuredClone(operations.get('GET ' + base + 'ageing-report'))
+  delete staleSummary.responses['200'].content['application/json'].schema.properties.bucketBoundaries
+  staleAgeing.set('GET ' + base + 'ageing-report', staleSummary)
+  assert.throws(() => assertAgeing(staleAgeing), /ageing lacks bucket boundaries/)
+  const staleExport = new Map(operations)
+  staleExport.delete('GET ' + base + 'ageing-report/export')
+  assert.throws(() => assertAgeing(staleExport), /ageing export route/)
   assert(operations.get('POST ' + base + 'imports').responses['201'])
   assert(!operations.get('POST ' + base + 'imports').responses['200'])
   assert(operations.get('POST ' + base + 'saved-reports').responses['201'])
