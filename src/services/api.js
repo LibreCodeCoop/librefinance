@@ -95,6 +95,28 @@ export function ageingExportPage(spaceId, scope, afterId = 0, limit = 250) {
     '/ageing-report/export?' + ageingQuery(scope, { afterId, limit }))
 }
 
+/**
+ * Read-only statement balance diagnostic for one bank account and cutoff.
+ * Sends either OFX text or an explicit balance; nothing is stored or posted.
+ */
+export async function loadStatementBalance(spaceId, { bankAccountId, cutoff, ofx = '',
+  statementBalanceMinor = null, statementDate = null, periodFrom = null, periodThrough = null }) {
+  if (!Number.isSafeInteger(Number(bankAccountId)) || Number(bankAccountId) < 1
+    || !/^\d{4}-\d{2}-\d{2}$/.test(cutoff)) {
+    throw new Error(invalidRequestMessage())
+  }
+  const payload = { bankAccountId: Number(bankAccountId), cutoff }
+  if (ofx) {
+    payload.ofx = ofx
+  } else {
+    if (statementBalanceMinor !== null) payload.statementBalanceMinor = statementBalanceMinor
+    if (statementDate) payload.statementDate = statementDate
+    if (periodFrom) payload.periodFrom = periodFrom
+    if (periodThrough) payload.periodThrough = periodThrough
+  }
+  return financeApi('librefinance_banking', spaceId, '/statement-balance', 'POST', payload)
+}
+
 // Closed vocabulary of stable derived-export refusal codes. Anything else is
 // reported as the generic code; a response body is never echoed.
 const exportCodes = new Set([

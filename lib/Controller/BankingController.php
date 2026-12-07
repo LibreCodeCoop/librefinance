@@ -29,6 +29,7 @@ use OCP\IRequest;
  * @psalm-import-type LibreFinanceBankImportPreview from ResponseDefinitions
  * @psalm-import-type LibreFinanceBankImportResult from ResponseDefinitions
  * @psalm-import-type LibreFinanceBankMatch from ResponseDefinitions
+ * @psalm-import-type LibreFinanceBankStatementBalance from ResponseDefinitions
  */
 final class BankingController extends Controller {
     public function __construct(string $appName, IRequest $request, private BankingService $service,
@@ -177,6 +178,57 @@ final class BankingController extends Controller {
     #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/transactions/{transactionId}/match')]
     public function match(int $spaceId, int $transactionId, int $journalId): JSONResponse {
         return $this->respond(fn() => $this->service->match($spaceId, $transactionId, $journalId));
+    }
+
+    /**
+     * Compare explicit statement balance evidence with the ledger at a cutoff (read-only, never certified)
+     *
+     * Supply either OFX text or an explicit statement balance with its date
+     * and period. Missing or incomplete coverage is reported as unknown, never
+     * zero. Nothing is stored, posted or adjusted.
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $bankAccountId Bank account to review
+     * @param string $cutoff Common cutoff and accounting effective date (YYYY-MM-DD)
+     * @param string $ofx Optional OFX statement text (exclusive with the explicit fields)
+     * @psalm-param int|null $statementBalanceMinor
+     * @param mixed $statementBalanceMinor Optional explicit closing balance in minor units (schema: integer|null; canonical integer text is a tolerated compatibility input in any body type but is not declared in the generated schema, so generated clients should send integers; fractional, exponent, empty or non-numeric values are rejected with 422 invalid_statement_amount)
+     * @param ?string $statementDate Date of the explicit balance (YYYY-MM-DD)
+     * @param ?string $periodFrom Optional first covered statement date (YYYY-MM-DD)
+     * @param ?string $periodThrough Optional last covered statement date (YYYY-MM-DD)
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceBankStatementBalance, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Read-only diagnostic; status unknown, matched or difference
+     * 401: Authentication required
+     * 403: Capability bank.read denied or module disabled
+     * 404: Workspace, module or bank account not found
+     * 422: Invalid cutoff, statement evidence or amount
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/statement-balance')]
+    public function statementBalance(int $spaceId, int $bankAccountId, string $cutoff,
+        string $ofx = '', $statementBalanceMinor = null, ?string $statementDate = null,
+        ?string $periodFrom = null, ?string $periodThrough = null): JSONResponse {
+        return $this->respond(fn() => $this->service->statementBalanceDiagnostic($spaceId, $bankAccountId,
+            $cutoff, $ofx, self::exactMinor($statementBalanceMinor), $statementDate, $periodFrom, $periodThrough));
+    }
+
+    /**
+     * The balance is deliberately untyped so the framework cannot truncate or
+     * coerce it: only null, a JSON integer or canonical integer text is exact.
+     */
+    private static function exactMinor(mixed $value): ?int {
+        if ($value === null) {
+            return null;
+        }
+        if (is_string($value) && preg_match('/\A-?(?:0|[1-9][0-9]{0,15})\z/', $value) === 1) {
+            $value = (int)$value;
+        }
+        if (!is_int($value) || abs($value) > 9000000000000) {
+            throw new DomainException('invalid_statement_amount');
+        }
+        return $value;
     }
 
     /**

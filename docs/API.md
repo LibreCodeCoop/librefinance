@@ -125,6 +125,77 @@ Preservação do original: `POST /spaces/{spaceId}/imports` aceita opcionalmente
 
 Decisão sobre o SHA-256 do original: o hash registrado na importação é **metadado do espaço de trabalho**, visível a quem tem `bank.read` (na listagem `sources` e no bloco de proveniência da exportação) enquanto o vínculo de evidência estiver ativo e com o mesmo hash. Ele é uma impressão digital, nunca os bytes, e a leitura bancária não verifica acesso nativo do usuário ao arquivo do Nextcloud; por isso um arquivo deixar de ser compartilhado não oculta o hash. Diferentemente, a leitura de metadados de `EvidenceService` (capacidade `evidence.read`) oculta o hash de quem não tem acesso nativo. Revogar o vínculo oculta o hash também no banking (`sha256: null`, `evidenceStatus: unavailable`) e bloqueia novas exportações (`source_unverified`). Os bytes só são obtidos pela API de evidências, com acesso nativo ao arquivo.
 
+### Diagnóstico do saldo do extrato (somente leitura)
+
+`POST /spaces/{spaceId}/statement-balance` compara a evidência explícita de
+saldo de extrato com o razão autorizado de **uma** conta bancária em um corte
+comum. Exige `bank.read`; nada é gravado, lançado, ajustado ou certificado.
+
+```json
+{"bankAccountId":1,"cutoff":"2026-11-30","statementBalanceMinor":123500,"statementDate":"2026-11-30","periodFrom":"2026-11-01","periodThrough":"2026-11-30"}
+```
+
+Informe `ofx` (texto OFX, exclusivo) ou o saldo explícito com `statementDate`;
+sem evidência o resultado é `status: "unknown"`. Valores são inteiros em
+unidades menores da moeda da conta. O saldo contábil soma somente os lançamentos
+**postados** (`status = posted`, como o razão geral) da própria conta com data efetiva até o corte (uma transferência interna conta
+uma única perna). Evidências pendentes vêm de `lfb_transactions` pendentes
+(`statement_only`) e de lançamentos do período não conciliados (`ledger_only`).
+Saldo ausente, data do extrato diferente do corte ou cobertura incompleta
+resultam em `unknown` (valores `null`, nunca zero) com `unknownReasons`.
+Uma linha bancária conciliada só conta como conciliada quando o lançamento está
+postado e efetivo até o corte; caso contrário aparece como pendência
+`bank_transaction_date_mismatch` (com `journalId`). Um lançamento cuja linha
+bancária é posterior ao corte permanece `ledger_only`. Totais pendentes vêm de
+agregados SQL; a lista de detalhe é limitada a 500 itens e, se houver mais,
+o resultado é `unknown` com `pending_evidence_truncated`. As leituras de saldo,
+pendências e conciliações passam por verificação de consistência (nova tentativa
+e, por fim, erro `statement_state_changed`). Já `sources[].evidenceStatus` e
+`sha256` são uma verificação de disponibilidade ao vivo, feita depois dessa
+leitura: se o vínculo da evidência foi revogado, o resumo é omitido
+(`sha256: null`, `evidenceStatus: "unavailable"`). A janela de cobertura é única:
+com `periodFrom`, linhas bancárias com `booking_date` anterior ao início não
+reduzem nenhum dos lados (nem cobrem lançamentos do período no `ledger_only`).
+A resposta traz `statementEvidence.sha256` (proveniência por hash, sem
+persistir), `sources`, `matched`, `pending` para detalhamento,
+`certified: false` e `adjustment: null`. Erros: 403, 404 (conta de outro
+espaço ou não bancária) e 422 (`invalid_date`, `invalid_statement_evidence`,
+`invalid_statement_amount`). Não existe tabela de checkpoint durável nesta etapa.
+
+`statementBalanceMinor` tem esquema publicado `integer|null`; clientes devem
+enviar inteiros. Texto inteiro canônico (`"1250"`, `"-40"`, `"0"`) é apenas uma
+tolerância de compatibilidade em qualquer tipo de corpo, não declarada no
+esquema gerado. Valores fracionários (`12.5`), em notação
+exponencial (`1e2`), não numéricos ou acima de 9 000 000 000 000 retornam 422
+`invalid_statement_amount`, nunca são truncados; texto vazio (`""`) também é
+rejeitado: somente `null` ou a omissão significam "não informado". `0` e `"0"`
+são evidência válida; omitir o campo mantém o saldo desconhecido.
+
+Com `ofx`, o lado do extrato vem dos movimentos do próprio arquivo enviado
+(entre o início do período e o corte): cada movimento é deduplicado contra as
+linhas armazenadas por `external_id` e valor (`kind: bank_transaction`, ou
+`statement_movement` quando ainda não foi importado) e nada é gravado; linhas
+armazenadas ausentes do arquivo não contam como evidência do extrato; somente
+conciliações cobertas pelo arquivo (mesmo `external_id` pela igualdade do banco,
+mesmo valor, `booking_date` e data efetiva até o corte) reduzem o `ledger_only` e
+entram em `matched`. Um
+lançamento com mais de uma perna na conta contribui com o líquido menos o valor
+da linha bancária conciliada (a perna não coberta permanece `ledger_only`).
+
+Resultados limitados (`unknown`, sem erro 422): `book_balance_out_of_range`
+(saldo contábil acumulado fora de ±9 000 000 000 000; `ledgerBalanceMinor: null`),
+`pending_totals_out_of_range` (totais pendentes fora do limite; o total afetado e
+`unresolvedDifferenceMinor` são `null`, a lista de detalhe permanece),
+`pending_evidence_truncated` e `difference_out_of_range`. Sem `periodFrom`
+(ou início do período no OFX), `pendingLedgerOnlyMinor` é `null` (não avaliado),
+não `0`.
+
+Janela de cobertura única: com `periodFrom` (ou início do período no OFX),
+tanto as linhas bancárias pendentes quanto os lançamentos exclusivos do razão
+são limitados a `[periodFrom, cutoff]`; itens anteriores ao período não entram
+em `pendingStatementOnlyMinor`, `pendingLedgerOnlyMinor` nem na diferença não
+resolvida, e portanto não podem compensar uma diferença do período.
+
 ### Prévia e confirmação da importação de extrato
 
 `POST /spaces/{spaceId}/imports/preview` recebe o mesmo arquivo e conta de
