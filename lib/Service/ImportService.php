@@ -60,12 +60,19 @@ final class ImportService {
                 continue;
             }
             $q = $this->db->getQueryBuilder();
-            $q->selectAlias($q->createFunction('COUNT(m.id)'), 'mapped')
-                ->selectAlias($q->createFunction('COUNT(t.id)'), 'present')
+            // One statement (one consistent read) yields every figure; for
+            // accounts the snapshot count shares the same mapping rows.
+            $q->selectAlias($q->createFunction('COUNT(DISTINCT m.id)'), 'mapped')
+                ->selectAlias($q->createFunction('COUNT(DISTINCT t.id)'), 'present')
                 ->from('lfm_records', 'm')
                 ->leftJoin('m', $table, 't',
-                    't.id = m.target_id AND t.space_id = m.space_id')
-                ->where($q->expr()->eq('m.space_id',
+                    't.id = m.target_id AND t.space_id = m.space_id');
+            if ($kind === 'account') {
+                $q->selectAlias($q->createFunction('COUNT(DISTINCT s.target_account_id)'), 'snapshots')
+                    ->leftJoin('m', 'lfm_liquid_origins', 's',
+                        's.target_account_id = m.target_id AND s.space_id = m.space_id');
+            }
+            $q->where($q->expr()->eq('m.space_id',
                     $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
                 ->andWhere($q->expr()->eq('m.source_system',
                     $q->createNamedParameter($sourceSystem)))
@@ -81,22 +88,9 @@ final class ImportService {
                 'missingTarget' => $mapped - $present,
             ];
             if ($kind === 'account') {
-                $countDetails = $this->db->getQueryBuilder();
-                $countDetails->selectAlias($countDetails->createFunction('COUNT(s.id)'), 'total')
-                    ->from('lfm_records', 'm')
-                    ->leftJoin('m', 'lfm_liquid_origins', 's',
-                        's.target_account_id = m.target_id AND s.space_id = m.space_id')
-                    ->where($countDetails->expr()->eq('m.space_id',
-                        $countDetails->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
-                    ->andWhere($countDetails->expr()->eq('m.source_system',
-                        $countDetails->createNamedParameter($sourceSystem)))
-                    ->andWhere($countDetails->expr()->eq('m.source_company_id',
-                        $countDetails->createNamedParameter($sourceCompanyId)))
-                    ->andWhere($countDetails->expr()->eq('m.record_kind',
-                        $countDetails->createNamedParameter('account')));
-                $snapshots = (int)$countDetails->executeQuery()->fetchOne();
+                $snapshots = min($mapped, (int)($count['snapshots'] ?? 0));
                 $totals[$kind]['snapshotsPresent'] = $snapshots;
-                $totals[$kind]['missingSnapshots'] = $mapped - $snapshots;
+                $totals[$kind]['missingSnapshots'] = max(0, $mapped - $snapshots);
                 $totals[$kind]['balanceReconciled'] = false;
             }
         }

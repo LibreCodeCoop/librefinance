@@ -305,6 +305,8 @@ $t->checkModule('coverage counts bank mapping plus immutable snapshots',
         && $v['kinds']['account']['targetPresent'] === 2
         && $v['kinds']['account']['snapshotsPresent'] === 2
         && $v['kinds']['account']['missingSnapshots'] === 0
+        && $v['kinds']['account']['missingSnapshots'] >= 0
+        && $v['kinds']['account']['snapshotsPresent'] <= $v['kinds']['account']['mapped']
         && $v['kinds']['account']['balanceReconciled'] === false
         && $v['completeSourceMigration'] === false);
 $bankSnapshots = $t->checkModule('read bank snapshots with masked account number',
