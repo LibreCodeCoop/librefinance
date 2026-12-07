@@ -116,6 +116,38 @@ final class FinanceApi {
         return $this->categories->create($spaceId, $code, $name, $kind, $parentId, $accountId);
     }
 
+    /**
+     * Plan-bound, bounded and resumable catalog import for extension apps.
+     * The caller's module must hold imports.apply; the importer re-checks the
+     * capability and revalidates the exact plan inside each batch transaction.
+     *
+     * @return array<string,mixed>
+     */
+    public function importCatalogBatch(int $spaceId, string $moduleId, string $exportJson,
+        string $previewHash, string $planHash, bool $confirmed, int $destinationCompanyId = 0,
+        string $cutoff = '', int $limit = 0, int $offset = 0): array {
+        $this->requireModuleCapability($spaceId, $moduleId, 'imports.apply');
+        if ($planHash === '') {
+            // The public operation never offers the unbound whole-batch path.
+            throw new DomainException('invalid_import_plan_binding');
+        }
+        return \OCP\Server::get(\OCA\LibreFinance\Service\ImportService::class)->apply(
+            $spaceId, $exportJson, $previewHash, $confirmed, $planHash,
+            $destinationCompanyId, $cutoff, $limit, $offset);
+    }
+
+    /**
+     * Read-only verified source/destination identity and relation report.
+     *
+     * @return array<string,mixed>
+     */
+    public function importCatalogReport(int $spaceId, string $moduleId,
+        string $sourceCompanyId, string $sourceSystem = 'generic', int $afterId = 0): array {
+        $this->requireModuleCapability($spaceId, $moduleId, 'imports.read');
+        return \OCP\Server::get(\OCA\LibreFinance\Service\ImportService::class)
+            ->importReport($spaceId, $sourceCompanyId, $sourceSystem, $afterId);
+    }
+
     public function accountIdByCode(int $spaceId, string $moduleId, string $code): int {
         $this->requireModuleCapability($spaceId, $moduleId, 'imports.read');
         $q = $this->db->getQueryBuilder();

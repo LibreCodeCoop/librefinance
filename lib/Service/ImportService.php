@@ -27,6 +27,10 @@ final class ImportService {
     private const FORMAT = 'librefinance.normalized.v1';
     private const MAX_BYTES = 131072;
     private const MAX_RECORDS = 100;
+    private const DEFAULT_BATCH = 25;
+    private const MAX_BATCH = 100;
+    private const UNRESOLVED_RESOURCES = ['journal_entries', 'documents', 'settlements',
+        'workforce', 'fiscal_artifacts'];
 
     public function __construct(
         private FinanceApi $finance,
@@ -367,9 +371,10 @@ final class ImportService {
             'ready' => $counts['conflict'] + $counts['missing_relation']
                 + $counts['unavailable'] === 0,
             'writes' => false,
-            'applyHandoff' => 'Review in the native mapping UI, then use the confirmed '
-                . 'import step with the same previewHash (equal to sourceHash); this plan '
-                . 'applies nothing and its planHash is not an apply authorization.',
+            'applyHandoff' => 'This plan applies nothing. Confirm the import step with '
+                . 'the same previewHash (equal to sourceHash) and this exact planHash, '
+                . 'destinationCompanyId and cutoff; the plan is recomputed and revalidated '
+                . 'before any write, in bounded resumable batches.',
         ];
     }
 
@@ -401,15 +406,27 @@ final class ImportService {
     }
 
     /** @return array<string,mixed> */
-    public function apply(int $spaceId, string $exportJson, string $previewHash, bool $confirmed): array {
+    public function apply(int $spaceId, string $exportJson, string $previewHash, bool $confirmed,
+        string $planHash = '', int $destinationCompanyId = 0, string $cutoff = '',
+        int $limit = 0, int $offset = 0): array {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'imports.apply');
         if (!$confirmed) {
             throw new DomainException('import_confirmation_required');
+        }
+        if ($planHash === '' && ($destinationCompanyId !== 0 || $cutoff !== ''
+            || $limit !== 0 || $offset !== 0)) {
+            // Plan options are meaningless (and dangerous to ignore) without the plan.
+            throw new DomainException('invalid_import_plan_binding');
         }
         $batch = $this->parse($exportJson);
         if (!preg_match('/^[0-9a-f]{64}$/', $previewHash)
             || !hash_equals($batch['digest'], $previewHash)) {
             throw new DomainException('import_preview_changed');
+        }
+        if ($planHash !== '') {
+            return $this->applyPlanned($spaceId, $exportJson, $batch, $planHash,
+                $destinationCompanyId, $cutoff, $limit === 0 ? self::DEFAULT_BATCH : $limit,
+                $offset);
         }
 
         $this->db->beginTransaction();
@@ -560,6 +577,407 @@ final class ImportService {
             }
             throw $e;
         }
+    }
+
+    /**
+     * Plan-bound, bounded and resumable apply. The plan is recomputed inside the
+     * batch transaction; a batch writes only through the existing domain import
+     * operations plus the durable source mapping, and never creates journals,
+     * postings or implicit accounts. Identity is the unique source mapping, so a
+     * retry, an interrupted run or a concurrent replay cannot duplicate a record
+     * and nothing is ever deleted.
+     *
+     * @param array<string,mixed> $batch
+     * @return array<string,mixed>
+     */
+    private function applyPlanned(int $spaceId, string $exportJson, array $batch,
+        string $planHash, int $destinationCompanyId, string $cutoff, int $limit,
+        int $offset): array {
+        if (preg_match('/^[0-9a-f]{64}$/D', $planHash) !== 1 || $destinationCompanyId < 0
+            || $limit < 1 || $limit > self::MAX_BATCH || $offset < 0) {
+            throw new DomainException('invalid_import_plan_binding');
+        }
+        $this->db->beginTransaction();
+        try {
+            $plan = $this->mappingPlan($spaceId, $exportJson, $cutoff,
+                $destinationCompanyId, $batch['digest']);
+            // After a committed batch the destination states legitimately move
+            // from create_candidate to mapped, so the plan hash of an
+            // already-started plan is accepted only through its durable audit
+            // evidence; every unrelated mismatch is stale.
+            $evidence = self::evidenceKey($planHash, $batch['digest'],
+                $destinationCompanyId, $cutoff);
+            if (!hash_equals($plan['planHash'], $planHash)
+                && !$this->planEvidence($spaceId, $batch, $evidence)) {
+                throw new DomainException('import_mapping_stale');
+            }
+            if ($plan['ready'] !== true) {
+                throw new DomainException('import_conflict');
+            }
+            $order = $this->applyOrder($batch);
+            $total = count($order);
+            if ($offset > $total) {
+                throw new DomainException('invalid_import_plan_binding');
+            }
+            $existing = $this->existing($spaceId, $batch);
+            $accounts = $this->finance->importAccountCodes($spaceId, self::MODULE,
+                array_values(array_unique(array_filter(array_column($batch['categories'],
+                    'accountCode'), static fn($v) => $v !== null))));
+            $categoryIds = [];
+            foreach ($existing['category'] as $sourceId => $prior) {
+                $categoryIds[$sourceId] = (int)$prior['target_id'];
+            }
+            $items = [];
+            $created = 0;
+            $replayed = 0;
+            $skipped = 0;
+            foreach (array_slice($order, $offset, $limit) as [$kind, $row]) {
+                $sourceId = $row['sourceId'];
+                $prior = $existing[$kind][$sourceId] ?? null;
+                if ($prior !== null) {
+                    ++$replayed;
+                    $items[] = ['kind' => $kind, 'sourceId' => $sourceId,
+                        'destinationId' => (int)$prior['target_id'],
+                        'result' => 'replayed', 'reason' => 'source_mapping_exists'];
+                    continue;
+                }
+                if ($kind === 'company' && $destinationCompanyId > 0) {
+                    // The destination company was chosen explicitly: no second
+                    // company is created and no mapping is invented.
+                    ++$skipped;
+                    $items[] = ['kind' => $kind, 'sourceId' => $sourceId,
+                        'destinationId' => null, 'result' => 'skipped',
+                        'reason' => 'destination_company_selected'];
+                    continue;
+                }
+                if ($kind === 'company') {
+                    $target = $this->finance->importCompany($spaceId, self::MODULE,
+                        $row['legalName'], $row['country'], $row['taxId'],
+                        $row['tradeName'], $row['municipalRegistration'],
+                        $row['stateRegistration']);
+                    $id = (int)$target['id'];
+                } elseif ($kind === 'account') {
+                    $id = $this->createAccountRow($spaceId, $row);
+                } elseif ($kind === 'contact') {
+                    $target = $this->finance->importContact($spaceId, self::MODULE,
+                        $row['name'], $row['kind'], $row['email'], $row['taxId']);
+                    $id = (int)$target['id'];
+                } else {
+                    $parentSourceId = $row['parentSourceId'];
+                    $parentId = null;
+                    if ($parentSourceId !== null) {
+                        $parentId = $categoryIds[$parentSourceId] ?? null;
+                        if ($parentId === null) {
+                            throw new DomainException('import_unresolved_parent');
+                        }
+                    }
+                    $accountId = $row['accountCode'] !== null
+                        ? $accounts[$row['accountCode']]['id'] : null;
+                    $target = $this->finance->importCategory($spaceId, self::MODULE,
+                        $row['code'], $row['name'], $row['kind'], $parentId, $accountId);
+                    $id = (int)$target['id'];
+                    $categoryIds[$sourceId] = $id;
+                }
+                $this->record($spaceId, $batch, $kind, $row, $id);
+                ++$created;
+                $items[] = ['kind' => $kind, 'sourceId' => $sourceId,
+                    'destinationId' => $id, 'result' => 'created', 'reason' => null];
+            }
+            $next = $offset + count($items);
+            $complete = $next >= $total;
+            // The plan hash is the durable, per-batch replay evidence.
+            $this->insert('lfm_audit', [
+                'space_id' => $spaceId,
+                'source_system' => $batch['source']['system'],
+                'source_company_id' => $batch['source']['companyId'],
+                'batch_hash' => $evidence,
+                'created_count' => $created,
+                'skipped_count' => $replayed + $skipped,
+                'actor_uid' => $this->actor(),
+                'occurred_at' => time(),
+            ]);
+            $this->db->commit();
+            $result = [
+                'created' => $created, 'skipped' => $skipped, 'replayed' => $replayed,
+                'total' => $total, 'sourceSystem' => $batch['source']['system'],
+                'previewHash' => $batch['digest'], 'complete' => $complete,
+                'planHash' => $planHash, 'offset' => $offset, 'items' => $items,
+            ];
+            if (!$complete) {
+                // Omitted once complete: there is no further offset to resume.
+                $result['nextOffset'] = $next;
+            }
+            return $result;
+        } catch (\Throwable $e) {
+            $this->db->rollBack();
+            throw $this->translate($e);
+        }
+    }
+
+    /** Parents always precede children; the order is a pure function of the source. */
+    private function applyOrder(array $batch): array {
+        $order = [];
+        if (($batch['company'] ?? null) !== null) {
+            $order[] = ['company', $batch['company']];
+        }
+        foreach (($batch['accounts'] ?? []) as $row) {
+            $order[] = ['account', $row];
+        }
+        foreach ($batch['contacts'] as $row) {
+            $order[] = ['contact', $row];
+        }
+        $pending = [];
+        foreach ($batch['categories'] as $row) {
+            $pending[$row['sourceId']] = $row;
+        }
+        while ($pending !== []) {
+            $advanced = false;
+            foreach ($pending as $sourceId => $row) {
+                $parent = $row['parentSourceId'];
+                if ($parent !== null && isset($pending[$parent])) {
+                    continue;
+                }
+                $order[] = ['category', $row];
+                unset($pending[$sourceId]);
+                $advanced = true;
+            }
+            if (!$advanced) {
+                throw new DomainException('import_unresolved_parent');
+            }
+        }
+        return $order;
+    }
+
+    /** Replay evidence is bound to the plan, the exact source and its destination options. */
+    private static function evidenceKey(string $planHash, string $sourceHash,
+        int $destinationCompanyId, string $cutoff): string {
+        return hash('sha256', json_encode(['librefinance.import-batch.v1', $planHash,
+            $sourceHash, $destinationCompanyId, $cutoff], JSON_THROW_ON_ERROR));
+    }
+
+    private function planEvidence(int $spaceId, array $batch, string $planHash): bool {
+        $q = $this->db->getQueryBuilder();
+        $q->select('id')->from('lfm_audit')
+            ->where($q->expr()->eq('space_id',
+                $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('source_system',
+                $q->createNamedParameter($batch['source']['system'])))
+            ->andWhere($q->expr()->eq('source_company_id',
+                $q->createNamedParameter($batch['source']['companyId'])))
+            ->andWhere($q->expr()->eq('batch_hash', $q->createNamedParameter($planHash)))
+            ->setMaxResults(1);
+        return $q->executeQuery()->fetchOne() !== false;
+    }
+
+    /** Liquid account plus its source snapshot; never a posting or opening journal. */
+    private function createAccountRow(int $spaceId, array $row): int {
+        $target = $this->finance->importLiquidAccount($spaceId, self::MODULE,
+            $row['code'], $row['name'], $row['currency'], $row['enabled']);
+        $id = (int)$target['id'];
+        $digits = $row['number'] === null ? ''
+            : (string)preg_replace('/[^0-9]/', '', $row['number']);
+        $this->insert('lfm_liquid_origins', [
+            'space_id' => $spaceId,
+            'target_account_id' => $id,
+            'kind' => $row['kind'],
+            'bank_name' => $row['bankName'],
+            'account_number_cipher' => $row['number'] === null
+                ? null : $this->crypto->encrypt($row['number']),
+            'number_last4' => $digits === '' ? null : substr($digits, -4),
+            'currency' => $row['currency'],
+            'opening_balance_minor' => $row['openingBalanceMinor'],
+            'current_balance_minor' => $row['currentBalanceMinor'],
+            'balance_as_of' => $row['balanceAsOf'],
+            'created_at' => time(),
+        ]);
+        return $id;
+    }
+
+    private function translate(\Throwable $e): \Throwable {
+        if ($e instanceof \OCP\DB\Exception) {
+            $reason = $e->getReason();
+            if (in_array($reason, [
+                \OCP\DB\Exception::REASON_UNIQUE_CONSTRAINT_VIOLATION,
+                \OCP\DB\Exception::REASON_DEADLOCK,
+                \OCP\DB\Exception::REASON_LOCK_WAIT_TIMEOUT,
+            ], true)) {
+                return new DomainException('import_conflict', previous: $e);
+            }
+            if ($this->db->getDatabaseProvider() === IDBConnection::PLATFORM_SQLITE
+                && $reason === \OCP\DB\Exception::REASON_DRIVER
+                && (str_contains(strtolower($e->getMessage()), 'database is locked')
+                    || str_contains(strtolower($e->getMessage()), 'database is busy'))) {
+                return new DomainException('import_concurrent_change', previous: $e);
+            }
+        }
+        return $e;
+    }
+
+    /**
+     * Read-only identity and relationship report for one source scope. Every
+     * relation is verified against the live destination rows, not the mapping
+     * alone. Unsupported resources stay visibly unresolved.
+     *
+     * @return array<string,mixed>
+     */
+    public function importReport(int $spaceId, string $sourceCompanyId,
+        string $sourceSystem = 'generic', int $afterId = 0): array {
+        $this->finance->requireModuleCapability($spaceId, self::MODULE, 'imports.read');
+        if (!SourceSystem::valid($sourceSystem) || !self::identifier($sourceCompanyId, 64)
+            || $afterId < 0) {
+            throw new DomainException('invalid_import_source');
+        }
+        $coverage = $this->coverage($spaceId, $sourceCompanyId, $sourceSystem);
+        $pageSize = 100;
+        $q = $this->db->getQueryBuilder();
+        $q->select('id', 'record_kind', 'source_record_id', 'target_id')->from('lfm_records')
+            ->where($q->expr()->eq('space_id',
+                $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('source_system', $q->createNamedParameter($sourceSystem)))
+            ->andWhere($q->expr()->eq('source_company_id',
+                $q->createNamedParameter($sourceCompanyId)))
+            ->andWhere($q->expr()->in('record_kind', $q->createNamedParameter(
+                ['company', 'account', 'contact', 'category'], IQueryBuilder::PARAM_STR_ARRAY)))
+            ->andWhere($q->expr()->gt('id',
+                $q->createNamedParameter($afterId, IQueryBuilder::PARAM_INT)))
+            ->orderBy('id', 'ASC')->setMaxResults($pageSize + 1);
+        $found = $q->executeQuery()->fetchAllAssociative();
+        $more = count($found) > $pageSize;
+        $found = array_slice($found, 0, $pageSize);
+
+        $ids = ['company' => [], 'account' => [], 'contact' => [], 'category' => []];
+        foreach ($found as $r) {
+            $ids[$r['record_kind']][] = (int)$r['target_id'];
+        }
+        $live = [];
+        foreach ([['company', 'lf_companies', ['id', 'active']],
+            ['contact', 'lf_contacts', ['id', 'active']],
+            ['account', 'lf_accounts', ['id', 'active']],
+            ['category', 'lf_categories', ['id', 'active', 'parent_id', 'account_id']],
+        ] as [$kind, $table, $columns]) {
+            $live[$kind] = $this->liveRows($spaceId, $table, $columns, $ids[$kind]);
+        }
+        $parentIds = [];
+        $ledgerIds = [];
+        foreach ($live['category'] as $row) {
+            if ($row['parent_id'] !== null) {
+                $parentIds[] = (int)$row['parent_id'];
+            }
+            if ($row['account_id'] !== null) {
+                $ledgerIds[] = (int)$row['account_id'];
+            }
+        }
+        $parents = $this->liveRows($spaceId, 'lf_categories', ['id'], $parentIds);
+        $ledger = $this->liveRows($spaceId, 'lf_accounts', ['id'], $ledgerIds);
+        $sourceOf = ['category' => $this->sourceIdsByTarget($spaceId, $sourceSystem,
+            $sourceCompanyId, 'category', $parentIds),
+            'account' => $this->sourceIdsByTarget($spaceId, $sourceSystem,
+                $sourceCompanyId, 'account', $ledgerIds)];
+        $snapshots = [];
+        if ($ids['account'] !== []) {
+            $s = $this->db->getQueryBuilder();
+            $s->select('target_account_id')->from('lfm_liquid_origins')
+                ->where($s->expr()->eq('space_id',
+                    $s->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($s->expr()->in('target_account_id',
+                    $s->createNamedParameter($ids['account'], IQueryBuilder::PARAM_INT_ARRAY)));
+            foreach ($s->executeQuery()->fetchAllAssociative() as $row) {
+                $snapshots[(int)$row['target_account_id']] = true;
+            }
+        }
+        $relation = static function (?int $target, array $present, array $sources): array {
+            if ($target === null) {
+                return ['destinationId' => null, 'sourceId' => null, 'status' => 'none'];
+            }
+            return ['destinationId' => $target, 'sourceId' => $sources[$target] ?? null,
+                'status' => !isset($present[$target]) ? 'missing_target'
+                    : (isset($sources[$target]) ? 'verified' : 'not_source_mapped')];
+        };
+        $items = [];
+        foreach ($found as $r) {
+            $kind = (string)$r['record_kind'];
+            $target = (int)$r['target_id'];
+            $row = $live[$kind][$target] ?? null;
+            $item = [
+                'kind' => $kind, 'sourceId' => (string)$r['source_record_id'],
+                'destinationId' => $target, 'targetPresent' => $row !== null,
+                'active' => $row === null ? null : (bool)$row['active'],
+                'parent' => null, 'ledgerAccount' => null, 'snapshotPresent' => null,
+            ];
+            if ($kind === 'category' && $row !== null) {
+                $item['parent'] = $relation($row['parent_id'] === null ? null
+                    : (int)$row['parent_id'], $parents, $sourceOf['category']);
+                $item['ledgerAccount'] = $relation($row['account_id'] === null ? null
+                    : (int)$row['account_id'], $ledger, $sourceOf['account']);
+            }
+            if ($kind === 'account') {
+                $item['snapshotPresent'] = isset($snapshots[$target]);
+            }
+            $items[] = $item;
+        }
+        return [
+            'format' => 'librefinance.import-report.v1',
+            'source' => ['system' => $sourceSystem, 'companyId' => $sourceCompanyId],
+            'kinds' => $coverage['kinds'],
+            'items' => $items,
+            'nextAfterId' => $more ? (int)end($found)['id'] : null,
+            'unresolvedResources' => array_map(static fn(string $r): array => [
+                'resource' => $r, 'state' => 'unresolved',
+                'reason' => 'resource_not_supported_by_importer',
+            ], self::UNRESOLVED_RESOURCES),
+            'sourceInventoryVerified' => false,
+            'journalsCreated' => false,
+            'readOnly' => true,
+        ];
+    }
+
+    /**
+     * @param list<string> $columns
+     * @param list<int> $ids
+     * @return array<int,array<string,mixed>>
+     */
+    private function liveRows(int $spaceId, string $table, array $columns, array $ids): array {
+        $ids = array_values(array_unique($ids));
+        if ($ids === []) {
+            return [];
+        }
+        $q = $this->db->getQueryBuilder();
+        $q->select(...$columns)->from($table)
+            ->where($q->expr()->eq('space_id',
+                $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->in('id',
+                $q->createNamedParameter($ids, IQueryBuilder::PARAM_INT_ARRAY)));
+        $out = [];
+        foreach ($q->executeQuery()->fetchAllAssociative() as $row) {
+            $out[(int)$row['id']] = $row;
+        }
+        return $out;
+    }
+
+    /**
+     * @param list<int> $targets
+     * @return array<int,string>
+     */
+    private function sourceIdsByTarget(int $spaceId, string $system, string $companyId,
+        string $kind, array $targets): array {
+        $targets = array_values(array_unique($targets));
+        if ($targets === []) {
+            return [];
+        }
+        $q = $this->db->getQueryBuilder();
+        $q->select('target_id', 'source_record_id')->from('lfm_records')
+            ->where($q->expr()->eq('space_id',
+                $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('source_system', $q->createNamedParameter($system)))
+            ->andWhere($q->expr()->eq('source_company_id', $q->createNamedParameter($companyId)))
+            ->andWhere($q->expr()->eq('record_kind', $q->createNamedParameter($kind)))
+            ->andWhere($q->expr()->in('target_id',
+                $q->createNamedParameter($targets, IQueryBuilder::PARAM_INT_ARRAY)));
+        $out = [];
+        foreach ($q->executeQuery()->fetchAllAssociative() as $row) {
+            $out[(int)$row['target_id']] = (string)$row['source_record_id'];
+        }
+        return $out;
     }
 
     /**

@@ -1738,4 +1738,192 @@ $t->check('planning left account balances unchanged', $a, 'GET', $base . '/accou
 $t->check('planning left the ledger unchanged', $a, 'GET', $base . '/journals',
     null, 200, static fn(array $v): bool => $v === $journalsBefore);
 
+// Plan-bound, bounded and resumable catalog apply (issue #197).
+$bp = 'bp' . $tag;
+$catalogFor = static function (string $co, string $prefix) use ($tag): array {
+    $account = static fn(string $id, string $code, string $kind, bool $enabled): array => [
+        'sourceId' => $id, 'code' => $code . '_' . $tag, 'name' => 'Synthetic ' . $code,
+        'kind' => $kind, 'currency' => 'BRL', 'openingBalanceMinor' => 12345,
+        'currentBalanceMinor' => 67890, 'balanceAsOf' => '2025-12-31',
+        'bankName' => $kind === 'bank' ? 'Synthetic Bank' : null,
+        'number' => $kind === 'bank' ? '1234-5' : null, 'enabled' => $enabled];
+    return [
+        'format' => 'librefinance.normalized.v1',
+        'source' => ['system' => 'generic', 'companyId' => $co],
+        'company' => ['sourceId' => $co, 'legalName' => 'Synthetic ' . $prefix . ' Ltd',
+            'country' => 'BR', 'taxId' => null, 'tradeName' => null,
+            'municipalRegistration' => null, 'stateRegistration' => null],
+        'accounts' => [$account('a-1', $prefix . 'BK', 'bank', true),
+            $account('a-2', $prefix . 'CX', 'cash', false)],
+        'contacts' => [
+            ['sourceId' => 'c-1', 'name' => 'Synthetic ' . $prefix . ' customer',
+                'kind' => 'customer', 'email' => null, 'taxId' => null],
+            ['sourceId' => 'c-2', 'name' => 'Synthetic ' . $prefix . ' vendor',
+                'kind' => 'vendor', 'email' => null, 'taxId' => null]],
+        'categories' => [
+            ['sourceId' => 'k-2', 'code' => $prefix . 'CH_' . $tag, 'name' => 'Child ' . $prefix,
+                'kind' => 'income', 'parentSourceId' => 'k-1', 'accountCode' => null],
+            ['sourceId' => 'k-1', 'code' => $prefix . 'PA_' . $tag, 'name' => 'Parent ' . $prefix,
+                'kind' => 'income', 'parentSourceId' => null, 'accountCode' => null]],
+    ];
+};
+$coA = 'bp-a-' . $tag;
+$coB = 'bp-b-' . $tag;
+$fixA = $catalogFor($coA, 'XA');
+$fixB = $catalogFor($coB, 'XB');
+$jsonA = json_encode($fixA, JSON_THROW_ON_ERROR);
+$jsonB = json_encode($fixB, JSON_THROW_ON_ERROR);
+$journalsPre = $t->check('journals before plan-bound apply', $a, 'GET', $base . '/journals',
+    null, 200);
+$contactsPre = $t->check('contacts before plan-bound apply', $a, 'GET', $base . '/contacts',
+    null, 200);
+$planA = $t->checkModule('plan for source company A', $a, $app, 'POST', $base . '/mapping-plan',
+    ['exportJson' => $jsonA], 200, static fn(array $v): bool =>
+        ($v['ready'] ?? null) === true && ($v['total'] ?? null) === 7);
+$prevA = $t->checkModule('preview for source company A', $a, $app, 'POST', $base . '/preview',
+    ['exportJson' => $jsonA], 200);
+$bound = ['exportJson' => $jsonA, 'previewHash' => $prevA['previewHash'],
+    'planHash' => $planA['planHash']];
+$t->checkModule('plan-bound apply requires explicit confirmation', $a, $app, 'POST',
+    $base . '/import', $bound, 422);
+$t->checkModule('a mismatched plan hash is stale and writes nothing', $a, $app, 'POST',
+    $base . '/import', ['planHash' => str_repeat('0', 64), 'confirmed' => true] + $bound, 409);
+$t->checkModule('plan options without a plan hash are rejected', $a, $app, 'POST',
+    $base . '/import', ['exportJson' => $jsonA, 'previewHash' => $prevA['previewHash'],
+        'confirmed' => true, 'limit' => 3], 422);
+$t->checkModule('invalid batch size is rejected', $a, $app, 'POST', $base . '/import',
+    ['limit' => 101, 'confirmed' => true] + $bound, 422);
+$t->check('stale or unconfirmed attempts wrote no contacts', $a, 'GET', $base . '/contacts',
+    null, 200, static fn(array $v): bool => $v === $contactsPre);
+$t->check('viewer B added for denied-capability checks', $a, 'POST', $base . '/members',
+    ['uid' => $b, 'role' => 'viewer'], 200);
+$t->checkModule('viewer cannot apply a plan-bound batch', $b, $app, 'POST', $base . '/import',
+    ['confirmed' => true] + $bound, 403);
+$t->checkModule('viewer cannot read the identity report', $b, $app, 'GET',
+    $base . '/import-report?sourceCompanyId=' . $coA, null, 403);
+$t->check('viewer B removed again', $a, 'DELETE', $base . '/members/' . $b, null, 200);
+$t->checkModule('outside user cannot apply into a foreign workspace', $b, $app, 'POST',
+    $base . '/import', ['confirmed' => true] + $bound, 404);
+$first = $t->checkModule('first bounded batch creates three records', $a, $app, 'POST',
+    $base . '/import', ['confirmed' => true, 'limit' => 3] + $bound, 200,
+    static fn(array $v): bool => ($v['created'] ?? null) === 3 && ($v['complete'] ?? null) === false
+        && ($v['nextOffset'] ?? null) === 3 && ($v['total'] ?? null) === 7
+        && count($v['items'] ?? []) === 3
+        && array_column($v['items'], 'result') === ['created', 'created', 'created']
+        && array_column($v['items'], 'kind') === ['company', 'account', 'account']);
+$t->checkModule('retry of an interrupted batch replays without duplicates', $a, $app, 'POST',
+    $base . '/import', ['confirmed' => true, 'limit' => 3] + $bound, 200,
+    static fn(array $v): bool => ($v['created'] ?? null) === 0 && ($v['replayed'] ?? null) === 3
+        && array_column($v['items'], 'destinationId') === array_column($first['items'], 'destinationId')
+        && array_column($v['items'], 'result') === ['replayed', 'replayed', 'replayed']);
+$t->checkModule('resume continues at the returned offset', $a, $app, 'POST', $base . '/import',
+    ['confirmed' => true, 'limit' => 3, 'offset' => 3] + $bound, 200,
+    static fn(array $v): bool => ($v['created'] ?? null) === 3 && ($v['nextOffset'] ?? null) === 6
+        && ($v['complete'] ?? null) === false);
+$t->checkModule('final batch resolves a parent created in an earlier batch', $a, $app, 'POST',
+    $base . '/import', ['confirmed' => true, 'limit' => 3, 'offset' => 6] + $bound, 200,
+    static fn(array $v): bool => ($v['created'] ?? null) === 1 && ($v['complete'] ?? null) === true
+        && ($v['nextOffset'] ?? null) === null);
+$t->checkModule('concurrent or repeated whole replay creates nothing', $a, $app, 'POST',
+    $base . '/import', ['confirmed' => true, 'limit' => 100] + $bound, 200,
+    static fn(array $v): bool => ($v['created'] ?? null) === 0 && ($v['replayed'] ?? null) === 7
+        && ($v['complete'] ?? null) === true);
+$changedA = $fixA;
+$changedA['contacts'][0]['name'] = 'Changed after the plan';
+$changedJson = json_encode($changedA, JSON_THROW_ON_ERROR);
+$t->checkModule('changed source against the confirmed preview hash is rejected', $a, $app,
+    'POST', $base . '/import', ['exportJson' => $changedJson, 'confirmed' => true] + $bound, 409);
+$changedPreview = $t->checkModule('preview of the changed source', $a, $app, 'POST',
+    $base . '/preview', ['exportJson' => $changedJson], 200);
+$t->checkModule('a changed mapped record is a conflict even under old plan evidence', $a, $app,
+    'POST', $base . '/import', ['exportJson' => $changedJson, 'confirmed' => true,
+        'previewHash' => $changedPreview['previewHash'], 'planHash' => $planA['planHash']], 409);
+$t->checkModule('multi-company: second source company imports under its own plan', $a, $app,
+    'POST', $base . '/import', ['exportJson' => $jsonB, 'confirmed' => true, 'limit' => 100,
+        'previewHash' => $t->checkModule('preview for source company B', $a, $app, 'POST',
+            $base . '/preview', ['exportJson' => $jsonB], 200)['previewHash'],
+        'planHash' => $t->checkModule('plan for source company B', $a, $app, 'POST',
+            $base . '/mapping-plan', ['exportJson' => $jsonB], 200)['planHash']], 200,
+    static fn(array $v): bool => ($v['created'] ?? null) === 7 && ($v['complete'] ?? null) === true);
+
+$reportA = $t->checkModule('identity report for company A', $a, $app, 'GET',
+    $base . '/import-report?sourceCompanyId=' . $coA, null, 200,
+    static function (array $v): bool {
+        $by = [];
+        foreach ($v['items'] ?? [] as $i) { $by[$i['kind'] . ':' . $i['sourceId']] = $i; }
+        return count($by) === 7 && ($v['readOnly'] ?? null) === true
+            && ($v['journalsCreated'] ?? null) === false
+            && ($v['kinds']['category']['targetPresent'] ?? null) === 2
+            && $by['category:k-2']['parent']['status'] === 'verified'
+            && $by['category:k-2']['parent']['sourceId'] === 'k-1'
+            && $by['category:k-1']['parent']['status'] === 'none'
+            && $by['account:a-1']['snapshotPresent'] === true
+            && $by['account:a-1']['active'] === true && $by['account:a-2']['active'] === false
+            && count(array_filter($by, static fn(array $i): bool => !$i['targetPresent'])) === 0
+            && array_column($v['unresolvedResources'], 'resource') === ['journal_entries',
+                'documents', 'settlements', 'workforce', 'fiscal_artifacts']
+            && count(array_filter($v['unresolvedResources'], static fn(array $r): bool =>
+                $r['state'] === 'unresolved')) === 5;
+    });
+$reportB = $t->checkModule('identity report for company B is scoped independently', $a, $app,
+    'GET', $base . '/import-report?sourceCompanyId=' . $coB, null, 200,
+    static fn(array $v): bool => count($v['items'] ?? []) === 7);
+$disjoint = true;
+foreach (['company', 'account', 'contact', 'category'] as $kind) {
+    $idsA = [];
+    $idsB = [];
+    foreach ($reportA['items'] as $i) { if ($i['kind'] === $kind) { $idsA[] = $i['destinationId']; } }
+    foreach ($reportB['items'] as $i) { if ($i['kind'] === $kind) { $idsB[] = $i['destinationId']; } }
+    $disjoint = $disjoint && $idsA !== [] && array_intersect($idsA, $idsB) === [];
+}
+$t->check('source companies map to disjoint destination identities per kind', $a, 'GET',
+    $base . '/contacts', null, 200, static fn(array $v): bool => $disjoint);
+$t->checkModule('report cursor is validated', $a, $app, 'GET',
+    $base . '/import-report?sourceCompanyId=' . $coA . '&afterId=-1', null, 422);
+
+$t->check('native contacts list the imported rows', $a, 'GET', $base . '/contacts', null, 200,
+    static function (array $v) use ($reportA): bool {
+        $ids = [];
+        foreach ($reportA['items'] as $i) { if ($i['kind'] === 'contact') { $ids[] = $i['destinationId']; } }
+        $rows = array_filter($v['contacts'], static fn(array $c): bool => in_array((int)$c['id'], $ids, true));
+        $names = array_column($rows, 'name');
+        sort($names);
+        return count($rows) === 2 && $names === ['Synthetic XA customer', 'Synthetic XA vendor'];
+    });
+$t->check('native accounts list keeps original archive semantics and no balance', $a, 'GET',
+    $base . '/accounts', null, 200, static function (array $v) use ($reportA, $tag): bool {
+        $byCode = [];
+        foreach ($v['accounts'] as $acc) { $byCode[$acc['code']] = $acc; }
+        $bank = $byCode['XABK_' . strtoupper($tag)] ?? $byCode['XABK_' . $tag] ?? null;
+        $cash = $byCode['XACX_' . strtoupper($tag)] ?? $byCode['XACX_' . $tag] ?? null;
+        return $bank !== null && $cash !== null && $bank['active'] === true
+            && $cash['active'] === false && (int)$bank['balance_minor'] === 0
+            && (int)$cash['balance_minor'] === 0;
+    });
+$t->check('native categories keep the parent relation', $a, 'GET', $base . '/categories', null,
+    200, static function (array $v) use ($reportA): bool {
+        $map = [];
+        foreach ($reportA['items'] as $i) { if ($i['kind'] === 'category') { $map[$i['sourceId']] = $i['destinationId']; } }
+        $rows = [];
+        foreach ($v['categories'] as $c) { $rows[(int)$c['id']] = $c; }
+        return isset($rows[$map['k-1']], $rows[$map['k-2']])
+            && $rows[$map['k-2']]['parent_id'] === $map['k-1']
+            && $rows[$map['k-1']]['parent_id'] === null;
+    });
+$t->check('plan-bound apply created no journal entries', $a, 'GET', $base . '/journals',
+    null, 200, static fn(array $v): bool => $v === $journalsPre);
+$t->checkModule('inventory parity reuses the identity report totals', $a, $app, 'POST',
+    $inventoryPath, ['inventoryJson' => json_encode([
+        'format' => 'librefinance.inventory.v1',
+        'source' => ['system' => 'generic', 'companyId' => $coA, 'asOf' => '2026-01-01'],
+        'counts' => ['contacts' => 2, 'categories' => 2, 'accounts' => 2, 'companies' => 1,
+            'documents' => 5],
+    ], JSON_THROW_ON_ERROR)], 200, static function (array $v): bool {
+        $by = [];
+        foreach ($v['resources'] as $r) { $by[$r['resource']] = $r; }
+        return $by['contacts']['targetPresent'] === 2 && $by['contacts']['status'] === 'counts_match'
+            && $by['categories']['targetPresent'] === 2 && $by['accounts']['mapped'] === 2
+            && $by['documents']['status'] === 'not_implemented';
+    });
+
 $t->finish();

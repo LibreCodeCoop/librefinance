@@ -24,6 +24,7 @@ use OCP\IRequest;
  * @psalm-import-type LibreFinanceImportCoverage from ResponseDefinitions
  * @psalm-import-type LibreFinanceImportMappingPlan from ResponseDefinitions
  * @psalm-import-type LibreFinanceImportPreview from ResponseDefinitions
+ * @psalm-import-type LibreFinanceImportReport from ResponseDefinitions
  * @psalm-import-type LibreFinanceImportSourceAccountList from ResponseDefinitions
  */
 final class ImportController extends Controller {
@@ -139,22 +140,54 @@ final class ImportController extends Controller {
      * @param string $exportJson Source export document as JSON text
      * @param string $previewHash SHA-256 hash returned by the preview
      * @param bool $confirmed Deliberate confirmation, must be true
+     * @param string $planHash Optional exact mapping plan hash; enables the bounded, plan-bound batch mode
+     * @param int $destinationCompanyId Optional destination company bound by the plan (0 for none)
+     * @param string $cutoff Optional UTC cutoff date bound by the plan (YYYY-MM-DD)
+     * @param int $limit Optional batch size from 1 to 100 (0 selects the default of 25)
+     * @param int $offset Zero-based position in the deterministic apply order to resume from
      * @return JSONResponse<Http::STATUS_OK, LibreFinanceImportApplied, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
-     * 200: Counts of created and skipped records
+     * 200: Counts, per-item results and the next offset
      * 401: Authentication required
      * 403: Capability imports.apply denied or module disabled
-     * 404: Workspace or module not found
-     * 409: Import conflict, changed preview or concurrent change
-     * 422: Missing confirmation or invalid export document
+     * 404: Workspace, module or destination company not found
+     * 409: Import conflict, changed preview, stale mapping or concurrent change
+     * 422: Missing confirmation, invalid export document or invalid plan binding
      */
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/import')]
     public function apply(int $spaceId, string $exportJson,
-        string $previewHash, bool $confirmed = false): JSONResponse {
+        string $previewHash, bool $confirmed = false, string $planHash = '',
+        int $destinationCompanyId = 0, string $cutoff = '', int $limit = 0,
+        int $offset = 0): JSONResponse {
         return $this->respond(fn(): array =>
-            $this->service->apply($spaceId, $exportJson, $previewHash, $confirmed));
+            $this->service->apply($spaceId, $exportJson, $previewHash, $confirmed,
+                $planHash, $destinationCompanyId, $cutoff, $limit, $offset));
+    }
+
+    /**
+     * Report verified source-to-destination identities and relations (read-only)
+     *
+     * @param int $spaceId Workspace identifier
+     * @param string $sourceCompanyId Identifier of the source company
+     * @param string $sourceSystem Identifier of the source system
+     * @param int $afterId Cursor: only mappings with a greater identifier
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceImportReport, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Page of up to 100 verified identities and the unresolved resources
+     * 401: Authentication required
+     * 403: Capability imports.read denied or module disabled
+     * 404: Workspace or module not found
+     * 422: Invalid source or cursor
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/import-report')]
+    public function report(int $spaceId, string $sourceCompanyId,
+        string $sourceSystem = 'generic', int $afterId = 0): JSONResponse {
+        return $this->respond(fn(): array => $this->service->importReport($spaceId,
+            $sourceCompanyId, $sourceSystem, $afterId));
     }
 
     private function respond(callable $work): JSONResponse {

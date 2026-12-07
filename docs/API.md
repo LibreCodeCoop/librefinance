@@ -166,9 +166,42 @@ silêncio. `sourceHash` (igual ao `previewHash`), `mappingRevision` e `cutoff`
 compõem `planHash`. Conteúdo de origem alterado responde 409
 `import_preview_changed`; mapeamento de destino desatualizado, 409
 `import_mapping_stale`; empresa de destino alheia, 404
-`destination_company_not_found`. Nada é gravado (`writes: false`). A
-aplicação continua em `POST /spaces/{spaceId}/import` com confirmação e
-`previewHash`; o `planHash` não autoriza aplicação.
+`destination_company_not_found`. Nada é gravado (`writes: false`).
+
+### Aplicação vinculada ao plano, em lotes retomáveis
+
+`POST /spaces/{spaceId}/import` (capacidade `imports.apply`) continua aceitando
+só `previewHash` + `confirmed` (compatível). Com `planHash` (mais
+`destinationCompanyId` e `cutoff` iguais aos do plano, `limit` de 1 a 100,
+padrão 25, e `offset`), o plano é recalculado dentro da transação de cada lote.
+Sem `confirmed: true` nada é gravado (422). `planHash`, origem ou revisão de
+mapeamento divergentes respondem 409 `import_preview_changed` ou
+`import_mapping_stale`; qualquer `conflict`, `missing_relation` ou
+`unavailable` responde 409 `import_conflict`. Opções de plano sem `planHash`
+respondem 422 `invalid_import_plan_binding`. Só empresa, conta líquida
+(estado `enabled` original e snapshot de saldo em `lfm_liquid_origins`),
+contato e categoria (pais antes dos filhos) são aplicados, pelas operações de
+domínio existentes; nenhuma conta implícita, lançamento ou posting é criado.
+A resposta traz `created`, `skipped`, `replayed`, `total`, `complete`,
+`offset`, `nextOffset` (omitido ao concluir) e `items[]` com `kind`, `sourceId`,
+`destinationId`, `result` (`created`, `replayed` ou `skipped`) e `reason`.
+Cada lote é uma transação; repetir ou retomar um lote interrompido devolve
+`replayed` pelo mapeamento único de origem, corridas de unicidade viram 409
+`import_conflict` e nenhum registro é removido. Com `destinationCompanyId`, a
+empresa de origem é `skipped` (`destination_company_selected`). A evidência de
+reexecução é uma linha de `lfm_audit` por lote, ligada ao plano, ao hash da
+origem e às opções de destino.
+
+### Relatório de identidade e relações (somente leitura)
+
+`GET /spaces/{spaceId}/import-report?sourceCompanyId=&sourceSystem=&afterId=`
+(capacidade `imports.read`) lista, por tipo, ID de origem → ID de destino,
+presença e estado `active` na linha viva, o pai e a conta contábil de cada
+categoria verificados nas linhas vivas (`verified`, `not_source_mapped`,
+`missing_target`, `none`) e a presença do snapshot de cada conta. Totais por
+tipo em `kinds`; `journal_entries`, `documents`, `settlements`, `workforce` e
+`fiscal_artifacts` aparecem em `unresolvedResources`. A prévia de inventário
+reutiliza esses totais.
 
 ## Relatórios e snapshots de origem: moeda e escala
 

@@ -87,9 +87,28 @@ mapping revision (scoped to the workspace and the selected destination
 company) and an optional cutoff; changed source, stale mapping,
 duplicate identities and foreign destination references are rejected.
 
-Handoff: review the plan in the native mapping UI (not part of this change),
-then run the confirmed `POST /spaces/{spaceId}/import` with the same
-`previewHash`. The plan hash is not an apply authorization.
+Handoff: review the plan, then run the confirmed
+`POST /spaces/{spaceId}/import` with the same `previewHash`, the exact
+`planHash`, `destinationCompanyId` and `cutoff`, and a bounded `limit`/`offset`.
+The plan is recomputed inside every batch transaction; a mismatched plan,
+source hash or mapping revision (409 `import_preview_changed` /
+`import_mapping_stale`) or any `conflict`, `missing_relation` or `unavailable`
+record (409 `import_conflict`) writes nothing.
+
+Apply semantics: only company, liquid account, contact and category are
+written, through the existing `FinanceApi` import operations, in a
+deterministic order (parents before children). The durable source mapping
+(`lfm_records`), the original `enabled` state and the category parent relation
+are kept; source balances remain `lfm_liquid_origins` snapshots; no implicit
+account, journal entry or posting is created. Each batch is one transaction
+and reports `created`, `replayed` or `skipped` per item with `nextOffset` and
+`complete`. Replays use the unique source mapping; unique-constraint races are
+409 `import_conflict`; nothing is deleted. Replay evidence is one `lfm_audit`
+row per batch keyed to the plan, source hash and destination options (no new
+column or migration). `GET /spaces/{spaceId}/import-report` verifies the
+mapped identities and category parent/ledger-account relations against live
+destination rows and lists the unsupported resources as `unresolved`.
+Importing financial history and full migration parity remain out of scope.
 
 ## Operational bulk entry is different from migration
 

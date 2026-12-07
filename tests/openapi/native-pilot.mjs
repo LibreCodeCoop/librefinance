@@ -149,7 +149,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       [method.toUpperCase() + ' ' + path.replace(/^\/index\.php/, ''), item[method]]))
     .filter(([key]) => bankKeys.has(key)))
   const keyOf = route => route.request + ' ' + route.path
-  assert.equal(routes.length, 23)
+  assert.equal(routes.length, 24)
   assert.deepEqual([...operations.keys()].sort(), routes.map(keyOf).sort())
 
   const base = '/apps/librefinance/api/spaces/{spaceId}/'
@@ -215,7 +215,13 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
         ['sourceHash', false], ['mappingRevision', false]]],
     'librefinance.import.apply': ['200', ['401', '403', '404', '409', '422'],
       ['created', 'skipped', 'total', 'sourceSystem', 'previewHash', 'complete'],
-      [['spaceId', true]], [['exportJson', true], ['previewHash', true], ['confirmed', false]]],
+      [['spaceId', true]], [['exportJson', true], ['previewHash', true], ['confirmed', false],
+        ['planHash', false], ['destinationCompanyId', false], ['cutoff', false],
+        ['limit', false], ['offset', false]]],
+    'librefinance.import.report': ['200', ['401', '403', '404', '422'],
+      ['format', 'source', 'kinds', 'items', 'nextAfterId', 'unresolvedResources',
+        'sourceInventoryVerified', 'journalsCreated', 'readOnly'],
+      [['spaceId', true], ['sourceCompanyId', true], ['sourceSystem', false], ['afterId', false]], null],
     'librefinance.inventory.preview': ['200', ['401', '403', '404', '422'],
       ['format', 'source', 'manifestHash', 'resources', 'summary', 'readOnly', 'notes'],
       [['spaceId', true]], [['inventoryJson', true]]],
@@ -312,6 +318,35 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       }
     }
   }
+
+  // Plan-bound apply and identity report (#197): the contract must expose the
+  // plan binding, resumable cursor and per-item results as optional additions.
+  const assertPlanBinding = specOperations => {
+    const apply = specOperations.get('POST ' + base + 'import')
+    const request = apply.requestBody.content['application/json'].schema
+    for (const field of ['planHash', 'destinationCompanyId', 'cutoff', 'limit', 'offset']) {
+      assert(request.properties[field], 'apply request lacks ' + field)
+      assert(!(request.required ?? []).includes(field), 'apply ' + field + ' stays optional')
+    }
+    const applied = apply.responses['200'].content['application/json'].schema
+    for (const field of ['replayed', 'planHash', 'offset', 'nextOffset', 'items']) {
+      assert(applied.properties[field], 'apply response lacks ' + field)
+      assert(!applied.required.includes(field), 'apply response ' + field + ' stays optional')
+    }
+    assert(applied.properties.items.items.properties.result, 'per-item result')
+    assert(specOperations.get('GET ' + base + 'import-report'), 'identity report route')
+  }
+  assertPlanBinding(operations)
+  // Deliberate stale-spec negative check: a specification generated before the
+  // plan binding existed must be rejected by the same assertion.
+  const staleOperations = new Map(operations)
+  const staleApply = structuredClone(operations.get('POST ' + base + 'import'))
+  delete staleApply.requestBody.content['application/json'].schema.properties.planHash
+  staleOperations.set('POST ' + base + 'import', staleApply)
+  assert.throws(() => assertPlanBinding(staleOperations), /apply request lacks planHash/)
+  const staleReport = new Map(operations)
+  staleReport.delete('GET ' + base + 'import-report')
+  assert.throws(() => assertPlanBinding(staleReport), /identity report route/)
 
   // Exact monetary and nullable semantics visible to clients.
   const schemaOf = (name, status = '200') =>

@@ -165,7 +165,12 @@ A operação mapping-plan de ImportController (importação de origem) usa os
 tipos LibreFinanceImport* de lib/ResponseDefinitions.php e os atributos do
 controller como única fonte do contrato. É uma prévia sem escrita: não altera
 registros financeiros nem cadastros, e a aplicação confirmada continua sendo
-a operação import. Ver [mapeamento de migração](MIGRATION-MAPPING-V1.md).
+a operação import, que aceita opcionalmente planHash, destinationCompanyId,
+cutoff, limit e offset e devolve replayed, planHash, offset, nextOffset e items
+(campos opcionais, compatíveis). A operação report (import-report) é somente
+leitura. O extrator oficial do Nextcloud é o único gerador; o teste
+tests/openapi/native-pilot.mjs inclui uma verificação negativa de
+especificação desatualizada. Ver [mapeamento de migração](MIGRATION-MAPPING-V1.md).
 
 Ver [MCP e IA](MCP-AI.md), [contratos HTTP](API.md) e
 [testes](TESTING.md). Uma especificação válida isoladamente não
