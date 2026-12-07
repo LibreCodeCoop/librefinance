@@ -706,6 +706,17 @@ $viewDownload=$t->requestImage($b,$ev1Url.'/download');
 $t->record('view-only share does not release bytes',$viewDownload['code']===409&&json_decode($viewDownload['body'],true)===['error'=>'evidence_unavailable']&&!str_contains($viewDownload['body'],$bytes1),'HTTP '.$viewDownload['code']);
 $t->check('view-only share keeps evidence unavailable and redacted',$b,'GET',$ev1Url,null,200,
     static fn(array $v):bool=>$v['status']==='unavailable'&&$redacted($v));
+// The subject list gives a view-only-only actor the same redacted core as read() (no file identity).
+$t->check('view-only share list discloses only the redacted core',$b,'GET',
+    $evApi.'?subjectType='.rawurlencode((string)$ev1['subjectType']).'&subjectId='.rawurlencode((string)$ev1['subjectId']),null,200,
+    static function(array $v) use ($ev1,$redacted):bool{
+        foreach($v['evidence']??[] as $entry){
+            if(($entry['evidenceId']??null)===$ev1['evidenceId']){
+                return $redacted($entry)&&!isset($entry['fileId'],$entry['versionId'],$entry['sha256']);
+            }
+        }
+        return false;
+    });
 $t->record('view-only share revoked',$t->unshare($a,$viewShare['id'])===200,'unshare');
 // Alternate download grant: B holds a view-only direct share of the file AND a downloadable share
 // of the folder that contains it. The folder share is the only effective download grant, and it

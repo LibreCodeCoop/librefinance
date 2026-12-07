@@ -228,6 +228,24 @@ test('evidence links: exact link, ambiguity, modified file, share revocation, de
     const ownerView = await request('GET', evidence + '/' + sharedReference.evidenceId, 200)
     expect(ownerView.sha256).toBe(sha256('synthetic shared ' + tag))
 
+    // Panel permission loss: a 404 file_not_found keeps the saved references (control); a 404
+    // space_not_found (last workspace grant lost) clears every file ID, version and hash.
+    const singleRead = /\/evidence\/ev[0-9a-f]+$/
+    const answer = error => route => route.fulfill({
+      status: 404, contentType: 'application/json', body: JSON.stringify({ error }),
+    })
+    await expect(dialog.getByTestId('evidence-linked-row')).toHaveCount(1)
+    await page.route(singleRead, answer('file_not_found'))
+    await dialog.getByTestId('evidence-linked-row').getByRole('button', { name: 'Verificar situação' }).click()
+    await expect(dialog.getByTestId('evidence-linked-row')).toHaveCount(1)
+    await expect(dialog.getByTestId('evidence-linked-row')).toContainText(sha256(contentA))
+    await page.unroute(singleRead)
+    await page.route(singleRead, answer('space_not_found'))
+    await dialog.getByTestId('evidence-linked-row').getByRole('button', { name: 'Verificar situação' }).click()
+    await expect(dialog.getByTestId('evidence-linked-row')).toHaveCount(0)
+    await expect(dialog.getByText(sha256(contentA))).toHaveCount(0)
+    await page.unroute(singleRead)
+
     // Denied direct API: a non-member gets 404 for every operation and learns nothing.
     const otherSpace = await request('POST', app + '/spaces', 201, {
       name: 'Evidence private ' + tag, kind: 'personal', currency: 'BRL',

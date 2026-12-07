@@ -146,6 +146,8 @@ final class EvidenceService {
                 $wl->update('lf_spaces')->set('id', 'id')
                     ->where($wl->expr()->eq('id', $wl->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)));
                 $wl->executeStatement();
+                // The lock may have been waited for: re-check the grant before anything is written.
+                $this->access->requireFinancialCapability($spaceId, 'evidence.link');
                 $duplicate = $this->activeOriginal($spaceId, $subjectType, $subjectId, $fileId,
                     $versionId . ':' . $sha256);
             }
@@ -417,17 +419,25 @@ final class EvidenceService {
                 $q->expr()->like('version_id', $q->createNamedParameter(
                     $this->db->escapeLikeParameter($base) . '-r%'))))
             ->orderBy('id', 'ASC')->setMaxResults(50);
-        foreach ($q->executeQuery()->fetchAllAssociative() as $row) {
-            // Subject tokens are case-sensitive; a case-insensitive collation must not match a variant.
-            if ((string)$row['subject_type'] !== $subjectType || (string)$row['subject_id'] !== $subjectId
-                || (string)$row['sha256'] !== $sha) {
-                continue;
+        // Keyset windows are scanned until an exact match is found or the query is exhausted, so
+        // case-variant rows can never hide the existing exact original (no duplicate on replay).
+        while (true) {
+            $window = $q->executeQuery()->fetchAllAssociative();
+            foreach ($window as $row) {
+                // Subject tokens are case-sensitive; a case-insensitive collation must not match a variant.
+                if ((string)$row['subject_type'] !== $subjectType || (string)$row['subject_id'] !== $subjectId
+                    || (string)$row['sha256'] !== $sha) {
+                    continue;
+                }
+                if (hash_equals($base, $this->baseVersion((string)$row['version_id']))) {
+                    return $row;
+                }
             }
-            if (hash_equals($base, $this->baseVersion((string)$row['version_id']))) {
-                return $row;
+            if (count($window) < 50) {
+                return null;
             }
+            $q->andWhere($q->expr()->gt('id', $q->createNamedParameter((int)end($window)['id'], IQueryBuilder::PARAM_INT)));
         }
-        return null;
     }
 
     /**
@@ -476,16 +486,30 @@ final class EvidenceService {
         if ($beforeId !== null) {
             $q->andWhere($q->expr()->lt('id', $q->createNamedParameter($beforeId, IQueryBuilder::PARAM_INT)));
         }
-        // Over-fetch to skip case-variant subjects (case-insensitive collations) strictly in PHP.
+        // Case-variant subjects (case-insensitive collations) are skipped strictly in PHP, so the
+        // keyset windows are scanned until limit + 1 exact matches exist or the query is exhausted.
         $q->orderBy('id', 'DESC')->setMaxResults($limit + 1 + 50);
         $out = [];
         $first = null;
         $lastId = null;
         $hasMore = false;
-        foreach ($q->executeQuery()->fetchAllAssociative() as $row) {
-            if ((string)$row['subject_type'] !== $subjectType || (string)$row['subject_id'] !== $subjectId) {
-                continue;
+        $exact = [];
+        while (true) {
+            $window = $q->executeQuery()->fetchAllAssociative();
+            foreach ($window as $row) {
+                if ((string)$row['subject_type'] === $subjectType && (string)$row['subject_id'] === $subjectId) {
+                    $exact[] = $row;
+                    if (count($exact) > $limit) {
+                        break 2;
+                    }
+                }
             }
+            if (count($window) < $limit + 1 + 50) {
+                break;
+            }
+            $q->andWhere($q->expr()->lt('id', $q->createNamedParameter((int)end($window)['id'], IQueryBuilder::PARAM_INT)));
+        }
+        foreach ($exact as $row) {
             if (count($out) >= $limit) {
                 $hasMore = true;
                 break;
@@ -495,6 +519,11 @@ final class EvidenceService {
             // Cheap, unverified view: native node access only (metadata lookup, no hashing, no
             // content read). Exact status comes from the explicit single-reference read().
             $node = $row['state'] === 'active' ? $this->file($uid, (int)$row['file_id'], false) : null;
+            // A view-only grant (mount denies download and no other share allows it) discloses no
+            // file identity, exactly as read() does; enumeration only runs for such mounts.
+            if ($node !== null && $this->downloadDisabled($node)) {
+                $node = null;
+            }
             $out[] = $node !== null
                 ? $this->view($row, 'unverified')
                 : $this->redacted($row, EvidenceReference::UNAVAILABLE);

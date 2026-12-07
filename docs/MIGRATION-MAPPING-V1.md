@@ -87,9 +87,48 @@ mapping revision (scoped to the workspace and the selected destination
 company) and an optional cutoff; changed source, stale mapping,
 duplicate identities and foreign destination references are rejected.
 
-Handoff: review the plan in the native mapping UI (not part of this change),
-then run the confirmed `POST /spaces/{spaceId}/import` with the same
-`previewHash`. The plan hash is not an apply authorization.
+Handoff: review the plan, then run the confirmed
+`POST /spaces/{spaceId}/import` with the same `previewHash`, the exact
+`planHash`, `destinationCompanyId` and `cutoff`, and a bounded `limit`/`offset`.
+The plan is recomputed inside every batch transaction; a mismatched plan,
+source hash or mapping revision (409 `import_preview_changed` /
+`import_mapping_stale`) or any `conflict`, `missing_relation` or `unavailable`
+record (409 `import_conflict`) writes nothing.
+
+Apply semantics: only company, liquid account, contact and category are
+written, through the existing `FinanceApi` import operations, in a
+deterministic order (parents before children). The durable source mapping
+(`lfm_records`), the original `enabled` state and the category parent relation
+are kept; source balances remain `lfm_liquid_origins` snapshots; no implicit
+account, journal entry or posting is created. Each batch is one transaction
+and reports `created`, `replayed` or `skipped` per item with `nextOffset` and
+`complete`. Replays use the unique source mapping; unique-constraint races are
+409 `import_conflict`; nothing is deleted. Replay evidence is one `lfm_audit`
+row per batch keyed to the plan, source hash and destination options (no new
+column or migration). `GET /spaces/{spaceId}/import-report` verifies the
+mapped identities and category parent/ledger-account relations against live
+destination rows and lists the unsupported resources as `unresolved`.
+Readiness also reflects native create rules before the first write: an active
+required contact custom field (not suppliable by the export) marks every new
+contact `required_contact_custom_field`, and a proposed company create (no
+mapping, no selected destination) is `company_workspace_occupied` in a SaaS
+workspace that already has a company or `required_company_custom_field` under
+an active required company field; an empty SaaS workspace or an explicit
+destination company stays eligible. A category chain deeper than 48
+levels (category plus ancestors, matching the native category list) is a
+`category_depth_exceeded` conflict. A source company with no mapping and a
+selected destination company shows `disposition:
+skip_destination_company_selected` with that destination; apply skips it.
+Records before the resume offset are re-verified against the confirmed plan.
+
+Concurrency guarantee: each batch is validated against the confirmed plan at
+its start, every record it writes is re-checked against that plan, and the
+unique source identity prevents duplicates. A mapping committed by another
+import outside the batch's write set after validation is not isolated through
+commit; it is detected as `import_mapping_stale` on the next request and is
+never rolled back or deleted. Stronger serialization would need a schema change
+that is not part of this stage.
+Importing financial history and full migration parity remain out of scope.
 
 ## Operational bulk entry is different from migration
 

@@ -63,10 +63,15 @@ async function loadLinked(more = false) {
     if (more) {
       const known = new Set(linked.value.map(row => row.evidenceId))
       linked.value = [...linked.value, ...rows.filter(row => !known.has(row.evidenceId))]
+        .map(row => (revokedIds.has(row.evidenceId) ? revokedRow(row.evidenceId) : row))
     } else {
       // References just confirmed by the server stay visible even if this list is older.
       const fresh = new Set(rows.map(row => row.evidenceId))
-      linked.value = [...rows, ...confirmedRows.filter(row => !fresh.has(row.evidenceId))]
+      const merged = [...rows, ...confirmedRows.filter(row => !fresh.has(row.evidenceId))]
+      // A snapshot taken before a revocation must not bring the revoked row back as active.
+      linked.value = merged.map(row => (revokedIds.has(row.evidenceId) ? revokedRow(row.evidenceId) : row))
+      // Once the list acknowledges a confirmed row, the list is the source of truth.
+      confirmedRows = confirmedRows.filter(row => !fresh.has(row.evidenceId))
     }
     hasMore.value = Boolean(result.hasMore)
     nextCursor.value = result.nextCursor ?? null
@@ -78,13 +83,22 @@ async function loadLinked(more = false) {
 }
 
 let confirmedRows = []
+// References revoked in this session stay revoked whatever an older snapshot says.
+const revokedIds = new Set()
+function revokedRow(evidenceId) {
+  return { evidenceId, state: 'revoked', status: 'unavailable', checked: 'redacted' }
+}
 
-// 401/403: discard everything that could disclose file details and invalidate pending work.
+// 401/403 or a lost workspace (404 space_not_found): discard everything that could disclose
+// file details and invalidate pending work. A missing file or reference stays separate.
 function denyOnPermissionLoss(cause) {
-  if (![401, 403].includes(Number(cause?.response?.status))) return false
+  const status = Number(cause?.response?.status)
+  if (![401, 403].includes(status)
+    && !(status === 404 && cause?.response?.data?.error === 'space_not_found')) return false
   ++generation
   ++listGeneration
   mutations.clear()
+  revokedIds.clear()
   confirmedRows = []
   linked.value = []
   selectedIds.value = []
@@ -100,7 +114,11 @@ function reset(keepLinked = false) {
   ++generation
   // Cancelling a selection must not discard an in-flight saved-reference load.
   if (!keepLinked) ++listGeneration
-  mutations.clear()
+  // Cancel keeps the revocation guards so a stale read cannot restore a revoked row.
+  if (!keepLinked) {
+    mutations.clear()
+    revokedIds.clear()
+  }
   selectedIds.value = []
   preview.value = null
   phase.value = 'idle'
@@ -208,7 +226,14 @@ async function choose() {
     error.value = t('librefinance', 'The selection has no file that can be linked.')
     return
   }
-  selectedIds.value = [...selectedIds.value, ...ids].slice(0, 50)
+  // Duplicates are kept on purpose: the server reports the same file picked twice as ambiguous.
+  const unique = [...selectedIds.value, ...ids]
+  if (unique.length > 50) {
+    // Never drop files silently: the whole selection is refused so the batch stays exact.
+    error.value = t('librefinance', 'At most 50 files can be linked in one batch. Nothing was added; choose fewer files.')
+    return
+  }
+  selectedIds.value = unique
   preview.value = null
   await review()
 }
@@ -301,6 +326,10 @@ async function refresh(index) {
       ? { ...fresh, checked: 'ok' }
       : { evidenceId: fresh.evidenceId, state: fresh.state, status: 'unavailable', checked: 'redacted' }
     linked.value = next
+    // A redacted answer must not be undone by a retained confirmed row with details.
+    confirmedRows = fresh.sha256
+      ? confirmedRows.map(row => (row.evidenceId === evidenceId ? next[at] : row))
+      : confirmedRows.filter(row => row.evidenceId !== evidenceId)
   } catch (cause) {
     if (spaceId !== props.spaceId) return
     if (!denyOnPermissionLoss(cause)) error.value = failureMessage(cause)
@@ -317,10 +346,12 @@ async function revoke(index) {
     await revokeEvidence(spaceId, evidenceId)
     bumpMutation(evidenceId)
     if (spaceId !== props.spaceId) return
+    revokedIds.add(evidenceId)
+    confirmedRows = confirmedRows.filter(row => row.evidenceId !== evidenceId)
     const at = linked.value.findIndex(row => row.evidenceId === evidenceId)
     if (at < 0) return
     const next = [...linked.value]
-    next[at] = { evidenceId, state: 'revoked', status: 'unavailable', checked: 'redacted' }
+    next[at] = revokedRow(evidenceId)
     linked.value = next
   } catch (cause) {
     bumpMutation(evidenceId)

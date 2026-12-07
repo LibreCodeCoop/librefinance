@@ -1695,6 +1695,7 @@
     "You do not have permission to link evidence in this workspace." : "Você não tem permissão para vincular evidências nesta gestão.",
     "Choose files from Files" : "Escolher arquivos em Arquivos",
     "Review again" : "Revisar novamente",
+    "At most 50 files can be linked in one batch. Nothing was added; choose fewer files." : "No máximo 50 arquivos podem ser vinculados por lote. Nada foi adicionado; escolha menos arquivos.",
     "Retry" : "Tentar novamente",
     "Checking files…" : "Verificando arquivos…",
     "Linking files…" : "Vinculando arquivos…",

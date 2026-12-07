@@ -3338,6 +3338,57 @@
                     },
                     "complete": {
                         "type": "boolean"
+                    },
+                    "replayed": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "planHash": {
+                        "type": "string"
+                    },
+                    "offset": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "nextOffset": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "items": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/ImportAppliedItem"
+                        }
+                    }
+                }
+            },
+            "ImportAppliedItem": {
+                "type": "object",
+                "required": [
+                    "kind",
+                    "sourceId",
+                    "destinationId",
+                    "result",
+                    "reason"
+                ],
+                "properties": {
+                    "kind": {
+                        "type": "string"
+                    },
+                    "sourceId": {
+                        "type": "string"
+                    },
+                    "destinationId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "result": {
+                        "type": "string"
+                    },
+                    "reason": {
+                        "type": "string",
+                        "nullable": true
                     }
                 }
             },
@@ -3595,6 +3646,7 @@
                     "state",
                     "contentHash",
                     "destinationId",
+                    "disposition",
                     "reasons",
                     "preserveOnly"
                 ],
@@ -3614,6 +3666,10 @@
                     "destinationId": {
                         "type": "integer",
                         "format": "int64",
+                        "nullable": true
+                    },
+                    "disposition": {
+                        "type": "string",
                         "nullable": true
                     },
                     "reasons": {
@@ -3719,6 +3775,187 @@
                     },
                     "status": {
                         "type": "string"
+                    }
+                }
+            },
+            "ImportReport": {
+                "type": "object",
+                "required": [
+                    "format",
+                    "source",
+                    "kinds",
+                    "items",
+                    "nextAfterId",
+                    "unresolvedResources",
+                    "sourceInventoryVerified",
+                    "journalsCreated",
+                    "readOnly"
+                ],
+                "properties": {
+                    "format": {
+                        "type": "string"
+                    },
+                    "source": {
+                        "type": "object",
+                        "required": [
+                            "system",
+                            "companyId"
+                        ],
+                        "properties": {
+                            "system": {
+                                "type": "string"
+                            },
+                            "companyId": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "kinds": {
+                        "type": "object",
+                        "required": [
+                            "company",
+                            "contact",
+                            "category",
+                            "account"
+                        ],
+                        "properties": {
+                            "company": {
+                                "$ref": "#/components/schemas/ImportCoverageKind"
+                            },
+                            "contact": {
+                                "$ref": "#/components/schemas/ImportCoverageKind"
+                            },
+                            "category": {
+                                "$ref": "#/components/schemas/ImportCoverageKind"
+                            },
+                            "account": {
+                                "$ref": "#/components/schemas/ImportCoverageKind"
+                            }
+                        }
+                    },
+                    "items": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/ImportReportItem"
+                        }
+                    },
+                    "nextAfterId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "unresolvedResources": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "required": [
+                                "resource",
+                                "state",
+                                "reason"
+                            ],
+                            "properties": {
+                                "resource": {
+                                    "type": "string"
+                                },
+                                "state": {
+                                    "type": "string"
+                                },
+                                "reason": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    },
+                    "sourceInventoryVerified": {
+                        "type": "boolean"
+                    },
+                    "journalsCreated": {
+                        "type": "boolean"
+                    },
+                    "readOnly": {
+                        "type": "boolean"
+                    }
+                }
+            },
+            "ImportReportItem": {
+                "type": "object",
+                "required": [
+                    "kind",
+                    "sourceId",
+                    "destinationId",
+                    "targetPresent",
+                    "active",
+                    "parent",
+                    "ledgerAccount",
+                    "snapshotPresent"
+                ],
+                "properties": {
+                    "kind": {
+                        "type": "string"
+                    },
+                    "sourceId": {
+                        "type": "string"
+                    },
+                    "destinationId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "targetPresent": {
+                        "type": "boolean"
+                    },
+                    "active": {
+                        "type": "boolean",
+                        "nullable": true
+                    },
+                    "parent": {
+                        "type": "object",
+                        "nullable": true,
+                        "required": [
+                            "destinationId",
+                            "sourceId",
+                            "status"
+                        ],
+                        "properties": {
+                            "destinationId": {
+                                "type": "integer",
+                                "format": "int64",
+                                "nullable": true
+                            },
+                            "sourceId": {
+                                "type": "string",
+                                "nullable": true
+                            },
+                            "status": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "ledgerAccount": {
+                        "type": "object",
+                        "nullable": true,
+                        "required": [
+                            "destinationId",
+                            "sourceId",
+                            "status"
+                        ],
+                        "properties": {
+                            "destinationId": {
+                                "type": "integer",
+                                "format": "int64",
+                                "nullable": true
+                            },
+                            "sourceId": {
+                                "type": "string",
+                                "nullable": true
+                            },
+                            "status": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "snapshotPresent": {
+                        "type": "boolean",
+                        "nullable": true
                     }
                 }
             },
@@ -19326,6 +19563,34 @@
                                         "type": "boolean",
                                         "default": false,
                                         "description": "Deliberate confirmation, must be true"
+                                    },
+                                    "planHash": {
+                                        "type": "string",
+                                        "default": "",
+                                        "description": "Optional exact mapping plan hash; enables the bounded, plan-bound batch mode"
+                                    },
+                                    "destinationCompanyId": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "default": 0,
+                                        "description": "Optional destination company bound by the plan (0 for none)"
+                                    },
+                                    "cutoff": {
+                                        "type": "string",
+                                        "default": "",
+                                        "description": "Optional UTC cutoff date bound by the plan (YYYY-MM-DD)"
+                                    },
+                                    "limit": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "default": 0,
+                                        "description": "Optional batch size from 1 to 100 (0 selects the default of 25)"
+                                    },
+                                    "offset": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "default": 0,
+                                        "description": "Zero-based position in the deterministic apply order to resume from"
                                     }
                                 }
                             }
@@ -19356,7 +19621,7 @@
                 ],
                 "responses": {
                     "200": {
-                        "description": "Counts of created and skipped records",
+                        "description": "Counts, per-item results and the next offset",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -19401,7 +19666,7 @@
                         }
                     },
                     "404": {
-                        "description": "Workspace or module not found",
+                        "description": "Workspace, module or destination company not found",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -19411,7 +19676,7 @@
                         }
                     },
                     "409": {
-                        "description": "Import conflict, changed preview or concurrent change",
+                        "description": "Import conflict, changed preview, stale mapping or concurrent change",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -19421,7 +19686,141 @@
                         }
                     },
                     "422": {
-                        "description": "Missing confirmation or invalid export document",
+                        "description": "Missing confirmation, invalid export document or invalid plan binding",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/import-report": {
+            "get": {
+                "operationId": "import-report",
+                "summary": "Report verified source-to-destination identities and relations (read-only)",
+                "tags": [
+                    "import"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "sourceCompanyId",
+                        "in": "query",
+                        "description": "Identifier of the source company",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "sourceSystem",
+                        "in": "query",
+                        "description": "Identifier of the source system",
+                        "schema": {
+                            "type": "string",
+                            "default": "generic"
+                        }
+                    },
+                    {
+                        "name": "afterId",
+                        "in": "query",
+                        "description": "Cursor: only mappings with a greater identifier",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
+                            "default": 0
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Page of up to 100 verified identities and the unresolved resources",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ImportReport"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability imports.read denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace or module not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid source or cursor",
                         "content": {
                             "application/json": {
                                 "schema": {

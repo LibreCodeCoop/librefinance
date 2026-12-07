@@ -354,6 +354,11 @@ function canPreviewRecurrence(row) {
 const evidenceRow = ref(null)
 const evidenceSubjectId = computed(() => evidenceRow.value
   ? String(evidenceRow.value.source) + ':' + String(evidenceRow.value.sourceId) : '')
+// Revoking evidence is a manager/owner capability; operators may only read and link.
+const canRevokeEvidence = computed(() => {
+  const space = (w.spaces?.value || []).find(item => String(item.id) === String(w.activeId.value))
+  return ['owner', 'manager'].includes(space?.role)
+})
 function canLinkEvidence(row) {
   return w.writable.value && /^[A-Za-z0-9][A-Za-z0-9_.-]{0,40}$/.test(String(row.source))
     && /^[A-Za-z0-9][A-Za-z0-9_.-]{0,40}$/.test(String(row.sourceId))
@@ -957,7 +962,7 @@ const currency = row => w.money(row.amountMinor, row)
       <EvidenceLinkPanel v-if="evidenceRow" :key="w.activeId.value + ':' + evidenceSubjectId"
         :space-id="Number(w.activeId.value)" subject-type="movement"
         :subject-id="evidenceSubjectId" :subject-label="evidenceRow.description"
-        :can-link="w.writable.value" :can-revoke="w.writable.value" />
+        :can-link="w.writable.value" :can-revoke="canRevokeEvidence" />
     </NcDialog>
 
     <NcDialog :open="Boolean(recurrenceRow)" size="normal" content-classes="lf-finance-dialog-content"
