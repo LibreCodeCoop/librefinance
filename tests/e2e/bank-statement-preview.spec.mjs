@@ -290,6 +290,41 @@ test('account review compares an explicit statement balance read-only and never 
   expect(await snapshot()).toEqual(before)
 })
 
+test('account review is reachable without movements, drops stale evidence and ignores late file reads', async ({ page }) => {
+  test.setTimeout(120_000)
+  await login(page)
+  await makeSpace(page, 'personal')
+  const spaceId = new URL(page.url()).searchParams.get('spaceId')
+  await page.goto('/index.php/apps/librefinance/?spaceId=' + spaceId + '&view=banking&forceLanguage=en')
+  // A registered bank account with no imported movement can still be chosen.
+  const picker = page.locator('#lf-bank-review-accounts')
+  await expect(picker).toBeVisible()
+  await picker.getByRole('button').first().click()
+  const review = page.locator('#lf-bank-review')
+  await expect(review).toBeVisible()
+  await review.locator('#lf-bank-review-cutoff').fill('2026-11-30')
+  await review.getByRole('button', { name: 'Review balance', exact: true }).click()
+  await expect(page.locator('#lf-bank-review-status')).toHaveText('Unknown')
+  await expect(page.locator('#lf-bank-review-statement')).toHaveText('Unknown')
+
+  // Editing any evidence field hides the result that no longer applies.
+  await review.locator('#lf-bank-review-balance').fill('100')
+  await expect(page.locator('#lf-bank-review-result')).toHaveCount(0)
+
+  // A file read superseded by a newer pick must not attach.
+  await page.evaluate(() => {
+    const original = File.prototype.text
+    File.prototype.text = function () {
+      return new Promise(resolve => setTimeout(() => resolve(original.call(this)), 1500))
+    }
+  })
+  await review.locator('input[type=file]').setInputFiles({ name: 'late.ofx', mimeType: 'application/x-ofx', buffer: Buffer.from('<OFX></OFX>') })
+  await review.locator('input[type=file]').setInputFiles({ name: 'second.ofx', mimeType: 'application/x-ofx', buffer: Buffer.from('<OFX></OFX>') })
+  await expect(review.getByText('second.ofx')).toBeVisible({ timeout: 10_000 })
+  await page.waitForTimeout(1000)
+  await expect(review.getByText('late.ofx')).toHaveCount(0)
+})
+
 test('account statement preview invalidates on a destination account change', async ({ page }) => {
   await login(page)
   await makeSpace(page, 'personal')

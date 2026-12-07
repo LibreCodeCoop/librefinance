@@ -1141,4 +1141,75 @@ $t->checkModule('mixed-currency postings leave the ledger balance unknown', $a, 
     static fn(array $v): bool => $v['status'] === 'unknown' && $v['ledgerBalanceMinor'] === null
         && $v['unresolvedDifferenceMinor'] === null
         && in_array('mixed_currency_postings', $v['unknownReasons'], true));
+// Cross-cutoff matched pairs and bounded pending evidence (synthetic, hand-calculated).
+//   J1 +10000 effective 2026-11-30 matched to a bank row booked 2026-12-01 (+100.00): ledger-only +10000.
+//   J2 +3000 effective 2026-12-01 matched to a bank row booked 2026-11-30 (+30.00): statement-only +3000.
+//   J3 +5000 effective and booked 2026-11-20 and matched: the same-side control stays matched.
+//   Ledger at 2026-11-30 = 10000 + 5000 = 15000; statement = 3000 + 5000 = 8000; difference -7000;
+//   unresolved = -7000 - 3000 + 10000 = 0.
+$stSpace = $t->check('straddle diagnostic create space', $a, 'POST', '/spaces',
+    ['name' => 'Synthetic straddle diagnostic', 'kind' => 'personal', 'currency' => 'BRL'], 201);
+$stBase = '/spaces/' . (int)$stSpace['id'];
+$stCodes = [];
+foreach ($t->check('straddle diagnostic accounts', $a, 'GET', $stBase . '/accounts', null, 200)['accounts'] as $account) {
+    $stCodes[$account['code']] = (int)$account['id'];
+}
+$stBank = $stCodes['1000'];
+$stPost = static fn(string $label, int $amount, string $day): array =>
+    $t->check($label, $a, 'POST', $stBase . '/journals', ['debitId' => $stBank, 'creditId' => $stCodes['4000'],
+        'amountMinor' => $amount, 'date' => $day, 'memo' => 'Synthetic ' . $label,
+        'externalKey' => 'st:' . str_replace(' ', '-', $label) . ':' . $tag], 201);
+$stJ1 = $stPost('journal before cutoff', 10000, '2026-11-30');
+$stJ2 = $stPost('journal after cutoff', 3000, '2026-12-01');
+$stJ3 = $stPost('journal same side', 5000, '2026-11-20');
+$t->checkModule('straddle import rows', $a, $app, 'POST', $stBase . '/imports',
+    ['bankAccountId' => $stBank, 'csv' => "id,date,amount,description\n"
+        . "st-a-$tag,2026-12-01,100.00,Synthetic late row\n"
+        . "st-b-$tag,2026-11-30,30.00,Synthetic early row\n"
+        . "st-c-$tag,2026-11-20,50.00,Synthetic same side\n"], 201,
+    static fn(array $v): bool => $v['imported'] === 3);
+$stRows = [];
+foreach ($t->checkModule('straddle read rows', $a, $app, 'GET', $stBase . '/transactions', null, 200)['transactions'] as $row) {
+    $stRows[$row['external_id']] = $row;
+}
+foreach ([['st-a-', $stJ1], ['st-b-', $stJ2], ['st-c-', $stJ3]] as [$prefix, $journal]) {
+    $t->checkModule('straddle match ' . $prefix, $a, $app, 'POST',
+        $stBase . '/transactions/' . $stRows[$prefix . $tag]['id'] . '/match', ['journalId' => $journal['id']], 200);
+}
+$stPath = $stBase . '/statement-balance';
+$t->checkModule('cross-cutoff matched pairs surface as pending items', $a, $app, 'POST', $stPath,
+    ['bankAccountId' => $stBank, 'cutoff' => '2026-11-30', 'statementBalanceMinor' => 8000,
+        'statementDate' => '2026-11-30', 'periodFrom' => '2026-11-01', 'periodThrough' => '2026-11-30'], 200,
+    static fn(array $v): bool => $v['status'] === 'matched' && $v['ledgerBalanceMinor'] === 15000
+        && $v['differenceMinor'] === -7000 && $v['pendingStatementOnlyMinor'] === 3000
+        && $v['pendingLedgerOnlyMinor'] === 10000 && $v['unresolvedDifferenceMinor'] === 0
+        && count($v['pending']) === 2 && $v['matched']['count'] === 1 && $v['matched']['amountMinor'] === 5000
+        && in_array('bank_transaction_date_mismatch', array_column($v['pending'], 'kind'), true)
+        && in_array((int)$stJ2['id'], array_column($v['pending'], 'journalId'), true)
+        && in_array((int)$stJ1['id'], array_column($v['pending'], 'journalId'), true));
+
+// More pending bank rows than the detail cap: totals stay exact, the list is bounded, the
+// result is unknown (never a difference computed from a truncated list), even without evidence.
+$capSpace = $t->check('cap diagnostic create space', $a, 'POST', '/spaces',
+    ['name' => 'Synthetic cap diagnostic', 'kind' => 'personal', 'currency' => 'BRL'], 201);
+$capBase = '/spaces/' . (int)$capSpace['id'];
+$capBank = 0;
+foreach ($t->check('cap diagnostic accounts', $a, 'GET', $capBase . '/accounts', null, 200)['accounts'] as $account) {
+    if ($account['code'] === '1000') {
+        $capBank = (int)$account['id'];
+    }
+}
+foreach ([0, 300] as $offset) {
+    $capCsv = "id,date,amount,description\n";
+    for ($i = $offset; $i < $offset + 300; ++$i) {
+        $capCsv .= "cap-$i-$tag,2026-11-10,1.00,Synthetic cap row\n";
+    }
+    $t->checkModule('cap diagnostic import batch ' . $offset, $a, $app, 'POST', $capBase . '/imports',
+        ['bankAccountId' => $capBank, 'csv' => $capCsv], 201, static fn(array $v): bool => $v['imported'] === 300);
+}
+$t->checkModule('600 pending rows return bounded detail and exact totals', $a, $app, 'POST', $capBase . '/statement-balance',
+    ['bankAccountId' => $capBank, 'cutoff' => '2026-11-30'], 200,
+    static fn(array $v): bool => $v['status'] === 'unknown' && count($v['pending']) <= 500
+        && $v['pendingStatementOnlyMinor'] === 60000 && $v['unresolvedDifferenceMinor'] === null
+        && in_array('pending_evidence_truncated', $v['unknownReasons'], true));
 $t->finish();

@@ -413,6 +413,7 @@ const reviewing=ref(false)
 const review=ref(null)
 const reviewError=ref('')
 let reviewGeneration=0
+let fileToken=0
 const reviewOfx=ref('')
 const reviewOfxName=ref('')
 const canReview=computed(()=>Number(chosenAccount.value)>0 && Boolean(reviewCutoff.value) && !reviewing.value
@@ -428,10 +429,16 @@ async function pickReviewOfx(files) {
     reviewError.value=t('librefinance', 'The file must not be empty or exceed 256 KiB.')
     return
   }
-  reviewOfx.value=await files[0].text()
-  reviewOfxName.value=files[0].name
+  const token=++fileToken
+  const file=files[0]
+  const text=await file.text()
+  // A newer pick, a removal, or an account/workspace change discards this read.
+  if (token!==fileToken) return
+  reviewOfx.value=text
+  reviewOfxName.value=file.name
 }
 function clearReviewOfx() {
+  ++fileToken
   reviewOfx.value=''
   reviewOfxName.value=''
 }
@@ -471,7 +478,25 @@ function openReviewItem(item) {
   filter.value='pending'
   clearPeriod()
 }
-watch([chosenAccount,activeId],()=>{ ++reviewGeneration; clearReviewOfx(); review.value=null; reviewError.value=''; reviewing.value=false })
+function invalidateReview() {
+  ++reviewGeneration
+  review.value=null
+  reviewError.value=''
+  reviewing.value=false
+}
+// Evidence belongs to one account and workspace: switching either discards it.
+watch([chosenAccount,activeId],()=>{
+  clearReviewOfx()
+  reviewBalance.value=''
+  reviewStatementDate.value=''
+  reviewFrom.value=''
+  reviewThrough.value=''
+  reviewCutoff.value=''
+  invalidateReview()
+})
+// Any edit of the submitted evidence hides a result that no longer applies.
+watch([reviewCutoff,reviewBalance,reviewStatementDate,reviewFrom,reviewThrough,reviewOfx,reviewOfxName],
+  invalidateReview)
 // The embedded toolbar uses the same resolved authority as this dialog.
 defineExpose({ canImport, openImportDialog })
 onMounted(load)
@@ -557,6 +582,12 @@ onBeforeUnmount(() => { ++generation; ++formatPolicySequence })
         </p>
         <NcNoteCard v-if="exportError" id="lf-bank-export-error" type="error" role="alert">{{ exportError }}</NcNoteCard>
       </template>
+      <div v-if="banks.length && !(rows.length || next || hasFilters)" id="lf-bank-review-accounts"
+        class="lf-agenda-filter-content" role="group" :aria-label="t('librefinance', 'Filter by financial account')">
+        <NcButton v-for="choice in bankChoices.filter(option => Number(option.value) > 0)" :key="choice.value"
+          variant="tertiary" :aria-pressed="Number(chosenAccount)===Number(choice.value)"
+          @click="chosenAccount=Number(choice.value)">{{choice.label}}</NcButton>
+      </div>
       <section v-if="Number(chosenAccount)>0" id="lf-bank-review" class="lf-finance-explanation"
         :aria-label="t('librefinance', 'Statement balance review')">
         <h3>{{ t('librefinance', 'Statement balance review') }}</h3>

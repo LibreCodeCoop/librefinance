@@ -671,88 +671,34 @@ final class BankingService {
             ], JSON_THROW_ON_ERROR));
         }
 
-        // Ledger balance: this account's postings only (a transfer contributes
-        // exactly one leg here), by accounting effective date. Postings whose
-        // unit differs from the account currency make the balance unknown.
-        $q = $this->db->getQueryBuilder();
-        $q->selectAlias($q->createFunction('SUM(p.amount_minor)'), 'balance_minor')
-            ->selectAlias($q->createFunction('COUNT(*)'), 'rows_total')
-            ->from('lf_postings', 'p')
-            ->innerJoin('p', 'lf_journals', 'j', 'j.id = p.journal_id')
-            ->where($q->expr()->eq('p.space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
-            ->andWhere($q->expr()->eq('j.space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
-            ->andWhere($q->expr()->eq('p.account_id', $q->createNamedParameter($bankAccountId, IQueryBuilder::PARAM_INT)))
-            ->andWhere($q->expr()->eq('j.status', $q->createNamedParameter('posted')))
-            ->andWhere($q->expr()->lte('j.effective_on', $q->createNamedParameter($cutoff)));
-        $total = $q->executeQuery()->fetchAssociative();
-        $q->andWhere($q->expr()->eq('p.currency', $q->createNamedParameter($currency)));
-        $same = $q->executeQuery()->fetchAssociative();
-        $bookMinor = (int)$total['rows_total'] === (int)$same['rows_total'] ? (int)($same['balance_minor'] ?? 0) : null;
-
-        // Statement-only evidence: imported bank rows not yet matched to a journal.
-        $tq = $this->db->getQueryBuilder();
-        $tq->select('id', 'booking_date', 'amount_minor', 'status', 'source_id')->from('lfb_transactions')
-            ->where($tq->expr()->eq('space_id', $tq->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
-            ->andWhere($tq->expr()->eq('bank_account_id', $tq->createNamedParameter($bankAccountId, IQueryBuilder::PARAM_INT)))
-            ->andWhere($tq->expr()->lte('booking_date', $tq->createNamedParameter($cutoff)))
-            ->orderBy('id', 'ASC');
-        $pending = [];
-        $detail = [];
-        $matchedCount = 0;
-        $matchedMinor = 0;
-        $sourceIds = [];
-        foreach ($tq->executeQuery()->fetchAllAssociative() as $row) {
-            if ($row['source_id'] !== null && count($sourceIds) < 20) {
-                $sourceIds[(string)$row['source_id']] = true;
-            }
-            if ($row['status'] === 'matched') {
-                ++$matchedCount;
-                $matchedMinor += (int)$row['amount_minor'];
-                continue;
-            }
-            $id = 'bank:' . (int)$row['id'];
-            $pending[] = ['id' => $id, 'account_id' => (string)$bankAccountId,
-                'amount_minor' => (int)$row['amount_minor'], 'side' => StatementBalanceDiagnostic::SIDE_STATEMENT_ONLY];
-            $detail[$id] = ['kind' => 'bank_transaction', 'date' => (string)$row['booking_date'],
-                'bankTransactionId' => (int)$row['id'], 'journalId' => null];
-        }
-
-        // Ledger-only evidence: journals inside the statement period not matched
-        // to any bank row. Legs of one journal on this account net together.
         if ($periodFrom === null && isset($evidence['statementPeriod']['from'])) {
             $periodFrom = $evidence['statementPeriod']['from'];
         }
-        if ($periodFrom !== null) {
-            $lq = $this->db->getQueryBuilder();
-            $lq->select('p.journal_id', 'j.effective_on')
-                ->selectAlias($lq->createFunction('SUM(p.amount_minor)'), 'net_minor')
-                ->selectAlias($lq->createFunction('COUNT(*)'), 'legs')
-                ->from('lf_postings', 'p')
-                ->innerJoin('p', 'lf_journals', 'j', 'j.id = p.journal_id')
-                ->leftJoin('p', 'lfb_transactions', 't', 't.matched_journal_id = p.journal_id'
-                    . ' AND t.space_id = p.space_id AND t.bank_account_id = p.account_id')
-                ->where($lq->expr()->eq('p.space_id', $lq->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
-                ->andWhere($lq->expr()->eq('j.space_id', $lq->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
-                ->andWhere($lq->expr()->eq('p.account_id', $lq->createNamedParameter($bankAccountId, IQueryBuilder::PARAM_INT)))
-                ->andWhere($lq->expr()->eq('p.currency', $lq->createNamedParameter($currency)))
-                ->andWhere($lq->expr()->gte('j.effective_on', $lq->createNamedParameter($periodFrom)))
-                ->andWhere($lq->expr()->eq('j.status', $lq->createNamedParameter('posted')))
-                ->andWhere($lq->expr()->lte('j.effective_on', $lq->createNamedParameter($cutoff)))
-                ->andWhere($lq->expr()->isNull('t.id'))
-                ->groupBy('p.journal_id', 'j.effective_on')
-                ->having($lq->expr()->neq($lq->createFunction('SUM(p.amount_minor)'),
-                    $lq->createNamedParameter(0, IQueryBuilder::PARAM_INT)))
-                ->orderBy('p.journal_id', 'ASC')->setMaxResults(501);
-            foreach ($lq->executeQuery()->fetchAllAssociative() as $row) {
-                $id = 'journal:' . (int)$row['journal_id'];
-                $pending[] = ['id' => $id, 'account_id' => (string)$bankAccountId,
-                    'amount_minor' => (int)$row['net_minor'],
-                    'side' => StatementBalanceDiagnostic::SIDE_LEDGER_ONLY,
-                    'transfer_id' => (int)$row['legs'] > 1 ? $id : null];
-                $detail[$id] = ['kind' => 'journal', 'date' => (string)$row['effective_on'],
-                    'bankTransactionId' => null, 'journalId' => (int)$row['journal_id']];
+        $state = null;
+        for ($attempt = 0; $attempt < 3 && $state === null; ++$attempt) {
+            $this->db->beginTransaction();
+            try {
+                $before = $this->statementReadFingerprint($spaceId, $bankAccountId);
+                $candidate = $this->statementLedgerState($spaceId, $bankAccountId, $cutoff, $currency, $periodFrom);
+                $after = $this->statementReadFingerprint($spaceId, $bankAccountId);
+                $this->db->commit();
+            } catch (\Throwable $e) {
+                $this->db->rollBack();
+                throw $e;
+            }
+            if ($before === $after) {
+                $state = $candidate;
             }
         }
+        if ($state === null) {
+            throw new DomainException('statement_state_changed');
+        }
+        $bookMinor = $state['bookMinor'];
+        $pending = $state['pending'];
+        $detail = $state['detail'];
+        $matchedCount = $state['matchedCount'];
+        $matchedMinor = $state['matchedMinor'];
+        $sourceIds = $state['sourceIds'];
 
         $result = StatementBalanceDiagnostic::compare([
             'account_id' => (string)$bankAccountId, 'currency' => $currency, 'precision' => $precision,
@@ -765,6 +711,15 @@ final class BankingService {
         ], $pending);
         if ($bookMinor === null) {
             $result['unknown_reasons'][] = 'mixed_currency_postings';
+        }
+        if ($state['truncated']) {
+            // Never present a complete difference computed from a bounded list:
+            // totals stay exact (SQL aggregates), the detail list is capped.
+            $result['status'] = StatementBalanceDiagnostic::STATUS_UNKNOWN;
+            $result['unknown_reasons'][] = 'pending_evidence_truncated';
+            $result['unresolved_difference_minor'] = null;
+            $result['pending_statement_only_minor'] = $state['statementOnlyMinor'];
+            $result['pending_ledger_only_minor'] = $state['ledgerOnlyMinor'];
         }
 
         $sources = [];
@@ -809,6 +764,174 @@ final class BankingService {
             'periodClosed' => false,
             'adjustment' => null,
             'readOnly' => true,
+        ];
+    }
+
+    /** Cheap change detector for the rows the statement diagnostic reads. */
+    private function statementReadFingerprint(int $spaceId, int $bankAccountId): string {
+        $b = $this->db->getQueryBuilder();
+        $b->selectAlias($b->createFunction('COUNT(*)'), 'n')
+            ->selectAlias($b->createFunction('SUM(id)'), 'ids')
+            ->selectAlias($b->createFunction('SUM(matched_journal_id)'), 'mj')
+            ->from('lfb_transactions')
+            ->where($b->expr()->eq('space_id', $b->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($b->expr()->eq('bank_account_id', $b->createNamedParameter($bankAccountId, IQueryBuilder::PARAM_INT)));
+        $bank = $b->executeQuery()->fetchAssociative();
+        $p = $this->db->getQueryBuilder();
+        $p->selectAlias($p->createFunction('COUNT(*)'), 'n')
+            ->selectAlias($p->createFunction('MAX(id)'), 'last')
+            ->from('lf_postings')
+            ->where($p->expr()->eq('space_id', $p->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($p->expr()->eq('account_id', $p->createNamedParameter($bankAccountId, IQueryBuilder::PARAM_INT)));
+        $post = $p->executeQuery()->fetchAssociative();
+        return implode('|', [(int)$bank['n'], (int)$bank['ids'], (int)$bank['mj'], (int)$post['n'], (int)$post['last']]);
+    }
+
+    /**
+     * Read-only ledger balance and pending evidence of one bank account.
+     * Totals come from SQL aggregates over the full set; only bounded detail
+     * rows are materialized. A bank row counts as matched only when its journal
+     * is posted and effective on or before the cutoff; a journal counts as
+     * matched only when its bank row is booked on or before the cutoff.
+     *
+     * @return array<string,mixed>
+     */
+    private function statementLedgerState(int $spaceId, int $bankAccountId, string $cutoff,
+        string $currency, ?string $periodFrom): array {
+        $cap = 500;
+        $int = IQueryBuilder::PARAM_INT;
+        $q = $this->db->getQueryBuilder();
+        $q->selectAlias($q->createFunction('SUM(p.amount_minor)'), 'balance_minor')
+            ->selectAlias($q->createFunction('COUNT(*)'), 'rows_total')
+            ->from('lf_postings', 'p')
+            ->innerJoin('p', 'lf_journals', 'j', 'j.id = p.journal_id')
+            ->where($q->expr()->eq('p.space_id', $q->createNamedParameter($spaceId, $int)))
+            ->andWhere($q->expr()->eq('j.space_id', $q->createNamedParameter($spaceId, $int)))
+            ->andWhere($q->expr()->eq('p.account_id', $q->createNamedParameter($bankAccountId, $int)))
+            ->andWhere($q->expr()->eq('j.status', $q->createNamedParameter('posted')))
+            ->andWhere($q->expr()->lte('j.effective_on', $q->createNamedParameter($cutoff)));
+        $total = $q->executeQuery()->fetchAssociative();
+        $q->andWhere($q->expr()->eq('p.currency', $q->createNamedParameter($currency)));
+        $same = $q->executeQuery()->fetchAssociative();
+        $bookMinor = (int)$total['rows_total'] === (int)$same['rows_total'] ? (int)($same['balance_minor'] ?? 0) : null;
+
+        $bankBase = function () use ($spaceId, $bankAccountId, $cutoff, $int): IQueryBuilder {
+            $t = $this->db->getQueryBuilder();
+            $t->from('lfb_transactions', 't')
+                ->leftJoin('t', 'lf_journals', 'mj', 'mj.id = t.matched_journal_id AND mj.space_id = t.space_id')
+                ->where($t->expr()->eq('t.space_id', $t->createNamedParameter($spaceId, $int)))
+                ->andWhere($t->expr()->eq('t.bank_account_id', $t->createNamedParameter($bankAccountId, $int)))
+                ->andWhere($t->expr()->lte('t.booking_date', $t->createNamedParameter($cutoff)));
+            return $t;
+        };
+        // Matched: status matched AND journal posted AND effective by the cutoff.
+        $matched = $bankBase();
+        $matched->selectAlias($matched->createFunction('COUNT(*)'), 'n')
+            ->selectAlias($matched->createFunction('SUM(t.amount_minor)'), 'sum_minor')
+            ->andWhere($matched->expr()->eq('t.status', $matched->createNamedParameter('matched')))
+            ->andWhere($matched->expr()->eq('mj.status', $matched->createNamedParameter('posted')))
+            ->andWhere($matched->expr()->lte('mj.effective_on', $matched->createNamedParameter($cutoff)));
+        $m = $matched->executeQuery()->fetchAssociative();
+        $notMatched = static function (IQueryBuilder $t) use ($cutoff): void {
+            $t->andWhere($t->expr()->orX(
+                $t->expr()->neq('t.status', $t->createNamedParameter('matched')),
+                $t->expr()->isNull('mj.id'),
+                $t->expr()->neq('mj.status', $t->createNamedParameter('posted')),
+                $t->expr()->gt('mj.effective_on', $t->createNamedParameter($cutoff)),
+            ));
+        };
+        $agg = $bankBase();
+        $agg->selectAlias($agg->createFunction('COUNT(*)'), 'n')
+            ->selectAlias($agg->createFunction('SUM(t.amount_minor)'), 'sum_minor');
+        $notMatched($agg);
+        $bankAgg = $agg->executeQuery()->fetchAssociative();
+        $statementOnlyCount = (int)$bankAgg['n'];
+        $statementOnlyMinor = (int)($bankAgg['sum_minor'] ?? 0);
+
+        $rows = $bankBase();
+        $rows->select('t.id', 't.booking_date', 't.amount_minor', 't.status', 't.matched_journal_id')
+            ->orderBy('t.id', 'ASC')->setMaxResults($cap + 1);
+        $notMatched($rows);
+        $pending = [];
+        $detail = [];
+        foreach ($rows->executeQuery()->fetchAllAssociative() as $row) {
+            $id = 'bank:' . (int)$row['id'];
+            $mismatch = $row['status'] === 'matched';
+            $pending[] = ['id' => $id, 'account_id' => (string)$bankAccountId,
+                'amount_minor' => (int)$row['amount_minor'], 'side' => StatementBalanceDiagnostic::SIDE_STATEMENT_ONLY];
+            $detail[$id] = ['kind' => $mismatch ? 'bank_transaction_date_mismatch' : 'bank_transaction',
+                'date' => (string)$row['booking_date'], 'bankTransactionId' => (int)$row['id'],
+                'journalId' => $mismatch && $row['matched_journal_id'] !== null ? (int)$row['matched_journal_id'] : null];
+        }
+
+        $src = $bankBase();
+        $src->selectDistinct('t.source_id')->andWhere($src->expr()->isNotNull('t.source_id'))
+            ->orderBy('t.source_id', 'ASC')->setMaxResults(20);
+        $sourceIds = [];
+        foreach ($src->executeQuery()->fetchAllAssociative() as $row) {
+            $sourceIds[(string)$row['source_id']] = true;
+        }
+
+        // Ledger-only: journals in the period whose bank row is absent or booked
+        // after the cutoff. Legs of one journal on this account net together.
+        $ledgerOnlyCount = 0;
+        $ledgerOnlyMinor = 0;
+        if ($periodFrom !== null) {
+            $ledgerBase = function () use ($spaceId, $bankAccountId, $cutoff, $currency, $periodFrom, $int): IQueryBuilder {
+                $lq = $this->db->getQueryBuilder();
+                $lq->select('p.journal_id', 'j.effective_on')
+                    ->selectAlias($lq->createFunction('SUM(p.amount_minor)'), 'net_minor')
+                    ->selectAlias($lq->createFunction('COUNT(*)'), 'legs')
+                    ->from('lf_postings', 'p')
+                    ->innerJoin('p', 'lf_journals', 'j', 'j.id = p.journal_id')
+                    ->leftJoin('p', 'lfb_transactions', 't', 't.matched_journal_id = p.journal_id'
+                        . ' AND t.space_id = p.space_id AND t.bank_account_id = p.account_id'
+                        . ' AND t.booking_date <= ' . $lq->createNamedParameter($cutoff))
+                    ->where($lq->expr()->eq('p.space_id', $lq->createNamedParameter($spaceId, $int)))
+                    ->andWhere($lq->expr()->eq('j.space_id', $lq->createNamedParameter($spaceId, $int)))
+                    ->andWhere($lq->expr()->eq('p.account_id', $lq->createNamedParameter($bankAccountId, $int)))
+                    ->andWhere($lq->expr()->eq('p.currency', $lq->createNamedParameter($currency)))
+                    ->andWhere($lq->expr()->gte('j.effective_on', $lq->createNamedParameter($periodFrom)))
+                    ->andWhere($lq->expr()->eq('j.status', $lq->createNamedParameter('posted')))
+                    ->andWhere($lq->expr()->lte('j.effective_on', $lq->createNamedParameter($cutoff)))
+                    ->andWhere($lq->expr()->isNull('t.id'))
+                    ->groupBy('p.journal_id', 'j.effective_on')
+                    ->having($lq->expr()->neq($lq->createFunction('SUM(p.amount_minor)'),
+                        $lq->createNamedParameter(0, $int)));
+                return $lq;
+            };
+            $sub = $ledgerBase();
+            $outer = $this->db->getQueryBuilder();
+            $outer->selectAlias($outer->createFunction('COUNT(*)'), 'n')
+                ->selectAlias($outer->createFunction('SUM(s.net_minor)'), 'sum_minor')
+                ->from($outer->createFunction('(' . $sub->getSQL() . ')'), 's')
+                ->setParameters($sub->getParameters(), $sub->getParameterTypes());
+            $ledgerAgg = $outer->executeQuery()->fetchAssociative();
+            $ledgerOnlyCount = (int)$ledgerAgg['n'];
+            $ledgerOnlyMinor = (int)($ledgerAgg['sum_minor'] ?? 0);
+
+            $lq = $ledgerBase();
+            $lq->orderBy('p.journal_id', 'ASC')->setMaxResults($cap + 1);
+            foreach ($lq->executeQuery()->fetchAllAssociative() as $row) {
+                $id = 'journal:' . (int)$row['journal_id'];
+                $pending[] = ['id' => $id, 'account_id' => (string)$bankAccountId,
+                    'amount_minor' => (int)$row['net_minor'],
+                    'side' => StatementBalanceDiagnostic::SIDE_LEDGER_ONLY,
+                    'transfer_id' => (int)$row['legs'] > 1 ? $id : null];
+                $detail[$id] = ['kind' => 'journal', 'date' => (string)$row['effective_on'],
+                    'bankTransactionId' => null, 'journalId' => (int)$row['journal_id']];
+            }
+        }
+
+        $truncated = $statementOnlyCount + $ledgerOnlyCount > $cap;
+        if ($truncated) {
+            $pending = array_slice($pending, 0, $cap);
+        }
+        return [
+            'bookMinor' => $bookMinor, 'pending' => $pending, 'detail' => $detail,
+            'matchedCount' => (int)$m['n'], 'matchedMinor' => (int)($m['sum_minor'] ?? 0),
+            'sourceIds' => $sourceIds, 'truncated' => $truncated,
+            'statementOnlyMinor' => $statementOnlyMinor, 'ledgerOnlyMinor' => $ledgerOnlyMinor,
         ];
     }
 

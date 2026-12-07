@@ -129,6 +129,14 @@ uma única perna). Evidências pendentes vêm de `lfb_transactions` pendentes
 (`statement_only`) e de lançamentos do período não conciliados (`ledger_only`).
 Saldo ausente, data do extrato diferente do corte ou cobertura incompleta
 resultam em `unknown` (valores `null`, nunca zero) com `unknownReasons`.
+Uma linha bancária conciliada só conta como conciliada quando o lançamento está
+postado e efetivo até o corte; caso contrário aparece como pendência
+`bank_transaction_date_mismatch` (com `journalId`). Um lançamento cuja linha
+bancária é posterior ao corte permanece `ledger_only`. Totais pendentes vêm de
+agregados SQL; a lista de detalhe é limitada a 500 itens e, se houver mais,
+o resultado é `unknown` com `pending_evidence_truncated`. Todas as leituras
+ocorrem em uma transação com verificação de consistência (nova tentativa e,
+por fim, erro `statement_state_changed`).
 A resposta traz `statementEvidence.sha256` (proveniência por hash, sem
 persistir), `sources`, `matched`, `pending` para detalhamento,
 `certified: false` e `adjustment: null`. Erros: 403, 404 (conta de outro
