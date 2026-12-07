@@ -503,8 +503,14 @@ final class BankingService {
         if ($unpreserved && $requireVerified) {
             throw new DomainException('source_unpreserved');
         }
+        // A selected source must own at least one exported row; otherwise its
+        // hash and version would read as evidence for rows it never supplied.
         if ($correctionSourceId !== null) {
-            $sourceIds[$correctionSourceId] = true;
+            // Unknown or foreign sources stay 404 source_not_found.
+            $this->sourceChain($spaceId, $bankAccountId, $correctionSourceId);
+            if (!isset($sourceIds[$correctionSourceId])) {
+                throw new DomainException('source_not_in_scope');
+            }
         }
         $sources = [];
         foreach (array_keys($sourceIds) as $sourceId) {

@@ -238,6 +238,7 @@
     "Original statement" : "Extrato original",
     "Original preserved" : "Original preservado",
     "Original not preserved" : "Original não preservado",
+    "Original unavailable" : "Original indisponível",
     "Correction" : "Correção",
     "SHA-256 {hash}" : "SHA-256 {hash}",
     "The OFX file is derived from the stored evidence of the selected account and applied period. It is not an original bank statement." : "O arquivo OFX é derivado das evidências armazenadas da conta selecionada e do período aplicado. Não é um extrato bancário original.",

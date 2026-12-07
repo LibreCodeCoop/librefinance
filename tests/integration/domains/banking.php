@@ -802,6 +802,18 @@ $t->record('correction export carries version one and the ORIGINAL hash', $corre
     'HTTP ' . $corrected['code']);
 $t->record('correction and export leave posting and reconciliation unchanged', $srcLedger() === $srcLedgerBefore,
     'exact journals and accounts');
+// A selected source must own an exported row: only the correction owns 2026-11-22.
+$dayQuery = 'bankAccountId=' . $srcBank . '&from=2026-11-22&through=2026-11-22';
+$foreignSelection = $rawExport($a, $dayQuery . '&correctionSourceId=' . $original['sourceId']);
+$t->record('a selected source owning no exported row is refused',
+    $foreignSelection['code'] === 422
+    && json_decode($foreignSelection['body'], true) === ['error' => 'source_not_in_scope'],
+    'HTTP ' . $foreignSelection['code']);
+$ownSelection = $rawExport($a, $dayQuery . '&correctionSourceId=' . $correction['sourceId']);
+$t->record('the control: a source owning the exported row is accepted', $ownSelection['code'] === 200
+    && str_contains($ownSelection['body'], 'source=' . $correction['sourceId'])
+    && !str_contains($ownSelection['body'], 'source=' . $original['sourceId'] . ';')
+    , 'HTTP ' . $ownSelection['code']);
 $unknownCorrection = $rawExport($a, $srcQuery . '&correctionSourceId=srcunknown');
 $t->record('unknown correction source is refused with a stable code',
     $unknownCorrection['code'] === 404 && json_decode($unknownCorrection['body'], true) === ['error' => 'source_not_found'],
@@ -825,6 +837,15 @@ $t->record('disabled bank module denies the export', $disabled['code'] === 403
 $t->check('reactivate bank extension for source space', $a, 'PUT', $sbase . '/modules/' . $app, ['enabled' => true], 200);
 $t->check('grant B viewer in source space', $a, 'POST', $sbase . '/members', ['uid' => $b, 'role' => 'viewer'], 200);
 $viewerExport = $rawExport($b, $srcQuery);
+// Documented decision: with an active link the digest is workspace metadata for any
+// bank.read holder, even one without native access to the Nextcloud file (B never
+// received access to A's file), while the file bytes stay behind the evidence API.
+$viewerList = $t->requestModule($b, $app, 'GET', $sbase . '/transactions');
+$t->record('bank.read viewer without native file access sees the workspace digest metadata only',
+    $viewerList['code'] === 200
+    && in_array($srcHash, array_column($viewerList['body']['sources'], 'sha256'), true)
+    && array_unique(array_column($viewerList['body']['sources'], 'evidenceStatus')) === ['available'],
+    'HTTP ' . $viewerList['code']);
 $t->record('viewer with bank.read may download the derived file', $viewerExport['code'] === 200
     && str_contains($viewerExport['body'], 'not issued by a bank'), 'HTTP ' . $viewerExport['code']);
 $t->checkModule('viewer without import capability cannot preserve a source', $b, $app, 'POST', $sbase . '/imports',

@@ -57,9 +57,8 @@ final class OfxStatementExporter {
         }
         $mark = self::DERIVED_NOTICE;
         $comment = 'derived-by=LibreFinance; not issued by a bank';
-        if (count($sources) > 20) {
-            throw new DomainException('export_too_large');
-        }
+        // No separate source cap: the provenance block is bounded by the
+        // 500-row and MAX_BYTES limits enforced on the finished file below.
         $meta = '';
         foreach ($sources as $source) {
             if (preg_match('/\A[A-Za-z0-9_.:]{1,64}\z/D', (string)($source['sourceId'] ?? '')) !== 1

@@ -539,8 +539,10 @@ onBeforeUnmount(() => { ++generation; ++formatPolicySequence })
             <td><span :class="row.status==='matched'?'lf-state lf-state-good':'lf-state lf-state-warning'">
               {{row.status==='matched'?t('librefinance', 'Reconciled'):t('librefinance', 'Pending')}}</span></td>
             <td class="lf-bank-original" :data-source-status="row.source_status">
-              <span :class="row.source_status==='preserved'?'lf-state lf-state-good':'lf-state lf-state-warning'">
-                {{row.source_status==='preserved'?t('librefinance', 'Original preserved'):t('librefinance', 'Original not preserved')}}</span>
+              <span :class="row.source_status==='preserved' && originalOf(row)?.evidenceStatus!=='unavailable'?'lf-state lf-state-good':'lf-state lf-state-warning'">
+                {{row.source_status!=='preserved'?t('librefinance', 'Original not preserved')
+                  :originalOf(row)?.evidenceStatus==='unavailable'?t('librefinance', 'Original unavailable')
+                  :t('librefinance', 'Original preserved')}}</span>
               <template v-if="originalOf(row)">
                 <span v-if="originalOf(row).kind==='correction'" class="lf-muted"> · {{ t('librefinance', 'Correction') }}</span>
                 <br v-if="originalOf(row).sha256"><small v-if="originalOf(row).sha256" class="lf-muted" :title="originalOf(row).sha256">{{ t('librefinance', 'SHA-256 {hash}', { hash: originalOf(row).sha256.slice(0, 12) + '…' }, { escape: false, sanitize: false }) }}</small>

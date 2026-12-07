@@ -87,6 +87,26 @@ final class OfxStatementExporterTest extends TestCase {
         $this->assertNull($parsed['ledgerBalance']);
     }
 
+    public function testManySourcesAreNotCappedSeparatelyFromTheFileLimits(): void {
+        foreach ([20, 21, 60] as $count) {
+            $sources = [];
+            for ($i = 0; $i < $count; ++$i) {
+                $sources[] = ['sourceId' => 'src' . $i, 'originalSha256' => self::HASH, 'version' => 0];
+            }
+            $file = self::export([], $sources);
+            $this->assertSame($count, substr_count(explode("\n", $file)[2], '; source=src'), (string)$count);
+            $this->assertCount(3, OfxStatementParser::parse($file, 2, 'BRL')['rows']);
+        }
+        // The byte limit still bounds the finished file.
+        $sources = [];
+        for ($i = 0; $i < 1500; ++$i) {
+            $sources[] = ['sourceId' => 'src' . $i, 'originalSha256' => self::HASH, 'version' => 0];
+        }
+        $this->expectException(DomainException::class);
+        $this->expectExceptionMessage('export_too_large');
+        self::export([], $sources);
+    }
+
     public function testMixedScopeIsMarkedUnpreservedNotVerified(): void {
         $file = self::export([], [['sourceId' => 'srcoriginal', 'originalSha256' => self::HASH, 'version' => 0]], true);
         $this->assertStringContainsString('source-status=source_unpreserved', $file);
