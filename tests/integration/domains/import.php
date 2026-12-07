@@ -1886,6 +1886,17 @@ $t->checkModule('parallel apply left no duplicate source mappings', $a, $app, 'G
         return count($keys) === 7 && count(array_unique($keys)) === 7
             && count(array_unique($dest)) === 7;
     });
+$destMapOf = static function (array $report): array {
+    $map = [];
+    foreach ($report['items'] ?? [] as $i) {
+        $map[$i['kind'] . ':' . $i['sourceId']] = (int)$i['destinationId'];
+    }
+    ksort($map);
+    return $map;
+};
+$raceReportBefore = $t->checkModule('identity report before the final replay', $a, $app, 'GET',
+    $base . '/import-report?sourceCompanyId=' . $coP, null, 200,
+    static fn(array $v): bool => count($v['items'] ?? []) === 7);
 $t->checkModule('final sequential replay after the race creates nothing', $a, $app, 'POST',
     $base . '/import', $boundP, 200,
     static fn(array $v): bool => ($v['created'] ?? null) === 0 && ($v['replayed'] ?? null) === 7
@@ -1895,7 +1906,11 @@ $t->checkModule('final sequential replay after the race creates nothing', $a, $a
 $raceReport = $t->checkModule('identity report for the parallel source company', $a, $app,
     'GET', $base . '/import-report?sourceCompanyId=' . $coP, null, 200,
     static fn(array $v): bool => count($v['items'] ?? []) === 7);
+$t->record('replay did not change any source to destination mapping',
+    $destMapOf($raceReportBefore) === $destMapOf($raceReport) && count($destMapOf($raceReport)) === 7,
+    json_encode([$destMapOf($raceReportBefore), $destMapOf($raceReport)]));
 $mappedByKind = [];
+$raceListings = [];
 foreach ($raceReport['items'] as $i) {
     $mappedByKind[$i['kind']][] = (int)$i['destinationId'];
 }
@@ -1903,6 +1918,7 @@ foreach (['company' => ['companies', 1], 'account' => ['accounts', 2],
     'contact' => ['contacts', 2], 'category' => ['categories', 2]] as $kind => [$key, $expected]) {
     $listing = $t->check('native ' . $key . ' after the parallel race', $a, 'GET',
         $base . '/' . $key, null, 200);
+    $raceListings[$key] = $listing;
     $delta = array_values(array_diff($nativeIds($listing, $key), $raceBefore[$key]));
     $mapped = $mappedByKind[$kind] ?? [];
     sort($mapped);
@@ -1911,6 +1927,33 @@ foreach (['company' => ['companies', 1], 'account' => ['accounts', 2],
         && count($nativeIds($listing, $key)) === count($raceBefore[$key]) + $expected,
         'delta ' . implode(',', $delta) . ' mapped ' . implode(',', $mapped));
 }
+// Each reported destination must resolve to its own fixture record, so swapped
+// destinations of two same-kind source records are detected.
+$raceFix = $catalogFor($coP, 'XP');
+$raceDestMap = $destMapOf($raceReport);
+$raceRowOf = static function (string $key, int $id) use ($raceListings): ?array {
+    foreach ($raceListings[$key][$key] ?? [] as $row) {
+        if ((int)$row['id'] === $id) { return $row; }
+    }
+    return null;
+};
+$identityOk = true;
+$identityDetail = [];
+foreach ($raceFix['contacts'] as $fx) {
+    $row = $raceRowOf('contacts', $raceDestMap['contact:' . $fx['sourceId']] ?? -1);
+    $ok = $row !== null && ($row['name'] ?? null) === $fx['name'] && ($row['kind'] ?? null) === $fx['kind'];
+    $identityOk = $identityOk && $ok;
+    $identityDetail[] = $fx['sourceId'] . '=' . ($ok ? 'ok' : 'mismatch');
+}
+foreach ($raceFix['categories'] as $fx) {
+    $row = $raceRowOf('categories', $raceDestMap['category:' . $fx['sourceId']] ?? -1);
+    $ok = $row !== null && ($row['code'] ?? null) === strtoupper(trim($fx['code'])) && ($row['name'] ?? null) === $fx['name']
+        && ($row['kind'] ?? null) === $fx['kind'];
+    $identityOk = $identityOk && $ok;
+    $identityDetail[] = $fx['sourceId'] . '=' . ($ok ? 'ok' : 'mismatch');
+}
+$t->record('parallel race destinations resolve to their own fixture records', $identityOk,
+    implode(',', $identityDetail));
 $changedA = $fixA;
 $changedA['contacts'][0]['name'] = 'Changed after the plan';
 $changedJson = json_encode($changedA, JSON_THROW_ON_ERROR);
@@ -2213,8 +2256,16 @@ try {
 } catch (\Throwable $e) {
     $txThrown = $e;
 }
+$txInjected = false;
+for ($txErr = $txThrown; $txErr !== null; $txErr = $txErr->getPrevious()) {
+    if ($txErr->getMessage() === 'synthetic write-loop interruption') {
+        $txInjected = true;
+        break;
+    }
+}
 $t->record('write-loop failure after the contacts were written aborts the apply',
-    $txThrown !== null, $txThrown === null ? 'no exception' : get_class($txThrown));
+    $txInjected, $txThrown === null ? 'no exception'
+        : get_class($txThrown) . ': ' . $txThrown->getMessage());
 $t->check('rollback left no partial contacts', $a, 'GET', $base . '/contacts', null, 200,
     static fn(array $v): bool => $v === $txContacts);
 $t->check('rollback left accounts unchanged', $a, 'GET', $base . '/accounts', null, 200,
