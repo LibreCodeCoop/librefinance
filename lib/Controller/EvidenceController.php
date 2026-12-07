@@ -182,11 +182,11 @@ final class EvidenceController extends ApiController {
      * @param list<LibreFinanceEvidenceConfirmItem> $items Accepted pairs with the expected-revision token of the preview
      * @return JSONResponse<Http::STATUS_OK, LibreFinanceEvidenceConfirm, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED, LibreFinanceFrameworkMessage|LibreFinanceError, array{}>|JSONResponse<Http::STATUS_FORBIDDEN, LibreFinanceFrameworkMessage|LibreFinanceError, array{}>|JSONResponse<Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
-     * 200: Per-item result; each accepted pair is reported as linked or refused (for example evidence_link_failed); links committed earlier in the batch stay committed, and an exact replay returns linked without a second write
+     * 200: Per-item result; each accepted pair is reported as linked or refused (for example evidence_link_failed); links committed earlier in the batch stay committed, and an exact replay returns linked without a second write only while it still passes the current preflight (a file changed since the first confirmation gives 409 evidence_stale_revision; list the saved references to learn whether a lost first response committed)
      * 401: Authentication required; for JSON clients an unauthenticated request is rejected by the Nextcloud security middleware before the action runs, with the framework's JSON `message` rather than the LibreFinanceError `error` field. An unauthenticated HTML client (Accept: text/html) is redirected to login instead
      * 403: Capability evidence.link denied
      * 404: Workspace or a file not found or not readable; nothing was linked
-     * 409: Stale workspace revision or changed file version (evidence_stale_workspace, evidence_stale_revision); nothing was linked
+     * 409: Stale workspace revision or changed file version (evidence_stale_workspace, evidence_stale_revision), including a change detected before the first write; nothing was linked
      * 422: Invalid request or ambiguous selection
      */
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]

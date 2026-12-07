@@ -18264,7 +18264,7 @@
                 ],
                 "responses": {
                     "200": {
-                        "description": "Per-item result; each accepted pair is reported as linked or refused (for example evidence_link_failed); links committed earlier in the batch stay committed, and an exact replay returns linked without a second write",
+                        "description": "Per-item result; each accepted pair is reported as linked or refused (for example evidence_link_failed); links committed earlier in the batch stay committed, and an exact replay returns linked without a second write only while it still passes the current preflight (a file changed since the first confirmation gives 409 evidence_stale_revision; list the saved references to learn whether a lost first response committed)",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -18333,7 +18333,7 @@
                         }
                     },
                     "409": {
-                        "description": "Stale workspace revision or changed file version (evidence_stale_workspace, evidence_stale_revision); nothing was linked",
+                        "description": "Stale workspace revision or changed file version (evidence_stale_workspace, evidence_stale_revision), including a change detected before the first write; nothing was linked",
                         "content": {
                             "application/json": {
                                 "schema": {

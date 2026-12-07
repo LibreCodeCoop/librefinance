@@ -1308,6 +1308,19 @@ $noBodyPreview=$t->requestWithContentType($a,'POST',$prevApi.'?'
     '{}','application/json');
 $t->record('a JSON preview without body items is refused despite query items',
     $noBodyPreview['code']===422&&($noBodyPreview['body']['error']??'')==='invalid_evidence_reference','HTTP '.$noBodyPreview['code']);
+// Replay limit: an identical confirmation repeated after the file changed fails the current
+// preflight (409) before any idempotent reuse; the original link stays listed, and the redacted
+// or full view never carries a hash the actor may no longer see. The unchanged replay above is the control.
+$changed=$t->davPut($a,'earlier-'.$fileName,'synthetic changed after confirm '.$tag,time());
+$t->record('the confirmed file was modified through native Files',in_array($changed['code'],[200,201,204],true),
+    'HTTP '.$changed['code']);
+$t->check('an identical replay after a file change is refused as stale',$a,'POST',$confApi,
+    ['workspaceRevision'=>$prev['workspaceRevision'],'items'=>[$confirmItem]],409,
+    static fn(array $v):bool=>($v['error']??null)==='evidence_stale_revision');
+$t->record('the stale replay kept the original link listed once',$evCount($bulkSubject)===1,'count '.$evCount($bulkSubject));
+$t->check('the original link keeps its historical hash after the change',$a,'GET',
+    $evApi.'?subjectType=commercial.invoice&subjectId='.rawurlencode($bulkSubject),null,200,
+    static fn(array $v):bool=>count($v['evidence'])===1&&($v['evidence'][0]['sha256']??hash('sha256',$bytes5))===hash('sha256',$bytes5));
 // Evidence is additive: financial records created before it remain intact and readable.
 $t->check('pre-existing financial records are untouched by evidence',$a,'GET',$base.'/companies',null,200,
     static fn(array $v):bool=>count($v['companies']??[])===1&&(int)$v['companies'][0]['id']===$id);

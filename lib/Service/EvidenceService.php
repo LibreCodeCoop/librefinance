@@ -255,7 +255,9 @@ final class EvidenceService {
         }
         // The committed link and its ID are always returned (no retry of a done write), but
         // file ID, version and hash only while the final check still confirms native access.
-        return $accessible && $state === 'active'
+        // The live download grant (as in existingView()/listForSubject()) is applied to every path,
+        // including a reused row, so a share removed after the locked check discloses nothing.
+        return $accessible && $state === 'active' && $this->disclosable($uid, (int)$row['file_id'])
             ? $this->view($row, $status)
             : $this->redacted($row, EvidenceReference::UNAVAILABLE);
     }
@@ -367,6 +369,7 @@ final class EvidenceService {
         // idempotent: an item already linked at the same subject, file, version and hash is
         // returned as linked without writing a second active reference.
         $results = [];
+        $wrote = false;
         foreach ($list as $item) {
             $head = ['fileId' => $item['fileId'], 'subjectType' => $item['subjectType'],
                 'subjectId' => $item['subjectId']];
@@ -384,6 +387,7 @@ final class EvidenceService {
                 } else {
                     $evidence = $this->link($spaceId, $item['fileId'], $item['subjectType'],
                         $item['subjectId'], EvidenceReference::ORIGINAL, null, $item['expectedRevision'], $workspaceRevision);
+                    $wrote = true;
                 }
                 // Linked items carry only the reference; refused items carry only the error code,
                 // so the published schema needs no null-only field.
@@ -394,6 +398,10 @@ final class EvidenceService {
                 $committed = $this->committedOriginal($spaceId, $item, $uid);
                 if ($committed !== null) {
                     $results[] = $head + ['result' => 'linked', 'evidence' => $committed];
+                } elseif ($e instanceof DomainException && !$wrote) {
+                    // A refusal before the first insert keeps the batch all-or-nothing: nothing
+                    // was written, so the whole batch is refused with the typed error.
+                    throw $e;
                 } elseif ($e instanceof DomainException) {
                     $results[] = $head + ['result' => 'refused', 'error' => $e->getMessage()];
                 } else {

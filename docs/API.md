@@ -485,18 +485,26 @@ CSRF permanece ativa); o `download` explícito não exige esse cabeçalho:
   ou hash alterados, 409 `evidence_stale_revision`; `fileId` repetido, 422
   `evidence_ambiguous_selection`. Nesses casos nada é gravado. Cada par aceito
   passa por `link` (mesmas verificações e auditoria) e a resposta 200 traz
-  `results` com `linked` ou `refused` e o código do erro por item. Na segunda
-  etapa cada item grava em transação própria: uma falha após a primeira
-  gravação (incluindo erro inesperado, `evidence_link_failed`, ou versão que
-  mudou nesse intervalo, `evidence_stale_revision`) é reportada apenas no item
-  como `refused` e os vínculos anteriores permanecem; não há compensação. A
-  versão aprovada compara a identidade base (sem o sufixo `-rN`, só de
-  procedência) e o SHA-256 exato. Repetir a mesma confirmação é idempotente: um
-  item já vinculado ao mesmo assunto, arquivo, versão e hash volta como
-  `linked` com a referência existente, sem segunda referência ativa (a
-  verificação é repetida sob bloqueio da linha do espaço, então confirmações
-  concorrentes geram uma só referência; se o papel `evidence.link` se perder
-  nesse intervalo, só o núcleo redigido é devolvido). Em
+  `results` com `linked` ou `refused` e o código do erro por item. Uma recusa
+  de `link` antes da primeira gravação do lote (arquivo trocado ou sem a
+  concessão entre a pré-validação e a gravação, `evidence_stale_revision` ou
+  `file_not_found`) recusa o lote inteiro com o erro tipado e nada é gravado.
+  Na segunda etapa, depois da primeira gravação, cada item grava em transação
+  própria: uma falha (incluindo erro inesperado, `evidence_link_failed`, ou
+  versão que mudou nesse intervalo, `evidence_stale_revision`) é reportada
+  apenas no item como `refused` e os vínculos anteriores permanecem; não há
+  compensação. A versão aprovada compara a identidade base (sem o sufixo
+  `-rN`, só de procedência) e o SHA-256 exato. Repetir a mesma confirmação
+  devolve `linked` com a referência existente, sem segunda referência ativa,
+  somente se ela passar de novo pela pré-validação atual: se o arquivo mudou
+  depois da primeira confirmação, a repetição retorna 409
+  `evidence_stale_revision` e o vínculo original continua listado. Quem perdeu
+  a resposta deve listar as referências salvas (`GET /evidence`) para saber se
+  a primeira requisição gravou. A verificação é repetida sob bloqueio da linha
+  do espaço, então confirmações concorrentes geram uma só referência; se o
+  papel `evidence.link` ou a concessão de download se perder
+  nesse intervalo, só o núcleo redigido é devolvido (sem `fileId`, `versionId`
+  nem `sha256`). Em
   `fileId`, literais JSON integrais exatos (`7.0`, `7e0`) valem o inteiro
   correspondente; `7.5`, `7.00000000000000001`, `1e400` e `0.0` retornam 422
   `invalid_evidence_reference`.
