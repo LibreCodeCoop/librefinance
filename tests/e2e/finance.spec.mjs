@@ -890,6 +890,150 @@ test('plan-bound catalog import applies, replays, rejects stale input and stays 
   await page.screenshot({ path: 'test-results/catalog-import-categories.png', animations: 'disabled' })
 })
 
+test('native migration workflow shows the plan, invalidates stale confirmation, applies once and opens catalog records', async ({ page }) => {
+  test.setTimeout(180_000)
+  await login(page)
+  await makeSpace(page, 'organization')
+  const tag = Date.now().toString(36).toUpperCase()
+  const company = 'ui-plan-' + tag
+  const bundle = {
+    format: 'librefinance.normalized.v1',
+    source: { system: 'generic', companyId: company },
+    company: {
+      sourceId: company, legalName: 'Synthetic UI Plan Ltd', country: 'BR',
+      taxId: null, tradeName: null, municipalRegistration: null, stateRegistration: null,
+    },
+    accounts: [],
+    contacts: [{ sourceId: 'c-1', name: 'Synthetic UI plan customer ' + tag, kind: 'customer', email: null, taxId: null }],
+    categories: [],
+  }
+  await goToView(page, 'Migração de dados')
+  const box = page.getByRole('textbox', { name: 'Ou cole o JSON normalizado' })
+  await box.fill(JSON.stringify(bundle))
+  await page.getByRole('button', { name: 'Validar e pré-visualizar' }).click()
+  const planRegion = page.getByRole('region', { name: 'Plano de mapeamento' })
+  await expect(planRegion).toBeVisible()
+  await expect(planRegion).toContainText('Perfil de origem: generic')
+  await expect(planRegion).toContainText('Data de corte: não definida')
+  await page.screenshot({ path: 'test-results/migration-plan.png', animations: 'disabled' })
+
+  // Stale preview: editing the source clears the plan, confirmation and results.
+  await page.getByText('Confirmo a empresa de destino e autorizo somente os registros', { exact: false }).click()
+  await expect(page.getByRole('checkbox')).toBeChecked()
+  await box.fill(JSON.stringify({ ...bundle, contacts: [] }))
+  await expect(planRegion).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Importar lote validado' })).toHaveCount(0)
+
+  // Changing the cutoff after a valid preview also voids the plan.
+  await box.fill(JSON.stringify(bundle))
+  await page.getByRole('button', { name: 'Validar e pré-visualizar' }).click()
+  await expect(planRegion).toBeVisible()
+  await page.getByLabel('Data de corte (opcional)').fill('2026-01-31')
+  await expect(planRegion).toHaveCount(0)
+  await page.getByRole('button', { name: 'Validar e pré-visualizar' }).click()
+  await expect(planRegion).toContainText('Data de corte: 2026-01-31')
+
+  await page.getByText('Confirmo a empresa de destino e autorizo somente os registros', { exact: false }).click()
+  await page.getByRole('button', { name: 'Importar lote validado' }).click()
+  await expect(page.getByRole('heading', { name: 'Importação concluída' })).toBeVisible()
+  await expect(page.getByRole('table').filter({ hasText: 'Resultado' }).last()).toContainText('c-1')
+  await expect(page.getByText('não prova a equivalência do histórico financeiro', { exact: false })).toBeVisible()
+  await page.screenshot({ path: 'test-results/migration-result.png', animations: 'disabled' })
+
+  // Replay: the same bundle applied again creates nothing new and never errors.
+  await box.fill(JSON.stringify(bundle))
+  await page.getByRole('button', { name: 'Validar e pré-visualizar' }).click()
+  await expect(planRegion).toBeVisible()
+  await page.getByText('Confirmo a empresa de destino e autorizo somente os registros', { exact: false }).click()
+  await page.getByRole('button', { name: 'Importar lote validado' }).click()
+  await expect(page.getByRole('status').filter({ hasText: 'Novos: 0' })).toBeVisible()
+  await expect(page.getByRole('alert')).toHaveCount(0)
+
+  // Native catalog navigation reaches the imported record.
+  await page.getByRole('group', { name: 'Abrir registros importados' })
+    .getByRole('button', { name: 'Contatos', exact: true }).click()
+  await expect(page.getByRole('row').filter({ hasText: 'Synthetic UI plan customer ' + tag })).toBeVisible()
+})
+
+test('migration screen handles server 409, denial, conflicting plan and unknown inventory counts', async ({ page }) => {
+  test.setTimeout(180_000)
+  await login(page)
+  await makeSpace(page, 'organization')
+  const tag = Date.now().toString(36).toUpperCase()
+  const bundle = {
+    format: 'librefinance.normalized.v1',
+    source: { system: 'generic', companyId: 'ui-neg-' + tag },
+    company: {
+      sourceId: 'ui-neg-' + tag, legalName: 'Synthetic UI Negative Ltd', country: 'BR',
+      taxId: null, tradeName: null, municipalRegistration: null, stateRegistration: null,
+    },
+    accounts: [],
+    contacts: [{ sourceId: 'c-1', name: 'Synthetic negative customer ' + tag, kind: 'customer', email: null, taxId: null }],
+    categories: [],
+  }
+  await goToView(page, 'Migração de dados')
+  const box = page.getByRole('textbox', { name: 'Ou cole o JSON normalizado' })
+  const validate = page.getByRole('button', { name: 'Validar e pré-visualizar' })
+  const confirm = () => page.getByText('Confirmo a empresa de destino e autorizo somente os registros', { exact: false }).click()
+  const planRegion = page.getByRole('region', { name: 'Plano de mapeamento' })
+
+  // (b) Conflicting plan: confirmation and apply are hidden (control: ready plan shows them).
+  await box.fill(JSON.stringify(bundle))
+  await validate.click()
+  await expect(page.getByRole('button', { name: 'Importar lote validado' })).toBeVisible()
+  await page.route('**/mapping-plan', async route => {
+    const response = await route.fetch()
+    const plan = await response.json()
+    plan.ready = false
+    plan.counts.conflict = 1
+    plan.records[0].state = 'conflict'
+    await route.fulfill({ response, json: plan })
+  })
+  await box.fill(JSON.stringify({ ...bundle, contacts: [...bundle.contacts] }))
+  await validate.click()
+  await expect(planRegion).toBeVisible()
+  await expect(page.getByText('O plano de mapeamento não está pronto', { exact: false })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Importar lote validado' })).toHaveCount(0)
+  await page.unroute('**/mapping-plan')
+
+  // (e) Server 409 on apply: stale warning, confirmation and results cleared.
+  await box.fill(JSON.stringify(bundle))
+  await validate.click()
+  await confirm()
+  await page.route('**/import', route => route.request().method() === 'POST'
+    ? route.fulfill({ status: 409, json: { error: 'import_mapping_stale' } })
+    : route.continue())
+  await page.getByRole('button', { name: 'Importar lote validado' }).click()
+  await expect(page.getByText('O arquivo, o plano ou o destino mudou', { exact: false })).toBeVisible()
+  await expect(planRegion).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'Importação concluída' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Importar lote validado' })).toHaveCount(0)
+  await page.unroute('**/import')
+
+  // (d) Denied capability: an error alert and no plan or result.
+  await page.route('**/mapping-plan', route => route.fulfill({ status: 403, json: { error: 'permission_denied' } }))
+  await box.fill(JSON.stringify(bundle))
+  await validate.click()
+  await expect(page.getByRole('alert').first()).toBeVisible()
+  await expect(planRegion).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'Importação concluída' })).toHaveCount(0)
+  await page.unroute('**/mapping-plan')
+
+  // (c) Incomplete inventory: unknown counts read "Desconhecido", never zero.
+  await page.getByRole('button', { name: 'Auditoria de cobertura' }).click()
+  await page.route('**/inventory-preview', route => route.fulfill({ json: {
+    source: { system: 'generic', companyId: 'ui-neg-' + tag },
+    summary: {},
+    resources: [{ resource: 'documents', status: 'not_implemented' }],
+  } }))
+  await box.fill(JSON.stringify({ format: 'librefinance.inventory.v1', source: { system: 'generic', companyId: 'ui-neg-' + tag }, counts: {} }))
+  await validate.click()
+  const row = page.getByRole('row', { name: /documents/ })
+  await expect(row).toContainText('Desconhecido')
+  await expect(row).not.toContainText(/\b0\b/)
+  await page.unroute('**/inventory-preview')
+})
+
 test('visual QA: desktop dashboard and native navigation fit a 1280-pixel viewport', async ({ page }) => {
   await login(page)
   await makeSpace(page)

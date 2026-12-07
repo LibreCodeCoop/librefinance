@@ -3,12 +3,13 @@ SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
 SPDX-License-Identifier: AGPL-3.0-or-later
 -->
 <script setup>
-import { computed, inject, onBeforeUnmount, ref } from 'vue'
+import { computed, inject, onBeforeUnmount, ref, watch } from 'vue'
 import { t } from '@nextcloud/l10n'
 import NcButton from '@nextcloud/vue/components/NcButton'
 import NcTextArea from '@nextcloud/vue/components/NcTextArea'
 import NcCheckboxRadioSwitch from '@nextcloud/vue/components/NcCheckboxRadioSwitch'
 import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
+import NcTextField from '@nextcloud/vue/components/NcTextField'
 import NcEmptyContent from '@nextcloud/vue/components/NcEmptyContent'
 import NcIconSvgWrapper from '@nextcloud/vue/components/NcIconSvgWrapper'
 import { mdiFileUploadOutline, mdiCheckCircleOutline, mdiAlertCircleOutline } from '@mdi/js'
@@ -16,7 +17,7 @@ import LfPageHeader from '../components/LfPageHeader.vue'
 import { financeApi, financeError } from '../services/api.js'
 
 const workspace = inject('lfWorkspace')
-const { activeId, manager } = workspace
+const { activeId, manager, companies } = workspace
 const navigate = inject('lfNavigate')
 function backToSettings() {
   navigate('modules')
@@ -51,23 +52,47 @@ const selected = computed(() => kinds.find(item => item.id === step.value))
 const sourceText = ref('')
 const fileName = ref('')
 const preview = ref(null)
+const plan = ref(null)
 const confirmed = ref(false)
 const result = ref(null)
 const coverage = ref(null)
 const error = ref('')
 const busy = ref(false)
 const input = ref(null)
+const destinationCompanyId = ref(0)
+const cutoff = ref('')
+const appliedItems = ref([])
+const resumeOffset = ref(0)
+const stale = ref(false)
+const BATCH = 25
 let generation = 0
+// Any change of file, plan inputs or workspace invalidates the confirmation,
+// the plan binding, and every earlier result.
+function resetOutcome() {
+  preview.value = null
+  plan.value = null
+  result.value = null
+  coverage.value = null
+  confirmed.value = false
+  appliedItems.value = []
+  resumeOffset.value = 0
+  stale.value = false
+  error.value = ''
+}
 function clearInput() {
   ++generation
   fileName.value = ''
   sourceText.value = ''
-  preview.value = null
-  result.value = null
-  coverage.value = null
-  confirmed.value = false
-  error.value = ''
+  destinationCompanyId.value = 0
+  cutoff.value = ''
+  resetOutcome()
 }
+function planInputChanged() {
+  if (busy.value) return
+  ++generation
+  resetOutcome()
+}
+watch([destinationCompanyId, cutoff, activeId], planInputChanged)
 function switchStep(kind) {
   // Navigation while a request is pending would invalidate its generation
   // and leave busy=true forever in the abandoned completion handler.
@@ -80,11 +105,7 @@ async function pickFile(event) {
   if (event.target) event.target.value = ''
   if (!file || busy.value) return
   const token = ++generation
-  preview.value = null
-  result.value = null
-  coverage.value = null
-  confirmed.value = false
-  error.value = ''
+  resetOutcome()
   if (file.size > selected.value.size) {
     error.value = t('librefinance', 'The file exceeds the limit for this import type.')
     return
@@ -102,69 +123,120 @@ async function review() {
   if (!sourceText.value.trim() || busy.value) return
   const token = ++generation
   busy.value = true
-  preview.value = null
-  result.value = null
-  coverage.value = null
-  confirmed.value = false
-  error.value = ''
+  resetOutcome()
   try {
     const body = step.value === 'inventory'
       ? { inventoryJson: sourceText.value }
       : { exportJson: sourceText.value }
     const data = await financeApi('librefinance', activeId.value,
       selected.value.preview, 'POST', body)
-    if (token === generation) preview.value = data
+    if (token !== generation) return
+    if (step.value === 'catalog') {
+      // The read-only mapping plan binds destination, cutoff and source hash.
+      const planned = await financeApi('librefinance', activeId.value,
+        '/mapping-plan', 'POST', {
+          exportJson: sourceText.value,
+          cutoff: cutoff.value,
+          destinationCompanyId: Number(destinationCompanyId.value) || 0,
+          sourceHash: data.previewHash,
+        })
+      if (token !== generation) return
+      plan.value = planned
+    }
+    preview.value = data
   } catch (cause) {
     if (token === generation) error.value = financeError(cause)
   } finally {
     if (token === generation) busy.value = false
   }
 }
+const canApply = computed(() => !!preview.value?.ready && confirmed.value
+  && !!selected.value.apply && (step.value !== 'catalog' || plan.value?.ready === true))
+async function refreshAfterApply(token, origin) {
+  if (step.value === 'catalog') {
+    try {
+      // Catalog imports update accounts, contacts, companies and categories.
+      // Keep the import page mounted so the success evidence remains visible.
+      await workspace.refreshCurrent({ preserveView: true })
+    } catch (refreshFailure) {
+      if (token === generation) error.value =
+        t('librefinance', 'Batch imported; failed to refresh the interface records: {error}', { error: financeError(refreshFailure) }, { escape: false, sanitize: false })
+    }
+    if (token !== generation) return
+  }
+  const route = step.value === 'catalog' ? '/coverage'
+    : step.value === 'movements' ? '/movement-coverage' : '/transfer-coverage'
+  try {
+    const query = '?sourceSystem=' + encodeURIComponent(origin.system)
+      + '&sourceCompanyId=' + encodeURIComponent(origin.companyId)
+    const report = await financeApi('librefinance', activeId.value,
+      route + query)
+    if (token === generation) coverage.value = report
+  } catch (cause) {
+    if (token === generation) error.value =
+      t('librefinance', 'Import completed, but coverage could not be retrieved: {error}', { error: financeError(cause) }, { escape: false, sanitize: false })
+  }
+}
 async function apply() {
-  if (!preview.value?.ready || !confirmed.value || !selected.value.apply || busy.value) return
+  if (!canApply.value || busy.value) return
   const token = ++generation
   busy.value = true
   error.value = ''
+  stale.value = false
+  const origin = preview.value.source
   try {
-    const response = await financeApi('librefinance', activeId.value,
-      selected.value.apply, 'POST', {
-        exportJson: sourceText.value,
-        previewHash: preview.value.previewHash,
-        confirmed: true,
-      })
-    if (token !== generation) return
-    result.value = response
-    const origin = response.source || preview.value.source
+    let response
+    if (step.value === 'catalog') {
+      // Resumable bounded batches bound to the exact plan; replay is idempotent.
+      let created = result.value?.created || 0
+      let skipped = result.value?.skipped || 0
+      let replayed = result.value?.replayed || 0
+      do {
+        response = await financeApi('librefinance', activeId.value,
+          selected.value.apply, 'POST', {
+            exportJson: sourceText.value,
+            previewHash: preview.value.previewHash,
+            planHash: plan.value.planHash,
+            destinationCompanyId: Number(destinationCompanyId.value) || 0,
+            cutoff: cutoff.value,
+            confirmed: true,
+            limit: BATCH,
+            offset: resumeOffset.value,
+          })
+        if (token !== generation) return
+        created += response.created || 0
+        skipped += response.skipped || 0
+        replayed += response.replayed || 0
+        appliedItems.value = [...appliedItems.value, ...(response.items || [])]
+        resumeOffset.value = response.complete ? 0 : Number(response.nextOffset) || 0
+        result.value = { ...response, created, skipped, replayed }
+      } while (!response.complete)
+    } else {
+      response = await financeApi('librefinance', activeId.value,
+        selected.value.apply, 'POST', {
+          exportJson: sourceText.value,
+          previewHash: preview.value.previewHash,
+          confirmed: true,
+        })
+      if (token !== generation) return
+      result.value = response
+    }
     preview.value = null
+    plan.value = null
     confirmed.value = false
     sourceText.value = ''
     fileName.value = ''
-    if (step.value === 'catalog') {
-      try {
-        // Catalog imports update accounts, contacts, companies and categories.
-        // The shared state must be refreshed before opening another view.
-        // Keep the import page mounted so the success evidence remains visible.
-        await workspace.refreshCurrent({ preserveView: true })
-      } catch (refreshFailure) {
-        if (token === generation) error.value =
-          t('librefinance', 'Batch imported; failed to refresh the interface records: {error}', { error: financeError(refreshFailure) }, { escape: false, sanitize: false })
-      }
-      if (token !== generation) return
-    }
-    const route = step.value === 'catalog' ? '/coverage'
-      : step.value === 'movements' ? '/movement-coverage' : '/transfer-coverage'
-    try {
-      const query = '?sourceSystem=' + encodeURIComponent(origin.system)
-        + '&sourceCompanyId=' + encodeURIComponent(origin.companyId)
-      const report = await financeApi('librefinance', activeId.value,
-        route + query)
-      if (token === generation) coverage.value = report
-    } catch (cause) {
-      if (token === generation) error.value =
-        t('librefinance', 'Import completed, but coverage could not be retrieved: {error}', { error: financeError(cause) }, { escape: false, sanitize: false })
-    }
+    await refreshAfterApply(token, response.source || origin)
   } catch (cause) {
-    if (token === generation) error.value = financeError(cause)
+    if (token !== generation) return
+    error.value = financeError(cause)
+    if (cause?.response?.status === 409) {
+      // File, plan or destination changed: confirmation and old results are void.
+      const message = error.value
+      resetOutcome()
+      stale.value = true
+      error.value = message
+    }
   } finally {
     if (token === generation) busy.value = false
   }
@@ -173,13 +245,17 @@ function changed(text) {
   if (busy.value) return
   ++generation
   sourceText.value = text
-  preview.value = null
-  result.value = null
-  coverage.value = null
-  confirmed.value = false
-  error.value = ''
+  resetOutcome()
   fileName.value = ''
 }
+function openCatalog(view) {
+  navigate(view)
+}
+const destinationName = computed(() => {
+  const id = Number(destinationCompanyId.value)
+  const found = (companies?.value || []).find(row => Number(row.id) === id)
+  return found ? (found.legal_name || found.name || ('#' + id)) : ''
+})
 const isInventory = computed(() => step.value === 'inventory')
 const rows = computed(() => isInventory.value
   ? preview.value?.resources || []
@@ -227,6 +303,19 @@ onBeforeUnmount(() => { ++generation })
       <NcTextArea :model-value="sourceText" :label="t('librefinance', 'Or paste the normalized JSON')"
         :placeholder="t('librefinance', 'Paste a batch with the format, source company and authorized data')"
         :disabled="busy" @update:model-value="changed" />
+      <div v-if="step === 'catalog'" class="lf-import-actions">
+        <label class="lf-field">
+          <span>{{ t('librefinance', 'Destination company (optional)') }}</span>
+          <select v-model.number="destinationCompanyId" class="lf-select" :disabled="busy">
+            <option :value="0">{{ t('librefinance', 'None') }}</option>
+            <option v-for="company in (companies || [])" :key="company.id" :value="Number(company.id)">{{ company.legal_name }}</option>
+          </select>
+        </label>
+        <NcTextField v-model="cutoff" type="date" :label="t('librefinance', 'Cutoff date (optional)')" :disabled="busy" />
+      </div>
+      <NcNoteCard v-if="stale" type="warning" role="alert">
+        {{ t('librefinance', 'The file, plan or destination changed. The confirmation and earlier results were cleared; validate again.') }}
+      </NcNoteCard>
       <div class="lf-form-actions">
         <NcButton variant="primary" :disabled="busy||!sourceText.trim()"
           @click="review">{{ t('librefinance', 'Validate and preview') }}</NcButton>
@@ -251,11 +340,11 @@ onBeforeUnmount(() => { ++generation })
       </div>
       <div v-else class="lf-kpis">
         <div class="lf-kpi"><span>{{ t('librefinance', 'Resources examined') }}</span>
-          <strong>{{count.resourcesExamined||0}}</strong></div>
+          <strong>{{count.resourcesExamined ?? t('librefinance', 'Unknown')}}</strong></div>
         <div class="lf-kpi"><span>{{ t('librefinance', 'Unimplemented resources') }}</span>
-          <strong>{{count.resourcesWithUnimplementedImports||0}}</strong></div>
+          <strong>{{count.resourcesWithUnimplementedImports ?? t('librefinance', 'Unknown')}}</strong></div>
         <div class="lf-kpi"><span>{{ t('librefinance', 'Broken references') }}</span>
-          <strong>{{count.brokenSourceMappings||0}}</strong></div>
+          <strong>{{count.brokenSourceMappings ?? t('librefinance', 'Unknown')}}</strong></div>
       </div>
       <NcNoteCard v-if="preview.issues?.length" type="warning" role="alert">
         {{ t('librefinance', 'Conflicts: {count}. Import is blocked until they are resolved.', { count: preview.issues.length }, { escape: false, sanitize: false }) }}
@@ -270,8 +359,8 @@ onBeforeUnmount(() => { ++generation })
             <th>{{ t('librefinance', 'Source ID') }}</th>
             <th>{{ t('librefinance', 'State') }}</th></tr></thead>
         <tbody v-if="isInventory"><tr v-for="item in rows" :key="item.resource">
-          <td>{{item.resource}}</td><td>{{item.sourceCount}}</td>
-          <td>{{item.targetPresent}}</td><td>{{item.missing}}</td>
+          <td>{{item.resource}}</td><td>{{item.sourceCount ?? t('librefinance', 'Unknown')}}</td>
+          <td>{{item.targetPresent ?? t('librefinance', 'Unknown')}}</td><td>{{item.missing ?? t('librefinance', 'Unknown')}}</td>
           <td :data-status="item.status">{{ statusLabels[item.status] || item.status }}</td>
         </tr></tbody>
         <tbody v-else><tr v-for="row in rows" :key="row.kind+':'+row.sourceId">
@@ -279,24 +368,86 @@ onBeforeUnmount(() => { ++generation })
           <td class="lf-code">{{row.sourceId}}</td><td :data-status="row.status">{{ statusLabels[row.status] || row.status }}</td>
         </tr></tbody>
       </table></div>
+      <div v-if="plan" class="lf-import-plan" role="region" :aria-label="t('librefinance', 'Mapping plan')">
+        <h3>{{ t('librefinance', 'Mapping plan') }}</h3>
+        <ul class="lf-muted">
+          <li>{{ t('librefinance', 'Source profile: {system} · Company {company}', { system: plan.source.system, company: plan.source.companyId }, { escape: false, sanitize: false }) }}</li>
+          <li>{{ plan.destination.companyId
+            ? t('librefinance', 'Destination company: {name}', { name: destinationName || ('#' + plan.destination.companyId) }, { escape: false, sanitize: false })
+            : t('librefinance', 'Destination company: none selected') }}</li>
+          <li>{{ plan.cutoff ? t('librefinance', 'Cutoff: {date}', { date: plan.cutoff }, { escape: false, sanitize: false })
+            : t('librefinance', 'Cutoff: not set') }}</li>
+          <li>{{ t('librefinance', 'Mapped: {mapped} · To create: {create} · Conflicts: {conflict} · Missing relations: {missing}', { mapped: plan.counts.mapped, create: plan.counts.create_candidate, conflict: plan.counts.conflict, missing: plan.counts.missing_relation }, { escape: false, sanitize: false }) }}</li>
+        </ul>
+        <div class="lf-table-scroll"><table class="lf-data-table">
+          <caption class="lf-visually-hidden">{{ t('librefinance', 'Mapping state of every source record') }}</caption>
+          <thead><tr><th>{{ t('librefinance', 'Type') }}</th><th>{{ t('librefinance', 'Source ID') }}</th>
+            <th>{{ t('librefinance', 'State') }}</th><th>{{ t('librefinance', 'Details') }}</th></tr></thead>
+          <tbody><tr v-for="row in plan.records" :key="'plan:'+row.kind+':'+row.sourceId">
+            <td>{{ kindLabels[row.kind] || row.kind }}</td>
+            <td class="lf-code">{{row.sourceId}}</td>
+            <td :data-state="row.state">{{row.state}}</td>
+            <td>
+              <span v-if="row.reasons?.length">{{ row.reasons.join(', ') }}</span>
+              <span v-if="row.preserveOnly?.length">{{ t('librefinance', 'Preserved only, not applied: {fields}', { fields: row.preserveOnly.join(', ') }, { escape: false, sanitize: false }) }}</span>
+            </td>
+          </tr></tbody>
+        </table></div>
+        <NcNoteCard v-if="plan.unavailableResources?.length" type="info">
+          {{ t('librefinance', 'Unsupported or unavailable resources are not imported and are not counted as zero:') }}
+          <ul><li v-for="item in plan.unavailableResources" :key="item.resource">{{item.resource}}: {{item.state}} — {{item.reason}}</li></ul>
+        </NcNoteCard>
+        <NcNoteCard type="info">
+          {{ t('librefinance', 'This plan writes nothing. Only the supported catalog scope can be applied, and only with exactly this plan.') }}
+        </NcNoteCard>
+      </div>
       <NcNoteCard v-if="isInventory" type="info">
         {{ t('librefinance', 'Matching counts do not demonstrate equality of amounts, accounting links, fiscal issuance or complete historical coverage.') }}
       </NcNoteCard>
-      <template v-else-if="preview.ready">
-        <NcCheckboxRadioSwitch v-model="confirmed" type="checkbox">
+      <template v-else-if="preview.ready && (step !== 'catalog' || plan?.ready)">
+        <NcCheckboxRadioSwitch v-model="confirmed" type="checkbox" :disabled="busy">
           {{ t('librefinance', 'I confirm the destination company and authorize only the records validated in this preview, leaving journal entries and reconciliations pending.') }}
         </NcCheckboxRadioSwitch>
         <div class="lf-form-actions">
-          <NcButton variant="primary" :disabled="!confirmed||busy" @click="apply">
-            {{ t('librefinance', 'Import validated batch') }}
+          <NcButton variant="primary" :disabled="!canApply||busy" @click="apply">
+            {{ resumeOffset > 0 ? t('librefinance', 'Resume import') : t('librefinance', 'Import validated batch') }}
           </NcButton>
         </div>
       </template>
+      <NcNoteCard v-else-if="step === 'catalog' && plan && !plan.ready" type="warning" role="alert">
+        {{ t('librefinance', 'The mapping plan is not ready: resolve conflicts and missing relations before applying.') }}
+      </NcNoteCard>
     </section>
-    <section v-if="result" class="lf-surface">
-      <h2>{{ t('librefinance', 'Import completed') }}</h2>
+    <section v-if="result" class="lf-surface" aria-labelledby="lf-import-result-title">
+      <h2 id="lf-import-result-title">{{ result.complete === false ? t('librefinance', 'Import in progress') : t('librefinance', 'Import completed') }}</h2>
+      <NcNoteCard v-if="result.complete === false" type="warning" role="status">
+        {{ t('librefinance', 'Applied up to position {offset} of {total}. Retry to resume from the same position; records already applied are not duplicated.', { offset: resumeOffset, total: result.total }, { escape: false, sanitize: false }) }}
+      </NcNoteCard>
       <NcNoteCard type="success" role="status">
         {{ t('librefinance', 'New: {created}. Existing: {skipped}. No movement was posted automatically.', { created: result.created, skipped: result.skipped }, { escape: false, sanitize: false }) }}
+      </NcNoteCard>
+      <div v-if="appliedItems.length" class="lf-table-scroll">
+        <h3>{{ t('librefinance', 'Result per record') }}</h3>
+        <table class="lf-data-table">
+          <thead><tr><th>{{ t('librefinance', 'Type') }}</th><th>{{ t('librefinance', 'Source ID') }}</th>
+            <th>{{ t('librefinance', 'Result') }}</th><th>{{ t('librefinance', 'Reason') }}</th></tr></thead>
+          <tbody><tr v-for="item in appliedItems" :key="item.kind+':'+item.sourceId">
+            <td>{{ kindLabels[item.kind] || item.kind }}</td>
+            <td class="lf-code">{{item.sourceId}}</td>
+            <td :data-result="item.result">{{item.result}}</td>
+            <td>{{item.reason || '—'}}</td>
+          </tr></tbody>
+        </table>
+      </div>
+      <div v-if="result.complete !== false && step === 'catalog'" class="lf-form-actions" role="group"
+        :aria-label="t('librefinance', 'Open imported records')">
+        <NcButton variant="secondary" @click="openCatalog('companies')">{{ t('librefinance', 'Companies') }}</NcButton>
+        <NcButton variant="secondary" @click="openCatalog('accounts')">{{ t('librefinance', 'Accounts') }}</NcButton>
+        <NcButton variant="secondary" @click="openCatalog('contacts')">{{ t('librefinance', 'Contacts') }}</NcButton>
+        <NcButton variant="secondary" @click="openCatalog('categories')">{{ t('librefinance', 'Categories') }}</NcButton>
+      </div>
+      <NcNoteCard v-if="result.complete !== false" type="info">
+        {{ t('librefinance', 'A successful catalog import is not proof of financial-history equivalence: balances, postings and reconciliations are not verified by it.') }}
       </NcNoteCard>
       <div v-if="coverage" class="lf-table-scroll">
         <h3>{{ t('librefinance', 'Destination coverage') }}</h3>
