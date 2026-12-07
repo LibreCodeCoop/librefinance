@@ -167,6 +167,9 @@ final class PaymentWorkflowService {
         $module = $source === 'invoice' ? 'librefinance_invoicing' : 'librefinance_obligations';
         $this->finance->requireModuleCapability($spaceId, $module,
             $source === 'invoice' ? 'invoice.manage' : 'obligations.manage');
+        // Expected journal request, set once derived, so the recovery below
+        // compares the same debit, credit, date and memo as the ledger hash.
+        $expected = null;
         $this->db->beginTransaction();
         try {
             $detail = $source === 'invoice'
@@ -231,6 +234,7 @@ final class PaymentWorkflowService {
             $debit = $bankIn ? $bankId : $counterId;
             $credit = $bankIn ? $counterId : $bankId;
             $memo = mb_substr($description, 0, 255);
+            $expected = [$debit, $credit, $paidOn, $memo];
             $journal = $this->ledger->createJournal($spaceId, $debit, $credit,
                 $amount, $paidOn, $memo, $externalKey);
             $journalId = (int)$journal['id'];
@@ -263,7 +267,7 @@ final class PaymentWorkflowService {
                 'id' => (int)$payment['id'], 'sourceId' => $sourceId];
         } catch (\Throwable $e) {
             $this->db->rollBack();
-            if ($e instanceof DomainException
+            if ($expected !== null && $e instanceof DomainException
                 && in_array($e->getMessage(), ['fiscal_period_closed', 'account_reference_busy'], true)) {
                 // An identical payment may have committed after this request's
                 // replay lookup (and the period closed afterwards). The nested
@@ -271,7 +275,7 @@ final class PaymentWorkflowService {
                 // transaction, so reconcile here, after the outer transaction
                 // is left, from a fresh snapshot: a replay is never denied.
                 $replay = $this->committedPaymentReplay($source, $spaceId, $sourceId,
-                    $bankId, $amount, 'lfpay:' . $key);
+                    $bankId, $amount, 'lfpay:' . $key, $expected);
                 if ($replay !== null) {
                     return $replay;
                 }
@@ -285,21 +289,22 @@ final class PaymentWorkflowService {
      * idempotency key, journal, bank account and amount) and its payment link.
      * Runs with no open transaction; writes nothing.
      *
+     * The ledger owns the exact-request comparison (debit, credit, amount,
+     * date and memo); a key reused for a different request raises
+     * idempotency_conflict instead of replaying.
+     *
+     * @param array{0:int,1:int,2:string,3:string} $expected debit, credit, date, memo
      * @return array<string,int|string|bool>|null
      */
     private function committedPaymentReplay(string $source, int $spaceId, int $sourceId,
-        int $bankId, int $amount, string $externalKey): ?array {
-        $q = $this->db->getQueryBuilder();
-        $q->select('id')->from('lf_journals')
-            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
-            ->andWhere($q->expr()->eq('external_key', $q->createNamedParameter($externalKey)))
-            ->andWhere($q->expr()->eq('status', $q->createNamedParameter('posted')));
-        $journalId = $q->executeQuery()->fetchOne();
-        if ($journalId === false) {
+        int $bankId, int $amount, string $externalKey, array $expected): ?array {
+        $journalId = $this->ledger->committedJournalReplayId($spaceId, $expected[0],
+            $expected[1], $amount, $expected[2], $expected[3], $externalKey);
+        if ($journalId === null) {
             return null;
         }
         $prior = $this->existingLinkedPayment($source, $spaceId, $sourceId,
-            $bankId, (int)$journalId, $amount);
+            $bankId, $journalId, $amount);
         if ($prior === null) {
             return null;
         }

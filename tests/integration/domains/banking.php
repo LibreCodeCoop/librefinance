@@ -403,9 +403,16 @@ if ($snapDb->getDatabaseProvider() !== \OCP\IDBConnection::PLATFORM_SQLITE) {
         && $snapClaims() === 0,
         'snapshot misses the journal, journal_not_found, no lf_journal_claims row',
         ['error' => $invisibleError, 'visible' => $invisibleVisible, 'claims' => $snapClaims()]);
-    [$reversedError] = $snapRun('reversed', 'snap-reversed', '2062-03-04');
+    // The reversal lookup must be exercised, so use a date inside a defined
+    // OPEN period: only the period row is locked (never the workspace row, whose
+    // stale-snapshot update would raise a serialization error on PostgreSQL and
+    // mask the reversal check). Reopen the period closed above first.
+    $t->check('reopen the stale-snapshot period so the reversal lookup is exercised', $a, 'POST',
+        $snapBase . '/fiscal-periods/' . $snapPeriod['id'] . '/reopen',
+        ['expectedRevision' => $snapPeriod['revision'] + 1, 'reason' => 'Synthetic snapshot reopen'], 200);
+    [$reversedError] = $snapRun('reversed', 'snap-reversed', '2061-06-06');
     $t->record('a claim under a stale snapshot for a journal reversed afterwards is not available and leaves no claim row',
-        in_array($reversedError, ['journal_not_available', 'serialization_failure'], true) && $snapClaims() === 0,
+        $reversedError === 'journal_not_available' && $snapClaims() === 0,
         'journal_not_available, no lf_journal_claims row', ['error' => $reversedError, 'claims' => $snapClaims()]);
     [$beforeError, , $beforeVisible, $beforeClaimed] = $snapRun('before', 'snap-before', '2062-03-05');
     $t->record('a claim for a journal committed before the snapshot still succeeds (control)',

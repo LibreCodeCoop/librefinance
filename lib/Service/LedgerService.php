@@ -1625,6 +1625,33 @@ final class LedgerService {
     }
 
     /**
+     * Read-only lookup of an already committed two-leg journal for an
+     * idempotency key, applying the same request_hash comparison as
+     * createJournal (uncategorized, no custom fields or notes). Returns the
+     * journal id on an exact match, null when no journal holds the key, and
+     * throws idempotency_conflict when the key was used for a different
+     * request. Writes nothing; call it with no open transaction.
+     */
+    public function committedJournalReplayId(int $spaceId, int $debitId, int $creditId,
+        int $amountMinor, string $date, string $memo, string $externalKey): ?int {
+        $this->access->requireFinancialCapability($spaceId, 'ledger.post');
+        $existing = $this->findByKey($spaceId, $externalKey);
+        if ($existing === null) {
+            return null;
+        }
+        $currency = $this->spaceCurrency($spaceId);
+        $memo = trim($memo);
+        $hash = hash('sha256', json_encode(
+            [$debitId, $creditId, $amountMinor, $date, $memo, $currency, null], JSON_THROW_ON_ERROR));
+        $legacyHash = hash('sha256', json_encode(
+            [$debitId, $creditId, $amountMinor, $date, $memo, $currency], JSON_THROW_ON_ERROR));
+        if ($existing['request_hash'] !== $hash && $existing['request_hash'] !== $legacyHash) {
+            throw new DomainException('idempotency_conflict');
+        }
+        return (int)$existing['id'];
+    }
+
+    /**
      * Authoritative multi-line journal boundary. Legs use the keys accountId,
      * functionalMinor, kind and, per kind, originalCurrency, originalScale,
      * originalMinor, rateId, reason and evidence (docs/SCHEMA.md). Account
@@ -2087,6 +2114,20 @@ final class LedgerService {
             }
             // Preserve cross-module claims even when the claiming app is disabled.
             $this->claims->assertReversible($spaceId, $journalId);
+            if (!$sqlite) {
+                // Value-identical write that changes no fact. It gives the
+                // original row a newer committed version, so a claimer holding
+                // an older REPEATABLE READ snapshot fails its locking read of
+                // this row instead of missing the new reversal row (PostgreSQL
+                // raises 40001; MariaDB reads the latest row and sees it).
+                $t = $this->db->getQueryBuilder();
+                $t->update('lf_journals')
+                    ->set('status', $t->createNamedParameter('posted'))
+                    ->where($t->expr()->eq('space_id', $t->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                    ->andWhere($t->expr()->eq('id', $t->createNamedParameter($journalId, IQueryBuilder::PARAM_INT)))
+                    ->andWhere($t->expr()->eq('status', $t->createNamedParameter('posted')))
+                    ->executeStatement();
+            }
 
             $q = $this->db->getQueryBuilder();
             $q->select('id')->from('lf_journals')
@@ -2101,6 +2142,12 @@ final class LedgerService {
             }
             if ($reversalPeriodClosed) {
                 throw new DomainException('fiscal_period_closed');
+            }
+            // The day may have rolled over while waiting for locks: the stored
+            // date must be the one whose period was locked and checked. Retry
+            // from a fresh transaction (retryable busy, no database cause).
+            if (date('Y-m-d') !== $reversalDate) {
+                throw new DomainException('account_reference_busy');
             }
 
             $key = 'reverse:' . $journalId;

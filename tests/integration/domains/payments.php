@@ -195,9 +195,146 @@ $t->checkModule('a new payment into the closed period is still denied', $a, $app
     static fn(array $r):bool=>($r['error']??null)==='fiscal_period_closed');
 $t->record('denied new payment changed no journal or balance',
     $heldBefore !== null && $journalCountNow() === $heldBefore[0] && $balancesNow() === $heldBefore[1], 'unchanged');
+// Deterministic recovery coverage. The held-snapshot sequence above can resolve
+// through the ledger's ordinary replay lookup, so it does not prove the
+// post-rollback recovery. LedgerService is final and cannot be decorated; the
+// recovery lookup used by pay() after fiscal_period_closed/account_reference_busy
+// is therefore driven directly (read-only, no transaction). Identical retry
+// replays A; a different counter account or date raises idempotency_conflict.
+$recoverySession = \OC::$server->get(\OCP\IUserSession::class);
+$recoverySession->setUser(\OC::$server->get(\OCP\IUserManager::class)->get($a));
+$recoveryProbe = static function (string $source, int $sourceId, int $bankId, int $amount,
+    string $key, array $expected) use ($id): array {
+    $svc = \OC::$server->get(\OCA\LibreFinance\Service\PaymentWorkflowService::class);
+    $m = new \ReflectionMethod($svc, 'committedPaymentReplay');
+    try {
+        return ['result' => $m->invoke($svc, $source, $id, $sourceId, $bankId, $amount, 'lfpay:' . $key, $expected),
+            'error' => null];
+    } catch (\DomainException $e) {
+        return ['result' => null, 'error' => $e->getMessage()];
+    }
+};
+try {
+    $heldBank = (int)$heldPayment['bankAccountId'];
+    $heldCounter = (int)$heldPayment['counterAccountId'];
+    $heldPaidOn = (string)$heldPayment['paidOn'];
+    // The invoice number is stored upper-cased by InvoiceService::create.
+    $heldMemo = 'Recebimento da venda ' . strtoupper('HLD-' . $tag);
+    $heldKey = (string)$heldPayment['operationKey'];
+    $same = $recoveryProbe('invoice', $heldId, $heldBank, 400, $heldKey, [$heldBank, $heldCounter, $heldPaidOn, $heldMemo]);
+    $t->record('recovery of an identical invoice retry returns the prior journal and payment ids',
+        $same['error'] === null && ($same['result']['replayed'] ?? null) === true
+        && (int)($same['result']['journalId'] ?? 0) === (int)$heldFirst['journalId']
+        && (int)($same['result']['id'] ?? 0) === (int)$heldFirst['id'],
+        'replayed:true with A ids', $same);
+    $otherCounter = $recoveryProbe('invoice', $heldId, $heldBank, 400, $heldKey,
+        [$heldBank, $heldCounter + 1000000, $heldPaidOn, $heldMemo]);
+    $t->record('recovery of an invoice retry with a different counter account is an idempotency conflict',
+        $otherCounter['result'] === null && $otherCounter['error'] === 'idempotency_conflict', 'idempotency_conflict', $otherCounter);
+    $otherDate = $recoveryProbe('invoice', $heldId, $heldBank, 400, $heldKey,
+        [$heldBank, $heldCounter, '2026-01-02' === $heldPaidOn ? '2026-01-03' : '2026-01-02', $heldMemo]);
+    $t->record('recovery of an invoice retry with a different date is an idempotency conflict',
+        $otherDate['result'] === null && $otherDate['error'] === 'idempotency_conflict', 'idempotency_conflict', $otherDate);
+    $absent = $recoveryProbe('invoice', $heldId, $heldBank, 400, 'workflow:absent:' . $tag,
+        [$heldBank, $heldCounter, $heldPaidOn, $heldMemo]);
+    $t->record('recovery without a committed journal finds nothing (original error is kept)',
+        $absent['result'] === null && $absent['error'] === null, 'null', $absent);
+    $t->record('recovery probes changed no journal or balance',
+        $heldBefore !== null && $journalCountNow() === $heldBefore[0] && $balancesNow() === $heldBefore[1], 'unchanged');
+} finally {
+    $recoverySession->setUser(null);
+}
 $heldReopened = $t->check('reopen after the held replay control', $a, 'POST',
     $base.'/fiscal-periods/'.$closePeriod['id'].'/reopen',
     ['expectedRevision'=>$heldClosed['period']['revision'],'reason'=>'Synthetic held reopen'], 200);
+// End-to-end recovery through pay(): B's ledger replay lookup misses the key; a
+// period-guard double (FiscalPeriodService is not final) then lets another
+// connection commit the identical payment A and close the period at the exact
+// point B takes its period lock. B is denied by the lock, rolls back, and the
+// recovery in pay() must return A's ids with no new posting. Removing the
+// recovery catch in PaymentWorkflowService makes this fail with
+// fiscal_period_closed.
+$raceDoc = $t->checkModule('create a synthetic document for the recovery race', $a, $app, 'POST',
+    $base.'/invoices', $baseDoc+['number'=>'RAC-'.$tag,'kind'=>'invoice'], 201);
+$raceId = (int)$raceDoc['id'];
+$t->checkModule('issue the recovery-race document', $a, $app, 'POST', $base.'/invoices/'.$raceId.'/issue', [], 200);
+$racePay = array_replace($payment, ['amountMinor'=>300,'operationKey'=>'workflow:recover:'.$tag]);
+$raceState = ['a'=>null,'closed'=>null,'counts'=>null,'fired'=>0];
+$raceGuard = new class(\OC::$server->get(\OCA\LibreFinance\Service\FiscalPeriodService::class))
+    extends \OCA\LibreFinance\Service\FiscalPeriodService {
+    public ?\Closure $hook = null;
+    public function __construct(private \OCA\LibreFinance\Service\FiscalPeriodService $inner) {}
+    public function assertPostingAllowed(int $spaceId, string $date): void {
+        if ($this->hook !== null) {
+            $hook = $this->hook;
+            $this->hook = null;
+            $hook();
+        }
+        $this->inner->assertPostingAllowed($spaceId, $date);
+    }
+};
+$raceGuard->hook = function () use (&$raceState, $t, $a, $app, $base, $raceId, $racePay, $closePeriod, $heldReopened,
+    $journalCountNow, $balancesNow): void {
+    ++$raceState['fired'];
+    $raceState['a'] = $t->checkModule('another connection commits the identical payment A', $a, $app,
+        'POST', $base.'/invoices/'.$raceId.'/cash-payments', $racePay, 201,
+        static fn(array $r):bool=>($r['replayed']??null)===false);
+    $raceState['closed'] = $t->check('and closes the period before B takes its lock', $a, 'POST',
+        $base.'/fiscal-periods/'.$closePeriod['id'].'/close',
+        ['expectedRevision'=>$heldReopened['period']['revision'],'reason'=>'Synthetic race close'], 200);
+    $raceState['counts'] = [$journalCountNow(), $balancesNow()];
+};
+// SQLite cannot let another process commit while this connection holds an open
+// transaction (single writer, no snapshot gap), so there A commits and the
+// period closes before B starts: B's ledger lookup then replays A directly.
+// Every other engine runs the hook inside B's transaction (recovery path).
+if (\OC::$server->get(\OCP\IDBConnection::class)->getDatabaseProvider() === \OCP\IDBConnection::PLATFORM_SQLITE) {
+    $raceEarly = $raceGuard->hook;
+    $raceGuard->hook = null;
+    $raceEarly();
+}
+$raceSession = \OC::$server->get(\OCP\IUserSession::class);
+$raceSession->setUser(\OC::$server->get(\OCP\IUserManager::class)->get($a));
+$raceResult = null;
+$raceError = null;
+try {
+    $raceWorkflow = new \OCA\LibreFinance\Service\PaymentWorkflowService(
+        \OC::$server->get(\OCA\LibreFinance\PublicAPI\FinanceApi::class),
+        new \OCA\LibreFinance\Service\LedgerService(
+            \OC::$server->get(\OCP\IDBConnection::class),
+            \OC::$server->get(\OCA\LibreFinance\Service\WriteService::class),
+            \OC::$server->get(\OCA\LibreFinance\Service\AccessService::class),
+            \OC::$server->get(\OCA\LibreFinance\Service\JournalClaimService::class),
+            \OC::$server->get(\OCA\LibreFinance\Service\CategoryService::class),
+            \OC::$server->get(\OCA\LibreFinance\Service\CustomFieldService::class),
+            \OC::$server->get(\OCA\LibreFinance\Service\PaymentMethodService::class),
+            \OC::$server->get(\OCA\LibreFinance\Service\AccountReferenceGuard::class),
+            $raceGuard),
+        \OC::$server->get(\OCA\LibreFinance\Domain\Invoicing\InvoiceService::class),
+        \OC::$server->get(\OCA\LibreFinance\Domain\Obligations\ObligationService::class),
+        \OC::$server->get(\OCP\IDBConnection::class),
+        \OC::$server->get(\OCA\LibreFinance\Service\FiscalPeriodService::class));
+    try {
+        $raceResult = $raceWorkflow->forInvoice($id, $raceId, (int)$racePay['bankAccountId'],
+            (int)$racePay['counterAccountId'], 300, (string)$racePay['paidOn'], (string)$racePay['operationKey']);
+    } catch (\Throwable $e) {
+        $raceError = $e instanceof \DomainException ? $e->getMessage() : get_class($e) . ': ' . $e->getMessage();
+    }
+} finally {
+    $raceSession->setUser(null);
+}
+$t->record('the race hook ran exactly once while B held its transaction', $raceState['fired'] === 1, 'fired once', ['fired' => $raceState['fired']]);
+$t->record('B recovers A through pay() after the period closed: replayed with A journal and payment ids',
+    $raceError === null && ($raceResult['replayed'] ?? null) === true && is_array($raceState['a'])
+    && (int)($raceResult['journalId'] ?? 0) === (int)$raceState['a']['journalId']
+    && (int)($raceResult['id'] ?? 0) === (int)$raceState['a']['id'],
+    'replayed:true with A ids', ['error' => $raceError, 'result' => $raceResult]);
+$t->record('recovered replay posted nothing new',
+    $raceState['counts'] !== null && $journalCountNow() === $raceState['counts'][0]
+    && $balancesNow() === $raceState['counts'][1], 'unchanged');
+$raceReopened = $t->check('reopen after the recovery race', $a, 'POST',
+    $base.'/fiscal-periods/'.$closePeriod['id'].'/reopen',
+    ['expectedRevision'=>($raceState['closed']['period']['revision'] ?? 0),'reason'=>'Synthetic race reopen'], 200);
 $t->checkModule('same key cannot post changed amount', $a, $app,
     'POST', $path, array_replace($payment,['amountMinor'=>2501]), 409,
     static fn(array $r):bool=>($r['error']??null)==='idempotency_conflict');
@@ -271,6 +408,40 @@ $t->checkModule('manual bill settlement stores actual bank journal', $a, $oblig,
     static fn(array $r):bool=>
         ($r['settlements'][0]['journal_id']??null)===(int)$partial['journalId']
         && ($r['settlements'][0]['amount_minor']??null)===4000);
+// Obligation recovery: same ledger-owned comparison as the invoice source.
+$obRecoverySession = \OC::$server->get(\OCP\IUserSession::class);
+$obRecoverySession->setUser(\OC::$server->get(\OCP\IUserManager::class)->get($a));
+try {
+    $obSvc = \OC::$server->get(\OCA\LibreFinance\Service\PaymentWorkflowService::class);
+    $obProbe = new \ReflectionMethod($obSvc, 'committedPaymentReplay');
+    // The obligation reference is stored upper-cased by ObligationService.
+    $obMemo = 'Pagamento do compromisso ' . strtoupper('UTILITY-' . $tag);
+    $obRun = static function (array $expected, int $bank) use ($obSvc, $obProbe, $id, $manualId, $tag): array {
+        try {
+            return ['result' => $obProbe->invoke($obSvc, 'obligation', $id, $manualId, $bank, 4000,
+                'lfpay:workflow:utility:' . $tag, $expected), 'error' => null];
+        } catch (\DomainException $e) {
+            return ['result' => null, 'error' => $e->getMessage()];
+        }
+    };
+    $obBank = (int)$chart['1000'];
+    $obCounter = (int)$chart['5000'];
+    $obSame = $obRun([$obCounter, $obBank, $date, $obMemo], $obBank);
+    $t->record('recovery of an identical obligation retry returns the prior journal and settlement',
+        $obSame['error'] === null && ($obSame['result']['replayed'] ?? null) === true
+        && (int)($obSame['result']['journalId'] ?? 0) === (int)$partial['journalId'],
+        'replayed:true with A ids', $obSame);
+    $obOtherCounter = $obRun([$obCounter + 1000000, $obBank, $date, $obMemo], $obBank);
+    $t->record('recovery of an obligation retry with a different counter account is an idempotency conflict',
+        $obOtherCounter['result'] === null && $obOtherCounter['error'] === 'idempotency_conflict',
+        'idempotency_conflict', $obOtherCounter);
+    $obOtherDate = $obRun([$obCounter, $obBank, $date === '2026-01-02' ? '2026-01-03' : '2026-01-02', $obMemo], $obBank);
+    $t->record('recovery of an obligation retry with a different date is an idempotency conflict',
+        $obOtherDate['result'] === null && $obOtherDate['error'] === 'idempotency_conflict',
+        'idempotency_conflict', $obOtherDate);
+} finally {
+    $obRecoverySession->setUser(null);
+}
 $t->check('journal claimed by manual bill cannot be reversed', $a, 'POST',
     $base.'/journals/'.(int)$partial['journalId'].'/reverse', [], 409);
 $t->checkModule('manually paid bill cannot also receive another zero/over payment',
@@ -312,7 +483,7 @@ $existingData=[
 // answers 409 fiscal_period_closed and nothing is linked or posted.
 $linkClosed = $t->check('close the period before linking the existing receipt', $a, 'POST',
     $base.'/fiscal-periods/'.$closePeriod['id'].'/close',
-    ['expectedRevision'=>$heldReopened['period']['revision'],'reason'=>'Synthetic link close'], 200);
+    ['expectedRevision'=>$raceReopened['period']['revision'],'reason'=>'Synthetic link close'], 200);
 $t->checkModule('linking an existing movement into a closed period is denied', $a, $oblig,
     'POST', $existingPath, $existingData, 409,
     static fn(array $r):bool=>($r['error']??null)==='fiscal_period_closed');

@@ -132,7 +132,11 @@ final class JournalClaimService {
     private function concurrentModification(\OCP\DB\Exception $e): \Throwable {
         $driver = $e->getPrevious();
         $code = $driver !== null ? (int)$driver->getCode() : 0;
-        if ($code === 1020 || str_contains($e->getMessage(), 'Record has changed since last read')) {
+        $text = strtolower($e->getMessage() . ' ' . ($driver !== null ? $driver->getMessage() : ''));
+        // PostgreSQL REPEATABLE READ: the journal row has a newer committed
+        // version (a reversal), SQLSTATE 40001.
+        if ($code === 1020 || str_contains($text, 'record has changed since last read')
+            || str_contains($text, 'could not serialize access')) {
             return new DomainException('journal_not_available', previous: $e);
         }
         return $e;
