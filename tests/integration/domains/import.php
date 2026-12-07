@@ -1860,20 +1860,97 @@ $parallelReq = ['user' => $a, 'method' => 'POST', 'path' => $base . '/import',
     'data' => $boundP, 'module' => $app];
 $parallelOk = true;
 $parallelCodes = [];
-for ($round = 0; $round < 2; ++$round) {
-    foreach ($t->parallel($parallelReq, $parallelReq) as $res) {
+$typedConflicts = ['import_concurrent_change', 'import_conflict', 'category_code_conflict',
+    'account_reference_busy', 'import_mapping_stale'];
+$cleanResponse = static fn(array $res): bool => $res['code'] === 200
+    || ($res['code'] === 409 && in_array($res['body']['error'] ?? null, $typedConflicts, true));
+// An overlapped round has an outcome a sequential run cannot produce: a typed 409, or
+// both responses 200 with created > 0 (the second of two sequential applies only replays).
+$overlapped = static fn(array $one, array $two): bool => $one['code'] === 409 || $two['code'] === 409
+    || (($one['code'] === 200 && ($one['body']['created'] ?? 0) > 0)
+        && ($two['code'] === 200 && ($two['body']['created'] ?? 0) > 0));
+$witnessRounds = [];
+[$firstRes, $secondRes] = $t->parallel($parallelReq, $parallelReq);
+foreach ([$firstRes, $secondRes] as $res) {
+    $parallelCodes[] = $res['code'];
+    $parallelOk = $parallelOk && $cleanResponse($res);
+}
+if ($overlapped($firstRes, $secondRes)) { $witnessRounds[] = 0; }
+// Bounded extra rounds, each on a fresh source company with its own plan and preview,
+// until a non-sequential witness has been observed. Identity is verified every round.
+for ($round = 1; $round <= 8 && $witnessRounds === []; ++$round) {
+    $coQ = 'bp-q' . $round . '-' . $tag;
+    $fixQ = $catalogFor($coQ, 'XQ' . $round);
+    $jsonQ = json_encode($fixQ, JSON_THROW_ON_ERROR);
+    $planQ = $t->checkModule('plan for parallel round ' . $round, $a, $app, 'POST',
+        $base . '/mapping-plan', ['exportJson' => $jsonQ], 200,
+        static fn(array $v): bool => ($v['ready'] ?? null) === true && ($v['total'] ?? null) === 7);
+    $prevQ = $t->checkModule('preview for parallel round ' . $round, $a, $app, 'POST',
+        $base . '/preview', ['exportJson' => $jsonQ], 200);
+    $boundQ = ['exportJson' => $jsonQ, 'previewHash' => $prevQ['previewHash'],
+        'planHash' => $planQ['planHash'], 'confirmed' => true, 'limit' => 100];
+    $contactsQBefore = $nativeIds($t->check('contacts before parallel round ' . $round, $a, 'GET',
+        $base . '/contacts', null, 200), 'contacts');
+    $categoriesQBefore = $nativeIds($t->check('categories before parallel round ' . $round, $a,
+        'GET', $base . '/categories', null, 200), 'categories');
+    $reqQ = ['user' => $a, 'method' => 'POST', 'path' => $base . '/import', 'data' => $boundQ,
+        'module' => $app];
+    [$qOne, $qTwo] = $t->parallel($reqQ, $reqQ);
+    foreach ([$qOne, $qTwo] as $res) {
         $parallelCodes[] = $res['code'];
-        $err = $res['body']['error'] ?? null;
-        $parallelOk = $parallelOk && ($res['code'] === 200
-            || ($res['code'] === 409 && in_array($err, ['import_concurrent_change',
-                'import_conflict', 'category_code_conflict', 'account_reference_busy',
-                'import_mapping_stale'], true)));
+        $parallelOk = $parallelOk && $cleanResponse($res);
     }
+    if ($overlapped($qOne, $qTwo)) { $witnessRounds[] = $round; }
+    $replayQ = $t->checkModule('replay after parallel round ' . $round, $a, $app, 'POST',
+        $base . '/import', $boundQ, 200, static fn(array $v): bool =>
+            ($v['complete'] ?? null) === true
+            && ($v['created'] ?? 0) + ($v['replayed'] ?? 0) === 7);
+    $t->checkModule('second replay after parallel round ' . $round . ' creates nothing', $a, $app,
+        'POST', $base . '/import', $boundQ, 200, static fn(array $v): bool =>
+            ($v['created'] ?? null) === 0 && ($v['replayed'] ?? null) === 7);
+    $reportQ = $t->checkModule('identity report after parallel round ' . $round, $a, $app, 'GET',
+        $base . '/import-report?sourceCompanyId=' . $coQ, null, 200);
+    $mapQ = [];
+    $destQ = [];
+    foreach ($reportQ['items'] ?? [] as $i) {
+        $mapQ[$i['kind'] . ':' . $i['sourceId']] = (int)$i['destinationId'];
+        $destQ[] = $i['kind'] . ':' . $i['destinationId'];
+    }
+    $contactsQ = $t->check('contacts after parallel round ' . $round, $a, 'GET',
+        $base . '/contacts', null, 200);
+    $categoriesQ = $t->check('categories after parallel round ' . $round, $a, 'GET',
+        $base . '/categories', null, 200);
+    $contactDelta = array_values(array_diff($nativeIds($contactsQ, 'contacts'), $contactsQBefore));
+    $categoryDelta = array_values(array_diff($nativeIds($categoriesQ, 'categories'),
+        $categoriesQBefore));
+    $mappedContacts = [$mapQ['contact:c-1'] ?? -1, $mapQ['contact:c-2'] ?? -1];
+    $mappedCategories = [$mapQ['category:k-1'] ?? -1, $mapQ['category:k-2'] ?? -1];
+    sort($mappedContacts);
+    sort($mappedCategories);
+    $nameOf = static function (array $listing, string $key, int $id): ?string {
+        foreach ($listing[$key] ?? [] as $row) {
+            if ((int)$row[ 'id'] === $id) { return $row['name'] ?? null; }
+        }
+        return null;
+    };
+    $t->record('parallel round ' . $round . ' mappings are unique, equal the native delta and '
+        . 'resolve to their own fixture records',
+        count($mapQ) === 7 && count(array_unique($destQ)) === 7
+        && $contactDelta === $mappedContacts && $categoryDelta === $mappedCategories
+        && $nameOf($contactsQ, 'contacts', $mapQ['contact:c-1'] ?? -1) === $fixQ['contacts'][0]['name']
+        && $nameOf($contactsQ, 'contacts', $mapQ['contact:c-2'] ?? -1) === $fixQ['contacts'][1]['name']
+        && $nameOf($categoriesQ, 'categories', $mapQ['category:k-1'] ?? -1) === 'Parent XQ' . $round
+        && $nameOf($categoriesQ, 'categories', $mapQ['category:k-2'] ?? -1) === 'Child XQ' . $round,
+        'contacts ' . implode(',', $contactDelta) . ' categories ' . implode(',', $categoryDelta));
+    if ($witnessRounds !== []) { break; }
 }
 $t->record('parallel plan-bound applies are 200 or typed 409 and never 5xx', $parallelOk,
     'codes ' . implode(',', $parallelCodes));
 $t->record('at least one parallel apply succeeded', in_array(200, $parallelCodes, true),
     'codes ' . implode(',', $parallelCodes));
+$t->record('a non-sequential overlap witness was observed in the bounded parallel rounds',
+    $witnessRounds !== [], 'witness rounds ' . implode(',', $witnessRounds)
+    . ' codes ' . implode(',', $parallelCodes));
 $t->checkModule('parallel apply left no duplicate source mappings', $a, $app, 'GET',
     $base . '/import-report?sourceCompanyId=' . $coP, null, 200,
     static function (array $v): bool {
@@ -1952,6 +2029,13 @@ foreach ($raceFix['categories'] as $fx) {
     $identityOk = $identityOk && $ok;
     $identityDetail[] = $fx['sourceId'] . '=' . ($ok ? 'ok' : 'mismatch');
 }
+foreach ($raceFix['accounts'] as $fx) {
+    $row = $raceRowOf('accounts', $raceDestMap['account:' . $fx['sourceId']] ?? -1);
+    $ok = $row !== null && ($row['code'] ?? null) === strtoupper(trim($fx['code']))
+        && ($row['active'] ?? null) === $fx['enabled'];
+    $identityOk = $identityOk && $ok;
+    $identityDetail[] = $fx['sourceId'] . '=' . ($ok ? 'ok' : 'mismatch');
+}
 $t->record('parallel race destinations resolve to their own fixture records', $identityOk,
     implode(',', $identityDetail));
 $changedA = $fixA;
@@ -2027,40 +2111,53 @@ $t->check('native accounts list keeps original archive semantics and no balance'
             && (int)$cash['balance_minor'] === 0;
     });
 $t->check('native categories keep the parent relation', $a, 'GET', $base . '/categories', null,
-    200, static function (array $v) use ($reportA): bool {
+    200, static function (array $v) use ($reportA, $tag): bool {
         $map = [];
         foreach ($reportA['items'] as $i) { if ($i['kind'] === 'category') { $map[$i['sourceId']] = $i['destinationId']; } }
         $rows = [];
         foreach ($v['categories'] as $c) { $rows[(int)$c['id']] = $c; }
         return isset($rows[$map['k-1']], $rows[$map['k-2']])
             && $rows[$map['k-2']]['parent_id'] === $map['k-1']
-            && $rows[$map['k-1']]['parent_id'] === null;
+            && $rows[$map['k-1']]['parent_id'] === null
+            && strtoupper((string)$rows[$map['k-1']]['code']) === strtoupper('XAPA_' . $tag)
+            && strtoupper((string)$rows[$map['k-2']]['code']) === strtoupper('XACH_' . $tag)
+            && $rows[$map['k-1']]['name'] === 'Parent XA' && $rows[$map['k-2']]['name'] === 'Child XA'
+            && $rows[$map['k-1']]['kind'] === 'income' && $rows[$map['k-2']]['kind'] === 'income';
     });
 $t->check('plan-bound apply created no journal entries', $a, 'GET', $base . '/journals',
     null, 200, static fn(array $v): bool => $v === $journalsPre);
 $t->check('native account list matches the identity report ids and archive state', $a, 'GET',
-    $base . '/accounts', null, 200, static function (array $v) use ($reportA): bool {
+    $base . '/accounts', null, 200, static function (array $v) use ($reportA, $tag): bool {
         $rows = [];
         foreach ($v['accounts'] as $acc) { $rows[(int)$acc['id']] = $acc; }
+        $codes = ['a-1' => 'XABK_' . $tag, 'a-2' => 'XACX_' . $tag];
         $seen = 0;
         foreach ($reportA['items'] as $i) {
             if ($i['kind'] !== 'account') { continue; }
             $row = $rows[(int)$i['destinationId']] ?? null;
-            if ($row === null || $row['active'] !== $i['active']) { return false; }
+            if ($row === null || $row['active'] !== $i['active']
+                || strtoupper((string)($row['code'] ?? '')) !== strtoupper($codes[$i['sourceId']] ?? '')) {
+                return false;
+            }
             ++$seen;
         }
         return $seen === 2;
     });
 $t->check('native category list matches the identity report parent relation', $a, 'GET',
-    $base . '/categories', null, 200, static function (array $v) use ($reportA): bool {
+    $base . '/categories', null, 200, static function (array $v) use ($reportA, $fixA): bool {
         $rows = [];
         foreach ($v['categories'] as $c) { $rows[(int)$c['id']] = $c; }
+        $fixById = [];
+        foreach ($fixA['categories'] as $fc) { $fixById[$fc['sourceId']] = $fc; }
         $seen = 0;
         foreach ($reportA['items'] as $i) {
             if ($i['kind'] !== 'category') { continue; }
             $row = $rows[(int)$i['destinationId']] ?? null;
             $parent = $i['parent']['destinationId'] ?? null;
-            if ($row === null || ($row['parent_id'] ?? null) !== $parent) { return false; }
+            $fx = $fixById[$i['sourceId']] ?? null;
+            if ($row === null || $fx === null || ($row['parent_id'] ?? null) !== $parent
+                || ($row['code'] ?? null) !== strtoupper(trim($fx['code']))
+                || ($row['name'] ?? null) !== $fx['name']) { return false; }
             ++$seen;
         }
         return $seen === 2;
@@ -2078,9 +2175,17 @@ $t->check('native contact list holds exactly the reported contacts once', $a, 'G
     });
 $t->check('viewer B granted read-only access for native catalog checks', $a, 'POST',
     $base . '/members', ['uid' => $b, 'role' => 'viewer'], 200);
-foreach (['contacts', 'accounts', 'categories'] as $catalog) {
+$viewerKinds = ['contacts' => 'contact', 'accounts' => 'account', 'categories' => 'category'];
+foreach ($viewerKinds as $catalog => $kind) {
     $t->check('viewer can read native ' . $catalog . ' after import', $b, 'GET',
-        $base . '/' . $catalog, null, 200);
+        $base . '/' . $catalog, null, 200, static function (array $v) use ($reportA, $catalog, $kind): bool {
+            $have = array_map(static fn(array $r): int => (int)$r['id'], $v[$catalog] ?? []);
+            $want = [];
+            foreach ($reportA['items'] as $i) {
+                if ($i['kind'] === $kind) { $want[] = (int)$i['destinationId']; }
+            }
+            return $want !== [] && array_diff($want, $have) === [];
+        });
 }
 $t->check('viewer cannot create a category after import', $b, 'POST', $base . '/categories',
     ['code' => 'VWR_' . $tag, 'name' => 'Viewer denied', 'kind' => 'income'], 403);
@@ -2120,7 +2225,8 @@ $journalsMid = $t->check('journals before the interrupted apply', $a, 'GET', $ba
     null, 200);
 $t->checkModule('apply with a stale conflicting plan is rejected before any write', $a, $app, 'POST',
     $base . '/import', ['exportJson' => $interruptJson, 'previewHash' => $interruptPreview['previewHash'],
-        'planHash' => $interruptPlan['planHash'], 'confirmed' => true, 'limit' => 100], 409);
+        'planHash' => $interruptPlan['planHash'], 'confirmed' => true, 'limit' => 100], 409,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'import_mapping_stale');
 $t->checkModule('no mapping remains after the rolled back batch', $a, $app, 'GET',
     $base . '/import-report?sourceCompanyId=' . $coI, null, 200,
     static fn(array $v): bool => ($v['items'] ?? null) === []);
@@ -2339,12 +2445,15 @@ for ($round = 0; $round < 6; ++$round) {
         ++$raceWins;
         $t->record('race round ' . $round . ' winning apply left the category taken exactly once',
             ($applyRes['body']['created'] ?? null) === 3 && $holdRes['code'] === 409
+            && ($holdRes['body']['error'] ?? null) === 'category_code_conflict'
             && count($raceReportR['items'] ?? []) === 3, 'codes ' . $applyRes['code'] . ','
             . $holdRes['code']);
     } else {
         ++$raceLosses;
         $t->record('race round ' . $round . ' losing apply is a typed 409 and mapped nothing',
             $applyRes['code'] === 409 && $holdRes['code'] === 201
+            && in_array($applyRes['body']['error'] ?? null, ['import_conflict', 'import_preview_changed',
+                'import_mapping_stale', 'account_reference_busy', 'category_code_conflict'], true)
             && ($raceReportR['items'] ?? null) === [], 'codes ' . $applyRes['code'] . ','
             . $holdRes['code']);
         $t->check('race round ' . $round . ' left no partial contacts', $a, 'GET',
