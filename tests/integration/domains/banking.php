@@ -1023,7 +1023,15 @@ $t->checkModule('other workspace account is not found', $a, $app, 'POST', $bsPat
     ['bankAccountId' => $bankId, 'cutoff' => '2026-11-30'], 404);
 $t->checkModule('B denied statement balance of A', $b, $app, 'POST', $bsPath, $bsExplicit, 404);
 // OFX evidence path: the same hand-calculated closing balance 1235.00 at the cutoff.
+// The file lists every statement movement (the three matched rows and the pending fee), as a
+// real statement does; only matches the submitted file covers reduce the ledger-only evidence.
 $bsOfx = '<OFX><STMTRS><CURDEF>BRL</CURDEF><BANKTRANLIST><DTSTART>20261101</DTSTART><DTEND>20261130</DTEND>'
+    . '<STMTTRN><DTPOSTED>20261101</DTPOSTED><TRNAMT>1000.00</TRNAMT><FITID>bs-open-' . $tag . '</FITID>'
+    . '<NAME>Synthetic opening</NAME></STMTTRN>'
+    . '<STMTTRN><DTPOSTED>20261110</DTPOSTED><TRNAMT>300.00</TRNAMT><FITID>bs-in-' . $tag . '</FITID>'
+    . '<NAME>Synthetic income</NAME></STMTTRN>'
+    . '<STMTTRN><DTPOSTED>20261115</DTPOSTED><TRNAMT>-50.00</TRNAMT><FITID>bs-out-' . $tag . '</FITID>'
+    . '<NAME>Synthetic expense</NAME></STMTTRN>'
     . '<STMTTRN><DTPOSTED>20261129</DTPOSTED><TRNAMT>-15.00</TRNAMT><FITID>bs-fee-' . $tag . '</FITID>'
     . '<NAME>Synthetic fee</NAME></STMTTRN></BANKTRANLIST>'
     . '<LEDGERBAL><BALAMT>1235.00</BALAMT><DTASOF>20261130</DTASOF></LEDGERBAL></STMTRS></OFX>';
@@ -1286,10 +1294,21 @@ $fxEvidence = ['cutoff' => '2026-11-30', 'statementDate' => '2026-11-30',
 $vxBank = $vxCodes['1000'];
 $fxPost($vxBase, $vxCodes, 'amount journal', 10000, '2026-11-20');
 $vxPath = $vxBase . '/statement-balance';
-foreach ([12.5, 10000.5, '12.5', '1e2', 'abc', '0x10', ' 100', '+100', '1_000', 9000000000001, 100.0] as $bad) {
+foreach ([12.5, 10000.5, '12.5', '1e2', 'abc', '0x10', ' 100', '+100', '1_000', 9000000000001, 100.0, ''] as $bad) {
     $t->checkModule('fractional, exponent or non-numeric balance is rejected: ' . json_encode($bad), $a, $app, 'POST',
-        $vxPath, $fxEvidence + ['bankAccountId' => $vxBank, 'statementBalanceMinor' => $bad], 422);
+        $vxPath, $fxEvidence + ['bankAccountId' => $vxBank, 'statementBalanceMinor' => $bad], 422,
+        static fn(array $v): bool => $v['error'] === 'invalid_statement_amount');
 }
+// An empty string is a supplied (invalid) balance, not an omitted one, even without a date.
+$t->checkModule('empty string balance without a date is rejected', $a, $app, 'POST', $vxPath,
+    ['bankAccountId' => $vxBank, 'cutoff' => '2026-11-30', 'statementBalanceMinor' => ''], 422,
+    static fn(array $v): bool => $v['error'] === 'invalid_statement_amount');
+$t->checkModule('text zero is accepted evidence', $a, $app, 'POST', $vxPath,
+    $fxEvidence + ['bankAccountId' => $vxBank, 'statementBalanceMinor' => '0'], 200,
+    static fn(array $v): bool => $v['statementBalanceMinor'] === 0);
+$t->checkModule('omitted balance reports the missing reason', $a, $app, 'POST', $vxPath,
+    ['bankAccountId' => $vxBank, 'cutoff' => '2026-11-30'], 200,
+    static fn(array $v): bool => $v['status'] === 'unknown' && in_array('missing_statement_balance', $v['unknownReasons'], true));
 $t->checkModule('integer balance is accepted (control)', $a, $app, 'POST', $vxPath,
     $fxEvidence + ['bankAccountId' => $vxBank, 'statementBalanceMinor' => 10000], 200,
     static fn(array $v): bool => $v['statementBalanceMinor'] === 10000 && $v['ledgerBalanceMinor'] === 10000);
@@ -1437,4 +1456,85 @@ $t->checkModule('ofx after import dedupes by id and amount', $a, $app, 'POST', $
     static fn(array $v): bool => $v['status'] === 'matched' && $v['unresolvedDifferenceMinor'] === 0
         && in_array('bank_transaction', array_column($v['pending'], 'kind'), true)
         && !in_array('statement_movement', array_column($v['pending'], 'kind'), true));
+
+// Running sums are not range-checked: +5e12, +5e12, -5e12 (final +5e12) against statement 5e12, book 0.
+[$rsId, $rsBase, $rsCodes] = $fxSpace('running sums');
+$rsBank = $rsCodes['1000'];
+$fxOfx = static function (array $movements, string $balance): string {
+    $xml = '<OFX><STMTRS><CURDEF>BRL</CURDEF><BANKTRANLIST><DTSTART>20261101</DTSTART><DTEND>20261130</DTEND>';
+    foreach ($movements as [$fitid, $day, $amount]) {
+        $xml .= '<STMTTRN><DTPOSTED>' . $day . '</DTPOSTED><TRNAMT>' . $amount . '</TRNAMT><FITID>' . $fitid
+            . '</FITID><NAME>Synthetic movement</NAME></STMTTRN>';
+    }
+    return $xml . '</BANKTRANLIST><LEDGERBAL><BALAMT>' . $balance . '</BALAMT><DTASOF>20261130</DTASOF></LEDGERBAL></STMTRS></OFX>';
+};
+$t->checkModule('intermediate running sums beyond the bound still match on the final total', $a, $app, 'POST',
+    $rsBase . '/statement-balance', ['bankAccountId' => $rsBank, 'cutoff' => '2026-11-30', 'ofx' => $fxOfx([
+        ["rs-a-$tag", '20261105', '50000000000.00'], ["rs-b-$tag", '20261106', '50000000000.00'],
+        ["rs-c-$tag", '20261107', '-50000000000.00']], '50000000000.00')], 200,
+    static fn(array $v): bool => $v['status'] === 'matched' && $v['differenceMinor'] === 5000000000000
+        && $v['pendingStatementOnlyMinor'] === 5000000000000 && $v['unresolvedDifferenceMinor'] === 0);
+$t->checkModule('a genuinely out-of-range final total is bounded unknown (control)', $a, $app, 'POST',
+    $rsBase . '/statement-balance', ['bankAccountId' => $rsBank, 'cutoff' => '2026-11-30', 'ofx' => $fxOfx([
+        ["rs-d-$tag", '20261105', '50000000000.00'], ["rs-e-$tag", '20261106', '50000000000.00']], '0.00')], 200,
+    static fn(array $v): bool => $v['status'] === 'unknown' && $v['unresolvedDifferenceMinor'] === null
+        && in_array('pending_totals_out_of_range', $v['unknownReasons'], true));
+
+// Oversized journal nets that offset each other, with a period and no checkpoint: bounded unknown.
+[$ojId, $ojBase, $ojCodes] = $fxSpace('oversized nets');
+$ojBank = $ojCodes['1000'];
+$ojA = $fxPost($ojBase, $ojCodes, 'oversized net a', 100, '2026-11-10');
+$fxLegs($ojId, (int)$ojA['id'], $ojBank, $ojCodes['4000'], 9000000000000);
+$ojB = $t->check('oversized net b', $a, 'POST', $ojBase . '/journals',
+    ['debitId' => $ojCodes['5000'], 'creditId' => $ojBank, 'amountMinor' => 100, 'date' => '2026-11-11',
+        'memo' => 'Synthetic oversized b', 'externalKey' => 'fx:oj-b:' . $tag], 201);
+$fxLegs($ojId, (int)$ojB['id'], $ojBank, $ojCodes['5000'], -9000000000000);
+$t->checkModule('oversized offsetting journal nets without a checkpoint are unknown, not 422', $a, $app, 'POST',
+    $ojBase . '/statement-balance',
+    ['bankAccountId' => $ojBank, 'cutoff' => '2026-11-30', 'periodFrom' => '2026-11-01', 'periodThrough' => '2026-11-30'], 200,
+    static fn(array $v): bool => $v['status'] === 'unknown' && $v['differenceMinor'] === null
+        && $v['unresolvedDifferenceMinor'] === null
+        && in_array('missing_statement_balance', $v['unknownReasons'], true)
+        && in_array('difference_out_of_range', $v['unknownReasons'], true));
+$t->checkModule('an invalid checkpoint amount still fails with 422', $a, $app, 'POST', $ojBase . '/statement-balance',
+    $fxEvidence + ['bankAccountId' => $ojBank, 'statementBalanceMinor' => 9000000000001], 422,
+    static fn(array $v): bool => $v['error'] === 'invalid_statement_amount');
+
+// OFX coverage: only matches the submitted file covers reduce ledger-only and count as matched.
+[$ocId, $ocBase, $ocCodes] = $fxSpace('ofx coverage');
+$ocBank = $ocCodes['1000'];
+$ocJournal = $fxPost($ocBase, $ocCodes, 'ofx coverage journal', 10000, '2026-11-20');
+$t->checkModule('ofx coverage import', $a, $app, 'POST', $ocBase . '/imports',
+    ['bankAccountId' => $ocBank, 'csv' => "id,date,amount,description\noc-1-$tag,2026-11-20,100.00,Synthetic covered\n"], 201);
+$ocRow = $t->checkModule('ofx coverage rows', $a, $app, 'GET', $ocBase . '/transactions', null, 200)['transactions'][0];
+$t->checkModule('ofx coverage match', $a, $app, 'POST', $ocBase . '/transactions/' . $ocRow['id'] . '/match',
+    ['journalId' => $ocJournal['id']], 200);
+$t->checkModule('a matched row absent from the file does not cover the journal', $a, $app, 'POST', $ocBase . '/statement-balance',
+    ['bankAccountId' => $ocBank, 'cutoff' => '2026-11-30', 'ofx' => $fxOfx([["oc-other-$tag", '20261121', '1.00']], '1.00')], 200,
+    static fn(array $v): bool => $v['pendingLedgerOnlyMinor'] === 10000 && $v['matched']['count'] === 0
+        && $v['matched']['amountMinor'] === 0 && $v['pendingStatementOnlyMinor'] === 100
+        && $v['status'] === 'matched' && $v['unresolvedDifferenceMinor'] === 0);
+$t->checkModule('the same OFX including the movement nets it as matched (control)', $a, $app, 'POST', $ocBase . '/statement-balance',
+    ['bankAccountId' => $ocBank, 'cutoff' => '2026-11-30', 'ofx' => $fxOfx(
+        [["oc-1-$tag", '20261120', '100.00'], ["oc-other-$tag", '20261121', '1.00']], '101.00')], 200,
+    static fn(array $v): bool => $v['pendingLedgerOnlyMinor'] === 0 && $v['matched']['count'] === 1
+        && $v['matched']['amountMinor'] === 10000 && $v['status'] === 'matched' && $v['unresolvedDifferenceMinor'] === 0);
+$t->checkModule('a request without OFX keeps the stored-evidence totals', $a, $app, 'POST', $ocBase . '/statement-balance',
+    $fxEvidence + ['bankAccountId' => $ocBank, 'statementBalanceMinor' => 10000], 200,
+    static fn(array $v): bool => $v['matched']['count'] === 1 && $v['pendingLedgerOnlyMinor'] === 0);
+
+// A stored match booked after the cutoff is not suppressed on the OFX side (same cutoff rule as the ledger side).
+[$lcId, $lcBase, $lcCodes] = $fxSpace('late booking');
+$lcBank = $lcCodes['1000'];
+$lcJournal = $fxPost($lcBase, $lcCodes, 'late booking journal', 10000, '2026-11-20');
+$t->checkModule('late booking import', $a, $app, 'POST', $lcBase . '/imports',
+    ['bankAccountId' => $lcBank, 'csv' => "id,date,amount,description\nlc-1-$tag,2026-12-01,100.00,Synthetic late booked\n"], 201);
+$lcRow = $t->checkModule('late booking rows', $a, $app, 'GET', $lcBase . '/transactions', null, 200)['transactions'][0];
+$t->checkModule('late booking match', $a, $app, 'POST', $lcBase . '/transactions/' . $lcRow['id'] . '/match',
+    ['journalId' => $lcJournal['id']], 200);
+$t->checkModule('a late-booked stored match stays statement-only and offsets the ledger-only journal', $a, $app, 'POST',
+    $lcBase . '/statement-balance', ['bankAccountId' => $lcBank, 'cutoff' => '2026-11-30',
+        'ofx' => $fxOfx([["lc-1-$tag", '20261120', '100.00']], '100.00')], 200,
+    static fn(array $v): bool => $v['status'] === 'matched' && $v['unresolvedDifferenceMinor'] === 0
+        && $v['pendingStatementOnlyMinor'] === 10000 && $v['pendingLedgerOnlyMinor'] === 10000);
 $t->finish();

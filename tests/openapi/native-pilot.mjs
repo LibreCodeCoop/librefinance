@@ -421,6 +421,23 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     for (const field of ['ofx', 'statementBalanceMinor', 'statementDate', 'periodFrom', 'periodThrough']) {
       assert(request.properties[field] && !request.required.includes(field), 'statement-balance optional ' + field)
     }
+    // OpenAPI 3.0.3: nullable only counts beside a type, so explicit null, 0 and "0"
+    // must each be admitted by a typed schema (or a typed oneOf/anyOf branch).
+    const admits = (schema, kind) => {
+      const branches = schema.oneOf ?? schema.anyOf
+      if (branches) return branches.some(branch => admits(branch, kind))
+      if (kind === 'null') return schema.nullable === true && typeof schema.type === 'string'
+      return schema.type === kind
+    }
+    const balance = request.properties.statementBalanceMinor
+    assert(admits(balance, 'null'), 'statementBalanceMinor admits explicit null')
+    assert(admits(balance, 'integer'), 'statementBalanceMinor admits integer 0')
+    assert(!balance.required, 'statementBalanceMinor omission stays valid')
+    // The extractor cannot express int|string|null with a typed null branch; the
+    // contract is integer|null. Canonical text is a runtime leniency (form bodies).
+    assert.equal(admits({ nullable: true, oneOf: [{ type: 'integer' }, { type: 'string' }] }, 'null'), false,
+      'a typeless nullable wrapper is not accepted as null-admitting')
+    assert.equal(admits({ oneOf: [{ type: 'integer', nullable: true }, { type: 'string' }] }, 'null'), true)
     const result = operation.responses['200'].content['application/json'].schema
     for (const field of ['statementBalanceMinor', 'ledgerBalanceMinor', 'unresolvedDifferenceMinor']) {
       assert(result.properties[field] && result.required.includes(field), 'statement-balance ' + field)

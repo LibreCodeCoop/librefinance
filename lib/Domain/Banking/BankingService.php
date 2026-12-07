@@ -724,16 +724,23 @@ final class BankingService {
         try {
             $result = StatementBalanceDiagnostic::compare($statementIn, $bookIn($bookForCompare), $bounded ? [] : $pending);
         } catch (DomainException $e) {
-            $statementMinor = $evidence['ledgerBalance']['amount_minor'] ?? null;
-            if ($e->getMessage() !== 'invalid_statement_amount' || $bookForCompare === null
-                || !is_int($statementMinor)) {
+            // An invalid statement amount itself is invalid input.
+            foreach (['ledgerBalance', 'availableBalance'] as $key) {
+                $given = $evidence[$key]['amount_minor'] ?? null;
+                if (!is_int($given) && $given !== null || is_int($given) && abs($given) > self::MAX_MINOR) {
+                    throw $e;
+                }
+            }
+            if ($e->getMessage() !== 'invalid_statement_amount') {
                 throw $e;
             }
-            // Two individually valid amounts whose difference (or the pending
-            // arithmetic) leaves the exact range: bounded unknown, not a 422.
-            // An invalid statement amount itself still fails here again.
+            // Individually valid amounts whose difference or pending arithmetic
+            // leaves the exact range (with or without a checkpoint): bounded
+            // unknown, never a 422. No difference arithmetic is retried.
+            $statementMinor = $evidence['ledgerBalance']['amount_minor'] ?? null;
             $differenceOverflow = true;
-            $result = StatementBalanceDiagnostic::compare($statementIn, $bookIn($statementMinor), []);
+            $result = StatementBalanceDiagnostic::compare($statementIn,
+                $bookIn($bookForCompare !== null && is_int($statementMinor) ? $statementMinor : $bookForCompare), []);
             $result['ledger_balance_minor'] = $bookForCompare;
             $result['difference_minor'] = null;
         }
@@ -876,7 +883,6 @@ final class BankingService {
             ->andWhere($matched->expr()->eq('t.status', $matched->createNamedParameter('matched')))
             ->andWhere($matched->expr()->eq('mj.status', $matched->createNamedParameter('posted')))
             ->andWhere($matched->expr()->lte('mj.effective_on', $matched->createNamedParameter($cutoff)));
-        $m = $matched->executeQuery()->fetchAssociative();
         $notMatched = static function (IQueryBuilder $t) use ($cutoff): void {
             $t->andWhere($t->expr()->orX(
                 $t->expr()->neq('t.status', $t->createNamedParameter('matched')),
@@ -891,6 +897,8 @@ final class BankingService {
         $statementOnlyCount = 0;
         $statementOnlyMinor = 0;
         $rowList = [];
+        // OFX mode: stored matched rows that the submitted file itself covers.
+        $eligibleIds = [];
         if ($ofxRows !== null) {
             // Submitted OFX evidence: the statement side is the file's own
             // movements in [period start, cutoff], deduplicated against stored
@@ -899,15 +907,25 @@ final class BankingService {
             $stored = [];
             foreach (array_chunk($ofxIds, 100) as $chunk) {
                 $sq = $this->db->getQueryBuilder();
-                $sq->select('t.id', 't.external_id', 't.amount_minor', 't.status', 'mj.status AS mj_status',
-                    'mj.effective_on AS mj_effective', 't.matched_journal_id')
+                $sq->select('t.id', 't.external_id', 't.amount_minor', 't.booking_date', 't.status',
+                    'mj.status AS mj_status', 'mj.effective_on AS mj_effective', 't.matched_journal_id')
                     ->from('lfb_transactions', 't')
                     ->leftJoin('t', 'lf_journals', 'mj', 'mj.id = t.matched_journal_id AND mj.space_id = t.space_id')
                     ->where($sq->expr()->eq('t.space_id', $sq->createNamedParameter($spaceId, $int)))
                     ->andWhere($sq->expr()->eq('t.bank_account_id', $sq->createNamedParameter($bankAccountId, $int)))
                     ->andWhere($sq->expr()->in('t.external_id', $sq->createNamedParameter($chunk, IQueryBuilder::PARAM_STR_ARRAY)));
+                // The database's own equality rule per requested spelling (as
+                // existingStatementRows does): key by the requested id.
+                foreach ($chunk as $index => $requested) {
+                    $sq->selectAlias($sq->createFunction('CASE WHEN t.external_id = '
+                        . $sq->createNamedParameter($requested) . ' THEN 1 ELSE 0 END'), 'matches_' . $index);
+                }
                 foreach ($sq->executeQuery()->fetchAllAssociative() as $row) {
-                    $stored[(string)$row['external_id']] = $row;
+                    foreach ($chunk as $index => $requested) {
+                        if ((int)$row['matches_' . $index] === 1) {
+                            $stored[$requested] = $row;
+                        }
+                    }
                 }
             }
             foreach ($ofxRows as $o) {
@@ -916,8 +934,10 @@ final class BankingService {
                 }
                 $s = $stored[$o['id']] ?? null;
                 $same = $s !== null && (int)$s['amount_minor'] === (int)$o['amount_minor'];
+                // Same cutoff rule as the matched query and the ledger join.
                 if ($same && $s['status'] === 'matched' && $s['mj_status'] === 'posted'
-                    && (string)$s['mj_effective'] <= $cutoff) {
+                    && (string)$s['mj_effective'] <= $cutoff && (string)$s['booking_date'] <= $cutoff) {
+                    $eligibleIds[] = (int)$s['id'];
                     continue;
                 }
                 $statementOnlyCount++;
@@ -936,6 +956,11 @@ final class BankingService {
                     'bankTransactionId' => $r['bank'], 'journalId' => null];
             }
         }
+        if ($ofxRows !== null) {
+            $matched->andWhere($matched->expr()->in('t.id',
+                $matched->createNamedParameter($eligibleIds === [] ? [0] : $eligibleIds, IQueryBuilder::PARAM_INT_ARRAY)));
+        }
+        $m = $matched->executeQuery()->fetchAssociative();
         $agg = $bankBase();
         $agg->selectAlias($agg->createFunction('COUNT(*)'), 'n')
             ->selectAlias($agg->createFunction('SUM(t.amount_minor)'), 'sum_minor');
@@ -982,8 +1007,11 @@ final class BankingService {
             // legs of a partly matched journal remain ledger-only evidence.
             $coveredExpr = 'SUM(p.amount_minor) - COALESCE(MAX(t.amount_minor), 0)';
             $ledgerBase = function () use ($spaceId, $bankAccountId, $cutoff, $currency, $periodFrom, $int,
-                $coveredExpr): IQueryBuilder {
+                $coveredExpr, $ofxRows, $eligibleIds): IQueryBuilder {
                 $lq = $this->db->getQueryBuilder();
+                // OFX mode: only matches the submitted file covers reduce ledger-only.
+                $ofxJoin = $ofxRows === null ? '' : ' AND ' . $lq->expr()->in('t.id', $lq->createNamedParameter(
+                    $eligibleIds === [] ? [0] : $eligibleIds, IQueryBuilder::PARAM_INT_ARRAY));
                 $lq->select('p.journal_id', 'j.effective_on')
                     ->selectAlias($lq->createFunction($coveredExpr), 'net_minor')
                     ->selectAlias($lq->createFunction('COUNT(*)'), 'legs')
@@ -991,7 +1019,7 @@ final class BankingService {
                     ->innerJoin('p', 'lf_journals', 'j', 'j.id = p.journal_id')
                     ->leftJoin('p', 'lfb_transactions', 't', 't.matched_journal_id = p.journal_id'
                         . ' AND t.space_id = p.space_id AND t.bank_account_id = p.account_id'
-                        . ' AND t.booking_date <= ' . $lq->createNamedParameter($cutoff))
+                        . ' AND t.booking_date <= ' . $lq->createNamedParameter($cutoff) . $ofxJoin)
                     ->where($lq->expr()->eq('p.space_id', $lq->createNamedParameter($spaceId, $int)))
                     ->andWhere($lq->expr()->eq('j.space_id', $lq->createNamedParameter($spaceId, $int)))
                     ->andWhere($lq->expr()->eq('p.account_id', $lq->createNamedParameter($bankAccountId, $int)))

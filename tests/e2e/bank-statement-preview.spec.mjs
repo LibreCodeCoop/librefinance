@@ -294,6 +294,7 @@ test('account review compares an explicit statement balance read-only and never 
 
   // OFX evidence replaces the explicit fields; the same closing balance is matched.
   const ofx = '<OFX><STMTRS><CURDEF>BRL</CURDEF><BANKTRANLIST><DTSTART>20261101</DTSTART><DTEND>20261130</DTEND>'
+    + '<STMTTRN><DTPOSTED>20261120</DTPOSTED><TRNAMT>100.00</TRNAMT><FITID>review-in</FITID><NAME>Synthetic income</NAME></STMTTRN>'
     + '<STMTTRN><DTPOSTED>20261129</DTPOSTED><TRNAMT>-15.00</TRNAMT><FITID>review-fee</FITID><NAME>Synthetic fee</NAME></STMTTRN>'
     + '</BANKTRANLIST><LEDGERBAL><BALAMT>85.00</BALAMT><DTASOF>20261130</DTASOF></LEDGERBAL></STMTRS></OFX>'
   await review.locator('input[type=file]').setInputFiles({ name: 'review.ofx', mimeType: 'application/x-ofx', buffer: Buffer.from(ofx) })

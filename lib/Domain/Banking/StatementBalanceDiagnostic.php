@@ -236,14 +236,17 @@ final class StatementBalanceDiagnostic {
                 $transfers[$transferId] = true;
             }
             $amount = self::checked($item['amount_minor']);
+            // Each movement is bounded; running sums are not (at most 500 items
+            // of at most 9e12 cannot overflow int64). Only the signed final
+            // totals are range-checked.
             if ($side === self::SIDE_STATEMENT_ONLY) {
-                $statementOnly = self::checked($statementOnly + $amount);
+                $statementOnly += $amount;
             } else {
-                $ledgerOnly = self::checked($ledgerOnly + $amount);
+                $ledgerOnly += $amount;
             }
             $items[] = ['id' => $id, 'amount_minor' => $amount, 'side' => $side,
                 'transfer_id' => $transferId];
         }
-        return [$items, $statementOnly, $ledgerOnly];
+        return [$items, self::checked($statementOnly), self::checked($ledgerOnly)];
     }
 }

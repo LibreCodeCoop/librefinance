@@ -191,7 +191,8 @@ final class BankingController extends Controller {
      * @param int $bankAccountId Bank account to review
      * @param string $cutoff Common cutoff and accounting effective date (YYYY-MM-DD)
      * @param string $ofx Optional OFX statement text (exclusive with the explicit fields)
-     * @param int|string|null $statementBalanceMinor Optional explicit closing balance in minor units (integer or canonical integer text; fractional, exponent or non-numeric values are rejected with 422)
+     * @psalm-param int|null $statementBalanceMinor
+     * @param mixed $statementBalanceMinor Optional explicit closing balance in minor units (JSON integer or null; form-encoded canonical integer text is also read exactly; fractional, exponent, empty or non-numeric values are rejected with 422 invalid_statement_amount)
      * @param ?string $statementDate Date of the explicit balance (YYYY-MM-DD)
      * @param ?string $periodFrom Optional first covered statement date (YYYY-MM-DD)
      * @param ?string $periodThrough Optional last covered statement date (YYYY-MM-DD)
@@ -218,7 +219,7 @@ final class BankingController extends Controller {
      * coerce it: only null, a JSON integer or canonical integer text is exact.
      */
     private static function exactMinor(mixed $value): ?int {
-        if ($value === null || $value === '') {
+        if ($value === null) {
             return null;
         }
         if (is_string($value) && preg_match('/\A-?(?:0|[1-9][0-9]{0,15})\z/', $value) === 1) {

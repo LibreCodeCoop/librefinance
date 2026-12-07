@@ -146,14 +146,18 @@ espaço ou não bancária) e 422 (`invalid_date`, `invalid_statement_evidence`,
 `statementBalanceMinor` aceita somente um inteiro JSON ou texto inteiro canônico
 (`"1250"`, `"-40"`, `"0"`); valores fracionários (`12.5`), em notação
 exponencial (`1e2`), não numéricos ou acima de 9 000 000 000 000 retornam 422
-`invalid_statement_amount`, nunca são truncados. `0` é evidência válida; omitir
-o campo mantém o saldo desconhecido.
+`invalid_statement_amount`, nunca são truncados; texto vazio (`""`) também é
+rejeitado: somente `null` ou a omissão significam "não informado". `0` e `"0"`
+são evidência válida; omitir o campo mantém o saldo desconhecido.
 
 Com `ofx`, o lado do extrato vem dos movimentos do próprio arquivo enviado
 (entre o início do período e o corte): cada movimento é deduplicado contra as
 linhas armazenadas por `external_id` e valor (`kind: bank_transaction`, ou
 `statement_movement` quando ainda não foi importado) e nada é gravado; linhas
-armazenadas ausentes do arquivo não contam como evidência do extrato. Um
+armazenadas ausentes do arquivo não contam como evidência do extrato; somente
+conciliações cobertas pelo arquivo (mesmo `external_id` pela igualdade do banco,
+mesmo valor, `booking_date` e data efetiva até o corte) reduzem o `ledger_only` e
+entram em `matched`. Um
 lançamento com mais de uma perna na conta contribui com o líquido menos o valor
 da linha bancária conciliada (a perna não coberta permanece `ledger_only`).
 
