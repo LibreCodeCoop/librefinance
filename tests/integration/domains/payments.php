@@ -206,6 +206,22 @@ $existingData=[
     'amountMinor'=>5000, 'paidOn'=>$date,
     'operationKey'=>'workflow:existing:'.$tag,
 ];
+// Period closure (issue #166): linking claims the journal, so a closed period
+// answers 409 fiscal_period_closed and nothing is linked or posted.
+$t->check('close the period before linking the existing receipt', $a, 'POST',
+    $base.'/fiscal-periods/'.$closePeriod['id'].'/close',
+    ['expectedRevision'=>$closePeriod['revision']+2,'reason'=>'Synthetic link close'], 200);
+$t->checkModule('linking an existing movement into a closed period is denied', $a, $oblig,
+    'POST', $existingPath, $existingData, 409,
+    static fn(array $r):bool=>($r['error']??null)==='fiscal_period_closed');
+$t->check('denied link created no journal', $a, 'GET', $base.'/journals', null, 200,
+    static fn(array $r):bool=>count($r['journals']??[])===count($journalCountBefore['journals']??[]));
+$t->checkModule('denied link recorded no receipt', $a, $oblig, 'GET', $base.'/obligations/'.$alreadyId, null, 200,
+    static fn(array $r):bool=>($r['obligation']['ledgerPaidMinor']??null)===0
+        && ($r['obligation']['paid_minor']??null)===0);
+$t->check('reopen so the link workflow continues', $a, 'POST',
+    $base.'/fiscal-periods/'.$closePeriod['id'].'/reopen',
+    ['expectedRevision'=>$closePeriod['revision']+3,'reason'=>'Synthetic link reopen'], 200);
 $t->checkModule('existing cash movement links without new posting', $a, $oblig,
     'POST', $existingPath, $existingData, 201,
     static fn(array $r):bool=>($r['journalId']??null)===(int)$previous['id']
@@ -214,6 +230,61 @@ $t->checkModule('link existing movement is idempotent', $a, $oblig,
     'POST', $existingPath, $existingData, 201,
     static fn(array $r):bool=>($r['journalId']??null)===(int)$previous['id']
         && ($r['replayed']??null)===true);
+// Replay is resolved before the period lock (#166): with the period closed and
+// another writer holding that period's lock, the identical link still replays
+// without a busy/closed denial, while a genuinely new link is still denied.
+$t->check('close the period again before the locked replay', $a, 'POST',
+    $base.'/fiscal-periods/'.$closePeriod['id'].'/close',
+    ['expectedRevision'=>$closePeriod['revision']+4,'reason'=>'Synthetic replay close'], 200);
+$t->checkModule('a committed link replays over HTTP while the period is closed', $a, $oblig,
+    'POST', $existingPath, $existingData, 201,
+    static fn(array $r):bool=>($r['journalId']??null)===(int)$previous['id']
+        && ($r['replayed']??null)===true);
+// Deterministic ordering proof (no HTTP timing, no lock held across requests):
+// a guard double that fails on any period-lock attempt. A recorded link must
+// replay without touching the lock; a new link must reach it.
+\OC::$server->get(\OCP\IUserSession::class)->setUser(\OC::$server->get(\OCP\IUserManager::class)->get($a));
+$lockProbe = new class(\OC::$server->get(\OCA\LibreFinance\Service\FiscalPeriodService::class))
+    extends \OCA\LibreFinance\Service\FiscalPeriodService {
+    public int $locks = 0;
+    public function __construct(private \OCA\LibreFinance\Service\FiscalPeriodService $inner) {}
+    public function lockPeriodClosed(int $spaceId, string $date): bool {
+        ++$this->locks;
+        return $this->inner->lockPeriodClosed($spaceId, $date);
+    }
+};
+$probeWorkflow = new \OCA\LibreFinance\Service\PaymentWorkflowService(
+    \OC::$server->get(\OCA\LibreFinance\PublicAPI\FinanceApi::class),
+    \OC::$server->get(\OCA\LibreFinance\Service\LedgerService::class),
+    \OC::$server->get(\OCA\LibreFinance\Domain\Invoicing\InvoiceService::class),
+    \OC::$server->get(\OCA\LibreFinance\Domain\Obligations\ObligationService::class),
+    \OC::$server->get(\OCP\IDBConnection::class), $lockProbe);
+$probeReplay = $probeWorkflow->linkExistingObligation($id, $alreadyId, $chart['1000'],
+    (int)$previous['id'], 5000, $date, 'workflow:existing:'.$tag);
+$t->record('a recorded link replays without taking the period lock',
+    ($probeReplay['replayed']??null)===true && $lockProbe->locks===0,
+    'replayed=true, zero period lock attempts', ['result'=>$probeReplay,'locks'=>$lockProbe->locks]);
+$probeDenied = null;
+try {
+    $probeWorkflow->linkExistingObligation($id, $alreadyId, $chart['1000'],
+        (int)$previous['id'], 5000, $date, 'workflow:existing-new:'.$tag);
+} catch (\DomainException $e) {
+    $probeDenied = $e->getMessage();
+}
+// The obligation is already settled, so a new key is refused by the domain; the
+// control is that a genuinely new operation (unrecorded key) reaches the lock.
+$t->record('a new link still takes the period lock and is refused without a write',
+    $probeDenied!==null && $lockProbe->locks===1,
+    'a refusal after one lock attempt', ['error'=>$probeDenied,'locks'=>$lockProbe->locks]);
+\OC::$server->get(\OCP\IUserSession::class)->setUser(null);
+$t->check('locked replay created no second accounting entry', $a, 'GET', $base.'/journals', null, 200,
+    static fn(array $r):bool=>count($r['journals']??[])===count($journalCountBefore['journals']??[]));
+$t->checkModule('locked replay kept the single journal-backed receipt', $a, $oblig,
+    'GET', $base.'/obligations/'.$alreadyId, null, 200,
+    static fn(array $r):bool=>($r['obligation']['ledgerPaidMinor']??null)===5000);
+$t->check('reopen after the locked replay', $a, 'POST',
+    $base.'/fiscal-periods/'.$closePeriod['id'].'/reopen',
+    ['expectedRevision'=>$closePeriod['revision']+5,'reason'=>'Synthetic replay reopen'], 200);
 $t->check('link existing movement creates no second accounting entry',
     $a, 'GET', $base.'/journals', null, 200,
     static fn(array $r):bool=>count($r['journals']??[])

@@ -15,6 +15,14 @@ use OCP\IDBConnection;
 // The basic suite supplies the loopback harness and reports completion only
 // after these assertions have run.
 if (!(($t ?? null) instanceof TestHarness)) {
+    // Run directly (qualified per-file suite): delegate to the basic suite,
+    // which builds the harness and includes this file with it, so the same
+    // assertions run exactly once and the suite reports its own completion.
+    if (!defined('LF_JOURNAL_REVERSAL_DELEGATED')) {
+        define('LF_JOURNAL_REVERSAL_DELEGATED', true);
+        require __DIR__ . '/basic.php';
+        exit(0);
+    }
     throw new RuntimeException('Journal reversal fixtures must run through the basic integration suite');
 }
 $owner = 'lfmaintestA';
@@ -375,6 +383,182 @@ $t->check('an uncovered date still accepts a new posting', $owner, 'POST', $lock
     ['debitId' => (int)$lockAccounts['5000'], 'creditId' => (int)$lockAccounts['1000'], 'amountMinor' => 10,
         'date' => '2057-01-01', 'memo' => 'Synthetic uncovered posting', 'externalKey' => 'lock:uncovered:' . $tag],
     201, static fn(array $v): bool => ($v['replayed'] ?? null) === false);
+
+// Close-first order (#166): this process plays an in-flight close that holds the
+// period row lock and has flipped the status, uncommitted. A real HTTP post into
+// that period must not commit while the lock is held (a guard that read the stale
+// 'open' status before waiting would commit it). After the close commits the post
+// must be rejected with fiscal_period_closed and leave no trace.
+$closeYear = $t->check('create close-first year', $owner, 'POST', $lockBase . '/fiscal-years',
+    ['key' => 'lock-2058', 'label' => 'Synthetic lock 2058', 'startsOn' => '2058-01-01', 'endsOn' => '2058-12-31'], 201)['year'];
+$closeYear = $t->check('create close-first period', $owner, 'POST', $lockBase . '/fiscal-years/' . $closeYear['id'] . '/periods',
+    ['key' => 'lock-2058-p', 'label' => 'Synthetic close-first period', 'startsOn' => '2058-01-01', 'endsOn' => '2058-12-31',
+        'expectedRevision' => $closeYear['revision']], 201)['year'];
+$closeYear = $t->check('prepare close-first year', $owner, 'POST', $lockBase . '/fiscal-years/' . $closeYear['id'] . '/prepare',
+    ['expectedRevision' => $closeYear['revision']], 200)['year'];
+$closeFirstId = (int)$closeYear['periods'][0]['id'];
+$closeFirstKey = 'lock:close-first:' . $tag;
+$countJournals = static function () use ($db, $lockSpaceId, $closeFirstKey): array {
+    $q = $db->getQueryBuilder();
+    $q->select($q->createFunction('COUNT(*)'))->from('lf_journals')
+        ->where($q->expr()->eq('space_id', $q->createNamedParameter($lockSpaceId, IQueryBuilder::PARAM_INT)));
+    $all = (int)$q->executeQuery()->fetchOne();
+    $q = $db->getQueryBuilder();
+    $q->select($q->createFunction('COUNT(*)'))->from('lf_journals')
+        ->where($q->expr()->eq('space_id', $q->createNamedParameter($lockSpaceId, IQueryBuilder::PARAM_INT)))
+        ->andWhere($q->expr()->eq('external_key', $q->createNamedParameter($closeFirstKey)));
+    $q2 = $db->getQueryBuilder();
+    $q2->select($q2->createFunction('COUNT(*)'))->from('lf_audit')
+        ->where($q2->expr()->eq('space_id', $q2->createNamedParameter($lockSpaceId, IQueryBuilder::PARAM_INT)));
+    return ['journals' => $all, 'keyed' => (int)$q->executeQuery()->fetchOne(), 'audit' => (int)$q2->executeQuery()->fetchOne()];
+};
+$beforeCloseFirst = $countJournals();
+$heldClose = $whileHeld(
+    static function () use ($periodGuard, $lockSpaceId, $db, $closeFirstId): void {
+        $periodGuard->assertPostingAllowed($lockSpaceId, '2058-06-01'); // takes the period lock, like close()
+        $u = $db->getQueryBuilder();
+        $u->update('lf_fiscal_periods')->set('status', $u->createNamedParameter('closed'))
+            ->where($u->expr()->eq('id', $u->createNamedParameter($closeFirstId, IQueryBuilder::PARAM_INT)))
+            ->executeStatement();
+    },
+    static fn(): array => $t->request($owner, 'POST', $lockBase . '/journals',
+        ['debitId' => (int)$lockAccounts['5000'], 'creditId' => (int)$lockAccounts['1000'], 'amountMinor' => 10,
+            'date' => '2058-06-01', 'memo' => 'Synthetic close-first posting', 'externalKey' => $closeFirstKey]),
+    static fn(): array => $countJournals(), // read while the in-flight close still holds the lock
+);
+$t->record('a post cannot commit while an in-flight close holds the period lock',
+    ($heldClose['result'] === null || $heldClose['result']['code'] !== 201)
+    && $heldClose['observed']['keyed'] === 0 && $heldClose['observed']['journals'] === $beforeCloseFirst['journals'],
+    $heldClose['result'] === null ? 'waited for the lock' : 'HTTP ' . $heldClose['result']['code'],
+    ['result' => $heldClose['result'], 'observed' => $heldClose['observed']]);
+// whileHeld rolled the close back; a post that was only waiting now runs against
+// open state and may commit late. Poll (bounded) until its journal appears, then
+// settle until the counts are stable, so no late commit can land between the
+// snapshots below.
+$pollDeadline = microtime(true) + 30;
+do {
+    $polled = $countJournals();
+    if ($polled['keyed'] === 1) {
+        break;
+    }
+    usleep(250000);
+} while (microtime(true) < $pollDeadline);
+do {
+    usleep(500000);
+    $settled = $polled === $countJournals();
+    $polled = $countJournals();
+} while (!$settled && microtime(true) < $pollDeadline + 10);
+if ($polled['keyed'] === 0) {
+    // The waiting request never committed (it was rejected or gave up): commit the
+    // key ourselves so the identical-retry check below has a recorded journal.
+    $t->check('commit the close-first key in the open period', $owner, 'POST', $lockBase . '/journals',
+        ['debitId' => (int)$lockAccounts['5000'], 'creditId' => (int)$lockAccounts['1000'], 'amountMinor' => 10,
+            'date' => '2058-06-01', 'memo' => 'Synthetic close-first posting', 'externalKey' => $closeFirstKey],
+        201, static fn(array $v): bool => ($v['replayed'] ?? null) === false);
+}
+$t->record('exactly one journal exists for the close-first key before closing',
+    $countJournals()['keyed'] === 1, 'one keyed journal', ['counts' => $countJournals()]);
+// Deterministic closed state through the real service, then the same new post
+// must be rejected and leave journals and audit rows unchanged.
+$closeFirstPeriod = $closeYear['periods'][0];
+$preClosed = $countJournals();
+$t->check('close the close-first period', $owner, 'POST', $lockBase . '/fiscal-periods/' . $closeFirstId . '/close',
+    ['expectedRevision' => $closeFirstPeriod['revision'], 'reason' => 'Synthetic close-first close'], 200);
+$afterClose = $countJournals();
+$t->check('a new post after the close commits is rejected', $owner, 'POST', $lockBase . '/journals',
+    ['debitId' => (int)$lockAccounts['5000'], 'creditId' => (int)$lockAccounts['1000'], 'amountMinor' => 10,
+        'date' => '2058-06-01', 'memo' => 'Synthetic close-first posting', 'externalKey' => $closeFirstKey . ':after'],
+    409, static fn(array $v): bool => ($v['error'] ?? null) === 'fiscal_period_closed');
+$t->check('an identical retry of the committed key replays after the period closed', $owner, 'POST',
+    $lockBase . '/journals',
+    ['debitId' => (int)$lockAccounts['5000'], 'creditId' => (int)$lockAccounts['1000'], 'amountMinor' => 10,
+        'date' => '2058-06-01', 'memo' => 'Synthetic close-first posting', 'externalKey' => $closeFirstKey],
+    201, static fn(array $v): bool => ($v['replayed'] ?? null) === true);
+$finalCounts = $countJournals();
+$t->record('failed close-first post leaves journals and audit unchanged',
+    $finalCounts['journals'] === $afterClose['journals'] && $finalCounts['audit'] === $afterClose['audit']
+    && $afterClose['journals'] === $preClosed['journals'] && $afterClose['audit'] === $preClosed['audit'] + 1,
+    'journal count and audit count unchanged after denial', ['before' => $preClosed, 'after' => $afterClose, 'final' => $finalCounts]);
+
+// Identical-retry race (#166), deterministic and service-level: the period
+// guard is replaced by a double that, at the moment the guard runs (after the
+// retry's replay lookup missed), commits the identical journal and closes the
+// period, then reports the closure. The retry must resolve to the committed
+// journal as a replay; a different hash conflicts; a new key is denied.
+$raceYear = $t->check('create replay-race year', $owner, 'POST', $lockBase . '/fiscal-years',
+    ['key' => 'lock-2059', 'label' => 'Synthetic lock 2059', 'startsOn' => '2059-01-01', 'endsOn' => '2059-12-31'], 201)['year'];
+$raceYear = $t->check('create replay-race period', $owner, 'POST', $lockBase . '/fiscal-years/' . $raceYear['id'] . '/periods',
+    ['key' => 'lock-2059-p', 'label' => 'Synthetic replay-race period', 'startsOn' => '2059-01-01', 'endsOn' => '2059-12-31',
+        'expectedRevision' => $raceYear['revision']], 201)['year'];
+$raceYear = $t->check('prepare replay-race year', $owner, 'POST', $lockBase . '/fiscal-years/' . $raceYear['id'] . '/prepare',
+    ['expectedRevision' => $raceYear['revision']], 200)['year'];
+$racePeriod = $raceYear['periods'][0];
+$raceKey = 'lock:replay-race:' . $tag;
+$raceDebit = (int)$lockAccounts['5000'];
+$raceCredit = (int)$lockAccounts['1000'];
+$realLedger = \OC::$server->get(\OCA\LibreFinance\Service\LedgerService::class);
+$raceHook = static function () use ($db, $realLedger, $periodGuard, $lockSpaceId, $racePeriod, $raceDebit, $raceCredit, $raceKey): void {
+    $db->commit(); // end the retry's read-only transaction so the other writer can commit
+    $realLedger->createJournal($lockSpaceId, $raceDebit, $raceCredit, 10, '2059-03-01', 'Synthetic replay race', $raceKey);
+    $periodGuard->close($lockSpaceId, (int)$racePeriod['id'], (int)$racePeriod['revision'], 'Synthetic replay-race close');
+    $db->beginTransaction(); // the retry's own rollback closes this one
+};
+$raceGuard = new class($periodGuard, $raceHook) extends \OCA\LibreFinance\Service\FiscalPeriodService {
+    private bool $armed = true;
+    public function __construct(private \OCA\LibreFinance\Service\FiscalPeriodService $inner, private \Closure $hook) {}
+    public function disarm(): void {
+        $this->armed = false;
+    }
+    public function assertPostingAllowed(int $spaceId, string $date): void {
+        if ($this->armed) {
+            $this->armed = false;
+            ($this->hook)();
+            throw new \DomainException('fiscal_period_closed');
+        }
+        $this->inner->assertPostingAllowed($spaceId, $date);
+    }
+};
+$raceLedger = new \OCA\LibreFinance\Service\LedgerService($db, $writer,
+    \OC::$server->get(\OCA\LibreFinance\Service\AccessService::class),
+    \OC::$server->get(\OCA\LibreFinance\Service\JournalClaimService::class),
+    \OC::$server->get(\OCA\LibreFinance\Service\CategoryService::class),
+    \OC::$server->get(\OCA\LibreFinance\Service\CustomFieldService::class),
+    \OC::$server->get(\OCA\LibreFinance\Service\PaymentMethodService::class),
+    \OC::$server->get(\OCA\LibreFinance\Service\AccountReferenceGuard::class),
+    $raceGuard);
+$raceBefore = $countJournals();
+$raceReplay = $raceLedger->createJournal($lockSpaceId, $raceDebit, $raceCredit, 10, '2059-03-01', 'Synthetic replay race', $raceKey);
+$raceAfter = $countJournals();
+$q = $db->getQueryBuilder();
+$q->select('id')->from('lf_journals')
+    ->where($q->expr()->eq('space_id', $q->createNamedParameter($lockSpaceId, IQueryBuilder::PARAM_INT)))
+    ->andWhere($q->expr()->eq('external_key', $q->createNamedParameter($raceKey)));
+$raceRows = $q->executeQuery()->fetchAllAssociative();
+$t->record('an identical retry that races a commit and a close replays the original journal',
+    ($raceReplay['replayed'] ?? null) === true && count($raceRows) === 1
+    && (int)$raceReplay['id'] === (int)$raceRows[0]['id']
+    && $raceAfter['journals'] === $raceBefore['journals'] + 1 && $raceAfter['audit'] === $raceBefore['audit'] + 2,
+    'replayed=true, original id, one journal, no extra audit from the retry',
+    ['replay' => $raceReplay, 'rows' => $raceRows, 'before' => $raceBefore, 'after' => $raceAfter]);
+$raceConflict = null;
+try {
+    $raceLedger->createJournal($lockSpaceId, $raceDebit, $raceCredit, 11, '2059-03-01', 'Synthetic replay race', $raceKey);
+} catch (\DomainException $e) {
+    $raceConflict = $e->getMessage();
+}
+$t->record('a changed retry of the committed key is an idempotency conflict', $raceConflict === 'idempotency_conflict',
+    'idempotency_conflict', ['error' => $raceConflict]);
+$raceDenied = null;
+try {
+    $raceLedger->createJournal($lockSpaceId, $raceDebit, $raceCredit, 10, '2059-03-01', 'Synthetic replay race', $raceKey . ':new');
+} catch (\DomainException $e) {
+    $raceDenied = $e->getMessage();
+}
+$raceFinal = $countJournals();
+$t->record('a new key into the closed period is denied and leaves journals and audit unchanged',
+    $raceDenied === 'fiscal_period_closed' && $raceFinal['journals'] === $raceAfter['journals']
+    && $raceFinal['audit'] === $raceAfter['audit'],
+    'fiscal_period_closed, counts unchanged', ['error' => $raceDenied, 'after' => $raceAfter, 'final' => $raceFinal]);
 
 \OC::$server->get(\OCP\IUserSession::class)->setUser(null);
 

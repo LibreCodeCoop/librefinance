@@ -196,8 +196,12 @@ responde 409 `fiscal_period_closed` nas rotas de lançamento e estorno
 são anuláveis na assinatura apenas para que a omissão chegue ao serviço
 e responda 422 (`invalid_revision`, `invalid_fiscal_reason`), como nas
 rotas DELETE. Contenção transitória no
-fechamento ou na reabertura responde 409 `fiscal_period_busy`; repetir a
-requisição. Uma reexecução idêntica devolve o
-resultado anterior sem novo lançamento. Os tipos de resposta ficam em
+fechamento ou na reabertura é repetida pelo servidor, de forma limitada, em
+nova transação; só se persistir após as tentativas responde 409
+`fiscal_period_busy`, e então basta repetir a requisição. Uma reexecução idêntica de lançamento ou estorno (mesma chave
+de idempotência) devolve o resultado anterior sem novo lançamento. Repetir
+um fechamento ou uma reabertura já confirmada com o mesmo
+`expectedRevision` responde 409 `revision_conflict`; recarregue o período
+antes de agir de novo. Os tipos de resposta ficam em
 `lib/ResponseDefinitions.php`; o extrator oficial gera os três arquivos
 a partir deles, sem edição manual.

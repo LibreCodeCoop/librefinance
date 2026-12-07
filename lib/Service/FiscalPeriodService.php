@@ -27,16 +27,20 @@ use OCP\IDBConnection;
  *
  * LOCK ORDER (one order everywhere): 1. the covering period row, 2. account
  * rows (ascending id), 3. journal, claim and payment rows (ascending id).
- * close()/reopen() lock the workspace row first (definition writes only; no
- * posting path takes it) and then the period row. A concurrent close and post
- * therefore serialize on the period row; the loser re-reads fresh state and is
- * accepted or rejected with fiscal_period_closed. SQLite serializes writers.
+ * close()/reopen() lock the workspace row first and then the period row. A
+ * posting dated inside a covered period locks only the period row first. A
+ * posting dated outside every period, on a non-SQLite engine, finds no row to
+ * lock, so lockPeriodClosed() then locks the workspace row and rereads the
+ * period row: workspace row, then period row, the same order close() and
+ * reopen() use, so the order stays acyclic. A concurrent close and post
+ * therefore serialize; the loser re-reads fresh state and is accepted or
+ * rejected with fiscal_period_closed. SQLite serializes writers.
  *
  * Dates are canonical calendar days (Y-m-d) with INCLUSIVE bounds and no time
  * zone. Capability workspace.configure (manager, owner) governs every read
  * and mutation of periods, closure and reopening; it grants nothing else.
  */
-final class FiscalPeriodService {
+class FiscalPeriodService {
     public const CAPABILITY = 'workspace.configure';
     public const PAGE_SIZE = 50;
     public const MAX_PERIODS_PER_YEAR = 60;
@@ -583,6 +587,29 @@ final class FiscalPeriodService {
      * row; database lock on SQLite) so overlap and contiguity checks cannot race.
      */
     private function mutate(int $spaceId, callable $work): array {
+        // Transient contention (SQLite writer lock, deadlock) rolled the whole
+        // transaction back before any write: retry from a fresh transaction,
+        // as the posting paths do, so close/reopen serialize with posts and
+        // other closes and end in 200 or a deterministic state error. A
+        // non-SQLite lock-wait timeout is not retried (it already waited).
+        $sqlite = $this->db->getDatabaseProvider() === IDBConnection::PLATFORM_SQLITE;
+        for ($retries = 0; ; ++$retries) {
+            try {
+                return $this->mutateOnce($spaceId, $work);
+            } catch (DomainException $e) {
+                $previous = $e->getPrevious();
+                $retryable = $e->getMessage() === 'fiscal_period_busy'
+                    && $previous instanceof DatabaseException
+                    && ($sqlite || $previous->getReason() === DatabaseException::REASON_DEADLOCK);
+                if (!$retryable || $retries >= 19) {
+                    throw $e;
+                }
+                usleep(30000);
+            }
+        }
+    }
+
+    private function mutateOnce(int $spaceId, callable $work): array {
         $this->access->requireFinancialCapability($spaceId, self::CAPABILITY);
         $actor = $this->access->uid();
         $this->db->beginTransaction();

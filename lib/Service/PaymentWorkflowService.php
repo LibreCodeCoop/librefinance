@@ -69,12 +69,46 @@ final class PaymentWorkflowService {
             throw new DomainException('invalid_date');
         }
         $this->finance->requireModuleCapability($spaceId, 'librefinance_obligations', 'obligations.manage');
+        for ($busyRetries = 0; ; ) {
+            try {
+                return $this->linkExistingObligationOnce($spaceId, $obligationId,
+                    $bankAccountId, $journalId, $amountMinor, $paidOn, $operationKey);
+            } catch (DomainException $e) {
+                // The period lock maps SQLite contention to
+                // account_reference_busy; retry a genuinely new link from a
+                // fresh transaction, as LedgerService::reverse does.
+                if ($e->getMessage() !== 'account_reference_busy' || $busyRetries >= 19) {
+                    throw $e;
+                }
+                ++$busyRetries;
+                usleep(30000);
+            }
+        }
+    }
+
+    /** @return array<string,int|string|bool> */
+    private function linkExistingObligationOnce(int $spaceId, int $obligationId,
+        int $bankAccountId, int $journalId, int $amountMinor,
+        string $paidOn, string $operationKey): array {
+        // Read-only replay probe before any lock: an already committed link
+        // is resolved (or rejected as idempotency_conflict by
+        // settleWithJournal) without contending for the period lock.
+        $p = $this->db->getQueryBuilder();
+        $p->select('id')->from('lfob_settlements')
+            ->where($p->expr()->eq('space_id',
+                $p->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($p->expr()->eq('obligation_id',
+                $p->createNamedParameter($obligationId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($p->expr()->eq('operation_key',
+                $p->createNamedParameter('lfjournal:' . $operationKey)));
+        $recorded = $p->executeQuery()->fetchOne() !== false;
         $this->db->beginTransaction();
         try {
             // Lock order: the period row first. The journal date equals
             // $paidOn (checked below); a new settlement into a closed period
             // is denied, an exact replay of a recorded one is not.
-            $periodClosed = $this->periods->lockPeriodClosed($spaceId, $paidOn);
+            $periodClosed = $recorded ? false
+                : $this->periods->lockPeriodClosed($spaceId, $paidOn);
             $detail = $this->obligations->show($spaceId, $obligationId);
             if ($detail['obligation']['linkedInvoiceId'] !== null) {
                 throw new DomainException('invoice_payment_via_allocation');

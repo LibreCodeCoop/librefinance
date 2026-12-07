@@ -194,6 +194,30 @@ $t->checkModule('wrong bank posting amount rejected', $a, $app, 'POST',
     $base . '/transactions/' . $extra['id'] . '/match',
     ['journalId' => $journalIncome['id']], 404,
     static fn(array $v): bool => ($v['error'] ?? null) === 'journal_posting_not_found');
+// Period closure (issue #166): matching claims the journal, so a closed period
+// refuses it with 409 and leaves the pending evidence, claim and ledger untouched.
+$closeYear = $t->check('define a synthetic bank fiscal year', $a, 'POST', $base . '/fiscal-years',
+    ['key' => 'fy-2026-bank', 'label' => 'Synthetic bank FY 2026', 'startsOn' => '2026-01-01', 'endsOn' => '2026-12-31'], 201)['year'];
+$closeYear = $t->check('define its single bank period', $a, 'POST', $base . '/fiscal-years/' . $closeYear['id'] . '/periods',
+    ['key' => 'fy-2026-bank-p', 'label' => 'Synthetic bank 2026', 'startsOn' => '2026-01-01', 'endsOn' => '2026-12-31',
+        'expectedRevision' => $closeYear['revision']], 201)['year'];
+$closeYear = $t->check('prepare the bank year', $a, 'POST', $base . '/fiscal-years/' . $closeYear['id'] . '/prepare',
+    ['expectedRevision' => $closeYear['revision']], 200)['year'];
+$bankPeriod = $closeYear['periods'][0];
+$t->check('close the period holding the bank journals', $a, 'POST',
+    $base . '/fiscal-periods/' . $bankPeriod['id'] . '/close',
+    ['expectedRevision' => $bankPeriod['revision'], 'reason' => 'Synthetic bank close'], 200);
+$t->checkModule('matching a journal in a closed period is denied with 409', $a, $app, 'POST',
+    $base . '/transactions/' . $in['id'] . '/match',
+    ['journalId' => $journalIncome['id']], 409,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'fiscal_period_closed');
+$t->checkModule('denied match leaves all three lines pending', $a, $app, 'GET',
+    $base . '/transactions?status=pending', null, 200,
+    static fn(array $v): bool => count($v['transactions'] ?? []) === 3);
+$assertLedgerUnchanged('denied closed-period match does not change the ledger');
+$t->check('reopen so the bank reconciliation continues', $a, 'POST',
+    $base . '/fiscal-periods/' . $bankPeriod['id'] . '/reopen',
+    ['expectedRevision' => $bankPeriod['revision'] + 1, 'reason' => 'Synthetic bank reopen'], 200);
 $t->checkModule('reconcile inflow with original journal', $a, $app, 'POST',
     $base . '/transactions/' . $in['id'] . '/match',
     ['journalId' => $journalIncome['id']], 200,

@@ -251,6 +251,75 @@ if (getenv('LF_UPGRADE_PHASE') === 'after') {
         ->where($qb->expr()->neq('status', $qb->createNamedParameter('open')))
         ->executeQuery()->fetchOne();
     if ((int)$closed !== 0) throw new RuntimeException('Upgrade closed an accounting period');
+    // Separate case (the historical fixture above stays unchanged): a period
+    // written with ONLY the pre-closure columns, exactly as a row that existed
+    // before the closure migration, must read back open through the column
+    // default (never NULL), with null closure metadata and untouched definition
+    // and revision. The synthetic rows are removed again so the byte-compared
+    // stdout and every historical count stay unchanged.
+    $spaceId = (int)$member[0]['space_id'];
+    $yearId = 0;
+    $periodId = 0;
+    try {
+        $qb = $db->getQueryBuilder();
+        $qb->insert('lf_fiscal_years')->values([
+            'space_id' => $qb->createNamedParameter($spaceId),
+            'public_key' => $qb->createNamedParameter('upgrade-synth-year'),
+            'label' => $qb->createNamedParameter('Synthetic upgrade year'),
+            'starts_on' => $qb->createNamedParameter('2031-01-01'),
+            'ends_on' => $qb->createNamedParameter('2031-12-31'),
+            'created_by' => $qb->createNamedParameter('lfmaintestB'),
+            'created_at' => $qb->createNamedParameter(1),
+            'updated_by' => $qb->createNamedParameter('lfmaintestB'),
+            'updated_at' => $qb->createNamedParameter(1),
+        ])->executeStatement();
+        $yearId = (int)$db->lastInsertId('*PREFIX*lf_fiscal_years');
+        $qb = $db->getQueryBuilder();
+        $qb->insert('lf_fiscal_periods')->values([
+            'space_id' => $qb->createNamedParameter($spaceId),
+            'year_id' => $qb->createNamedParameter($yearId),
+            'public_key' => $qb->createNamedParameter('upgrade-synth-period'),
+            'label' => $qb->createNamedParameter('Synthetic upgrade period'),
+            'starts_on' => $qb->createNamedParameter('2031-01-01'),
+            'ends_on' => $qb->createNamedParameter('2031-01-31'),
+            'created_by' => $qb->createNamedParameter('lfmaintestB'),
+            'created_at' => $qb->createNamedParameter(1),
+            'updated_by' => $qb->createNamedParameter('lfmaintestB'),
+            'updated_at' => $qb->createNamedParameter(1),
+        ])->executeStatement();
+        $periodId = (int)$db->lastInsertId('*PREFIX*lf_fiscal_periods');
+        $qb = $db->getQueryBuilder();
+        $period = $qb->select('*')->from('lf_fiscal_periods')
+            ->where($qb->expr()->eq('id', $qb->createNamedParameter($periodId)))
+            ->executeQuery()->fetchAssociative();
+        if ($period === false || ($period['status'] ?? null) !== 'open') {
+            throw new RuntimeException('Existing period did not become open through the column default');
+        }
+        foreach (['closed_at', 'closed_by', 'close_reason', 'close_revision', 'cutoff'] as $column) {
+            if (!array_key_exists($column, $period) || $period[$column] !== null) {
+                throw new RuntimeException('Upgrade invented closure metadata: ' . $column);
+            }
+        }
+        if ((string)$period['public_key'] !== 'upgrade-synth-period' || (string)$period['starts_on'] !== '2031-01-01'
+            || (string)$period['ends_on'] !== '2031-01-31' || (int)$period['revision'] !== 1) {
+            throw new RuntimeException('Upgrade changed the period definition or revision');
+        }
+        $qb = $db->getQueryBuilder();
+        $events = $qb->selectAlias($qb->func()->count('*'),'count')->from('lf_fiscal_period_events')
+            ->executeQuery()->fetchOne();
+        if ((int)$events !== 0) throw new RuntimeException('Upgrade invented fiscal period closure events');
+    } finally {
+        if ($periodId > 0) {
+            $qb = $db->getQueryBuilder();
+            $qb->delete('lf_fiscal_periods')->where($qb->expr()->eq('id', $qb->createNamedParameter($periodId)))
+                ->executeStatement();
+        }
+        if ($yearId > 0) {
+            $qb = $db->getQueryBuilder();
+            $qb->delete('lf_fiscal_years')->where($qb->expr()->eq('id', $qb->createNamedParameter($yearId)))
+                ->executeStatement();
+        }
+    }
 }
 // stderr: stdout is byte-compared before/after by the caller and must not change.
 fwrite(STDERR, 'RESULT|upgrade-saas-snapshot|database=' . $db->getDatabaseProvider(true)
