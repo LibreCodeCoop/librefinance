@@ -639,6 +639,14 @@ final class LedgerService {
                 // The covering-period lock translates SQLite contention into
                 // account_reference_busy; retry it from a fresh transaction.
                 if (!FiscalPeriodService::isRetryableBusy($e) || $lockRetries >= 19) {
+                    if ($e->getMessage() === 'account_reference_busy') {
+                        // A concurrent request may have committed this same
+                        // reversal while we waited: a replay is never denied.
+                        $replay = $this->probeReversalReplay($spaceId, $journalId);
+                        if ($replay !== null) {
+                            return $replay;
+                        }
+                    }
                     throw $e;
                 }
                 ++$lockRetries;
@@ -647,11 +655,11 @@ final class LedgerService {
         }
     }
 
-    /** @return array<string,mixed> */
-    private function reverseOnce(int $spaceId, int $journalId, bool $sqlite): array {
-        // Read-only replay probe before any lock: an already committed
-        // reversal is returned without contending for the period lock. The
-        // locked re-check below still covers a reversal committing after it.
+    /**
+     * Read-only, lock-free lookup of an already committed reversal.
+     * @return array<string,mixed>|null
+     */
+    private function probeReversalReplay(int $spaceId, int $journalId): ?array {
         $probe = $this->db->getQueryBuilder();
         $probe->select('id')->from('lf_journals')
             ->where($probe->expr()->eq('space_id', $probe->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
@@ -659,8 +667,22 @@ final class LedgerService {
             ->andWhere($probe->expr()->eq('status', $probe->createNamedParameter('posted')))
             ->orderBy('id', 'ASC')->setMaxResults(1);
         $probed = $probe->executeQuery()->fetchOne();
-        if ($probed !== false) {
-            return ['id' => (int)$probed, 'replayed' => true];
+        if ($probed === false) {
+            return null;
+        }
+        // Module claims still restrict a reversal replay (read-only, no lock).
+        $this->claims->assertReversible($spaceId, $journalId);
+        return ['id' => (int)$probed, 'replayed' => true];
+    }
+
+    /** @return array<string,mixed> */
+    private function reverseOnce(int $spaceId, int $journalId, bool $sqlite): array {
+        // Read-only replay probe before any lock: an already committed
+        // reversal is returned without contending for the period lock. The
+        // locked re-check below still covers a reversal committing after it.
+        $replay = $this->probeReversalReplay($spaceId, $journalId);
+        if ($replay !== null) {
+            return $replay;
         }
         $this->db->beginTransaction();
         try {

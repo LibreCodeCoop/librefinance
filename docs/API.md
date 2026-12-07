@@ -845,8 +845,8 @@ outside every definition stays allowed. Lock order everywhere: period row,
 then account rows (ascending id), then journal, claim and payment rows. A
 concurrent close and post therefore serialize; the loser sees fresh state.
 Enforced in: `POST /journals` (and so payments that post a cash journal),
-`POST /journals/{id}/reverse` (the reversal is dated today and must fall in an
-open period), journal claims (`FinanceApi::claimJournal`) and linking an
+`POST /journals/{id}/reverse` (the reversal is dated today and is denied when a
+closed period covers today; no period needs to be defined), journal claims (`FinanceApi::claimJournal`) and linking an
 existing journal to an obligation. The current normalized imports create no
 journal (they register mappings and pending bank rows), so no import path
 posts into a period.

@@ -332,7 +332,7 @@ if ($snapDb->getDatabaseProvider() !== \OCP\IDBConnection::PLATFORM_SQLITE) {
             if ($reverseAfterSnapshot) {
                 $scan();
                 $t->check('another connection reverses ' . $key, $a, 'POST',
-                    $snapBase . '/journals/' . $journalId . '/reverse', null, 201);
+                    $snapBase . '/journals/' . $journalId . '/reverse', null, 200);
             } else {
                 // The pre-claim plain read must still miss the committed journal,
                 // so the claim really exercises the invisible-journal path.
