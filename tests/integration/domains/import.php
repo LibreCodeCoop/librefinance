@@ -1979,7 +1979,18 @@ $t->checkModule('unselected create with the same tax ID stays a conflict', $a, $
 $tax2Plan = $t->checkModule('selected destination company is not a duplicate create', $a, $app,
     'POST', $base . '/mapping-plan', ['exportJson' => $tax2,
         'destinationCompanyId' => $selectedCompany], 200,
-    static fn(array $v): bool => ($v['ready'] ?? null) === true);
+    static fn(array $v): bool => ($v['ready'] ?? null) === true
+        && ($v['records'][0]['state'] ?? null) === 'create_candidate'
+        && ($v['records'][0]['disposition'] ?? null) === 'skip_destination_company_selected'
+        && ($v['records'][0]['destinationId'] ?? null) === $selectedCompany
+        && ($v['records'][1]['disposition'] ?? 'x') === null);
+$plainCompany = $taxFixture('tx3-' . $tag, []);
+$plainCompany['company']['taxId'] = null;
+$t->checkModule('without a selection the source company stays a plain create', $a, $app,
+    'POST', $base . '/mapping-plan', ['exportJson' => json_encode($plainCompany,
+        JSON_THROW_ON_ERROR)], 200, static fn(array $v): bool => ($v['ready'] ?? null) === true
+        && ($v['records'][0]['disposition'] ?? 'x') === null
+        && ($v['records'][0]['destinationId'] ?? 'x') === null);
 $tax2Preview = $t->checkModule('preview of the selected-company source', $a, $app, 'POST',
     $base . '/preview', ['exportJson' => $tax2], 200);
 $t->checkModule('selected company is skipped and the catalog still imports', $a, $app, 'POST',
@@ -2000,7 +2011,7 @@ for ($n = 1; $n <= 50; ++$n) {
 $t->checkModule('preview marks an over-depth category as a conflict, not new', $a, $app,
     'POST', $base . '/preview', ['exportJson' => json_encode($deep, JSON_THROW_ON_ERROR)], 200,
     static fn(array $v): bool => ($v['ready'] ?? null) === false
-        && ($v['counts']['conflict'] ?? null) === 1 && ($v['counts']['new'] ?? null) === 49
+        && ($v['counts']['conflict'] ?? null) === 2 && ($v['counts']['new'] ?? null) === 48
         && array_values(array_filter($v['records'], static fn(array $r): bool =>
             $r['sourceId'] === 'd-50'))[0]['status'] === 'conflict');
 $t->checkModule('over-depth category chain is a conflict before any batch commits', $a, $app,
@@ -2008,10 +2019,91 @@ $t->checkModule('over-depth category chain is a conflict before any batch commit
     static function (array $v): bool {
         $by = [];
         foreach ($v['records'] as $r) { $by[$r['sourceId']] = $r; }
-        return ($v['ready'] ?? null) === false && ($v['counts']['conflict'] ?? null) === 1
+        return ($v['ready'] ?? null) === false && ($v['counts']['conflict'] ?? null) === 2
             && $by['d-50']['reasons'] === ['category_depth_exceeded']
-            && $by['d-49']['state'] === 'create_candidate';
+            && $by['d-49']['reasons'] === ['category_depth_exceeded']
+            && $by['d-48']['state'] === 'create_candidate';
     });
+
+// The deepest accepted chain (category plus 47 ancestors) is applied with the
+// account only on the root and must stay readable through the native list.
+$dq = ['format' => 'librefinance.normalized.v1',
+    'source' => ['system' => 'generic', 'companyId' => 'dq-' . $tag],
+    'contacts' => [], 'categories' => []];
+for ($n = 1; $n <= 48; ++$n) {
+    $dq['categories'][] = ['sourceId' => 'q-' . $n, 'code' => 'DQ' . $n . '_' . $tag,
+        'name' => 'Synthetic deepest ' . $n, 'kind' => 'income',
+        'parentSourceId' => $n === 1 ? null : 'q-' . ($n - 1),
+        'accountCode' => $n === 1 ? '4000' : null];
+}
+$dqJson = json_encode($dq, JSON_THROW_ON_ERROR);
+$dqPlan = $t->checkModule('deepest accepted chain plans as ready', $a, $app, 'POST',
+    $base . '/mapping-plan', ['exportJson' => $dqJson], 200,
+    static fn(array $v): bool => ($v['ready'] ?? null) === true);
+$dqPreview = $t->checkModule('deepest accepted chain preview', $a, $app, 'POST',
+    $base . '/preview', ['exportJson' => $dqJson], 200);
+$t->checkModule('deepest accepted chain applies', $a, $app, 'POST', $base . '/import',
+    ['exportJson' => $dqJson, 'previewHash' => $dqPreview['previewHash'],
+        'planHash' => $dqPlan['planHash'], 'limit' => 100, 'confirmed' => true], 200,
+    static fn(array $v): bool => ($v['created'] ?? null) === 48 && ($v['complete'] ?? null) === true);
+$dqReport = $t->checkModule('report of the deepest chain', $a, $app, 'GET',
+    $base . '/import-report?sourceCompanyId=dq-' . $tag, null, 200);
+$dqLeaf = 0;
+foreach ($dqReport['items'] as $i) { if ($i['sourceId'] === 'q-48') { $dqLeaf = $i['destinationId']; } }
+$t->check('native categories resolve the root account for the deepest leaf', $a, 'GET',
+    $base . '/categories?afterId=' . max(0, $dqLeaf - 1), null, 200,
+    static function (array $v) use ($dqLeaf): bool {
+        foreach ($v['categories'] as $c) {
+            if ((int)$c['id'] === $dqLeaf) { return $c['effective_account_id'] !== null; }
+        }
+        return false;
+    });
+
+// A required contact custom field cannot be satisfied by an export, so the plan
+// must be unready before any batch (company or account) commits.
+$rf = $t->check('create workspace for the required-field preflight', $a, 'POST', '/spaces', [
+    'name' => 'Synthetic required field', 'kind' => 'organization', 'currency' => 'BRL',
+], 201);
+$rfBase = '/spaces/' . (int)$rf['id'];
+$rfCo = 'rf-' . $tag;
+$rfFixture = ['format' => 'librefinance.normalized.v1',
+    'source' => ['system' => 'generic', 'companyId' => $rfCo],
+    'company' => ['sourceId' => $rfCo, 'legalName' => 'Synthetic required field Ltd',
+        'country' => 'BR', 'taxId' => null, 'tradeName' => null,
+        'municipalRegistration' => null, 'stateRegistration' => null],
+    'contacts' => [['sourceId' => 'rc-1', 'name' => 'Synthetic required contact',
+        'kind' => 'customer', 'email' => null, 'taxId' => null]],
+    'categories' => []];
+$rfJson = json_encode($rfFixture, JSON_THROW_ON_ERROR);
+$rfNoContact = $rfFixture;
+$rfNoContact['contacts'] = [];
+$t->checkModule('without a required field the plan is ready', $a, $app, 'POST',
+    $rfBase . '/mapping-plan', ['exportJson' => $rfJson], 200,
+    static fn(array $v): bool => ($v['ready'] ?? null) === true);
+$t->check('define an active required contact custom field', $a, 'POST',
+    $rfBase . '/custom-fields/contact', ['key' => 'synthetic_ref', 'label' => 'Synthetic ref',
+        'type' => 'text', 'required' => true], 201);
+$rfPlan = $t->checkModule('a new contact makes the plan unready before any write', $a, $app,
+    'POST', $rfBase . '/mapping-plan', ['exportJson' => $rfJson], 200,
+    static function (array $v): bool {
+        $by = [];
+        foreach ($v['records'] as $r) { $by[$r['kind']] = $r; }
+        return ($v['ready'] ?? null) === false
+            && $by['contact']['reasons'] === ['required_contact_custom_field']
+            && $by['company']['state'] === 'create_candidate';
+    });
+$rfPreview = $t->checkModule('preview of the required-field source', $a, $app, 'POST',
+    $rfBase . '/preview', ['exportJson' => $rfJson], 200,
+    static fn(array $v): bool => ($v['ready'] ?? null) === false);
+$t->checkModule('confirming the unready plan writes nothing', $a, $app, 'POST',
+    $rfBase . '/import', ['exportJson' => $rfJson, 'previewHash' => $rfPreview['previewHash'],
+        'planHash' => $rfPlan['planHash'], 'confirmed' => true], 409);
+$t->checkModule('no company was committed by the refused plan', $a, $app, 'GET',
+    $rfBase . '/import-report?sourceCompanyId=' . $rfCo, null, 200,
+    static fn(array $v): bool => ($v['items'] ?? null) === []);
+$t->checkModule('a plan without new contacts stays ready under the required field', $a, $app,
+    'POST', $rfBase . '/mapping-plan', ['exportJson' => json_encode($rfNoContact,
+        JSON_THROW_ON_ERROR)], 200, static fn(array $v): bool => ($v['ready'] ?? null) === true);
 
 $t->checkModule('inventory parity reuses the identity report totals', $a, $app, 'POST',
     $inventoryPath, ['inventoryJson' => json_encode([

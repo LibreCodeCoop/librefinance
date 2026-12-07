@@ -108,6 +108,15 @@ row per batch keyed to the plan, source hash and destination options (no new
 column or migration). `GET /spaces/{spaceId}/import-report` verifies the
 mapped identities and category parent/ledger-account relations against live
 destination rows and lists the unsupported resources as `unresolved`.
+Readiness also reflects native create rules before the first write: an active
+required contact custom field (not suppliable by the export) marks every new
+contact `required_contact_custom_field`, and a category chain deeper than 48
+levels (category plus ancestors, matching the native category list) is a
+`category_depth_exceeded` conflict. A source company with no mapping and a
+selected destination company shows `disposition:
+skip_destination_company_selected` with that destination; apply skips it.
+Records before the resume offset are re-verified against the confirmed plan.
+
 Concurrency guarantee: each batch is validated against the confirmed plan at
 its start, every record it writes is re-checked against that plan, and the
 unique source identity prevents duplicates. A mapping committed by another

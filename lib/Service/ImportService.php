@@ -46,7 +46,7 @@ final class ImportService {
      * @return array<string,mixed>
      */
     public function coverage(int $spaceId, string $sourceCompanyId,
-        string $sourceSystem = 'generic'): array {
+        string $sourceSystem = 'generic', ?array $kinds = null): array {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'imports.read');
         if (!SourceSystem::valid($sourceSystem)
             || !self::identifier($sourceCompanyId, 64)) {
@@ -55,6 +55,10 @@ final class ImportService {
         $totals = [];
         foreach (['company' => 'lf_companies', 'contact' => 'lf_contacts',
             'category' => 'lf_categories', 'account' => 'lf_accounts'] as $kind => $table) {
+            if ($kinds !== null && !in_array($kind, $kinds, true)) {
+                // Callers needing only some kinds skip the other aggregates.
+                continue;
+            }
             $q = $this->db->getQueryBuilder();
             $q->selectAlias($q->createFunction('COUNT(m.id)'), 'mapped')
                 ->selectAlias($q->createFunction('COUNT(t.id)'), 'present')
@@ -354,10 +358,16 @@ final class ImportService {
                 default => 'create_candidate',
             };
             ++$counts[$state];
+            // A source company with no mapping and an explicitly selected
+            // destination is never created by apply: show the skip up front.
+            $selectedSkip = $kind === 'company' && $destinationCompanyId > 0
+                && $prior === null && $state === 'create_candidate';
             $records[] = [
                 'kind' => $kind, 'sourceId' => $sourceId, 'state' => $state,
                 'contentHash' => self::rowHash($row),
-                'destinationId' => $state === 'mapped' ? $targetId : null,
+                'destinationId' => $state === 'mapped' ? $targetId
+                    : ($selectedSkip ? $destinationCompanyId : null),
+                'disposition' => $selectedSkip ? 'skip_destination_company_selected' : null,
                 'reasons' => $reasons,
                 'preserveOnly' => $kind === 'account' ? ['balance_snapshot'] : [],
             ];
@@ -681,6 +691,13 @@ final class ImportService {
             if ($offset > $covered) {
                 throw new DomainException('invalid_import_plan_binding');
             }
+            // Records before the offset are trusted only after the same
+            // plan-state, destination and payload checks as the slice.
+            foreach (array_slice($order, 0, $offset) as [$prefixKind, $prefixRow]) {
+                if (self::planMismatch($planRecords, $existing, $prefixKind, $prefixRow)) {
+                    throw new DomainException('import_conflict');
+                }
+            }
             $categoryIds = [];
             foreach ($existing['category'] as $sourceId => $prior) {
                 $categoryIds[$sourceId] = (int)$prior['target_id'];
@@ -692,12 +709,7 @@ final class ImportService {
             foreach (array_slice($order, $offset, $limit) as [$kind, $row]) {
                 $sourceId = $row['sourceId'];
                 $prior = $existing[$kind][$sourceId] ?? null;
-                $planRecord = $planRecords[$kind . "\0" . $sourceId] ?? null;
-                if ($planRecord === null || ($prior === null
-                        ? $planRecord['state'] !== 'create_candidate'
-                        : ($planRecord['state'] !== 'mapped'
-                            || $planRecord['destinationId'] !== (int)$prior['target_id']
-                            || !hash_equals((string)$prior['payload_hash'], self::rowHash($row))))) {
+                if (self::planMismatch($planRecords, $existing, $kind, $row)) {
                     // A mapping changed between plan validation and this write.
                     throw new DomainException('import_conflict');
                 }
@@ -790,6 +802,29 @@ final class ImportService {
             $this->db->rollBack();
             throw $this->translate($e);
         }
+    }
+
+    /**
+     * True when the live mapping of a record no longer matches the validated plan.
+     *
+     * @param array<string,array<string,mixed>> $planRecords
+     * @param array<string,array<string,array<string,mixed>>> $existing
+     * @param array<string,mixed> $row
+     */
+    private static function planMismatch(array $planRecords, array $existing,
+        string $kind, array $row): bool {
+        $sourceId = $row['sourceId'];
+        $prior = $existing[$kind][$sourceId] ?? null;
+        $planRecord = $planRecords[$kind . "\0" . $sourceId] ?? null;
+        if ($planRecord === null) {
+            return true;
+        }
+        if ($prior === null) {
+            return $planRecord['state'] !== 'create_candidate';
+        }
+        return $planRecord['state'] !== 'mapped'
+            || $planRecord['destinationId'] !== (int)$prior['target_id']
+            || !hash_equals((string)$prior['payload_hash'], self::rowHash($row));
     }
 
     /** Parents always precede children; the order is a pure function of the source. */
@@ -1439,6 +1474,10 @@ final class ImportService {
         $accounts = $this->finance->importAccountCodes($spaceId, self::MODULE, $allAccountCodes);
         $targetCategoryCodes = $this->finance->importCategoryCodes($spaceId, self::MODULE,
             array_column($batch['categories'], 'code'));
+        // The native contact create rule: an active required custom field cannot
+        // be satisfied by this export format, so new contacts cannot be written.
+        $contactFieldRequired = ($batch['contacts'] ?? []) !== []
+            && $this->finance->importContactRequiresCustomField($spaceId, self::MODULE);
         foreach (['contact' => 'contacts', 'category' => 'categories'] as $kind => $field) {
             foreach ($batch[$field] as $row) {
                 $sourceId = $row['sourceId'];
@@ -1449,6 +1488,11 @@ final class ImportService {
                 if ($status === 'conflict') {
                     $issues[] = ['kind' => $kind, 'sourceId' => $sourceId,
                         'reason' => 'source_record_changed'];
+                }
+                if ($kind === 'contact' && $status === 'new' && $contactFieldRequired) {
+                    $status = 'conflict';
+                    $issues[] = ['kind' => $kind, 'sourceId' => $sourceId,
+                        'reason' => 'required_contact_custom_field'];
                 }
                 if ($kind === 'category') {
                     if ($status === 'new' && isset($targetCategoryCodes[$row['code']])) {
@@ -1539,7 +1583,9 @@ final class ImportService {
                     $conflictCategory($category['sourceId'], 'incompatible_parent_kind');
                 }
             }
-            if ($this->chainNodes($spaceId, $codeMap, $existing, $parent, $cache) > 48) {
+            // The native category list resolves the category itself plus its
+            // ancestors in at most 48 steps: the parent chain may hold 47 nodes.
+            if ($this->chainNodes($spaceId, $codeMap, $existing, $parent, $cache) > 47) {
                 $conflictCategory($category['sourceId'], 'category_depth_exceeded');
             }
         }

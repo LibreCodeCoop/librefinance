@@ -103,6 +103,14 @@ Preços são inteiros em centavos (BRL) no domínio atual, inclusive zero. Estoq
 `GET /spaces/{spaceId}/transactions?bankAccountId=1&status=pending&from=2026-11-01&through=2026-11-30` consulta movimentações importadas no espaço autorizado. As datas de lançamento do extrato (`booking_date`) são inclusivas e independentes: omita `from` ou `through` para deixar o respectivo limite aberto. Use datas ISO gregorianas (`YYYY-MM-DD`); datas inválidas ou intervalo invertido retornam 422.
 Os filtros de conta, situação e data são aplicados antes da paginação por ID. A resposta mantém `transactions` (até 50 registros) e `nextAfterId`; use os mesmos filtros nas páginas seguintes. Movimentações pendentes são evidências, não lançamentos no razão. Esta consulta não calcula totais de extrato.
 
+`GET /spaces/{spaceId}/transactions/export?bankAccountId=1&from=2026-11-01&through=2026-11-30[&requireVerified=1][&correctionSourceId=src…]` baixa um arquivo OFX 2.x **derivado** (`application/x-ofx`, `Content-Disposition: attachment; filename=derived-<conta>-<from>-<through>.ofx`) das evidências normalizadas da conta bancária e do período informados; exige a capacidade `bank.read` no espaço exato e a conta precisa pertencer a ele (outro espaço ou conta que não é bancária: 404). Conta e período fechado (`from` e `through`) são obrigatórios (422 `export_scope_required`); o arquivo é sempre completo ou rejeitado. Retornam **404** apenas `bank_account_not_found` (espaço/conta inexistente ou de outro espaço) e `source_not_found` (`correctionSourceId` inexistente nesta conta). Retornam **422**, apenas com o código estável e sem dados sensíveis: `export_scope_required`, `empty_export`, `export_scope_incomplete` (mais de 500 linhas), `source_unverified` (fonte preservada sem vínculo de evidência ativo e de mesmo hash), `source_unpreserved` (com `requireVerified=1`), `export_unrepresentable` (valores não representáveis, caracteres de controle, UTF‑8 inválido, ID duplicado) e `export_too_large` (arquivo acima de 262144 bytes) e `source_not_in_scope` (`correctionSourceId` existente que não possui nenhuma linha exportada). Não há limite separado de fontes: o bloco de proveniência (uma entrada por fonte presente no escopo) é limitado apenas pelos 500 linhas e 262144 bytes do arquivo final. Na listagem `GET /transactions`, uma fonte cuja evidência foi revogada ou divergiu retorna `sha256: null` e `evidenceStatus: unavailable`; a importação de uma correção sobre uma cadeia com vínculo inativo retorna 422 `source_unverified` sem gravar nada. Com `requireVerified=1`, qualquer movimentação sem original preservado rejeita a exportação com 422 `source_unpreserved`; sem esse parâmetro, o arquivo é gerado e marcado `source-status=source_unpreserved`. Cada linha mantém o identificador estável (`FITID`), o valor assinado exato (texto decimal na precisão armazenada da moeda, sem ponto flutuante), `TRNTYPE` (CREDIT/DEBIT pelo sinal), `DTPOSTED` canônico, `NAME`/`MEMO` e `CURDEF`.
+
+Perfil documentado (subconjunto OFX 2.x): prólogo XML, instrução `<?OFX … VERSION="220"?>`, comentário inicial de proveniência, `SIGNONMSGSRSV1/SONRS` (`STATUS/MESSAGE`, `DTSERVER`) e `BANKMSGSRSV1/STMTTRNRS/STMTRS` com `CURDEF` e uma `BANKTRANLIST` (`DTSTART`, `DTEND`, `STMTTRN`). O arquivo declara “Derived by LibreFinance from imported evidence; not issued by a bank” no comentário e em `STATUS/MESSAGE`, nunca emite `FI/ORG/FID`, `BANKID`, `ACCTID`, `LEDGERBAL` nem `AVAILBAL` (um ponto de verificação desconhecido permanece ausente e o parser não relata saldo) e nunca altera lançamentos, conciliação ou auditoria. Os cabeçalhos são `X-LibreFinance-Derived: true`, `X-LibreFinance-Export: derived`, `X-LibreFinance-Export-SHA256` e `X-LibreFinance-Source-Status` (`preserved` ou `source_unpreserved`). Quando há originais preservados, o comentário e o `STATUS/MESSAGE` trazem `source=<id>; original-sha256=<hash>; correction-version=<n>` (0 = original); nada é afirmado sobre importações anteriores a esta versão.
+
+Preservação do original: `POST /spaces/{spaceId}/imports` aceita opcionalmente `sourceFileId` (ID de arquivo do Nextcloud Files com os mesmos bytes enviados; exige `previewHash`) e `supersedesSourceId` (correção de uma fonte anterior). Na mesma reserva de conta e transação de banco, o `EvidenceService::link` (capacidade `evidence.link`, leitura nativa do arquivo) deve observar uma versão cujo SHA-256 seja igual ao do conteúdo enviado e a prévia deve continuar válida; a fonte (`lfb_statement_sources`), o vínculo de evidência e a associação `lfb_transactions.source_id` são gravados juntos ou nada é gravado (422 `source_hash_mismatch`, 404 `file_not_found`/`source_not_found`, 403 `permission_denied`). Uma correção é uma nova fonte `kind=correction` que referencia a anterior e é vinculada como derivativo (`EvidenceReference`) do original; o original nunca é sobrescrito e a correção não altera lançamento nem conciliação. A resposta acrescenta `sourceId`, `sourceSha256` e `sourceKind`; `GET /transactions` acrescenta por linha `source_id` e `source_status` (`preserved` ou `source_unpreserved`) e a lista `sources` com hash e tipo. O caminho imediato legado continua sem qualquer alegação de proveniência.
+
+Decisão sobre o SHA-256 do original: o hash registrado na importação é **metadado do espaço de trabalho**, visível a quem tem `bank.read` (na listagem `sources` e no bloco de proveniência da exportação) enquanto o vínculo de evidência estiver ativo e com o mesmo hash. Ele é uma impressão digital, nunca os bytes, e a leitura bancária não verifica acesso nativo do usuário ao arquivo do Nextcloud; por isso um arquivo deixar de ser compartilhado não oculta o hash. Diferentemente, a leitura de metadados de `EvidenceService` (capacidade `evidence.read`) oculta o hash de quem não tem acesso nativo. Revogar o vínculo oculta o hash também no banking (`sha256: null`, `evidenceStatus: unavailable`) e bloqueia novas exportações (`source_unverified`). Os bytes só são obtidos pela API de evidências, com acesso nativo ao arquivo.
+
 ### Prévia e confirmação da importação de extrato
 
 `POST /spaces/{spaceId}/imports/preview` recebe o mesmo arquivo e conta de
@@ -185,6 +193,15 @@ domínio existentes; nenhuma conta implícita, lançamento ou posting é criado.
 A resposta traz `created`, `skipped`, `replayed`, `total`, `complete`,
 `offset`, `nextOffset` (omitido ao concluir) e `items[]` com `kind`, `sourceId`,
 `destinationId`, `result` (`created`, `replayed` ou `skipped`) e `reason`.
+No plano, uma empresa de origem sem mapeamento com `destinationCompanyId`
+selecionado mostra `disposition: skip_destination_company_selected` e
+`destinationId` igual à empresa escolhida; sem seleção, `disposition` é `null`
+e a empresa é criada. Um campo personalizado obrigatório e ativo de contato
+torna o plano não pronto (`required_contact_custom_field`) antes de qualquer
+gravação, pois a exportação não o fornece. A cadeia de categorias aceita tem
+no máximo 48 níveis (categoria mais 47 ancestrais), o mesmo limite de leitura
+nativa. Registros anteriores ao `offset` passam pelas mesmas verificações do
+plano (409 `import_conflict` em divergência).
 O `offset` não pode pular registros: tudo antes dele precisa estar coberto
 (mapeado ou a empresa de destino selecionada); caso contrário, 422
 `invalid_import_plan_binding`. Ao retomar, só a deriva explicada pelas gravações
@@ -200,8 +217,10 @@ origem e às opções de destino.
 
 ### Relatório de identidade e relações (somente leitura)
 
-`GET /spaces/{spaceId}/import-report?sourceCompanyId=&sourceSystem=&afterId=`
-(capacidade `imports.read`) lista, por tipo, ID de origem → ID de destino,
+`GET /spaces/{spaceId}/import-report?sourceCompanyId=ID_DA_EMPRESA_DE_ORIGEM`
+(capacidade `imports.read`); `sourceSystem` (padrão `generic`; um valor vazio
+responde 422 `invalid_import_source`) e `afterId` (cursor numérico, padrão 0)
+são opcionais. Lista, por tipo, ID de origem → ID de destino,
 presença e estado `active` na linha viva, o pai e a conta contábil de cada
 categoria verificados nas linhas vivas (`verified`, `not_source_mapped`,
 `missing_target`, `none`) e a presença do snapshot de cada conta. Totais por

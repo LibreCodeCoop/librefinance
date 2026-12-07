@@ -9,8 +9,10 @@ namespace OCA\LibreFinance\Domain\Banking;
 
 use DomainException;
 use OCA\LibreFinance\Domain\Currency\CurrencyMetadata;
+use OCA\LibreFinance\Domain\Evidence\EvidenceReference;
 use OCA\LibreFinance\PublicAPI\FinanceApi;
 use OCA\LibreFinance\Service\AccountReferenceGuard;
+use OCA\LibreFinance\Service\EvidenceService;
 use OCA\LibreFinance\Service\SaasPolicyRuntimeGate;
 use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\IDBConnection;
@@ -19,6 +21,10 @@ use OCP\IUserSession;
 final class BankingService {
     private const MODULE = 'librefinance_banking';
     private const MAX_MINOR = 9000000000000;
+    /** Evidence subject type binding preserved statement bytes to their source. */
+    public const SOURCE_SUBJECT = 'bank_statement_source';
+    private const MAX_CHAIN = 50;
+    private const SOURCE_TOKEN = '/\A[A-Za-z0-9][A-Za-z0-9_.:]{0,63}\z/D';
 
     public function __construct(
         private FinanceApi $finance,
@@ -27,6 +33,7 @@ final class BankingService {
         private SaasPolicyRuntimeGate $policies,
         private StatementIdentifierEquivalence $identifiers,
         private AccountReferenceGuard $accountGuard,
+        private EvidenceService $evidence,
     ) {}
 
     /** @return array<string,mixed> */
@@ -53,7 +60,7 @@ final class BankingService {
         }
         $q = $this->db->getQueryBuilder();
         $q->select('id', 'bank_account_id', 'external_id', 'booking_date', 'amount_minor',
-            'description', 'status', 'matched_journal_id')
+            'description', 'status', 'matched_journal_id', 'source_id')
             ->from('lfb_transactions')
             ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->gt('id', $q->createNamedParameter($afterId, IQueryBuilder::PARAM_INT)))
@@ -73,14 +80,79 @@ final class BankingService {
         $rows = $q->executeQuery()->fetchAllAssociative();
         $more = count($rows) > 50;
         $rows = array_slice($rows, 0, 50);
+        $sourceIds = [];
         foreach ($rows as &$row) {
             $row['id'] = (int)$row['id'];
             $row['bank_account_id'] = (int)$row['bank_account_id'];
             $row['amount_minor'] = (int)$row['amount_minor'];
             $row['matched_journal_id'] = $row['matched_journal_id'] === null ? null : (int)$row['matched_journal_id'];
+            // Rows imported before preservation existed keep NULL: never "verified".
+            $row['source_id'] = $row['source_id'] === null ? null : (string)$row['source_id'];
+            $row['source_status'] = $row['source_id'] === null ? 'source_unpreserved' : 'preserved';
+            if ($row['source_id'] !== null) {
+                $sourceIds[$row['source_id']] = true;
+            }
         }
         unset($row);
-        return ['transactions' => $rows, 'nextAfterId' => $more ? (int)end($rows)['id'] : null];
+        $sources = [];
+        foreach (array_keys($sourceIds) as $sourceId) {
+            $source = $this->findSource($spaceId, (string)$sourceId);
+            if ($source !== null) {
+                // A revoked or mismatching evidence link no longer discloses the digest.
+                $available = $this->evidenceVerified($spaceId, $source);
+                $sources[] = [
+                    'sourceId' => $source['source_id'], 'kind' => $source['kind'],
+                    'sha256' => $available ? $source['sha256'] : null,
+                    'evidenceStatus' => $available ? 'available' : 'unavailable',
+                    'format' => $source['format'],
+                    'rowCount' => (int)$source['row_count'],
+                    'supersedesSourceId' => $source['supersedes_source_id'],
+                    'createdAt' => (int)$source['created_at'],
+                ];
+            }
+        }
+        return ['transactions' => $rows, 'sources' => $sources,
+            'nextAfterId' => $more ? (int)end($rows)['id'] : null];
+    }
+
+    /** @return ?array<string,mixed> */
+    private function findSource(int $spaceId, string $sourceId, ?int $bankAccountId = null,
+        bool $locked = false): ?array {
+        $q = $this->db->getQueryBuilder();
+        $q->select('*')->from('lfb_statement_sources')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('source_id', $q->createNamedParameter($sourceId)));
+        if ($bankAccountId !== null) {
+            $q->andWhere($q->expr()->eq('bank_account_id',
+                $q->createNamedParameter($bankAccountId, IQueryBuilder::PARAM_INT)));
+        }
+        if ($locked && $this->db->getDatabaseProvider() !== IDBConnection::PLATFORM_SQLITE) {
+            $q->forUpdate();
+        }
+        $row = $q->executeQuery()->fetchAssociative();
+        return $row === false ? null : $row;
+    }
+
+    /**
+     * The chain from a source up to its original (first element is the source).
+     *
+     * @return non-empty-list<array<string,mixed>>
+     */
+    private function sourceChain(int $spaceId, int $bankAccountId, string $sourceId, bool $locked = false): array {
+        $chain = [];
+        $next = $sourceId;
+        for ($depth = 0; $depth < self::MAX_CHAIN && $next !== null; ++$depth) {
+            $row = $this->findSource($spaceId, $next, $bankAccountId, $locked);
+            if ($row === null) {
+                throw new DomainException('source_not_found');
+            }
+            $chain[] = $row;
+            if ($row['kind'] === 'original') {
+                return $chain;
+            }
+            $next = $row['supersedes_source_id'] === null ? null : (string)$row['supersedes_source_id'];
+        }
+        throw new DomainException('source_not_found');
     }
 
     /**
@@ -265,12 +337,23 @@ final class BankingService {
 
     /** @return array<string,mixed> */
     public function import(int $spaceId, int $bankAccountId, string $csv,
-        string $format = 'csv', string $ofx = '', ?string $previewHash = null): array {
+        string $format = 'csv', string $ofx = '', ?string $previewHash = null,
+        ?int $sourceFileId = null, ?string $supersedesSourceId = null): array {
         // Preserve the legacy immediate API while requiring a supplied
         // fingerprint to match the current authoritative preview.
         $initialContext = $this->importContext($spaceId, $bankAccountId, $format);
         if ($previewHash !== null && !preg_match('/^[0-9a-f]{64}$/D', $previewHash)) {
             throw new DomainException('bank_import_preview_changed');
+        }
+        // Preservation is opt-in; without a Files ID nothing is claimed.
+        if ($sourceFileId !== null && ($sourceFileId < 1 || $previewHash === null
+            || !in_array($format, ['csv', 'ofx'], true))) {
+            throw new DomainException($previewHash === null && $sourceFileId !== null && $sourceFileId >= 1
+                ? 'bank_import_preview_required' : 'invalid_source_file');
+        }
+        if ($supersedesSourceId !== null && ($sourceFileId === null
+            || preg_match(self::SOURCE_TOKEN, $supersedesSourceId) !== 1)) {
+            throw new DomainException('invalid_source_file');
         }
         // Pure file validation needs no write reservation. Recheck authority
         // and currency under the reservation before inspecting or writing rows.
@@ -300,24 +383,41 @@ final class BankingService {
             if (!$review['ready']) {
                 throw new DomainException('bank_import_conflict');
             }
+            $source = null;
+            if ($sourceFileId !== null) {
+                // Same reservation and transaction as the rows: any failure,
+                // permission loss or hash mismatch rolls everything back.
+                $source = $this->preserveSource($spaceId, $bankAccountId, $format,
+                    hash('sha256', $format === 'ofx' ? $ofx : $csv), count($statement['rows']),
+                    $sourceFileId, $supersedesSourceId);
+            }
             foreach ($statement['rows'] as $index => $row) {
                 if ($review['rows'][$index]['classification'] === 'replayed') {
                     ++$skipped;
                     continue;
                 }
-                $this->insert('lfb_transactions', [
+                $values = [
                     'space_id' => $spaceId, 'bank_account_id' => $bankAccountId,
                     'external_id' => $row['id'], 'booking_date' => $row['date'],
                     'amount_minor' => $row['amount_minor'], 'description' => $row['description'],
                     'status' => 'pending', 'matched_journal_id' => null,
                     'created_by' => $this->uid(), 'created_at' => time(),
-                ]);
+                ];
+                if ($source !== null) {
+                    $values['source_id'] = $source['sourceId'];
+                }
+                $this->insert('lfb_transactions', $values);
                 $id = (int)$this->db->lastInsertId('*PREFIX*lfb_transactions');
                 $this->audit($spaceId, $id, 'bank_transaction.imported');
                 ++$created;
             }
             $this->db->commit();
-            return ['imported' => $created, 'skipped' => $skipped, 'currency' => $currency];
+            $result = ['imported' => $created, 'skipped' => $skipped, 'currency' => $currency];
+            if ($source !== null) {
+                $result += ['sourceId' => $source['sourceId'], 'sourceSha256' => $source['sha256'],
+                    'sourceKind' => $source['kind']];
+            }
+            return $result;
         } catch (\Throwable $e) {
             $this->db->rollBack();
             if ($e instanceof \OCP\DB\Exception
@@ -326,6 +426,179 @@ final class BankingService {
             }
             throw $e;
         }
+    }
+
+    /**
+     * Build a complete derived OFX 2.x statement for one account and period.
+     * It is read-only: posting and reconciliation status are never touched.
+     * Unknown bank identifiers and balances are omitted, never invented.
+     *
+     * Preserved originals are reported through their recorded hash and correction
+     * version. A row without a preserved source is reported as source_unpreserved,
+     * never as verified; $requireVerified rejects such a scope.
+     *
+     * @return array{filename:string,content:string,sha256:string,rows:int,sourceStatus:string}
+     */
+    public function exportStatement(int $spaceId, int $bankAccountId, string $from, string $through,
+        ?string $correctionSourceId = null, bool $requireVerified = false): array {
+        $this->finance->requireModuleCapability($spaceId, self::MODULE, 'bank.read');
+        if ($bankAccountId < 1 || $from === '' || $through === '') {
+            // A complete export needs an explicit account and closed period.
+            throw new DomainException('export_scope_required');
+        }
+        if ($correctionSourceId !== null && preg_match(self::SOURCE_TOKEN, $correctionSourceId) !== 1) {
+            throw new DomainException('source_not_found');
+        }
+        foreach ([$from, $through] as $date) {
+            if (preg_match('/\A(?!0000)[0-9]{4}-[0-9]{2}-[0-9]{2}\z/', $date) !== 1) {
+                throw new DomainException('invalid_date');
+            }
+            self::date($date);
+        }
+        if ($from > $through) {
+            throw new DomainException('invalid_period');
+        }
+        // Reading evidence needs bank.read only (checked above); the account must
+        // still belong to this exact workspace and be a bank account.
+        $account = $this->db->getQueryBuilder();
+        $account->select('currency', 'is_bank')->from('lf_accounts')
+            ->where($account->expr()->eq('id', $account->createNamedParameter($bankAccountId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($account->expr()->eq('space_id', $account->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)));
+        $found = $account->executeQuery()->fetchAssociative();
+        if ($found === false || !(bool)$found['is_bank']) {
+            throw new DomainException('bank_account_not_found');
+        }
+        $currency = (string)$found['currency'];
+        $precision = CurrencyMetadata::precision($currency);
+        $q = $this->db->getQueryBuilder();
+        $q->select('external_id', 'booking_date', 'amount_minor', 'description', 'source_id')
+            ->from('lfb_transactions')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('bank_account_id', $q->createNamedParameter($bankAccountId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->gte('booking_date', $q->createNamedParameter($from)))
+            ->andWhere($q->expr()->lte('booking_date', $q->createNamedParameter($through)))
+            ->orderBy('booking_date', 'ASC')->addOrderBy('id', 'ASC')
+            ->setMaxResults(501);
+        $rows = $q->executeQuery()->fetchAllAssociative();
+        if ($rows === []) {
+            throw new DomainException('empty_export');
+        }
+        if (count($rows) > 500) {
+            // Never silently truncate a statement presented as complete.
+            throw new DomainException('export_scope_incomplete');
+        }
+        foreach ($rows as $index => $row) {
+            // Some connections return integers as numeric strings.
+            $rows[$index]['amount_minor'] = (int)$row['amount_minor'];
+        }
+        $unpreserved = false;
+        $sourceIds = [];
+        foreach ($rows as $row) {
+            if ($row['source_id'] === null) {
+                $unpreserved = true;
+            } else {
+                $sourceIds[(string)$row['source_id']] = true;
+            }
+        }
+        if ($unpreserved && $requireVerified) {
+            throw new DomainException('source_unpreserved');
+        }
+        // A selected source must own at least one exported row; otherwise its
+        // hash and version would read as evidence for rows it never supplied.
+        if ($correctionSourceId !== null) {
+            // Unknown or foreign sources stay 404 source_not_found.
+            $this->sourceChain($spaceId, $bankAccountId, $correctionSourceId);
+            if (!isset($sourceIds[$correctionSourceId])) {
+                throw new DomainException('source_not_in_scope');
+            }
+        }
+        $sources = [];
+        foreach (array_keys($sourceIds) as $sourceId) {
+            $chain = $this->sourceChain($spaceId, $bankAccountId, (string)$sourceId);
+            // Every preserved source must still be an active evidence link whose
+            // recorded hash equals the immutable one; otherwise it is unverified.
+            foreach ($chain as $link) {
+                if (!$this->evidenceVerified($spaceId, $link)) {
+                    throw new DomainException('source_unverified');
+                }
+            }
+            $sources[] = [
+                'sourceId' => (string)$sourceId,
+                'originalSha256' => (string)$chain[array_key_last($chain)]['sha256'],
+                'version' => count($chain) - 1,
+            ];
+        }
+        $content = OfxStatementExporter::export($rows, $currency, $precision, $from, $through,
+            gmdate('YmdHis'), $sources, $unpreserved);
+        return [
+            'filename' => 'derived-' . $bankAccountId . '-' . $from . '-' . $through . '.ofx',
+            'content' => $content,
+            'sha256' => hash('sha256', $content),
+            'rows' => count($rows),
+            'sourceStatus' => $unpreserved || $sources === [] ? 'source_unpreserved' : 'preserved',
+        ];
+    }
+
+    /** Read-only consistency of a source row with its evidence link (no write). */
+    private function evidenceVerified(int $spaceId, array $source): bool {
+        $q = $this->db->getQueryBuilder();
+        $q->select('sha256', 'state', 'subject_type')->from('lf_evidence')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('evidence_id', $q->createNamedParameter((string)$source['evidence_id'])));
+        $row = $q->executeQuery()->fetchAssociative();
+        return $row !== false && $row['state'] === 'active'
+            && $row['subject_type'] === self::SOURCE_SUBJECT
+            && hash_equals((string)$source['sha256'], (string)$row['sha256']);
+    }
+
+    /**
+     * Link the submitted bytes' Nextcloud file as immutable evidence and record
+     * the source. Runs inside the caller's reservation and transaction. A
+     * correction is a new source whose evidence is a derivative of the original
+     * and never rewrites an earlier source or any posted fact.
+     *
+     * @return array{sourceId:string,sha256:string,kind:string}
+     */
+    private function preserveSource(int $spaceId, int $bankAccountId, string $format, string $sha256,
+        int $rowCount, int $fileId, ?string $supersedesSourceId): array {
+        $kind = 'original';
+        $subject = 'src' . bin2hex(random_bytes(16));
+        $sourceId = $subject;
+        $derivativeId = null;
+        if ($supersedesSourceId !== null) {
+            $chain = $this->sourceChain($spaceId, $bankAccountId, $supersedesSourceId, true);
+            // Same eligibility as export: every existing link must still be active.
+            foreach ($chain as $existing) {
+                if (!$this->evidenceVerified($spaceId, $existing)) {
+                    throw new DomainException('source_unverified');
+                }
+            }
+            // The new source must stay readable by sourceChain() (at most 50).
+            if (count($chain) >= self::MAX_CHAIN) {
+                throw new DomainException('source_chain_too_long');
+            }
+            $original = $chain[array_key_last($chain)];
+            $kind = 'correction';
+            // Evidence derivatives share the original's subject binding.
+            $subject = (string)$original['source_id'];
+            $derivativeId = (string)$original['evidence_id'];
+        }
+        $link = $this->evidence->link($spaceId, $fileId, self::SOURCE_SUBJECT, $subject,
+            $kind === 'correction' ? EvidenceReference::DERIVATIVE : EvidenceReference::ORIGINAL,
+            $derivativeId);
+        // A redacted answer (access lost meanwhile) carries no hash: unverified.
+        if (!isset($link['sha256'], $link['evidenceId']) || !is_string($link['sha256'])
+            || !hash_equals($sha256, $link['sha256'])) {
+            throw new DomainException('source_hash_mismatch');
+        }
+        $this->insert('lfb_statement_sources', [
+            'space_id' => $spaceId, 'bank_account_id' => $bankAccountId,
+            'source_id' => $sourceId, 'evidence_id' => (string)$link['evidenceId'],
+            'sha256' => $sha256, 'format' => $format, 'row_count' => $rowCount,
+            'kind' => $kind, 'supersedes_source_id' => $supersedesSourceId,
+            'created_by' => $this->uid(), 'created_at' => time(),
+        ]);
+        return ['sourceId' => $sourceId, 'sha256' => $sha256, 'kind' => $kind];
     }
 
     /** @return array<string,mixed> */

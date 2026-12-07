@@ -157,6 +157,21 @@ final class OfxStatementParser {
         ];
     }
 
+    /**
+     * Serialize normalized evidence as a derived OFX 2.x statement that this
+     * parser reads back (see OfxStatementExporter). The file is marked as
+     * derived in standard STATUS messages; no bank identifier, FI/ORG or
+     * balance checkpoint is invented.
+     *
+     * @param list<array{external_id:string,booking_date:string,amount_minor:int,description:string}> $rows
+     * @param string $serverTime UTC YYYYMMDDHHMMSS stamp of generation
+     */
+    public static function export(array $rows, string $currency, int $precision,
+        string $from, string $through, string $serverTime): string {
+        // Single implementation: the pure exporter owns the derived profile.
+        return OfxStatementExporter::export($rows, $currency, $precision, $from, $through, $serverTime);
+    }
+
     private static function decode(string $source): string {
         $charset = null;
         if (preg_match('/^CHARSET:\s*(\d+)\s*$/mi', $source, $m)) {
