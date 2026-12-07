@@ -8,11 +8,11 @@ import { readFileSync } from 'node:fs'
 test('optional WebDAV dependency is locked to the patched matcher', () => {
   const manifest = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'))
   const lock = JSON.parse(readFileSync(new URL('../../package-lock.json', import.meta.url), 'utf8'))
-  assert.equal(manifest.overrides.webdav.minimatch, '11.0.1')
+  assert.equal(manifest.overrides.webdav.minimatch, '11.0.10')
   const matchers = Object.entries(lock.packages).filter(([name]) => name.endsWith('/minimatch'))
   assert.ok(matchers.length > 0)
   for (const [, dependency] of matchers) {
-    assert.equal(dependency.version, '11.0.1')
+    assert.equal(dependency.version, '11.0.10')
   }
 })
 

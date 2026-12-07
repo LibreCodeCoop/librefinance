@@ -26,10 +26,12 @@ See [Localization](LOCALIZATION.md) for the native translation workflow.
 ## Optional WebDAV dependency security maintenance
 
 The optional Nextcloud Files dependency uses WebDAV 5.11.0. The npm override
-scopes minimatch 11.0.1 to WebDAV because its upstream range still resolves
-the vulnerable 9.x series. The matcher and its nonrecursive glob dependency
+scopes minimatch 11.0.10 to WebDAV because its upstream range still resolves
+the vulnerable 9.x series. This patched release also addresses the later
+matcher advisories GHSA-cf2h-pxjq-68xw, GHSA-c859-jr93-m5j4 and
+GHSA-3924-r96c-gp9w. The matcher and its nonrecursive glob dependency
 use BlueOak-1.0.0; brace-expansion and balanced-match use MIT. The optional
 dependency is exercised under Node 24 (including actual WebDAV path and
 filename filtering); the production bundles are checked under Node 22 and
-24 and contain no changes from this upgrade. Remove or revise the override
+24. Remove or revise the override
 when a compatible upstream WebDAV release includes a patched matcher.
