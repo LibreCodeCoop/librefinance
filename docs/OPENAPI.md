@@ -144,7 +144,9 @@ Cache-Control: private, no-store, Content-Disposition: attachment e
 X-Content-Type-Options: nosniff; uma versao indisponivel ou referencia
 derivada retorna 409 evidence_unavailable.
 
-A listagem por assunto (GET /evidence) usa LibreFinanceEvidenceList. O campo
+A listagem por assunto (GET /evidence) usa LibreFinanceEvidenceList, paginada
+por cursor (limit, beforeId; hasMore e nextCursor na resposta) e com o status
+unverified nas entradas, sem leitura do conteudo. O campo
 evidence nulo de um item recusado do confirm é publicado como alternativa tipada
 (alias LibreFinanceNullableString, como em custom_fields), sem nullable em uma
 união sem tipo; o esquema aceita ainda uma string, mais amplo que o contrato real,

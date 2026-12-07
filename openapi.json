@@ -2271,7 +2271,8 @@
                         "type": "string",
                         "enum": [
                             "available",
-                            "unavailable"
+                            "unavailable",
+                            "unverified"
                         ]
                     },
                     "createdBy": {
@@ -2383,7 +2384,9 @@
                 "required": [
                     "contractVersion",
                     "spaceId",
-                    "evidence"
+                    "evidence",
+                    "hasMore",
+                    "nextCursor"
                 ],
                 "properties": {
                     "contractVersion": {
@@ -2406,6 +2409,14 @@
                                 }
                             ]
                         }
+                    },
+                    "hasMore": {
+                        "type": "boolean"
+                    },
+                    "nextCursor": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
                     }
                 }
             },
@@ -16057,18 +16068,40 @@
                         "name": "subjectType",
                         "in": "query",
                         "description": "Subject type (required, with subjectId)",
+                        "required": true,
                         "schema": {
-                            "type": "string",
-                            "nullable": true,
-                            "default": null
+                            "type": "string"
                         }
                     },
                     {
                         "name": "subjectId",
                         "in": "query",
                         "description": "Subject identifier (required, with subjectType)",
+                        "required": true,
                         "schema": {
-                            "type": "string",
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "description": "Page size, 1 to 50 (default 50)",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
+                            "nullable": true,
+                            "default": null,
+                            "minimum": 1,
+                            "maximum": 50
+                        }
+                    },
+                    {
+                        "name": "beforeId",
+                        "in": "query",
+                        "description": "Cursor: the nextCursor of the previous page; the list is newest first",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
                             "nullable": true,
                             "default": null
                         }
@@ -16086,7 +16119,7 @@
                 ],
                 "responses": {
                     "200": {
-                        "description": "At most 50 references of the subject; each entry is the full metadata only with native access to the file and an active reference, otherwise the redacted core; never content",
+                        "description": "One page (at most 50, newest first) of the subject's references with hasMore and nextCursor; each entry is the stored metadata only with native access to the file and an active reference (status unverified: no content is hashed here, use the single read for the exact status), otherwise the redacted core; never content",
                         "content": {
                             "application/json": {
                                 "schema": {

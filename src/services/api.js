@@ -156,8 +156,11 @@ export function linkEvidence(spaceId, fileId, subjectType, subjectId) {
 }
 
 /** List the evidence references of one explicit subject (never content). */
-export function listEvidence(spaceId, subjectType, subjectId) {
-  const query = new URLSearchParams({ subjectType, subjectId }).toString()
+export function listEvidence(spaceId, subjectType, subjectId, beforeId = null) {
+  const params = { subjectType, subjectId }
+  // Newest first; beforeId is the nextCursor of the previous page.
+  if (beforeId !== null) params.beforeId = String(beforeId)
+  const query = new URLSearchParams(params).toString()
   return requestFinancialWorkspace(spaceId, evidenceBase(spaceId) + '?' + query, 'GET')
 }
 

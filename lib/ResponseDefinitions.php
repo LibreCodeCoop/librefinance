@@ -949,7 +949,7 @@ namespace OCA\LibreFinance;
  *     kind: 'original'|'derivative',
  *     derivativeId: ?string,
  *     state: 'active',
- *     status: 'available'|'unavailable',
+ *     status: 'available'|'unavailable'|'unverified',
  *     createdBy: string,
  *     createdAt: int,
  * }
@@ -1022,6 +1022,8 @@ namespace OCA\LibreFinance;
  *     contractVersion: int,
  *     spaceId: int,
  *     evidence: list<LibreFinanceEvidence|LibreFinanceEvidenceRedacted>,
+ *     hasMore: bool,
+ *     nextCursor: ?int,
  * }
  *
  * @psalm-type LibreFinanceEvidenceConfirm = array{

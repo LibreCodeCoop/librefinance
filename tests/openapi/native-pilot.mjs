@@ -762,7 +762,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     'librefinance.evidence.link': ['201', std, evidenceReference, 'spaceId', 'fileId,subjectType,subjectId,kind?,derivativeId?'],
     'librefinance.evidence.preview': ['200', std, 'contractVersion,spaceId,workspaceRevision,summary,entries', 'spaceId', 'items'],
     'librefinance.evidence.confirm': ['200', conflict, 'contractVersion,spaceId,results', 'spaceId', 'workspaceRevision,items'],
-    'librefinance.evidence.index': ['200', std, 'contractVersion,spaceId,evidence', 'spaceId,subjectType?,subjectId?', null],
+    'librefinance.evidence.index': ['200', std, 'contractVersion,spaceId,evidence,hasMore,nextCursor', 'spaceId,subjectType,subjectId,limit?,beforeId?', null],
     'librefinance.evidence.read': ['200', std, evidenceReference, 'spaceId,evidenceId,subjectType?,subjectId?', null],
     'librefinance.evidence.revoke': ['200', std, evidenceReference, 'spaceId,evidenceId', null],
     'librefinance.evidence.download': ['200', conflict, null, 'spaceId,evidenceId,subjectType?,subjectId?', null],
@@ -1049,7 +1049,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   assert.strictEqual(derivative30.nullable, true, 'derivativeId accepts null (original) and a string (derivative)')
   assert(!(evidenceBody.required ?? []).includes('derivativeId') === false, 'derivativeId is always present')
   const enumOf = schema => [...(schema.enum ?? [])].sort()
-  assert.deepEqual(enumOf(evidenceBody.properties.status), ['available', 'unavailable'])
+  assert.deepEqual(enumOf(evidenceBody.properties.status), ['available', 'unavailable', 'unverified'])
   assert.deepEqual(enumOf(evidenceBody.properties.kind), ['derivative', 'original'])
   assert(!('content' in evidenceBody.properties) && !('path' in evidenceBody.properties))
   assert(!('content' in evidenceRedacted.properties) && !('path' in evidenceRedacted.properties))

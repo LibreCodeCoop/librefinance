@@ -115,6 +115,10 @@ test('evidence links: exact link, ambiguity, modified file, share revocation, de
     await expect(linkedRow).toContainText(String(idA))
     await expect(linkedRow).toContainText(sha256(contentA))
     await expect(linkedRow).toContainText('Versão original')
+    // The saved list is cheap and unverified by design; the exact status comes from the
+    // explicit single-reference check.
+    await expect(linkedRow.getByTestId('evidence-state')).toHaveText('Ainda não verificado')
+    await linkedRow.getByRole('button', { name: 'Verificar situação' }).click()
     await expect(linkedRow.getByTestId('evidence-state')).toHaveText('Disponível')
     if (process.env.LF_EVIDENCE_CAPTURE === '1') {
       await page.screenshot({ path: 'test-results/evidence-linked.png', animations: 'disabled' })
@@ -252,5 +256,6 @@ test('evidence links: exact link, ambiguity, modified file, share revocation, de
     for (const id of shares) await attempt('unshare ' + id, () => unshareSyntheticFile(page, id))
     for (const name of created.reverse()) await attempt('delete ' + name, () => deleteSyntheticFile(page, name))
     if (cleanupFailures.length) console.error('Synthetic cleanup failures: ' + cleanupFailures.join(' | '))
+    expect.soft(cleanupFailures, 'synthetic cleanup').toEqual([])
   }
 })

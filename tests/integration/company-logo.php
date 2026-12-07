@@ -1220,6 +1220,41 @@ $t->check('list reveals no file data to an actor without native file access',$b,
     $evApi.'?subjectType=commercial.invoice&subjectId='.$bulkSubject,null,200,
     static fn(array $v):bool=>count($v['evidence'])===1&&!isset($v['evidence'][0]['sha256'])
         &&!isset($v['evidence'][0]['fileId'])&&$noNames(json_encode($v)));
+// The list is a cheap, unverified, newest-first page: no content hashing, a cursor shape, and a
+// strict page-size validation. The exact status stays with the single-reference read.
+$t->check('list entries are unverified stored metadata with a page cursor',$a,'GET',
+    $evApi.'?subjectType=commercial.invoice&subjectId='.rawurlencode($bulkSubject).'&limit=1',null,200,
+    static fn(array $v):bool=>count($v['evidence'])===1&&$v['evidence'][0]['status']==='unverified'
+        &&$v['hasMore']===false&&$v['nextCursor']===null
+        &&$v['evidence'][0]['sha256']===hash('sha256',$bytes5));
+$t->check('list rejects a page size above 50',$a,'GET',
+    $evApi.'?subjectType=commercial.invoice&subjectId='.rawurlencode($bulkSubject).'&limit=51',null,422,
+    static fn(array $v):bool=>($v['error']??null)==='invalid_evidence_reference');
+$t->check('list rejects a non-numeric cursor',$a,'GET',
+    $evApi.'?subjectType=commercial.invoice&subjectId='.rawurlencode($bulkSubject).'&beforeId=abc',null,422);
+$t->check('an explicit read still reports the exact status',$a,'GET',
+    $evApi.'/'.$listed['evidence'][0]['evidenceId'],null,200,
+    static fn(array $v):bool=>$v['status']==='available');
+// Subject tokens are case-sensitive: a case variant is a distinct record, never reused or listed.
+$variantSubject='Bulk-'.$tag;
+$variantItem=['subjectId'=>$variantSubject]+$confirmItem;
+$t->check('a case-variant subject links as its own reference',$a,'POST',$confApi,
+    ['workspaceRevision'=>$prev['workspaceRevision'],'items'=>[$variantItem]],200,
+    static fn(array $v):bool=>$v['results'][0]['result']==='linked'
+        &&$v['results'][0]['evidence']['subjectId']===$variantSubject);
+$t->record('the case variant has exactly its own reference',$evCount($variantSubject)===1,'count '.$evCount($variantSubject));
+$t->record('the original subject list did not gain the case variant',$evCount($bulkSubject)===1,'count '.$evCount($bulkSubject));
+$t->check('retrying the case variant stays idempotent',$a,'POST',$confApi,
+    ['workspaceRevision'=>$prev['workspaceRevision'],'items'=>[$variantItem]],200,
+    static fn(array $v):bool=>$v['results'][0]['result']==='linked');
+$t->record('the case-variant retry kept one reference',$evCount($variantSubject)===1,'count '.$evCount($variantSubject));
+// The workspace revision of a JSON confirm comes from the body only, never from the query.
+$noBodyRevision=$t->requestWithContentType($a,'POST',$confApi.'?workspaceRevision='.rawurlencode($prev['workspaceRevision']),
+    '{"items":[{"fileId":'.$oldFileId.',"subjectType":"commercial.invoice","subjectId":"nobody-'.$tag
+    .'","expectedRevision":"'.$entry['expectedRevision'].'"}]}','application/json');
+$t->record('a JSON confirm without a body revision is refused despite a query revision',
+    $noBodyRevision['code']===422&&($noBodyRevision['body']['error']??'')==='invalid_request','HTTP '.$noBodyRevision['code']);
+$t->record('the refused confirm persisted nothing',$evCount('nobody-'.$tag)===0,'count '.$evCount('nobody-'.$tag));
 // Evidence is additive: financial records created before it remain intact and readable.
 $t->check('pre-existing financial records are untouched by evidence',$a,'GET',$base.'/companies',null,200,
     static fn(array $v):bool=>count($v['companies']??[])===1&&(int)$v['companies'][0]['id']===$id);

@@ -43,26 +43,63 @@ function mutationMark(evidenceId) { return mutations.get(evidenceId) ?? 0 }
 function bumpMutation(evidenceId) { mutations.set(evidenceId, mutationMark(evidenceId) + 1) }
 
 // Saved references of the current workspace and record, so reopening the panel shows them.
-async function loadLinked() {
+const hasMore = ref(false)
+const nextCursor = ref(null)
+const listFailed = ref(false)
+
+// Pages are newest first; `more` appends the next page by cursor without overlap.
+async function loadLinked(more = false) {
   const token = ++listGeneration
   const spaceId = props.spaceId
   const type = props.subjectType
   const id = props.subjectId
+  const cursor = more ? nextCursor.value : null
+  listFailed.value = false
   try {
-    const result = await listEvidence(spaceId, type, id)
+    const result = await listEvidence(spaceId, type, id, cursor)
     if (token !== listGeneration || spaceId !== props.spaceId
       || type !== props.subjectType || id !== props.subjectId) return
-    linked.value = (result.evidence || []).map(row => ({ ...row, checked: '' }))
+    const rows = (result.evidence || []).map(row => ({ ...row, checked: '' }))
+    if (more) {
+      const known = new Set(linked.value.map(row => row.evidenceId))
+      linked.value = [...linked.value, ...rows.filter(row => !known.has(row.evidenceId))]
+    } else {
+      // References just confirmed by the server stay visible even if this list is older.
+      const fresh = new Set(rows.map(row => row.evidenceId))
+      linked.value = [...rows, ...confirmedRows.filter(row => !fresh.has(row.evidenceId))]
+    }
+    hasMore.value = Boolean(result.hasMore)
+    nextCursor.value = result.nextCursor ?? null
   } catch (cause) {
     if (token !== listGeneration || spaceId !== props.spaceId) return
-    if ([401, 403].includes(Number(cause?.response?.status))) linked.value = []
-    error.value = failureMessage(cause)
+    listFailed.value = true
+    if (!denyOnPermissionLoss(cause)) error.value = failureMessage(cause)
   }
+}
+
+let confirmedRows = []
+
+// 401/403: discard everything that could disclose file details and invalidate pending work.
+function denyOnPermissionLoss(cause) {
+  if (![401, 403].includes(Number(cause?.response?.status))) return false
+  ++generation
+  ++listGeneration
+  mutations.clear()
+  confirmedRows = []
+  linked.value = []
+  selectedIds.value = []
+  preview.value = null
+  hasMore.value = false
+  nextCursor.value = null
+  phase.value = 'idle'
+  error.value = failureMessage(cause)
+  return true
 }
 
 function reset(keepLinked = false) {
   ++generation
-  ++listGeneration
+  // Cancelling a selection must not discard an in-flight saved-reference load.
+  if (!keepLinked) ++listGeneration
   mutations.clear()
   selectedIds.value = []
   preview.value = null
@@ -70,7 +107,13 @@ function reset(keepLinked = false) {
   error.value = ''
   notice.value = ''
   staleKind.value = ''
-  if (!keepLinked) linked.value = []
+  if (!keepLinked) {
+    linked.value = []
+    confirmedRows = []
+    hasMore.value = false
+    nextCursor.value = null
+    listFailed.value = false
+  }
 }
 // A different workspace or record invalidates every selection, preview and token.
 watch(() => [props.spaceId, props.subjectType, props.subjectId], () => {
@@ -106,15 +149,8 @@ function handleFailure(cause) {
   staleKind.value = ['evidence_stale_workspace', 'evidence_stale_revision', 'file_not_found'].includes(code)
     ? 'stale' : ''
   error.value = failureMessage(cause)
-  const status = Number(cause?.response?.status)
-  if ([401, 403].includes(status)) {
-    // Permission loss: discard everything that could disclose file details.
-    preview.value = null
-    selectedIds.value = []
-    linked.value = []
-    phase.value = 'idle'
-    return
-  }
+  // Permission loss: discard everything that could disclose file details.
+  if (denyOnPermissionLoss(cause)) return
   // A stale token is never reused: the preview is dropped so the actor reviews again.
   if (staleKind.value) preview.value = null
   phase.value = selectedIds.value.length && staleKind.value ? 'idle' : (preview.value ? 'review' : 'idle')
@@ -143,7 +179,22 @@ async function choose() {
   if (busy.value || !props.canLink) return
   error.value = ''
   notice.value = ''
+  // The context is captured before the picker opens: a result is only used for the very
+  // record, workspace and generation it was started for.
+  const startGeneration = generation
+  const startSpace = props.spaceId
+  const startType = props.subjectType
+  const startSubject = props.subjectId
   const nodes = await pickFiles()
+  if (startGeneration !== generation || startSpace !== props.spaceId
+    || startType !== props.subjectType || startSubject !== props.subjectId || !props.canLink) {
+    // Discard silently for state, but tell the actor nothing was selected for this record.
+    if (startGeneration !== generation || startSpace !== props.spaceId
+      || startType !== props.subjectType || startSubject !== props.subjectId) {
+      notice.value = t('librefinance', 'The record changed while choosing files. The selection was discarded; nothing was linked.')
+    }
+    return
+  }
   if (!nodes || !nodes.length) {
     notice.value = t('librefinance', 'No file was selected. Nothing was linked.')
     return
@@ -200,6 +251,11 @@ async function confirm(accepted) {
       .map(row => row.fileId)
     preview.value = null
     phase.value = 'idle'
+    // Rows the server just confirmed are shown at once, even if the list reload fails.
+    const known = new Set(linked.value.map(row => row.evidenceId))
+    const added = done.map(row => ({ ...row.evidence, checked: '' })).filter(row => !known.has(row.evidenceId))
+    confirmedRows = [...added, ...confirmedRows]
+    linked.value = [...added, ...linked.value]
     // The saved references come from the server, so a later reopen shows the same list.
     await loadLinked()
   } catch (cause) {
@@ -222,6 +278,7 @@ function kindLabel(evidence) {
 function stateLabel(evidence) {
   if (evidence.state === 'revoked') return t('librefinance', 'Revoked')
   if (evidence.status === 'available') return t('librefinance', 'Available')
+  if (evidence.status === 'unverified') return t('librefinance', 'Not yet verified')
   return t('librefinance', 'Unavailable')
 }
 
@@ -245,7 +302,8 @@ async function refresh(index) {
       : { evidenceId: fresh.evidenceId, state: fresh.state, status: 'unavailable', checked: 'redacted' }
     linked.value = next
   } catch (cause) {
-    if (spaceId === props.spaceId) error.value = failureMessage(cause)
+    if (spaceId !== props.spaceId) return
+    if (!denyOnPermissionLoss(cause)) error.value = failureMessage(cause)
   }
 }
 async function revoke(index) {
@@ -266,7 +324,8 @@ async function revoke(index) {
     linked.value = next
   } catch (cause) {
     bumpMutation(evidenceId)
-    if (spaceId === props.spaceId) error.value = failureMessage(cause)
+    if (spaceId !== props.spaceId) return
+    if (!denyOnPermissionLoss(cause)) error.value = failureMessage(cause)
   }
 }
 </script>
@@ -331,6 +390,16 @@ async function revoke(index) {
           </tr>
         </tbody>
       </table>
+    </div>
+    <div class="lf-form-actions">
+      <NcButton v-if="listFailed" variant="tertiary" type="button" data-testid="evidence-list-retry"
+        @click="loadLinked()">
+        {{ t('librefinance', 'Reload saved references') }}
+      </NcButton>
+      <NcButton v-if="hasMore" variant="tertiary" type="button" data-testid="evidence-load-more"
+        @click="loadLinked(true)">
+        {{ t('librefinance', 'Load more references') }}
+      </NcButton>
     </div>
   </section>
 </template>

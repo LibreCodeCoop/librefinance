@@ -1701,6 +1701,10 @@
     "Kind" : "Tipo",
     "Details hidden: you no longer have access to this file." : "Detalhes ocultos: você não tem mais acesso a este arquivo.",
     "Check status" : "Verificar situação",
+    "Not yet verified" : "Ainda não verificado",
+    "Reload saved references" : "Recarregar referências salvas",
+    "Load more references" : "Carregar mais referências",
+    "The record changed while choosing files. The selection was discarded; nothing was linked." : "O registro mudou durante a escolha dos arquivos. A seleção foi descartada; nada foi vinculado.",
     "Revoke link" : "Revogar vínculo"
 },"pluralForm" :"nplurals=2; plural=(n > 1);"
 }

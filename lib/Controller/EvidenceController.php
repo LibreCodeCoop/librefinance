@@ -196,6 +196,12 @@ final class EvidenceController extends ApiController {
         if (($bad = $this->malformedSpace($spaceId)) !== null) {
             return $bad;
         }
+        // A JSON body supplies both required fields itself: the revision is never taken from the
+        // query or the merged parameters when the body omits it.
+        if ($this->isJsonBody()) {
+            $decoded = json_decode((string)file_get_contents('php://input'), true);
+            $workspaceRevision = is_array($decoded) ? ($decoded['workspaceRevision'] ?? null) : null;
+        }
         if (!is_string($workspaceRevision)) {
             return $this->failure(new DomainException('invalid_request'));
         }
@@ -207,11 +213,13 @@ final class EvidenceController extends ApiController {
      * List the evidence references of one explicit subject
      *
      * @param int $spaceId Workspace identifier
-     * @param string|null $subjectType Subject type (required, with subjectId)
-     * @param string|null $subjectId Subject identifier (required, with subjectType)
+     * @param string $subjectType Subject type (required, with subjectId)
+     * @param string $subjectId Subject identifier (required, with subjectType)
+     * @param int<1, 50>|null $limit Page size, 1 to 50 (default 50)
+     * @param int|null $beforeId Cursor: the nextCursor of the previous page; the list is newest first
      * @return JSONResponse<Http::STATUS_OK, LibreFinanceEvidenceList, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED, LibreFinanceFrameworkMessage|LibreFinanceError, array{}>|JSONResponse<Http::STATUS_FORBIDDEN, LibreFinanceFrameworkMessage|LibreFinanceError, array{}>|JSONResponse<Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
-     * 200: At most 50 references of the subject; each entry is the full metadata only with native access to the file and an active reference, otherwise the redacted core; never content
+     * 200: One page (at most 50, newest first) of the subject's references with hasMore and nextCursor; each entry is the stored metadata only with native access to the file and an active reference (status unverified: no content is hashed here, use the single read for the exact status), otherwise the redacted core; never content
      * 401: Authentication required; for JSON clients an unauthenticated request is rejected by the Nextcloud security middleware before the action runs, with the framework's JSON `message` rather than the LibreFinanceError `error` field. An unauthenticated HTML client (Accept: text/html) is redirected to login instead
      * 403: Capability evidence.read denied
      * 404: Workspace not found
@@ -220,7 +228,7 @@ final class EvidenceController extends ApiController {
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'GET', url: '/api/evidence/v1/spaces/{spaceId}/evidence')]
-    public function index($spaceId, $subjectType = null, $subjectId = null): JSONResponse {
+    public function index($spaceId, $subjectType, $subjectId, $limit = null, $beforeId = null): JSONResponse {
         if (($bad = $this->malformedSpace($spaceId)) !== null) {
             return $bad;
         }
@@ -229,7 +237,31 @@ final class EvidenceController extends ApiController {
         } catch (DomainException $e) {
             return $this->failure($e);
         }
-        return $this->run(fn(): array => $this->evidence->listForSubject($spaceId, $subjectType, $subjectId));
+        // Paging parameters come from the query only, as canonical decimal integers.
+        try {
+            $pageSize = $this->pagingValue('limit');
+            $cursor = $this->pagingValue('beforeId');
+        } catch (DomainException $e) {
+            return $this->failure($e);
+        }
+        return $this->run(fn(): array => $this->evidence->listForSubject($spaceId, $subjectType, $subjectId,
+            $pageSize, $cursor));
+    }
+
+    /** A paging query value: absent is null; otherwise a canonical positive decimal integer. */
+    private function pagingValue(string $name): ?int {
+        $raw = $this->request->getParam($name);
+        if ($raw === null) {
+            return null;
+        }
+        if (!is_string($raw) && !is_int($raw)) {
+            throw new DomainException('invalid_evidence_reference');
+        }
+        $raw = (string)$raw;
+        if (preg_match('/^[1-9][0-9]{0,17}$/D', $raw) !== 1) {
+            throw new DomainException('invalid_evidence_reference');
+        }
+        return (int)$raw;
     }
 
     /**
