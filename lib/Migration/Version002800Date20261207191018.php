@@ -18,7 +18,7 @@ use OCP\Migration\SimpleMigrationStep;
  * year row is read, rewritten or backfilled. The append-only
  * lf_fiscal_period_events table records every close and reopen.
  */
-final class Version002800Date20261207162556 extends SimpleMigrationStep {
+final class Version002800Date20261207191018 extends SimpleMigrationStep {
     public function changeSchema(IOutput $output, Closure $schemaClosure, array $options): ?ISchemaWrapper {
         $schema = $schemaClosure();
         if ($schema->hasTable('lf_fiscal_periods')) {

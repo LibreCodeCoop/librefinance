@@ -1007,6 +1007,154 @@ final class TestHarness {
     }
 
     /**
+     * Additive, deterministic start barrier for two requests (parallel() is unchanged).
+     *
+     * Each request is sent over its own loopback socket with the complete header block and
+     * every body byte except the last, so the server holds both connections open and cannot
+     * start either handler before the test releases them. Only after BOTH requests are armed
+     * does the harness send the final byte of each back-to-back, so the two handlers start
+     * together. Nothing depends on response codes, sleeps or timing guesses. When $release
+     * is false (negative control) or arming does not complete within $armTimeout, nothing is
+     * released, the sockets are closed in finally, and released=false is returned.
+     *
+     * @param array{user:string,method:string,path:string,data:array<string,mixed>} $a
+     * @param array{user:string,method:string,path:string,data:array<string,mixed>} $b
+     * @return array{armed:int,released:bool,sent:int,results:array<int,array{code:int,body:array<string,mixed>}>}
+     */
+    public function parallelBarrier(array $a, array $b, bool $release = true,
+        float $armTimeout = 5.0, float $readTimeout = 20.0): array {
+        $parts = parse_url($this->baseUrl);
+        $scheme = (string)($parts['scheme'] ?? 'http');
+        $host = (string)($parts['host'] ?? '');
+        $port = (int)($parts['port'] ?? ($scheme === 'https' ? 443 : 80));
+        $prefix = (string)($parts['path'] ?? '');
+        $requests = [];
+        foreach ([$a, $b] as $spec) {
+            if (!in_array($spec['user'], ['lfmaintestA', 'lfmaintestB'], true)) {
+                throw new \InvalidArgumentException('Only synthetic test identities are allowed');
+            }
+            if (!str_starts_with($spec['path'], '/') || str_contains($spec['path'], '//')
+                || str_contains($spec['path'], '..')) {
+                throw new \InvalidArgumentException('Invalid test route');
+            }
+            $appId = $spec['module'] ?? null;
+            $target = $prefix;
+            if ($appId !== null) {
+                if ($appId !== 'librefinance' && !preg_match('/^librefinance_[a-z][a-z0-9_]+$/', $appId)) {
+                    throw new \InvalidArgumentException('Invalid synthetic test module');
+                }
+                $internal = $appId === 'librefinance' || in_array($appId, [
+                    'librefinance_reports', 'librefinance_banking',
+                    'librefinance_invoicing', 'librefinance_obligations',
+                ], true);
+                if (!$internal) {
+                    $target = str_replace('/apps/librefinance/api', '/apps/' . $appId . '/api', $target);
+                }
+            }
+            $body = json_encode($spec['data'], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE
+                | JSON_PRESERVE_ZERO_FRACTION);
+            $head = $spec['method'] . ' ' . $target . $spec['path'] . " HTTP/1.1\r\n"
+                . 'Host: ' . $host . ($parts['port'] ?? null ? ':' . $port : '') . "\r\n"
+                . 'Authorization: Basic ' . base64_encode($spec['user'] . ':' . $this->password) . "\r\n"
+                . "OCS-APIREQUEST: true\r\nAccept: application/json\r\n"
+                . "Content-Type: application/json\r\nContent-Length: " . strlen($body)
+                . "\r\nConnection: close\r\n\r\n";
+            $requests[] = $head . $body;
+        }
+        $sockets = [];
+        $armed = 0;
+        try {
+            $deadline = microtime(true) + $armTimeout;
+            foreach ($requests as $bytes) {
+                $left = max(0.1, $deadline - microtime(true));
+                $socket = @stream_socket_client(($scheme === 'https' ? 'ssl' : 'tcp') . '://' . $host . ':' . $port,
+                    $errno, $errstr, $left, STREAM_CLIENT_CONNECT,
+                    stream_context_create(['ssl' => ['verify_peer' => false, 'verify_peer_name' => false]]));
+                if ($socket === false) {
+                    break;
+                }
+                $sockets[] = $socket;
+                $held = substr($bytes, 0, -1);
+                for ($sent = 0; $sent < strlen($held);) {
+                    $n = @fwrite($socket, substr($held, $sent));
+                    if ($n === false || $n === 0) {
+                        break 2;
+                    }
+                    $sent += $n;
+                }
+                ++$armed;
+            }
+            if ($armed !== 2 || !$release) {
+                return ['armed' => $armed, 'released' => false, 'sent' => 0, 'results' => []];
+            }
+            // Both are armed: release the final byte of each together.
+            $sentFinal = 0;
+            foreach ($sockets as $i => $socket) {
+                if (@fwrite($socket, substr($requests[$i], -1)) !== 1) {
+                    return ['armed' => $armed, 'released' => false, 'sent' => $sentFinal, 'results' => []];
+                }
+                ++$sentFinal;
+            }
+            $buffers = ['', ''];
+            $open = [0, 1];
+            $deadline = microtime(true) + $readTimeout;
+            while ($open !== [] && microtime(true) < $deadline) {
+                $read = [];
+                foreach ($open as $i) {
+                    $read[] = $sockets[$i];
+                }
+                $write = $except = null;
+                if (@stream_select($read, $write, $except, 1) === false) {
+                    break;
+                }
+                foreach ($read as $socket) {
+                    $i = array_search($socket, $sockets, true);
+                    $chunk = fread($socket, 65536);
+                    if ($chunk === false || ($chunk === '' && feof($socket))) {
+                        $open = array_values(array_diff($open, [$i]));
+                    } else {
+                        $buffers[$i] .= $chunk;
+                    }
+                }
+            }
+            $results = [];
+            foreach ($buffers as $raw) {
+                $results[] = self::decodeRaw($raw);
+            }
+            return ['armed' => $armed, 'released' => true, 'sent' => $sentFinal, 'results' => $results];
+        } finally {
+            foreach ($sockets as $socket) {
+                @fclose($socket);
+            }
+        }
+    }
+
+    /** @return array{code:int,body:array<string,mixed>} */
+    private static function decodeRaw(string $raw): array {
+        $split = strpos($raw, "\r\n\r\n");
+        if ($split === false || preg_match('#^HTTP/\d(?:\.\d)? (\d{3})#', $raw, $m) !== 1) {
+            return ['code' => 0, 'body' => ['unexpected_non_http' => mb_substr($raw, 0, 150)]];
+        }
+        $headers = strtolower(substr($raw, 0, $split));
+        $payload = substr($raw, $split + 4);
+        if (str_contains($headers, 'transfer-encoding: chunked')) {
+            $decoded = '';
+            while ($payload !== '' && ($eol = strpos($payload, "\r\n")) !== false) {
+                $size = (int)hexdec(trim(explode(';', substr($payload, 0, $eol))[0]));
+                if ($size === 0) {
+                    break;
+                }
+                $decoded .= substr($payload, $eol + 2, $size);
+                $payload = substr($payload, $eol + 2 + $size + 2);
+            }
+            $payload = $decoded;
+        }
+        $json = json_decode($payload, true);
+        return ['code' => (int)$m[1], 'body' => is_array($json) ? $json
+            : ['unexpected_non_json' => mb_substr($payload, 0, 150)]];
+    }
+
+    /**
      * Assert HTTP code and optional response contract; stop immediately on failure.
      *
      * @param callable(array<string,mixed>):bool|null $predicate

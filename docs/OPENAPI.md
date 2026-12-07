@@ -30,7 +30,17 @@ uma operação tipada em `BankingController::exportOfx`: parâmetros
 `bankAccountId`, `from`, `through`, `correctionSourceId` e `requireVerified`,
 resposta 200 `application/x-ofx` (`DataDownloadResponse`, cabeçalhos
 `X-LibreFinance-Derived: true` e `X-LibreFinance-Source-Status`) e erros
-estáveis `LibreFinanceError`. A importação aceita `sourceFileId` e
+estáveis `LibreFinanceError`. O diagnóstico de saldo de extrato (`POST /spaces/{spaceId}/statement-balance`,
+`BankingController::statementBalance`, somente leitura, `bank.read`) retorna
+`LibreFinanceBankStatementBalance`, com valores desconhecidos como `null` e
+`certified` sempre falso (`pendingLedgerOnlyMinor` e os demais totais são `?int`:
+`null` quando não avaliados ou fora do intervalo exato). O corpo
+`statementBalanceMinor` é declarado como `int|null` (opcional; omissão, `null` e
+`0` são válidos) e lido sem tipo nativo para que o framework não trunque valores
+fracionários; o esquema publicado e gerado é somente `integer|null`. Texto
+inteiro canônico é uma tolerância de compatibilidade em qualquer tipo de corpo,
+lido exatamente, mas não declarada no esquema gerado (clientes gerados devem
+enviar inteiros). Qualquer outro valor (inclusive texto vazio) retorna 422 `invalid_statement_amount`. A importação aceita `sourceFileId` e
 `supersedesSourceId`; os tipos `LibreFinanceBankStatementSource`,
 `LibreFinanceBankTransaction` e `LibreFinanceBankImportResult` vêm de
 `lib/ResponseDefinitions.php`. Os JSONs são regenerados apenas pelo extrator.

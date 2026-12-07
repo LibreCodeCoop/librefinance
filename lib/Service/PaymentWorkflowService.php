@@ -263,8 +263,48 @@ final class PaymentWorkflowService {
                 'id' => (int)$payment['id'], 'sourceId' => $sourceId];
         } catch (\Throwable $e) {
             $this->db->rollBack();
+            if ($e instanceof DomainException
+                && in_array($e->getMessage(), ['fiscal_period_closed', 'account_reference_busy'], true)) {
+                // An identical payment may have committed after this request's
+                // replay lookup (and the period closed afterwards). The nested
+                // ledger recovery cannot see it from inside this rollback-only
+                // transaction, so reconcile here, after the outer transaction
+                // is left, from a fresh snapshot: a replay is never denied.
+                $replay = $this->committedPaymentReplay($source, $spaceId, $sourceId,
+                    $bankId, $amount, 'lfpay:' . $key);
+                if ($replay !== null) {
+                    return $replay;
+                }
+            }
             throw $e;
         }
+    }
+
+    /**
+     * Read-only lookup of an already committed identical payment (same
+     * idempotency key, journal, bank account and amount) and its payment link.
+     * Runs with no open transaction; writes nothing.
+     *
+     * @return array<string,int|string|bool>|null
+     */
+    private function committedPaymentReplay(string $source, int $spaceId, int $sourceId,
+        int $bankId, int $amount, string $externalKey): ?array {
+        $q = $this->db->getQueryBuilder();
+        $q->select('id')->from('lf_journals')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('external_key', $q->createNamedParameter($externalKey)))
+            ->andWhere($q->expr()->eq('status', $q->createNamedParameter('posted')));
+        $journalId = $q->executeQuery()->fetchOne();
+        if ($journalId === false) {
+            return null;
+        }
+        $prior = $this->existingLinkedPayment($source, $spaceId, $sourceId,
+            $bankId, (int)$journalId, $amount);
+        if ($prior === null) {
+            return null;
+        }
+        return ['replayed' => true, 'journalId' => (int)$journalId,
+            'id' => $prior, 'sourceId' => $sourceId];
     }
 
     /** @return array{class:string,currency:string,active:bool,is_bank:bool}|null */

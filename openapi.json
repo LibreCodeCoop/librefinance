@@ -1329,6 +1329,238 @@
                     }
                 }
             },
+            "BankStatementBalance": {
+                "type": "object",
+                "required": [
+                    "accountId",
+                    "currency",
+                    "currencyPrecision",
+                    "cutoff",
+                    "status",
+                    "unknownReasons",
+                    "statementBalanceMinor",
+                    "statementBalanceDate",
+                    "statementPeriod",
+                    "ledgerBalanceMinor",
+                    "ledgerEffectiveDate",
+                    "differenceMinor",
+                    "pendingStatementOnlyMinor",
+                    "pendingLedgerOnlyMinor",
+                    "unresolvedDifferenceMinor",
+                    "pending",
+                    "matched",
+                    "sources",
+                    "statementEvidence",
+                    "certified",
+                    "periodClosed",
+                    "adjustment",
+                    "readOnly"
+                ],
+                "properties": {
+                    "accountId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "currency": {
+                        "type": "string"
+                    },
+                    "currencyPrecision": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "cutoff": {
+                        "type": "string"
+                    },
+                    "status": {
+                        "type": "string"
+                    },
+                    "unknownReasons": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "statementBalanceMinor": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "statementBalanceDate": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "statementPeriod": {
+                        "type": "object",
+                        "nullable": true,
+                        "required": [
+                            "from",
+                            "through"
+                        ],
+                        "properties": {
+                            "from": {
+                                "type": "string",
+                                "nullable": true
+                            },
+                            "through": {
+                                "type": "string",
+                                "nullable": true
+                            }
+                        }
+                    },
+                    "ledgerBalanceMinor": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "ledgerEffectiveDate": {
+                        "type": "string"
+                    },
+                    "differenceMinor": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "pendingStatementOnlyMinor": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "pendingLedgerOnlyMinor": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "unresolvedDifferenceMinor": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "pending": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/BankStatementBalanceItem"
+                        }
+                    },
+                    "matched": {
+                        "type": "object",
+                        "required": [
+                            "count",
+                            "amountMinor"
+                        ],
+                        "properties": {
+                            "count": {
+                                "type": "integer",
+                                "format": "int64"
+                            },
+                            "amountMinor": {
+                                "type": "integer",
+                                "format": "int64"
+                            }
+                        }
+                    },
+                    "sources": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "required": [
+                                "sourceId",
+                                "sha256",
+                                "evidenceStatus"
+                            ],
+                            "properties": {
+                                "sourceId": {
+                                    "type": "string"
+                                },
+                                "sha256": {
+                                    "type": "string",
+                                    "nullable": true
+                                },
+                                "evidenceStatus": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    },
+                    "statementEvidence": {
+                        "type": "object",
+                        "required": [
+                            "kind",
+                            "sha256"
+                        ],
+                        "properties": {
+                            "kind": {
+                                "type": "string"
+                            },
+                            "sha256": {
+                                "type": "string",
+                                "nullable": true
+                            }
+                        }
+                    },
+                    "certified": {
+                        "type": "boolean"
+                    },
+                    "periodClosed": {
+                        "type": "boolean"
+                    },
+                    "adjustment": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "readOnly": {
+                        "type": "boolean"
+                    }
+                }
+            },
+            "BankStatementBalanceItem": {
+                "type": "object",
+                "required": [
+                    "id",
+                    "amountMinor",
+                    "side",
+                    "transferId",
+                    "kind",
+                    "date",
+                    "bankTransactionId",
+                    "journalId",
+                    "status"
+                ],
+                "properties": {
+                    "id": {
+                        "type": "string"
+                    },
+                    "amountMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "side": {
+                        "type": "string"
+                    },
+                    "transferId": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "kind": {
+                        "type": "string"
+                    },
+                    "date": {
+                        "type": "string"
+                    },
+                    "bankTransactionId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "journalId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "status": {
+                        "type": "string"
+                    }
+                }
+            },
             "BankStatementSource": {
                 "type": "object",
                 "required": [
@@ -11938,6 +12170,168 @@
                     },
                     "422": {
                         "description": "Invalid request",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/statement-balance": {
+            "post": {
+                "operationId": "banking-statement-balance",
+                "summary": "Compare explicit statement balance evidence with the ledger at a cutoff (read-only, never certified)",
+                "description": "Supply either OFX text or an explicit statement balance with its date and period. Missing or incomplete coverage is reported as unknown, never zero. Nothing is stored, posted or adjusted.",
+                "tags": [
+                    "banking"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "bankAccountId",
+                                    "cutoff"
+                                ],
+                                "properties": {
+                                    "bankAccountId": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "description": "Bank account to review"
+                                    },
+                                    "cutoff": {
+                                        "type": "string",
+                                        "description": "Common cutoff and accounting effective date (YYYY-MM-DD)"
+                                    },
+                                    "ofx": {
+                                        "type": "string",
+                                        "default": "",
+                                        "description": "Optional OFX statement text (exclusive with the explicit fields)"
+                                    },
+                                    "statementBalanceMinor": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "Optional explicit closing balance in minor units (schema: integer|null; canonical integer text is a tolerated compatibility input in any body type but is not declared in the generated schema, so generated clients should send integers; fractional, exponent, empty or non-numeric values are rejected with 422 invalid_statement_amount)"
+                                    },
+                                    "statementDate": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "Date of the explicit balance (YYYY-MM-DD)"
+                                    },
+                                    "periodFrom": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "Optional first covered statement date (YYYY-MM-DD)"
+                                    },
+                                    "periodThrough": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "Optional last covered statement date (YYYY-MM-DD)"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Read-only diagnostic; status unknown, matched or difference",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/BankStatementBalance"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability bank.read denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, module or bank account not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid cutoff, statement evidence or amount",
                         "content": {
                             "application/json": {
                                 "schema": {

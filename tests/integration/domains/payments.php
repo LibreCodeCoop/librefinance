@@ -78,7 +78,7 @@ $balancesNow = static fn(): array => array_column(
     $t->check('read balances', $a, 'GET', $base.'/accounts', null, 200)['accounts'], 'balance_minor', 'code');
 $journalsBeforeClose = $journalCountNow();
 $balancesBeforeClose = $balancesNow();
-$t->check('close the period containing the payment date', $a, 'POST',
+$firstClosed = $t->check('close the period containing the payment date', $a, 'POST',
     $base.'/fiscal-periods/'.$closePeriod['id'].'/close',
     ['expectedRevision'=>$closePeriod['revision'],'reason'=>'Synthetic payment close'], 200);
 $t->checkModule('a new receipt into the closed period is denied', $a, $app,
@@ -93,9 +93,111 @@ $t->record('denied and replayed payments changed no journal or balance',
 $t->checkModule('invoice still settled by exactly the first receipt', $a, $app,
     'GET', $base.'/invoices/'.$invoiceId, null, 200,
     static fn(array $r):bool=>($r['invoice']['paid_minor']??null)===2500 && count($r['allocations']??[])===1);
-$t->check('explicitly reopen so the original workflow continues', $a, 'POST',
+$reopened = $t->check('explicitly reopen so the original workflow continues', $a, 'POST',
     $base.'/fiscal-periods/'.$closePeriod['id'].'/reopen',
-    ['expectedRevision'=>$closePeriod['revision']+1,'reason'=>'Synthetic payment reopen'], 200);
+    ['expectedRevision'=>$firstClosed['period']['revision'],'reason'=>'Synthetic payment reopen'], 200);
+// Replay after a concurrent commit and closure (issue #166): B's caller already
+// holds an open transaction and has read the document; another connection
+// commits the identical payment A and then closes the period. B's exact retry
+// must return A's journal and payment ids with no new posting, while a genuinely
+// new payment into the closed period is still denied with no change.
+$heldDoc = $t->checkModule('create a synthetic document for the held replay', $a, $app, 'POST',
+    $base.'/invoices', $baseDoc+['number'=>'HLD-'.$tag,'kind'=>'invoice'], 201);
+$heldId = (int)$heldDoc['id'];
+$t->checkModule('issue the held-replay document', $a, $app, 'POST',
+    $base.'/invoices/'.$heldId.'/issue', [], 200);
+$heldPath = $base.'/invoices/'.$heldId.'/cash-payments';
+$heldPayment = $payment + [];
+$heldPayment['operationKey'] = 'workflow:held:'.$tag;
+$heldPayment['amountMinor'] = 400;
+$heldDb = \OC::$server->get(\OCP\IDBConnection::class);
+$heldSession = \OC::$server->get(\OCP\IUserSession::class);
+$heldSession->setUser(\OC::$server->get(\OCP\IUserManager::class)->get($a));
+$heldReplay = null;
+$heldError = null;
+$heldBefore = null;
+$heldHolding = false;
+// A real held snapshot needs REPEATABLE READ (Nextcloud runs READ COMMITTED).
+// SQLite cannot hold an open read transaction while HTTP writers commit, so
+// there the sequence runs without the held transaction.
+$heldSnapshot = $heldDb->getDatabaseProvider() !== \OCP\IDBConnection::PLATFORM_SQLITE;
+$heldPg = $heldDb->getDatabaseProvider() === \OCP\IDBConnection::PLATFORM_POSTGRES;
+$heldSetLevel = static function (string $level) use ($heldDb, $heldPg): void {
+    $heldDb->executeStatement($heldPg
+        ? 'SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL ' . $level
+        : 'SET SESSION TRANSACTION ISOLATION LEVEL ' . $level);
+};
+$heldJournalRows = static function () use ($heldDb, $id): int {
+    $q = $heldDb->getQueryBuilder();
+    $q->select($q->createFunction('COUNT(*)'))->from('lf_journals')
+        ->where($q->expr()->eq('space_id', $q->createNamedParameter($id, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)));
+    return (int)$q->executeQuery()->fetchOne();
+};
+$heldPreRead = null;
+$heldStale = null;
+try {
+    if ($heldSnapshot) {
+        $heldSetLevel('REPEATABLE READ');
+        $heldDb->beginTransaction();
+        $heldHolding = true;
+        // B pins its snapshot before payment A exists.
+        $heldPreRead = $heldJournalRows();
+    }
+    $heldFirst = $t->checkModule('another connection commits the identical payment A', $a, $app,
+        'POST', $heldPath, $heldPayment, 201,
+        static fn(array $r):bool=>($r['replayed']??null)===false);
+    $heldClosed = $t->check('a third connection closes the period', $a, 'POST',
+        $base.'/fiscal-periods/'.$closePeriod['id'].'/close',
+        ['expectedRevision'=>$reopened['period']['revision'],'reason'=>'Synthetic held close'], 200);
+    $heldBefore = [$journalCountNow(), $balancesNow()];
+    // The pre-read must still miss A, proving the stale-snapshot scenario.
+    $heldStale = $heldHolding ? ($heldJournalRows() === $heldPreRead) : null;
+    // The service recovery reads from a fresh snapshot, so the retry runs on a
+    // connection with no enclosing transaction: release the held one first.
+    if ($heldHolding) {
+        $heldDb->rollBack();
+        $heldHolding = false;
+    }
+    if ($heldSnapshot) {
+        $heldSetLevel('READ COMMITTED');
+    }
+    try {
+        $heldReplay = \OC::$server->get(\OCA\LibreFinance\Service\PaymentWorkflowService::class)
+            ->forInvoice($id, $heldId, (int)$heldPayment['bankAccountId'],
+                (int)$heldPayment['counterAccountId'], (int)$heldPayment['amountMinor'],
+                (string)$heldPayment['paidOn'], (string)$heldPayment['operationKey']);
+    } catch (\Throwable $e) {
+        $heldError = $e instanceof \DomainException ? $e->getMessage() : get_class($e);
+    }
+} finally {
+    if ($heldHolding) {
+        $heldDb->rollBack();
+    }
+    if ($heldSnapshot) {
+        $heldSetLevel('READ COMMITTED');
+    }
+    $heldSession->setUser(null);
+}
+if ($heldSnapshot) {
+    $t->record('held snapshot still missed the committed payment before the retry',
+        $heldStale === true, 'pre-read unchanged under REPEATABLE READ');
+}
+$t->record('B exact retry replays A journal and payment ids after A committed and the period closed',
+    $heldError === null && ($heldReplay['replayed'] ?? null) === true
+    && (int)($heldReplay['journalId'] ?? 0) === (int)$heldFirst['journalId']
+    && (int)($heldReplay['id'] ?? 0) === (int)$heldFirst['id'],
+    'replayed:true with the prior journal and payment ids',
+    ['error' => $heldError, 'replay' => $heldReplay]);
+$t->record('held replay changed no journal or balance',
+    $heldBefore !== null && $journalCountNow() === $heldBefore[0] && $balancesNow() === $heldBefore[1], 'unchanged');
+$t->checkModule('a new payment into the closed period is still denied', $a, $app,
+    'POST', $heldPath, array_replace($heldPayment,['operationKey'=>'workflow:held-new:'.$tag]), 409,
+    static fn(array $r):bool=>($r['error']??null)==='fiscal_period_closed');
+$t->record('denied new payment changed no journal or balance',
+    $heldBefore !== null && $journalCountNow() === $heldBefore[0] && $balancesNow() === $heldBefore[1], 'unchanged');
+$heldReopened = $t->check('reopen after the held replay control', $a, 'POST',
+    $base.'/fiscal-periods/'.$closePeriod['id'].'/reopen',
+    ['expectedRevision'=>$heldClosed['period']['revision'],'reason'=>'Synthetic held reopen'], 200);
 $t->checkModule('same key cannot post changed amount', $a, $app,
     'POST', $path, array_replace($payment,['amountMinor'=>2501]), 409,
     static fn(array $r):bool=>($r['error']??null)==='idempotency_conflict');
@@ -208,9 +310,9 @@ $existingData=[
 ];
 // Period closure (issue #166): linking claims the journal, so a closed period
 // answers 409 fiscal_period_closed and nothing is linked or posted.
-$t->check('close the period before linking the existing receipt', $a, 'POST',
+$linkClosed = $t->check('close the period before linking the existing receipt', $a, 'POST',
     $base.'/fiscal-periods/'.$closePeriod['id'].'/close',
-    ['expectedRevision'=>$closePeriod['revision']+2,'reason'=>'Synthetic link close'], 200);
+    ['expectedRevision'=>$heldReopened['period']['revision'],'reason'=>'Synthetic link close'], 200);
 $t->checkModule('linking an existing movement into a closed period is denied', $a, $oblig,
     'POST', $existingPath, $existingData, 409,
     static fn(array $r):bool=>($r['error']??null)==='fiscal_period_closed');
@@ -219,9 +321,9 @@ $t->check('denied link created no journal', $a, 'GET', $base.'/journals', null, 
 $t->checkModule('denied link recorded no receipt', $a, $oblig, 'GET', $base.'/obligations/'.$alreadyId, null, 200,
     static fn(array $r):bool=>($r['obligation']['ledgerPaidMinor']??null)===0
         && ($r['obligation']['paid_minor']??null)===0);
-$t->check('reopen so the link workflow continues', $a, 'POST',
+$linkReopened = $t->check('reopen so the link workflow continues', $a, 'POST',
     $base.'/fiscal-periods/'.$closePeriod['id'].'/reopen',
-    ['expectedRevision'=>$closePeriod['revision']+3,'reason'=>'Synthetic link reopen'], 200);
+    ['expectedRevision'=>$linkClosed['period']['revision'],'reason'=>'Synthetic link reopen'], 200);
 $t->checkModule('existing cash movement links without new posting', $a, $oblig,
     'POST', $existingPath, $existingData, 201,
     static fn(array $r):bool=>($r['journalId']??null)===(int)$previous['id']
@@ -233,9 +335,9 @@ $t->checkModule('link existing movement is idempotent', $a, $oblig,
 // Replay is resolved before the period lock (#166): with the period closed and
 // another writer holding that period's lock, the identical link still replays
 // without a busy/closed denial, while a genuinely new link is still denied.
-$t->check('close the period again before the locked replay', $a, 'POST',
+$replayClosed = $t->check('close the period again before the locked replay', $a, 'POST',
     $base.'/fiscal-periods/'.$closePeriod['id'].'/close',
-    ['expectedRevision'=>$closePeriod['revision']+4,'reason'=>'Synthetic replay close'], 200);
+    ['expectedRevision'=>$linkReopened['period']['revision'],'reason'=>'Synthetic replay close'], 200);
 $t->checkModule('a committed link replays over HTTP while the period is closed', $a, $oblig,
     'POST', $existingPath, $existingData, 201,
     static fn(array $r):bool=>($r['journalId']??null)===(int)$previous['id']
@@ -284,7 +386,7 @@ $t->checkModule('locked replay kept the single journal-backed receipt', $a, $obl
     static fn(array $r):bool=>($r['obligation']['ledgerPaidMinor']??null)===5000);
 $t->check('reopen after the locked replay', $a, 'POST',
     $base.'/fiscal-periods/'.$closePeriod['id'].'/reopen',
-    ['expectedRevision'=>$closePeriod['revision']+5,'reason'=>'Synthetic replay reopen'], 200);
+    ['expectedRevision'=>$replayClosed['period']['revision'],'reason'=>'Synthetic replay reopen'], 200);
 $t->check('link existing movement creates no second accounting entry',
     $a, 'GET', $base.'/journals', null, 200,
     static fn(array $r):bool=>count($r['journals']??[])
