@@ -1938,7 +1938,8 @@ $bcRegistry = \OC::$server->get(\OCA\LibreFinance\Domain\Banking\Providers\BankP
 $bcMake = static fn(array $enabledApps): \OCA\LibreFinance\Domain\Banking\BankConnectionService =>
     new \OCA\LibreFinance\Domain\Banking\BankConnectionService(
         \OC::$server->get(\OCA\LibreFinance\PublicAPI\FinanceApi::class), $fxDb, $bcSession,
-        $bcRegistry->withEnabledApps($enabledApps));
+        $bcRegistry->withEnabledApps($enabledApps),
+        \OC::$server->get(\OCA\LibreFinance\Service\AccountReferenceGuard::class));
 $bcService = $bcMake([$bcStubApp]);
 // Same database and sessions, but the owning app is disabled.
 $bcServiceOff = $bcMake([]);
@@ -2059,4 +2060,46 @@ $t->record('a new binding is allowed after revocation and the old row is kept',
 $t->checkModule('manual CSV import is unchanged by connections', $a, $app, 'POST', $bcBase . '/imports',
     ['bankAccountId' => $bcBank, 'csv' => "id,date,amount,description\nbc-1-$tag,2026-11-20,10.00,Synthetic manual\n"], 201,
     static fn(array $v): bool => $v['imported'] === 1);
+// An inactive bank account cannot receive a new connection (reserved inside the transaction).
+$bcOff = $fxDb->getQueryBuilder();
+$bcOff->update('lf_accounts')->set('active', $bcOff->createNamedParameter(false, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_BOOL))
+    ->where($bcOff->expr()->eq('id', $bcOff->createNamedParameter($bcBank, $fxIds)))->executeStatement();
+$bcExpect('an inactive bank account is rejected for a new connection', static fn() => $bcService->create($bcId, $bcBank,
+    $bcProvider, 'BRL', $bcRef($bcId, $bcBank)), 'bank_account_not_found');
+// Account lifecycle: an inactive account yields no context and cannot be resumed,
+// yet pause/revoke stay possible (also with the provider app disabled).
+$bcLedger = \OC::$server->get(\OCA\LibreFinance\Service\LedgerService::class);
+$t->record('an active connection on an inactive account yields no execution context',
+    $bcService->executionContext($bcId, (int)$bcAgain['id']) === null, 'null');
+$bcAgainPaused = $bcServiceOff->pause($bcId, (int)$bcAgain['id'], (int)$bcAgain['version']);
+$t->record('pause works with an inactive account and a disabled owning app',
+    $bcAgainPaused['status'] === 'paused' && $bcAgainPaused['version'] === 2, 'paused', $bcAgainPaused);
+$bcExpect('resume is rejected while the account is inactive', static fn() => $bcService->resume($bcId,
+    (int)$bcAgain['id'], 2), 'bank_account_not_found');
+$bcPreview = $bcLedger->accountDeletionPreview($bcId, $bcBank);
+$t->record('a connection reference blocks physical account deletion',
+    $bcPreview['canDelete'] === false && in_array('bank_connections', $bcPreview['reasons'], true), 'blocked', $bcPreview);
+$bcAgainRevoked = $bcServiceOff->revoke($bcId, (int)$bcAgain['id'], 2);
+$t->record('revoke works with an inactive account and a disabled owning app', $bcAgainRevoked['status'] === 'revoked',
+    'revoked', $bcAgainRevoked);
+$bcPreview = $bcLedger->accountDeletionPreview($bcId, $bcBank);
+$t->record('a revoked historical connection still blocks account deletion',
+    $bcPreview['canDelete'] === false && in_array('bank_connections', $bcPreview['reasons'], true), 'blocked', $bcPreview);
+$bcPreviewFree = $bcLedger->accountDeletionPreview($boId, $bcOtherBank);
+$t->record('an account without any connection reference is still deletable',
+    !in_array('bank_connections', $bcPreviewFree['reasons'], true) && $bcPreviewFree['canDelete'] === true,
+    'deletable', $bcPreviewFree);
+// Positive control: after reactivation the full lifecycle works again.
+$bcOn = $fxDb->getQueryBuilder();
+$bcOn->update('lf_accounts')->set('active', $bcOn->createNamedParameter(true, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_BOOL))
+    ->where($bcOn->expr()->eq('id', $bcOn->createNamedParameter($bcBank, $fxIds)))->executeStatement();
+$bcThird = $bcService->create($bcId, $bcBank, $bcProvider, 'BRL', $bcRef($bcId, $bcBank));
+$bcThirdPaused = $bcService->pause($bcId, (int)$bcThird['id'], 1);
+$bcThirdResumed = $bcService->resume($bcId, (int)$bcThird['id'], $bcThirdPaused['version']);
+$t->record('a reactivated account allows create, pause and resume with an execution context',
+    $bcThirdResumed['status'] === 'active' && $bcThirdResumed['version'] === 3
+        && $bcService->executionContext($bcId, (int)$bcThird['id']) !== null, 'resumed', $bcThirdResumed);
+$t->checkModule('event cursor is accepted by the detail route', $a, $app, 'GET',
+    $bcBase . '/connections/' . $bcConn['id'] . '?afterEventId=0', null, 200,
+    static fn(array $v): bool => count($v['events']) === 6 && $v['nextEventAfterId'] === null);
 $t->finish();

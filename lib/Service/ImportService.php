@@ -29,6 +29,12 @@ final class ImportService {
     private const MAX_RECORDS = 100;
     private const DEFAULT_BATCH = 25;
     private const MAX_BATCH = 100;
+    private const UNSUPPORTED_SOURCE_FIELDS = [
+        'item' => ['inventoryQuantity', 'defaultTaxRuleIds', 'categoryLinks',
+            'customFields', 'attachments'],
+        'taxRule' => ['compoundOrder', 'fiscalRegime', 'accountMappings',
+            'statutoryCalculationCertification'],
+    ];
     private const UNRESOLVED_RESOURCES = ['journal_entries', 'documents', 'settlements',
         'workforce', 'fiscal_artifacts'];
 
@@ -54,7 +60,8 @@ final class ImportService {
         }
         $totals = [];
         foreach (['company' => 'lf_companies', 'contact' => 'lf_contacts',
-            'category' => 'lf_categories', 'account' => 'lf_accounts'] as $kind => $table) {
+            'category' => 'lf_categories', 'account' => 'lf_accounts',
+            'item' => 'lf_items', 'taxRule' => 'lfi_tax_rules'] as $kind => $table) {
             if ($kinds !== null && !in_array($kind, $kinds, true)) {
                 // Callers needing only some kinds skip the other aggregates.
                 continue;
@@ -98,6 +105,8 @@ final class ImportService {
             'sourceSystem' => $sourceSystem,
             'sourceCompanyId' => $sourceCompanyId,
             'kinds' => $totals,
+            // Source fields this importer does not carry: reported, never dropped silently.
+            'unsupportedSourceFields' => self::UNSUPPORTED_SOURCE_FIELDS,
             'sourceInventoryVerified' => false,
             'completeSourceMigration' => false,
             'note' => 'Mapping counts only; reconcile against a separately verified, complete source inventory.',
@@ -308,14 +317,20 @@ final class ImportService {
             $rows[] = ['company', $batch['company']];
         }
         foreach (['account' => 'accounts', 'contact' => 'contacts',
-            'category' => 'categories'] as $kind => $field) {
+            'category' => 'categories', 'item' => 'items',
+            'taxRule' => 'taxRules'] as $kind => $field) {
             foreach (($batch[$field] ?? []) as $row) {
                 $rows[] = [$kind, $row];
             }
         }
         $missingRelation = ['parent_not_imported', 'account_not_found_or_incompatible',
             'parent_target_missing'];
-        $unavailable = ['currency_mismatch', 'unsupported_currency'];
+        // Unknown validity, classification or precision needs an explicit
+        // operator mapping (a completed export row); it is never inferred.
+        $unavailable = ['currency_mismatch', 'unsupported_currency',
+            'currency_scale_mismatch', 'tax_validity_unknown',
+            'tax_classification_unknown', 'tax_precision_unknown',
+            'tax_capability_unavailable'];
         $records = [];
         $counts = ['mapped' => 0, 'create_candidate' => 0, 'conflict' => 0,
             'missing_relation' => 0, 'unavailable' => 0];
@@ -422,7 +437,8 @@ final class ImportService {
     private function presentTargets(int $spaceId, array $existing): array {
         $out = [];
         foreach (['company' => 'lf_companies', 'contact' => 'lf_contacts',
-            'category' => 'lf_categories', 'account' => 'lf_accounts'] as $kind => $table) {
+            'category' => 'lf_categories', 'account' => 'lf_accounts',
+            'item' => 'lf_items', 'taxRule' => 'lfi_tax_rules'] as $kind => $table) {
             $out[$kind] = [];
             $ids = array_values(array_unique(array_map(static fn(array $r): int =>
                 (int)$r['target_id'], $existing[$kind] ?? [])));
@@ -574,6 +590,20 @@ final class ImportService {
                 }
             }
 
+            foreach (['item' => 'items', 'taxRule' => 'taxRules'] as $kind => $field) {
+                foreach (($batch[$field] ?? []) as $row) {
+                    if (isset($existing[$kind][$row['sourceId']])) {
+                        ++$skipped;
+                        continue;
+                    }
+                    // Destination write and origin mapping share this transaction.
+                    $id = $kind === 'item' ? $this->createItemRow($spaceId, $row)
+                        : $this->createTaxRuleRow($spaceId, $row);
+                    $this->record($spaceId, $batch, $kind, $row, $id);
+                    ++$created;
+                }
+            }
+
             $this->insert('lfm_audit', [
                 'space_id' => $spaceId,
                 'source_system' => $batch['source']['system'],
@@ -588,7 +618,8 @@ final class ImportService {
             return [
                 'created' => $created, 'skipped' => $skipped,
                 'total' => count($batch['contacts']) + count($batch['categories'])
-                    + count($batch['accounts'] ?? [])
+                    + count($batch['accounts'] ?? []) + count($batch['items'] ?? [])
+                    + count($batch['taxRules'] ?? [])
                     + (($batch['company'] ?? null) === null ? 0 : 1),
                 'sourceSystem' => $batch['source']['system'],
                 'previewHash' => $batch['digest'],
@@ -735,6 +766,10 @@ final class ImportService {
                     $target = $this->finance->importContact($spaceId, self::MODULE,
                         $row['name'], $row['kind'], $row['email'], $row['taxId']);
                     $id = (int)$target['id'];
+                } elseif ($kind === 'item') {
+                    $id = $this->createItemRow($spaceId, $row);
+                } elseif ($kind === 'taxRule') {
+                    $id = $this->createTaxRuleRow($spaceId, $row);
                 } else {
                     $parentSourceId = $row['parentSourceId'];
                     $parentId = null;
@@ -853,7 +888,34 @@ final class ImportService {
                 throw new DomainException('import_unresolved_parent');
             }
         }
+        foreach (($batch['items'] ?? []) as $row) {
+            $order[] = ['item', $row];
+        }
+        foreach (($batch['taxRules'] ?? []) as $row) {
+            $order[] = ['taxRule', $row];
+        }
         return $order;
+    }
+
+    /** Item through the canonical catalog rules; exact minor-unit prices, no inference. */
+    private function createItemRow(int $spaceId, array $row): int {
+        $target = $this->finance->importItem($spaceId, self::MODULE, $row['sku'],
+            $row['name'], $row['kind'], $row['unitPriceMinor'], $row['description'],
+            $row['enabled'], [
+                'unit_code' => $row['unitCode'], 'unit_label' => $row['unitLabel'],
+                'sale_price_minor' => $row['salePriceMinor'],
+                'purchase_price_minor' => $row['purchasePriceMinor'],
+            ]);
+        return (int)$target['id'];
+    }
+
+    /** Dated tax-rule revision through the canonical tax service; snapshots untouched. */
+    private function createTaxRuleRow(int $spaceId, array $row): int {
+        $target = $this->finance->importTaxRule($spaceId, self::MODULE, $row['code'],
+            $row['label'], $row['country'], $row['kind'], $row['rateBps'],
+            $row['inclusive'], $row['validFrom'], $row['validThrough'], $row['region'],
+            $row['sourceRef']);
+        return (int)$target['id'];
     }
 
     /** Replay evidence is bound to the plan, the exact source and its destination options. */
@@ -974,7 +1036,8 @@ final class ImportService {
             ->andWhere($q->expr()->eq('source_company_id',
                 $q->createNamedParameter($sourceCompanyId)))
             ->andWhere($q->expr()->in('record_kind', $q->createNamedParameter(
-                ['company', 'account', 'contact', 'category'], IQueryBuilder::PARAM_STR_ARRAY)))
+                ['company', 'account', 'contact', 'category', 'item', 'taxRule'],
+                IQueryBuilder::PARAM_STR_ARRAY)))
             ->andWhere($q->expr()->gt('id',
                 $q->createNamedParameter($afterId, IQueryBuilder::PARAM_INT)))
             ->orderBy('id', 'ASC')->setMaxResults($pageSize + 1);
@@ -982,7 +1045,8 @@ final class ImportService {
         $more = count($found) > $pageSize;
         $found = array_slice($found, 0, $pageSize);
 
-        $ids = ['company' => [], 'account' => [], 'contact' => [], 'category' => []];
+        $ids = ['company' => [], 'account' => [], 'contact' => [], 'category' => [],
+            'item' => [], 'taxRule' => []];
         foreach ($found as $r) {
             $ids[$r['record_kind']][] = (int)$r['target_id'];
         }
@@ -991,6 +1055,8 @@ final class ImportService {
             ['contact', 'lf_contacts', ['id', 'active']],
             ['account', 'lf_accounts', ['id', 'active']],
             ['category', 'lf_categories', ['id', 'active', 'parent_id', 'account_id']],
+            ['item', 'lf_items', ['id', 'active']],
+            ['taxRule', 'lfi_tax_rules', ['id', 'valid_from']],
         ] as [$kind, $table, $columns]) {
             $live[$kind] = $this->liveRows($spaceId, $table, $columns, $ids[$kind]);
         }
@@ -1038,7 +1104,8 @@ final class ImportService {
             $item = [
                 'kind' => $kind, 'sourceId' => (string)$r['source_record_id'],
                 'destinationId' => $target, 'targetPresent' => $row !== null,
-                'active' => $row === null ? null : (bool)$row['active'],
+                'active' => $row === null || !array_key_exists('active', $row) ? null
+                    : (bool)$row['active'],
                 'parent' => null, 'ledgerAccount' => null, 'snapshotPresent' => null,
             ];
             if ($kind === 'category' && $row !== null) {
@@ -1133,7 +1200,8 @@ final class ImportService {
         }
         if (!is_array($data) || array_is_list($data)
             || ($data['format'] ?? null) !== self::FORMAT
-            || !self::onlyKeys($data, ['format', 'source', 'company', 'contacts', 'categories', 'accounts'])
+            || !self::onlyKeys($data, ['format', 'source', 'company', 'contacts', 'categories', 'accounts',
+                'items', 'taxRules'])
             || !is_array($data['source'] ?? null)
             || !self::onlyKeys($data['source'], ['system', 'companyId'])) {
             throw new DomainException('invalid_import_format');
@@ -1185,15 +1253,23 @@ final class ImportService {
         $contacts = $data['contacts'] ?? [];
         $categories = $data['categories'] ?? [];
         $liquidAccounts = $data['accounts'] ?? [];
+        $catalogItems = $data['items'] ?? [];
+        $taxRules = $data['taxRules'] ?? [];
         if (!is_array($contacts) || !array_is_list($contacts)
             || !is_array($categories) || !array_is_list($categories)
             || !is_array($liquidAccounts) || !array_is_list($liquidAccounts)
+            || !is_array($catalogItems) || !array_is_list($catalogItems)
+            || !is_array($taxRules) || !array_is_list($taxRules)
             || count($contacts) + count($categories) + count($liquidAccounts)
+                + count($catalogItems) + count($taxRules)
                 + ($company === null ? 0 : 1) < 1
             || count($contacts) + count($categories) + count($liquidAccounts)
+                + count($catalogItems) + count($taxRules)
                 + ($company === null ? 0 : 1) > self::MAX_RECORDS) {
             throw new DomainException('invalid_import_batch');
         }
+        $normalizedItems = $this->normalizeItems($catalogItems);
+        $normalizedTaxRules = $this->normalizeTaxRules($taxRules);
 
         $normalizedContacts = [];
         $normalizedCategories = [];
@@ -1325,14 +1401,241 @@ final class ImportService {
         if (array_key_exists('accounts', $data)) {
             $batch['accounts'] = $normalizedAccounts;
         }
+        // Absent keys keep every earlier batch digest unchanged.
+        if (array_key_exists('items', $data)) {
+            $batch['items'] = $normalizedItems;
+        }
+        if (array_key_exists('taxRules', $data)) {
+            $batch['taxRules'] = $normalizedTaxRules;
+        }
         $batch['digest'] = hash('sha256', json_encode($batch,
             JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
         return $batch;
     }
 
+    /**
+     * Strict catalog item rows. Prices are exact integer minor units; the
+     * source currency and its decimal scale are carried so that inspection can
+     * verify them against the destination, never assume them.
+     *
+     * @param list<mixed> $rows
+     * @return list<array<string,mixed>>
+     */
+    private function normalizeItems(array $rows): array {
+        $out = [];
+        $seen = [];
+        $skus = [];
+        foreach ($rows as $row) {
+            if (!is_array($row) || array_is_list($row)
+                || !self::onlyKeys($row, ['sourceId', 'sku', 'name', 'kind', 'description',
+                    'currency', 'currencyScale', 'unitPriceMinor', 'unitCode', 'unitLabel',
+                    'salePriceMinor', 'purchasePriceMinor', 'enabled'])
+                || !self::identifier($row['sourceId'] ?? null, 80)
+                || !is_string($row['sku'] ?? null)
+                || !is_string($row['name'] ?? null)
+                || !in_array($row['kind'] ?? null, ['product', 'service'], true)
+                || !is_string($row['currency'] ?? null)
+                || !is_int($row['currencyScale'] ?? null)
+                || !is_int($row['unitPriceMinor'] ?? null)
+                || !is_bool($row['enabled'] ?? null)) {
+                throw new DomainException('invalid_import_item');
+            }
+            $sku = strtoupper(trim($row['sku']));
+            $name = trim($row['name']);
+            $currency = strtoupper(trim($row['currency']));
+            if (!preg_match('/^[A-Z0-9._-]{1,48}$/D', $sku)
+                || $name === '' || mb_strlen($name) > 160
+                || !preg_match('/^[A-Z]{3}$/D', $currency)
+                || $row['currencyScale'] < 0 || $row['currencyScale'] > 8) {
+                throw new DomainException('invalid_import_item');
+            }
+            $prices = ['unitPriceMinor' => $row['unitPriceMinor']];
+            foreach (['salePriceMinor', 'purchasePriceMinor'] as $field) {
+                $prices[$field] = $row[$field] ?? null;
+            }
+            foreach ($prices as $price) {
+                if ($price !== null && (!is_int($price) || $price < 0 || $price > 9000000000000)) {
+                    throw new DomainException('invalid_import_item');
+                }
+            }
+            $description = $row['description'] ?? null;
+            if ($description !== null) {
+                if (!is_string($description) || mb_strlen(trim($description)) > 4000) {
+                    throw new DomainException('invalid_import_item');
+                }
+                $description = trim($description) === '' ? null : trim($description);
+            }
+            $unitCode = $row['unitCode'] ?? null;
+            if ($unitCode !== null) {
+                if (!is_string($unitCode)) {
+                    throw new DomainException('invalid_import_item');
+                }
+                $unitCode = strtoupper(trim($unitCode));
+                if ($unitCode === '') {
+                    $unitCode = null;
+                } elseif (!preg_match('/^[A-Z0-9._-]{1,16}$/D', $unitCode)) {
+                    throw new DomainException('invalid_import_item');
+                }
+            }
+            $unitLabel = $row['unitLabel'] ?? null;
+            if ($unitLabel !== null) {
+                if (!is_string($unitLabel)) {
+                    throw new DomainException('invalid_import_item');
+                }
+                $unitLabel = trim($unitLabel);
+                if ($unitLabel === '') {
+                    $unitLabel = null;
+                } elseif (mb_strlen($unitLabel) > 40
+                    || preg_match('/[\x00-\x1F\x7F]/', $unitLabel) === 1) {
+                    throw new DomainException('invalid_import_item');
+                }
+            }
+            if (isset($seen[$row['sourceId']]) || isset($skus[$sku])) {
+                throw new DomainException('duplicate_import_item');
+            }
+            $seen[$row['sourceId']] = true;
+            $skus[$sku] = true;
+            $out[] = [
+                'sourceId' => $row['sourceId'], 'sku' => $sku, 'name' => $name,
+                'kind' => $row['kind'], 'description' => $description,
+                'currency' => $currency, 'currencyScale' => $row['currencyScale'],
+                'unitPriceMinor' => $prices['unitPriceMinor'],
+                'unitCode' => $unitCode, 'unitLabel' => $unitLabel,
+                'salePriceMinor' => $prices['salePriceMinor'],
+                'purchasePriceMinor' => $prices['purchasePriceMinor'],
+                'enabled' => $row['enabled'],
+            ];
+        }
+        return $out;
+    }
+
+    /**
+     * Strict tax-rule rows. A null kind, inclusion flag, validity start, evidence
+     * reference or rate means the source does not state it: the row is kept
+     * verbatim and reported unavailable until the operator supplies that value
+     * in the export. Nothing is inferred and no fiscal regime is invented.
+     *
+     * @param list<mixed> $rows
+     * @return list<array<string,mixed>>
+     */
+    private function normalizeTaxRules(array $rows): array {
+        $out = [];
+        $seen = [];
+        foreach ($rows as $row) {
+            if (!is_array($row) || array_is_list($row)
+                || !self::onlyKeys($row, ['sourceId', 'code', 'label', 'country', 'region',
+                    'kind', 'rateBps', 'sourceRatePercent', 'inclusive', 'validFrom',
+                    'validThrough', 'sourceRef'])
+                || !self::identifier($row['sourceId'] ?? null, 80)
+                || !is_string($row['code'] ?? null)
+                || !is_string($row['label'] ?? null)
+                || !is_string($row['country'] ?? null)) {
+                throw new DomainException('invalid_import_tax_rule');
+            }
+            $code = strtoupper(trim($row['code']));
+            $label = trim($row['label']);
+            $country = strtoupper(trim($row['country']));
+            $region = $row['region'] ?? null;
+            if ($region !== null) {
+                if (!is_string($region)) {
+                    throw new DomainException('invalid_import_tax_rule');
+                }
+                $region = strtoupper(trim($region));
+                $region = $region === '' ? null : $region;
+            }
+            if (!preg_match('/^[A-Z0-9_.-]{2,40}$/D', $code)
+                || $label === '' || mb_strlen($label) > 150
+                || !preg_match('/^[A-Z]{2}$/D', $country)
+                || ($region !== null && !preg_match('/^[A-Z0-9-]{1,32}$/D', $region))) {
+                throw new DomainException('invalid_import_tax_rule');
+            }
+            $kind = $row['kind'] ?? null;
+            if ($kind !== null && !in_array($kind, ['vat', 'sales', 'withholding', 'other'], true)) {
+                throw new DomainException('invalid_import_tax_rule');
+            }
+            $inclusive = $row['inclusive'] ?? null;
+            if ($inclusive !== null && !is_bool($inclusive)) {
+                throw new DomainException('invalid_import_tax_rule');
+            }
+            $rateBps = $row['rateBps'] ?? null;
+            if ($rateBps !== null && (!is_int($rateBps) || $rateBps < 0 || $rateBps > 100000)) {
+                throw new DomainException('invalid_import_tax_rule');
+            }
+            $percent = $row['sourceRatePercent'] ?? null;
+            if ($percent !== null) {
+                if (!is_string($percent)) {
+                    throw new DomainException('invalid_import_tax_rule');
+                }
+                $percent = trim($percent);
+                $derived = self::percentToBps($percent);
+                if ($derived === false) {
+                    throw new DomainException('invalid_import_tax_rule');
+                }
+                // The exact decimal text is evidence; it may never contradict the rate.
+                if ($rateBps !== null && $derived !== null && $derived !== $rateBps) {
+                    throw new DomainException('invalid_import_tax_rule');
+                }
+                // Finer than basis points: precision is unknown, never rounded.
+                $rateBps = $derived === null ? null : ($rateBps ?? $derived);
+            }
+            $dates = [];
+            foreach (['validFrom', 'validThrough'] as $field) {
+                $value = $row[$field] ?? null;
+                if ($value !== null) {
+                    $day = is_string($value) && preg_match('/^\d{4}-\d{2}-\d{2}$/D', $value) === 1
+                        ? \DateTimeImmutable::createFromFormat('!Y-m-d', $value) : false;
+                    if ($day === false || $day->format('Y-m-d') !== $value) {
+                        throw new DomainException('invalid_import_tax_rule');
+                    }
+                }
+                $dates[$field] = $value;
+            }
+            if ($dates['validFrom'] !== null && $dates['validThrough'] !== null
+                && $dates['validThrough'] < $dates['validFrom']) {
+                throw new DomainException('invalid_import_tax_rule');
+            }
+            $sourceRef = $row['sourceRef'] ?? null;
+            if ($sourceRef !== null) {
+                if (!is_string($sourceRef) || mb_strlen(trim($sourceRef)) > 255) {
+                    throw new DomainException('invalid_import_tax_rule');
+                }
+                $sourceRef = trim($sourceRef) === '' ? null : trim($sourceRef);
+            }
+            if (isset($seen[$row['sourceId']])) {
+                throw new DomainException('duplicate_import_tax_rule');
+            }
+            $seen[$row['sourceId']] = true;
+            $out[] = [
+                'sourceId' => $row['sourceId'], 'code' => $code, 'label' => $label,
+                'country' => $country, 'region' => $region, 'kind' => $kind,
+                'rateBps' => $rateBps, 'sourceRatePercent' => $percent,
+                'inclusive' => $inclusive, 'validFrom' => $dates['validFrom'],
+                'validThrough' => $dates['validThrough'], 'sourceRef' => $sourceRef,
+            ];
+        }
+        return $out;
+    }
+
+    /**
+     * Exact decimal percent to basis points. null: valid text with precision
+     * finer than one basis point (unknown, never rounded); false: not a rate.
+     */
+    private static function percentToBps(string $percent): int|false|null {
+        if (preg_match('/^(\d{1,4})(?:\.(\d{1,12}))?$/D', $percent, $m) !== 1) {
+            return false;
+        }
+        $fraction = $m[2] ?? '';
+        if (strlen($fraction) > 2 && rtrim(substr($fraction, 2), '0') !== '') {
+            return null;
+        }
+        $bps = (int)$m[1] * 100 + (int)str_pad(substr($fraction, 0, 2), 2, '0');
+        return $bps > 100000 ? false : $bps;
+    }
+
     /** @return array<string,array<string,array<string,mixed>>> */
     private function existing(int $spaceId, array $batch): array {
-        $result = ['contact' => [], 'category' => [], 'company' => [], 'account' => []];
+        $result = ['contact' => [], 'category' => [], 'company' => [], 'account' => [],
+            'item' => [], 'taxRule' => []];
         if (($batch['company'] ?? null) !== null) {
             $q = $this->db->getQueryBuilder();
             $q->select('source_record_id', 'target_id', 'payload_hash')->from('lfm_records')
@@ -1346,7 +1649,8 @@ final class ImportService {
             }
         }
         foreach (['contact' => 'contacts', 'category' => 'categories',
-            'account' => 'accounts'] as $kind => $field) {
+            'account' => 'accounts', 'item' => 'items',
+            'taxRule' => 'taxRules'] as $kind => $field) {
             $ids = array_column($batch[$field] ?? [], 'sourceId');
             if ($kind === 'category') {
                 $ids = array_merge($ids, array_filter(array_column(
@@ -1463,6 +1767,98 @@ final class ImportService {
             ++$counts[$status];
             $records[] = ['kind' => 'account', 'sourceId' => $row['sourceId'],
                 'status' => $status];
+        }
+
+        $incomingItems = $batch['items'] ?? [];
+        if ($incomingItems !== []) {
+            $itemSkus = $this->finance->importItemSkus($spaceId, self::MODULE,
+                array_column($incomingItems, 'sku'));
+            $itemCurrency = $this->finance->currency($spaceId, self::MODULE);
+            $itemScale = CurrencyMetadata::readMetadata($itemCurrency)['currencyPrecision'];
+            $itemFieldRequired = $this->finance->importItemRequiresCustomField($spaceId, self::MODULE);
+            foreach ($incomingItems as $row) {
+                $sourceId = $row['sourceId'];
+                $prior = $existing['item'][$sourceId] ?? null;
+                $status = $prior === null ? 'new'
+                    : ($prior['payload_hash'] === self::rowHash($row) ? 'unchanged' : 'conflict');
+                $reasons = [];
+                if ($prior !== null && $status === 'conflict') {
+                    $reasons[] = 'source_record_changed';
+                }
+                if ($prior === null && isset($itemSkus[$row['sku']])) {
+                    $reasons[] = 'item_sku_in_use';
+                }
+                if ($prior === null && $itemFieldRequired) {
+                    $reasons[] = 'required_item_custom_field';
+                }
+                // Exact scale: the source amounts are minor units of the source
+                // currency scale, so currency and scale must both match the
+                // destination or the amounts would silently change value.
+                if ($row['currency'] !== $itemCurrency) {
+                    $reasons[] = 'currency_mismatch';
+                } elseif ($itemScale === null) {
+                    $reasons[] = 'unsupported_currency';
+                } elseif ($row['currencyScale'] !== $itemScale) {
+                    $reasons[] = 'currency_scale_mismatch';
+                }
+                foreach (array_unique($reasons) as $reason) {
+                    $issues[] = ['kind' => 'item', 'sourceId' => $sourceId, 'reason' => $reason];
+                }
+                if ($reasons !== []) {
+                    $status = 'conflict';
+                }
+                ++$counts[$status];
+                $records[] = ['kind' => 'item', 'sourceId' => $sourceId, 'status' => $status];
+            }
+        }
+        $incomingTaxRules = $batch['taxRules'] ?? [];
+        foreach ($incomingTaxRules as $index => $row) {
+            $sourceId = $row['sourceId'];
+            $prior = $existing['taxRule'][$sourceId] ?? null;
+            $status = $prior === null ? 'new'
+                : ($prior['payload_hash'] === self::rowHash($row) ? 'unchanged' : 'conflict');
+            $reasons = [];
+            if ($prior !== null && $status === 'conflict') {
+                $reasons[] = 'source_record_changed';
+            }
+            if ($row['validFrom'] === null || $row['sourceRef'] === null) {
+                $reasons[] = 'tax_validity_unknown';
+            }
+            if ($row['kind'] === null || $row['inclusive'] === null) {
+                $reasons[] = 'tax_classification_unknown';
+            }
+            if ($row['rateBps'] === null) {
+                $reasons[] = 'tax_precision_unknown';
+            }
+            if ($row['kind'] === 'withholding' && $row['inclusive'] === true) {
+                $reasons[] = 'tax_withholding_inclusive';
+            }
+            if ($prior === null && $reasons === []) {
+                $block = $this->finance->importTaxRuleBlock($spaceId, self::MODULE,
+                    $row['code'], $row['validFrom'], $row['validThrough']);
+                if ($block !== null) {
+                    $reasons[] = $block;
+                }
+                // Revisions of one code in the same batch may not overlap either.
+                $end = $row['validThrough'] ?? '9999-12-31';
+                foreach ($incomingTaxRules as $otherIndex => $other) {
+                    if ($otherIndex !== $index && $other['code'] === $row['code']
+                        && $other['validFrom'] !== null
+                        && $other['validFrom'] <= $end
+                        && $row['validFrom'] <= ($other['validThrough'] ?? '9999-12-31')) {
+                        $reasons[] = 'tax_period_overlap';
+                        break;
+                    }
+                }
+            }
+            foreach (array_unique($reasons) as $reason) {
+                $issues[] = ['kind' => 'taxRule', 'sourceId' => $sourceId, 'reason' => $reason];
+            }
+            if ($reasons !== []) {
+                $status = 'conflict';
+            }
+            ++$counts[$status];
+            $records[] = ['kind' => 'taxRule', 'sourceId' => $sourceId, 'status' => $status];
         }
 
         $codeMap = [];

@@ -304,6 +304,7 @@ final class BankingController extends Controller {
      *
      * @param int $spaceId Workspace identifier
      * @param int $connectionId Connection identifier
+     * @param int $afterEventId Cursor: only events with a greater identifier (send nextEventAfterId until it is null)
      * @return JSONResponse<Http::STATUS_OK, LibreFinanceBankConnectionDetail, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 200: Connection and its audit events
@@ -315,8 +316,8 @@ final class BankingController extends Controller {
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/connections/{connectionId}')]
-    public function connection(int $spaceId, int $connectionId): JSONResponse {
-        return $this->respond(fn() => $this->connections->get($spaceId, $connectionId));
+    public function connection(int $spaceId, int $connectionId, int $afterEventId = 0): JSONResponse {
+        return $this->respond(fn() => $this->connections->get($spaceId, $connectionId, $afterEventId));
     }
 
     /**

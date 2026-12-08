@@ -1171,7 +1171,8 @@
                 "type": "object",
                 "required": [
                     "connection",
-                    "events"
+                    "events",
+                    "nextEventAfterId"
                 ],
                 "properties": {
                     "connection": {
@@ -1182,6 +1183,11 @@
                         "items": {
                             "$ref": "#/components/schemas/BankConnectionEvent"
                         }
+                    },
+                    "nextEventAfterId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
                     }
                 }
             },
@@ -4403,6 +4409,7 @@
                     "sourceSystem",
                     "sourceCompanyId",
                     "kinds",
+                    "unsupportedSourceFields",
                     "sourceInventoryVerified",
                     "completeSourceMigration",
                     "note"
@@ -4420,7 +4427,9 @@
                             "company",
                             "contact",
                             "category",
-                            "account"
+                            "account",
+                            "item",
+                            "taxRule"
                         ],
                         "properties": {
                             "company": {
@@ -4434,6 +4443,33 @@
                             },
                             "account": {
                                 "$ref": "#/components/schemas/ImportCoverageKind"
+                            },
+                            "item": {
+                                "$ref": "#/components/schemas/ImportCoverageKind"
+                            },
+                            "taxRule": {
+                                "$ref": "#/components/schemas/ImportCoverageKind"
+                            }
+                        }
+                    },
+                    "unsupportedSourceFields": {
+                        "type": "object",
+                        "required": [
+                            "item",
+                            "taxRule"
+                        ],
+                        "properties": {
+                            "item": {
+                                "type": "array",
+                                "items": {
+                                    "type": "string"
+                                }
+                            },
+                            "taxRule": {
+                                "type": "array",
+                                "items": {
+                                    "type": "string"
+                                }
                             }
                         }
                     },
@@ -4821,7 +4857,9 @@
                             "company",
                             "contact",
                             "category",
-                            "account"
+                            "account",
+                            "item",
+                            "taxRule"
                         ],
                         "properties": {
                             "company": {
@@ -4834,6 +4872,12 @@
                                 "$ref": "#/components/schemas/ImportCoverageKind"
                             },
                             "account": {
+                                "$ref": "#/components/schemas/ImportCoverageKind"
+                            },
+                            "item": {
+                                "$ref": "#/components/schemas/ImportCoverageKind"
+                            },
+                            "taxRule": {
                                 "$ref": "#/components/schemas/ImportCoverageKind"
                             }
                         }
@@ -14290,6 +14334,16 @@
                         "schema": {
                             "type": "integer",
                             "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "afterEventId",
+                        "in": "query",
+                        "description": "Cursor: only events with a greater identifier (send nextEventAfterId until it is null)",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
+                            "default": 0
                         }
                     },
                     {

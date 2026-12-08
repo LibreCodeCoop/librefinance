@@ -135,6 +135,7 @@ namespace OCA\LibreFinance;
  * @psalm-type LibreFinanceBankConnectionDetail = array{
  *     connection: LibreFinanceBankConnection,
  *     events: list<LibreFinanceBankConnectionEvent>,
+ *     nextEventAfterId: ?int,
  * }
  *
  * @psalm-type LibreFinanceBankProviderList = array{
@@ -504,7 +505,10 @@ namespace OCA\LibreFinance;
  *         contact: LibreFinanceImportCoverageKind,
  *         category: LibreFinanceImportCoverageKind,
  *         account: LibreFinanceImportCoverageKind,
+ *         item: LibreFinanceImportCoverageKind,
+ *         taxRule: LibreFinanceImportCoverageKind,
  *     },
+ *     unsupportedSourceFields: array{item: list<string>, taxRule: list<string>},
  *     sourceInventoryVerified: bool,
  *     completeSourceMigration: bool,
  *     note: string,
@@ -634,6 +638,8 @@ namespace OCA\LibreFinance;
  *         contact: LibreFinanceImportCoverageKind,
  *         category: LibreFinanceImportCoverageKind,
  *         account: LibreFinanceImportCoverageKind,
+ *         item: LibreFinanceImportCoverageKind,
+ *         taxRule: LibreFinanceImportCoverageKind,
  *     },
  *     items: list<LibreFinanceImportReportItem>,
  *     nextAfterId: int|null,

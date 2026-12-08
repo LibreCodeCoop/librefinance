@@ -20,7 +20,7 @@ use OCP\Migration\SimpleMigrationStep;
  * once revoked, so the unique key allows one live binding per
  * workspace/account/provider on SQLite, MariaDB and PostgreSQL alike.
  */
-final class Version003100Date20261208154713 extends SimpleMigrationStep {
+final class Version003200Date20261208165517 extends SimpleMigrationStep {
     public function changeSchema(IOutput $output, Closure $schemaClosure, array $options): ?ISchemaWrapper {
         $schema = $schemaClosure();
         if (!$schema->hasTable('lfb_connections')) {

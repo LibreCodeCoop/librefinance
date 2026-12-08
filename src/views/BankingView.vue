@@ -531,18 +531,26 @@ const connectionStatusLabel=status=>({
   revoked:t('librefinance', 'Revoked'),
 }[status] ?? status)
 const showConnections=computed(()=>automaticProviders.value.length>0 || connections.value.length>0)
-const canCreateConnection=computed(()=>writable.value && !connectionBusy.value
+// Connection changes need bank.manage (manager or owner); reading stays open to operators.
+const canManageConnections=computed(()=>Boolean(w.manager.value))
+const canCreateConnection=computed(()=>canManageConnections.value && !connectionBusy.value
   && connectionProvider.value!=='' && Number(connectionAccount.value)>0)
 let connectionGeneration=0
-async function loadConnections() {
+async function loadConnections(keepError=false) {
   const token=++connectionGeneration
-  connectionError.value=''
+  if (!keepError) connectionError.value=''
   try {
     const result=await listBankConnections(activeId.value)
     if(token!==connectionGeneration)return
     connections.value=result.connections
     connectionCursor.value=result.nextAfterId
-  }catch(e){if(token===connectionGeneration){connections.value=[];connectionError.value=financeError(e)}}
+  }catch(e){
+    if(token===connectionGeneration){
+      connections.value=[]
+      // Never replace the explanation of a failed action with a reload failure.
+      if (!(keepError && connectionError.value)) connectionError.value=financeError(e)
+    }
+  }
 }
 async function moreConnections() {
   if (!connectionCursor.value || connectionBusy.value) return
@@ -571,7 +579,7 @@ async function addConnection() {
   finally{connectionBusy.value=false}
 }
 async function changeConnection(connection,action) {
-  if (connectionBusy.value || !writable.value) return
+  if (connectionBusy.value || !canManageConnections.value) return
   connectionBusy.value=true
   connectionError.value=''
   try {
@@ -579,8 +587,9 @@ async function changeConnection(connection,action) {
     await loadConnections()
   }catch(e){
     connectionError.value=financeError(e)
-    // A stale version means another actor changed it: show the current state.
-    await loadConnections()
+    // A stale version means another actor changed it: show the current state
+    // while keeping the explanation of the failed action.
+    await loadConnections(true)
   }
   finally{connectionBusy.value=false}
 }
@@ -841,7 +850,7 @@ onBeforeUnmount(() => { ++generation; ++formatPolicySequence })
       <h2>{{ t('librefinance', 'Bank connections') }}</h2>
       <p class="lf-muted">{{ t('librefinance', 'A connection links one bank account to a provider app through a secret reference. Credentials are never entered or shown here, and no bank is contacted or synchronized automatically. Manual CSV and OFX import stays available.') }}</p>
       <NcNoteCard v-if="connectionError" type="error" role="alert">{{ connectionError }}</NcNoteCard>
-      <form v-if="writable && providerChoices.length" class="lf-dialog-form" @submit.prevent="addConnection">
+      <form v-if="canManageConnections && providerChoices.length" class="lf-dialog-form" @submit.prevent="addConnection">
         <LfSelect id="lf-connection-provider" v-model="connectionProvider" :label="t('librefinance', 'Provider')"
           :options="[{value:'',label:t('librefinance', 'Select a provider')},...providerChoices]" :disabled="connectionBusy" />
         <LfSelect id="lf-connection-account" v-model="connectionAccount" :label="t('librefinance', 'Bank account')"
@@ -857,14 +866,14 @@ onBeforeUnmount(() => { ++generation; ++formatPolicySequence })
           <thead><tr>
             <th>{{ t('librefinance', 'Provider') }}</th><th>{{ t('librefinance', 'Account') }}</th>
             <th>{{ t('librefinance', 'Status') }}</th><th>{{ t('librefinance', 'Updated by') }}</th>
-            <th v-if="writable">{{ t('librefinance', 'Actions') }}</th>
+            <th v-if="canManageConnections">{{ t('librefinance', 'Actions') }}</th>
           </tr></thead>
           <tbody><tr v-for="connection in connections" :key="connection.id" :data-connection="connection.id">
             <td>{{ connection.providerId }}</td>
             <td>{{ bankName(connection.bankAccountId) }} · {{ connection.currency }}</td>
             <td><span class="lf-state" :data-status="connection.status">{{ connectionStatusLabel(connection.status) }}</span></td>
             <td>{{ connection.updatedBy }}</td>
-            <td v-if="writable">
+            <td v-if="canManageConnections">
               <NcButton v-if="connection.status==='active'" variant="tertiary" :disabled="connectionBusy"
                 @click="changeConnection(connection,'pause')">{{ t('librefinance', 'Pause') }}</NcButton>
               <NcButton v-if="connection.status==='paused'" variant="tertiary" :disabled="connectionBusy"

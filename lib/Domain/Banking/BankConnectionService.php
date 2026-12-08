@@ -12,6 +12,7 @@ use InvalidArgumentException;
 use OCA\LibreFinance\Domain\Banking\Providers\BankConnectionContext;
 use OCA\LibreFinance\Domain\Banking\Providers\BankProviderRegistry;
 use OCA\LibreFinance\PublicAPI\FinanceApi;
+use OCA\LibreFinance\Service\AccountReferenceGuard;
 use OCP\DB\Exception as DbException;
 use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\IDBConnection;
@@ -33,12 +34,14 @@ use OCP\IUserSession;
 final class BankConnectionService {
     private const MODULE = 'librefinance_banking';
     private const PAGE = 50;
+    private const EVENT_PAGE = 100;
 
     public function __construct(
         private FinanceApi $finance,
         private IDBConnection $db,
         private IUserSession $session,
         private BankProviderRegistry $providers,
+        private AccountReferenceGuard $accountGuard,
     ) {}
 
     /** @return array<string,mixed> */
@@ -60,24 +63,37 @@ final class BankConnectionService {
             'nextAfterId' => $more ? (int)end($rows)['id'] : null];
     }
 
-    /** @return array<string,mixed> */
-    public function get(int $spaceId, int $connectionId): array {
+    /**
+     * Connection plus one bounded page of its audit events (oldest first). Send
+     * nextEventAfterId as afterEventId until it is null to read every event.
+     *
+     * @return array<string,mixed>
+     */
+    public function get(int $spaceId, int $connectionId, int $afterEventId = 0): array {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'bank.read');
+        if ($afterEventId < 0) {
+            throw new DomainException('invalid_cursor');
+        }
         $row = $this->find($spaceId, $connectionId);
         $q = $this->db->getQueryBuilder();
         $q->select('*')->from('lfb_connection_events')
             ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->eq('connection_id', $q->createNamedParameter($connectionId, IQueryBuilder::PARAM_INT)))
-            ->orderBy('id', 'ASC')->setMaxResults(200);
+            ->andWhere($q->expr()->gt('id', $q->createNamedParameter($afterEventId, IQueryBuilder::PARAM_INT)))
+            ->orderBy('id', 'ASC')->setMaxResults(self::EVENT_PAGE + 1);
+        $rows = $q->executeQuery()->fetchAllAssociative();
+        $more = count($rows) > self::EVENT_PAGE;
+        $rows = array_slice($rows, 0, self::EVENT_PAGE);
         $events = [];
-        foreach ($q->executeQuery()->fetchAllAssociative() as $event) {
+        foreach ($rows as $event) {
             $events[] = ['id' => (int)$event['id'], 'connectionId' => (int)$event['connection_id'],
                 'action' => (string)$event['action'],
                 'fromStatus' => $event['from_status'] === null ? null : (string)$event['from_status'],
                 'toStatus' => (string)$event['to_status'], 'version' => (int)$event['version'],
                 'actorUid' => (string)$event['actor_uid'], 'occurredAt' => (int)$event['occurred_at']];
         }
-        return ['connection' => $this->present($row), 'events' => $events];
+        return ['connection' => $this->present($row), 'events' => $events,
+            'nextEventAfterId' => $more ? (int)end($rows)['id'] : null];
     }
 
     /** @return array<string,mixed> */
@@ -104,6 +120,10 @@ final class BankConnectionService {
         $key = self::activeKey($spaceId, $bankAccountId, $providerId);
         $this->db->beginTransaction();
         try {
+            // Serializes with account deactivation and rejects an inactive account.
+            if ($this->accountGuard->reserve($spaceId, $bankAccountId, true) !== $currency) {
+                throw new DomainException('connection_currency_mismatch');
+            }
             $live = $this->db->getQueryBuilder();
             $live->select('id')->from('lfb_connections')
                 ->where($live->expr()->eq('active_key', $live->createNamedParameter($key)));
@@ -182,7 +202,7 @@ final class BankConnectionService {
             return null;
         }
         try {
-            $account = $this->account($spaceId, (int)$row['bank_account_id']);
+            $account = $this->account($spaceId, (int)$row['bank_account_id'], true);
             if ($account['currency'] !== (string)$row['currency']) {
                 return null;
             }
@@ -205,6 +225,11 @@ final class BankConnectionService {
             throw new DomainException('invalid_connection_version');
         }
         $row = $this->find($spaceId, $connectionId);
+        // The prior status recorded in the audit event must belong to the exact
+        // version the UPDATE compare-and-swap will require.
+        if ((int)$row['version'] !== $expectedVersion) {
+            throw new DomainException('connection_version_conflict');
+        }
         if ($to === 'active') {
             // Resuming re-validates the owning app; pause and revoke never need it.
             $provider = $this->providers->provider((string)$row['provider_id']);
@@ -216,6 +241,13 @@ final class BankConnectionService {
         $now = time();
         $this->db->beginTransaction();
         try {
+            if ($to === 'active'
+                && $this->accountGuard->reserve($spaceId, (int)$row['bank_account_id'], true)
+                    !== (string)$row['currency']) {
+                // Resume needs a still-active account with the stored currency;
+                // pause and revoke stay possible for inactive accounts.
+                throw new DomainException('connection_currency_mismatch');
+            }
             $q = $this->db->getQueryBuilder();
             $q->update('lfb_connections')
                 ->set('status', $q->createNamedParameter($to))
@@ -273,13 +305,16 @@ final class BankConnectionService {
     }
 
     /** @return array{currency:string} */
-    private function account(int $spaceId, int $bankAccountId): array {
+    private function account(int $spaceId, int $bankAccountId, bool $requireActive = false): array {
         $q = $this->db->getQueryBuilder();
-        $q->select('currency', 'is_bank')->from('lf_accounts')
+        $q->select('currency', 'is_bank', 'active')->from('lf_accounts')
             ->where($q->expr()->eq('id', $q->createNamedParameter($bankAccountId, IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)));
         $found = $q->executeQuery()->fetchAssociative();
         if ($found === false || !(bool)$found['is_bank']) {
+            throw new DomainException('bank_account_not_found');
+        }
+        if ($requireActive && !(bool)$found['active']) {
             throw new DomainException('bank_account_not_found');
         }
         return ['currency' => (string)$found['currency']];

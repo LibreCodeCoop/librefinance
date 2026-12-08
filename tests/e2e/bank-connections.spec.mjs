@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { test, expect } from '@playwright/test'
-import { login, makeSpace, goToView } from './helpers.mjs'
+import { login, makeSpace } from './helpers.mjs'
 
 // The native connection panel is exercised against a deterministic in-memory
 // provider contract: a separately installed provider app cannot be assumed in
@@ -53,7 +53,9 @@ test('bank connection panel creates, pauses, resumes and revokes by reference on
     return route.fulfill({ json: row })
   })
 
-  await goToView(page, 'Movimentações')
+  // BankingView (the connection panel) is mounted by the banking section, not by
+  // the Movimentações screen.
+  await page.goto('/index.php/apps/librefinance/?spaceId=' + spaceId + '&view=banking')
   const panel = page.locator('#lf-bank-connections')
   await expect(panel).toBeVisible()
   await expect(panel).toContainText('Conexões bancárias')

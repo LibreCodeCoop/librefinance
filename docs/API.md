@@ -134,16 +134,17 @@ a importação manual CSV/OFX é inalterada.
 
 | Rota | Capacidade | Efeito |
 |---|---|---|
-| `GET /spaces/{spaceId}/connections?afterId=` | `bank.read` | Página de 50 conexões (referências, nunca credenciais) |
-| `GET /spaces/{spaceId}/connections/{connectionId}` | `bank.read` | Conexão e eventos de auditoria (`actorUid`, ação, estados, versão) |
+| `GET /spaces/{spaceId}/connections?afterId=` | `bank.read` | Página de 50 conexões (referências, nunca credenciais). Envie o `nextAfterId` de cada resposta como `afterId` da próxima e pare quando for `null` |
+| `GET /spaces/{spaceId}/connections/{connectionId}?afterEventId=` | `bank.read` | Conexão e uma página de 100 eventos de auditoria (`actorUid`, ação, estados, versão). Envie `nextEventAfterId` como `afterEventId` até ser `null` |
 | `POST /spaces/{spaceId}/connections` | `bank.manage` | Cria conexão ativa: `bankAccountId`, `providerId`, `currency`, `credentialReference` |
-| `POST .../connections/{connectionId}/pause` | `bank.manage` | `active → paused`; corpo `expectedVersion` |
-| `POST .../connections/{connectionId}/resume` | `bank.manage` | `paused → active`; revalida o app dono |
-| `POST .../connections/{connectionId}/revoke` | `bank.manage` | `active\|paused → revoked` (terminal) |
+| `POST .../connections/{connectionId}/pause` | `bank.manage` | `active → paused`; corpo `expectedVersion` (obrigatório) |
+| `POST .../connections/{connectionId}/resume` | `bank.manage` | `paused → active`; corpo `expectedVersion` (obrigatório); revalida o app dono |
+| `POST .../connections/{connectionId}/revoke` | `bank.manage` | `active\|paused → revoked` (terminal); corpo `expectedVersion` (obrigatório) |
 
 Regras: o provedor precisa estar registrado por `RegisterBankProvidersEvent` e o
-app dono habilitado (`422 bank_provider_unavailable`); a conta pertence ao
-mesmo espaço (`404 bank_account_not_found`) e a moeda é igual à da conta
+app dono habilitado (`422 bank_provider_unavailable`); a conta é uma conta
+bancária **ativa** do mesmo espaço, reservada na transação de criação
+(`404 bank_account_not_found`) e a moeda é igual à da conta
 (`422 connection_currency_mismatch`); `credentialReference` deve ser exatamente
 `{provedor}/space-{espaço}/account-{conta}`, validada por `BankConnectionContext`
 (`422 invalid_credential_reference`; uma credencial bruta ou referência de outro
@@ -153,7 +154,9 @@ espaço, conta e provedor (`409 connection_duplicate_active`, garantido por chav
 `409 connection_version_conflict` para versão antiga e
 `409 connection_state_conflict` para estado incompatível. Toda mudança grava
 um evento com o ator. `GET /spaces/{spaceId}/providers` informa, por provedor,
-`connections` (`active`, `paused`, `revoked`); `available` continua `false`.
+`connections` (`active`, `paused`, `revoked`); `csv_manual` continua com
+`available: true`, enquanto os provedores automáticos habilitados continuam com
+`available: false`.
 
 ### Diagnóstico do saldo do extrato (somente leitura)
 
@@ -279,7 +282,9 @@ gestão invalida a prévia visível.
 mesmo `exportJson` normalizado da prévia e, opcionalmente, `cutoff`
 (`YYYY-MM-DD`), `destinationCompanyId` (empresa do próprio espaço),
 `sourceHash` e `mappingRevision` esperados. Para empresa, contatos, categorias
-e contas líquidas devolve, por registro, `state` (`mapped`, `create_candidate`,
+e contas líquidas — e, opcionalmente, `items` (SKU, unidade, ativo, preços de
+venda/compra em unidades menores exatas, moeda e escala) e `taxRules`
+(identidade, tipo, taxa em bps, inclusão/retenção e vigência evidenciada) — devolve, por registro, `state` (`mapped`, `create_candidate`,
 `conflict`, `missing_relation`, `unavailable`), `reasons`, `contentHash`,
 `destinationId` e `preserveOnly` (saldos de origem são só snapshot). A
 identidade vem apenas do mapeamento durável (sistema, empresa de origem, tipo e
