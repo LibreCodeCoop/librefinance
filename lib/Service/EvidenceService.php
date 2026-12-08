@@ -252,17 +252,18 @@ final class EvidenceService {
             $state = (string)$row['state'];
         }
         $row['state'] = $state;
+        // The live download grant (as in existingView()/listForSubject()) is evaluated first,
+        // because it may block on storage; the workspace capability is checked last so a grant
+        // removed during that read still discloses nothing.
+        $disclosable = $accessible && $state === 'active' && $this->disclosable($uid, (int)$row['file_id']);
         try {
-            // A workspace grant removed meanwhile keeps the committed ID but discloses nothing.
             $this->access->requireFinancialCapability($spaceId, 'evidence.link');
         } catch (\Throwable) {
-            $accessible = false;
+            $disclosable = false;
         }
         // The committed link and its ID are always returned (no retry of a done write), but
         // file ID, version and hash only while the final check still confirms native access.
-        // The live download grant (as in existingView()/listForSubject()) is applied to every path,
-        // including a reused row, so a share removed after the locked check discloses nothing.
-        return $accessible && $state === 'active' && $this->disclosable($uid, (int)$row['file_id'])
+        return $disclosable
             ? $this->view($row, $status)
             : $this->redacted($row, EvidenceReference::UNAVAILABLE);
     }
@@ -432,9 +433,9 @@ final class EvidenceService {
                 $committed = $stale ? null : $this->committedOriginal($spaceId, $item, $uid);
                 if ($committed !== null) {
                     $results[] = $head + ['result' => 'linked', 'evidence' => $committed];
-                } elseif ($e instanceof DomainException && !$wrote) {
-                    // A refusal before the first insert keeps the batch all-or-nothing: nothing
-                    // was written, so the whole batch is refused with the typed error.
+                } elseif (!$wrote) {
+                    // A failure (typed or infrastructure) before the first insert keeps the batch
+                    // all-or-nothing: nothing was written, so the whole batch fails.
                     throw $e;
                 } elseif ($e instanceof DomainException) {
                     $results[] = $head + ['result' => 'refused', 'error' => $e->getMessage()];
@@ -459,7 +460,10 @@ final class EvidenceService {
             if ($node === null) {
                 return false; // unresolvable: the existing view is redacted as unavailable
             }
-            return !hash_equals($this->baseVersion(substr($expectedRevision, 0, $pos)),
+            // The approved token carries the observation's content/generation tag; compare only
+            // the metadata identity, as link() does under the lock.
+            return !hash_equals(
+                preg_replace('/-h[0-9a-f]{16}(-g[0-9a-f]{16})?$/D', '', $this->baseVersion(substr($expectedRevision, 0, $pos))) ?? '',
                 $this->baseVersion($this->versionOf($uid, $node, false)));
         } catch (\Throwable) {
             return false;
@@ -707,6 +711,13 @@ final class EvidenceService {
         }
         $out = [];
         foreach ($items as $item) {
+            // Exact integral JSON numbers (7.0, 7e0) are the same ID as 7; a float beyond 2^53
+            // may already be rounded by the decoder, so it is never cast.
+            if (is_array($item) && is_float($item['fileId'] ?? null)
+                && is_finite($item['fileId']) && floor($item['fileId']) === $item['fileId']
+                && abs($item['fileId']) <= 9007199254740992.0 && $item['fileId'] <= PHP_INT_MAX) {
+                $item['fileId'] = (int)$item['fileId'];
+            }
             if (!is_array($item) || array_diff(array_keys($item), $keys) !== []
                 || !is_int($item['fileId'] ?? null) || $item['fileId'] < 1
                 || !is_string($item['subjectType'] ?? null) || !is_string($item['subjectId'] ?? null)

@@ -246,9 +246,16 @@ export async function makeSyntheticFolder(page, name) {
 
 export async function deleteSyntheticFile(page, name) {
   const { user } = labIdentity()
-  const response = await page.request.fetch(davPath(user, name), {
-    method: 'DELETE', headers: { requesttoken: await requestToken(page) },
-  })
+  // 423 is a transient native lock (e.g. a request still reading the file after the client
+  // dropped it); retry briefly, but any other unexpected status still fails.
+  let response
+  for (let attempt = 0; attempt < 8; attempt++) {
+    response = await page.request.fetch(davPath(user, name), {
+      method: 'DELETE', headers: { requesttoken: await requestToken(page) },
+    })
+    if (response.status() !== 423) break
+    await page.waitForTimeout(500 * (attempt + 1))
+  }
   expect([204, 404], 'DELETE ' + name).toContain(response.status())
 }
 

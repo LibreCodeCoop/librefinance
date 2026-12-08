@@ -155,7 +155,7 @@ final class EvidenceController extends ApiController {
      * Preview a bulk link of explicit file IDs without writing anything
      *
      * @param int $spaceId Workspace identifier
-     * @param list<LibreFinanceEvidencePreviewItem> $items One to 50 explicit pairs of a Nextcloud file ID and a subject; matching never uses file names
+     * @param non-empty-list<LibreFinanceEvidencePreviewItem> $items One to 50 explicit pairs of a Nextcloud file ID and a subject; matching never uses file names
      * @return JSONResponse<Http::STATUS_OK, LibreFinanceEvidencePreview, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED, LibreFinanceFrameworkMessage|LibreFinanceError, array{}>|JSONResponse<Http::STATUS_FORBIDDEN, LibreFinanceFrameworkMessage|LibreFinanceError, array{}>|JSONResponse<Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 200: Each entry is ok, missing, ambiguous or unavailable, with the expected-revision token (version and SHA-256) of an ok entry and the workspace revision; no file name, path or content is ever returned
@@ -179,7 +179,7 @@ final class EvidenceController extends ApiController {
      *
      * @param int $spaceId Workspace identifier
      * @param string $workspaceRevision Workspace revision returned by the preview
-     * @param list<LibreFinanceEvidenceConfirmItem> $items One to 50 accepted pairs with the expected-revision token of the preview
+     * @param non-empty-list<LibreFinanceEvidenceConfirmItem> $items One to 50 accepted pairs with the expected-revision token of the preview
      * @return JSONResponse<Http::STATUS_OK, LibreFinanceEvidenceConfirm, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED, LibreFinanceFrameworkMessage|LibreFinanceError, array{}>|JSONResponse<Http::STATUS_FORBIDDEN, LibreFinanceFrameworkMessage|LibreFinanceError, array{}>|JSONResponse<Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 200: Per-item result; each accepted pair is reported as linked or refused (for example evidence_link_failed); links committed earlier in the batch stay committed, and an exact replay returns linked without a second write only while it still passes the current preflight (a file changed since the first confirmation gives 409 evidence_stale_revision; list the saved references to learn whether a lost first response committed)

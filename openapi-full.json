@@ -18235,7 +18235,8 @@
                                         "description": "One to 50 explicit pairs of a Nextcloud file ID and a subject; matching never uses file names",
                                         "items": {
                                             "$ref": "#/components/schemas/EvidencePreviewItem"
-                                        }
+                                        },
+                                        "minItems": 1
                                     }
                                 }
                             }
@@ -18382,7 +18383,8 @@
                                         "description": "One to 50 accepted pairs with the expected-revision token of the preview",
                                         "items": {
                                             "$ref": "#/components/schemas/EvidenceConfirmItem"
-                                        }
+                                        },
+                                        "minItems": 1
                                     }
                                 }
                             }
