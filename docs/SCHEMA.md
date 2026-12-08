@@ -100,6 +100,10 @@ originada de fatura.
 
 `lfm_records`, `lfm_audit` e `lfm_liquid_origins`
 agora pertencem ao core, preservando nomes e índices físicos.
+`lfm_records.record_kind` também guarda as origens `item` e `taxRule` da
+importação de catálogo. A migração `Version003100Date20261208154714` apenas
+amplia a coluna para 16 caracteres quando um esquema histórico for mais curto;
+nunca reduz a coluna e não lê, reescreve nem apaga linhas.
 `lfn_drafts` continua na NFS-e opcional. As entidades abaixo permanecem propostas futuras,
 **não** tabelas assumidamente existentes nesta versão.
 

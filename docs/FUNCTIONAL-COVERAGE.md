@@ -68,6 +68,11 @@ server), **Verified empty** (an explicit zero) and **Unknown** (absent or
 unavailable); an absent count is never shown as zero. Only the supported
 catalog scope is applied, in resumable batches bound to the confirmed plan;
 preserve-only fields and unsupported resources are listed and not imported.
+Catalog items and dated tax-rule revisions use the canonical catalog and tax
+services; unknown validity, classification or rate precision is `unavailable`
+until the operator completes it, and the coverage report lists
+`unsupportedSourceFields` ([item/tax tests](../tests/integration/domains/import.php),
+[normalization](../tests/php/Unit/Service/ImportServiceTest.php)).
 A catalog migration does not prove financial-history equivalence, and
 matching counts do not demonstrate full parity. The browser journey is covered
 by `tests/e2e/neutral-migration.spec.mjs` with synthetic bundles; it verifies

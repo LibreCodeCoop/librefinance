@@ -220,6 +220,114 @@ final class FinanceApi {
     }
 
     /**
+     * Existing item SKUs (disabled included) in ONE authorized finance space.
+     *
+     * @param list<string> $skus
+     * @return array<string,int> normalized SKU => item ID
+     */
+    public function importItemSkus(int $spaceId, string $moduleId, array $skus): array {
+        $this->requireModuleCapability($spaceId, $moduleId, 'imports.read');
+        $skus = array_values(array_unique($skus));
+        if ($skus === []) {
+            return [];
+        }
+        if (count($skus) > 100) {
+            throw new DomainException('invalid_import_batch');
+        }
+        $q = $this->db->getQueryBuilder();
+        $q->select('sku', 'id')->from('lf_items')
+            ->where($q->expr()->eq('space_id',
+                $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->in('sku',
+                $q->createNamedParameter($skus, IQueryBuilder::PARAM_STR_ARRAY)));
+        $found = [];
+        foreach ($q->executeQuery()->fetchAllAssociative() as $item) {
+            $found[(string)$item['sku']] = (int)$item['id'];
+        }
+        return $found;
+    }
+
+    /**
+     * Create one catalog item through the canonical catalog rules. Prices stay
+     * exact integer minor units in the space currency; a disabled source item is
+     * disabled by the canonical update in the same caller transaction.
+     *
+     * @param array<string,mixed> $pricing
+     * @return array<string,mixed>
+     */
+    public function importItem(int $spaceId, string $moduleId, string $sku, string $name,
+        string $kind, int $unitPriceMinor, ?string $description, bool $active,
+        array $pricing): array {
+        $this->requireModuleCapability($spaceId, $moduleId, 'imports.apply');
+        try {
+            $item = $this->catalog->createItem($spaceId, $sku, $name, $kind,
+                $unitPriceMinor, $description, [], $pricing);
+            if (!$active) {
+                $item = $this->catalog->updateItem($spaceId, (int)$item['id'], $sku, $name,
+                    $kind, $unitPriceMinor, $description, false, [], $pricing);
+            }
+            return $item;
+        } catch (DomainException $e) {
+            // A SKU claimed after inspection changed the approved batch (409).
+            if ($e->getMessage() === 'sku_conflict') {
+                throw new DomainException('import_conflict', previous: $e);
+            }
+            throw $e;
+        }
+    }
+
+    /**
+     * Read-only preflight of the canonical tax-rule create rules: returns the
+     * blocking reason or null. A code period overlapping an existing revision, or
+     * an unavailable tax-management capability, is reported, never worked around.
+     */
+    public function importTaxRuleBlock(int $spaceId, string $moduleId, string $code,
+        string $validFrom, ?string $validThrough): ?string {
+        $this->requireModuleCapability($spaceId, $moduleId, 'imports.read');
+        try {
+            $this->modules->requireEnabledForCapability($spaceId,
+                \OCA\LibreFinance\Domain\Invoicing\TaxService::MODULE, 'invoices.tax.manage');
+        } catch (\Throwable) {
+            return 'tax_capability_unavailable';
+        }
+        $q = $this->db->getQueryBuilder();
+        $q->select('valid_from', 'valid_through')->from('lfi_tax_rules')
+            ->where($q->expr()->eq('space_id',
+                $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('code', $q->createNamedParameter($code)));
+        $newEnd = $validThrough ?? '9999-12-31';
+        foreach ($q->executeQuery()->fetchAllAssociative() as $previous) {
+            $previousEnd = $previous['valid_through'] ?? '9999-12-31';
+            if ($validFrom <= $previousEnd && $previous['valid_from'] <= $newEnd) {
+                return 'tax_period_overlap';
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Create one dated tax-rule revision through the canonical tax service.
+     * Existing rules and document snapshots are never changed.
+     *
+     * @return array<string,mixed>
+     */
+    public function importTaxRule(int $spaceId, string $moduleId, string $code,
+        string $label, string $country, string $kind, int $rateBps, bool $inclusive,
+        string $validFrom, ?string $validThrough, ?string $region, string $sourceRef): array {
+        $this->requireModuleCapability($spaceId, $moduleId, 'imports.apply');
+        try {
+            return \OCP\Server::get(\OCA\LibreFinance\Domain\Invoicing\TaxService::class)
+                ->create($spaceId, $code, $label, $country, $kind, $rateBps, $inclusive,
+                    $validFrom, $validThrough, $region, $sourceRef);
+        } catch (DomainException $e) {
+            if (in_array($e->getMessage(), ['tax_period_overlap', 'tax_concurrent_change'], true)) {
+                throw new DomainException('import_conflict', previous: $e);
+            }
+            throw $e;
+        }
+    }
+
+    /**
      * Plan-bound, bounded and resumable catalog import for extension apps.
      * The caller's module must hold imports.apply; the importer re-checks the
      * capability and revalidates the exact plan inside each batch transaction.

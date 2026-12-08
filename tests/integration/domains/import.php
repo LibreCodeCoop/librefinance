@@ -2829,4 +2829,188 @@ $t->checkModule('inventory parity reuses the identity report totals', $a, $app, 
             && $by['documents']['status'] === 'not_implemented';
     });
 
+// Catalog items and tax rules: synthetic multi-company, exact scale, replay,
+// conflict and cross-workspace denial. No live data.
+$ci = $t->check('create workspace for item and tax-rule import', $a, 'POST', '/spaces',
+    ['name' => 'Synthetic catalog import', 'kind' => 'organization', 'currency' => 'BRL'], 201);
+$ciBase = '/spaces/' . (int)$ci['id'];
+$ciCoA = 'cia-' . $tag;
+$ciCoB = 'cib-' . $tag;
+$ciFixture = static fn(string $co, array $items, array $taxRules): array => [
+    'format' => 'librefinance.normalized.v1',
+    'source' => ['system' => 'generic', 'companyId' => $co],
+    'contacts' => [], 'categories' => [], 'items' => $items, 'taxRules' => $taxRules,
+];
+$ciItem = static fn(string $sku, array $over = []): array => [...[
+    'sourceId' => 'item-1', 'sku' => $sku, 'name' => 'Synthetic item ' . $sku,
+    'kind' => 'product', 'currency' => 'BRL', 'currencyScale' => 2,
+    'unitPriceMinor' => 1999, 'unitCode' => 'UN', 'unitLabel' => 'Unit',
+    'salePriceMinor' => 1999, 'purchasePriceMinor' => 1001, 'enabled' => false,
+], ...$over];
+$ciTax = static fn(string $code, array $over = []): array => [...[
+    'sourceId' => 'tax-1', 'code' => $code, 'label' => 'Synthetic tax ' . $code,
+    'country' => 'BR', 'region' => null, 'kind' => 'sales', 'rateBps' => 1250,
+    'inclusive' => false, 'validFrom' => '2020-01-01', 'validThrough' => '2022-12-31',
+    'sourceRef' => 'synthetic-evidence',
+], ...$over];
+$ciJsonA = json_encode($ciFixture($ciCoA, [$ciItem('SYN-A1')], []), JSON_THROW_ON_ERROR);
+$ciPlanA = $t->checkModule('item plan creates exactly one candidate', $a, $app, 'POST',
+    $ciBase . '/mapping-plan', ['exportJson' => $ciJsonA], 200,
+    static fn(array $v): bool => ($v['ready'] ?? null) === true
+        && $v['records'][0]['kind'] === 'item'
+        && $v['records'][0]['state'] === 'create_candidate');
+$ciPreviewA = $t->checkModule('item preview reports a new record', $a, $app, 'POST',
+    $ciBase . '/preview', ['exportJson' => $ciJsonA], 200,
+    static fn(array $v): bool => $v['counts']['new'] === 1);
+$t->checkModule('another user cannot plan items in a foreign workspace', $b, $app, 'POST',
+    $ciBase . '/mapping-plan', ['exportJson' => $ciJsonA], 404);
+$t->checkModule('another user cannot import items into a foreign workspace', $b, $app, 'POST',
+    $ciBase . '/import', ['exportJson' => $ciJsonA, 'previewHash' => $ciPreviewA['previewHash'],
+        'planHash' => $ciPlanA['planHash'], 'confirmed' => true], 404);
+$t->checkModule('confirmed item batch writes destination and mapping together', $a, $app,
+    'POST', $ciBase . '/import', ['exportJson' => $ciJsonA,
+        'previewHash' => $ciPreviewA['previewHash'], 'planHash' => $ciPlanA['planHash'],
+        'confirmed' => true], 200,
+    static fn(array $v): bool => $v['created'] === 1 && $v['complete'] === true);
+$t->check('item keeps exact prices, unit and inactive state', $a, 'GET', $ciBase . '/items',
+    null, 200, static function (array $v): bool {
+        $row = $v['items'][0] ?? [];
+        return count($v['items']) === 1 && $row['sku'] === 'SYN-A1'
+            && $row['sale_price_minor'] === 1999 && $row['purchase_price_minor'] === 1001
+            && $row['unit_code'] === 'UN' && $row['active'] === false
+            && $row['currency'] === 'BRL';
+    });
+$t->checkModule('replaying the confirmed item batch never duplicates', $a, $app, 'POST',
+    $ciBase . '/import', ['exportJson' => $ciJsonA,
+        'previewHash' => $ciPreviewA['previewHash'], 'planHash' => $ciPlanA['planHash'],
+        'confirmed' => true], 200, static fn(array $v): bool => $v['created'] === 0);
+$t->check('replay left exactly one item', $a, 'GET', $ciBase . '/items', null, 200,
+    static fn(array $v): bool => count($v['items']) === 1);
+// The same source identifier in another source company is a different origin.
+$ciJsonB = json_encode($ciFixture($ciCoB, [$ciItem('SYN-B1', ['unitPriceMinor' => 5,
+    'salePriceMinor' => null, 'purchasePriceMinor' => null, 'enabled' => true])], []),
+    JSON_THROW_ON_ERROR);
+$t->checkModule('same source id in another company is a new candidate', $a, $app, 'POST',
+    $ciBase . '/mapping-plan', ['exportJson' => $ciJsonB], 200,
+    static fn(array $v): bool => $v['records'][0]['state'] === 'create_candidate');
+// A coincident SKU without a durable mapping is a conflict, never a silent match.
+$ciJsonDup = json_encode($ciFixture($ciCoB, [$ciItem('SYN-A1')], []), JSON_THROW_ON_ERROR);
+$t->checkModule('SKU owned by another origin is a conflict', $a, $app, 'POST',
+    $ciBase . '/mapping-plan', ['exportJson' => $ciJsonDup], 200,
+    static fn(array $v): bool => ($v['ready'] ?? null) === false
+        && $v['records'][0]['state'] === 'conflict'
+        && in_array('item_sku_in_use', $v['records'][0]['reasons'], true));
+// Currency scale must be exact: a mismatch is unavailable, not rescaled.
+$ciJsonScale = json_encode($ciFixture($ciCoB, [$ciItem('SYN-S1', ['currencyScale' => 3])], []),
+    JSON_THROW_ON_ERROR);
+$t->checkModule('wrong currency scale is unavailable', $a, $app, 'POST',
+    $ciBase . '/mapping-plan', ['exportJson' => $ciJsonScale], 200,
+    static fn(array $v): bool => ($v['ready'] ?? null) === false
+        && $v['records'][0]['state'] === 'unavailable'
+        && $v['records'][0]['reasons'] === ['currency_scale_mismatch']);
+// Unknown validity, classification and sub-basis-point precision need the operator.
+$ciJsonUnknown = json_encode($ciFixture($ciCoB, [], [
+    $ciTax('SYN-VAL', ['sourceId' => 't-v', 'validFrom' => null]),
+    $ciTax('SYN-CLS', ['sourceId' => 't-c', 'kind' => null]),
+    $ciTax('SYN-PRC', ['sourceId' => 't-p', 'rateBps' => null,
+        'sourceRatePercent' => '12.505']),
+]), JSON_THROW_ON_ERROR);
+$t->checkModule('unknown tax validity, class or precision is unavailable', $a, $app, 'POST',
+    $ciBase . '/mapping-plan', ['exportJson' => $ciJsonUnknown], 200,
+    static function (array $v): bool {
+        $by = [];
+        foreach ($v['records'] as $r) { $by[$r['sourceId']] = $r; }
+        return ($v['ready'] ?? null) === false
+            && $by['t-v']['state'] === 'unavailable'
+            && $by['t-v']['reasons'] === ['tax_validity_unknown']
+            && $by['t-c']['reasons'] === ['tax_classification_unknown']
+            && $by['t-p']['reasons'] === ['tax_precision_unknown'];
+    });
+// Overlapping revisions of one code in a single batch conflict; dated revisions do not.
+$ciJsonOverlap = json_encode($ciFixture($ciCoB, [], [
+    $ciTax('SYN-OVL', ['sourceId' => 't-1']),
+    $ciTax('SYN-OVL', ['sourceId' => 't-2', 'validFrom' => '2022-06-01',
+        'validThrough' => null]),
+]), JSON_THROW_ON_ERROR);
+$t->checkModule('overlapping tax periods are a conflict', $a, $app, 'POST',
+    $ciBase . '/mapping-plan', ['exportJson' => $ciJsonOverlap], 200,
+    static fn(array $v): bool => ($v['ready'] ?? null) === false
+        && $v['records'][0]['state'] === 'conflict'
+        && in_array('tax_period_overlap', $v['records'][0]['reasons'], true));
+// Interrupted bounded batch: one record per request, resumed at nextOffset.
+$ciCoC = 'cic-' . $tag;
+$ciJsonC = json_encode($ciFixture($ciCoC, [
+    $ciItem('SYN-C1', ['sourceId' => 'c-1', 'unitPriceMinor' => 100, 'salePriceMinor' => 100]),
+    $ciItem('SYN-C2', ['sourceId' => 'c-2', 'unitPriceMinor' => 250, 'salePriceMinor' => 250,
+        'enabled' => true]),
+], []), JSON_THROW_ON_ERROR);
+$ciPlanC = $t->checkModule('plan for the bounded item batch', $a, $app, 'POST',
+    $ciBase . '/mapping-plan', ['exportJson' => $ciJsonC], 200,
+    static fn(array $v): bool => ($v['ready'] ?? null) === true && $v['total'] === 2);
+$ciPreviewC = $t->checkModule('preview for the bounded item batch', $a, $app, 'POST',
+    $ciBase . '/preview', ['exportJson' => $ciJsonC], 200);
+$ciBodyC = ['exportJson' => $ciJsonC, 'previewHash' => $ciPreviewC['previewHash'],
+    'planHash' => $ciPlanC['planHash'], 'confirmed' => true];
+$t->checkModule('first bounded item batch stops after one record', $a, $app, 'POST',
+    $ciBase . '/import', $ciBodyC + ['limit' => 1], 200,
+    static fn(array $v): bool => $v['created'] === 1 && $v['complete'] === false
+        && $v['nextOffset'] === 1);
+$t->checkModule('resumed batch creates only the remaining record', $a, $app, 'POST',
+    $ciBase . '/import', $ciBodyC + ['limit' => 1, 'offset' => 1], 200,
+    static fn(array $v): bool => $v['created'] === 1 && $v['complete'] === true);
+$t->checkModule('resuming again replays without duplicating', $a, $app, 'POST',
+    $ciBase . '/import', $ciBodyC + ['limit' => 2], 200,
+    static fn(array $v): bool => $v['created'] === 0 && $v['replayed'] === 2);
+$t->check('interrupted run produced exactly three items in total', $a, 'GET',
+    $ciBase . '/items', null, 200, static fn(array $v): bool => count($v['items']) === 3);
+// Dated tax revisions of one code with an evidenced, non-overlapping history.
+$ciCoD = 'cid-' . $tag;
+$ciTaxCode = 'SYN-HIST-' . strtoupper($tag);
+$ciJsonD = json_encode($ciFixture($ciCoD, [], [
+    $ciTax($ciTaxCode, ['sourceId' => 'h-1', 'rateBps' => 1250,
+        'validFrom' => '2020-01-01', 'validThrough' => '2022-12-31']),
+    $ciTax($ciTaxCode, ['sourceId' => 'h-2', 'rateBps' => 1300, 'kind' => 'vat',
+        'inclusive' => true, 'validFrom' => '2023-01-01', 'validThrough' => null]),
+]), JSON_THROW_ON_ERROR);
+$ciPlanD = $t->checkModule('plan for dated tax revisions is ready', $a, $app, 'POST',
+    $ciBase . '/mapping-plan', ['exportJson' => $ciJsonD], 200,
+    static fn(array $v): bool => ($v['ready'] ?? null) === true && $v['total'] === 2);
+$ciPreviewD = $t->checkModule('preview for dated tax revisions', $a, $app, 'POST',
+    $ciBase . '/preview', ['exportJson' => $ciJsonD], 200);
+$ciBodyD = ['exportJson' => $ciJsonD, 'previewHash' => $ciPreviewD['previewHash'],
+    'planHash' => $ciPlanD['planHash'], 'confirmed' => true];
+$t->checkModule('another user cannot import tax rules into a foreign workspace', $b, $app,
+    'POST', $ciBase . '/import', $ciBodyD, 404);
+$t->checkModule('confirmed batch writes both dated tax revisions', $a, $app, 'POST',
+    $ciBase . '/import', $ciBodyD, 200,
+    static fn(array $v): bool => $v['created'] === 2 && $v['complete'] === true);
+$t->checkModule('tax revisions keep rate, inclusion, kind and evidenced period', $a,
+    'librefinance_invoicing', 'GET', $ciBase . '/tax-rules', null, 200,
+    static function (array $v) use ($ciTaxCode): bool {
+        $rows = array_values(array_filter($v['rules'] ?? [],
+            static fn(array $r): bool => $r['code'] === $ciTaxCode));
+        usort($rows, static fn(array $x, array $y): int => $x['valid_from'] <=> $y['valid_from']);
+        return count($rows) === 2
+            && $rows[0]['rate_bps'] === 1250 && $rows[0]['inclusive'] === false
+            && $rows[0]['kind'] === 'sales' && $rows[0]['valid_through'] === '2022-12-31'
+            && $rows[0]['source_ref'] === 'synthetic-evidence'
+            && $rows[1]['rate_bps'] === 1300 && $rows[1]['inclusive'] === true
+            && $rows[1]['kind'] === 'vat' && $rows[1]['valid_through'] === null;
+    });
+$t->checkModule('replaying the tax batch never duplicates a revision', $a, $app, 'POST',
+    $ciBase . '/import', $ciBodyD, 200, static fn(array $v): bool => $v['created'] === 0);
+$t->checkModule('a changed source revision is a conflict, never an overwrite', $a, $app, 'POST',
+    $ciBase . '/mapping-plan', ['exportJson' => json_encode($ciFixture($ciCoD, [], [
+        $ciTax($ciTaxCode, ['sourceId' => 'h-1', 'rateBps' => 1500,
+            'validFrom' => '2020-01-01', 'validThrough' => '2022-12-31']),
+    ]), JSON_THROW_ON_ERROR)], 200,
+    static fn(array $v): bool => ($v['ready'] ?? null) === false
+        && in_array('source_record_changed', $v['records'][0]['reasons'], true));
+$t->checkModule('coverage lists item and tax kinds and unsupported source fields', $a, $app,
+    'GET', $ciBase . '/coverage?sourceCompanyId=' . $ciCoA, null, 200,
+    static fn(array $v): bool => $v['kinds']['item']['mapped'] === 1
+        && $v['kinds']['item']['targetPresent'] === 1
+        && $v['kinds']['taxRule']['mapped'] === 0
+        && in_array('fiscalRegime', $v['unsupportedSourceFields']['taxRule'], true));
+
 $t->finish();
