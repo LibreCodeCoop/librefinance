@@ -22,7 +22,7 @@ use OCP\Migration\SimpleMigrationStep;
  * native background job. The job is registered here, so install and upgrade
  * both enable it exactly once (IJobList::add ignores a registered job).
  */
-final class Version003000Date20261208065900 extends SimpleMigrationStep {
+final class Version003000Date20261208123132 extends SimpleMigrationStep {
     public function __construct(private IJobList $jobs) {}
 
     public function changeSchema(IOutput $output, Closure $schemaClosure, array $options): ?ISchemaWrapper {

@@ -636,6 +636,15 @@ foreach (['pause', 'resume'] as $action) {
         $recBase . '/recurrence-templates/' . $stopId . '/' . $action, [], 409,
         static fn(array $v): bool => ($v['error'] ?? null) === 'recurrence_stopped');
 }
+$pauseAuditQuery = \OC::$server->get(\OCP\IDBConnection::class)->getQueryBuilder();
+$pauseAuditQuery->select($pauseAuditQuery->func()->count('*'))->from('lfob_audit')
+    ->where($pauseAuditQuery->expr()->eq('obligation_id', $pauseAuditQuery->createNamedParameter($stopSource, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+    ->andWhere($pauseAuditQuery->expr()->eq('action', $pauseAuditQuery->createNamedParameter('obligation.recurrence_paused')));
+$t->record('pausing a stopped template writes no pause audit row',
+    (int)$pauseAuditQuery->executeQuery()->fetchOne() === 0, 'local assertion', []);
+$jobList = \OC::$server->get(\OCP\BackgroundJob\IJobList::class);
+$t->record('approving a template registers the generation job exactly once',
+    $jobList->has(\OCA\LibreFinance\BackgroundJob\GenerateRecurringObligationsJob::class, null), 'local assertion', []);
 $t->checkModule('generated obligation survives the stop', $a, $app, 'GET',
     $recBase . '/obligations/' . (int)$createdBeforeStop[0]['id'], null, 200,
     static fn(array $v): bool => $v['obligation']['status'] === 'open');

@@ -9,6 +9,8 @@ namespace OCA\LibreFinance\Domain\Obligations;
 
 use DomainException;
 use OCA\LibreFinance\PublicAPI\FinanceApi;
+use OCA\LibreFinance\BackgroundJob\GenerateRecurringObligationsJob;
+use OCP\BackgroundJob\IJobList;
 use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\IDBConnection;
 use OCP\IUserManager;
@@ -23,6 +25,7 @@ final class ObligationService {
         private IDBConnection $db,
         private IUserSession $session,
         private IUserManager $users,
+        private IJobList $jobs,
     ) {}
 
     /** @return array<string,mixed> */
@@ -707,6 +710,8 @@ final class ObligationService {
             $templateId = (int)$this->db->lastInsertId('*PREFIX*lfob_rec_templates');
             $this->insertOccurrences($spaceId, $templateId, 1, $future, $now);
             $this->audit($spaceId, $obligationId, 'obligation.recurrence_approved');
+            // Idempotent: add() ignores an already registered job (clean installs skip postSchemaChange).
+            $this->jobs->add(GenerateRecurringObligationsJob::class);
             $this->db->commit();
         } catch (\Throwable $e) {
             $this->db->rollBack();
@@ -791,9 +796,28 @@ final class ObligationService {
     /** @return array<string,mixed> */
     public function pauseRecurrence(int $spaceId, int $templateId): array {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'obligations.manage');
-        $tpl = $this->requireLiveTemplate($spaceId, $templateId);
-        $this->updateTemplate($spaceId, $templateId, ['paused' => 1]);
-        $this->audit($spaceId, (int)$tpl['source_obligation_id'], 'obligation.recurrence_paused');
+        $this->requireLiveTemplate($spaceId, $templateId);
+        $this->db->beginTransaction();
+        try {
+            $this->updateTemplate($spaceId, $templateId, ['paused' => 1]);
+            // Re-read after the guarded update: a concurrent stop makes this throw.
+            $tpl = $this->requireLiveTemplate($spaceId, $templateId);
+            // Bump the state token of pending occurrences so a worker that already read
+            // paused = 0 cannot commit an obligation after pause returned (see blockOccurrence()).
+            $q = $this->db->getQueryBuilder();
+            $q->update('lfob_rec_occurrences')
+                ->set('attempts', $q->createFunction('attempts + 1'))
+                ->where($q->expr()->eq('template_id', $q->createNamedParameter($templateId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('template_version',
+                    $q->createNamedParameter((int)$tpl['version'], IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('status', $q->createNamedParameter('pending')))
+                ->executeStatement();
+            $this->audit($spaceId, (int)$tpl['source_obligation_id'], 'obligation.recurrence_paused');
+            $this->db->commit();
+        } catch (\Throwable $e) {
+            $this->db->rollBack();
+            throw $e;
+        }
         return $this->templateDetail($spaceId, $templateId);
     }
 

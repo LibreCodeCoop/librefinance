@@ -7455,6 +7455,147 @@
                     }
                 }
             },
+            "OpeningBalanceConfirmed": {
+                "type": "object",
+                "required": [
+                    "journalId",
+                    "replayed",
+                    "cutoffDate",
+                    "previewHash",
+                    "auditAction",
+                    "auditEntityId"
+                ],
+                "properties": {
+                    "journalId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "replayed": {
+                        "type": "boolean"
+                    },
+                    "cutoffDate": {
+                        "type": "string"
+                    },
+                    "previewHash": {
+                        "type": "string"
+                    },
+                    "auditAction": {
+                        "type": "string"
+                    },
+                    "auditEntityId": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                }
+            },
+            "OpeningBalanceLine": {
+                "type": "object",
+                "required": [
+                    "accountId",
+                    "code",
+                    "name",
+                    "class",
+                    "amountMinor",
+                    "postingMinor",
+                    "status",
+                    "reason"
+                ],
+                "properties": {
+                    "accountId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "code": {
+                        "type": "string"
+                    },
+                    "name": {
+                        "type": "string"
+                    },
+                    "class": {
+                        "type": "string"
+                    },
+                    "amountMinor": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "postingMinor": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "status": {
+                        "type": "string"
+                    },
+                    "reason": {
+                        "type": "string",
+                        "nullable": true
+                    }
+                }
+            },
+            "OpeningBalancePreview": {
+                "type": "object",
+                "required": [
+                    "currency",
+                    "cutoffDate",
+                    "counterpartAccountId",
+                    "counterpartCode",
+                    "counterpartName",
+                    "counterpartPostingMinor",
+                    "totalDebitMinor",
+                    "totalCreditMinor",
+                    "lines",
+                    "unresolvedCount",
+                    "canConfirm",
+                    "previewHash"
+                ],
+                "properties": {
+                    "currency": {
+                        "type": "string"
+                    },
+                    "cutoffDate": {
+                        "type": "string"
+                    },
+                    "counterpartAccountId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "counterpartCode": {
+                        "type": "string"
+                    },
+                    "counterpartName": {
+                        "type": "string"
+                    },
+                    "counterpartPostingMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "totalDebitMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "totalCreditMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "lines": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/OpeningBalanceLine"
+                        }
+                    },
+                    "unresolvedCount": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "canConfirm": {
+                        "type": "boolean"
+                    },
+                    "previewHash": {
+                        "type": "string"
+                    }
+                }
+            },
             "OriginIdentity": {
                 "type": "object",
                 "required": [
@@ -10496,6 +10637,401 @@
                     },
                     "422": {
                         "description": "Unknown template, stale preview (the same previewHash is stale while the accounts it created exist; if they and their groups are later deleted and the covered state matches the preview again, the old hash is accepted again and creates them again, so request a new preview after any uncertain result and check its create list), template code conflict, or confirmation missing or invalid",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/opening-balances/preview": {
+            "post": {
+                "operationId": "account-preview-opening-balances",
+                "summary": "Preview proposed opening balances; nothing is written",
+                "tags": [
+                    "account"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "date",
+                                    "counterpartAccountId",
+                                    "balances"
+                                ],
+                                "properties": {
+                                    "date": {
+                                        "type": "string",
+                                        "description": "Cut-off date (YYYY-MM-DD) of the opening journal"
+                                    },
+                                    "counterpartAccountId": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "description": "Equity account that balances the opening journal"
+                                    },
+                                    "balances": {
+                                        "type": "array",
+                                        "description": "Proposed natural balances in minor units per asset, liability or equity account (1 to 200 entries); a missing amount stays unresolved and negative amounts are abnormal balances",
+                                        "items": {
+                                            "type": "object",
+                                            "required": [
+                                                "accountId"
+                                            ],
+                                            "properties": {
+                                                "accountId": {
+                                                    "type": "integer",
+                                                    "format": "int64"
+                                                },
+                                                "amountMinor": {
+                                                    "type": "integer",
+                                                    "format": "int64"
+                                                }
+                                            }
+                                        }
+                                    },
+                                    "customFields": {
+                                        "type": "object",
+                                        "default": {},
+                                        "description": "Journal custom field values keyed by field identifier; required when the workspace has an active required journal field, and bound to the preview hash",
+                                        "additionalProperties": {
+                                            "nullable": true,
+                                            "anyOf": [
+                                                {
+                                                    "type": "string"
+                                                },
+                                                {
+                                                    "type": "integer",
+                                                    "format": "int64"
+                                                },
+                                                {
+                                                    "type": "number",
+                                                    "format": "double"
+                                                },
+                                                {
+                                                    "type": "boolean"
+                                                }
+                                            ]
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Proposed amounts, balancing counterpart, unresolved entries and the hash to confirm",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/OpeningBalancePreview"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability ledger.post or accounts.read denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace or account not found in this workspace",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "The cut-off date is in a closed fiscal period",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid date, amounts, accounts or counterpart (invalid_counterpart for a fractional or non-integer id), or an account already has posted history",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/opening-balances/confirm": {
+            "post": {
+                "operationId": "account-confirm-opening-balances",
+                "summary": "Confirm previewed opening balances as one balanced journal",
+                "tags": [
+                    "account"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "date",
+                                    "counterpartAccountId",
+                                    "balances",
+                                    "previewHash",
+                                    "confirmed"
+                                ],
+                                "properties": {
+                                    "date": {
+                                        "type": "string",
+                                        "description": "Cut-off date (YYYY-MM-DD) of the opening journal"
+                                    },
+                                    "counterpartAccountId": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "description": "Equity account that balances the opening journal"
+                                    },
+                                    "balances": {
+                                        "type": "array",
+                                        "description": "Exactly the previewed balances",
+                                        "items": {
+                                            "type": "object",
+                                            "required": [
+                                                "accountId"
+                                            ],
+                                            "properties": {
+                                                "accountId": {
+                                                    "type": "integer",
+                                                    "format": "int64"
+                                                },
+                                                "amountMinor": {
+                                                    "type": "integer",
+                                                    "format": "int64"
+                                                }
+                                            }
+                                        }
+                                    },
+                                    "previewHash": {
+                                        "type": "string",
+                                        "description": "Hash returned by the preview"
+                                    },
+                                    "confirmed": {
+                                        "type": "boolean",
+                                        "enum": [
+                                            true
+                                        ],
+                                        "description": "Required to be true; only the JSON literal true confirms."
+                                    },
+                                    "customFields": {
+                                        "type": "object",
+                                        "default": {},
+                                        "description": "Exactly the previewed journal custom field values",
+                                        "additionalProperties": {
+                                            "nullable": true,
+                                            "anyOf": [
+                                                {
+                                                    "type": "string"
+                                                },
+                                                {
+                                                    "type": "integer",
+                                                    "format": "int64"
+                                                },
+                                                {
+                                                    "type": "number",
+                                                    "format": "double"
+                                                },
+                                                {
+                                                    "type": "boolean"
+                                                }
+                                            ]
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Replay of the identical confirmed opening journal; nothing new was written",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/OpeningBalanceConfirmed"
+                                }
+                            }
+                        }
+                    },
+                    "201": {
+                        "description": "Opening journal posted",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/OpeningBalanceConfirmed"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability ledger.post or accounts.read denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace or account not found in this workspace",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Closed fiscal period or concurrent account use",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Stale or changed preview, unresolved entries, existing posted history, or confirmation missing or invalid",
                         "content": {
                             "application/json": {
                                 "schema": {
