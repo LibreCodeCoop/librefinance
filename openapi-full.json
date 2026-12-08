@@ -8401,7 +8401,8 @@
             "RecurrenceTemplateList": {
                 "type": "object",
                 "required": [
-                    "templates"
+                    "templates",
+                    "nextBeforeId"
                 ],
                 "properties": {
                     "templates": {
@@ -8409,6 +8410,11 @@
                         "items": {
                             "$ref": "#/components/schemas/RecurrenceTemplate"
                         }
+                    },
+                    "nextBeforeId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
                     }
                 }
             },
@@ -26740,6 +26746,26 @@
                         }
                     },
                     {
+                        "name": "sourceObligationId",
+                        "in": "query",
+                        "description": "Optional source obligation filter (0 for all)",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
+                            "default": 0
+                        }
+                    },
+                    {
+                        "name": "beforeId",
+                        "in": "query",
+                        "description": "Cursor: only templates with a smaller identifier (0 for the newest page)",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
+                            "default": 0
+                        }
+                    },
+                    {
                         "name": "OCS-APIRequest",
                         "in": "header",
                         "description": "Required to be true for the API request to pass",
@@ -26752,7 +26778,7 @@
                 ],
                 "responses": {
                     "200": {
-                        "description": "Templates, newest first, at most 50",
+                        "description": "Templates, newest first, at most 50 per page, with nextBeforeId for the next page",
                         "content": {
                             "application/json": {
                                 "schema": {

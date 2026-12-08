@@ -684,6 +684,34 @@ $cq->update('lf_spaces')->set('currency', $cq->createNamedParameter('BRL'))
     ->where($cq->expr()->eq('id', $cq->createNamedParameter($recSpaceId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
     ->executeStatement();
 
+// More than 50 templates in one workspace: the oldest live template stays reachable by its
+// source obligation, the list is cursor-paged, and the capability is still enforced.
+$oldSource = $recSource('OLDEST', '2104-12-31');
+$oldTemplate = $recApprove('approve the oldest of many templates', $oldSource, 1, 1, 'clamp',
+    ['2105-01-31'], 12345, $a, 201);
+$oldTemplateId = (int)$oldTemplate['template']['id'];
+$newestSource = 0;
+for ($i = 1; $i <= 51; $i++) {
+    $newestSource = $recSource('MANY' . $i, '2104-12-31');
+    $recApprove('approve template ' . $i . ' of many', $newestSource, 1, 1, 'clamp', ['2105-01-31'], 12345, $a, 201);
+}
+$firstPage = $t->checkModule('template list is paged', $a, $app, 'GET', $recBase . '/recurrence-templates', null, 200,
+    static fn(array $v): bool => count($v['templates']) === 50 && is_int($v['nextBeforeId'] ?? null));
+$t->record('the newest page omits the oldest live template',
+    !in_array($oldTemplateId, array_column($firstPage['templates'], 'id'), true), 'local assertion', []);
+$t->checkModule('the oldest template is found by its source obligation', $a, $app, 'GET',
+    $recBase . '/recurrence-templates?sourceObligationId=' . $oldSource, null, 200,
+    static fn(array $v): bool => count($v['templates']) === 1 && (int)$v['templates'][0]['id'] === $oldTemplateId
+        && $v['templates'][0]['status'] === 'active' && $v['nextBeforeId'] === null);
+$t->checkModule('a newer template still resolves by source', $a, $app, 'GET',
+    $recBase . '/recurrence-templates?sourceObligationId=' . $newestSource, null, 200,
+    static fn(array $v): bool => count($v['templates']) === 1);
+$t->checkModule('the oldest template remains manageable', $a, $app, 'POST',
+    $recBase . '/recurrence-templates/' . $oldTemplateId . '/stop', [], 200,
+    static fn(array $v): bool => $v['template']['status'] === 'stopped');
+$t->checkModule('a user without access cannot look up by source', $b, $app, 'GET',
+    $recBase . '/recurrence-templates?sourceObligationId=' . $oldSource, null, 404);
+
 // Generation never settles, posts or instructs a bank.
 $t->checkModule('generated titles have no settlement', $a, $app, 'GET',
     $recBase . '/obligations/' . (int)$recTitles($leapId)[0]['id'] . '/settlements', null, 200,

@@ -45,9 +45,9 @@ test('recurrence preview, enable, pause, resume and stop never create payments o
     && new URL(response.url()).pathname.endsWith('/obligations/' + source.id + '/recurrence-preview'))
   await row.getByRole('button', { name: 'Pré-visualizar recorrência', exact: true }).click()
   expect((await previewed).status()).toBe(200)
-  const previewDates = await dialog.locator('table').first().locator('tbody tr').evaluateAll(rows =>
-    rows.map(item => Array.from(item.querySelectorAll('time'), time => time.dateTime)))
-  expect(previewDates).toEqual([['2096-01-31', '2096-01-31'], ['2096-02-29', '2096-02-29']])
+  await expect.poll(() => dialog.locator('table').first().locator('tbody tr').evaluateAll(rows =>
+    rows.map(item => Array.from(item.querySelectorAll('time'), time => time.dateTime))))
+    .toEqual([['2096-01-31', '2096-01-31'], ['2096-02-29', '2096-02-29']])
   await expect(generation).toHaveCount(0)
   await page.screenshot({ path: 'test-results/recurrence-generation-preview.png', animations: 'disabled' })
   expect(await snapshot()).toEqual(before)
@@ -96,4 +96,91 @@ test('recurrence preview, enable, pause, resume and stop never create payments o
 
   // The server remains the authority: stopped templates refuse further lifecycle changes.
   await request('POST', '/recurrence-templates/' + created.template.id + '/pause', 409, {})
+})
+
+test('a live template is managed from the active recurrences list, independent of the activity feed row', async ({ page }) => {
+  test.setTimeout(120_000)
+  await login(page)
+  await makeSpace(page, 'organization')
+  const spaceId = new URL(page.url()).searchParams.get('spaceId')
+  expect(spaceId).toBeTruthy()
+  const api = '/index.php/apps/librefinance/api/spaces/' + spaceId
+  const headers = { requesttoken: await page.evaluate(() => OC.requestToken) }
+  const request = async (method, path, status, data) => {
+    const response = await page.request.fetch(api + path, {
+      method, headers, ...(data === undefined ? {} : { data }),
+    })
+    expect(response.status(), method + ' ' + path).toBe(status)
+    return response.json()
+  }
+  const withTemplate = await request('POST', '/obligations', 201, {
+    kind: 'payable', description: 'Synthetic managed recurrence', amountMinor: 12345,
+    issuedOn: '2095-12-31', dueOn: '2095-12-31',
+  })
+  await request('POST', '/obligations', 201, {
+    kind: 'payable', description: 'Synthetic plain obligation', amountMinor: 500,
+    issuedOn: '2095-12-31', dueOn: '2095-12-31',
+  })
+  const template = await request('POST', '/obligations/' + withTemplate.id + '/recurrence-templates', 201, {
+    count: 2, stepMonths: 1, endOfMonth: 'clamp',
+    approvedIssuedOn: ['2096-01-31', '2096-02-29'], approvedAmountMinor: 12345,
+  })
+  await goToView(page, 'Movimentações')
+  const list = page.getByTestId('recurrence-live-list')
+  await expect(list).toContainText('Synthetic managed recurrence')
+  // Control: an obligation without a template has no management entry.
+  await expect(list).not.toContainText('Synthetic plain obligation')
+  await expect(page.getByRole('row').filter({ hasText: 'Synthetic plain obligation' })
+    .getByTestId('recurrence-manage')).toHaveCount(0)
+
+  await list.getByTestId('recurrence-live-manage').click()
+  const dialog = page.getByRole('dialog', { name: 'Prévia de recorrência', exact: true })
+  const generation = dialog.locator('#lf-recurrence-generation')
+  await expect(generation).toContainText('Ativo')
+  await expect(generation.locator('tbody tr')).toHaveCount(2)
+  await expect(dialog.getByRole('button', { name: 'Aprovar e ativar geração', exact: true })).toHaveCount(0)
+  const stopped = page.waitForResponse(response => response.request().method() === 'POST'
+    && new URL(response.url()).pathname.endsWith('/recurrence-templates/' + template.template.id + '/stop')
+    && response.status() === 200)
+  await generation.getByRole('button', { name: 'Interromper geração', exact: true }).click()
+  expect((await (await stopped).json()).template).toMatchObject({
+    status: 'stopped', counts: { pending: 0, cancelled: 2 } })
+  await dialog.getByRole('button', { name: 'Fechar', exact: true }).click()
+  await expect(page.getByTestId('recurrence-live-list')).toHaveCount(0)
+})
+
+test('a blocked occurrence shows its reason and other statuses show only their label', async ({ page }) => {
+  test.setTimeout(120_000)
+  await login(page)
+  await makeSpace(page, 'organization')
+  const spaceId = new URL(page.url()).searchParams.get('spaceId')
+  const api = '/index.php/apps/librefinance/api/spaces/' + spaceId
+  const headers = { requesttoken: await page.evaluate(() => OC.requestToken) }
+  const source = await (await page.request.fetch(api + '/obligations', {
+    method: 'POST', headers, data: {
+      kind: 'payable', description: 'Synthetic blocked reason', amountMinor: 12345,
+      issuedOn: '2095-12-31', dueOn: '2095-12-31' } })).json()
+  const approved = await page.request.fetch(api + '/obligations/' + source.id + '/recurrence-templates', {
+    method: 'POST', headers, data: {
+      count: 2, stepMonths: 1, endOfMonth: 'clamp',
+      approvedIssuedOn: ['2096-01-31', '2096-02-29'], approvedAmountMinor: 12345 } })
+  expect(approved.status()).toBe(201)
+  const template = (await approved.json()).template
+  await page.route('**/recurrence-templates/' + template.id + '/occurrences*', route => route.fulfill({
+    status: 200, contentType: 'application/json', body: JSON.stringify({ nextAfterId: null, occurrences: [
+      { id: 1, templateId: template.id, templateVersion: 1, index: 1, issuedOn: '2096-01-31', dueOn: '2096-01-31',
+        status: 'blocked', obligationId: null, blockedReason: 'obligation_currency_mismatch' },
+      { id: 2, templateId: template.id, templateVersion: 1, index: 2, issuedOn: '2096-02-29', dueOn: '2096-02-29',
+        status: 'pending', obligationId: null, blockedReason: null },
+    ] }) }))
+  await goToView(page, 'Movimentações')
+  await page.getByTestId('recurrence-live-manage').click()
+  const generation = page.getByRole('dialog', { name: 'Prévia de recorrência', exact: true })
+    .locator('#lf-recurrence-generation')
+  const rows = generation.locator('tbody tr')
+  await expect(rows).toHaveCount(2)
+  await expect(rows.first()).toContainText('Bloqueado')
+  await expect(rows.first().getByTestId('recurrence-blocked-reason')).toContainText('A moeda do espaço mudou')
+  await expect(rows.nth(1)).toContainText('Pendente')
+  await expect(rows.nth(1).getByTestId('recurrence-blocked-reason')).toHaveCount(0)
 })

@@ -216,9 +216,11 @@ final class ObligationController extends Controller {
      * List the recurrence templates of a workspace with their occurrence counts
      *
      * @param int $spaceId Workspace identifier
+     * @param int $sourceObligationId Optional source obligation filter (0 for all)
+     * @param int $beforeId Cursor: only templates with a smaller identifier (0 for the newest page)
      * @return JSONResponse<Http::STATUS_OK, LibreFinanceRecurrenceTemplateList, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
-     * 200: Templates, newest first, at most 50
+     * 200: Templates, newest first, at most 50 per page, with nextBeforeId for the next page
      * 401: Authentication required
      * 403: Capability obligations.read denied or module disabled
      * 404: Workspace or module not found
@@ -227,8 +229,8 @@ final class ObligationController extends Controller {
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/recurrence-templates')]
-    public function recurrenceTemplates(int $spaceId): JSONResponse {
-        return $this->respond(fn() => $this->service->recurrenceTemplates($spaceId));
+    public function recurrenceTemplates(int $spaceId, int $sourceObligationId = 0, int $beforeId = 0): JSONResponse {
+        return $this->respond(fn() => $this->service->recurrenceTemplates($spaceId, $sourceObligationId, $beforeId));
     }
 
     /**

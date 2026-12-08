@@ -740,27 +740,15 @@ final class ObligationService {
             $occurrences[] = ['issuedOn' => $issuedOn, 'dueOn' => $due[$i]];
         }
         $this->assertApproved($occurrences, (int)$tpl['amount_minor'], $approvedIssuedOn, $approvedAmountMinor);
-        $q = $this->db->getQueryBuilder();
-        $q->select($q->func()->max('issued_on'))->from('lfob_rec_occurrences')
-            ->where($q->expr()->eq('template_id', $q->createNamedParameter($templateId, IQueryBuilder::PARAM_INT)))
-            ->andWhere($q->expr()->eq('status', $q->createNamedParameter('created')));
-        $lastCreated = $q->executeQuery()->fetchOne();
-        $floor = max(gmdate('Y-m-d'), $lastCreated === false || $lastCreated === null ? '' : (string)$lastCreated);
-        $future = $this->futureOccurrences($occurrences, $floor);
-        if ($future === []) {
-            throw new DomainException('recurrence_not_future');
-        }
         $oldVersion = (int)$tpl['version'];
         $now = time();
         $this->db->beginTransaction();
         try {
+            // Claim the version bump first, then read the cutoff in the same transaction, so a
+            // date a worker created under the old version is never re-enqueued as pending.
             $q = $this->db->getQueryBuilder();
             $changed = $q->update('lfob_rec_templates')
                 ->set('version', $q->createNamedParameter($oldVersion + 1, IQueryBuilder::PARAM_INT))
-                ->set('occurrence_count', $q->createNamedParameter($count, IQueryBuilder::PARAM_INT))
-                ->set('step_months', $q->createNamedParameter($stepMonths, IQueryBuilder::PARAM_INT))
-                ->set('end_of_month', $q->createNamedParameter($endOfMonth))
-                ->set('effective_start', $q->createNamedParameter(reset($future)['issuedOn']))
                 ->set('updated_by', $q->createNamedParameter($this->uid()))
                 ->set('updated_at', $q->createNamedParameter($now, IQueryBuilder::PARAM_INT))
                 ->where($q->expr()->eq('id', $q->createNamedParameter($templateId, IQueryBuilder::PARAM_INT)))
@@ -771,6 +759,24 @@ final class ObligationService {
             if ($changed !== 1) {
                 throw new DomainException('concurrent_change');
             }
+            $q = $this->db->getQueryBuilder();
+            $q->select($q->func()->max('issued_on'))->from('lfob_rec_occurrences')
+                ->where($q->expr()->eq('template_id', $q->createNamedParameter($templateId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('status', $q->createNamedParameter('created')));
+            $lastCreated = $q->executeQuery()->fetchOne();
+            $floor = max(gmdate('Y-m-d'), $lastCreated === false || $lastCreated === null ? '' : (string)$lastCreated);
+            $future = $this->futureOccurrences($occurrences, $floor);
+            if ($future === []) {
+                throw new DomainException('recurrence_not_future');
+            }
+            $q = $this->db->getQueryBuilder();
+            $q->update('lfob_rec_templates')
+                ->set('occurrence_count', $q->createNamedParameter($count, IQueryBuilder::PARAM_INT))
+                ->set('step_months', $q->createNamedParameter($stepMonths, IQueryBuilder::PARAM_INT))
+                ->set('end_of_month', $q->createNamedParameter($endOfMonth))
+                ->set('effective_start', $q->createNamedParameter(reset($future)['issuedOn']))
+                ->where($q->expr()->eq('id', $q->createNamedParameter($templateId, IQueryBuilder::PARAM_INT)))
+                ->executeStatement();
             $this->cancelOpenOccurrences($templateId, $now);
             $this->insertOccurrences($spaceId, $templateId, $oldVersion + 1, $future, $now);
             $this->audit($spaceId, (int)$tpl['source_obligation_id'], 'obligation.recurrence_revised');
@@ -864,16 +870,29 @@ final class ObligationService {
     }
 
     /** @return array<string,mixed> */
-    public function recurrenceTemplates(int $spaceId): array {
+    public function recurrenceTemplates(int $spaceId, int $sourceObligationId = 0, int $beforeId = 0): array {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'obligations.read');
+        if ($sourceObligationId < 0 || $beforeId < 0) {
+            throw new DomainException('invalid_cursor');
+        }
         $q = $this->db->getQueryBuilder();
         $q->select('*')->from('lfob_rec_templates')
-            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
-            ->orderBy('id', 'DESC')->setMaxResults(50);
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)));
+        if ($sourceObligationId > 0) {
+            $q->andWhere($q->expr()->eq('source_obligation_id',
+                $q->createNamedParameter($sourceObligationId, IQueryBuilder::PARAM_INT)));
+        }
+        if ($beforeId > 0) {
+            $q->andWhere($q->expr()->lt('id', $q->createNamedParameter($beforeId, IQueryBuilder::PARAM_INT)));
+        }
+        $q->orderBy('id', 'DESC')->setMaxResults(51);
         $rows = $q->executeQuery()->fetchAllAssociative();
+        $more = count($rows) > 50;
+        $rows = array_slice($rows, 0, 50);
+        $nextBeforeId = $more ? (int)end($rows)['id'] : null;
         $counts = $this->occurrenceCounts(array_map(static fn(array $r): int => (int)$r['id'], $rows));
         return ['templates' => array_map(fn(array $r): array => $this->templateView($r,
-            $counts[(int)$r['id']] ?? []), $rows)];
+            $counts[(int)$r['id']] ?? []), $rows), 'nextBeforeId' => $nextBeforeId];
     }
 
     /** @return array<string,mixed> */
@@ -974,12 +993,13 @@ final class ObligationService {
         }
         $actor = $this->users->get((string)$tpl['updated_by']);
         if ($actor === null || !$actor->isEnabled()) {
-            return $this->blockOccurrence($occurrenceId, 'actor_unavailable');
+            return $this->blockOccurrence($occurrenceId, 'actor_unavailable', (int)$tpl['id'],
+                (string)$tpl['updated_by'], (int)$row['template_version']);
         }
         $previous = $this->session->getUser();
         $this->session->setUser($actor);
         try {
-            return $this->generateAsActor($row);
+            return $this->generateAsActor($row, (string)$tpl['updated_by']);
         } finally {
             $this->session->setUser($previous);
         }
@@ -989,7 +1009,7 @@ final class ObligationService {
      * @param array<string,mixed> $row
      * @return 'created'|'blocked'|'skipped'
      */
-    private function generateAsActor(array $row): string {
+    private function generateAsActor(array $row, string $actorUid): string {
         $occurrenceId = (int)$row['id'];
         $spaceId = (int)$row['space_id'];
         $this->db->beginTransaction();
@@ -1004,9 +1024,28 @@ final class ObligationService {
                 ->andWhere($q->expr()->eq('status', $q->createNamedParameter('pending')))
                 ->executeStatement();
             $tpl = $claimed === 1 ? $this->findTemplateById((int)$row['template_id']) : null;
+            // Act only as the actor whose template state is validated here.
             if ($tpl === null || $tpl['status'] !== 'active' || (int)$tpl['paused'] !== 0
-                || (int)$tpl['version'] !== (int)$row['template_version']) {
+                || (int)$tpl['version'] !== (int)$row['template_version']
+                || (string)$tpl['updated_by'] !== $actorUid) {
                 $this->db->rollBack();
+                return 'skipped';
+            }
+            // A date already created under another version is never created twice.
+            $q = $this->db->getQueryBuilder();
+            $q->select('id')->from('lfob_rec_occurrences')
+                ->where($q->expr()->eq('template_id', $q->createNamedParameter((int)$tpl['id'], IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('status', $q->createNamedParameter('created')))
+                ->andWhere($q->expr()->eq('issued_on', $q->createNamedParameter((string)$row['issued_on'])))
+                ->setMaxResults(1);
+            if ($q->executeQuery()->fetchOne() !== false) {
+                $q = $this->db->getQueryBuilder();
+                $q->update('lfob_rec_occurrences')
+                    ->set('status', $q->createNamedParameter('cancelled'))
+                    ->set('updated_at', $q->createNamedParameter(time(), IQueryBuilder::PARAM_INT))
+                    ->where($q->expr()->eq('id', $q->createNamedParameter($occurrenceId, IQueryBuilder::PARAM_INT)))
+                    ->executeStatement();
+                $this->db->commit();
                 return 'skipped';
             }
             // Occurrence data comes from the stored row, never the caller's copy.
@@ -1054,7 +1093,8 @@ final class ObligationService {
             return 'created';
         } catch (DomainException $e) {
             $this->db->rollBack();
-            return $this->blockOccurrence($occurrenceId, $e->getMessage());
+            return $this->blockOccurrence($occurrenceId, $e->getMessage(), (int)$row['template_id'],
+                $actorUid, (int)$row['template_version']);
         } catch (\Throwable $e) {
             $this->db->rollBack();
             throw $e;
@@ -1062,7 +1102,31 @@ final class ObligationService {
     }
 
     /** @return 'blocked'|'skipped' */
-    private function blockOccurrence(int $occurrenceId, string $reason): string {
+    private function blockOccurrence(int $occurrenceId, string $reason, int $templateId, string $actorUid,
+        int $version): string {
+        $this->db->beginTransaction();
+        try {
+            // Lock the template row only while it still holds the state (actor and version) that
+            // produced the refusal; a resume, revision or stop that ran meanwhile wins.
+            $q = $this->db->getQueryBuilder();
+            $held = $q->update('lfob_rec_templates')
+                ->set('last_run_at', $q->createFunction('last_run_at'))
+                ->where($q->expr()->eq('id', $q->createNamedParameter($templateId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('updated_by', $q->createNamedParameter($actorUid)))
+                ->andWhere($q->expr()->eq('version', $q->createNamedParameter($version, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('status', $q->createNamedParameter('active')))
+                ->executeStatement();
+            $result = $held === 1 ? $this->writeBlock($occurrenceId, $reason) : 'skipped';
+            $this->db->commit();
+            return $result;
+        } catch (\Throwable $e) {
+            $this->db->rollBack();
+            throw $e;
+        }
+    }
+
+    /** @return 'blocked'|'skipped' */
+    private function writeBlock(int $occurrenceId, string $reason): string {
         $q = $this->db->getQueryBuilder();
         $changed = $q->update('lfob_rec_occurrences')
             ->set('status', $q->createNamedParameter('blocked'))

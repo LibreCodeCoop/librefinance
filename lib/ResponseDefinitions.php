@@ -2014,7 +2014,8 @@ namespace OCA\LibreFinance;
  * }
  *
  * @psalm-type LibreFinanceRecurrenceTemplateList = array{
- *     templates: list<LibreFinanceRecurrenceTemplate>,
+  *     templates: list<LibreFinanceRecurrenceTemplate>,
+  *     nextBeforeId: ?int,
  * }
  *
  * @psalm-type LibreFinanceRecurrenceOccurrence = array{

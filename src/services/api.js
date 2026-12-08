@@ -98,8 +98,14 @@ export function ageingExportPage(spaceId, scope, afterId = 0, limit = 250) {
 const recurrenceModule = 'librefinance_obligations'
 
 /** Recurrence templates of the workspace with created/pending/blocked/cancelled counts. */
-export function recurrenceTemplates(spaceId) {
-  return financeApi(recurrenceModule, spaceId, '/recurrence-templates')
+export function recurrenceTemplates(spaceId, { sourceObligationId = 0, beforeId = 0 } = {}) {
+  const source = Number(sourceObligationId)
+  const before = Number(beforeId)
+  if (!Number.isSafeInteger(source) || source < 0 || !Number.isSafeInteger(before) || before < 0) {
+    throw new Error(invalidRequestMessage())
+  }
+  return financeApi(recurrenceModule, spaceId,
+    '/recurrence-templates?sourceObligationId=' + source + '&beforeId=' + before)
 }
 
 /** One page of occurrences of a template (created obligations and pending dates). */
