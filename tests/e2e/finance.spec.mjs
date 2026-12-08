@@ -1127,7 +1127,7 @@ test('unmocked server: mismatched bindings answer 409, replay is idempotent, inc
     }
     // The migration screen is not offered to a non-manager: the shell never
     // renders the import form, so no plan or apply control can exist.
-    await expect(viewer.locator('[data-testid="librefinance-workspace"]')).toBeVisible()
+    await expect(viewer.locator('[data-testid="librefinance-workspace"]')).toHaveAttribute('data-modules-loaded', 'true', { timeout: 20_000 })
     await expect(viewer.getByRole('textbox', { name: 'Ou cole o JSON normalizado' })).toHaveCount(0)
     await expect(viewer.getByRole('button', { name: 'Validar e pré-visualizar' })).toHaveCount(0)
     await expect(viewer.getByRole('region', { name: 'Plano de mapeamento' })).toHaveCount(0)
