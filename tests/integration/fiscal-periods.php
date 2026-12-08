@@ -673,6 +673,14 @@ $t->check('an account of another workspace is not found', $a, 'POST', $oPreviewU
     static fn(array $r): bool => $r === ['error' => 'account_not_found']);
 $t->check('invalid date is rejected', $a, 'POST', $oPreviewUrl, ['date' => '2031-02-30'] + $oBody, 422,
     static fn(array $r): bool => $r === ['error' => 'invalid_date']);
+foreach (['fractional' => $oEq + 0.5, 'non-integer string' => $oEq . 'abc'] as $label => $badId) {
+    $t->check('a ' . $label . ' counterpart id is rejected on preview', $a, 'POST', $oPreviewUrl,
+        ['counterpartAccountId' => $badId] + $oBody, 422,
+        static fn(array $r): bool => $r === ['error' => 'invalid_counterpart']);
+    $t->check('a ' . $label . ' counterpart id is rejected on confirm', $a, 'POST', $oConfirmUrl,
+        ['counterpartAccountId' => $badId] + $oBody + ['previewHash' => $oPreview['previewHash'], 'confirmed' => true], 422,
+        static fn(array $r): bool => $r === ['error' => 'invalid_counterpart']);
+}
 
 $t->check('confirmation is required', $a, 'POST', $oConfirmUrl,
     $oBody + ['previewHash' => $oPreview['previewHash'], 'confirmed' => false], 422,

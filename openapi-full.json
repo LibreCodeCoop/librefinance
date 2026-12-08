@@ -10610,7 +10610,7 @@
                         }
                     },
                     "422": {
-                        "description": "Invalid date, amounts, accounts or counterpart, or an account already has posted history",
+                        "description": "Invalid date, amounts, accounts or counterpart (invalid_counterpart for a fractional or non-integer id), or an account already has posted history",
                         "content": {
                             "application/json": {
                                 "schema": {

@@ -128,6 +128,25 @@ final class AccountController extends ApiController {
         throw new \DomainException('invalid_parent');
     }
 
+    /** Strict counterpart id from the raw request: framework int casting would coerce 9.5 or "9abc" into 9. */
+    private function rawCounterpartAccountId(): int {
+        $value = $this->request->getParams()['counterpartAccountId'] ?? null;
+        $body = file_get_contents('php://input');
+        if (is_string($body) && self::countTopLevelMembers($body, 'counterpartAccountId') > 1) {
+            throw new \DomainException('invalid_counterpart');
+        }
+        if (is_int($value) && abs($value) <= 9007199254740991) {
+            return $value;
+        }
+        if (is_float($value) && is_finite($value) && floor($value) === $value && abs($value) <= 9007199254740991.0) {
+            $token = is_string($body) ? self::topLevelNumberToken($body, 'counterpartAccountId') : null;
+            if ($token !== null && self::isIntegralToken($token)) {
+                return (int)$value;
+            }
+        }
+        throw new \DomainException('invalid_counterpart');
+    }
+
     /** Count top-level object members with the given key, whatever their value type. */
     private static function countTopLevelMembers(string $json, string $member): int {
         $len = strlen($json);
@@ -381,13 +400,13 @@ final class AccountController extends ApiController {
      * 403: Capability ledger.post or accounts.read denied
      * 404: Workspace or account not found in this workspace
      * 409: The cut-off date is in a closed fiscal period
-     * 422: Invalid date, amounts, accounts or counterpart, or an account already has posted history
+     * 422: Invalid date, amounts, accounts or counterpart (invalid_counterpart for a fractional or non-integer id), or an account already has posted history
      */
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[\OCP\AppFramework\Http\Attribute\NoAdminRequired]
     #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/opening-balances/preview')]
     public function previewOpeningBalances(int $spaceId, string $date, int $counterpartAccountId, array $balances): JSONResponse {
-        return $this->respond(fn() => $this->ledger->previewOpeningBalances($spaceId, $date, $counterpartAccountId, $balances));
+        return $this->respond(fn() => $this->ledger->previewOpeningBalances($spaceId, $date, $this->rawCounterpartAccountId(), $balances));
     }
 
     /**
@@ -419,8 +438,8 @@ final class AccountController extends ApiController {
             $raw = false;
         }
         $result = null;
-        $response = $this->respond(function () use ($spaceId, $date, $counterpartAccountId, $balances, $previewHash, $raw, &$result) {
-            return $result = $this->ledger->confirmOpeningBalances($spaceId, $date, $counterpartAccountId, $balances, $previewHash, $raw === true);
+        $response = $this->respond(function () use ($spaceId, $date, $balances, $previewHash, $raw, &$result) {
+            return $result = $this->ledger->confirmOpeningBalances($spaceId, $date, $this->rawCounterpartAccountId(), $balances, $previewHash, $raw === true);
         });
         if (is_array($result) && ($result['replayed'] ?? true) === false) {
             $response->setStatus(Http::STATUS_CREATED);
