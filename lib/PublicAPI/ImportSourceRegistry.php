@@ -51,6 +51,7 @@ final class ImportSourceRegistry {
             array_merge([AkauntingRestExportSource::legacyProvider()], $event->sources()),
             fn(string $appId): bool => $this->apps->isEnabledForUser($appId),
             $modules,
+            $event->overflowed(),
         );
     }
 
@@ -60,9 +61,10 @@ final class ImportSourceRegistry {
      * @param list<mixed> $sources
      * @param callable(string):bool $appEnabled
      * @param list<array{id:string,enabled:bool}> $modules
+     * @param bool $overflowed Registrations were dropped: no provider can be trusted, all are refused
      * @return list<array{entry:array<string,mixed>,source:?ImportSourceInterface}>
      */
-    public static function evaluate(array $sources, callable $appEnabled, array $modules): array {
+    public static function evaluate(array $sources, callable $appEnabled, array $modules, bool $overflowed = false): array {
         $state = [];
         foreach ($modules as $module) {
             if (is_array($module) && is_string($module['id'] ?? null)) {
@@ -83,6 +85,8 @@ final class ImportSourceRegistry {
             $reason = 'ready';
             if ($d['error'] !== null) {
                 [$status, $reason] = ['invalid', $d['error']];
+            } elseif ($overflowed) {
+                [$status, $reason] = ['invalid', 'registration_overflow'];
             } elseif ($claims[$d['id']] > 1) {
                 [$status, $reason] = ['duplicate', 'duplicate_source_id'];
             } elseif (!in_array($d['contractVersion'], self::SUPPORTED_CONTRACT_VERSIONS, true)) {
@@ -164,24 +168,29 @@ final class ImportSourceRegistry {
         if (!is_int($version) || $version < 1 || $version > 65535) {
             return ['id' => $id, 'appId' => $app] + $bad('invalid_contract_version');
         }
-        if (!is_array($formats) || !array_is_list($formats) || $formats === [] || count($formats) > 10
-            || count(array_unique($formats)) !== count($formats)) {
-            return ['id' => $id, 'appId' => $app, 'contractVersion' => $version] + $bad('invalid_formats');
+        $partial = ['id' => $id, 'appId' => $app, 'contractVersion' => $version];
+        if (!is_array($formats) || !array_is_list($formats) || $formats === [] || count($formats) > 10) {
+            return $partial + $bad('invalid_formats');
         }
         foreach ($formats as $format) {
             if (!is_string($format) || preg_match('/^[a-z][a-z0-9._-]{0,63}$/D', $format) !== 1) {
-                return ['id' => $id, 'appId' => $app, 'contractVersion' => $version] + $bad('invalid_formats');
+                return $partial + $bad('invalid_formats');
             }
         }
-        if (!is_array($capabilities) || !array_is_list($capabilities) || count($capabilities) > 10
-            || count(array_unique($capabilities)) !== count($capabilities)) {
-            return ['id' => $id, 'appId' => $app, 'contractVersion' => $version] + $bad('invalid_capabilities');
+        if (count(array_unique($formats)) !== count($formats)) {
+            return $partial + $bad('invalid_formats');
+        }
+        if (!is_array($capabilities) || !array_is_list($capabilities) || count($capabilities) > 10) {
+            return $partial + $bad('invalid_capabilities');
         }
         foreach ($capabilities as $capability) {
             if (!is_string($capability)
                 || preg_match('/^librefinance_[a-z][a-z0-9_]{2,40}$/D', $capability) !== 1) {
-                return ['id' => $id, 'appId' => $app, 'contractVersion' => $version] + $bad('invalid_capabilities');
+                return $partial + $bad('invalid_capabilities');
             }
+        }
+        if (count(array_unique($capabilities)) !== count($capabilities)) {
+            return $partial + $bad('invalid_capabilities');
         }
         return ['id' => $id, 'appId' => $app, 'contractVersion' => $version, 'formats' => $formats,
             'capabilities' => $capabilities, 'legacy' => $source instanceof AkauntingRestExportSource,

@@ -899,10 +899,14 @@ final class FinanceApi {
         }
         $found = null;
         foreach ($this->importSources->providers($this->visibleModules($spaceId)) as $provider) {
-            if ($provider['entry']['id'] === $sourceId) {
+            if ($provider['entry']['id'] !== $sourceId) {
+                continue;
+            }
+            if ($provider['entry']['selectable'] === true && $provider['source'] !== null) {
                 $found = $provider;
                 break;
             }
+            $found ??= $provider;
         }
         if ($found === null) {
             throw new DomainException('import_source_not_found');

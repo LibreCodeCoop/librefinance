@@ -220,7 +220,7 @@ final class ImportController extends Controller {
      * @param string $format Source format supported by the provider
      * @param string $bundleJson Already exported source bundle as JSON text
      * @param int $pageSize Records per page from 1 to 100
-     * @param int $maxPages Maximum pages per collection from 1 to 20
+     * @param int $maxPages Total page budget for the whole preview (workspaces plus every resource collection) from 1 to 20
      * @return JSONResponse<Http::STATUS_OK, LibreFinanceImportSourcePreview, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 200: Bounded inventory of the accessible snapshot; it writes nothing

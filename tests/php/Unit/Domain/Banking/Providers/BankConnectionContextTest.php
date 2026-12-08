@@ -43,6 +43,10 @@ final class BankConnectionContextTest extends TestCase {
             'currency too short' => [1, 1, 'mock', 'US', 'mock/space-1/account-1', '#^invalid_bank_connection_context$#'],
             'currency too long' => [1, 1, 'mock', 'USDT', 'mock/space-1/account-1', '#^invalid_bank_connection_context$#'],
             'currency with terminal newline' => [1, 1, 'mock', "USD\n", 'mock/space-1/account-1', '#^invalid_bank_connection_context$#'],
+            'reference of another workspace' => [1, 1, 'mock', 'USD', 'mock/space-2/account-1', '#^invalid_bank_connection_context$#'],
+            'reference of another provider' => [1, 1, 'mock', 'USD', 'other/space-1/account-1', '#^invalid_bank_connection_context$#'],
+            'raw credential instead of a reference' => [1, 1, 'mock', 'USD', 'super-secret-password', '#^invalid_bank_connection_context$#'],
+            'reference with terminal newline' => [1, 1, 'mock', 'USD', "mock/space-1/account-1\n", '#^invalid_bank_connection_context$#'],
             'credential reference mismatch' => [1, 1, 'mock', 'USD', 'mock/space-1/account-99', '#^invalid_bank_connection_context$#'],
         ];
     }

@@ -404,7 +404,7 @@ async function previewProvider() {
   providerError.value = ''
   try {
     const data = await previewImportSource(activeId.value, provider.id, {
-      format: providerFormat.value, bundleJson: providerBundle.value, pageSize: 50, maxPages: 10,
+      format: providerFormat.value, bundleJson: providerBundle.value, pageSize: 50, maxPages: 20,
     })
     if (token === providerGeneration) providerPreview.value = data
   } catch (cause) {
@@ -461,7 +461,7 @@ async function previewProvider() {
         <label class="lf-field">
           <span>{{ t('librefinance', 'Source format') }}</span>
           <select v-model="providerFormat" class="lf-select" :disabled="providerBusy || !selectedProvider"
-            data-testid="lf-source-format">
+            data-testid="lf-source-format" @change="resetProviderPreview">
             <option v-for="format in selectedProvider?.formats || []" :key="format.id" :value="format.id">{{format.id}}</option>
           </select>
         </label>

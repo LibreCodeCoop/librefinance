@@ -26,7 +26,8 @@ import StatementImportPreview from '../components/StatementImportPreview.vue'
 import { useStatementImportPreview } from '../composables/useStatementImportPreview.js'
 import ReconciliationSuggestions from '../components/ReconciliationSuggestions.vue'
 import LfDateField from '../components/LfDateField.vue'
-import { downloadDerivedOfx, financeApi, financeError, loadStatementBalance } from '../services/api.js'
+import { changeBankConnection, createBankConnection, downloadDerivedOfx, financeApi, financeError,
+  listBankConnections, loadStatementBalance } from '../services/api.js'
 import { formatGeneralLedgerAmount } from '../generalLedger.js'
 import { formatLedgerDate } from '../date.js'
 const props=defineProps({ embedded:{type:Boolean,default:false} })
@@ -515,9 +516,87 @@ watch([chosenAccount,activeId],()=>{
 // Any edit of the submitted evidence hides a result that no longer applies.
 watch([reviewCutoff,reviewBalance,reviewStatementDate,reviewFrom,reviewThrough,reviewOfx,reviewOfxName],
   invalidateReview)
+// Bank connections (#332): references only. No bank is contacted and nothing is synchronized here.
+const connections=ref([])
+const connectionCursor=ref(null)
+const connectionError=ref('')
+const connectionBusy=ref(false)
+const connectionProvider=ref('')
+const connectionAccount=ref(0)
+const automaticProviders=computed(()=>providers.value.filter(p=>p.automatic))
+const providerChoices=computed(()=>automaticProviders.value.map(p=>({value:p.id,label:p.name})))
+const connectionStatusLabel=status=>({
+  active:t('librefinance', 'Active'),
+  paused:t('librefinance', 'Paused'),
+  revoked:t('librefinance', 'Revoked'),
+}[status] ?? status)
+const showConnections=computed(()=>automaticProviders.value.length>0 || connections.value.length>0)
+// Connection changes need bank.manage (manager or owner); reading stays open to operators.
+const canManageConnections=computed(()=>Boolean(w.manager.value))
+const canCreateConnection=computed(()=>canManageConnections.value && !connectionBusy.value
+  && connectionProvider.value!=='' && Number(connectionAccount.value)>0)
+let connectionGeneration=0
+async function loadConnections(keepError=false) {
+  const token=++connectionGeneration
+  if (!keepError) connectionError.value=''
+  try {
+    const result=await listBankConnections(activeId.value)
+    if(token!==connectionGeneration)return
+    connections.value=result.connections
+    connectionCursor.value=result.nextAfterId
+  }catch(e){
+    if(token===connectionGeneration){
+      connections.value=[]
+      // Never replace the explanation of a failed action with a reload failure.
+      if (!(keepError && connectionError.value)) connectionError.value=financeError(e)
+    }
+  }
+}
+async function moreConnections() {
+  if (!connectionCursor.value || connectionBusy.value) return
+  const token=connectionGeneration
+  connectionBusy.value=true
+  try {
+    const result=await listBankConnections(activeId.value,connectionCursor.value)
+    if(token!==connectionGeneration)return
+    connections.value=[...connections.value,...result.connections]
+    connectionCursor.value=result.nextAfterId
+  }catch(e){if(token===connectionGeneration)connectionError.value=financeError(e)}
+  finally{connectionBusy.value=false}
+}
+async function addConnection() {
+  if (!canCreateConnection.value) return
+  const account=accounts.value.find(a=>Number(a.id)===Number(connectionAccount.value))
+  if (!account) return
+  connectionBusy.value=true
+  connectionError.value=''
+  try {
+    await createBankConnection(activeId.value,{bankAccountId:account.id,
+      providerId:connectionProvider.value,currency:account.currency})
+    success.value=t('librefinance', 'Bank connection created. No bank has been contacted.')
+    await loadConnections()
+  }catch(e){connectionError.value=financeError(e)}
+  finally{connectionBusy.value=false}
+}
+async function changeConnection(connection,action) {
+  if (connectionBusy.value || !canManageConnections.value) return
+  connectionBusy.value=true
+  connectionError.value=''
+  try {
+    await changeBankConnection(activeId.value,connection.id,action,connection.version)
+    await loadConnections()
+  }catch(e){
+    connectionError.value=financeError(e)
+    // A stale version means another actor changed it: show the current state
+    // while keeping the explanation of the failed action.
+    await loadConnections(true)
+  }
+  finally{connectionBusy.value=false}
+}
+watch(activeId,()=>{connectionProvider.value='';connectionAccount.value=0;loadConnections()})
 // The embedded toolbar uses the same resolved authority as this dialog.
 defineExpose({ canImport, openImportDialog })
-onMounted(load)
+onMounted(() => { load(); loadConnections() })
 onBeforeUnmount(() => { ++generation; ++formatPolicySequence })
 </script>
 <template>
@@ -765,6 +844,48 @@ onBeforeUnmount(() => { ++generation; ++formatPolicySequence })
         {{ t('librefinance', 'Sorting applies only to loaded movements.') }}</p>
       <div v-if="next" class="lf-table-footer">
         <NcButton :disabled="busy" @click="more">{{ t('librefinance', 'Load more movements') }}</NcButton>
+      </div>
+    </section>
+    <section v-if="showConnections" id="lf-bank-connections" class="lf-surface">
+      <h2>{{ t('librefinance', 'Bank connections') }}</h2>
+      <p class="lf-muted">{{ t('librefinance', 'A connection links one bank account to a provider app through a secret reference. Credentials are never entered or shown here, and no bank is contacted or synchronized automatically. Manual CSV and OFX import stays available.') }}</p>
+      <NcNoteCard v-if="connectionError" type="error" role="alert">{{ connectionError }}</NcNoteCard>
+      <form v-if="canManageConnections && providerChoices.length" class="lf-dialog-form" @submit.prevent="addConnection">
+        <LfSelect id="lf-connection-provider" v-model="connectionProvider" :label="t('librefinance', 'Provider')"
+          :options="[{value:'',label:t('librefinance', 'Select a provider')},...providerChoices]" :disabled="connectionBusy" />
+        <LfSelect id="lf-connection-account" v-model="connectionAccount" :label="t('librefinance', 'Bank account')"
+          :options="[{value:0,label:t('librefinance', 'Select an account')},...importChoices]" :disabled="connectionBusy" />
+        <NcButton id="lf-connection-create" type="submit" variant="primary" :disabled="!canCreateConnection">
+          {{ t('librefinance', 'Create connection') }}
+        </NcButton>
+      </form>
+      <NcEmptyContent v-if="!connections.length" :name="t('librefinance', 'No bank connections')"
+        :description="t('librefinance', 'Create a connection to prepare a provider app for future automatic statements.')" />
+      <div v-else class="lf-table-scroll">
+        <table class="lf-data-table">
+          <thead><tr>
+            <th>{{ t('librefinance', 'Provider') }}</th><th>{{ t('librefinance', 'Account') }}</th>
+            <th>{{ t('librefinance', 'Status') }}</th><th>{{ t('librefinance', 'Updated by') }}</th>
+            <th v-if="canManageConnections">{{ t('librefinance', 'Actions') }}</th>
+          </tr></thead>
+          <tbody><tr v-for="connection in connections" :key="connection.id" :data-connection="connection.id">
+            <td>{{ connection.providerId }}</td>
+            <td>{{ bankName(connection.bankAccountId) }} · {{ connection.currency }}</td>
+            <td><span class="lf-state" :data-status="connection.status">{{ connectionStatusLabel(connection.status) }}</span></td>
+            <td>{{ connection.updatedBy }}</td>
+            <td v-if="canManageConnections">
+              <NcButton v-if="connection.status==='active'" variant="tertiary" :disabled="connectionBusy"
+                @click="changeConnection(connection,'pause')">{{ t('librefinance', 'Pause') }}</NcButton>
+              <NcButton v-if="connection.status==='paused'" variant="tertiary" :disabled="connectionBusy"
+                @click="changeConnection(connection,'resume')">{{ t('librefinance', 'Resume') }}</NcButton>
+              <NcButton v-if="connection.status!=='revoked'" variant="tertiary" :disabled="connectionBusy"
+                @click="changeConnection(connection,'revoke')">{{ t('librefinance', 'Revoke') }}</NcButton>
+            </td>
+          </tr></tbody>
+        </table>
+      </div>
+      <div v-if="connectionCursor" class="lf-table-footer">
+        <NcButton :disabled="connectionBusy" @click="moreConnections">{{ t('librefinance', 'Load more connections') }}</NcButton>
       </div>
     </section>
     <NcDialog size="normal" content-classes="lf-finance-dialog-content" :open="importDialog" :name="t('librefinance', 'Import bank statement')"

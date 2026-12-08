@@ -24,11 +24,20 @@ final class RegisterImportSourcesEvent extends Event {
 
     /** @var list<ImportSourceInterface> */
     private array $sources = [];
+    private bool $overflowed = false;
 
     public function register(ImportSourceInterface $source): void {
         if (count($this->sources) < self::MAX_SOURCES) {
             $this->sources[] = $source;
+            return;
         }
+        // Dropped registrations could hide a duplicate claimant: fail closed.
+        $this->overflowed = true;
+    }
+
+    /** True when more than MAX_SOURCES registrations were attempted. */
+    public function overflowed(): bool {
+        return $this->overflowed;
     }
 
     /** @return list<ImportSourceInterface> */

@@ -48,7 +48,9 @@ declaration; it grants nothing.
 - **Endpoints** (read-only, `imports.read`): `GET /spaces/{spaceId}/import-sources`
   lists providers and formats with `status`, `reason` and `selectable`;
   `POST /spaces/{spaceId}/import-sources/{sourceId}/preview` runs a bounded preview
-  reusing `DiscoveryInventory`/`DiscoveryPage`: `pageSize` 1..100, `maxPages` 1..20,
+  reusing `DiscoveryInventory`/`DiscoveryPage`: `pageSize` 1..100, `maxPages` 1..20
+  (a TOTAL page budget for the whole preview: the workspace list plus every
+  supported resource collection each consume pages; the UI requests 20),
   at most `pageSize*maxPages` records, a 10-second wall-clock limit (later pages
   report `timeout`) and an 8 MiB bundle. A provider that is not `available` is
   refused with 409 `import_source_unavailable` (404 `import_source_not_found`).

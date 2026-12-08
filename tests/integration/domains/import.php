@@ -815,6 +815,33 @@ $t->checkModule('disabled import module denies provider preview', $a, $app, 'POS
 $t->check('reactivate import module after source discovery', $a, 'PUT',
     $base . '/modules/librefinance_import', ['enabled' => true], 200);
 
+// Real RegisterImportSourcesEvent (OCP Event) semantics, not loadable in the unit suite:
+// registrations past the cap are never silently dropped, the overflow is recorded so the
+// registry fails closed (a dropped 51st registration could repeat an earlier ID).
+$syntheticProvider = static fn(string $id): \OCA\LibreFinance\PublicAPI\ImportSourceInterface =>
+    new class($id) implements \OCA\LibreFinance\PublicAPI\ImportSourceInterface {
+        public function __construct(private string $id) {}
+        public function sourceId(): string { return $this->id; }
+        public function contractVersion(): int { return 1; }
+        public function appId(): string { return 'librefinance_synthetic'; }
+        public function formats(): array { return ['synthetic-v1']; }
+        public function capabilities(): array { return ['librefinance_import']; }
+        public function createSource(string $format, string $bundleJson): \OCA\LibreFinance\Import\Source\DiscoverySource {
+            throw new \LogicException('not used');
+        }
+    };
+$importEvent = new \OCA\LibreFinance\PublicAPI\RegisterImportSourcesEvent();
+for ($i = 0; $i < \OCA\LibreFinance\PublicAPI\RegisterImportSourcesEvent::MAX_SOURCES; $i++) {
+    $importEvent->register($syntheticProvider('source-' . $i));
+}
+$withinCap = !$importEvent->overflowed()
+    && count($importEvent->sources()) === \OCA\LibreFinance\PublicAPI\RegisterImportSourcesEvent::MAX_SOURCES;
+$importEvent->register($syntheticProvider('source-0'));
+$t->record('import source event records overflow and keeps the cap',
+    $withinCap && $importEvent->overflowed()
+        && count($importEvent->sources()) === \OCA\LibreFinance\PublicAPI\RegisterImportSourcesEvent::MAX_SOURCES,
+    (string)count($importEvent->sources()));
+
 $parallelFixture = [
     'format' => 'librefinance.normalized.v1',
     'source' => ['system' => 'generic', 'companyId' => 'race-' . $tag],

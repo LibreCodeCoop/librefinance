@@ -57,6 +57,34 @@ final class ImportSourceRegistryTest extends TestCase {
         self::assertArrayNotHasKey('write', $entries['synthetic']);
     }
 
+    public function testNonStringFormatsAndCapabilitiesAreInvalidNotFatal(): void {
+        $rows = ImportSourceRegistry::evaluate([
+            self::provider('objfmt', 1, 'librefinance_synthetic', [new \stdClass(), new \stdClass()]),
+            self::provider('objcap', 1, 'librefinance_synthetic', ['synthetic-v1'], [new \stdClass(), new \stdClass()]),
+            self::provider('dupfmt', 1, 'librefinance_synthetic', ['synthetic-v1', 'synthetic-v1']),
+            self::provider(),
+        ], static fn(string $app): bool => $app === 'librefinance_synthetic', self::MODULES);
+        $by = array_column(array_column($rows, 'entry'), null, 'id');
+        self::assertSame('invalid_formats', $by['objfmt']['reason']);
+        self::assertSame('invalid_capabilities', $by['objcap']['reason']);
+        self::assertSame('invalid_formats', $by['dupfmt']['reason']);
+        self::assertSame('invalid', $by['objfmt']['status']);
+        self::assertSame('available', $by['synthetic']['status']);
+    }
+
+    public function testInvalidAppIdEntryKeepsIdButIsNotSelectable(): void {
+        $rows = ImportSourceRegistry::evaluate([
+            self::provider('synthetic', 1, 'BAD'),
+            self::provider(),
+        ], static fn(string $app): bool => $app === 'librefinance_synthetic', self::MODULES);
+        $selectable = array_values(array_filter($rows, static fn(array $r): bool => $r['entry']['selectable']));
+        self::assertCount(1, $selectable);
+        self::assertSame('librefinance_synthetic', $selectable[0]['entry']['appId']);
+        self::assertNotNull($selectable[0]['source']);
+        self::assertSame('invalid_app_id', $rows[0]['entry']['reason']);
+        self::assertNull($rows[0]['source']);
+    }
+
     public function testDuplicateIdRefusesEveryClaimant(): void {
         $entries = self::classify([self::provider(), self::provider('synthetic', 1, 'librefinance_other')],
             ['librefinance_synthetic', 'librefinance_other']);
@@ -101,6 +129,27 @@ final class ImportSourceRegistryTest extends TestCase {
         $entries = self::classify([self::provider('synthetic', 1, 'librefinance_synthetic', ['synthetic-v1'], [])],
             ['librefinance_synthetic'], []);
         self::assertSame('unauthorized', $entries['synthetic']['status']);
+    }
+
+    // The event itself (cap and overflowed()) extends OCP\EventDispatcher\Event, which the pure
+    // unit suite cannot load; it is asserted in tests/integration/domains/import.php. Here the
+    // registry's fail-closed reaction to an overflow is covered.
+    public function testRegistrationOverflowFailsClosed(): void {
+        $sources = [];
+        for ($i = 0; $i < 50; $i++) { // RegisterImportSourcesEvent::MAX_SOURCES
+            $sources[] = self::provider('source-' . $i);
+        }
+        // Control: a set within the cap classifies normally.
+        foreach (ImportSourceRegistry::evaluate($sources, static fn(): bool => true, self::MODULES, false) as $row) {
+            self::assertSame('available', $row['entry']['status']);
+        }
+        // The dropped 51st registration could repeat an ID: nothing may stay selectable.
+        foreach (ImportSourceRegistry::evaluate($sources, static fn(): bool => true, self::MODULES, true) as $row) {
+            self::assertSame('invalid', $row['entry']['status']);
+            self::assertSame('registration_overflow', $row['entry']['reason']);
+            self::assertFalse($row['entry']['selectable']);
+            self::assertNull($row['source']);
+        }
     }
 
     #[DataProvider('invalidProviders')]

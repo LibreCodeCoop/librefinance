@@ -67,6 +67,28 @@ a credential *reference*. Automatic bank synchronization, secure bank tokens
 and live institution transports are NOT implemented. Historical institution-specific sample code is not loaded as a production
 integration.
 
+### Bank connection lifecycle and the future worker boundary (#332)
+
+`Domain/Banking/BankConnectionService` stores a workspace/account/provider
+connection with only a validated secret *reference* (see `docs/API.md`). It
+requires the registered provider's owning app to be enabled, uses
+`FinanceApi::requireModuleCapability` (`bank.read`, `bank.manage`) and writes an
+actor audit event per transition. This slice makes no remote bank request.
+
+A future scheduled worker must follow this boundary:
+
+- It runs as its own dedicated **service actor** (a reserved non-user identity
+  recorded in audit rows); it never impersonates or reuses a workspace member's
+  session.
+- It obtains work only through `BankConnectionService::executionContext()`, which
+  returns `null` (no execution) when the connection is paused or revoked, the
+  owning app is disabled or no longer registers the provider, or the account or
+  currency no longer matches.
+- The provider transport resolves the credential server-side, from the
+  reference, in a vault. The credential is never placed in
+  `BankConnectionContext`, an HTTP response, a log or the browser.
+- Provider execution is never reachable from an HTTP route.
+
 ## Import source registration
 
 Optional apps that provide migration adapters register through
@@ -78,7 +100,6 @@ and only `available` ones can start a bounded read-only preview. This is
 independent of `RegisterModulesEvent`/`ModuleDescriptor`: a descriptor has no
 write-grant field, and destination permissions and writes stay in core. Contract
 and handoff: `docs/SOURCE-DISCOVERY.md`.
-
 ## Atomic financial model
 
 An internally issued commercial invoice creates one linked financial

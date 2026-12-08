@@ -321,6 +321,9 @@ test('source providers list unavailable ones as not selectable and run a bounded
   await page.route('**/import-sources', async route => {
     const response = await route.fetch()
     const data = await response.json()
+    // Synthetic second format (display only; never previewed) to prove a format change clears the preview.
+    data.providers = data.providers.map(row => row.id === 'akaunting'
+      ? { ...row, formats: [...row.formats, { id: 'akaunting-alt-v2' }] } : row)
     data.providers = [...data.providers, ...refused]
     await route.fulfill({ response, json: data })
   })
@@ -364,5 +367,8 @@ test('source providers list unavailable ones as not selectable and run a bounded
   // exported bundle text area is masked.
   await page.screenshot({ path: 'test-results/neutral-migration-source-providers.png',
     animations: 'disabled', mask: [section.getByRole('textbox')] })
+  // Changing the format must not leave an inventory of the previous format on screen.
+  await page.getByTestId('lf-source-format').selectOption('akaunting-alt-v2')
+  await expect(result).toHaveCount(0)
   expect(spaceId).toBeTruthy()
 })

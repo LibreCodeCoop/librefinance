@@ -1530,6 +1530,10 @@ final class LedgerService {
             'lfm_liquid_origins' => ['target_account_id' => 'import_snapshots'],
             'lfm_records' => ['target_id' => 'import_mappings'],
             'lf_payment_methods' => ['bank_account_id' => 'payment_methods'],
+            // Revoked connections stay referenced: their lifecycle audit rows
+            // (lfb_connection_events) must keep a valid account, so physical
+            // deletion is blocked while any connection row exists.
+            'lfb_connections' => ['bank_account_id' => 'bank_connections'],
         ];
         $blocked = $hasLogo !== false && $hasLogo !== null
             ? ['bank_logo' => true] : [];

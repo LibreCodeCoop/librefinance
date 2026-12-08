@@ -126,6 +126,38 @@ Preservação do original: `POST /spaces/{spaceId}/imports` aceita opcionalmente
 
 Decisão sobre o SHA-256 do original: o hash registrado na importação é **metadado do espaço de trabalho**, visível a quem tem `bank.read` (na listagem `sources` e no bloco de proveniência da exportação) enquanto o vínculo de evidência estiver ativo e com o mesmo hash. Ele é uma impressão digital, nunca os bytes, e a leitura bancária não verifica acesso nativo do usuário ao arquivo do Nextcloud; por isso um arquivo deixar de ser compartilhado não oculta o hash. Diferentemente, a leitura de metadados de `EvidenceService` (capacidade `evidence.read`) oculta o hash de quem não tem acesso nativo. Revogar o vínculo oculta o hash também no banking (`sha256: null`, `evidenceStatus: unavailable`) e bloqueia novas exportações (`source_unverified`). Os bytes só são obtidos pela API de evidências, com acesso nativo ao arquivo.
 
+### Conexões bancárias de provedor (#332)
+
+Ciclo de vida genérico de uma conexão com escopo espaço/conta/provedor. Nenhuma
+rota contata um banco, agenda sincronização, executa Pix, cobrança ou pagamento;
+a importação manual CSV/OFX é inalterada.
+
+| Rota | Capacidade | Efeito |
+|---|---|---|
+| `GET /spaces/{spaceId}/connections?afterId=` | `bank.read` | Página de 50 conexões (referências, nunca credenciais). Envie o `nextAfterId` de cada resposta como `afterId` da próxima e pare quando for `null` |
+| `GET /spaces/{spaceId}/connections/{connectionId}?afterEventId=` | `bank.read` | Conexão e uma página de 100 eventos de auditoria (`actorUid`, ação, estados, versão). Envie `nextEventAfterId` como `afterEventId` até ser `null` |
+| `POST /spaces/{spaceId}/connections` | `bank.manage` | Cria conexão ativa: `bankAccountId`, `providerId`, `currency`, `credentialReference` |
+| `POST .../connections/{connectionId}/pause` | `bank.manage` | `active → paused`; corpo `expectedVersion` (obrigatório) |
+| `POST .../connections/{connectionId}/resume` | `bank.manage` | `paused → active`; corpo `expectedVersion` (obrigatório); revalida o app dono |
+| `POST .../connections/{connectionId}/revoke` | `bank.manage` | `active\|paused → revoked` (terminal); corpo `expectedVersion` (obrigatório) |
+
+Regras: o provedor precisa estar registrado por `RegisterBankProvidersEvent` e o
+app dono habilitado (`422 bank_provider_unavailable`); a conta é uma conta
+bancária **ativa** do mesmo espaço, reservada na transação de criação
+(`404 bank_account_not_found`) e a moeda é igual à da conta
+(`422 connection_currency_mismatch`); `credentialReference` deve ser exatamente
+`{provedor}/space-{espaço}/account-{conta}`, validada por `BankConnectionContext`
+(`422 invalid_credential_reference`; uma credencial bruta ou referência de outro
+espaço é rejeitada). Não pode haver duas conexões `active`/`paused` para o mesmo
+espaço, conta e provedor (`409 connection_duplicate_active`, garantido por chave
+única no banco). Cada transição usa comparação e troca em `version`:
+`409 connection_version_conflict` para versão antiga e
+`409 connection_state_conflict` para estado incompatível. Toda mudança grava
+um evento com o ator. `GET /spaces/{spaceId}/providers` informa, por provedor,
+`connections` (`active`, `paused`, `revoked`); `csv_manual` continua com
+`available: true`, enquanto os provedores automáticos habilitados continuam com
+`available: false`.
+
 ### Diagnóstico do saldo do extrato (somente leitura)
 
 `POST /spaces/{spaceId}/statement-balance` compara a evidência explícita de
@@ -326,7 +358,8 @@ com `id`, `appId`, `contractVersion`, `formats`, `capabilities`, `legacy`,
 
 `POST /spaces/{spaceId}/import-sources/{sourceId}/preview` (`imports.read`) recebe
 `format`, `bundleJson` (pacote já exportado, até 8 MiB), `pageSize` (1 a 100,
-padrão 50) e `maxPages` (1 a 20, padrão 10) e devolve um inventário limitado
+padrão 50) e `maxPages` (1 a 20, padrão 10; orçamento total de páginas de toda a prévia,
+somando workspaces e todos os recursos, não por coleção) e devolve um inventário limitado
 (`limits`, 10 s de tempo máximo, `readOnly: true`). Um provedor indisponível
 responde 409 `import_source_unavailable`; desconhecido, 404
 `import_source_not_found`; limites, formato ou pacote inválidos, 422. Não há rede,
