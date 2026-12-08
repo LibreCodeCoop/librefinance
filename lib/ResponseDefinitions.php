@@ -1057,6 +1057,33 @@ namespace OCA\LibreFinance;
  *     nextAfterId: ?int,
  * }
  *
+ * @psalm-type LibreFinancePostingAllocationInput = array{
+ *     legIndex: int,
+ *     definitionId: int,
+ *     valueId: int,
+ *     amountMinor: int,
+ * }
+ *
+ * @psalm-type LibreFinancePostingAllocation = array{
+ *     id: int,
+ *     journalId: int,
+ *     postingId: int,
+ *     definitionId: string,
+ *     definitionCode: string,
+ *     valueId: string,
+ *     valueCode: string,
+ *     valueLabel: string,
+ *     valueRevision: int,
+ *     amountMinor: int,
+ *     reversalOfId: ?int,
+ *     createdAt: int,
+ * }
+ *
+ * @psalm-type LibreFinancePostingAllocationPage = array{
+ *     allocations: list<LibreFinancePostingAllocation>,
+ *     nextAfterId: ?int,
+ * }
+ *
  * @psalm-type LibreFinanceCompany = array{
  *     id: int,
  *     legal_name: string,

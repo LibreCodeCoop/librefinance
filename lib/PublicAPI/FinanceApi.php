@@ -15,6 +15,7 @@ use OCA\LibreFinance\Service\CatalogService;
 use OCA\LibreFinance\Service\CategoryService;
 use OCA\LibreFinance\Service\CompanyService;
 use OCA\LibreFinance\Service\LedgerService;
+use OCA\LibreFinance\Service\DimensionService;
 use OCA\LibreFinance\Service\FiscalPeriodService;
 use OCA\LibreFinance\Service\AccountReferenceGuard;
 use OCP\DB\QueryBuilder\IQueryBuilder;
@@ -29,7 +30,8 @@ final class FinanceApi {
         private JournalClaimService $claims, private CatalogService $catalog,
         private CategoryService $categories, private CompanyService $companies,
         private LedgerService $ledger, private AccountReferenceGuard $accountGuard,
-        private FiscalPeriodService $periods) {}
+        private FiscalPeriodService $periods,
+        private DimensionService $dimensions) {}
 
     public function requireModule(int $spaceId, string $moduleId, string $role = 'viewer'): void {
         $this->modules->requireEnabled($spaceId, $moduleId, $role);
@@ -499,6 +501,29 @@ final class FinanceApi {
         if ($q->executeQuery()->fetchOne() === false) {
             throw new DomainException('journal_posting_not_found');
         }
+    }
+
+    /**
+     * Dimension allocations of one posting (keyset page). Contract for migration, reports and
+     * budgets: signed integer minor units, immutable value snapshot, reversal link. Grants no
+     * balance or access by dimension membership; the caller needs ledger.read in the space.
+     */
+    public function postingAllocations(int $spaceId, string $moduleId, int $postingId, int $afterId = 0): array {
+        $this->requireModuleCapability($spaceId, $moduleId, 'ledger.read');
+        return $this->dimensions->allocationsForPosting($spaceId, $postingId, $afterId);
+    }
+
+    /** Dimension allocations of every posting of one journal (keyset page). */
+    public function journalAllocations(int $spaceId, string $moduleId, int $journalId, int $afterId = 0): array {
+        $this->requireModuleCapability($spaceId, $moduleId, 'ledger.read');
+        return $this->dimensions->allocationsForJournal($spaceId, $journalId, $afterId);
+    }
+
+    /** Drill-down of the allocations of one dimension value (keyset page). */
+    public function valueAllocations(int $spaceId, string $moduleId, int $definitionId, int $valueId,
+        int $afterId = 0): array {
+        $this->requireModuleCapability($spaceId, $moduleId, 'ledger.read');
+        return $this->dimensions->allocationsForValue($spaceId, $definitionId, $valueId, $afterId);
     }
 
     /** Returns net revenue and expenses for a period. Amounts use integer minor units. */

@@ -22,6 +22,8 @@ final class LedgerService {
     private const MAX_MINOR = 9000000000000;
     /** Version of the typed posting/snapshot rules stored with each rate-bearing posting. */
     public const POLICY_VERSION = 1;
+    /** Upper bound of allocation rows per journal request; keeps reconciliation sums exact in int64. */
+    public const MAX_ALLOCATIONS = 200;
 
     public function __construct(private IDBConnection $db,
         private WriteService $writer, private AccessService $access,
@@ -29,7 +31,9 @@ final class LedgerService {
         private CustomFieldService $customFields,
         private PaymentMethodService $paymentMethods,
         private AccountReferenceGuard $accountGuard,
-        private FiscalPeriodService $periods) {}
+        private FiscalPeriodService $periods,
+        // Autowired; optional so existing manual constructions without allocations stay valid.
+        private ?DimensionService $dimensions = null) {}
 
     /**
      * Bank identifiers are structured for future connectors, not login secrets.
@@ -1567,8 +1571,10 @@ final class LedgerService {
         array $customFields = [],
         ?string $notesMarkdown = null,
         ?int $paymentMethodId = null,
+        array $allocations = [],
     ): array {
         $this->access->requireFinancialCapability($spaceId, 'ledger.post');
+        $allocations = self::normalizeAllocations($allocations, 2);
         if ($debitId <= 0 || $creditId <= 0 || $debitId === $creditId) {
             throw new DomainException('invalid_postings');
         }
@@ -1607,9 +1613,13 @@ final class LedgerService {
             $hashData[] = $notesMarkdown;
         }
         if ($paymentMethodId !== null) $hashData[] = $paymentMethodId;
+        // Only a request that carries allocations changes its fingerprint, so replays of
+        // unallocated requests keep their stored hash.
+        if ($allocations !== []) $hashData[] = ['allocations', $allocations];
         $hash = hash('sha256', json_encode($hashData, JSON_THROW_ON_ERROR));
         // Backward-compatible replay of uncategorized journals posted by v0.5.
-        $legacyHash = ($categoryId === null && $customFields === [] && $notesMarkdown === '' && $paymentMethodId === null)
+        $legacyHash = ($categoryId === null && $customFields === [] && $notesMarkdown === '' && $paymentMethodId === null
+            && $allocations === [])
             ? hash('sha256', json_encode(
             [$debitId, $creditId, $amountMinor, $date, $memo, $currency],
             JSON_THROW_ON_ERROR,
@@ -1621,7 +1631,7 @@ final class LedgerService {
             self::leg($creditId, -$amountMinor, 'conversion'),
         ];
         return $this->commitJournal($spaceId, $date, $memo, $externalKey, $legs, $hash, $legacyHash,
-            $categoryId, $customFields, $notesMarkdown, $paymentMethodId, $currency, true);
+            $categoryId, $customFields, $notesMarkdown, $paymentMethodId, $currency, true, false, $allocations);
     }
 
     /**
@@ -1663,8 +1673,10 @@ final class LedgerService {
      * @return array<string,mixed>
      */
     public function postJournal(int $spaceId, string $date, string $memo, string $externalKey,
-        array $legs, ?int $categoryId = null, array $customFields = [], ?string $notesMarkdown = null): array {
+        array $legs, ?int $categoryId = null, array $customFields = [], ?string $notesMarkdown = null,
+        array $allocations = []): array {
         $this->access->requireFinancialCapability($spaceId, 'ledger.post');
+        $allocations = self::normalizeAllocations($allocations, is_array($legs) ? count($legs) : 0);
         $dateValue = str_contains($date, "\0") ? false : \DateTimeImmutable::createFromFormat('!Y-m-d', $date);
         if ($dateValue === false || $dateValue->format('Y-m-d') !== $date) {
             throw new DomainException('invalid_date');
@@ -1702,10 +1714,110 @@ final class LedgerService {
         // policy version, unit, original/booked values, quote IDs and basis.
         $encoded = array_map(static fn(array $l): string => json_encode(array_values($l), JSON_THROW_ON_ERROR), $normalized);
         sort($encoded, SORT_STRING);
-        $hash = hash('sha256', json_encode(['journal.v2', self::POLICY_VERSION, $currency, $date, $memo,
-            $categoryId, $customFields, $notesMarkdown, $encoded], JSON_THROW_ON_ERROR));
+        $fingerprint = ['journal.v2', self::POLICY_VERSION, $currency, $date, $memo,
+            $categoryId, $customFields, $notesMarkdown, $encoded];
+        if ($allocations !== []) {
+            $fingerprint[] = ['allocations', $allocations];
+        }
+        $hash = hash('sha256', json_encode($fingerprint, JSON_THROW_ON_ERROR));
         return $this->commitJournal($spaceId, $date, $memo, $externalKey, $normalized, $hash, null,
-            $categoryId, $customFields, $notesMarkdown, null, $currency, false, true);
+            $categoryId, $customFields, $notesMarkdown, null, $currency, false, true, $allocations);
+    }
+
+    /**
+     * Shape validation of the typed allocation structure, a flat list of
+     * {legIndex, definitionId, valueId, amountMinor} (legIndex is the 0-based
+     * position of the owning posting; createJournal: 0 debit, 1 credit). Returns a
+     * deterministic order so the idempotency fingerprint is order-insensitive.
+     * Reconciliation and id resolution happen inside the posting transaction.
+     *
+     * @return list<array{legIndex:int,definitionId:int,valueId:int,amountMinor:int}>
+     */
+    private static function normalizeAllocations(mixed $allocations, int $legCount): array {
+        if ($allocations === [] || $allocations === null) {
+            return [];
+        }
+        if (!is_array($allocations) || !array_is_list($allocations) || count($allocations) > self::MAX_ALLOCATIONS) {
+            throw new DomainException('invalid_allocation');
+        }
+        $out = [];
+        foreach ($allocations as $a) {
+            if (!is_array($a) || array_diff(array_keys($a), ['legIndex', 'definitionId', 'valueId', 'amountMinor']) !== []
+                || !isset($a['legIndex'], $a['definitionId'], $a['valueId'], $a['amountMinor'])
+                || !is_int($a['legIndex']) || !is_int($a['definitionId']) || !is_int($a['valueId'])
+                || !is_int($a['amountMinor'])) {
+                throw new DomainException('invalid_allocation');
+            }
+            if ($a['legIndex'] < 0 || $a['legIndex'] >= $legCount || $a['definitionId'] < 1 || $a['valueId'] < 1) {
+                throw new DomainException('invalid_allocation');
+            }
+            if ($a['amountMinor'] === 0) {
+                throw new DomainException('allocation_zero_amount');
+            }
+            if (abs($a['amountMinor']) > self::MAX_MINOR) {
+                throw new DomainException('invalid_amount');
+            }
+            $out[] = ['legIndex' => $a['legIndex'], 'definitionId' => $a['definitionId'],
+                'valueId' => $a['valueId'], 'amountMinor' => $a['amountMinor']];
+        }
+        usort($out, static fn(array $x, array $y): int => [$x['legIndex'], $x['definitionId'], $x['valueId']]
+            <=> [$y['legIndex'], $y['definitionId'], $y['valueId']]);
+        return $out;
+    }
+
+    /**
+     * Inside the posting transaction: reconcile every (posting, definition) group exactly to the
+     * owning posting amount (sum of at most MAX_ALLOCATIONS values bounded by MAX_MINOR, so exact
+     * in 64-bit integers), then resolve each value as a new fact on the posting date.
+     *
+     * @param list<array<string,mixed>> $legs
+     * @param list<array{legIndex:int,definitionId:int,valueId:int,amountMinor:int}> $allocations
+     * @return list<array<string,mixed>> allocations with their immutable snapshot
+     */
+    private function resolveAllocations(int $spaceId, string $date, array $legs, array $allocations): array {
+        if ($this->dimensions === null) {
+            throw new \LogicException('dimension_service_unavailable');
+        }
+        $groups = [];
+        foreach ($allocations as $a) {
+            $groups[$a['legIndex'] . ':' . $a['definitionId']][] = $a;
+        }
+        $resolved = [];
+        foreach ($groups as $group) {
+            $leg = $legs[$group[0]['legIndex']];
+            $total = (int)$leg['functionalMinor'];
+            $sum = 0;
+            $seen = [];
+            foreach ($group as $a) {
+                if (isset($seen[$a['valueId']])) {
+                    throw new DomainException('allocation_ambiguous');
+                }
+                $seen[$a['valueId']] = true;
+                if (($a['amountMinor'] > 0) !== ($total > 0)) {
+                    throw new DomainException('allocation_sign_mismatch');
+                }
+                $sum += $a['amountMinor'];
+            }
+            if (abs($sum) > abs($total)) {
+                throw new DomainException('allocation_over_allocated');
+            }
+            if ($sum !== $total) {
+                throw new DomainException('allocation_gap');
+            }
+            $ancestors = [];
+            foreach ($group as $a) {
+                $snapshot = $this->dimensions->resolveForAllocation($spaceId, $a['definitionId'], $a['valueId'], $date);
+                $ancestors[$a['valueId']] = $snapshot['ancestorIds'];
+                $resolved[] = $a + ['snapshot' => $snapshot];
+            }
+            // A value and its own ancestor in one split would count the amount twice.
+            foreach ($ancestors as $valueId => $chain) {
+                if (array_intersect($chain, array_keys($seen)) !== []) {
+                    throw new DomainException('allocation_ambiguous');
+                }
+            }
+        }
+        return $resolved;
     }
 
     /** @return array<string,mixed> */
@@ -1757,7 +1869,8 @@ final class LedgerService {
      */
     private function commitJournal(int $spaceId, string $date, string $memo, string $externalKey, array $legs,
         string $hash, ?string $legacyHash, ?int $categoryId, array $customFields, string $notesMarkdown,
-        ?int $paymentMethodId, string $currency, bool $workspaceUnitOnly, bool $resolveCategory = false): array {
+        ?int $paymentMethodId, string $currency, bool $workspaceUnitOnly, bool $resolveCategory = false,
+        array $allocations = []): array {
         $this->db->beginTransaction();
         try {
             $existing = $this->findByKey($spaceId, $externalKey);
@@ -1828,6 +1941,8 @@ final class LedgerService {
                 $checked[] = $input;
             }
             JournalPostingValidation::validate($spaceId, $currency, $date, $checked);
+            $resolvedAllocations = $allocations === [] ? []
+                : $this->resolveAllocations($spaceId, $date, $legs, $allocations);
 
             $this->writer->insert('lf_journals', [
                 'space_id' => $spaceId, 'effective_on' => $date, 'memo' => $memo,
@@ -1839,9 +1954,21 @@ final class LedgerService {
             ]);
             $id = $this->db->lastInsertId('*PREFIX*lf_journals');
             $fScale = CurrencyMetadata::precision($currency);
+            $postingIds = [];
             foreach ($legs as $index => $leg) {
-                $this->postTyped($spaceId, $id, $leg, $checked[$index], $currency, $fScale,
+                $postingIds[$index] = $this->postTyped($spaceId, $id, $leg, $checked[$index], $currency, $fScale,
                     $leg['rateId'] === null ? null : $rows[$leg['rateId']]);
+            }
+            $now = time();
+            foreach ($resolvedAllocations as $a) {
+                $this->writer->insert('lf_posting_allocations', [
+                    'space_id' => $spaceId, 'journal_id' => (int)$id, 'posting_id' => $postingIds[$a['legIndex']],
+                    'definition_id' => $a['definitionId'], 'value_id' => $a['valueId'],
+                    'amount_minor' => $a['amountMinor'],
+                    'definition_code' => $a['snapshot']['definitionCode'], 'value_code' => $a['snapshot']['valueCode'],
+                    'value_label' => $a['snapshot']['valueLabel'], 'value_revision' => $a['snapshot']['valueRevision'],
+                    'created_at' => $now,
+                ]);
             }
             $this->customFields->saveValues($spaceId, (int)$id, $custom, 'journal');
             $this->audit($spaceId, 'journal.posted', 'journal', $id);
@@ -2167,7 +2294,7 @@ final class LedgerService {
                 $key = 'reverse/' . $journalId;
             }
             $q = $this->db->getQueryBuilder();
-            $q->select('account_id', 'amount_minor', 'currency', 'functional_currency', 'functional_scale',
+            $q->select('id', 'account_id', 'amount_minor', 'currency', 'functional_currency', 'functional_scale',
                 'original_currency', 'original_scale', 'original_minor', 'leg_kind', 'leg_reason', 'leg_evidence',
                 'fx_rate_id', 'fx_rate', 'fx_source_scale', 'fx_target_scale', 'fx_metadata_version',
                 'fx_effective_on', 'policy_version')->from('lf_postings')
@@ -2193,6 +2320,8 @@ final class LedgerService {
             ]);
             $id = $this->db->lastInsertId('*PREFIX*lf_journals');
             foreach ($posts as $post) {
+                $originalPostingId = (int)$post['id'];
+                unset($post['id']);
                 // Exact inverse of the stored facts: negate functional and
                 // original amounts, retain unit, leg kind and the immutable
                 // rate snapshot. No quote is looked up. NULL legacy columns stay NULL.
@@ -2207,6 +2336,25 @@ final class LedgerService {
                             'fx_target_scale', 'fx_metadata_version', 'policy_version'], true) ? (int)$value : (string)$value);
                 }
                 $this->writer->insert('lf_postings', $copy);
+                $reversalPostingId = (int)$this->db->lastInsertId('*PREFIX*lf_postings');
+                // Linked opposite allocations: the original snapshot is kept verbatim (history is
+                // immutable) and no dimension value is re-resolved, so archived values still reverse.
+                $al = $this->db->getQueryBuilder();
+                $al->select('id', 'definition_id', 'value_id', 'amount_minor', 'definition_code', 'value_code',
+                    'value_label', 'value_revision')->from('lf_posting_allocations')
+                    ->where($al->expr()->eq('space_id', $al->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                    ->andWhere($al->expr()->eq('posting_id', $al->createNamedParameter($originalPostingId, IQueryBuilder::PARAM_INT)))
+                    ->orderBy('id', 'ASC');
+                foreach ($al->executeQuery()->fetchAllAssociative() as $alloc) {
+                    $this->writer->insert('lf_posting_allocations', [
+                        'space_id' => $spaceId, 'journal_id' => (int)$id, 'posting_id' => $reversalPostingId,
+                        'definition_id' => (int)$alloc['definition_id'], 'value_id' => (int)$alloc['value_id'],
+                        'amount_minor' => -(int)$alloc['amount_minor'],
+                        'definition_code' => (string)$alloc['definition_code'], 'value_code' => (string)$alloc['value_code'],
+                        'value_label' => (string)$alloc['value_label'], 'value_revision' => (int)$alloc['value_revision'],
+                        'reversal_of_id' => (int)$alloc['id'], 'created_at' => time(),
+                    ]);
+                }
             }
             $this->audit($spaceId, 'journal.reversed', 'journal', $journalId);
             $this->db->commit();
@@ -2349,7 +2497,7 @@ final class LedgerService {
      * @param array<string,mixed>|null $rate stored quote row
      */
     private function postTyped(int $spaceId, int|string $journalId, array $leg, array $checked,
-        string $currency, int $scale, ?array $rate): void {
+        string $currency, int $scale, ?array $rate): int {
         $kind = (string)$leg['kind'];
         $values = [
             'space_id' => $spaceId, 'journal_id' => (int)$journalId, 'account_id' => (int)$leg['accountId'],
@@ -2376,6 +2524,7 @@ final class LedgerService {
                 'fx_metadata_version' => (int)$rate['metadata_version'], 'fx_effective_on' => (string)$rate['effective_on']];
         }
         $this->writer->insert('lf_postings', $values);
+        return (int)$this->db->lastInsertId('*PREFIX*lf_postings');
     }
 
     private function audit(int $spaceId, string $action, string $entity, int $entityId): void {

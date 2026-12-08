@@ -20,8 +20,11 @@ use OCP\IDBConnection;
  *
  * Values are never deleted; archiving keeps them resolvable so facts that
  * already reference a stable value ID stay valid. Labels are display text only.
- * No allocation is persisted here: posting integration is out of scope until
- * the authoritative posting contract supports it.
+ * Allocations of immutable postings to dimension values are persisted by
+ * LedgerService inside the posting transaction (lf_posting_allocations); this
+ * service validates a value for allocation and serves the authorized read and
+ * drill-down views. Allocation grants no access and no balance: reads reuse
+ * the ledger.read capability and never depend on dimension membership.
  */
 final class DimensionService {
     public function __construct(private IDBConnection $db, private AccessService $access,
@@ -330,7 +333,7 @@ final class DimensionService {
      * effectiveness is checked only when $onDate is supplied, so callers needing the
      * effective-date guarantee must pass the fact date. Without $forNewFact any
      * existing value in this scope resolves so historical facts stay valid.
-     * Persists nothing; allocations are out of scope.
+     * Persists nothing; see resolveForAllocation() for the posting allocation contract.
      */
     public function resolveValue(int $spaceId, int $definitionId, int $valueId,
         bool $forNewFact = false, ?string $onDate = null): array {
@@ -361,6 +364,98 @@ final class DimensionService {
         }
         return $value + ['definitionId' => (string)$definitionId, 'selectable' => $definitionStatus !== DimensionHierarchy::STATUS_ARCHIVED
             && $chainSelectable];
+    }
+
+    /**
+     * Validation contract used by LedgerService inside the posting transaction. The value is
+     * resolved as a new fact on the posting date (categories.use, archived and effective-date
+     * checks), then the immutable snapshot (definition code, value code, label, revision) and the
+     * ancestor IDs (to reject a parent and its descendant in one split) are returned.
+     *
+     * @return array{definitionCode:string,valueCode:string,valueLabel:string,valueRevision:int,ancestorIds:list<int>}
+     */
+    public function resolveForAllocation(int $spaceId, int $definitionId, int $valueId, string $onDate): array {
+        $value = $this->resolveValue($spaceId, $definitionId, $valueId, true, $onDate);
+        $q = $this->db->getQueryBuilder();
+        $q->select('code')->from('lf_dim_defs')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('id', $q->createNamedParameter($definitionId, IQueryBuilder::PARAM_INT)));
+        $definitionCode = $q->executeQuery()->fetchOne();
+        if ($definitionCode === false) { throw new DomainException('dimension_definition_not_found'); }
+        $ancestors = [];
+        $cursor = $value['parentId'] === null ? null : (int)$value['parentId'];
+        for ($depth = 0; $cursor !== null && $depth <= DimensionHierarchy::MAX_VALUES; $depth++) {
+            if (isset($ancestors[$cursor])) { break; }
+            $ancestors[$cursor] = true;
+            $a = $this->db->getQueryBuilder();
+            $a->select('parent_id')->from('lf_dim_values')
+                ->where($a->expr()->eq('space_id', $a->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($a->expr()->eq('definition_id', $a->createNamedParameter($definitionId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($a->expr()->eq('id', $a->createNamedParameter($cursor, IQueryBuilder::PARAM_INT)));
+            $parent = $a->executeQuery()->fetchOne();
+            $cursor = ($parent === false || $parent === null) ? null : (int)$parent;
+        }
+        return ['definitionCode' => (string)$definitionCode, 'valueCode' => (string)$value['code'],
+            'valueLabel' => (string)$value['label'], 'valueRevision' => (int)$value['revision'],
+            'ancestorIds' => array_map('intval', array_keys($ancestors))];
+    }
+
+    /** Allocations of one posting (keyset page, max 50). Reuses ledger.read; no dimension-based access. */
+    public function allocationsForPosting(int $spaceId, int $postingId, int $afterId = 0): array {
+        return $this->readAllocations($spaceId, 'posting_id', $postingId, null, $afterId);
+    }
+
+    /** Allocations of every posting of one journal (keyset page, max 50). */
+    public function allocationsForJournal(int $spaceId, int $journalId, int $afterId = 0): array {
+        return $this->readAllocations($spaceId, 'journal_id', $journalId, null, $afterId);
+    }
+
+    /** Drill-down of the allocations of one dimension value (keyset page, max 50). */
+    public function allocationsForValue(int $spaceId, int $definitionId, int $valueId, int $afterId = 0): array {
+        return $this->readAllocations($spaceId, 'value_id', $valueId, $definitionId, $afterId);
+    }
+
+    /**
+     * Snapshot rows are returned exactly as stored: later relabelling or archiving never alters them.
+     * The capability is rechecked on the primary around the read so a revoked grant never reads.
+     */
+    private function readAllocations(int $spaceId, string $column, int $id, ?int $definitionId, int $afterId): array {
+        if ($afterId < 0) { throw new DomainException('invalid_cursor'); }
+        $this->db->beginTransaction();
+        try {
+            $this->access->requireFinancialCapability($spaceId, 'ledger.read');
+            $q = $this->db->getQueryBuilder();
+            $q->select('id', 'journal_id', 'posting_id', 'definition_id', 'definition_code', 'value_id', 'value_code',
+                'value_label', 'value_revision', 'amount_minor', 'reversal_of_id', 'created_at')
+                ->from('lf_posting_allocations')
+                ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq($column, $q->createNamedParameter($id, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->gt('id', $q->createNamedParameter($afterId, IQueryBuilder::PARAM_INT)))
+                ->orderBy('id', 'ASC')->setMaxResults(51);
+            if ($definitionId !== null) {
+                $q->andWhere($q->expr()->eq('definition_id', $q->createNamedParameter($definitionId, IQueryBuilder::PARAM_INT)));
+            }
+            $rows = $q->executeQuery()->fetchAllAssociative();
+            $this->db->commit();
+        } catch (\Throwable $e) {
+            $this->db->rollBack();
+            $this->requireFreshReadCapability($spaceId, 'ledger.read');
+            throw $e;
+        }
+        $this->requireFreshReadCapability($spaceId, 'ledger.read');
+        $more = count($rows) > 50;
+        $rows = array_slice($rows, 0, 50);
+        $out = [];
+        foreach ($rows as $r) {
+            $out[] = ['id' => (int)$r['id'], 'journalId' => (int)$r['journal_id'], 'postingId' => (int)$r['posting_id'],
+                'definitionId' => (string)$r['definition_id'], 'definitionCode' => (string)$r['definition_code'],
+                'valueId' => (string)$r['value_id'], 'valueCode' => (string)$r['value_code'],
+                'valueLabel' => (string)$r['value_label'], 'valueRevision' => (int)$r['value_revision'],
+                'amountMinor' => (int)$r['amount_minor'],
+                'reversalOfId' => $r['reversal_of_id'] === null ? null : (int)$r['reversal_of_id'],
+                'createdAt' => (int)$r['created_at']];
+        }
+        return ['allocations' => $out, 'nextAfterId' => $more ? (int)end($rows)['id'] : null];
     }
 
     /**

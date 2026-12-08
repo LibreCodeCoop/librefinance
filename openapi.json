@@ -7858,6 +7858,116 @@
                     }
                 }
             },
+            "PostingAllocation": {
+                "type": "object",
+                "required": [
+                    "id",
+                    "journalId",
+                    "postingId",
+                    "definitionId",
+                    "definitionCode",
+                    "valueId",
+                    "valueCode",
+                    "valueLabel",
+                    "valueRevision",
+                    "amountMinor",
+                    "reversalOfId",
+                    "createdAt"
+                ],
+                "properties": {
+                    "id": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "journalId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "postingId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "definitionId": {
+                        "type": "string"
+                    },
+                    "definitionCode": {
+                        "type": "string"
+                    },
+                    "valueId": {
+                        "type": "string"
+                    },
+                    "valueCode": {
+                        "type": "string"
+                    },
+                    "valueLabel": {
+                        "type": "string"
+                    },
+                    "valueRevision": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "amountMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "reversalOfId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "createdAt": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                }
+            },
+            "PostingAllocationInput": {
+                "type": "object",
+                "required": [
+                    "legIndex",
+                    "definitionId",
+                    "valueId",
+                    "amountMinor"
+                ],
+                "properties": {
+                    "legIndex": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "definitionId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "valueId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "amountMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                }
+            },
+            "PostingAllocationPage": {
+                "type": "object",
+                "required": [
+                    "allocations",
+                    "nextAfterId"
+                ],
+                "properties": {
+                    "allocations": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/PostingAllocation"
+                        }
+                    },
+                    "nextAfterId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    }
+                }
+            },
             "RateSelection": {
                 "type": "object",
                 "required": [
@@ -24133,6 +24243,14 @@
                                         "nullable": true,
                                         "default": null,
                                         "description": "Active payment method of the workspace"
+                                    },
+                                    "allocations": {
+                                        "type": "array",
+                                        "default": [],
+                                        "description": "Optional dimension allocations; legIndex 0 is the debit posting, 1 the credit posting. For each posting and dimension the signed amounts must sum exactly to the posting amount (debit positive, credit negative)",
+                                        "items": {
+                                            "$ref": "#/components/schemas/PostingAllocationInput"
+                                        }
                                     }
                                 }
                             }
@@ -24198,7 +24316,7 @@
                         }
                     },
                     "403": {
-                        "description": "Capability ledger.post denied",
+                        "description": "Capability ledger.post (or categories.use for allocations) denied",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -24208,7 +24326,7 @@
                         }
                     },
                     "404": {
-                        "description": "Workspace, account, category or payment method not found",
+                        "description": "Workspace, account, category, payment method, dimension definition or dimension value not found",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -24228,7 +24346,395 @@
                         }
                     },
                     "422": {
-                        "description": "Invalid postings, amount, date, memo, notes, key or custom field",
+                        "description": "Invalid postings, amount, date, memo, notes, key, custom field or allocation (gap, over-allocation, ambiguous, zero amount, wrong sign, archived or not effective value)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/journals/{journalId}/allocations": {
+            "get": {
+                "operationId": "journal-journal-allocations",
+                "summary": "List the dimension allocations of every posting of a journal (keyset, 50 per page)",
+                "tags": [
+                    "journal"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "journalId",
+                        "in": "path",
+                        "description": "Journal identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "afterId",
+                        "in": "query",
+                        "description": "Cursor: only allocations with a greater identifier",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
+                            "default": 0
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Page of signed allocations with their immutable value snapshot; empty for an unallocated journal",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PostingAllocationPage"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability ledger.read denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace not found or not visible",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid cursor",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/postings/{postingId}/allocations": {
+            "get": {
+                "operationId": "journal-posting-allocations",
+                "summary": "List the dimension allocations of one posting (keyset, 50 per page)",
+                "tags": [
+                    "journal"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "postingId",
+                        "in": "path",
+                        "description": "Posting identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "afterId",
+                        "in": "query",
+                        "description": "Cursor: only allocations with a greater identifier",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
+                            "default": 0
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Page of signed allocations with their immutable value snapshot",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PostingAllocationPage"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability ledger.read denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace not found or not visible",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid cursor",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/dimensions/{definitionId}/values/{valueId}/allocations": {
+            "get": {
+                "operationId": "journal-value-allocations",
+                "summary": "Drill down into the allocations of one dimension value (keyset, 50 per page)",
+                "tags": [
+                    "journal"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "definitionId",
+                        "in": "path",
+                        "description": "Dimension definition identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "valueId",
+                        "in": "path",
+                        "description": "Dimension value identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "afterId",
+                        "in": "query",
+                        "description": "Cursor: only allocations with a greater identifier",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
+                            "default": 0
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Page of signed allocations with their immutable value snapshot; empty for an unknown or foreign value",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PostingAllocationPage"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability ledger.read denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace not found or not visible",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid cursor",
                         "content": {
                             "application/json": {
                                 "schema": {
