@@ -11,6 +11,7 @@ use DateTimeImmutable;
 use DateTimeZone;
 use DomainException;
 use InvalidArgumentException;
+use OCA\LibreFinance\PublicAPI\ImportSourceInterface;
 
 /**
  * Read-only, in-memory adapter for the single observed profile
@@ -28,8 +29,15 @@ use InvalidArgumentException;
  * cursor to an explicit null `next`. Absent collections, missing/orphan/looping
  * pages, total mismatches, duplicate IDs and malformed rows are never an empty
  * result. Only namespaced opaque IDs and references leave this class.
+ *
+ * @deprecated LEGACY adapter, kept in core only for the transition. It implements
+ * ImportSourceInterface (contract v1) so it is discovered exactly like a provider
+ * of a separately installed app. It is planned to move to its own app with the
+ * same source ID `akaunting`, profile and historical `source_system` identity
+ * (see docs/SOURCE-DISCOVERY.md, "Migration handoff"). It holds no destination
+ * write authority; core keeps every gate and write.
  */
-final class AkauntingRestExportSource implements DiscoverySource {
+final class AkauntingRestExportSource implements DiscoverySource, ImportSourceInterface {
     public const PROFILE = 'akaunting-3.3.2-public-rest-json';
     public const VERSION = '3.3.2';
     public const MAX_JSON_BYTES = 8388608;
@@ -121,6 +129,43 @@ final class AkauntingRestExportSource implements DiscoverySource {
             throw new InvalidArgumentException('Invalid Akaunting export bundle');
         }
         return new self($decoded);
+    }
+
+    /**
+     * Bundle-less descriptor instance for registry discovery only. It carries
+     * no data (every collection is unavailable) and is never used to read.
+     */
+    public static function legacyProvider(): self {
+        return new self(['profile' => self::PROFILE, 'sourceVersion' => self::VERSION,
+            'cutoff' => '1970-01-01T00:00:00Z', 'snapshotId' => 'legacy-descriptor',
+            'instances' => ['akaunting:1' => ['collections' => []]]]);
+    }
+
+    public function sourceId(): string {
+        return 'akaunting';
+    }
+
+    public function contractVersion(): int {
+        return 1;
+    }
+
+    public function appId(): string {
+        return 'librefinance';
+    }
+
+    public function formats(): array {
+        return [self::PROFILE];
+    }
+
+    public function capabilities(): array {
+        return ['librefinance_import'];
+    }
+
+    public function createSource(string $format, string $bundleJson): DiscoverySource {
+        if ($format !== self::PROFILE) {
+            throw new InvalidArgumentException('Unsupported Akaunting export profile');
+        }
+        return self::fromJson($bundleJson);
     }
 
     /**

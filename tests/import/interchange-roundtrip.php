@@ -204,6 +204,7 @@ $incomplete=$validator->inspect(wire($denied),$missingReferences,$artifacts);
 check('unavailable budget reference prevents complete mapping, not a zero amount',
     $incomplete['status']==='incomplete' && $incomplete['unverifiedReferences']===1 && $incomplete['recordIndex']===[]);
 // Issue #195: the converted synthetic Akaunting REST export uses the same validator, repacker and comparator paths.
+require_once dirname(__DIR__, 2) . '/lib/PublicAPI/ImportSourceInterface.php';
 foreach (['Source/DiscoveryPage', 'Source/DiscoverySource', 'Source/AkauntingRestExportSource',
     'Interchange/ControlTotalComparator', 'Interchange/AkauntingRestBundleConverter'] as $akFile) {
     require_once dirname(__DIR__, 2) . '/lib/Import/' . $akFile . '.php';

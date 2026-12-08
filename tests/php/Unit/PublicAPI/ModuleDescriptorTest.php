@@ -139,6 +139,19 @@ final class ModuleDescriptorTest extends TestCase {
     // cases are therefore asserted against the real class in
     // tests/integration/modules.php instead of being skipped here.
 
+    public function testImportSourceContractIsIndependentOfModuleContract(): void {
+        // Import source contract v1 lives beside, not inside, the module contract: a module
+        // descriptor can never carry import sources nor a destination write grant.
+        self::assertSame(1, ModuleDescriptor::SUPPORTED_CONTRACT_VERSION);
+        self::assertSame([1], \OCA\LibreFinance\PublicAPI\ImportSourceRegistry::SUPPORTED_CONTRACT_VERSIONS);
+        $properties = array_map(static fn(\ReflectionProperty $p): string => $p->getName(),
+            (new \ReflectionClass(ModuleDescriptor::class))->getProperties());
+        self::assertSame(['appId', 'name', 'description', 'routeName', 'requiredRole', 'contractVersion'], $properties);
+        $methods = array_map(static fn(\ReflectionMethod $m): string => $m->getName(),
+            (new \ReflectionClass(\OCA\LibreFinance\PublicAPI\ImportSourceInterface::class))->getMethods());
+        self::assertSame(['sourceId', 'contractVersion', 'appId', 'formats', 'capabilities', 'createSource'], $methods);
+    }
+
     #[DataProvider('invalidDescriptors')]
     public function testRejectsInvalidDescriptor(array $arguments): void {
         $this->expectException(InvalidArgumentException::class);

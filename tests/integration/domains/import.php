@@ -759,6 +759,89 @@ $t->checkModule('disabled import module denies requests', $a, $app, 'POST',
 $t->check('reactivate import module', $a, 'PUT', $base . '/modules/librefinance_import',
     ['enabled' => true], 200);
 
+// Registered migration sources (read-only contract v1). No optional app is installed here:
+// only the legacy core adapter may be listed and the manual neutral import above still works.
+$sourceBundle = json_encode([
+    'profile' => 'akaunting-3.3.2-public-rest-json', 'sourceVersion' => '3.3.2',
+    'cutoff' => '2026-12-02T23:23:01Z', 'snapshotId' => 'synthetic-snapshot-' . $tag,
+    'instances' => ['synthetic-alpha:1' => ['collections' => ['accounts' => ['pages' => [
+        ['cursor' => null, 'next' => null, 'total' => 1, 'data' => [['id' => 1, 'company_id' => 1]]]]]]]],
+], JSON_THROW_ON_ERROR);
+$sourcePreviewBody = ['format' => 'akaunting-3.3.2-public-rest-json', 'bundleJson' => $sourceBundle,
+    'pageSize' => 2, 'maxPages' => 2];
+$t->checkModule('manager lists source providers, only the legacy core adapter without optional apps',
+    $a, $app, 'GET', $base . '/import-sources', null, 200,
+    static fn(array $v): bool => $v['contractVersion'] === 1
+        && $v['supportedContractVersions'] === [1]
+        && count(array_filter($v['providers'], static fn(array $p): bool =>
+            $p['id'] === 'akaunting' && $p['legacy'] === true && $p['status'] === 'available'
+            && $p['selectable'] === true && $p['appId'] === 'librefinance')) === 1
+        && count(array_filter($v['providers'], static fn(array $p): bool =>
+            $p['appId'] !== 'librefinance')) === 0);
+$t->checkModule('bounded read-only preview through an available provider',
+    $a, $app, 'POST', $base . '/import-sources/akaunting/preview', $sourcePreviewBody, 200,
+    static fn(array $v): bool => $v['readOnly'] === true && $v['providerId'] === 'akaunting'
+        && $v['sourceSystem'] === 'akaunting' && $v['sourceAttested'] === false
+        && $v['limits']['pageSize'] === 2 && $v['limits']['maxPages'] === 2
+        && $v['limits']['timeoutSeconds'] === 10
+        && count($v['inventory']) === 1
+        && $v['inventory'][0]['resources']['accounts']['status'] === 'complete'
+        && $v['inventory'][0]['resources']['accounts']['count'] === 1);
+$t->checkModule('unknown provider cannot be previewed', $a, $app, 'POST',
+    $base . '/import-sources/missing-provider/preview', $sourcePreviewBody, 404);
+$t->checkModule('invalid provider ID is rejected', $a, $app, 'POST',
+    $base . '/import-sources/BAD/preview', $sourcePreviewBody, 422);
+$t->checkModule('unsupported format is rejected', $a, $app, 'POST',
+    $base . '/import-sources/akaunting/preview', ['format' => 'other-format'] + $sourcePreviewBody, 422);
+$t->checkModule('page size above the bound is rejected', $a, $app, 'POST',
+    $base . '/import-sources/akaunting/preview', ['pageSize' => 101] + $sourcePreviewBody, 422);
+$t->checkModule('page count above the bound is rejected', $a, $app, 'POST',
+    $base . '/import-sources/akaunting/preview', ['maxPages' => 21] + $sourcePreviewBody, 422);
+$t->checkModule('malformed bundle is rejected without echoing it', $a, $app, 'POST',
+    $base . '/import-sources/akaunting/preview', ['bundleJson' => '{"not":"a bundle"}'] + $sourcePreviewBody, 422);
+$t->check('grant B viewer for source discovery', $a, 'POST',
+    $base . '/members', ['uid' => $b, 'role' => 'viewer'], 200);
+$t->checkModule('unauthorized viewer cannot list providers', $b, $app, 'GET',
+    $base . '/import-sources', null, 403);
+$t->checkModule('unauthorized viewer cannot start a provider preview', $b, $app, 'POST',
+    $base . '/import-sources/akaunting/preview', $sourcePreviewBody, 403);
+$t->check('revoke source discovery viewer', $a, 'DELETE', $base . '/members/' . $b, null, 200);
+$t->check('disable import module for source discovery', $a, 'PUT',
+    $base . '/modules/librefinance_import', ['enabled' => false], 200);
+$t->checkModule('disabled import module denies provider listing', $a, $app, 'GET',
+    $base . '/import-sources', null, 403);
+$t->checkModule('disabled import module denies provider preview', $a, $app, 'POST',
+    $base . '/import-sources/akaunting/preview', $sourcePreviewBody, 403);
+$t->check('reactivate import module after source discovery', $a, 'PUT',
+    $base . '/modules/librefinance_import', ['enabled' => true], 200);
+
+// Real RegisterImportSourcesEvent (OCP Event) semantics, not loadable in the unit suite:
+// registrations past the cap are never silently dropped, the overflow is recorded so the
+// registry fails closed (a dropped 51st registration could repeat an earlier ID).
+$syntheticProvider = static fn(string $id): \OCA\LibreFinance\PublicAPI\ImportSourceInterface =>
+    new class($id) implements \OCA\LibreFinance\PublicAPI\ImportSourceInterface {
+        public function __construct(private string $id) {}
+        public function sourceId(): string { return $this->id; }
+        public function contractVersion(): int { return 1; }
+        public function appId(): string { return 'librefinance_synthetic'; }
+        public function formats(): array { return ['synthetic-v1']; }
+        public function capabilities(): array { return ['librefinance_import']; }
+        public function createSource(string $format, string $bundleJson): \OCA\LibreFinance\Import\Source\DiscoverySource {
+            throw new \LogicException('not used');
+        }
+    };
+$importEvent = new \OCA\LibreFinance\PublicAPI\RegisterImportSourcesEvent();
+for ($i = 0; $i < \OCA\LibreFinance\PublicAPI\RegisterImportSourcesEvent::MAX_SOURCES; $i++) {
+    $importEvent->register($syntheticProvider('source-' . $i));
+}
+$withinCap = !$importEvent->overflowed()
+    && count($importEvent->sources()) === \OCA\LibreFinance\PublicAPI\RegisterImportSourcesEvent::MAX_SOURCES;
+$importEvent->register($syntheticProvider('source-0'));
+$t->record('import source event records overflow and keeps the cap',
+    $withinCap && $importEvent->overflowed()
+        && count($importEvent->sources()) === \OCA\LibreFinance\PublicAPI\RegisterImportSourcesEvent::MAX_SOURCES,
+    (string)count($importEvent->sources()));
+
 $parallelFixture = [
     'format' => 'librefinance.normalized.v1',
     'source' => ['system' => 'generic', 'companyId' => 'race-' . $tag],

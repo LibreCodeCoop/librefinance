@@ -5157,6 +5157,252 @@
                     }
                 }
             },
+            "ImportSourceFormat": {
+                "type": "object",
+                "required": [
+                    "id"
+                ],
+                "properties": {
+                    "id": {
+                        "type": "string"
+                    }
+                }
+            },
+            "ImportSourceList": {
+                "type": "object",
+                "required": [
+                    "contractVersion",
+                    "supportedContractVersions",
+                    "providers"
+                ],
+                "properties": {
+                    "contractVersion": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "supportedContractVersions": {
+                        "type": "array",
+                        "items": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    "providers": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/ImportSourceProvider"
+                        }
+                    }
+                }
+            },
+            "ImportSourcePreview": {
+                "type": "object",
+                "required": [
+                    "format",
+                    "providerId",
+                    "sourceSystem",
+                    "sourceVersion",
+                    "cutoff",
+                    "scope",
+                    "sourceAttested",
+                    "complete",
+                    "readOnly",
+                    "limits",
+                    "workspacesStatus",
+                    "workspacesObserved",
+                    "capabilities",
+                    "inventory"
+                ],
+                "properties": {
+                    "format": {
+                        "type": "string"
+                    },
+                    "providerId": {
+                        "type": "string"
+                    },
+                    "sourceSystem": {
+                        "type": "string"
+                    },
+                    "sourceVersion": {
+                        "type": "string"
+                    },
+                    "cutoff": {
+                        "type": "string"
+                    },
+                    "scope": {
+                        "type": "string"
+                    },
+                    "sourceAttested": {
+                        "type": "boolean"
+                    },
+                    "complete": {
+                        "type": "boolean"
+                    },
+                    "readOnly": {
+                        "type": "boolean"
+                    },
+                    "limits": {
+                        "type": "object",
+                        "required": [
+                            "pageSize",
+                            "maxPages",
+                            "maxRecords",
+                            "timeoutSeconds"
+                        ],
+                        "properties": {
+                            "pageSize": {
+                                "type": "integer",
+                                "format": "int64"
+                            },
+                            "maxPages": {
+                                "type": "integer",
+                                "format": "int64"
+                            },
+                            "maxRecords": {
+                                "type": "integer",
+                                "format": "int64"
+                            },
+                            "timeoutSeconds": {
+                                "type": "integer",
+                                "format": "int64"
+                            }
+                        }
+                    },
+                    "workspacesStatus": {
+                        "type": "string"
+                    },
+                    "workspacesObserved": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "capabilities": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "string"
+                        }
+                    },
+                    "inventory": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/ImportSourcePreviewWorkspace"
+                        }
+                    }
+                }
+            },
+            "ImportSourcePreviewResource": {
+                "type": "object",
+                "required": [
+                    "status",
+                    "count",
+                    "observed",
+                    "reportedTotal",
+                    "unresolvedReferences",
+                    "unverifiedReferences"
+                ],
+                "properties": {
+                    "status": {
+                        "type": "string"
+                    },
+                    "count": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "observed": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "reportedTotal": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "unresolvedReferences": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "unverifiedReferences": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                }
+            },
+            "ImportSourcePreviewWorkspace": {
+                "type": "object",
+                "required": [
+                    "workspaceId",
+                    "resources"
+                ],
+                "properties": {
+                    "workspaceId": {
+                        "type": "string"
+                    },
+                    "resources": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "$ref": "#/components/schemas/ImportSourcePreviewResource"
+                        }
+                    }
+                }
+            },
+            "ImportSourceProvider": {
+                "type": "object",
+                "required": [
+                    "id",
+                    "appId",
+                    "contractVersion",
+                    "formats",
+                    "capabilities",
+                    "legacy",
+                    "status",
+                    "reason",
+                    "selectable"
+                ],
+                "properties": {
+                    "id": {
+                        "type": "string"
+                    },
+                    "appId": {
+                        "type": "string"
+                    },
+                    "contractVersion": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "formats": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/ImportSourceFormat"
+                        }
+                    },
+                    "capabilities": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "legacy": {
+                        "type": "boolean"
+                    },
+                    "status": {
+                        "type": "string",
+                        "enum": [
+                            "available",
+                            "disabled",
+                            "incompatible",
+                            "unauthorized",
+                            "duplicate",
+                            "invalid"
+                        ]
+                    },
+                    "reason": {
+                        "type": "string"
+                    },
+                    "selectable": {
+                        "type": "boolean"
+                    }
+                }
+            },
             "InventoryPreview": {
                 "type": "object",
                 "required": [
@@ -23740,6 +23986,263 @@
                     },
                     "422": {
                         "description": "Invalid source or cursor",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/import-sources": {
+            "get": {
+                "operationId": "import-sources",
+                "summary": "List migration source providers and formats with status and reason (read-only)",
+                "tags": [
+                    "import"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Registered providers; only the ones with status available are selectable",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ImportSourceList"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability imports.read denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace or module not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/import-sources/{sourceId}/preview": {
+            "post": {
+                "operationId": "import-source-preview",
+                "summary": "Start a bounded read-only preview of an exported bundle through an available provider (no network, credentials or posting)",
+                "tags": [
+                    "import"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "format",
+                                    "bundleJson"
+                                ],
+                                "properties": {
+                                    "format": {
+                                        "type": "string",
+                                        "description": "Source format supported by the provider"
+                                    },
+                                    "bundleJson": {
+                                        "type": "string",
+                                        "description": "Already exported source bundle as JSON text"
+                                    },
+                                    "pageSize": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "default": 50,
+                                        "description": "Records per page from 1 to 100"
+                                    },
+                                    "maxPages": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "default": 10,
+                                        "description": "Total page budget for the whole preview (workspaces plus every resource collection) from 1 to 20"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "sourceId",
+                        "in": "path",
+                        "description": "Identifier of an available source provider",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Bounded inventory of the accessible snapshot; it writes nothing",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ImportSourcePreview"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability imports.read denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, module or provider not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Provider is unavailable, disabled, incompatible, unauthorized or duplicate",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid provider, format, limits or bundle",
                         "content": {
                             "application/json": {
                                 "schema": {

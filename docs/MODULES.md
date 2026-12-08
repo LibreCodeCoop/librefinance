@@ -89,6 +89,17 @@ A future scheduled worker must follow this boundary:
   `BankConnectionContext`, an HTTP response, a log or the browser.
 - Provider execution is never reachable from an HTTP route.
 
+## Import source registration
+
+Optional apps that provide migration adapters register through
+`RegisterImportSourcesEvent` with an `ImportSourceInterface` descriptor (source
+ID, contract version, owning app ID, formats, module capabilities and a factory
+returning the existing `DiscoverySource`). The registry marks each provider
+`available`, `disabled`, `incompatible`, `unauthorized`, `duplicate` or `invalid`
+and only `available` ones can start a bounded read-only preview. This is
+independent of `RegisterModulesEvent`/`ModuleDescriptor`: a descriptor has no
+write-grant field, and destination permissions and writes stay in core. Contract
+and handoff: `docs/SOURCE-DISCOVERY.md`.
 ## Atomic financial model
 
 An internally issued commercial invoice creates one linked financial

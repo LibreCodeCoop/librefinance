@@ -488,6 +488,59 @@ namespace OCA\LibreFinance;
  *     deleted: bool,
  * }
  *
+ * @psalm-type LibreFinanceImportSourceFormat = array{
+ *     id: string,
+ * }
+ *
+ * @psalm-type LibreFinanceImportSourceProvider = array{
+ *     id: string,
+ *     appId: string,
+ *     contractVersion: int,
+ *     formats: list<LibreFinanceImportSourceFormat>,
+ *     capabilities: list<string>,
+ *     legacy: bool,
+ *     status: 'available'|'disabled'|'incompatible'|'unauthorized'|'duplicate'|'invalid',
+ *     reason: string,
+ *     selectable: bool,
+ * }
+ *
+ * @psalm-type LibreFinanceImportSourceList = array{
+ *     contractVersion: int,
+ *     supportedContractVersions: list<int>,
+ *     providers: list<LibreFinanceImportSourceProvider>,
+ * }
+ *
+ * @psalm-type LibreFinanceImportSourcePreviewResource = array{
+ *     status: string,
+ *     count: ?int,
+ *     observed: int,
+ *     reportedTotal: ?int,
+ *     unresolvedReferences: int,
+ *     unverifiedReferences: int,
+ * }
+ *
+ * @psalm-type LibreFinanceImportSourcePreviewWorkspace = array{
+ *     workspaceId: string,
+ *     resources: array<string, LibreFinanceImportSourcePreviewResource>,
+ * }
+ *
+ * @psalm-type LibreFinanceImportSourcePreview = array{
+ *     format: string,
+ *     providerId: string,
+ *     sourceSystem: string,
+ *     sourceVersion: string,
+ *     cutoff: string,
+ *     scope: string,
+ *     sourceAttested: bool,
+ *     complete: bool,
+ *     readOnly: bool,
+ *     limits: array{pageSize: int, maxPages: int, maxRecords: int, timeoutSeconds: int},
+ *     workspacesStatus: string,
+ *     workspacesObserved: int,
+ *     capabilities: array<string, string>,
+ *     inventory: list<LibreFinanceImportSourcePreviewWorkspace>,
+ * }
+ *
  * @psalm-type LibreFinanceImportCoverageKind = array{
  *     mapped: int,
  *     targetPresent: int,

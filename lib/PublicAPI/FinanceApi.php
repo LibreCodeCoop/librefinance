@@ -9,6 +9,10 @@ namespace OCA\LibreFinance\PublicAPI;
 
 use DomainException;
 use OCA\LibreFinance\Domain\Currency\CurrencyMetadata;
+use OCA\LibreFinance\Import\Source\DiscoveryInventory;
+use OCA\LibreFinance\Import\Source\DiscoveryPage;
+use OCA\LibreFinance\Import\Source\DiscoverySource;
+use OCA\LibreFinance\Import\Source\SourceSystem;
 use OCA\LibreFinance\Service\ModuleService;
 use OCA\LibreFinance\Service\JournalClaimService;
 use OCA\LibreFinance\Service\CatalogService;
@@ -31,7 +35,8 @@ final class FinanceApi {
         private CategoryService $categories, private CompanyService $companies,
         private LedgerService $ledger, private AccountReferenceGuard $accountGuard,
         private FiscalPeriodService $periods,
-        private DimensionService $dimensions) {}
+        private DimensionService $dimensions,
+        private ImportSourceRegistry $importSources) {}
 
     public function requireModule(int $spaceId, string $moduleId, string $role = 'viewer'): void {
         $this->modules->requireEnabled($spaceId, $moduleId, $role);
@@ -853,6 +858,145 @@ final class FinanceApi {
         unset($account);
         return ['through' => $through, 'accounts' => $rows,
             'nextAfterId' => $more ? (int)end($rows)['id'] : null];
+    }
+
+    public const IMPORT_PREVIEW_MAX_PAGE_SIZE = 100;
+    public const IMPORT_PREVIEW_MAX_PAGES = 20;
+    public const IMPORT_PREVIEW_TIMEOUT_SECONDS = 10;
+    public const IMPORT_PREVIEW_MAX_BUNDLE_BYTES = 8388608;
+
+    /**
+     * Read-only list of registered migration source providers with the status
+     * and reason of each. Authorized by imports.read; it never grants writes.
+     */
+    public function importSources(int $spaceId, string $moduleId): array {
+        $this->requireModuleCapability($spaceId, $moduleId, 'imports.read');
+        return [
+            'contractVersion' => 1,
+            'supportedContractVersions' => ImportSourceRegistry::SUPPORTED_CONTRACT_VERSIONS,
+            'providers' => array_map(static fn(array $p): array => $p['entry'],
+                $this->importSources->providers($this->visibleModules($spaceId))),
+        ];
+    }
+
+    /**
+     * Bounded, read-only discovery preview of an operator-supplied exported
+     * bundle through an AVAILABLE provider. No network, credential or posting;
+     * destination permissions stay the core imports.read gate.
+     */
+    public function previewImportSource(int $spaceId, string $moduleId, string $sourceId,
+        string $format, string $bundleJson, int $pageSize, int $maxPages): array {
+        $this->requireModuleCapability($spaceId, $moduleId, 'imports.read');
+        if (!SourceSystem::valid($sourceId)) {
+            throw new DomainException('invalid_import_source');
+        }
+        if ($pageSize < 1 || $pageSize > self::IMPORT_PREVIEW_MAX_PAGE_SIZE
+            || $maxPages < 1 || $maxPages > self::IMPORT_PREVIEW_MAX_PAGES) {
+            throw new DomainException('invalid_import_limits');
+        }
+        if ($bundleJson === '' || strlen($bundleJson) > self::IMPORT_PREVIEW_MAX_BUNDLE_BYTES) {
+            throw new DomainException('invalid_import_bundle');
+        }
+        $found = null;
+        foreach ($this->importSources->providers($this->visibleModules($spaceId)) as $provider) {
+            if ($provider['entry']['id'] !== $sourceId) {
+                continue;
+            }
+            if ($provider['entry']['selectable'] === true && $provider['source'] !== null) {
+                $found = $provider;
+                break;
+            }
+            $found ??= $provider;
+        }
+        if ($found === null) {
+            throw new DomainException('import_source_not_found');
+        }
+        if ($found['source'] === null || $found['entry']['selectable'] !== true) {
+            throw new DomainException('import_source_unavailable');
+        }
+        if (!in_array($format, array_column($found['entry']['formats'], 'id'), true)) {
+            throw new DomainException('unsupported_import_format');
+        }
+        try {
+            $source = $found['source']->createSource($format, $bundleJson);
+        } catch (\Throwable) {
+            throw new DomainException('invalid_import_bundle');
+        }
+        $maxRecords = min(20000, $pageSize * $maxPages);
+        try {
+            $inventory = (new DiscoveryInventory($pageSize, $maxPages, $maxRecords))
+                ->collect(self::deadline($source, microtime(true) + self::IMPORT_PREVIEW_TIMEOUT_SECONDS));
+        } catch (\Throwable) {
+            throw new DomainException('invalid_import_bundle');
+        }
+        if ($inventory['sourceSystem'] !== $sourceId) {
+            throw new DomainException('invalid_import_source');
+        }
+        $workspaces = [];
+        foreach ($inventory['inventory'] as $workspace) {
+            $resources = [];
+            foreach ($workspace['resources'] as $name => $r) {
+                $resources[(string)$name] = [
+                    'status' => (string)$r['status'],
+                    'count' => $r['count'],
+                    'observed' => (int)$r['observed'],
+                    'reportedTotal' => $r['reportedTotal'],
+                    'unresolvedReferences' => (int)($r['unresolvedReferences'] ?? 0),
+                    'unverifiedReferences' => (int)($r['unverifiedReferences'] ?? 0),
+                ];
+            }
+            $workspaces[] = ['workspaceId' => (string)$workspace['workspaceId'], 'resources' => $resources];
+        }
+        return [
+            'format' => $inventory['format'],
+            'providerId' => $sourceId,
+            'sourceSystem' => $inventory['sourceSystem'],
+            'sourceVersion' => $inventory['sourceVersion'],
+            'cutoff' => $inventory['cutoff'],
+            'scope' => $inventory['scope'],
+            'sourceAttested' => $inventory['sourceAttested'],
+            'complete' => $inventory['complete'],
+            'readOnly' => true,
+            'limits' => ['pageSize' => $pageSize, 'maxPages' => $maxPages,
+                'maxRecords' => $maxRecords, 'timeoutSeconds' => self::IMPORT_PREVIEW_TIMEOUT_SECONDS],
+            'workspacesStatus' => (string)$inventory['workspaces']['status'],
+            'workspacesObserved' => (int)$inventory['workspaces']['observed'],
+            'capabilities' => $inventory['capabilities'],
+            'inventory' => $workspaces,
+        ];
+    }
+
+    /** @return list<array{id:string,enabled:bool}> Modules visible to the caller's role. */
+    private function visibleModules(int $spaceId): array {
+        $out = [];
+        foreach ($this->modules->listForSpace($spaceId)['modules'] as $module) {
+            $out[] = ['id' => (string)$module['id'], 'enabled' => $module['enabled'] === true];
+        }
+        return $out;
+    }
+
+    /** Enforces the wall-clock limit: after it, every page reports `timeout`. */
+    private static function deadline(DiscoverySource $inner, float $deadline): DiscoverySource {
+        return new class($inner, $deadline) implements DiscoverySource {
+            public function __construct(private DiscoverySource $inner, private float $deadline) {}
+
+            public function describe(): array {
+                return $this->inner->describe();
+            }
+
+            public function workspaces(string $snapshotId, ?string $cursor, int $limit): DiscoveryPage {
+                return microtime(true) > $this->deadline
+                    ? new DiscoveryPage('timeout', $snapshotId)
+                    : $this->inner->workspaces($snapshotId, $cursor, $limit);
+            }
+
+            public function records(string $snapshotId, string $workspaceId, string $resource,
+                ?string $cursor, int $limit): DiscoveryPage {
+                return microtime(true) > $this->deadline
+                    ? new DiscoveryPage('timeout', $snapshotId)
+                    : $this->inner->records($snapshotId, $workspaceId, $resource, $cursor, $limit);
+            }
+        };
     }
 
     private static function date(string $value): void {

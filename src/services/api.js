@@ -95,6 +95,23 @@ export function changeBankConnection(spaceId, connectionId, action, expectedVers
     'POST', { expectedVersion: Number(expectedVersion) })
 }
 
+/** Registered migration source providers with status and reason (read-only). */
+export function importSources(spaceId) {
+  return financeApi('librefinance', spaceId, '/import-sources')
+}
+
+/**
+ * Bounded read-only discovery preview of an exported bundle through an available
+ * provider. No network, credential or posting; the provider ID is validated.
+ */
+export function previewImportSource(spaceId, sourceId, { format, bundleJson, pageSize = 50, maxPages = 10 }) {
+  if (!/^[a-z][a-z0-9_-]{2,23}$/.test(String(sourceId))) {
+    throw new Error(invalidRequestMessage())
+  }
+  return financeApi('librefinance', spaceId, '/import-sources/' + sourceId + '/preview', 'POST',
+    { format, bundleJson, pageSize, maxPages })
+}
+
 function ageingQuery(scope, extra = {}) {
   const query = new URLSearchParams({
     asOf: scope.asOf, direction: scope.direction,

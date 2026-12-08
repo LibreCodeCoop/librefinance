@@ -406,6 +406,22 @@ destination planner promotes it. Blockers: nonempty invoice/tax/transfer/
 reconciliation layouts, manual CSV/XLSX export, attachment and fiscal artifact
 profiles, and exact REST amount and date field names beyond the observed rows.
 
+## Moving the Akaunting adapter out of core
+
+`AkauntingRestExportSource` is a legacy adapter that already implements the
+public import source contract (`ImportSourceInterface`, see
+`docs/SOURCE-DISCOVERY.md`). The conversion rules of this document do not change
+when it moves to a separate app:
+
+- the source ID stays `akaunting` and the profile `akaunting-3.3.2-public-rest-json`,
+  so historical `source_system` values, source IDs, mappings and audit remain valid
+  and no migration or re-keying is needed;
+- the new app declares contract version 1 and the module `librefinance_import`;
+  newer versions are listed as incompatible and never selected;
+- core keeps all destination permissions, previews and writes (`imports.read`,
+  `imports.apply`); the app only supplies a `DiscoverySource` for an exported bundle;
+- manual neutral import keeps working with no optional app installed.
+
 ## Handoff to historical migration (#66)
 
 Review the actual authorized source inventory against this vocabulary and

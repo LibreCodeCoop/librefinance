@@ -616,6 +616,16 @@
       "route": "librefinance.import.report"
     },
     {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/import-sources",
+      "request": "GET",
+      "route": "librefinance.import.sources"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/import-sources/{sourceId}/preview",
+      "request": "POST",
+      "route": "librefinance.import.sourcepreview"
+    },
+    {
       "path": "/apps/librefinance/api/spaces/{spaceId}/movement-preview",
       "request": "POST",
       "route": "librefinance.movement.preview"

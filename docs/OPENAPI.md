@@ -259,6 +259,17 @@ leitura. O extrator oficial do Nextcloud é o único gerador; o teste
 tests/openapi/native-pilot.mjs inclui uma verificação negativa de
 especificação desatualizada. Ver [mapeamento de migração](MIGRATION-MAPPING-V1.md).
 
+## Provedores de origem de importação
+
+`GET .../import-sources` e `POST .../import-sources/{sourceId}/preview` são
+operações somente leitura do `ImportController`, tipadas por
+`LibreFinanceImportSourceList` e `LibreFinanceImportSourcePreview` em
+`lib/ResponseDefinitions.php`. Os três arquivos OpenAPI são gerados
+exclusivamente pelo extrator oficial (`composer openapi`); nunca edite o JSON.
+`tests/openapi/native-pilot.mjs` falha deliberadamente se a especificação gerada
+estiver desatualizada e verifica que o descritor de provedor não tem campo de
+escrita, credencial ou URL.
+
 ## Aging de contas a pagar e a receber
 
 As operações ageing, ageingDetail e ageingExport de ReportController usam os

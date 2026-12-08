@@ -14,7 +14,7 @@ import NcEmptyContent from '@nextcloud/vue/components/NcEmptyContent'
 import NcIconSvgWrapper from '@nextcloud/vue/components/NcIconSvgWrapper'
 import { mdiFileUploadOutline, mdiCheckCircleOutline, mdiAlertCircleOutline } from '@mdi/js'
 import LfPageHeader from '../components/LfPageHeader.vue'
-import { financeApi, financeError } from '../services/api.js'
+import { financeApi, financeError, previewImportSource } from '../services/api.js'
 
 const workspace = inject('lfWorkspace')
 const { activeId, manager, companies } = workspace
@@ -321,6 +321,98 @@ const count = computed(() => isInventory.value
   ? preview.value?.summary || {}
   : preview.value?.counts || {})
 onBeforeUnmount(() => { ++generation })
+
+// Registered migration source providers (read-only contract). Unavailable,
+// disabled, incompatible, unauthorized, duplicate and invalid providers are
+// shown with their reason but can never be selected. The bounded preview
+// writes nothing, never uses the network or credentials, and posts nothing.
+const providerStatusLabels = {
+  available: t('librefinance', 'Available'),
+  disabled: t('librefinance', 'Disabled'),
+  incompatible: t('librefinance', 'Incompatible'),
+  unauthorized: t('librefinance', 'Not authorized'),
+  duplicate: t('librefinance', 'Duplicate'),
+  invalid: t('librefinance', 'Invalid'),
+}
+const providerReasonLabels = {
+  ready: t('librefinance', 'Ready for a read-only preview'),
+  app_disabled: t('librefinance', 'The owning app is not enabled'),
+  module_disabled: t('librefinance', 'A required module is disabled in this workspace'),
+  capability_not_authorized: t('librefinance', 'A required module is not authorized for you'),
+  contract_version_unsupported: t('librefinance', 'Unsupported contract version'),
+  duplicate_source_id: t('librefinance', 'Another provider uses the same source ID'),
+}
+const providers = ref([])
+const providerId = ref('')
+const providerFormat = ref('')
+const providerBundle = ref('')
+const providerPreview = ref(null)
+const providerError = ref('')
+const providerBusy = ref(false)
+let providerGeneration = 0
+const selectedProvider = computed(() =>
+  providers.value.find(row => row.id === providerId.value && row.selectable) || null)
+const previewResources = computed(() => {
+  const data = providerPreview.value
+  if (!data) return []
+  return data.inventory.map(entry => ({
+    workspaceId: entry.workspaceId,
+    rows: Object.entries(entry.resources)
+      .filter(([name]) => data.capabilities[name] === 'supported')
+      .map(([name, value]) => ({ name, ...value })),
+  }))
+})
+function providerReason(row) {
+  return providerReasonLabels[row.reason] || t('librefinance', 'Invalid provider descriptor')
+}
+function providerOptionLabel(row) {
+  return row.id + ' — ' + (providerStatusLabels[row.status] || providerStatusLabels.invalid)
+}
+function resetProviderPreview() {
+  ++providerGeneration
+  providerPreview.value = null
+  providerError.value = ''
+  providerBusy.value = false
+}
+function chooseProvider(id) {
+  resetProviderPreview()
+  const row = providers.value.find(item => item.id === id && item.selectable)
+  providerId.value = row ? row.id : ''
+  providerFormat.value = row?.formats?.[0]?.id || ''
+}
+async function loadProviders() {
+  resetProviderPreview()
+  providers.value = []
+  providerId.value = ''
+  providerFormat.value = ''
+  if (!activeId.value) return
+  const token = providerGeneration
+  try {
+    const data = await financeApi('librefinance', activeId.value, '/import-sources')
+    if (token === providerGeneration) providers.value = data.providers || []
+  } catch (cause) {
+    if (token === providerGeneration) providerError.value = financeError(cause)
+  }
+}
+watch(activeId, loadProviders, { immediate: true })
+async function previewProvider() {
+  const provider = selectedProvider.value
+  if (!provider || !providerFormat.value || !providerBundle.value.trim() || providerBusy.value) return
+  const token = ++providerGeneration
+  providerBusy.value = true
+  providerPreview.value = null
+  providerError.value = ''
+  try {
+    const data = await previewImportSource(activeId.value, provider.id, {
+      format: providerFormat.value, bundleJson: providerBundle.value, pageSize: 50, maxPages: 20,
+    })
+    if (token === providerGeneration) providerPreview.value = data
+  } catch (cause) {
+    if (token === providerGeneration) providerError.value = financeError(cause)
+  } finally {
+    if (token === providerGeneration) providerBusy.value = false
+  }
+}
 </script>
 <template>
   <div class="lf-view">
@@ -343,6 +435,62 @@ onBeforeUnmount(() => { ++generation })
       </ol>
     </nav>
     <NcNoteCard v-if="error" type="error" role="alert">{{error}}</NcNoteCard>
+    <section class="lf-surface" data-testid="lf-source-providers">
+      <div class="lf-section-heading">
+        <div><h2>{{ t('librefinance', 'Source providers') }}</h2>
+          <p>{{ t('librefinance', 'Providers registered by installed apps. The preview is read-only, bounded, and uses no network, credentials or automatic posting.') }}</p></div>
+        <span class="lf-state">{{ t('librefinance', 'Read-only') }}</span>
+      </div>
+      <NcNoteCard v-if="providerError" type="error" role="alert">{{providerError}}</NcNoteCard>
+      <ul class="lf-muted" data-testid="lf-source-provider-list">
+        <li v-for="row in providers" :key="row.id + ':' + row.appId" :data-status="row.status">
+          <strong>{{row.id}}</strong> · {{providerStatusLabels[row.status] || providerStatusLabels.invalid}}
+          — {{providerReason(row)}}
+        </li>
+      </ul>
+      <div class="lf-import-actions">
+        <label class="lf-field">
+          <span>{{ t('librefinance', 'Source provider') }}</span>
+          <select class="lf-select" :value="providerId" :disabled="providerBusy || !providers.length"
+            data-testid="lf-source-provider" @change="chooseProvider($event.target.value)">
+            <option value="">{{ t('librefinance', 'Select a provider') }}</option>
+            <option v-for="row in providers" :key="row.id + ':' + row.appId" :value="row.id"
+              :disabled="!row.selectable">{{providerOptionLabel(row)}}</option>
+          </select>
+        </label>
+        <label class="lf-field">
+          <span>{{ t('librefinance', 'Source format') }}</span>
+          <select v-model="providerFormat" class="lf-select" :disabled="providerBusy || !selectedProvider"
+            data-testid="lf-source-format" @change="resetProviderPreview">
+            <option v-for="format in selectedProvider?.formats || []" :key="format.id" :value="format.id">{{format.id}}</option>
+          </select>
+        </label>
+      </div>
+      <NcTextArea v-model="providerBundle" :label="t('librefinance', 'Exported source bundle (JSON)')"
+        :disabled="providerBusy || !selectedProvider" @update:model-value="resetProviderPreview" />
+      <div class="lf-form-actions">
+        <NcButton variant="secondary" data-testid="lf-source-preview"
+          :disabled="providerBusy || !selectedProvider || !providerFormat || !providerBundle.trim()"
+          @click="previewProvider">{{ t('librefinance', 'Preview source (read-only)') }}</NcButton>
+      </div>
+      <div v-if="providerPreview" data-testid="lf-source-preview-result">
+        <p class="lf-muted">
+          {{ t('librefinance', 'Source: {system} {version} · cutoff {cutoff}', { system: providerPreview.sourceSystem, version: providerPreview.sourceVersion, cutoff: providerPreview.cutoff }, { escape: false, sanitize: false }) }}
+          · {{providerPreview.complete ? t('librefinance', 'Complete inventory') : t('librefinance', 'Incomplete inventory')}}
+        </p>
+        <div v-for="entry in previewResources" :key="entry.workspaceId">
+          <h3>{{entry.workspaceId}}</h3>
+          <table class="lf-table">
+            <thead><tr><th>{{ t('librefinance', 'Resource') }}</th><th>{{ t('librefinance', 'Status') }}</th><th>{{ t('librefinance', 'Records') }}</th></tr></thead>
+            <tbody>
+              <tr v-for="item in entry.rows" :key="item.name">
+                <td>{{item.name}}</td><td>{{item.status}}</td><td>{{countLabel(item.count)}}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
     <section class="lf-surface">
       <div class="lf-section-heading">
         <div><h2>{{selected.title}}</h2><p>{{selected.detail}}</p></div>
