@@ -483,7 +483,7 @@ The 19-case list recorded for `f079dd7f` is superseded: some titles and line
 numbers changed on this revision, and only the cases above are claimed.
 
 Historical upgrade (`tests/ci/upgrade-import.sh`, scenario
-`saas_legacy_upgrade`) was observed passing on sqlite (`147548793700`), pgsql
+`LF_UPGRADE_SCENARIO=saas`) was observed passing on sqlite (`147548793700`), pgsql
 (`147548793876`) and mariadb (`147548793939`). Restore observations
 (`scenario=saas chained_from_saas=yes`) were recorded on all three, with
 identical values: `cash_main` 12345, `cash_control` 6789, `invoice_total`
