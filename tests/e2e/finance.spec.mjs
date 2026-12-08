@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { test, expect } from '@playwright/test'
-import { login, makeSpace, goToView, selectFinanceSpace, openFinanceAction } from './helpers.mjs'
+import { login, labIdentity, makeSpace, goToView, selectFinanceSpace, openFinanceAction } from './helpers.mjs'
 
 test('Nextcloud official navigation and dashboard load without iframe', async ({ page }) => {
   await login(page)
@@ -1032,6 +1032,111 @@ test('migration screen handles server 409, denial, conflicting plan and unknown 
   await expect(row).toContainText('Desconhecido')
   await expect(row).not.toContainText(/\b0\b/)
   await page.unroute('**/inventory-preview')
+})
+
+test('unmocked server: mismatched bindings answer 409, replay is idempotent, incomplete inventory is never zero and a viewer is denied', async ({ page, browser }) => {
+  test.setTimeout(240_000)
+  await login(page)
+  await makeSpace(page, 'organization')
+  const spaceId = new URL(page.url()).searchParams.get('spaceId')
+  const api = '/index.php/apps/librefinance/api/spaces/' + spaceId
+  const token = await page.evaluate(() => OC.requestToken)
+  const headers = { requesttoken: token }
+  async function request(method, path, status, data) {
+    const response = await page.request.fetch(api + path, {
+      method, headers, ...(data === undefined ? {} : { data }),
+    })
+    expect(response.status(), method + ' ' + path).toBe(status)
+    return response.json()
+  }
+  const tag = Date.now().toString(36).toUpperCase()
+  const company = 'ui-real-' + tag
+  const bundle = {
+    format: 'librefinance.normalized.v1',
+    source: { system: 'generic', companyId: company },
+    company: {
+      sourceId: company, legalName: 'Synthetic Real Ltd', country: 'BR',
+      taxId: null, tradeName: null, municipalRegistration: null, stateRegistration: null,
+    },
+    accounts: [],
+    contacts: [{ sourceId: 'c-1', name: 'Synthetic real customer ' + tag, kind: 'customer', email: null, taxId: null }],
+    categories: [],
+  }
+  const json = JSON.stringify(bundle)
+  const plan = await request('POST', '/mapping-plan', 200, { exportJson: json })
+  const preview = await request('POST', '/preview', 200, { exportJson: json })
+  const bound = { exportJson: json, previewHash: preview.previewHash, planHash: plan.planHash, confirmed: true, limit: 100 }
+
+  // Real 409s: nothing is written for a mismatched plan, preview, cutoff or destination.
+  await request('POST', '/import', 409, { ...bound, planHash: 'f'.repeat(64) })
+  await request('POST', '/import', 409, { ...bound, previewHash: 'f'.repeat(64) })
+  await request('POST', '/import', 409, { ...bound, cutoff: '2026-01-31' })
+  expect((await request('GET', '/contacts', 200)).contacts
+    .filter(c => c.name === 'Synthetic real customer ' + tag)).toHaveLength(0)
+
+  const applied = await request('POST', '/import', 200, bound)
+  expect(applied.created).toBeGreaterThan(0)
+  const replay = await request('POST', '/import', 200, bound)
+  expect(replay.created).toBe(0)
+  expect(replay.replayed).toBe(applied.created)
+  // Destination mismatch: a plan made without a destination cannot be applied to an existing company.
+  const destination = (await request('GET', '/companies', 200)).companies[0]
+  expect(destination).toBeTruthy()
+  await request('POST', '/import', 409, { ...bound, destinationCompanyId: Number(destination.id) })
+
+  // Incomplete inventory: undeclared resources have no row and no guessed zero.
+  await goToView(page, 'Migração de dados')
+  await page.getByRole('button', { name: 'Auditoria de cobertura' }).click()
+  await page.getByRole('textbox', { name: 'Ou cole o JSON normalizado' }).fill(JSON.stringify({
+    format: 'librefinance.inventory.v1',
+    source: { system: 'generic', companyId: company, asOf: '2026-11-21' },
+    counts: { documents: 4 },
+  }))
+  await page.getByRole('button', { name: 'Validar e pré-visualizar' }).click()
+  await expect(page.getByRole('row', { name: /documents/ })).toBeVisible()
+  await expect(page.getByRole('row', { name: /accounts/ })).toHaveCount(0)
+  await expect(page.getByRole('row', { name: /transfers/ })).toHaveCount(0)
+
+  // Navigation from a real result to the imported catalog record.
+  await page.getByRole('button', { name: 'Cadastros e contas' }).click()
+  const second = { ...bundle, contacts: [{ sourceId: 'c-2', name: 'Synthetic real second ' + tag, kind: 'vendor', email: null, taxId: null }] }
+  await page.getByRole('textbox', { name: 'Ou cole o JSON normalizado' }).fill(JSON.stringify(second))
+  await page.getByRole('button', { name: 'Validar e pré-visualizar' }).click()
+  await page.getByText('Confirmo a empresa de destino e autorizo somente os registros', { exact: false }).click()
+  await page.getByRole('button', { name: 'Importar lote validado' }).click()
+  await expect(page.getByRole('heading', { name: 'Importação concluída' })).toBeVisible()
+  await page.getByRole('group', { name: 'Abrir registros importados' })
+    .getByRole('button', { name: 'Contatos', exact: true }).click()
+  await expect(page.getByRole('row').filter({ hasText: 'Synthetic real second ' + tag })).toBeVisible()
+
+  // Real denial: a viewer cannot plan or apply and the UI keeps apply unavailable.
+  await request('POST', '/members', 200, { uid: 'lfmaintestB', role: 'viewer' })
+  const context = await browser.newContext({ baseURL: new URL(page.url()).origin })
+  try {
+    const viewer = await context.newPage()
+    await viewer.goto('/index.php/login')
+    await viewer.locator('#user').fill('lfmaintestB')
+    await viewer.locator('#password').fill(labIdentity().password)
+    await viewer.locator('button[type=submit]').first().click()
+    await viewer.waitForURL(url => !url.pathname.endsWith('/login'), { timeout: 25_000 })
+    await viewer.goto('/index.php/apps/librefinance/?spaceId=' + spaceId + '&view=import&forceLanguage=pt_BR')
+    const viewerHeaders = { requesttoken: await viewer.evaluate(() => OC.requestToken) }
+    for (const [path, body] of [['/mapping-plan', { exportJson: json }], ['/import', bound]]) {
+      const denied = await viewer.request.fetch(api + path, { method: 'POST', headers: viewerHeaders, data: body })
+      expect(denied.status(), path).toBe(403)
+    }
+    // The migration screen is not offered to a non-manager: the shell never
+    // renders the import form, so no plan or apply control can exist.
+    await expect(viewer.locator('[data-testid="librefinance-workspace"]')).toHaveAttribute('data-modules-loaded', 'true', { timeout: 20_000 })
+    await expect(viewer.getByRole('textbox', { name: 'Ou cole o JSON normalizado' })).toHaveCount(0)
+    await expect(viewer.getByRole('button', { name: 'Validar e pré-visualizar' })).toHaveCount(0)
+    await expect(viewer.getByRole('region', { name: 'Plano de mapeamento' })).toHaveCount(0)
+    await expect(viewer.getByRole('button', { name: 'Importar lote validado' })).toHaveCount(0)
+    await expect(viewer.getByRole('heading', { name: 'Importação concluída' })).toHaveCount(0)
+  } finally {
+    await context.close()
+    await page.request.delete(api + '/members/lfmaintestB', { headers })
+  }
 })
 
 test('migration resumes a failed batch without duplicates, replays idempotently and clears state on workspace change', async ({ page }) => {
