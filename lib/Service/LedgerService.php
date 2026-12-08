@@ -1635,7 +1635,8 @@ final class LedgerService {
     public function committedJournalReplayId(int $spaceId, int $debitId, int $creditId,
         int $amountMinor, string $date, string $memo, string $externalKey): ?int {
         $this->access->requireFinancialCapability($spaceId, 'ledger.post');
-        $existing = $this->findByKey($spaceId, $externalKey);
+        // Own short transaction so a lagging read replica cannot hide a winner.
+        $existing = $this->findByKeyOnPrimary($spaceId, $externalKey);
         if ($existing === null) {
             return null;
         }

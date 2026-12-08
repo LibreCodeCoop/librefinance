@@ -981,6 +981,21 @@
       "route": "librefinance.evidence.link"
     },
     {
+      "path": "/apps/librefinance/api/evidence/v1/spaces/{spaceId}/evidence/preview",
+      "request": "POST",
+      "route": "librefinance.evidence.preview"
+    },
+    {
+      "path": "/apps/librefinance/api/evidence/v1/spaces/{spaceId}/evidence/confirm",
+      "request": "POST",
+      "route": "librefinance.evidence.confirm"
+    },
+    {
+      "path": "/apps/librefinance/api/evidence/v1/spaces/{spaceId}/evidence",
+      "request": "GET",
+      "route": "librefinance.evidence.index"
+    },
+    {
       "path": "/apps/librefinance/api/evidence/v1/spaces/{spaceId}/evidence/{evidenceId}",
       "request": "GET",
       "route": "librefinance.evidence.read"

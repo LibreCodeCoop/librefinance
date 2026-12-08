@@ -460,6 +460,72 @@ CSRF permanece ativa); o `download` explícito não exige esse cabeçalho:
   confirmado, o 201 traz apenas o núcleo redigido (`contractVersion`,
   `spaceId`, `evidenceId`, `state`, `status` `unavailable`, sem `fileId`,
   `versionId` nem `sha256`): o vínculo existe e não deve ser repetido.
+- `POST /evidence/preview` (`evidence.link`): pré-visualização em lote, sem
+  estado e somente leitura. Corpo `items`: de 1 a 50 pares explícitos
+  `fileId`, `subjectType`, `subjectId` (nunca nomes de arquivo). Cada
+  entrada é `ok`, `missing` (o ator não resolve o ID, qualquer que seja o
+  motivo), `ambiguous` (o mesmo `fileId` aparece mais de uma vez; nenhum par
+  é escolhido) ou `unavailable` (resolvido, mas sem uma versão exata
+  observável). Uma entrada `ok` traz `versionId`, `sha256` e
+  `expectedRevision` (`versionId:sha256`); a resposta traz
+  `workspaceRevision` (escopo e papel do ator) e `summary`. Nenhum nome,
+  caminho ou byte é devolvido. Sem `evidence.link`: 403; item inválido: 422.
+- `POST /evidence/confirm` (`evidence.link`): corpo `workspaceRevision` e
+  `items` com `expectedRevision`. Tudo é revalidado antes da primeira
+  gravação (primeira etapa, tudo ou nada): `workspaceRevision` diferente retorna 409
+  `evidence_stale_workspace` (também se o papel do ator mudar durante a
+  verificação); `workspaceRevision` é lido do próprio corpo JSON, nunca da
+  query (ausente: 422 `invalid_request`); do mesmo modo `items` de `preview` e
+  `confirm` vem só do corpo JSON e deve ser um array JSON (um objeto, como
+  `{"0": {...}}`, retorna 422 `invalid_evidence_reference`): ausente no corpo, mesmo presente na query,
+  retorna 422 `invalid_evidence_reference` e nada é gravado (prévia e
+  confirmação aceitam somente corpo JSON; requisições de formulário ou de consulta são recusadas com 422
+  `invalid_evidence_reference`); arquivo ilegível ou sem a concessão
+  de download vigente, 404 `file_not_found`; versão
+  ou hash alterados, 409 `evidence_stale_revision`; `fileId` repetido, 422
+  `evidence_ambiguous_selection`. Nesses casos nada é gravado. Cada par aceito
+  passa por `link` (mesmas verificações e auditoria) e a resposta 200 traz
+  `results` com `linked` ou `refused` e o código do erro por item. Uma recusa
+  de `link` antes da primeira gravação do lote (arquivo trocado ou sem a
+  concessão entre a pré-validação e a gravação, `evidence_stale_revision` ou
+  `file_not_found`) recusa o lote inteiro com o erro tipado e nada é gravado.
+  Na segunda etapa, depois da primeira gravação, cada item grava em transação
+  própria: uma falha (incluindo erro inesperado, `evidence_link_failed`, ou
+  versão que mudou nesse intervalo, `evidence_stale_revision`) é reportada
+  apenas no item como `refused` e os vínculos anteriores permanecem; não há
+  compensação. A versão aprovada compara a identidade base (sem o sufixo
+  `-rN`, só de procedência) e o SHA-256 exato. Repetir a mesma confirmação
+  devolve `linked` com a referência existente, sem segunda referência ativa,
+  somente se ela passar de novo pela pré-validação atual: se o arquivo mudou
+  depois da primeira confirmação, a repetição retorna 409
+  `evidence_stale_revision` e o vínculo original continua listado. Quem perdeu
+  a resposta deve listar as referências salvas (`GET /evidence`) para saber se
+  a primeira requisição gravou. A verificação é repetida sob bloqueio da linha
+  do espaço, então confirmações concorrentes geram uma só referência. Se o
+  papel `evidence.link` ou a concessão de download se perder nesse intervalo
+  antes do commit, o item é rejeitado e nada é gravado para ele: um item único
+  retorna 404 `file_not_found` (perda da concessão) ou o erro de capacidade
+  (perda do papel); no lote, a perda antes de qualquer gravação recusa o lote
+  inteiro com o erro tipado e, depois da primeira gravação, o item aparece como
+  `refused`. Só depois do commit, ou ao reaproveitar uma referência já gravada,
+  a resposta traz o núcleo redigido (sem `fileId`, `versionId` nem `sha256`)
+  com a referência já gravada. Em
+  `fileId`, literais JSON integrais exatos (`7.0`, `7e0`) valem o inteiro
+  correspondente; `7.5`, `7.00000000000000001`, `1e400` e `0.0` retornam 422
+  `invalid_evidence_reference`.
+- `GET /evidence?subjectType=&subjectId=[&limit=][&beforeId=]` (`evidence.read`):
+  lista uma página (até 50, mais recentes primeiro) de referências do assunto
+  na gestão, com `hasMore` e `nextCursor` (passe-o como `beforeId`; as páginas
+  não se sobrepõem e as revogadas continuam listadas). É uma listagem barata:
+  não lê nem calcula o hash do conteúdo e grava um único evento
+  `evidence.read` por listagem. Os metadados armazenados (arquivo, versão e
+  hash originais) só aparecem com acesso nativo ao arquivo e referência ativa,
+  com `status` `unverified` (restrito a referências ativas e acessíveis); uma
+  referência revogada ou um arquivo inacessível volta como núcleo redigido com
+  `status` `unavailable`. A situação exata
+  (`available`, alterado ou `unavailable`) vem de `GET /evidence/{evidenceId}`.
+  A comparação de `subjectType` e `subjectId` diferencia maiúsculas de
+  minúsculas. Ambos os filtros são obrigatórios (422); nunca retorna conteúdo.
 - `GET /evidence/{evidenceId}` (`evidence.read`): metadados limitados e
   `status` `available` ou `unavailable`; nunca o conteúdo. Custo: para
   manter a garantia byte a byte, cada leitura relê o arquivo até três vezes (16 MiB cada, no máximo 48 MiB;

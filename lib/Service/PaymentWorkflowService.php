@@ -303,8 +303,26 @@ final class PaymentWorkflowService {
         if ($journalId === null) {
             return null;
         }
-        $prior = $this->existingLinkedPayment($source, $spaceId, $sourceId,
-            $bankId, $journalId, $amount);
+        // Fresh short transaction so the lookup is routed to the primary.
+        $prior = null;
+        $open = false;
+        try {
+            $this->db->beginTransaction();
+            $open = true;
+            $prior = $this->existingLinkedPayment($source, $spaceId, $sourceId,
+                $bankId, $journalId, $amount);
+            $this->db->commit();
+            $open = false;
+        } catch (\Throwable) {
+            if ($open) {
+                try {
+                    $this->db->rollBack();
+                } catch (\Throwable) {
+                    // lookup failed; the original error is preserved by the caller
+                }
+            }
+            $prior = null;
+        }
         if ($prior === null) {
             return null;
         }

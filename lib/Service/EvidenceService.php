@@ -40,6 +40,9 @@ final class EvidenceService {
     /** Set by observe() when the live content exceeded MAX_BYTES; reset on every observation. */
     private bool $overLimit = false;
 
+    /** Set by link() after commit when this call inserted a row (false for a reused duplicate). */
+    private bool $linkInserted = false;
+
     public function __construct(
         private IDBConnection $db,
         private AccessService $access,
@@ -55,7 +58,8 @@ final class EvidenceService {
      * @return array<string,mixed>
      */
     public function link(int $spaceId, int $fileId, string $subjectType, string $subjectId,
-        string $kind = EvidenceReference::ORIGINAL, ?string $derivativeId = null): array {
+        string $kind = EvidenceReference::ORIGINAL, ?string $derivativeId = null,
+        ?string $expectedRevision = null, ?string $approvedWorkspace = null): array {
         $this->access->requireFinancialCapability($spaceId, 'evidence.link');
         $uid = $this->access->uid();
         // Validate the typed contract before touching the file.
@@ -88,6 +92,13 @@ final class EvidenceService {
             // An existing file beyond the limit (found while observing) is reported as such,
             // instead of as missing. Nothing has been written at this point.
             throw new DomainException($this->overLimit ? 'evidence_too_large' : 'file_not_found');
+        }
+        // A confirmed bulk item persists exactly the version and hash the operator approved:
+        // the observation that is about to be written must equal the expected revision, or
+        // the item is refused before any row exists.
+        if ($expectedRevision !== null
+            && !$this->revisionMatches($versionId, $sha256, $expectedRevision)) {
+            throw new DomainException('evidence_stale_revision');
         }
         $evidenceId = 'ev' . bin2hex(random_bytes(16));
         $reference = new EvidenceReference($spaceId, $evidenceId, $subjectType, $subjectId,
@@ -127,8 +138,31 @@ final class EvidenceService {
         // reference whose ID the caller never learned, so a retry cannot duplicate it.
         $this->db->beginTransaction();
         try {
+            $duplicate = null;
+            if ($derivativeId === null && $expectedRevision !== null) {
+                // A confirmed bulk original is idempotent: the workspace row lock (same-value
+                // update, no schema change) serializes overlapping confirmations. It is the FIRST
+                // statement of the transaction, so no earlier read can fix an older REPEATABLE READ
+                // snapshot; the reads after it (grant, active-original lookup) see rows committed
+                // by a confirmation that was waited for.
+                $wl = $this->db->getQueryBuilder();
+                $wl->update('lf_spaces')->set('id', 'id')
+                    ->where($wl->expr()->eq('id', $wl->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)));
+                $wl->executeStatement();
+            }
             // The grant must hold when the reference (original or derivative) becomes durable.
             $this->access->requireFinancialCapability($spaceId, 'evidence.link');
+            if ($derivativeId === null && $expectedRevision !== null) {
+                // The lock may have been waited for: re-check the grant before anything is written,
+                // and the role the batch was approved under (a changed role refuses this item).
+                $roleLocked = $this->access->requireFinancialCapability($spaceId, 'evidence.link');
+                if ($approvedWorkspace !== null
+                    && !hash_equals($this->workspaceRevision($spaceId, $roleLocked), $approvedWorkspace)) {
+                    throw new DomainException('evidence_stale_workspace');
+                }
+                $duplicate = $this->activeOriginal($spaceId, $subjectType, $subjectId, $fileId,
+                    $versionId . ':' . $sha256);
+            }
             if ($derivativeId !== null) {
                 // Serialize with revoke(): the same-value update takes the parent's row
                 // lock, so revocation either committed first (seen below) or waits for us.
@@ -168,23 +202,41 @@ final class EvidenceService {
                 || !$this->grantHolds($nodeLocked, $nodeGrant)) {
                 throw new DomainException('file_not_found');
             }
-            $this->writer->insert('lf_evidence', [
-                'space_id' => $spaceId,
-                'evidence_id' => $evidenceId,
-                'subject_type' => $subjectType,
-                'subject_id' => $subjectId,
-                'file_id' => $fileId,
-                'version_id' => $versionId,
-                'sha256' => $sha256,
-                'kind' => $reference->kind,
-                'derivative_id' => $reference->derivativeId,
-                'state' => 'active',
-                'created_by' => $uid,
-                'created_at' => $now,
-            ]);
-            $row = $this->require($spaceId, $evidenceId);
-            $this->audit($spaceId, $row, 'evidence.linked');
+            // A confirmed bulk item persists exactly the approved version: the metadata identity is
+            // read again under the workspace lock (no content read here), so a file replaced
+            // while the lock was awaited is refused and nothing is written.
+            if ($expectedRevision !== null
+                && !hash_equals(
+                    // The observation adds a content/generation tag and an optional revision
+                    // suffix to the metadata identity; only the metadata identity is compared here.
+                    preg_replace('/-h[0-9a-f]{16}(-g[0-9a-f]{16})?$/D', '', $this->baseVersion($versionId)) ?? '',
+                    $this->versionOf($uid, $nodeLocked, false))) {
+                throw new DomainException('evidence_stale_revision');
+            }
+            if ($duplicate !== null) {
+                // The same pair was committed meanwhile: return it, write nothing.
+                $row = $duplicate;
+            } else {
+                $this->writer->insert('lf_evidence', [
+                    'space_id' => $spaceId,
+                    'evidence_id' => $evidenceId,
+                    'subject_type' => $subjectType,
+                    'subject_id' => $subjectId,
+                    'file_id' => $fileId,
+                    'version_id' => $versionId,
+                    'sha256' => $sha256,
+                    'kind' => $reference->kind,
+                    'derivative_id' => $reference->derivativeId,
+                    'state' => 'active',
+                    'created_by' => $uid,
+                    'created_at' => $now,
+                ]);
+                $row = $this->require($spaceId, $evidenceId);
+                $this->audit($spaceId, $row, 'evidence.linked');
+            }
             $this->db->commit();
+            // Only a real insert counts as a write of this call; a reused duplicate does not.
+            $this->linkInserted = $duplicate === null;
         } catch (\Throwable $e) {
             $this->db->rollBack();
             throw $e;
@@ -200,17 +252,491 @@ final class EvidenceService {
             $state = (string)$row['state'];
         }
         $row['state'] = $state;
+        // The live download grant (as in existingView()/listForSubject()) is evaluated first,
+        // because it may block on storage; the workspace capability is checked last so a grant
+        // removed during that read still discloses nothing.
+        $disclosable = $accessible && $state === 'active' && $this->disclosable($uid, (int)$row['file_id']);
         try {
-            // A workspace grant removed meanwhile keeps the committed ID but discloses nothing.
             $this->access->requireFinancialCapability($spaceId, 'evidence.link');
         } catch (\Throwable) {
-            $accessible = false;
+            $disclosable = false;
         }
         // The committed link and its ID are always returned (no retry of a done write), but
         // file ID, version and hash only while the final check still confirms native access.
-        return $accessible && $state === 'active'
+        return $disclosable
             ? $this->view($row, $status)
             : $this->redacted($row, EvidenceReference::UNAVAILABLE);
+    }
+
+    /**
+     * Stateless, read-only bulk preview of explicit (file ID, subject) pairs. It requires
+     * evidence.link on the current workspace and native read access per file; nothing is
+     * written and no name, path or byte is ever returned. Each entry is classified ok, missing
+     * (the actor cannot resolve the ID, whatever the reason), ambiguous (the same file ID is
+     * listed more than once, so no pairing is chosen) or unavailable (resolved but not
+     * observable as one exact version). Matching is by explicit ID only, never by name.
+     *
+     * @param mixed $items list of {fileId, subjectType, subjectId}
+     * @return array<string,mixed>
+     */
+    public function preview(int $spaceId, mixed $items): array {
+        $role = $this->access->requireFinancialCapability($spaceId, 'evidence.link');
+        $uid = $this->access->uid();
+        $list = $this->bulkItems($items, false);
+        $counts = [];
+        foreach ($list as $item) {
+            $counts[$item['fileId']] = ($counts[$item['fileId']] ?? 0) + 1;
+        }
+        $entries = [];
+        $summary = ['ok' => 0, 'missing' => 0, 'ambiguous' => 0, 'unavailable' => 0];
+        foreach ($list as $index => $item) {
+            $entry = ['index' => $index, 'fileId' => $item['fileId'],
+                'subjectType' => $item['subjectType'], 'subjectId' => $item['subjectId'],
+                'status' => 'ok', 'versionId' => null, 'sha256' => null, 'expectedRevision' => null];
+            if ($counts[$item['fileId']] > 1) {
+                $entry['status'] = 'ambiguous';
+            } else {
+                $node = $this->file($uid, $item['fileId']);
+                if ($node === null) {
+                    $entry['status'] = 'missing';
+                } else {
+                    // Read-only: no native version listing (it can write metadata); the
+                    // provenance suffix is irrelevant to revisionMatches().
+                    [$versionId, $sha256] = $this->observe($uid, $node, false, false);
+                    $grant = $versionId === null ? null : $this->downloadGrant($node);
+                    if ($versionId === null || $sha256 === null || $grant === null) {
+                        $entry['status'] = 'unavailable';
+                    } else {
+                        $entry['versionId'] = $versionId;
+                        $entry['sha256'] = $sha256;
+                        $entry['expectedRevision'] = $versionId . ':' . $sha256;
+                    }
+                }
+            }
+            $summary[$entry['status']]++;
+            $entries[] = $entry;
+        }
+        // The workspace grant is checked again after the storage work, and the file-level
+        // download grant of every ok entry once more at the end; confirm() revalidates everything.
+        $role = $this->access->requireFinancialCapability($spaceId, 'evidence.link');
+        foreach ($entries as $k => $entry) {
+            if ($entry['status'] !== 'ok') {
+                continue;
+            }
+            $node = $this->file($uid, $entry['fileId']);
+            $status = $node === null ? 'missing' : ($this->downloadGrant($node) === null ? 'unavailable' : null);
+            if ($status !== null) {
+                $entries[$k]['status'] = $status;
+                $entries[$k]['versionId'] = null;
+                $entries[$k]['sha256'] = null;
+                $entries[$k]['expectedRevision'] = null;
+                $summary['ok']--;
+                $summary[$status]++;
+            }
+        }
+        return ['contractVersion' => EvidenceReference::CONTRACT_VERSION, 'spaceId' => $spaceId,
+            'workspaceRevision' => $this->workspaceRevision($spaceId, $role),
+            'summary' => $summary, 'entries' => $entries];
+    }
+
+    /**
+     * Confirm exact accepted links of a previewed batch. Everything is revalidated before the
+     * first write: the workspace revision (scope and role), native access to each file and the
+     * expected version and hash; any stale or missing item refuses the whole batch with a typed
+     * error and writes nothing. Each accepted pair then goes through link() itself.
+     *
+     * @param mixed $items list of {fileId, subjectType, subjectId, expectedRevision}
+     * @return array<string,mixed>
+     */
+    public function confirm(int $spaceId, string $workspaceRevision, mixed $items): array {
+        $role = $this->access->requireFinancialCapability($spaceId, 'evidence.link');
+        $uid = $this->access->uid();
+        if (!hash_equals($this->workspaceRevision($spaceId, $role), $workspaceRevision)) {
+            throw new DomainException('evidence_stale_workspace');
+        }
+        $list = $this->bulkItems($items, true);
+        $seen = [];
+        foreach ($list as $item) {
+            if (isset($seen[$item['fileId']])) {
+                throw new DomainException('evidence_ambiguous_selection');
+            }
+            $seen[$item['fileId']] = true;
+        }
+        foreach ($list as $item) {
+            $node = $this->file($uid, $item['fileId']);
+            if ($node === null) {
+                throw new DomainException('file_not_found');
+            }
+            // Read-only observation (no native version listing, which can write metadata).
+            [$versionId, $sha256] = $this->observe($uid, $node, false, false);
+            // The live download grant is part of the all-or-nothing stage, as in preview():
+            // a file whose grant was lost since the preview refuses the whole batch.
+            if ($versionId !== null && $this->downloadGrant($node) === null) {
+                throw new DomainException('file_not_found');
+            }
+            if ($versionId === null || $sha256 === null) {
+                // Same mapping as link(): an unreadable object is a missing file, an
+                // oversized one is reported as such; neither is a stale revision.
+                throw new DomainException($this->overLimit ? 'evidence_too_large' : 'file_not_found');
+            }
+            if (!$this->revisionMatches($versionId, $sha256, (string)$item['expectedRevision'])) {
+                throw new DomainException('evidence_stale_revision');
+            }
+        }
+        // Scope is revalidated after the storage work: the role (and so the revision the caller
+        // approved) must be unchanged before anything is written.
+        $roleNow = $this->access->requireFinancialCapability($spaceId, 'evidence.link');
+        if (!hash_equals($this->workspaceRevision($spaceId, $roleNow), $workspaceRevision)) {
+            throw new DomainException('evidence_stale_workspace');
+        }
+        // Two stages: everything above refuses the whole batch with nothing written. From here
+        // each item commits on its own, so a failure after the first write is reported per item
+        // ('refused') and earlier links remain; no compensation is attempted. A retry is
+        // idempotent: an item already linked at the same subject, file, version and hash is
+        // returned as linked without writing a second active reference.
+        $results = [];
+        $wrote = false;
+        foreach ($list as $item) {
+            $head = ['fileId' => $item['fileId'], 'subjectType' => $item['subjectType'],
+                'subjectId' => $item['subjectId']];
+            try {
+                $existing = $this->activeOriginal($spaceId, $item['subjectType'], $item['subjectId'],
+                    $item['fileId'], (string)$item['expectedRevision']);
+                if ($existing !== null && $this->liveBaseChanged($uid, $item['fileId'], (string)$item['expectedRevision'])) {
+                    // The file moved since approval: never report an old row as linked; link()
+                    // observes the live file and refuses with evidence_stale_revision.
+                    $existing = null;
+                }
+                if ($existing !== null) {
+                    $evidence = $this->existingView($existing, $uid);
+                    try {
+                        // The workspace grant is re-checked after the storage work, as in link().
+                        $this->access->requireFinancialCapability($spaceId, 'evidence.link');
+                    } catch (\Throwable) {
+                        $evidence = $this->redacted($existing, EvidenceReference::UNAVAILABLE);
+                    }
+                } else {
+                    $this->linkInserted = false;
+                    $evidence = $this->link($spaceId, $item['fileId'], $item['subjectType'],
+                        $item['subjectId'], EvidenceReference::ORIGINAL, null, $item['expectedRevision'], $workspaceRevision);
+                    // The write signal comes from link(): a duplicate reused under the lock wrote nothing.
+                    $wrote = $wrote || $this->linkInserted;
+                }
+                // Linked items carry only the reference; refused items carry only the error code,
+                // so the published schema needs no null-only field.
+                $results[] = $head + ['result' => 'linked', 'evidence' => $evidence];
+            } catch (\Throwable $e) {
+                // An overlapping confirmation may have committed this exact pair meanwhile: a fresh
+                // committed read (outside any transaction) reports it as linked, never as refused.
+                // A pre-write stale refusal is never recovered: the file changed after approval.
+                $stale = $e instanceof DomainException && $e->getMessage() === 'evidence_stale_revision';
+                $committed = $stale ? null : $this->committedOriginal($spaceId, $item, $uid);
+                if ($committed !== null) {
+                    $results[] = $head + ['result' => 'linked', 'evidence' => $committed];
+                } elseif (!$wrote) {
+                    // A failure (typed or infrastructure) before the first insert keeps the batch
+                    // all-or-nothing: nothing was written, so the whole batch fails.
+                    throw $e;
+                } elseif ($e instanceof DomainException) {
+                    $results[] = $head + ['result' => 'refused', 'error' => $e->getMessage()];
+                } else {
+                    // An unexpected failure of one item must not hide the items already committed.
+                    $results[] = $head + ['result' => 'refused', 'error' => 'evidence_link_failed'];
+                }
+            }
+        }
+        return ['contractVersion' => EvidenceReference::CONTRACT_VERSION, 'spaceId' => $spaceId,
+            'results' => $results];
+    }
+
+    /** True when the live file resolves and its base identity differs from the approved one. */
+    private function liveBaseChanged(string $uid, int $fileId, string $expectedRevision): bool {
+        $pos = strpos($expectedRevision, ':');
+        if ($pos === false) {
+            return true;
+        }
+        try {
+            $node = $this->file($uid, $fileId, false);
+            if ($node === null) {
+                return false; // unresolvable: the existing view is redacted as unavailable
+            }
+            // The approved token carries the observation's content/generation tag; compare only
+            // the metadata identity, as link() does under the lock.
+            return !hash_equals(
+                preg_replace('/-h[0-9a-f]{16}(-g[0-9a-f]{16})?$/D', '', $this->baseVersion(substr($expectedRevision, 0, $pos))) ?? '',
+                $this->baseVersion($this->versionOf($uid, $node, false)));
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
+    /**
+     * Fresh committed lookup of the exact approved pair after a failed link(); null when absent
+     * or when anything fails, so the original error is then reported unchanged.
+     *
+     * @param array<string,mixed> $item
+     * @return array<string,mixed>|null
+     */
+    private function committedOriginal(int $spaceId, array $item, string $uid): ?array {
+        try {
+            $existing = $this->activeOriginal($spaceId, $item['subjectType'], $item['subjectId'],
+                $item['fileId'], (string)$item['expectedRevision']);
+            if ($existing === null) {
+                return null;
+            }
+            $evidence = $this->existingView($existing, $uid);
+            try {
+                $this->access->requireFinancialCapability($spaceId, 'evidence.link');
+            } catch (\Throwable) {
+                $evidence = $this->redacted($existing, EvidenceReference::UNAVAILABLE);
+            }
+            return $evidence;
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    /**
+     * The approved revision is the version identity without the provenance-only "-rN" suffix
+     * plus the exact SHA-256; a changed content hash or base identity never matches.
+     */
+    private function revisionMatches(string $versionId, string $sha256, string $expected): bool {
+        $pos = strpos($expected, ':');
+        if ($pos === false) {
+            return false;
+        }
+        return hash_equals($this->baseVersion(substr($expected, 0, $pos)), $this->baseVersion($versionId))
+            && hash_equals(substr($expected, $pos + 1), $sha256);
+    }
+
+    /**
+     * Active original already linked at exactly this subject, file, base version and hash.
+     *
+     * @return array<string,mixed>|null
+     */
+    private function activeOriginal(int $spaceId, string $subjectType, string $subjectId,
+        int $fileId, string $expectedRevision): ?array {
+        $pos = strpos($expectedRevision, ':');
+        if ($pos === false) {
+            return null;
+        }
+        $base = $this->baseVersion(substr($expectedRevision, 0, $pos));
+        $sha = substr($expectedRevision, $pos + 1);
+        $q = $this->db->getQueryBuilder();
+        $q->select('*')->from('lf_evidence')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('subject_type', $q->createNamedParameter($subjectType)))
+            ->andWhere($q->expr()->eq('subject_id', $q->createNamedParameter($subjectId)))
+            ->andWhere($q->expr()->eq('file_id', $q->createNamedParameter($fileId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('sha256', $q->createNamedParameter($sha)))
+            ->andWhere($q->expr()->eq('kind', $q->createNamedParameter(EvidenceReference::ORIGINAL)))
+            ->andWhere($q->expr()->eq('state', $q->createNamedParameter('active')))
+            // The base-version filter is applied before the limit; the exact match is confirmed in PHP.
+            ->andWhere($q->expr()->orX(
+                $q->expr()->eq('version_id', $q->createNamedParameter($base)),
+                $q->expr()->like('version_id', $q->createNamedParameter(
+                    $this->db->escapeLikeParameter($base) . '-r%'))))
+            ->orderBy('id', 'ASC')->setMaxResults(50);
+        // Keyset windows are scanned until an exact match is found or the query is exhausted, so
+        // case-variant rows can never hide the existing exact original (no duplicate on replay).
+        while (true) {
+            $window = $q->executeQuery()->fetchAllAssociative();
+            foreach ($window as $row) {
+                // Subject tokens are case-sensitive; a case-insensitive collation must not match a variant.
+                if ((string)$row['subject_type'] !== $subjectType || (string)$row['subject_id'] !== $subjectId
+                    || (string)$row['sha256'] !== $sha) {
+                    continue;
+                }
+                if (hash_equals($base, $this->baseVersion((string)$row['version_id']))) {
+                    return $row;
+                }
+            }
+            if (count($window) < 50) {
+                return null;
+            }
+            $q->andWhere($q->expr()->gt('id', $q->createNamedParameter((int)end($window)['id'], IQueryBuilder::PARAM_INT)));
+        }
+    }
+
+    /**
+     * View of an already committed reference, with the same disclosure rule as read().
+     *
+     * @param array<string,mixed> $row
+     * @return array<string,mixed>
+     */
+    private function existingView(array $row, string $uid): array {
+        try {
+            [$status, , $accessible, $state] = $this->resolve($row, $uid, null, null, false);
+        } catch (\Throwable) {
+            return $this->redacted($row, EvidenceReference::UNAVAILABLE);
+        }
+        $row['state'] = $state;
+        // Same rule as listForSubject(): a live read and download grant is also required, since a
+        // cached mount object can outlive a deleted share within one request.
+        return $accessible && $state === 'active' && $this->disclosable($uid, (int)$row['file_id'])
+            ? $this->view($row, $status)
+            : $this->redacted($row, EvidenceReference::UNAVAILABLE);
+    }
+
+    /**
+     * Read the active and revoked references of one subject (evidence.read). Each entry has the
+     * same disclosure rule as read(): without native access to the file only the redacted core
+     * is returned. Bounded to 50 references; never content.
+     *
+     * @return array<string,mixed>
+     */
+    public function listForSubject(int $spaceId, ?string $subjectType, ?string $subjectId,
+        ?int $limit = null, ?int $beforeId = null): array {
+        $this->access->requireFinancialCapability($spaceId, 'evidence.read');
+        $uid = $this->access->uid();
+        $this->assertSubjectPair($subjectType, $subjectId);
+        if ($subjectType === null || $subjectId === null) {
+            throw new DomainException('invalid_evidence_reference');
+        }
+        $limit ??= 50;
+        if ($limit < 1 || $limit > 50 || ($beforeId !== null && $beforeId < 1)) {
+            throw new DomainException('invalid_evidence_reference');
+        }
+        // A journal also lists the references made while it was a pending bank statement.
+        $subjectIds = [$subjectId, ...$this->matchedStatementSubjects($spaceId, $subjectType, $subjectId)];
+        // Newest first, keyset-paged: a later page never overlaps and a new reference is on page one.
+        $q = $this->db->getQueryBuilder();
+        $q->select('*')->from('lf_evidence')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('subject_type', $q->createNamedParameter($subjectType)))
+            ->andWhere($q->expr()->in('subject_id',
+                $q->createNamedParameter($subjectIds, IQueryBuilder::PARAM_STR_ARRAY)));
+        if ($beforeId !== null) {
+            $q->andWhere($q->expr()->lt('id', $q->createNamedParameter($beforeId, IQueryBuilder::PARAM_INT)));
+        }
+        // Case-variant subjects (case-insensitive collations) are skipped strictly in PHP, so the
+        // keyset windows are scanned until limit + 1 exact matches exist or the query is exhausted.
+        $q->orderBy('id', 'DESC')->setMaxResults($limit + 1 + 50);
+        $out = [];
+        $first = null;
+        $lastId = null;
+        $hasMore = false;
+        $exact = [];
+        while (true) {
+            $window = $q->executeQuery()->fetchAllAssociative();
+            foreach ($window as $row) {
+                if ((string)$row['subject_type'] === $subjectType
+                    && in_array((string)$row['subject_id'], $subjectIds, true)) {
+                    $exact[] = $row;
+                    if (count($exact) > $limit) {
+                        break 2;
+                    }
+                }
+            }
+            if (count($window) < $limit + 1 + 50) {
+                break;
+            }
+            $q->andWhere($q->expr()->lt('id', $q->createNamedParameter((int)end($window)['id'], IQueryBuilder::PARAM_INT)));
+        }
+        $page = array_slice($exact, 0, $limit);
+        // Current state of the page's references, read once just before disclosure: a reference
+        // revoked after the page query is redacted.
+        $current = [];
+        if ($page !== []) {
+            $s = $this->db->getQueryBuilder();
+            $s->select('id', 'state')->from('lf_evidence')
+                ->where($s->expr()->eq('space_id', $s->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($s->expr()->in('id', $s->createNamedParameter(
+                    array_map(static fn(array $r): int => (int)$r['id'], $page), IQueryBuilder::PARAM_INT_ARRAY)));
+            foreach ($s->executeQuery()->fetchAllAssociative() as $r) {
+                $current[(int)$r['id']] = (string)$r['state'];
+            }
+        }
+        foreach ($exact as $row) {
+            if (count($out) >= $limit) {
+                $hasMore = true;
+                break;
+            }
+            $first ??= $row;
+            $lastId = (int)$row['id'];
+            $row['state'] = $current[(int)$row['id']] ?? 'revoked';
+            // Same disclosure predicate as read(): the node resolves with the download rule and
+            // a live effective download grant must exist (enumeration is safe, no row lock here).
+            $out[] = $row['state'] === 'active' && $this->disclosable($uid, (int)$row['file_id'])
+                ? $this->view($row, 'unverified')
+                : $this->redacted($row, EvidenceReference::UNAVAILABLE);
+        }
+        // The grant is checked again after the storage work, as in read().
+        $this->access->requireFinancialCapability($spaceId, 'evidence.read');
+        if ($first !== null) {
+            // One audit record per listing, not per row.
+            $this->audit($spaceId, $first, 'evidence.read');
+        }
+        return ['contractVersion' => EvidenceReference::CONTRACT_VERSION, 'spaceId' => $spaceId,
+            'evidence' => $out, 'hasMore' => $hasMore, 'nextCursor' => $hasMore ? $lastId : null];
+    }
+
+    /**
+     * Statement subjects ("statement:<id>") of bank transactions matched to the journal subject
+     * "journal:<id>" of this workspace; read-only, empty for any other subject.
+     *
+     * @return list<string>
+     */
+    private function matchedStatementSubjects(int $spaceId, string $subjectType, string $subjectId): array {
+        if ($subjectType !== 'movement' || preg_match('/^journal:([1-9][0-9]{0,17})$/D', $subjectId, $m) !== 1) {
+            return [];
+        }
+        $s = $this->db->getQueryBuilder();
+        $s->select('id')->from('lfb_transactions')
+            ->where($s->expr()->eq('space_id', $s->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($s->expr()->eq('matched_journal_id', $s->createNamedParameter((int)$m[1], IQueryBuilder::PARAM_INT)))
+            ->setMaxResults(20);
+        return array_map(static fn(array $r): string => 'statement:' . (int)$r['id'],
+            $s->executeQuery()->fetchAllAssociative());
+    }
+
+    /**
+     * Workspace scope token: it changes when the workspace or the actor's role in it changes,
+     * so a confirmation prepared under another scope is refused. No persistence is involved.
+     */
+    private function workspaceRevision(int $spaceId, string $role): string {
+        return 'w' . substr(hash('sha256', $spaceId . '|' . $role), 0, 24);
+    }
+
+    /**
+     * @return list<array{fileId:int,subjectType:string,subjectId:string,expectedRevision:?string}>
+     */
+    private function bulkItems(mixed $items, bool $withRevision): array {
+        if (!is_array($items) || $items === [] || count($items) > 50 || !array_is_list($items)) {
+            throw new DomainException('invalid_evidence_reference');
+        }
+        $keys = ['fileId', 'subjectType', 'subjectId'];
+        if ($withRevision) {
+            $keys[] = 'expectedRevision';
+        }
+        $out = [];
+        foreach ($items as $item) {
+            // Exact integral JSON numbers (7.0, 7e0) are the same ID as 7; a float beyond 2^53
+            // may already be rounded by the decoder, so it is never cast.
+            if (is_array($item) && is_float($item['fileId'] ?? null)
+                && is_finite($item['fileId']) && floor($item['fileId']) === $item['fileId']
+                && abs($item['fileId']) <= 9007199254740992.0 && $item['fileId'] <= PHP_INT_MAX) {
+                $item['fileId'] = (int)$item['fileId'];
+            }
+            if (!is_array($item) || array_diff(array_keys($item), $keys) !== []
+                || !is_int($item['fileId'] ?? null) || $item['fileId'] < 1
+                || !is_string($item['subjectType'] ?? null) || !is_string($item['subjectId'] ?? null)
+                || preg_match(self::TOKEN, $item['subjectType']) !== 1
+                || preg_match(self::TOKEN, $item['subjectId']) !== 1) {
+                throw new DomainException('invalid_evidence_reference');
+            }
+            $revision = null;
+            if ($withRevision) {
+                $revision = $item['expectedRevision'] ?? null;
+                if (!is_string($revision)
+                    || preg_match('/^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}:[0-9a-f]{64}$/D', $revision) !== 1) {
+                    throw new DomainException('invalid_evidence_reference');
+                }
+            }
+            $out[] = ['fileId' => $item['fileId'], 'subjectType' => $item['subjectType'],
+                'subjectId' => $item['subjectId'], 'expectedRevision' => $revision];
+        }
+        return $out;
     }
 
     /**
@@ -566,6 +1092,12 @@ final class EvidenceService {
             // Fail closed and generic; never reveal why the node is unavailable.
         }
         return null;
+    }
+
+    /** Whether the actor holds a live native read and download grant for the file. */
+    private function disclosable(string $uid, int $fileId): bool {
+        $node = $this->file($uid, $fileId, true);
+        return $node !== null && $this->liveReadable($node) && $this->downloadGrant($node) !== null;
     }
 
     /**

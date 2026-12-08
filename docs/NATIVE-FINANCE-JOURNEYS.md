@@ -221,6 +221,53 @@ and data ownership. A group admin does not become a financial owner.
 Revocation, suspension and stale policy must cause a server denial on the
 next request; reload canonical state rather than retaining stale controls.
 
+### E. Evidence files on a movement
+
+```text
+Movimentações row  [Evidence files]
+  Dialog: Evidence files
+    Selected record: <movement description>
+    Note: selecting a file grants no financial or download permission
+    [Choose files from Files]      (native Nextcloud Files picker)
+    Preview table: file ID | status | version and SHA-256
+      Ready to link | Not found or not accessible | Ambiguous | Unavailable
+    [Cancel] [Link N accepted file(s)]
+    Linked table: file ID | version and SHA-256 | Original/Derived | Status
+      [Check status] [Revoke link]
+```
+
+The native Files picker returns file IDs; matching never uses names. The
+server previews each pair (`POST /evidence/preview`) and the actor confirms only
+the accepted entries (`POST /evidence/confirm`), which revalidates the workspace
+scope, native file access and the exact version and SHA-256 before linking.
+Confirmation has two stages. A change found during that pre-write revalidation
+(changed file, changed workspace scope or lost permission) refuses the whole
+batch with a typed error, writes nothing and asks for a new review. Once
+writing starts, each item commits on its own: a failure after the first write is
+shown per item as refused, earlier links remain, and the panel offers a new
+review of the refused files. Repeating a confirmation never duplicates a link:
+an item already linked at the same record, file, version and SHA-256 is returned
+as linked, but only while the retry still passes the current pre-write
+revalidation. If the file changed after a first confirmation whose response was
+lost, the retry returns 409 `evidence_stale_revision` while the original
+reference stays saved; open the record's saved references and inspect them
+before retrying. Reopening a record lists its saved references from the
+server, so they can be checked or revoked later. Unavailable, revoked and
+denied states show no file name, path, link or bytes; the recorded original
+hash never changes when the file is later modified.
+
+Safe evidence linking: link only files you are authorized to use for the
+record; a share link or file ID alone is not permission; check the version and
+SHA-256 shown before confirming; after a file is replaced, link the new version
+explicitly instead of expecting the old reference to follow it.
+
+Auditors can open the dialog to inspect saved references but do not get the file
+picker. While a preview or confirmation is running the dialog stays open.
+Evidence linked to a pending bank statement stays on the statement subject;
+after the statement is matched, the subject list of the resulting journal also
+returns those statement references, so they can still be inspected, checked and
+revoked from the journal row.
+
 ## State and accessibility acceptance matrix for implementation
 
 | State | Required interaction |

@@ -1149,7 +1149,7 @@ namespace OCA\LibreFinance;
  *     kind: 'original'|'derivative',
  *     derivativeId: ?string,
  *     state: 'active',
- *     status: 'available'|'unavailable',
+ *     status: 'available'|'unavailable'|'unverified',
  *     createdBy: string,
  *     createdAt: int,
  * }
@@ -1168,6 +1168,77 @@ namespace OCA\LibreFinance;
  *     evidenceId: string,
  *     state: 'revoked',
  *     status: 'unavailable',
+ * }
+ *
+ * @psalm-type LibreFinanceEvidencePreviewItem = array{
+ *     fileId: int,
+ *     subjectType: string,
+ *     subjectId: string,
+ * }
+ *
+ * @psalm-type LibreFinanceEvidenceConfirmItem = array{
+ *     fileId: int,
+ *     subjectType: string,
+ *     subjectId: string,
+ *     expectedRevision: string,
+ * }
+ *
+ * @psalm-type LibreFinanceEvidencePreviewEntry = array{
+ *     index: int,
+ *     fileId: int,
+ *     subjectType: string,
+ *     subjectId: string,
+ *     status: 'ok'|'missing'|'ambiguous'|'unavailable',
+ *     versionId: ?string,
+ *     sha256: ?string,
+ *     expectedRevision: ?string,
+ * }
+ *
+ * @psalm-type LibreFinanceEvidencePreviewSummary = array{
+ *     ok: int,
+ *     missing: int,
+ *     ambiguous: int,
+ *     unavailable: int,
+ * }
+ *
+ * @psalm-type LibreFinanceEvidencePreview = array{
+ *     contractVersion: int,
+ *     spaceId: int,
+ *     workspaceRevision: string,
+ *     summary: LibreFinanceEvidencePreviewSummary,
+ *     entries: list<LibreFinanceEvidencePreviewEntry>,
+ * }
+ *
+ * @psalm-type LibreFinanceEvidenceConfirmLinked = array{
+ *     fileId: int,
+ *     subjectType: string,
+ *     subjectId: string,
+ *     result: 'linked',
+ *     evidence: LibreFinanceEvidence|LibreFinanceEvidenceRedacted,
+ * }
+ *
+ * @psalm-type LibreFinanceEvidenceConfirmRefused = array{
+ *     fileId: int,
+ *     subjectType: string,
+ *     subjectId: string,
+ *     result: 'refused',
+ *     error: string,
+ * }
+ *
+ * @psalm-type LibreFinanceEvidenceConfirmResult = LibreFinanceEvidenceConfirmLinked|LibreFinanceEvidenceConfirmRefused
+ *
+ * @psalm-type LibreFinanceEvidenceList = array{
+ *     contractVersion: int,
+ *     spaceId: int,
+ *     evidence: list<LibreFinanceEvidence|LibreFinanceEvidenceRedacted>,
+ *     hasMore: bool,
+ *     nextCursor: ?int,
+ * }
+ *
+ * @psalm-type LibreFinanceEvidenceConfirm = array{
+ *     contractVersion: int,
+ *     spaceId: int,
+ *     results: list<LibreFinanceEvidenceConfirmResult>,
  * }
  *
  * @psalm-type LibreFinanceBankAccountLogo = array{

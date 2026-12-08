@@ -37,6 +37,11 @@ use OCP\IRequest;
  * @psalm-import-type LibreFinanceEvidence from ResponseDefinitions
  * @psalm-import-type LibreFinanceEvidenceRevoked from ResponseDefinitions
  * @psalm-import-type LibreFinanceEvidenceRedacted from ResponseDefinitions
+ * @psalm-import-type LibreFinanceEvidencePreviewItem from ResponseDefinitions
+ * @psalm-import-type LibreFinanceEvidenceConfirmItem from ResponseDefinitions
+ * @psalm-import-type LibreFinanceEvidencePreview from ResponseDefinitions
+ * @psalm-import-type LibreFinanceEvidenceConfirm from ResponseDefinitions
+ * @psalm-import-type LibreFinanceEvidenceList from ResponseDefinitions
  */
 final class EvidenceController extends ApiController {
     public function __construct(string $appName, IRequest $request,
@@ -144,6 +149,118 @@ final class EvidenceController extends ApiController {
         // A missing subject is rejected by the service as an empty token.
         return $this->run(fn(): array => $this->evidence->link($spaceId, (int)$raw,
             $subjectType ?? '', $subjectId ?? '', $kind, $derivativeId), Http::STATUS_CREATED);
+    }
+
+    /**
+     * Preview a bulk link of explicit file IDs without writing anything
+     *
+     * @param int $spaceId Workspace identifier
+     * @param non-empty-list<LibreFinanceEvidencePreviewItem> $items One to 50 explicit pairs of a Nextcloud file ID and a subject; matching never uses file names
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceEvidencePreview, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED, LibreFinanceFrameworkMessage|LibreFinanceError, array{}>|JSONResponse<Http::STATUS_FORBIDDEN, LibreFinanceFrameworkMessage|LibreFinanceError, array{}>|JSONResponse<Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Each entry is ok, missing, ambiguous or unavailable, with the expected-revision token (version and SHA-256) of an ok entry and the workspace revision; no file name, path or content is ever returned
+     * 401: Authentication required; for JSON clients an unauthenticated request is rejected by the Nextcloud security middleware before the action runs, with the framework's JSON `message` rather than the LibreFinanceError `error` field. An unauthenticated HTML client (Accept: text/html) is redirected to login instead
+     * 403: Capability evidence.link denied
+     * 404: Workspace not found
+     * 422: Invalid request
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'POST', url: '/api/evidence/v1/spaces/{spaceId}/evidence/preview')]
+    public function preview($spaceId, $items): JSONResponse {
+        if (($bad = $this->malformedSpace($spaceId)) !== null) {
+            return $bad;
+        }
+        return $this->run(fn(): array => $this->evidence->preview($spaceId, $this->bulkInput('items', $items)));
+    }
+
+    /**
+     * Confirm the exact accepted links of a previewed bulk request
+     *
+     * @param int $spaceId Workspace identifier
+     * @param string $workspaceRevision Workspace revision returned by the preview
+     * @param non-empty-list<LibreFinanceEvidenceConfirmItem> $items One to 50 accepted pairs with the expected-revision token of the preview
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceEvidenceConfirm, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED, LibreFinanceFrameworkMessage|LibreFinanceError, array{}>|JSONResponse<Http::STATUS_FORBIDDEN, LibreFinanceFrameworkMessage|LibreFinanceError, array{}>|JSONResponse<Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Per-item result; each accepted pair is reported as linked or refused (for example evidence_link_failed); links committed earlier in the batch stay committed, and an exact replay returns linked without a second write only while it still passes the current preflight (a file changed since the first confirmation gives 409 evidence_stale_revision; list the saved references to learn whether a lost first response committed)
+     * 401: Authentication required; for JSON clients an unauthenticated request is rejected by the Nextcloud security middleware before the action runs, with the framework's JSON `message` rather than the LibreFinanceError `error` field. An unauthenticated HTML client (Accept: text/html) is redirected to login instead
+     * 403: Capability evidence.link denied
+     * 404: Workspace or a file not found or not readable; nothing was linked
+     * 409: Stale workspace revision or changed file version (evidence_stale_workspace, evidence_stale_revision), including a change detected before the first write; nothing was linked
+     * 422: Invalid request or ambiguous selection
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'POST', url: '/api/evidence/v1/spaces/{spaceId}/evidence/confirm')]
+    public function confirm($spaceId, $workspaceRevision, $items): JSONResponse {
+        if (($bad = $this->malformedSpace($spaceId)) !== null) {
+            return $bad;
+        }
+        // A JSON body supplies both required fields itself: the revision is never taken from the
+        // query or the merged parameters when the body omits it.
+        if (!$this->isJsonBody()) {
+            // JSON-only contract: refused before any revision comparison, so the code never
+            // depends on the submitted revision.
+            return $this->failure(new DomainException('invalid_evidence_reference'));
+        }
+        $decoded = $this->strictJsonBody();
+        $workspaceRevision = is_array($decoded) ? ($decoded['workspaceRevision'] ?? null) : null;
+        if (!is_string($workspaceRevision)) {
+            return $this->failure(new DomainException('invalid_request'));
+        }
+        return $this->run(fn(): array => $this->evidence->confirm($spaceId, $workspaceRevision,
+            $this->bulkInput('items', $items)));
+    }
+
+    /**
+     * List the evidence references of one explicit subject
+     *
+     * @param int $spaceId Workspace identifier
+     * @param string $subjectType Subject type (required, with subjectId)
+     * @param string $subjectId Subject identifier (required, with subjectType)
+     * @param int<1, 50>|null $limit Page size, 1 to 50 (default 50)
+     * @param int|null $beforeId Cursor: the nextCursor of the previous page; the list is newest first
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceEvidenceList, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED, LibreFinanceFrameworkMessage|LibreFinanceError, array{}>|JSONResponse<Http::STATUS_FORBIDDEN, LibreFinanceFrameworkMessage|LibreFinanceError, array{}>|JSONResponse<Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: One page (at most 50, newest first) of the subject's references with hasMore and nextCursor; each entry is the stored metadata only with native access to the file and an active reference (status unverified: no content is hashed here, use the single read for the exact status), otherwise the redacted core; never content
+     * 401: Authentication required; for JSON clients an unauthenticated request is rejected by the Nextcloud security middleware before the action runs, with the framework's JSON `message` rather than the LibreFinanceError `error` field. An unauthenticated HTML client (Accept: text/html) is redirected to login instead
+     * 403: Capability evidence.read denied
+     * 404: Workspace not found
+     * 422: Invalid request or missing subject
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'GET', url: '/api/evidence/v1/spaces/{spaceId}/evidence')]
+    public function index($spaceId, $subjectType, $subjectId, $limit = null, $beforeId = null): JSONResponse {
+        if (($bad = $this->malformedSpace($spaceId)) !== null) {
+            return $bad;
+        }
+        try {
+            [$subjectType, $subjectId] = $this->subjectPair();
+        } catch (DomainException $e) {
+            return $this->failure($e);
+        }
+        // Paging parameters come from the query only, as canonical decimal integers.
+        try {
+            $pageSize = $this->pagingValue('limit');
+            $cursor = $this->pagingValue('beforeId');
+        } catch (DomainException $e) {
+            return $this->failure($e);
+        }
+        return $this->run(fn(): array => $this->evidence->listForSubject($spaceId, $subjectType, $subjectId,
+            $pageSize, $cursor));
+    }
+
+    /** A paging query value (raw query only): absent is null; otherwise a canonical positive decimal integer. */
+    private function pagingValue(string $name): ?int {
+        $raw = $this->queryValues([$name])[$name] ?? null;
+        if ($raw === null) {
+            return null;
+        }
+        if (preg_match('/^[1-9][0-9]{0,17}$/D', $raw) !== 1) {
+            throw new DomainException('invalid_evidence_reference');
+        }
+        return (int)$raw;
     }
 
     /**
@@ -274,12 +391,22 @@ final class EvidenceController extends ApiController {
      * @return array{0:?string,1:?string}
      */
     private function subjectPair(): array {
-        // The filters come from the raw query string only: the merged request parameters also
-        // carry a body, which must not supply or complete a GET filter pair.
-        // The two names are extracted directly instead of with parse_str(), which silently
-        // drops parameters beyond max_input_vars: a truncated query must never make supplied
-        // filters look omitted. The last occurrence wins, as in PHP; a bracketed name (an
-        // array) is invalid.
+        $found = $this->queryValues(['subjectType', 'subjectId']);
+        return [$found['subjectType'] ?? null, $found['subjectId'] ?? null];
+    }
+
+    /**
+     * Values of the named parameters read from the raw query string only: the merged request
+     * parameters also carry a JSON or form body, which must not supply or override a GET filter
+     * or paging value. The names are extracted directly instead of with parse_str(), which
+     * silently drops parameters beyond max_input_vars: a truncated query must never make
+     * supplied values look omitted. The last occurrence wins, as in PHP; a bracketed name
+     * (an array) is invalid.
+     *
+     * @param list<string> $names
+     * @return array<string,string>
+     */
+    private function queryValues(array $names): array {
         $found = [];
         foreach (explode('&', (string)($this->request->server['QUERY_STRING'] ?? '')) as $part) {
             if ($part === '') {
@@ -288,7 +415,7 @@ final class EvidenceController extends ApiController {
             $eq = strpos($part, '=');
             $key = urldecode($eq === false ? $part : substr($part, 0, $eq));
             $value = $eq === false ? '' : urldecode(substr($part, $eq + 1));
-            foreach (['subjectType', 'subjectId'] as $name) {
+            foreach ($names as $name) {
                 if ($key === $name) {
                     $found[$name] = $value;
                 } elseif (str_starts_with($key, $name . '[')) {
@@ -296,7 +423,7 @@ final class EvidenceController extends ApiController {
                 }
             }
         }
-        return [$found['subjectType'] ?? null, $found['subjectId'] ?? null];
+        return $found;
     }
 
     /**
@@ -369,9 +496,16 @@ final class EvidenceController extends ApiController {
     /** Pure parser behind literalFileId(): the exact fileId of a raw JSON body, or null. */
     private function parseFileIdLiteral(string $body): ?int {
         $m = $this->topLevelNumberLiteral($body, 'fileId');
-        if ($m === null) {
-            return null;
-        }
+        return $m === null ? null : $this->exactIntegerFromParts($m);
+    }
+
+    /**
+     * Exact integer denoted by the parts of a JSON number literal
+     * (sign, integer digits, fraction digits, exponent), or null.
+     *
+     * @param array<int,string> $m
+     */
+    private function exactIntegerFromParts(array $m): ?int {
         // Trailing fractional zeros do not change the value, so they are normalized away
         // before the size bounds apply (7.000000000000000000000 is exactly 7).
         $fraction = rtrim($m[3] ?? '', '0');
@@ -527,6 +661,93 @@ final class EvidenceController extends ApiController {
         }
     }
 
+    /**
+     * Bulk members of a JSON body: a nested fileId written as an exact integral literal
+     * (7.0, 7e0) is the integer it denotes, by the same lossless policy as the single link.
+     * Any other non-integer literal (7.5, 7.00000000000000001, 1e400, 0.0) becomes -1, which
+     * the service rejects with 422 invalid_evidence_reference; a float is never cast.
+     */
+    private function normalizeBulkFileIds(string $body): string {
+        $len = strlen($body);
+        $out = '';
+        $i = 0;
+        $lastKey = null;
+        while ($i < $len) {
+            $c = $body[$i];
+            if ($c === '"') {
+                $start = $i++;
+                while ($i < $len && $body[$i] !== '"') {
+                    $i += $body[$i] === '\\' ? 2 : 1;
+                }
+                $i = min($i + 1, $len);
+                $token = substr($body, $start, $i - $start);
+                $out .= $token;
+                $j = $i;
+                while ($j < $len && strpos(" \t\r\n", $body[$j]) !== false) {
+                    $j++;
+                }
+                if (($body[$j] ?? '') === ':') {
+                    $decoded = json_decode($token);
+                    $lastKey = is_string($decoded) ? $decoded : null;
+                }
+                continue;
+            }
+            if (($c === '-' || ctype_digit($c))
+                && preg_match('/-?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?/A', $body, $n, 0, $i) === 1) {
+                $literal = $n[0];
+                $i += strlen($literal);
+                if ($lastKey === 'fileId' && strpbrk($literal, '.eE') !== false) {
+                    $exact = preg_match('/^(-?)([0-9]+)(?:\.([0-9]+))?(?:[eE]([+-]?[0-9]+))?$/D', $literal, $parts) === 1
+                        ? $this->exactIntegerFromParts($parts) : null;
+                    $out .= (string)($exact ?? -1);
+                } else {
+                    $out .= $literal;
+                }
+                continue;
+            }
+            $out .= $c;
+            $i++;
+        }
+        return $out;
+    }
+
+    /** The original request body decoded as strict JSON, or null when it is not valid JSON. */
+    private function strictJsonBody(): mixed {
+        return json_decode((string)file_get_contents('php://input'), true);
+    }
+
+    /** A bulk member read from the raw JSON body (so exact integral fileId literals work). */
+    private function bulkInput(string $name, mixed $fallback): mixed {
+        // JSON-only contract: form or query input cannot carry an exact integer fileId.
+        if (!$this->isJsonBody()) {
+            return null;
+        }
+        $original = (string)file_get_contents('php://input');
+        // One validity decision for preview and confirm: the original text must be strict JSON
+        // before the rewriter maps exact integral floats (07.0 is never made valid by rewriting).
+        if ($this->strictJsonBody() === null) {
+            return null;
+        }
+        $raw = $this->normalizeBulkFileIds($original);
+        $decoded = json_decode($raw, true);
+        // A JSON body is authoritative: a missing member is never filled from the query string.
+        if (!is_array($decoded) || !array_key_exists($name, $decoded)) {
+            return null;
+        }
+        // The contract is a JSON array: an object member (which associative decoding would turn
+        // into a PHP list) is refused as an invalid reference list.
+        $strict = json_decode($raw, false);
+        if ($strict === null) {
+            // Object-mode decoding is part of the same validity decision (e.g. a "\u0000k" key
+            // fails here but not associatively), so the shape check can never be skipped.
+            return null;
+        }
+        if (is_object($strict) && isset($strict->$name) && !is_array($strict->$name)) {
+            return 'invalid';
+        }
+        return $decoded[$name];
+    }
+
     private function stringOrNull(mixed $value): bool {
         return $value === null || is_string($value);
     }
@@ -546,12 +767,13 @@ final class EvidenceController extends ApiController {
             'authentication_required' => Http::STATUS_UNAUTHORIZED,
             'permission_denied' => Http::STATUS_FORBIDDEN,
             'space_not_found', 'evidence_not_found', 'file_not_found' => Http::STATUS_NOT_FOUND,
-            'evidence_unavailable' => Http::STATUS_CONFLICT,
+            'evidence_unavailable', 'evidence_stale_revision',
+            'evidence_stale_workspace' => Http::STATUS_CONFLICT,
             default => Http::STATUS_UNPROCESSABLE_ENTITY,
         };
         if ($status === Http::STATUS_UNPROCESSABLE_ENTITY
             && !in_array($code, ['invalid_evidence_reference', 'invalid_evidence_hash',
-                'invalid_evidence_kind', 'evidence_too_large'], true)) {
+                'invalid_evidence_kind', 'evidence_too_large', 'evidence_ambiguous_selection'], true)) {
             $code = 'invalid_request';
         }
         return new JSONResponse(['error' => $code], $status);
