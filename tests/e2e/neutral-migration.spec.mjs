@@ -118,7 +118,7 @@ test('neutral migration conflict review blocks apply and denial writes nothing',
   await expect(plan).toBeVisible()
   const review = page.getByRole('region', { name: 'Revisão de conflitos' })
   await expect(review).toBeVisible()
-  await expect(review).toContainText('n-1')
+  await expect(review).toContainText('neutral-' + tag)
   await expect(review).toContainText('name_collision')
   await expect(page.getByRole('alert').filter({ hasText: 'O plano de mapeamento não está pronto' })).toBeVisible()
   await expect(apply).toHaveCount(0)
@@ -176,7 +176,7 @@ test('neutral migration incomplete inventory never shows guessed zero counts', a
   await expect(unknown).not.toContainText(/\b0\b/)
   const observed = page.getByRole('row', { name: /contacts/ })
   await expect(observed).toContainText('3')
-  await expect(observed).toContainText('Lacuna de cobertura')
+  await expect(observed).toContainText('Divergência')
   await expect(page.getByText('Contagens coincidentes não demonstram igualdade', { exact: false })).toBeVisible()
   // The coverage audit is read-only: it never offers confirmation or apply.
   await expect(page.getByRole('button', { name: 'Importar lote validado' })).toHaveCount(0)
