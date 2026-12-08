@@ -272,6 +272,16 @@ quando a evidência histórica está indisponível. As três rotas respondem 403
 verifica o contrato e inclui uma verificação negativa de especificação
 desatualizada. A rota de inventário está em tests/ci/routes-expected.json.
 
+As seis rotas de conexão bancária (#332: `connections`, `connection`,
+`createConnection`, `pauseConnection`, `resumeConnection`, `revokeConnection`
+em `BankingController`) são descritas apenas por atributos e tipos de
+`ResponseDefinitions` (`LibreFinanceBankConnection*`); o extrator oficial gera
+os três artefatos. `native-pilot.mjs` exige `expectedVersion` nas ações,
+rejeita campos de credencial bruta no corpo de criação e inclui a verificação
+negativa de especificação desatualizada. Handoff público: o corpo aceita
+somente a referência `provedor/space-N/account-N`; a execução por um futuro
+worker usa um ator de serviço próprio (ver [módulos](MODULES.md)).
+
 Ver [MCP e IA](MCP-AI.md), [contratos HTTP](API.md) e
 [testes](TESTING.md). Uma especificação válida isoladamente não
 comprova autorização nem equivalência contábil. As suítes de integração,

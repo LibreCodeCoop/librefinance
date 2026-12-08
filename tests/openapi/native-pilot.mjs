@@ -154,7 +154,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       [method.toUpperCase() + ' ' + path.replace(/^\/index\.php/, ''), item[method]]))
     .filter(([key]) => bankKeys.has(key)))
   const keyOf = route => route.request + ' ' + route.path
-  assert.equal(routes.length, 28)
+  assert.equal(routes.length, 34)
   assert.deepEqual([...operations.keys()].sort(), routes.map(keyOf).sort())
   {
     const key = exportRoute.request + ' ' + exportRoute.path
@@ -178,6 +178,21 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   const contracts = {
     'librefinance.banking.providers': ['200', ['401', '403', '404', '422'], ['providers', 'automaticSyncEnabled'],
       [['spaceId', true]], null],
+    // Bank connection lifecycle (#332): secret references only, optimistic versions.
+    'librefinance.banking.connections': ['200', ['401', '403', '404', '422'], ['connections', 'nextAfterId'],
+      [['spaceId', true], ['afterId', false]], null],
+    'librefinance.banking.connection': ['200', ['401', '403', '404', '422'], ['connection', 'events', 'nextEventAfterId'],
+      [['spaceId', true], ['connectionId', true], ['afterEventId', false]], null],
+    'librefinance.banking.createconnection': ['201', ['401', '403', '404', '409', '422'],
+      ['id', 'spaceId', 'bankAccountId', 'providerId', 'appId', 'currency', 'credentialReference', 'status', 'version',
+        'createdBy', 'updatedBy', 'createdAt', 'updatedAt'],
+      [['spaceId', true]], [['bankAccountId', true], ['providerId', true], ['currency', true], ['credentialReference', true]]],
+    'librefinance.banking.pauseconnection': ['200', ['401', '403', '404', '409', '422'], ['id', 'status', 'version'],
+      [['spaceId', true], ['connectionId', true]], [['expectedVersion', true]]],
+    'librefinance.banking.resumeconnection': ['200', ['401', '403', '404', '409', '422'], ['id', 'status', 'version'],
+      [['spaceId', true], ['connectionId', true]], [['expectedVersion', true]]],
+    'librefinance.banking.revokeconnection': ['200', ['401', '403', '404', '409', '422'], ['id', 'status', 'version'],
+      [['spaceId', true], ['connectionId', true]], [['expectedVersion', true]]],
     'librefinance.banking.index': ['200', ['401', '403', '404', '422'], ['transactions', 'sources', 'nextAfterId'],
       [['spaceId', true], ['bankAccountId', false], ['status', false], ['afterId', false], ['from', false], ['through', false]], null],
     'librefinance.banking.transfers': ['200', ['401', '403', '404', '422'], ['transfers', 'nextAfterId', 'allTransfersReconciled'],
@@ -452,6 +467,30 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     }
     assert.equal(result.properties.certified.type, 'boolean')
   }
+  // Bank connections (#332): a specification generated before the optimistic
+  // version existed must be rejected.
+  const assertConnections = ops => {
+    for (const name of ['pause', 'resume', 'revoke']) {
+      const operation = ops.get('POST ' + base + 'connections/{connectionId}/' + name)
+      assert(operation, 'connection ' + name + ' route')
+      const body = operation.requestBody.content['application/json'].schema
+      assert(body.properties.expectedVersion && body.required.includes('expectedVersion'),
+        'connection ' + name + ' lacks expectedVersion')
+    }
+    const created = ops.get('POST ' + base + 'connections')
+    assert(created, 'connection create route')
+    const props = created.requestBody.content['application/json'].schema.properties
+    assert(props.credentialReference, 'connection create lacks credentialReference')
+    for (const forbidden of ['password', 'secret', 'token', 'credentials']) {
+      assert.equal(props[forbidden], undefined, 'connection create accepts raw ' + forbidden)
+    }
+  }
+  assertConnections(operations)
+  const staleConnections = new Map(operations)
+  const staleRevoke = structuredClone(operations.get('POST ' + base + 'connections/{connectionId}/revoke'))
+  delete staleRevoke.requestBody.content['application/json'].schema.properties.expectedVersion
+  staleConnections.set('POST ' + base + 'connections/{connectionId}/revoke', staleRevoke)
+  assert.throws(() => assertConnections(staleConnections), /connection revoke lacks expectedVersion/)
   assertStatementBalance(operations)
   const staleBalance = new Map(operations)
   staleBalance.delete('POST ' + base + 'statement-balance')

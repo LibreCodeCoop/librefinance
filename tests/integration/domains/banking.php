@@ -1880,4 +1880,226 @@ $t->checkModule('a zero-movement statement with a balance matches an empty ledge
         && ($v['pending'] ?? []) === []);
 $t->checkModule('the same zero-movement file is still rejected by the import endpoint', $a, $app, 'POST',
     $zeBase . '/imports', ['bankAccountId' => $zeBank, 'format' => 'ofx', 'ofx' => $zeOfx], 422);
+
+// ---- Bank connection lifecycle (#332): references only, no remote request ----
+[$bcId, $bcBase, $bcCodes] = $fxSpace('bank connections');
+[$boId, $boBase, $boCodes] = $fxSpace('bank connections other workspace');
+$bcBank = $bcCodes['1000'];
+$bcOtherBank = $boCodes['1000'];
+$bcProvider = 'lfsynthbank';
+$bcRef = static fn(int $space, int $account): string => $bcProvider . '/space-' . $space . '/account-' . $account;
+$t->checkModule('provider list reports zero connections and no automatic sync', $a, $app, 'GET', $bcBase . '/providers', null, 200,
+    static fn(array $v): bool => $v['automaticSyncEnabled'] === false
+        && $v['providers'][0]['connections'] === ['active' => 0, 'paused' => 0, 'revoked' => 0]);
+$t->checkModule('connection list starts empty', $a, $app, 'GET', $bcBase . '/connections', null, 200,
+    static fn(array $v): bool => $v['connections'] === [] && $v['nextAfterId'] === null);
+$t->checkModule('a connection to an unregistered provider is rejected over HTTP', $a, $app, 'POST', $bcBase . '/connections',
+    ['bankAccountId' => $bcBank, 'providerId' => $bcProvider, 'currency' => 'BRL',
+        'credentialReference' => $bcRef($bcId, $bcBank)], 422,
+    static fn(array $v): bool => $v['error'] === 'bank_provider_unavailable');
+$t->checkModule('B cannot list connections of a foreign workspace', $b, $app, 'GET', $bcBase . '/connections', null, 404);
+$t->check('grant B viewer for connections', $a, 'POST', $bcBase . '/members', ['uid' => $b, 'role' => 'viewer'], 200);
+$t->checkModule('viewer may list connections (bank.read)', $b, $app, 'GET', $bcBase . '/connections', null, 200);
+$t->checkModule('viewer cannot create a connection (bank.manage)', $b, $app, 'POST', $bcBase . '/connections',
+    ['bankAccountId' => $bcBank, 'providerId' => $bcProvider, 'currency' => 'BRL',
+        'credentialReference' => $bcRef($bcId, $bcBank)], 403);
+$t->checkModule('viewer cannot pause a connection', $b, $app, 'POST', $bcBase . '/connections/1/pause',
+    ['expectedVersion' => 1], 403);
+$t->checkModule('an unknown connection is 404', $a, $app, 'GET', $bcBase . '/connections/999999999', null, 404,
+    static fn(array $v): bool => $v['error'] === 'connection_not_found');
+$t->checkModule('an unknown connection cannot be revoked', $a, $app, 'POST', $bcBase . '/connections/999999999/revoke',
+    ['expectedVersion' => 1], 404);
+
+// In-process lifecycle with a synthetic provider registered through the real event.
+// The provider app is synthetic and not installed: the registry copy below is told which
+// apps count as enabled, so enablement and disablement are exercised deterministically.
+$bcStubApp = 'librefinance_synthbank';
+$bcStub = new class($bcProvider, $bcStubApp) implements \OCA\LibreFinance\Domain\Banking\Providers\BankProviderInterface {
+    public function __construct(private string $id, public string $app) {}
+    public function appId(): string { return $this->app; }
+    public function id(): string { return $this->id; }
+    public function name(): string { return 'Synthetic bank'; }
+    public function fetch(\OCA\LibreFinance\Domain\Banking\Providers\BankConnectionContext $context,
+        \DateTimeImmutable $from, \DateTimeImmutable $through): iterable {
+        throw new \LogicException('no remote bank request is allowed in this slice');
+    }
+};
+\OC::$server->get(\OCP\EventDispatcher\IEventDispatcher::class)->addListener(
+    \OCA\LibreFinance\Domain\Banking\Providers\RegisterBankProvidersEvent::class,
+    static function (\OCA\LibreFinance\Domain\Banking\Providers\RegisterBankProvidersEvent $event) use ($bcStub): void {
+        $event->register($bcStub);
+    });
+$bcUsers = \OC::$server->get(\OCP\IUserManager::class);
+$bcSession = \OC::$server->get(\OCP\IUserSession::class);
+$bcActAs = static function (string $uid) use ($bcUsers, $bcSession): void {
+    $bcSession->setUser($bcUsers->get($uid));
+};
+$bcRegistry = \OC::$server->get(\OCA\LibreFinance\Domain\Banking\Providers\BankProviderRegistry::class);
+$bcMake = static fn(array $enabledApps): \OCA\LibreFinance\Domain\Banking\BankConnectionService =>
+    new \OCA\LibreFinance\Domain\Banking\BankConnectionService(
+        \OC::$server->get(\OCA\LibreFinance\PublicAPI\FinanceApi::class), $fxDb, $bcSession,
+        $bcRegistry->withEnabledApps($enabledApps),
+        \OC::$server->get(\OCA\LibreFinance\Service\AccountReferenceGuard::class));
+$bcService = $bcMake([$bcStubApp]);
+// Same database and sessions, but the owning app is disabled.
+$bcServiceOff = $bcMake([]);
+$bcExpect = static function (string $name, callable $operation, string $code) use ($t): void {
+    try {
+        $operation();
+        $t->record($name, false, 'no exception', ['expected' => $code]);
+    } catch (\DomainException $e) {
+        $t->record($name, $e->getMessage() === $code, 'DomainException ' . $e->getMessage(), ['expected' => $code]);
+    }
+};
+$bcActAs($a);
+$bcExpect('viewer-only identity cannot create (negative authorization)', static function () use ($bcActAs, $b, $bcService, $bcId, $bcBank, $bcProvider, $bcRef): void {
+    $bcActAs($b);
+    try {
+        $bcService->create($bcId, $bcBank, $bcProvider, 'BRL', $bcRef($bcId, $bcBank));
+    } finally {
+        $bcActAs('lfmaintestA');
+    }
+}, 'permission_denied');
+$bcExpect('a raw credential is not a valid reference', static fn() => $bcService->create($bcId, $bcBank,
+    $bcProvider, 'BRL', 'super-secret-password'), 'invalid_credential_reference');
+$bcExpect('a reference of another workspace is rejected', static fn() => $bcService->create($bcId, $bcBank,
+    $bcProvider, 'BRL', $bcRef($boId, $bcBank)), 'invalid_credential_reference');
+$bcExpect('a reference of another account is rejected', static fn() => $bcService->create($bcId, $bcBank,
+    $bcProvider, 'BRL', $bcRef($bcId, $bcBank + 1)), 'invalid_credential_reference');
+$bcExpect('an account of another workspace is not found', static fn() => $bcService->create($bcId, $bcOtherBank,
+    $bcProvider, 'BRL', $bcRef($bcId, $bcOtherBank)), 'bank_account_not_found');
+$bcExpect('a currency different from the account is rejected', static fn() => $bcService->create($bcId, $bcBank,
+    $bcProvider, 'USD', $bcRef($bcId, $bcBank)), 'connection_currency_mismatch');
+$bcExpect('an unknown provider is rejected', static fn() => $bcService->create($bcId, $bcBank,
+    'lfunknownbank', 'BRL', 'lfunknownbank/space-' . $bcId . '/account-' . $bcBank), 'bank_provider_unavailable');
+
+$bcConn = $bcService->create($bcId, $bcBank, $bcProvider, 'BRL', $bcRef($bcId, $bcBank));
+$t->record('create stores an active versioned connection with the reference only',
+    $bcConn['status'] === 'active' && $bcConn['version'] === 1 && $bcConn['createdBy'] === $a
+        && $bcConn['credentialReference'] === $bcRef($bcId, $bcBank) && $bcConn['appId'] === $bcStubApp,
+    'created', $bcConn);
+$bcPath = $bcBase . '/connections/' . $bcConn['id'];
+$t->checkModule('inspect reports the connection and the created audit event', $a, $app, 'GET', $bcPath, null, 200,
+    static fn(array $v): bool => $v['connection']['status'] === 'active'
+        && count($v['events']) === 1 && $v['events'][0]['action'] === 'created'
+        && $v['events'][0]['actorUid'] === 'lfmaintestA' && $v['events'][0]['fromStatus'] === null);
+$bcExpect('a duplicate active binding is rejected', static fn() => $bcService->create($bcId, $bcBank,
+    $bcProvider, 'BRL', $bcRef($bcId, $bcBank)), 'connection_duplicate_active');
+// The database key itself, not only the pre-check, forbids a second live binding (concurrent creators).
+$bcDuplicateBlocked = false;
+try {
+    $dup = $fxDb->getQueryBuilder();
+    $now = time();
+    $dup->insert('lfb_connections')->values([
+        'space_id' => $dup->createNamedParameter($bcId, $fxIds),
+        'bank_account_id' => $dup->createNamedParameter($bcBank, $fxIds),
+        'provider_id' => $dup->createNamedParameter($bcProvider),
+        'app_id' => $dup->createNamedParameter($bcStubApp),
+        'currency' => $dup->createNamedParameter('BRL'),
+        'credential_reference' => $dup->createNamedParameter($bcRef($bcId, $bcBank)),
+        'status' => $dup->createNamedParameter('active'),
+        'active_key' => $dup->createNamedParameter($bcId . ':' . $bcBank . ':' . $bcProvider),
+        'version' => $dup->createNamedParameter(1, $fxIds),
+        'created_by' => $dup->createNamedParameter($a), 'updated_by' => $dup->createNamedParameter($a),
+        'created_at' => $dup->createNamedParameter($now, $fxIds), 'updated_at' => $dup->createNamedParameter($now, $fxIds),
+    ])->executeStatement();
+} catch (\OCP\DB\Exception $e) {
+    $bcDuplicateBlocked = $e->getReason() === \OCP\DB\Exception::REASON_UNIQUE_CONSTRAINT_VIOLATION;
+}
+$t->record('unique live-binding key rejects a concurrent duplicate insert', $bcDuplicateBlocked, 'unique constraint');
+$bcListed = $bcRegistry->withEnabledApps([$bcStubApp])->list($bcId);
+$bcListedStub = array_values(array_filter($bcListed['providers'], static fn(array $p): bool => $p['id'] === $bcProvider));
+$t->record('provider list reports one active connection and no automatic availability',
+    count($bcListedStub) === 1 && $bcListedStub[0]['connections'] === ['active' => 1, 'paused' => 0, 'revoked' => 0]
+        && $bcListedStub[0]['available'] === false && $bcListed['automaticSyncEnabled'] === false,
+    'registry', $bcListed);
+$bcContext = $bcService->executionContext($bcId, (int)$bcConn['id']);
+$t->record('an active connection with an enabled app yields an execution context',
+    $bcContext !== null && $bcContext->credentialReference === $bcRef($bcId, $bcBank), 'context');
+$t->record('another workspace cannot obtain the context', $bcService->executionContext($boId, (int)$bcConn['id']) === null, 'null');
+
+// Concurrent lifecycle: two actors read version 1; exactly one compare-and-swap wins.
+$bcPaused = $bcService->pause($bcId, (int)$bcConn['id'], 1);
+$t->record('pause advances the version', $bcPaused['status'] === 'paused' && $bcPaused['version'] === 2, 'paused', $bcPaused);
+$bcExpect('a stale revoke built on version 1 is rejected', static fn() => $bcService->revoke($bcId, (int)$bcConn['id'], 1),
+    'connection_version_conflict');
+$bcExpect('a stale pause is rejected', static fn() => $bcService->pause($bcId, (int)$bcConn['id'], 1), 'connection_version_conflict');
+$bcExpect('pausing a paused connection is a state conflict', static fn() => $bcService->pause($bcId, (int)$bcConn['id'], 2),
+    'connection_state_conflict');
+$t->record('a paused connection yields no execution context', $bcService->executionContext($bcId, (int)$bcConn['id']) === null, 'null');
+$bcExpect('a duplicate is still rejected while paused', static fn() => $bcService->create($bcId, $bcBank,
+    $bcProvider, 'BRL', $bcRef($bcId, $bcBank)), 'connection_duplicate_active');
+$bcResumed = $bcService->resume($bcId, (int)$bcConn['id'], 2);
+$t->record('resume restores execution', $bcResumed['status'] === 'active' && $bcResumed['version'] === 3
+    && $bcService->executionContext($bcId, (int)$bcConn['id']) !== null, 'resumed', $bcResumed);
+
+// App disablement: the owning app is no longer enabled, so nothing may execute.
+$t->record('a disabled owning app yields no execution context', $bcServiceOff->executionContext($bcId, (int)$bcConn['id']) === null, 'null');
+$bcExpect('a new connection needs an enabled owning app', static fn() => $bcServiceOff->create($bcId, $bcBank,
+    $bcProvider, 'BRL', $bcRef($bcId, $bcBank)), 'bank_provider_unavailable');
+$bcExpect('a disabled owning app cannot be resumed', static function () use ($bcServiceOff, $bcId, $bcConn): void {
+    $bcServiceOff->pause($bcId, (int)$bcConn['id'], 3);
+    $bcServiceOff->resume($bcId, (int)$bcConn['id'], 4);
+}, 'bank_provider_unavailable');
+$bcResumed = $bcService->resume($bcId, (int)$bcConn['id'], 4);
+$bcRevoked = $bcService->revoke($bcId, (int)$bcConn['id'], $bcResumed['version']);
+$t->record('revoke is terminal and prevents execution', $bcRevoked['status'] === 'revoked'
+    && $bcService->executionContext($bcId, (int)$bcConn['id']) === null, 'revoked', $bcRevoked);
+$bcExpect('a revoked connection cannot be resumed', static fn() => $bcService->resume($bcId, (int)$bcConn['id'], $bcRevoked['version']),
+    'connection_state_conflict');
+$bcExpect('a revoked connection cannot be revoked again', static fn() => $bcService->revoke($bcId, (int)$bcConn['id'], $bcRevoked['version']),
+    'connection_state_conflict');
+$bcDetail = $bcService->get($bcId, (int)$bcConn['id']);
+$t->record('every lifecycle change has actor audit evidence',
+    array_column($bcDetail['events'], 'action') === ['created', 'paused', 'resumed', 'paused', 'resumed', 'revoked']
+        && array_unique(array_column($bcDetail['events'], 'actorUid')) === [$a], 'events', $bcDetail['events']);
+$bcAgain = $bcService->create($bcId, $bcBank, $bcProvider, 'BRL', $bcRef($bcId, $bcBank));
+$t->record('a new binding is allowed after revocation and the old row is kept',
+    $bcAgain['id'] !== $bcConn['id'] && $bcAgain['status'] === 'active'
+        && count($bcService->list($bcId)['connections']) === 2, 'rebound');
+$t->checkModule('manual CSV import is unchanged by connections', $a, $app, 'POST', $bcBase . '/imports',
+    ['bankAccountId' => $bcBank, 'csv' => "id,date,amount,description\nbc-1-$tag,2026-11-20,10.00,Synthetic manual\n"], 201,
+    static fn(array $v): bool => $v['imported'] === 1);
+// An inactive bank account cannot receive a new connection (reserved inside the transaction).
+$bcOff = $fxDb->getQueryBuilder();
+$bcOff->update('lf_accounts')->set('active', $bcOff->createNamedParameter(false, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_BOOL))
+    ->where($bcOff->expr()->eq('id', $bcOff->createNamedParameter($bcBank, $fxIds)))->executeStatement();
+$bcExpect('an inactive bank account is rejected for a new connection', static fn() => $bcService->create($bcId, $bcBank,
+    $bcProvider, 'BRL', $bcRef($bcId, $bcBank)), 'bank_account_not_found');
+// Account lifecycle: an inactive account yields no context and cannot be resumed,
+// yet pause/revoke stay possible (also with the provider app disabled).
+$bcLedger = \OC::$server->get(\OCA\LibreFinance\Service\LedgerService::class);
+$t->record('an active connection on an inactive account yields no execution context',
+    $bcService->executionContext($bcId, (int)$bcAgain['id']) === null, 'null');
+$bcAgainPaused = $bcServiceOff->pause($bcId, (int)$bcAgain['id'], (int)$bcAgain['version']);
+$t->record('pause works with an inactive account and a disabled owning app',
+    $bcAgainPaused['status'] === 'paused' && $bcAgainPaused['version'] === 2, 'paused', $bcAgainPaused);
+$bcExpect('resume is rejected while the account is inactive', static fn() => $bcService->resume($bcId,
+    (int)$bcAgain['id'], 2), 'bank_account_not_found');
+$bcPreview = $bcLedger->accountDeletionPreview($bcId, $bcBank);
+$t->record('a connection reference blocks physical account deletion',
+    $bcPreview['canDelete'] === false && in_array('bank_connections', $bcPreview['reasons'], true), 'blocked', $bcPreview);
+$bcAgainRevoked = $bcServiceOff->revoke($bcId, (int)$bcAgain['id'], 2);
+$t->record('revoke works with an inactive account and a disabled owning app', $bcAgainRevoked['status'] === 'revoked',
+    'revoked', $bcAgainRevoked);
+$bcPreview = $bcLedger->accountDeletionPreview($bcId, $bcBank);
+$t->record('a revoked historical connection still blocks account deletion',
+    $bcPreview['canDelete'] === false && in_array('bank_connections', $bcPreview['reasons'], true), 'blocked', $bcPreview);
+$bcPreviewFree = $bcLedger->accountDeletionPreview($boId, $bcOtherBank);
+$t->record('an account without any connection reference is still deletable',
+    !in_array('bank_connections', $bcPreviewFree['reasons'], true) && $bcPreviewFree['canDelete'] === true,
+    'deletable', $bcPreviewFree);
+// Positive control: after reactivation the full lifecycle works again.
+$bcOn = $fxDb->getQueryBuilder();
+$bcOn->update('lf_accounts')->set('active', $bcOn->createNamedParameter(true, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_BOOL))
+    ->where($bcOn->expr()->eq('id', $bcOn->createNamedParameter($bcBank, $fxIds)))->executeStatement();
+$bcThird = $bcService->create($bcId, $bcBank, $bcProvider, 'BRL', $bcRef($bcId, $bcBank));
+$bcThirdPaused = $bcService->pause($bcId, (int)$bcThird['id'], 1);
+$bcThirdResumed = $bcService->resume($bcId, (int)$bcThird['id'], $bcThirdPaused['version']);
+$t->record('a reactivated account allows create, pause and resume with an execution context',
+    $bcThirdResumed['status'] === 'active' && $bcThirdResumed['version'] === 3
+        && $bcService->executionContext($bcId, (int)$bcThird['id']) !== null, 'resumed', $bcThirdResumed);
+$t->checkModule('event cursor is accepted by the detail route', $a, $app, 'GET',
+    $bcBase . '/connections/' . $bcConn['id'] . '?afterEventId=0', null, 200,
+    static fn(array $v): bool => count($v['events']) === 6 && $v['nextEventAfterId'] === null);
 $t->finish();

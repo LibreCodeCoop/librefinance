@@ -85,12 +85,57 @@ namespace OCA\LibreFinance;
  *     replayed: bool,
  * }
  *
+ * @psalm-type LibreFinanceBankProviderConnections = array{
+ *     active: int,
+ *     paused: int,
+ *     revoked: int,
+ * }
+ *
  * @psalm-type LibreFinanceBankProvider = array{
  *     id: string,
  *     name: string,
  *     automatic: bool,
  *     credentialsRequired: bool,
  *     available: bool,
+ *     connections: LibreFinanceBankProviderConnections,
+ * }
+ *
+ * @psalm-type LibreFinanceBankConnection = array{
+ *     id: int,
+ *     spaceId: int,
+ *     bankAccountId: int,
+ *     providerId: string,
+ *     appId: string,
+ *     currency: string,
+ *     credentialReference: string,
+ *     status: string,
+ *     version: int,
+ *     createdBy: string,
+ *     updatedBy: string,
+ *     createdAt: int,
+ *     updatedAt: int,
+ * }
+ *
+ * @psalm-type LibreFinanceBankConnectionEvent = array{
+ *     id: int,
+ *     connectionId: int,
+ *     action: string,
+ *     fromStatus: ?string,
+ *     toStatus: string,
+ *     version: int,
+ *     actorUid: string,
+ *     occurredAt: int,
+ * }
+ *
+ * @psalm-type LibreFinanceBankConnectionList = array{
+ *     connections: list<LibreFinanceBankConnection>,
+ *     nextAfterId: ?int,
+ * }
+ *
+ * @psalm-type LibreFinanceBankConnectionDetail = array{
+ *     connection: LibreFinanceBankConnection,
+ *     events: list<LibreFinanceBankConnectionEvent>,
+ *     nextEventAfterId: ?int,
  * }
  *
  * @psalm-type LibreFinanceBankProviderList = array{
