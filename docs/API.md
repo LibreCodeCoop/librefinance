@@ -501,10 +501,15 @@ CSRF permanece ativa); o `download` explícito não exige esse cabeçalho:
   `evidence_stale_revision` e o vínculo original continua listado. Quem perdeu
   a resposta deve listar as referências salvas (`GET /evidence`) para saber se
   a primeira requisição gravou. A verificação é repetida sob bloqueio da linha
-  do espaço, então confirmações concorrentes geram uma só referência; se o
-  papel `evidence.link` ou a concessão de download se perder
-  nesse intervalo, só o núcleo redigido é devolvido (sem `fileId`, `versionId`
-  nem `sha256`). Em
+  do espaço, então confirmações concorrentes geram uma só referência. Se o
+  papel `evidence.link` ou a concessão de download se perder nesse intervalo
+  antes do commit, o item é rejeitado e nada é gravado para ele: um item único
+  retorna 404 `file_not_found` (perda da concessão) ou o erro de capacidade
+  (perda do papel); no lote, a perda antes de qualquer gravação recusa o lote
+  inteiro com o erro tipado e, depois da primeira gravação, o item aparece como
+  `refused`. Só depois do commit, ou ao reaproveitar uma referência já gravada,
+  a resposta traz o núcleo redigido (sem `fileId`, `versionId` nem `sha256`)
+  com a referência já gravada. Em
   `fileId`, literais JSON integrais exatos (`7.0`, `7e0`) valem o inteiro
   correspondente; `7.5`, `7.00000000000000001`, `1e400` e `0.0` retornam 422
   `invalid_evidence_reference`.

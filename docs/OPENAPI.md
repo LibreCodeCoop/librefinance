@@ -196,6 +196,11 @@ e somente leitura e nunca devolve nome, caminho ou bytes; o confirm declara 409
 (evidence_ambiguous_selection). Os tres artefatos OpenAPI sao regenerados
 pelo extrator oficial, nunca editados.
 
+O limite de 1 a 50 itens de items (preview e confirm) esta na descricao do
+parametro, mas o extrator oficial emite apenas um array sem minItems/maxItems;
+o servidor impoe o limite e responde 422 invalid_evidence_reference para 0 ou
+51 itens. Nenhum esquema gerado foi editado a mao para expressar o limite.
+
 O servidor aplica as regras de kind/derivativeId e do par
 subjectType/subjectId, inclusive 422 para combinacoes invalidas. O ID de
 arquivo e um inteiro JSON exato de 1 a 9223372036854775807; clientes

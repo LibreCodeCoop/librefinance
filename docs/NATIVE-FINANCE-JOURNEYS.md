@@ -236,9 +236,13 @@ Confirmation has two stages. A change found during that pre-write revalidation
 batch with a typed error, writes nothing and asks for a new review. Once
 writing starts, each item commits on its own: a failure after the first write is
 shown per item as refused, earlier links remain, and the panel offers a new
-review of the refused files. Repeating a confirmation is safe: an item already
-linked at the same record, file, version and SHA-256 is returned as linked and
-never duplicated. Reopening a record lists its saved references from the
+review of the refused files. Repeating a confirmation never duplicates a link:
+an item already linked at the same record, file, version and SHA-256 is returned
+as linked, but only while the retry still passes the current pre-write
+revalidation. If the file changed after a first confirmation whose response was
+lost, the retry returns 409 `evidence_stale_revision` while the original
+reference stays saved; open the record's saved references and inspect them
+before retrying. Reopening a record lists its saved references from the
 server, so they can be checked or revoked later. Unavailable, revoked and
 denied states show no file name, path, link or bytes; the recorded original
 hash never changes when the file is later modified.

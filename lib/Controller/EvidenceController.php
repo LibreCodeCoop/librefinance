@@ -179,7 +179,7 @@ final class EvidenceController extends ApiController {
      *
      * @param int $spaceId Workspace identifier
      * @param string $workspaceRevision Workspace revision returned by the preview
-     * @param list<LibreFinanceEvidenceConfirmItem> $items Accepted pairs with the expected-revision token of the preview
+     * @param list<LibreFinanceEvidenceConfirmItem> $items One to 50 accepted pairs with the expected-revision token of the preview
      * @return JSONResponse<Http::STATUS_OK, LibreFinanceEvidenceConfirm, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED, LibreFinanceFrameworkMessage|LibreFinanceError, array{}>|JSONResponse<Http::STATUS_FORBIDDEN, LibreFinanceFrameworkMessage|LibreFinanceError, array{}>|JSONResponse<Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 200: Per-item result; each accepted pair is reported as linked or refused (for example evidence_link_failed); links committed earlier in the batch stay committed, and an exact replay returns linked without a second write only while it still passes the current preflight (a file changed since the first confirmation gives 409 evidence_stale_revision; list the saved references to learn whether a lost first response committed)
@@ -737,6 +737,11 @@ final class EvidenceController extends ApiController {
         // The contract is a JSON array: an object member (which associative decoding would turn
         // into a PHP list) is refused as an invalid reference list.
         $strict = json_decode($raw, false);
+        if ($strict === null) {
+            // Object-mode decoding is part of the same validity decision (e.g. a "\u0000k" key
+            // fails here but not associatively), so the shape check can never be skipped.
+            return null;
+        }
         if (is_object($strict) && isset($strict->$name) && !is_array($strict->$name)) {
             return 'invalid';
         }

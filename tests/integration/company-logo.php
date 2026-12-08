@@ -1152,6 +1152,17 @@ $t->check('preview rejects a non-positive file ID',$a,'POST',$prevApi,
 $t->check('malformed workspace cannot preview',$a,'POST','/evidence/v1/spaces/'.$evId.'abc/evidence/preview',
     ['items'=>[['fileId'=>$oldFileId,'subjectType'=>'commercial.invoice','subjectId'=>$bulkSubject]]],404,
     static fn(array $v):bool=>($v['error']??null)==='space_not_found');
+// An object-valued items member plus a NUL-prefixed sibling key must be refused like the plain object.
+$nulItem='{"fileId":'.$oldFileId.',"subjectType":"commercial.invoice","subjectId":'.json_encode((string)$bulkSubject).'}';
+foreach (['preview'=>$prevApi,'confirm'=>$confApi] as $nulName=>$nulUrl) {
+    // confirm requires a string workspaceRevision before the items are read, so it is supplied
+    // here to reach the items-shape refusal (not the missing-revision invalid_request).
+    $nulBody='{"workspaceRevision":'.json_encode((string)$prev['workspaceRevision'])
+        .',"items":{"0":'.$nulItem.'},"\u0000k":1}';
+    $nulRes=$t->requestWithContentType($a,'POST',$nulUrl,$nulBody,'application/json');
+    $t->record($nulName.' refuses an object-valued items with a NUL sibling key',$nulRes['code']===422
+        &&($nulRes['body']['error']??null)==='invalid_evidence_reference','HTTP '.$nulRes['code'],$nulRes['body']);
+}
 $entry=$prev['entries'][0];
 // Bulk preview and confirm are JSON-only: form-encoded input cannot carry an exact integer fileId.
 $formItems='items%5B0%5D%5BfileId%5D='.$oldFileId.'&items%5B0%5D%5BsubjectType%5D=commercial.invoice'
@@ -1324,14 +1335,25 @@ $t->check('a query page size of zero is still refused',$a,'GET',
     static fn(array $v):bool=>($v['error']??null)==='invalid_evidence_reference');
 // Preview and confirm share one validity decision on the original body: a leading zero is
 // invalid JSON and is never made valid by the exact-integral rewriting of 7.0 or 7e0.
-$leadingZero='{"workspaceRevision":"'.$prev['workspaceRevision'].'","items":[{"fileId":0'.$oldFileId
-    .'.0,"subjectType":"commercial.invoice","subjectId":"zero-'.$tag.'","expectedRevision":"'.$entry['expectedRevision'].'"}]}';
-$zeroPreview=$t->requestWithContentType($a,'POST',$prevApi,$leadingZero,'application/json');
-$zeroConfirm=$t->requestWithContentType($a,'POST',$confApi,$leadingZero,'application/json');
-$t->record('preview and confirm both refuse a leading-zero fileId literal',
-    $zeroPreview['code']===422&&$zeroConfirm['code']===422,
-    'HTTP '.$zeroPreview['code'].'/'.$zeroConfirm['code']);
+// Preview takes only `items`; confirm adds its own members. Each pair differs only by the zero,
+// and the zero-free bodies are the controls proving the zero is the sole cause of the refusal.
+$zeroItem=static fn(string $fileLiteral):string=>'{"fileId":'.$fileLiteral
+    .',"subjectType":"commercial.invoice","subjectId":"zero-'.$tag.'"';
+$zeroPreviewBody=static fn(string $fileLiteral):string=>'{"items":['.$zeroItem($fileLiteral).'}]}';
+$zeroConfirmBody=static fn(string $fileLiteral):string=>'{"workspaceRevision":"'.$prev['workspaceRevision']
+    .'","items":['.$zeroItem($fileLiteral).',"expectedRevision":"'.$entry['expectedRevision'].'"}]}';
+$zeroPreviewControl=$t->requestWithContentType($a,'POST',$prevApi,$zeroPreviewBody((string)$oldFileId),'application/json');
+$zeroPreview=$t->requestWithContentType($a,'POST',$prevApi,$zeroPreviewBody('0'.$oldFileId.'.0'),'application/json');
+$t->record('preview accepts the zero-free body and refuses only the leading-zero fileId literal',
+    $zeroPreviewControl['code']===200&&$zeroPreview['code']===422,
+    'HTTP '.$zeroPreviewControl['code'].'/'.$zeroPreview['code']);
+$zeroConfirm=$t->requestWithContentType($a,'POST',$confApi,$zeroConfirmBody('0'.$oldFileId.'.0'),'application/json');
+$t->record('confirm refuses the leading-zero fileId literal',$zeroConfirm['code']===422,
+    'HTTP '.$zeroConfirm['code']);
 $t->record('the refused leading-zero confirm persisted nothing',$evCount('zero-'.$tag)===0,'count '.$evCount('zero-'.$tag));
+$zeroConfirmControl=$t->requestWithContentType($a,'POST',$confApi,$zeroConfirmBody((string)$oldFileId),'application/json');
+$t->record('the same confirm body without the zero is otherwise valid',
+    $zeroConfirmControl['code']===200,'HTTP '.$zeroConfirmControl['code']);
 // Replay limit: an identical confirmation repeated after the file changed fails the current
 // preflight (409) before any idempotent reuse; the original link stays listed, and the redacted
 // or full view never carries a hash the actor may no longer see. The unchanged replay above is the control.

@@ -373,8 +373,12 @@ final class EvidenceService {
             if ($versionId !== null && $this->downloadGrant($node) === null) {
                 throw new DomainException('file_not_found');
             }
-            if ($versionId === null || $sha256 === null
-                || !$this->revisionMatches($versionId, $sha256, (string)$item['expectedRevision'])) {
+            if ($versionId === null || $sha256 === null) {
+                // Same mapping as link(): an unreadable object is a missing file, an
+                // oversized one is reported as such; neither is a stale revision.
+                throw new DomainException($this->overLimit ? 'evidence_too_large' : 'file_not_found');
+            }
+            if (!$this->revisionMatches($versionId, $sha256, (string)$item['expectedRevision'])) {
                 throw new DomainException('evidence_stale_revision');
             }
         }
@@ -397,6 +401,11 @@ final class EvidenceService {
             try {
                 $existing = $this->activeOriginal($spaceId, $item['subjectType'], $item['subjectId'],
                     $item['fileId'], (string)$item['expectedRevision']);
+                if ($existing !== null && $this->liveBaseChanged($uid, $item['fileId'], (string)$item['expectedRevision'])) {
+                    // The file moved since approval: never report an old row as linked; link()
+                    // observes the live file and refuses with evidence_stale_revision.
+                    $existing = null;
+                }
                 if ($existing !== null) {
                     $evidence = $this->existingView($existing, $uid);
                     try {
@@ -418,7 +427,9 @@ final class EvidenceService {
             } catch (\Throwable $e) {
                 // An overlapping confirmation may have committed this exact pair meanwhile: a fresh
                 // committed read (outside any transaction) reports it as linked, never as refused.
-                $committed = $this->committedOriginal($spaceId, $item, $uid);
+                // A pre-write stale refusal is never recovered: the file changed after approval.
+                $stale = $e instanceof DomainException && $e->getMessage() === 'evidence_stale_revision';
+                $committed = $stale ? null : $this->committedOriginal($spaceId, $item, $uid);
                 if ($committed !== null) {
                     $results[] = $head + ['result' => 'linked', 'evidence' => $committed];
                 } elseif ($e instanceof DomainException && !$wrote) {
@@ -435,6 +446,24 @@ final class EvidenceService {
         }
         return ['contractVersion' => EvidenceReference::CONTRACT_VERSION, 'spaceId' => $spaceId,
             'results' => $results];
+    }
+
+    /** True when the live file resolves and its base identity differs from the approved one. */
+    private function liveBaseChanged(string $uid, int $fileId, string $expectedRevision): bool {
+        $pos = strpos($expectedRevision, ':');
+        if ($pos === false) {
+            return true;
+        }
+        try {
+            $node = $this->file($uid, $fileId, false);
+            if ($node === null) {
+                return false; // unresolvable: the existing view is redacted as unavailable
+            }
+            return !hash_equals($this->baseVersion(substr($expectedRevision, 0, $pos)),
+                $this->baseVersion($this->versionOf($uid, $node, false)));
+        } catch (\Throwable) {
+            return false;
+        }
     }
 
     /**
@@ -1057,7 +1086,7 @@ final class EvidenceService {
     /** Whether the actor holds a live native read and download grant for the file. */
     private function disclosable(string $uid, int $fileId): bool {
         $node = $this->file($uid, $fileId, true);
-        return $node !== null && $this->downloadGrant($node) !== null;
+        return $node !== null && $this->liveReadable($node) && $this->downloadGrant($node) !== null;
     }
 
     /**

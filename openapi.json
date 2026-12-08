@@ -18230,7 +18230,7 @@
                                     },
                                     "items": {
                                         "type": "array",
-                                        "description": "Accepted pairs with the expected-revision token of the preview",
+                                        "description": "One to 50 accepted pairs with the expected-revision token of the preview",
                                         "items": {
                                             "$ref": "#/components/schemas/EvidenceConfirmItem"
                                         }

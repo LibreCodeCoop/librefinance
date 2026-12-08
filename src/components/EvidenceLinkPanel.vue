@@ -56,6 +56,7 @@ function bumpMutation(evidenceId) { mutations.set(evidenceId, mutationMark(evide
 const hasMore = ref(false)
 const nextCursor = ref(null)
 const listFailed = ref(false)
+const firstPagePending = ref(false)
 
 // Pages are newest first; `more` appends the next page by cursor without overlap.
 async function loadLinked(more = false) {
@@ -67,6 +68,8 @@ async function loadLinked(more = false) {
   const id = props.subjectId
   const cursor = more ? nextCursor.value : null
   listFailed.value = false
+  // A pending first-page refresh blocks "load more": its answer replaces the cursor.
+  if (!more) firstPagePending.value = true
   try {
     const result = await listEvidence(spaceId, type, id, cursor)
     if (token !== listGeneration || spaceId !== props.spaceId
@@ -108,6 +111,9 @@ async function loadLinked(more = false) {
     if (denyOnPermissionLoss(cause)) return
     // An unknown confirmation outcome stays visible: a failed reload must not hide it.
     if (!submissionUnknown) error.value = failureMessage(cause)
+  } finally {
+    // Only the newest list request ends the pending state; a superseded one leaves it to its successor.
+    if (token === listGeneration) firstPagePending.value = false
   }
 }
 
@@ -126,6 +132,7 @@ function denyOnPermissionLoss(cause) {
     && !(status === 404 && cause?.response?.data?.error === 'space_not_found')) return false
   ++generation
   ++listGeneration
+  firstPagePending.value = false
   submissionUnknown = false
   mutations.clear()
   refreshSeq.clear()
@@ -167,6 +174,7 @@ function reset(keepLinked = false) {
     hasMore.value = false
     nextCursor.value = null
     listFailed.value = false
+    firstPagePending.value = false
   }
 }
 // A different workspace or record invalidates every selection, preview and token.
@@ -223,10 +231,11 @@ function handleFailure(cause) {
     ? 'stale' : ''
   error.value = failureMessage(cause)
   // Permission loss: discard everything that could disclose file details.
-  if (denyOnPermissionLoss(cause)) return
+  if (denyOnPermissionLoss(cause)) return true
   // A stale token is never reused: the preview is dropped so the actor reviews again.
   if (staleKind.value) preview.value = null
   phase.value = selectedIds.value.length && staleKind.value ? 'idle' : (preview.value ? 'review' : 'idle')
+  return false
 }
 
 function pickFiles() {
@@ -353,11 +362,19 @@ async function confirm(accepted) {
     await loadLinked()
   } catch (cause) {
     if (token !== generation || spaceId !== props.spaceId) return
-    handleFailure(cause)
-    // Without any HTTP answer the server may have committed: the outcome is unknown, so the
-    // saved references are reloaded instead of claiming that nothing was linked.
-    if (!cause?.response) {
+    const denied = handleFailure(cause)
+    if (denied) return
+    // Only an explicit domain refusal proves that nothing was written. No answer, a 5xx or a
+    // gateway error (the server may have committed before the proxy failed) leaves the outcome
+    // unknown, so the saved references are reloaded instead of claiming that nothing was linked.
+    const status = Number(cause?.response?.status)
+    const refusal = ['evidence_stale_workspace', 'evidence_stale_revision', 'file_not_found']
+      .includes(evidenceErrorCode(cause))
+    if (!refusal && (!cause?.response || !Number.isFinite(status) || status >= 500)) {
       submissionUnknown = true
+      // The old preview token is not reused after an unknown outcome.
+      preview.value = null
+      phase.value = 'idle'
       // Set before and after the reload: a failing list request never replaces this warning,
       // and the saved references are not claimed as reloaded.
       error.value = unknownMessage()
@@ -535,7 +552,7 @@ async function revoke(index) {
         {{ t('librefinance', 'Reload saved references') }}
       </NcButton>
       <NcButton v-if="hasMore" variant="tertiary" type="button" data-testid="evidence-load-more"
-        @click="loadLinked(true)">
+        :disabled="firstPagePending" @click="loadLinked(true)">
         {{ t('librefinance', 'Load more references') }}
       </NcButton>
     </div>
