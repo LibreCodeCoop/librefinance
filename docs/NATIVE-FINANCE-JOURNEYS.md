@@ -21,6 +21,21 @@ Workspace changes re-resolve the current context. This does not enable a new
 currency, change the server's write restrictions, change tax rates or quantities,
 or change the separate optional NFS-e contract.
 
+### Recurring obligations: preview, generation and payment
+
+The Movements view opens one dialog for a standalone, open, unpaid obligation.
+**Preview** lists the exact issue and due dates and the template amount; it stores
+nothing. **Approve and enable generation** sends exactly the previewed issue dates
+and amount; the server refuses any drift and stores a durable template with pending
+future occurrences, still without creating an obligation. **Generation** happens
+later, through a Nextcloud background job, one standalone future obligation per
+occurrence on its issue date, after revalidating currency, source, period, scope and
+the approving user's current capability; a blocked occurrence shows its reason.
+The dialog lists created, pending, blocked and cancelled occurrences and lets an
+authorized user pause, resume, stop or apply a new version (only pending dates are
+replaced). Stopping never deletes obligations. **Payment** is a separate explicit action
+on each generated obligation; no step settles, posts to the ledger, instructs a bank,
+or issues a fiscal document.
 
 ## Scope and observed baseline
 

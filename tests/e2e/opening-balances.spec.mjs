@@ -91,7 +91,7 @@ test('opening balances: preview, explicit confirmation, replay conflict and read
   }
   await expect(dialog.getByText(/amounts are unresolved/)).toHaveCount(0)
   await expect(apply).toBeDisabled()
-  await dialog.getByTestId('opening-balances-confirm').getByRole('checkbox').check({ force: true })
+  await dialog.getByTestId('opening-balances-confirm').and(dialog.getByRole('checkbox')).check({ force: true })
   await expect(apply).toBeEnabled()
   await page.screenshot({ path: 'test-results/opening-balances.png' })
   await apply.click()
