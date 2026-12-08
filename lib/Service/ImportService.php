@@ -1582,7 +1582,7 @@ final class ImportService {
             foreach (['validFrom', 'validThrough'] as $field) {
                 $value = $row[$field] ?? null;
                 if ($value !== null) {
-                    $day = is_string($value)
+                    $day = is_string($value) && preg_match('/^\d{4}-\d{2}-\d{2}$/D', $value) === 1
                         ? \DateTimeImmutable::createFromFormat('!Y-m-d', $value) : false;
                     if ($day === false || $day->format('Y-m-d') !== $value) {
                         throw new DomainException('invalid_import_tax_rule');
@@ -1775,6 +1775,7 @@ final class ImportService {
                 array_column($incomingItems, 'sku'));
             $itemCurrency = $this->finance->currency($spaceId, self::MODULE);
             $itemScale = CurrencyMetadata::readMetadata($itemCurrency)['currencyPrecision'];
+            $itemFieldRequired = $this->finance->importItemRequiresCustomField($spaceId, self::MODULE);
             foreach ($incomingItems as $row) {
                 $sourceId = $row['sourceId'];
                 $prior = $existing['item'][$sourceId] ?? null;
@@ -1786,6 +1787,9 @@ final class ImportService {
                 }
                 if ($prior === null && isset($itemSkus[$row['sku']])) {
                     $reasons[] = 'item_sku_in_use';
+                }
+                if ($prior === null && $itemFieldRequired) {
+                    $reasons[] = 'required_item_custom_field';
                 }
                 // Exact scale: the source amounts are minor units of the source
                 // currency scale, so currency and scale must both match the

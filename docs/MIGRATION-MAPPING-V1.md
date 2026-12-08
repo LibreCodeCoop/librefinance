@@ -174,7 +174,7 @@ offset. The plan states `create_candidate`, `mapped` (replay), `conflict` or
 
 | Item field | Rule |
 | --- | --- |
-| `sourceId`, `sku`, `name`, `kind` (`product`/`service`) | SKU is normalized like the catalog; a SKU already used without a mapping is `conflict` (`item_sku_in_use`) |
+| `sourceId`, `sku`, `name`, `kind` (`product`/`service`) | SKU is normalized like the catalog; a SKU already used without a mapping is `conflict` (`item_sku_in_use`); a new item while an active required item custom field exists is `conflict` (`required_item_custom_field`), mapped items still replay |
 | `unitCode`, `unitLabel`, `enabled` | Preserved; a disabled source item is created disabled |
 | `unitPriceMinor`, `salePriceMinor`, `purchasePriceMinor` | Exact integer minor units; `null` sale/purchase stays missing, never inferred |
 | `currency`, `currencyScale` | Must equal the workspace currency and its registered scale, else `unavailable` (`currency_mismatch`, `currency_scale_mismatch`); amounts are never rescaled |

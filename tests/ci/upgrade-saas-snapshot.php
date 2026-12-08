@@ -416,7 +416,7 @@ if (getenv('LF_UPGRADE_PHASE') === 'after') {
     $qb = $db->getQueryBuilder();
     $kinds = $qb->selectDistinct('record_kind')->from('lfm_records')->executeQuery()->fetchFirstColumn();
     foreach ($kinds as $kind) {
-        if (!in_array($kind, ['company', 'contact', 'category', 'account', 'item', 'taxRule'], true)) {
+        if (!in_array($kind, ['company', 'contact', 'category', 'account', 'item', 'taxRule', 'transaction', 'transfer'], true)) {
             throw new RuntimeException('Upgrade invented an origin mapping kind: ' . (string)$kind);
         }
     }

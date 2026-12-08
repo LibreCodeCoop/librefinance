@@ -115,7 +115,8 @@ final class ImportServiceTest extends TestCase {
 
     public function testInvalidPeriodAndUnknownKindValueAreRejected(): void {
         foreach ([['validThrough' => '2019-12-31'], ['validFrom' => '2020-02-30'],
-            ['kind' => 'regime-x'], ['unexpected' => true]] as $bad) {
+            ['kind' => 'regime-x'], ['unexpected' => true],
+            ['validFrom' => "2020-01-01\0"], ['validThrough' => "2024-12-31\0"]] as $bad) {
             try {
                 $this->call('normalizeTaxRules', [self::tax($bad)]);
                 self::fail('Expected rejection');

@@ -169,6 +169,25 @@ final class FinanceApi {
     }
 
     /**
+     * Read-only preflight of the native item create rule: true when an active
+     * required item custom field exists, which an import cannot supply.
+     */
+    public function importItemRequiresCustomField(int $spaceId, string $moduleId): bool {
+        $this->requireModuleCapability($spaceId, $moduleId, 'imports.read');
+        $q = $this->db->getQueryBuilder();
+        $q->select('id')->from('lf_custom_fields')
+            ->where($q->expr()->eq('space_id',
+                $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('entity_kind', $q->createNamedParameter('item')))
+            ->andWhere($q->expr()->eq('required',
+                $q->createNamedParameter(true, IQueryBuilder::PARAM_BOOL)))
+            ->andWhere($q->expr()->eq('active',
+                $q->createNamedParameter(true, IQueryBuilder::PARAM_BOOL)))
+            ->setMaxResults(1);
+        return $q->executeQuery()->fetchOne() !== false;
+    }
+
+    /**
      * Read-only preflight of the native company create rules. Returns the
      * blocking reason (company_workspace_occupied or
      * required_company_custom_field) or null when a create can proceed.
