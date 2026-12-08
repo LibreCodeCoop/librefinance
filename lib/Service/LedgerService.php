@@ -1954,6 +1954,17 @@ final class LedgerService {
         if ($counterpartId < 1) {
             throw new DomainException('invalid_opening_counterpart');
         }
+        $canonicalFieldIds = [];
+        foreach (array_keys($customFields) as $fieldKey) {
+            // "7" and "07" resolve to the same field id; the hash and the stored value must not depend on order.
+            $fieldId = ctype_digit((string)$fieldKey) ? (int)$fieldKey : null;
+            if ($fieldId !== null) {
+                if (isset($canonicalFieldIds[$fieldId])) {
+                    throw new DomainException('invalid_opening_custom_fields');
+                }
+                $canonicalFieldIds[$fieldId] = true;
+            }
+        }
         $currency = $this->spaceCurrency($spaceId);
         $rows = [];
         $seen = [];

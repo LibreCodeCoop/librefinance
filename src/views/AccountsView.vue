@@ -16,6 +16,7 @@ import NcIconSvgWrapper from '@nextcloud/vue/components/NcIconSvgWrapper'
 import { mdiPlus, mdiPencilOutline, mdiDeleteOutline, mdiFilterVariant, mdiBankOutline, mdiCash,
   mdiFolderOutline, mdiChevronRight, mdiChevronDown, mdiFileTreeOutline } from '@mdi/js'
 import LfSelect from '../components/LfSelect.vue'
+import CustomFieldsPanel from '../components/CustomFieldsPanel.vue'
 import LfPageHeader from '../components/LfPageHeader.vue'
 import LfSortableHeader from '../components/LfSortableHeader.vue'
 import { useLoadedSort } from '../composables/useLoadedSort.js'
@@ -498,6 +499,7 @@ const obPreview = ref(null)
 const obConfirm = ref(false)
 const obBusy = ref(false)
 const obError = ref('')
+const obFields = ref({})
 const obDone = ref(null)
 let obPreviewSpaceId = 0
 const obCandidates = computed(() => accounts.value.filter(item => item.active && !isGroup(item)
@@ -520,7 +522,7 @@ function obMessage(e) {
   if (code === 'invalid_opening_balances') return t('librefinance', 'Enter between 1 and 200 account amounts to preview opening balances.')
   return financeError(e)
 }
-watch([obDate, obCounterpart, obAmounts], () => { obPreview.value = null; obConfirm.value = false; obDone.value = null }, { deep: true })
+watch([obDate, obCounterpart, obAmounts, obFields], () => { obPreview.value = null; obConfirm.value = false; obDone.value = null }, { deep: true })
 function openOpeningBalances() {
   obOpen.value = true
   const now = new Date()
@@ -528,6 +530,7 @@ function openOpeningBalances() {
     + '-' + String(now.getDate()).padStart(2, '0')
   obCounterpart.value = obCounterpartOptions.value[0]?.value ?? ''
   obAmounts.value = {}
+  obFields.value = {}
   obPreview.value = null
   obConfirm.value = false
   obError.value = ''
@@ -545,7 +548,11 @@ function obParse(text) {
 // accepts at most 200 rows and rejects any listed account that already has posted history.
 const OB_MAX_ROWS = 200
 function obPayload() {
+  // Journal custom-field values are bound into the preview hash; omit the map when nothing was entered.
+  const customFields = Object.fromEntries(Object.entries(obFields.value || {})
+    .filter(([, value]) => value !== null && value !== undefined && String(value).trim() !== ''))
   return {
+    ...(Object.keys(customFields).length ? { customFields } : {}),
     date: obDate.value,
     counterpartAccountId: Number(obCounterpart.value),
     balances: obCandidates.value
@@ -1320,12 +1327,13 @@ async function submit() {
           <NcTextField v-model="obAmounts[item.id]" :data-testid="'opening-amount-' + item.code"
             :label="item.code + ' · ' + item.name + ' (' + obClassNames[item.class] + ')'" />
         </div>
+        <CustomFieldsPanel v-model="obFields" entity-kind="journal" />
         <NcButton variant="secondary" data-testid="opening-balances-preview"
           :disabled="obBusy || !obCounterpart || !obDate" @click="previewOpeningBalances">
           {{ t('librefinance', 'Preview') }}
         </NcButton>
         <div v-if="obPreview" data-testid="opening-balances-preview-result">
-          <p>{{ t('librefinance', 'Cut-off {date} in {currency}; the balancing equity account {account} receives {amount}.', { date: obPreview.cutoffDate, currency: obPreview.currency, account: obPreview.counterpartCode, amount: money(obPreview.counterpartPostingMinor) }, { escape: false, sanitize: false }) }}</p>
+          <p>{{ t('librefinance', 'Cut-off {date} in {currency}; the balancing equity account {account} receives {amount}.', { date: obPreview.cutoffDate, currency: obPreview.currency, account: obPreview.counterpartCode, amount: money(-obPreview.counterpartPostingMinor || 0) }, { escape: false, sanitize: false }) }}</p>
           <ul class="lf-template-preview">
             <li v-for="line in obPreview.lines" :key="line.accountId + ':' + line.status">
               <strong>{{ line.code }}</strong> {{ line.name }}

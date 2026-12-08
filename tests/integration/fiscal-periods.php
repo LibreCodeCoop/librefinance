@@ -636,6 +636,7 @@ $oOver = $mkAccount($oRoot, 'OB-OVER', 'asset');
 $oZero = $mkAccount($oRoot, 'OB-ZERO', 'asset');
 $oRev = $mkAccount($oRoot, 'OB-REV', 'revenue');
 $oEq = $mkAccount($oRoot, 'OB-OPEN', 'equity');
+$oEq2 = $mkAccount($oRoot, 'OB-OPEN2', 'equity');
 $oBalances = static fn(): array => array_column(
     $t->check('opening balances', $a, 'GET', $oRoot . '/accounts', null, 200)['accounts'], 'balance_minor', 'code');
 $oJournals = static fn(): array => $t->check('opening journals', $a, 'GET', $oRoot . '/journals', null, 200)['journals'];
@@ -707,11 +708,16 @@ $t->check('malformed preview hash is rejected', $a, 'POST', $oConfirmUrl,
     $oBody + ['previewHash' => 'nope', 'confirmed' => true], 422,
     static fn(array $r): bool => $r === ['error' => 'invalid_preview_hash']);
 foreach (['amount' => ['balances' => [['accountId' => $oBank, 'amountMinor' => 100001]] + $oLines],
-    'cut-off' => ['date' => '2031-01-02'], 'counterpart' => ['counterpartAccountId' => $oRev]] as $label => $change) {
+    'cut-off' => ['date' => '2031-01-02'], 'counterpart' => ['counterpartAccountId' => $oEq2]] as $label => $change) {
     $t->check('a changed ' . $label . ' conflicts with the previewed hash', $a, 'POST', $oConfirmUrl,
         $change + $oBody + ['previewHash' => $oPreview['previewHash'], 'confirmed' => true], 422,
-        static fn(array $r): bool => in_array($r['error'], ['preview_stale', 'invalid_opening_counterpart'], true));
+        static fn(array $r): bool => $r === ['error' => 'preview_stale']);
 }
+$t->check('a revenue counterpart is rejected as invalid on confirmation', $a, 'POST', $oConfirmUrl,
+    ['counterpartAccountId' => $oRev] + $oBody + ['previewHash' => $oPreview['previewHash'], 'confirmed' => true], 422,
+    static fn(array $r): bool => $r === ['error' => 'invalid_opening_counterpart']);
+$t->check('the original counterpart previews to the same hash', $a, 'POST', $oPreviewUrl, $oBody, 200,
+    static fn(array $r): bool => $r['previewHash'] === $oPreview['previewHash']);
 $t->record('rejected confirmations wrote nothing', $oJournals() === [] && array_sum($oBalances()) === 0, 'unchanged');
 $t->check('grant a viewer on the opening ledger', $a, 'POST', $oRoot . '/members', ['uid' => $b, 'role' => 'viewer'], 200);
 $t->check('viewer cannot preview opening balances', $b, 'POST', $oPreviewUrl, $oBody, 403);
@@ -810,6 +816,17 @@ $t->check('a changed custom field value conflicts with the previewed hash', $a, 
     $rBody + ['customFields' => [(string)(int)$rField['id'] => 'SYN-REF-2'],
         'previewHash' => $rSupplied['previewHash'], 'confirmed' => true], 422,
     static fn(array $r): bool => $r === ['error' => 'preview_stale']);
+// Keys that resolve to the same field id ("N" and "0N") are ambiguous in either order and are refused.
+$rPadded = '0' . (int)$rField['id'];
+foreach ([[(string)(int)$rField['id'] => 'A', $rPadded => 'B'], [$rPadded => 'B', (string)(int)$rField['id'] => 'A']] as $rAmbiguous) {
+    $t->check('ambiguous custom field keys are refused by the preview', $a, 'POST',
+        $cRoot . '/opening-balances/preview', $rBody + ['customFields' => $rAmbiguous], 422,
+        static fn(array $r): bool => $r === ['error' => 'invalid_opening_custom_fields']);
+    $t->check('ambiguous custom field keys are refused by the confirmation', $a, 'POST',
+        $cRoot . '/opening-balances/confirm',
+        $rBody + ['customFields' => $rAmbiguous, 'previewHash' => $rSupplied['previewHash'], 'confirmed' => true], 422,
+        static fn(array $r): bool => $r === ['error' => 'invalid_opening_custom_fields']);
+}
 $rConfirm = $rBody + ['customFields' => $rFields, 'previewHash' => $rSupplied['previewHash'], 'confirmed' => true];
 $rDone = $t->check('confirmation with the required value posts the opening journal', $a, 'POST',
     $cRoot . '/opening-balances/confirm', $rConfirm, 201,
