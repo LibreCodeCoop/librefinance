@@ -250,7 +250,9 @@ gestão invalida a prévia visível.
 mesmo `exportJson` normalizado da prévia e, opcionalmente, `cutoff`
 (`YYYY-MM-DD`), `destinationCompanyId` (empresa do próprio espaço),
 `sourceHash` e `mappingRevision` esperados. Para empresa, contatos, categorias
-e contas líquidas devolve, por registro, `state` (`mapped`, `create_candidate`,
+e contas líquidas — e, opcionalmente, `items` (SKU, unidade, ativo, preços de
+venda/compra em unidades menores exatas, moeda e escala) e `taxRules`
+(identidade, tipo, taxa em bps, inclusão/retenção e vigência evidenciada) — devolve, por registro, `state` (`mapped`, `create_candidate`,
 `conflict`, `missing_relation`, `unavailable`), `reasons`, `contentHash`,
 `destinationId` e `preserveOnly` (saldos de origem são só snapshot). A
 identidade vem apenas do mapeamento durável (sistema, empresa de origem, tipo e

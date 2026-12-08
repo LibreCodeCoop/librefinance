@@ -236,7 +236,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     'librefinance.savedreport.deletepermanently': ['200', ['401', '403', '404', '422'], ['id', 'deleted'],
       [['spaceId', true], ['reportId', true]], null],
     'librefinance.import.coverage': ['200', ['401', '403', '404', '422'],
-      ['sourceSystem', 'sourceCompanyId', 'kinds', 'sourceInventoryVerified', 'completeSourceMigration', 'note'],
+      ['sourceSystem', 'sourceCompanyId', 'kinds', 'unsupportedSourceFields', 'sourceInventoryVerified', 'completeSourceMigration', 'note'],
       [['spaceId', true], ['sourceCompanyId', true], ['sourceSystem', false]], null],
     'librefinance.import.accounts': ['200', ['401', '403', '404', '422'],
       ['accounts', 'nextAfterId', 'sourceInventoryVerified', 'balanceReconciled'],
