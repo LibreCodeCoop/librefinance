@@ -636,6 +636,41 @@
       "route": "librefinance.obligation.recurrencepreview"
     },
     {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/recurrence-templates",
+      "request": "GET",
+      "route": "librefinance.obligation.recurrencetemplates"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/obligations/{obligationId}/recurrence-templates",
+      "request": "POST",
+      "route": "librefinance.obligation.approverecurrence"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/recurrence-templates/{templateId}/revisions",
+      "request": "POST",
+      "route": "librefinance.obligation.reviserecurrence"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/recurrence-templates/{templateId}/pause",
+      "request": "POST",
+      "route": "librefinance.obligation.pauserecurrence"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/recurrence-templates/{templateId}/resume",
+      "request": "POST",
+      "route": "librefinance.obligation.resumerecurrence"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/recurrence-templates/{templateId}/stop",
+      "request": "POST",
+      "route": "librefinance.obligation.stoprecurrence"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/recurrence-templates/{templateId}/occurrences",
+      "request": "GET",
+      "route": "librefinance.obligation.recurrenceoccurrences"
+    },
+    {
       "path": "/apps/librefinance/api/spaces/{spaceId}/invoices/{invoiceId}/cash-payments",
       "request": "POST",
       "route": "librefinance.paymentworkflow.invoice"

@@ -29,6 +29,8 @@ const ledgerGroupKeys = new Set(JSON.parse(readFileSync('tests/ci/routes-expecte
   .map(route => route.request + ' ' + route.path))
 
 const invoicingPath = path => /\/(invoices|invoice-duplicate-candidates|invoice-origin-identities|obligations|tax-rules)(\/|$)/.test(path)
+// Recurrence lifecycle routes (#176) live beside, not inside, the original invoicing path filter.
+const recurrenceLifecyclePath = path => /\/recurrence-templates(\/|$)/.test(path)
 const methods = ['get', 'post', 'put', 'patch', 'delete', 'head', 'options', 'trace']
 const operationKeys = (spec, prefix = /^\/index\.php/) => Object.entries(spec.paths).flatMap(([path, item]) =>
   methods.filter(method => item[method]).map(method => method.toUpperCase() + ' ' + path.replace(prefix, '')))
@@ -1402,10 +1404,11 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   const methods = ['get', 'post', 'put', 'patch', 'delete']
   const keyOf = route => route.request + ' ' + route.path
   const operations = new Map(Object.entries(native.paths)
-    .filter(([path]) => invoicingPath(path.replace(/^\/index\.php/, ''))).flatMap(([path, item]) =>
+    .filter(([path]) => invoicingPath(path.replace(/^\/index\.php/, ''))
+      || recurrenceLifecyclePath(path.replace(/^\/index\.php/, ''))).flatMap(([path, item]) =>
     methods.filter(method => item[method]).map(method =>
       [method.toUpperCase() + ' ' + path.replace(/^\/index\.php/, ''), item[method]])))
-  assert.equal(routes.length, 22)
+  assert.equal(routes.length, 29)
   assert.deepEqual([...operations.keys()].sort(), routes.map(keyOf).sort())
 
   // [success status, other statuses, required response fields,
@@ -1467,6 +1470,24 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       [['spaceId', true], ['obligationId', true]], null],
     'librefinance.obligation.settlements': ['200', read, ['settlements', 'nextAfterId'],
       [['spaceId', true], ['obligationId', true], ['afterId', false]], null],
+    'librefinance.obligation.recurrencetemplates': ['200', read, ['templates', 'nextBeforeId'],
+      [['spaceId', true], ['sourceObligationId', false], ['beforeId', false]], null],
+    'librefinance.obligation.approverecurrence': ['201', write, ['template'],
+      [['spaceId', true], ['obligationId', true]],
+      [['count', true], ['stepMonths', true], ['endOfMonth', true], ['approvedIssuedOn', true],
+        ['approvedAmountMinor', true]]],
+    'librefinance.obligation.reviserecurrence': ['200', write, ['template'],
+      [['spaceId', true], ['templateId', true]],
+      [['count', true], ['stepMonths', true], ['endOfMonth', true], ['approvedIssuedOn', true],
+        ['approvedAmountMinor', true]]],
+    'librefinance.obligation.pauserecurrence': ['200', write, ['template'],
+      [['spaceId', true], ['templateId', true]], null],
+    'librefinance.obligation.resumerecurrence': ['200', write, ['template'],
+      [['spaceId', true], ['templateId', true]], null],
+    'librefinance.obligation.stoprecurrence': ['200', read, ['template'],
+      [['spaceId', true], ['templateId', true]], null],
+    'librefinance.obligation.recurrenceoccurrences': ['200', read, ['occurrences', 'nextAfterId'],
+      [['spaceId', true], ['templateId', true], ['afterId', false]], null],
     'librefinance.paymentworkflow.invoice': ['201', write, ['replayed', 'journalId', 'id', 'sourceId'],
       [['spaceId', true], ['invoiceId', true]],
       [['bankAccountId', true], ['counterAccountId', true], ['amountMinor', true], ['paidOn', true], ['operationKey', true]]],
@@ -1569,6 +1590,46 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     operations.get(name).responses[status].content['application/json'].schema
   const base = 'GET /apps/librefinance/api/spaces/{spaceId}/'
   const post = 'POST /apps/librefinance/api/spaces/{spaceId}/'
+  // Recurrence generation (#176): approval binds the exact previewed dates and amount, and
+  // occurrences expose their status without any payment, journal or fiscal member.
+  const assertRecurrenceGeneration = map => {
+    const approve = map.get(post + 'obligations/{obligationId}/recurrence-templates')
+    assert(approve, 'recurrence approval route')
+    const approval = approve.requestBody?.content?.['application/json']?.schema
+    for (const name of ['approvedIssuedOn', 'approvedAmountMinor']) {
+      assert(approval?.properties?.[name] && approval.required.includes(name), 'approval lacks ' + name)
+    }
+    assert.equal(approval.properties.approvedIssuedOn.type, 'array', 'approval dates are a list')
+    assert.equal(approval.properties.approvedIssuedOn.items.type, 'string', 'approval dates are strings')
+    assert.equal(approval.properties.approvedAmountMinor.type, 'integer', 'approval amount is exact minor units')
+    const listing = map.get(base + 'recurrence-templates/{templateId}/occurrences')
+    assert(listing, 'occurrence listing route')
+    const page = resolve(listing.responses['200'].content['application/json'].schema)
+    const row = resolve(page.properties.occurrences.items)
+    for (const name of ['id', 'templateVersion', 'index', 'issuedOn', 'dueOn', 'status', 'obligationId', 'blockedReason']) {
+      assert(row.properties?.[name] && row.required.includes(name), 'occurrence lacks ' + name)
+    }
+    assert(accepts(row.properties.obligationId, null) && accepts(row.properties.blockedReason, null),
+      'pending occurrences have no obligation or reason')
+    assert(!accepts(row.properties.status, null), 'occurrence status is never null')
+    for (const forbidden of ['operationKey', 'journalId', 'payment', 'fiscalAuthorization']) {
+      assert(!row.properties[forbidden], 'occurrence must not copy ' + forbidden)
+    }
+    for (const action of ['pause', 'resume', 'stop']) {
+      assert(map.get(post + 'recurrence-templates/{templateId}/' + action), 'recurrence ' + action + ' route')
+    }
+  }
+  assertRecurrenceGeneration(operations)
+  // Deliberate stale-spec negative check: a specification generated before the approval
+  // bound the previewed dates must be rejected.
+  const staleRecurrence = new Map(operations)
+  const staleApproval = structuredClone(operations.get(post + 'obligations/{obligationId}/recurrence-templates'))
+  delete staleApproval.requestBody.content['application/json'].schema.properties.approvedIssuedOn
+  staleRecurrence.set(post + 'obligations/{obligationId}/recurrence-templates', staleApproval)
+  assert.throws(() => assertRecurrenceGeneration(staleRecurrence), /approval lacks approvedIssuedOn/)
+  const staleStop = new Map(operations)
+  staleStop.delete(post + 'recurrence-templates/{templateId}/stop')
+  assert.throws(() => assertRecurrenceGeneration(staleStop), /recurrence stop route/)
   const detail = schemaOf(base + 'invoices/{invoiceId}')
   for (const field of ['subtotal_minor', 'tax_minor', 'withheld_minor', 'total_minor', 'paid_minor']) {
     assert.equal(detail.properties.invoice.properties[field].type, 'integer', 'invoice ' + field)
@@ -1668,7 +1729,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   }
   assert(operations.get(post + 'obligations').responses['201'])
   assert(operations.get(post + 'tax-rules').responses['409'])
-  console.log('Strict native OpenAPI group: 22 invoice, obligation, settlement, payment, recurrence and tax-rule operations verified')
+  console.log('Strict native OpenAPI group: 29 invoice, obligation, settlement, payment, recurrence (preview, generation lifecycle) and tax-rule operations verified')
 }
 
 {

@@ -28,7 +28,8 @@ import StatementImportPreview from '../components/StatementImportPreview.vue'
 import { useStatementImportPreview } from '../composables/useStatementImportPreview.js'
 import CustomFieldsPanel from '../components/CustomFieldsPanel.vue'
 import EvidenceLinkPanel from '../components/EvidenceLinkPanel.vue'
-import { financeApi, financeError } from '../services/api.js'
+import { approveRecurrence, changeRecurrence, financeApi, financeError, recurrenceOccurrences,
+  recurrenceTemplates, reviseRecurrence } from '../services/api.js'
 import { formatLedgerDate } from '../date.js'
 
 const w = inject('lfWorkspace')
@@ -348,6 +349,13 @@ function canPreviewRecurrence(row) {
     && Number.isSafeInteger(row.obligationId) && row.obligationId > 0
     && row.invoiceId === null && row.paidMinor === 0
 }
+// Management (pause, resume, stop) stays reachable for a source that already has a
+// live template, even when the source was paid and can no longer be previewed.
+function canManageRecurrence(row) {
+  return canPlan.value && row.source === 'obligation'
+    && Number.isSafeInteger(row.obligationId) && row.obligationId > 0
+    && liveRecurrenceSources.value.has(row.obligationId)
+}
 
 // Evidence links use an explicit stable record identity (feed source and ID),
 // never a description or file name. The server enforces every capability.
@@ -400,6 +408,11 @@ function closeRecurrence(restoreFocus = false) {
   recurrenceTrigger = null
   invalidateRecurrence()
   recurrenceRow.value = null
+  recurrenceTemplate.value = null
+  recurrenceOccurrenceRows.value = []
+  recurrenceBusy.value = false
+  recurrenceNotice.value = ''
+  recurrenceActionFailure.value = ''
   const generation = recurrenceGeneration
   // The dialog is unmounted when it closes. Restore focus only after its
   // focus trap is removed, and never to a previous workspace or dialog.
@@ -411,14 +424,15 @@ function closeRecurrence(restoreFocus = false) {
   }
 }
 function openRecurrence(row, event) {
-  if (!canPreviewRecurrence(row)) return
+  if (!canPreviewRecurrence(row) && !canManageRecurrence(row)) return
   closeRecurrence()
   recurrenceTrigger = event.target instanceof Element ? event.target.closest('button') : null
   recurrenceCount.value = 2
   recurrenceStepMonths.value = 1
   recurrencePolicy.value = 'clamp'
   recurrenceRow.value = row
-  loadRecurrence()
+  if (canPreviewRecurrence(row)) loadRecurrence()
+  loadRecurrenceTemplate()
 }
 function recurrenceErrorMessage(cause) {
   switch (cause.response?.data?.error) {
@@ -462,6 +476,197 @@ async function loadRecurrence() {
     if (current()) recurrenceError.value = recurrenceErrorMessage(cause)
   } finally {
     if (current()) recurrenceLoading.value = false
+  }
+}
+// Generation lifecycle. Previewing creates nothing; enabling approves the exact
+// previewed dates and amount; the server creates each obligation later through
+// a Nextcloud background job. Neither step settles, posts or instructs a bank.
+const recurrenceTemplate = ref(null)
+const recurrenceOccurrenceRows = ref([])
+const recurrenceBusy = ref(false)
+const recurrenceNotice = ref('')
+const recurrenceActionFailure = ref('')
+const recurrenceStatusLabels = {
+  pending: t('librefinance', 'Pending'),
+  created: t('librefinance', 'Created'),
+  blocked: t('librefinance', 'Blocked'),
+  cancelled: t('librefinance', 'Cancelled'),
+}
+const recurrenceReasonLabels = {
+  actor_unavailable: t('librefinance', 'The approving user is unavailable'),
+  permission_denied: t('librefinance', 'The approving user no longer has permission'),
+  space_not_found: t('librefinance', 'The approving user no longer has access to the workspace'),
+  obligation_currency_mismatch: t('librefinance', 'The workspace currency changed'),
+  obligation_not_found: t('librefinance', 'The source obligation was not found'),
+  occurrence_outside_period: t('librefinance', 'The date is outside the template period'),
+}
+// Translated label when known; the raw server code is the fallback.
+const recurrenceReasonLabel = code => recurrenceReasonLabels[code] ?? code
+const recurrenceLive = computed(() => recurrenceTemplate.value?.status === 'active')
+function recurrenceActionMessage(cause) {
+  switch (cause.response?.data?.error) {
+    case 'preview_changed':
+      return t('librefinance', 'The preview changed. Preview again before enabling generation.')
+    case 'recurrence_already_enabled':
+      return t('librefinance', 'Generation is already enabled for this obligation.')
+    case 'recurrence_not_future':
+      return t('librefinance', 'No future occurrence remains to be generated.')
+    case 'recurrence_stopped':
+      return t('librefinance', 'This recurrence was stopped.')
+    default:
+      return recurrenceErrorMessage(cause)
+  }
+}
+const recurrencePreviewable = computed(() => Boolean(recurrenceRow.value) && canPreviewRecurrence(recurrenceRow.value))
+// Live templates of the workspace, newest first. They back both the per-row action and a
+// standalone list, so a template stays manageable when its source has left the activity feed
+// (fully paid, outside the loaded window) or can no longer be previewed.
+const liveRecurrenceTemplates = ref([])
+const liveRecurrenceSources = computed(() => new Set(liveRecurrenceTemplates.value.map(item => item.sourceObligationId)))
+function manageRecurrenceTemplate(template, event) {
+  openRecurrence({
+    source: 'obligation', obligationId: template.sourceObligationId, state: 'template',
+    description: template.description, totalMinor: template.amountMinor, currency: template.currency,
+    invoiceId: null, paidMinor: 0,
+  }, event)
+}
+let recurrenceSourcesToken = 0
+// Source obligations with a live template, read page by page (bounded) so the
+// management action is offered even after the source can no longer be previewed.
+// Remaining cursor when the bounded scan stopped before the oldest template; the list then
+// offers "Load more recurrences" so older live templates stay reachable.
+const liveRecurrenceCursor = ref(0)
+async function scanRecurrenceTemplates(token, spaceId, startBefore, live) {
+  let beforeId = startBefore
+  for (let page = 0; page < 20; page++) {
+    const data = await recurrenceTemplates(spaceId, { beforeId })
+    if (token !== recurrenceSourcesToken) return false
+    for (const item of data.templates) if (item.status === 'active') live.push(item)
+    if (!data.nextBeforeId) { liveRecurrenceCursor.value = 0; return true }
+    beforeId = data.nextBeforeId
+  }
+  liveRecurrenceCursor.value = beforeId
+  return true
+}
+async function refreshRecurrenceSources() {
+  const token = ++recurrenceSourcesToken
+  const spaceId = Number(w.activeId.value)
+  if (!canPlan.value || !Number.isSafeInteger(spaceId) || spaceId < 1) {
+    liveRecurrenceTemplates.value = []
+    liveRecurrenceCursor.value = 0
+    return
+  }
+  const live = []
+  try {
+    if (await scanRecurrenceTemplates(token, spaceId, 0, live)) liveRecurrenceTemplates.value = live
+  } catch {
+    if (token === recurrenceSourcesToken) { liveRecurrenceTemplates.value = []; liveRecurrenceCursor.value = 0 }
+  }
+}
+async function moreRecurrenceSources() {
+  const token = ++recurrenceSourcesToken
+  const spaceId = Number(w.activeId.value)
+  if (!canPlan.value || !liveRecurrenceCursor.value) return
+  const live = [...liveRecurrenceTemplates.value]
+  try {
+    if (await scanRecurrenceTemplates(token, spaceId, liveRecurrenceCursor.value, live)) {
+      liveRecurrenceTemplates.value = live
+    }
+  } catch { /* keep the templates already listed and the cursor for a retry */ }
+}
+// Follow the occurrence cursor until exhausted, with a bounded page count.
+async function allRecurrenceOccurrences(spaceId, templateId) {
+  const all = []
+  let afterId = 0
+  for (let page = 0; page < 40; page++) {
+    const data = await recurrenceOccurrences(spaceId, templateId, afterId)
+    all.push(...data.occurrences)
+    if (!data.nextAfterId) break
+    afterId = data.nextAfterId
+  }
+  return all
+}
+watch([() => w.activeId.value, canPlan], refreshRecurrenceSources, { immediate: true })
+function recurrenceCurrent(row, spaceId) {
+  return recurrenceRow.value === row && spaceId === Number(w.activeId.value) && canPlan.value
+}
+async function loadRecurrenceTemplate() {
+  const row = recurrenceRow.value
+  if (!row) return
+  const spaceId = Number(w.activeId.value)
+  try {
+    // Server-side lookup by source: independent of how many newer templates exist.
+    const list = await recurrenceTemplates(spaceId, { sourceObligationId: row.obligationId })
+    if (!recurrenceCurrent(row, spaceId)) return
+    const mine = list.templates.filter(item => item.sourceObligationId === row.obligationId)
+    const found = mine.find(item => item.status === 'active') ?? mine[0] ?? null
+    const occurrences = found ? await allRecurrenceOccurrences(spaceId, found.id) : []
+    if (!recurrenceCurrent(row, spaceId)) return
+    recurrenceTemplate.value = found
+    recurrenceOccurrenceRows.value = occurrences
+  } catch (cause) {
+    if (recurrenceCurrent(row, spaceId)) recurrenceActionFailure.value = recurrenceActionMessage(cause)
+  }
+}
+async function enableRecurrence() {
+  const row = recurrenceRow.value
+  const preview = recurrenceResult.value
+  if (!row || !preview || recurrenceBusy.value || !canPlan.value) return
+  const spaceId = Number(w.activeId.value)
+  const payload = {
+    count: recurrenceCount.value, stepMonths: recurrenceStepMonths.value, endOfMonth: recurrencePolicy.value,
+    approvedIssuedOn: preview.occurrences.map(item => item.issuedOn),
+    approvedAmountMinor: preview.amountMinor,
+  }
+  const existing = recurrenceLive.value ? recurrenceTemplate.value : null
+  recurrenceBusy.value = true
+  recurrenceActionFailure.value = ''
+  recurrenceNotice.value = ''
+  try {
+    const data = existing
+      ? await reviseRecurrence(spaceId, existing.id, payload)
+      : await approveRecurrence(spaceId, row.obligationId, payload)
+    // The server changed: refresh the workspace list whether or not this dialog is still open.
+    refreshRecurrenceSources()
+    if (!recurrenceCurrent(row, spaceId)) return
+    const occurrences = await allRecurrenceOccurrences(spaceId, data.template.id)
+    if (!recurrenceCurrent(row, spaceId)) return
+    recurrenceTemplate.value = data.template
+    recurrenceOccurrenceRows.value = occurrences
+    recurrenceNotice.value = existing
+      ? t('librefinance', 'New version applied. Created obligations were kept.')
+      : t('librefinance', 'Generation enabled. Obligations are created on their issue dates.')
+  } catch (cause) {
+    if (recurrenceCurrent(row, spaceId)) recurrenceActionFailure.value = recurrenceActionMessage(cause)
+  } finally {
+    if (recurrenceRow.value === row) recurrenceBusy.value = false
+  }
+}
+async function changeRecurrenceState(action) {
+  const row = recurrenceRow.value
+  const template = recurrenceTemplate.value
+  if (!row || !template || recurrenceBusy.value || !canPlan.value) return
+  const spaceId = Number(w.activeId.value)
+  recurrenceBusy.value = true
+  recurrenceActionFailure.value = ''
+  recurrenceNotice.value = ''
+  try {
+    const data = await changeRecurrence(spaceId, template.id, action)
+    refreshRecurrenceSources()
+    if (!recurrenceCurrent(row, spaceId)) return
+    const occurrences = await allRecurrenceOccurrences(spaceId, template.id)
+    if (!recurrenceCurrent(row, spaceId)) return
+    recurrenceTemplate.value = data.template
+    recurrenceOccurrenceRows.value = occurrences
+    recurrenceNotice.value = action === 'stop'
+      ? t('librefinance', 'Generation stopped. Existing obligations were kept.')
+      : action === 'pause'
+        ? t('librefinance', 'Generation paused.')
+        : t('librefinance', 'Generation resumed.')
+  } catch (cause) {
+    if (recurrenceCurrent(row, spaceId)) recurrenceActionFailure.value = recurrenceActionMessage(cause)
+  } finally {
+    if (recurrenceRow.value === row) recurrenceBusy.value = false
   }
 }
 watch([recurrenceCount, recurrenceStepMonths, recurrencePolicy], invalidateRecurrence, { flush: 'sync' })
@@ -856,6 +1061,8 @@ const currency = row => w.money(row.amountMinor, row)
               </NcButton>
               <NcButton v-if="canPreviewRecurrence(row)" variant="tertiary" size="small"
                 @click="openRecurrence(row, $event)">{{ t('librefinance', 'Preview recurrence') }}</NcButton>
+              <NcButton v-else-if="canManageRecurrence(row)" variant="tertiary" size="small"
+                data-testid="recurrence-manage" @click="openRecurrence(row, $event)">{{ t('librefinance', 'Manage recurrence') }}</NcButton>
               <NcButton v-if="row.invoiceId && canInvoice" variant="tertiary"
                 size="small" @click="viewInvoice(row)">{{ t('librefinance', 'Invoice') }}</NcButton>
               <NcButton v-if="row.state==='pending' && canReviewBank && w.writable.value"
@@ -881,6 +1088,21 @@ const currency = row => w.money(row.amountMinor, row)
       <template #icon><NcIconSvgWrapper :path="mdiRefresh" :size="18" /></template>
       {{ t('librefinance', 'Refresh') }}
     </NcButton>
+
+    <section v-if="liveRecurrenceTemplates.length" class="lf-recurrence-live" data-testid="recurrence-live-list"
+      :aria-label="t('librefinance', 'Active recurrences')">
+      <h3>{{ t('librefinance', 'Active recurrences') }}</h3>
+      <ul>
+        <li v-for="item in liveRecurrenceTemplates" :key="item.id">
+          <span>{{ item.description }} · {{ w.money(item.amountMinor, item) }}
+            · {{ item.paused ? t('librefinance', 'Paused') : t('librefinance', 'Active') }}</span>
+          <NcButton variant="tertiary" size="small" data-testid="recurrence-live-manage"
+            @click="manageRecurrenceTemplate(item, $event)">{{ t('librefinance', 'Manage recurrence') }}</NcButton>
+        </li>
+      </ul>
+      <NcButton v-if="liveRecurrenceCursor" variant="tertiary" size="small" data-testid="recurrence-live-more"
+        @click="moreRecurrenceSources">{{ t('librefinance', 'Load more recurrences') }}</NcButton>
+    </section>
 
     <NcDialog :open="importOpen" size="normal"
       content-classes="lf-finance-dialog-content" :name="t('librefinance', 'Import {format} statement', { format: importFormat.toUpperCase() }, { escape: false, sanitize: false })"
@@ -980,18 +1202,23 @@ const currency = row => w.money(row.amountMinor, row)
       :name="t('librefinance', 'Recurrence preview')" :set-return-focus="false"
       @update:open="!$event && closeRecurrence(true)">
       <form v-if="recurrenceRow" class="lf-dialog-form" @submit.prevent="loadRecurrence">
-        <NcNoteCard type="info">
+        <NcNoteCard v-if="recurrencePreviewable" type="info">
           {{ t('librefinance', 'This is only a preview. No obligations or payments are created.') }}
+        </NcNoteCard>
+        <NcNoteCard v-else type="info">
+          {{ t('librefinance', 'This obligation is no longer eligible for a new preview. You can still pause, resume or stop its generation.') }}
         </NcNoteCard>
         <p>{{ recurrenceRow.description }}</p>
         <p><strong>{{ t('librefinance', 'Template amount') }}:</strong>
           {{ w.money(recurrenceResult?.amountMinor ?? recurrenceRow.totalMinor, recurrenceResult ?? recurrenceRow) }}</p>
-        <LfSelect id="lf-recurrence-count" v-model="recurrenceCount"
-          :label="t('librefinance', 'Occurrences')" :options="recurrenceCountOptions" />
-        <LfSelect id="lf-recurrence-interval" v-model="recurrenceStepMonths"
-          :label="t('librefinance', 'Interval (months)')" :options="recurrenceStepOptions" />
-        <LfSelect id="lf-recurrence-policy" v-model="recurrencePolicy"
-          :label="t('librefinance', 'End of month')" :options="recurrencePolicyOptions" />
+        <template v-if="recurrencePreviewable">
+          <LfSelect id="lf-recurrence-count" v-model="recurrenceCount"
+            :label="t('librefinance', 'Occurrences')" :options="recurrenceCountOptions" />
+          <LfSelect id="lf-recurrence-interval" v-model="recurrenceStepMonths"
+            :label="t('librefinance', 'Interval (months)')" :options="recurrenceStepOptions" />
+          <LfSelect id="lf-recurrence-policy" v-model="recurrencePolicy"
+            :label="t('librefinance', 'End of month')" :options="recurrencePolicyOptions" />
+        </template>
         <NcNoteCard v-if="recurrenceError" type="error" role="alert">{{ recurrenceError }}</NcNoteCard>
         <p v-if="recurrenceLoading" role="status">{{ t('librefinance', 'Loading preview…') }}</p>
         <div v-if="recurrenceResult" class="lf-table-scroll">
@@ -1008,9 +1235,54 @@ const currency = row => w.money(row.amountMinor, row)
             </tbody>
           </table>
         </div>
+        <NcNoteCard v-if="recurrenceActionFailure" type="error" role="alert">{{ recurrenceActionFailure }}</NcNoteCard>
+        <NcNoteCard v-if="recurrenceNotice" type="success" role="status">{{ recurrenceNotice }}</NcNoteCard>
+        <section v-if="recurrenceTemplate" id="lf-recurrence-generation" class="lf-recurrence-generation"
+          :aria-label="t('librefinance', 'Generation')">
+          <h3>{{ t('librefinance', 'Generation') }}</h3>
+          <p>
+            <strong>{{ recurrenceTemplate.status === 'stopped'
+              ? t('librefinance', 'Stopped')
+              : recurrenceTemplate.paused ? t('librefinance', 'Paused') : t('librefinance', 'Active') }}</strong>
+            · {{ t('librefinance', 'Version {version}', { version: recurrenceTemplate.version }) }}
+            · {{ t('librefinance', 'Created: {created}, pending: {pending}, blocked: {blocked}', {
+              created: recurrenceTemplate.counts.created, pending: recurrenceTemplate.counts.pending,
+              blocked: recurrenceTemplate.counts.blocked }) }}
+          </p>
+          <div v-if="recurrenceOccurrenceRows.length" class="lf-table-scroll">
+            <table class="lf-data-table">
+              <thead><tr>
+                <th scope="col">{{ t('librefinance', 'Issue date') }}</th>
+                <th scope="col">{{ t('librefinance', 'Due date') }}</th>
+                <th scope="col">{{ t('librefinance', 'Status') }}</th>
+              </tr></thead>
+              <tbody>
+                <tr v-for="item in recurrenceOccurrenceRows" :key="item.id">
+                  <td><time :datetime="item.issuedOn">{{ formatLedgerDate(item.issuedOn) }}</time></td>
+                  <td><time :datetime="item.dueOn">{{ formatLedgerDate(item.dueOn) }}</time></td>
+                  <td>{{ recurrenceStatusLabels[item.status] ?? item.status }}
+                    <span v-if="item.status === 'blocked' && item.blockedReason" class="lf-muted"
+                      data-testid="recurrence-blocked-reason">— {{ recurrenceReasonLabel(item.blockedReason) }}</span></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div v-if="recurrenceLive" class="lf-form-actions">
+            <NcButton v-if="!recurrenceTemplate.paused" variant="secondary" type="button" :disabled="recurrenceBusy"
+              @click="changeRecurrenceState('pause')">{{ t('librefinance', 'Pause generation') }}</NcButton>
+            <NcButton v-else variant="secondary" type="button" :disabled="recurrenceBusy"
+              @click="changeRecurrenceState('resume')">{{ t('librefinance', 'Resume generation') }}</NcButton>
+            <NcButton variant="error" type="button" :disabled="recurrenceBusy"
+              @click="changeRecurrenceState('stop')">{{ t('librefinance', 'Stop generation') }}</NcButton>
+          </div>
+        </section>
         <div class="lf-form-actions">
           <NcButton variant="tertiary" type="button" @click="closeRecurrence(true)">{{ t('librefinance', 'Close') }}</NcButton>
-          <NcButton variant="primary" type="submit" :disabled="recurrenceLoading">
+          <NcButton v-if="recurrencePreviewable && recurrenceResult" variant="secondary" type="button"
+            :disabled="recurrenceLoading || recurrenceBusy" @click="enableRecurrence">
+            {{ recurrenceLive ? t('librefinance', 'Apply as new version') : t('librefinance', 'Approve and enable generation') }}
+          </NcButton>
+          <NcButton v-if="recurrencePreviewable" variant="primary" type="submit" :disabled="recurrenceLoading">
             {{ t('librefinance', 'Preview recurrence') }}
           </NcButton>
         </div>

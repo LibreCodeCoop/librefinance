@@ -25,7 +25,32 @@ final class RecurrenceScheduleTest extends TestCase {
             'leap clamp recovers original day' => ['2028-01-31', 3, 1, 'clamp', ['2028-02-29', '2028-03-31', '2028-04-30']],
             'nonleap clamp recovers original day' => ['2027-01-31', 2, 1, 'clamp', ['2027-02-28', '2027-03-31']],
             'early Gregorian leap year' => ['0004-01-31', 2, 1, 'clamp', ['0004-02-29', '0004-03-31']],
+            'leap day clamps in nonleap years and recovers on the next leap year' => ['2024-02-29', 4, 12, 'clamp', ['2025-02-28', '2026-02-28', '2027-02-28', '2028-02-29']],
+            'century nonleap year clamps' => ['2100-01-31', 1, 1, 'clamp', ['2100-02-28']],
+            'four hundred year leap clamps to the 29th' => ['2000-01-31', 1, 1, 'clamp', ['2000-02-29']],
+            'reject accepts a day that exists in every month' => ['2026-01-28', 2, 1, 'reject', ['2026-02-28', '2026-03-28']],
         ];
+    }
+
+    public function testScheduleIsDeterministicAndNeverIncludesTheBaseDate(): void {
+        $first = RecurrenceSchedule::dates('2027-01-31', 6, 1, 'clamp');
+        self::assertSame($first, RecurrenceSchedule::dates('2027-01-31', 6, 1, 'clamp'));
+        self::assertNotContains('2027-01-31', $first);
+        $sorted = $first;
+        sort($sorted);
+        self::assertSame($sorted, $first);
+        self::assertSame($first, array_values(array_unique($first)));
+    }
+
+    public function testShorterScheduleIsAPrefixOfALongerOneSoANewVersionKeepsEarlierDates(): void {
+        $long = RecurrenceSchedule::dates('2028-01-31', 12, 1, 'clamp');
+        self::assertSame(array_slice($long, 0, 4), RecurrenceSchedule::dates('2028-01-31', 4, 1, 'clamp'));
+    }
+
+    public function testRejectPolicyFailsWholeScheduleWhenAnyMonthLacksTheDay(): void {
+        $this->expectException(DomainException::class);
+        $this->expectExceptionMessage('recurrence_day_unavailable');
+        RecurrenceSchedule::dates('2028-01-30', 2, 1, 'reject');
     }
 
     #[DataProvider('validCases')]

@@ -95,6 +95,55 @@ export function ageingExportPage(spaceId, scope, afterId = 0, limit = 250) {
     '/ageing-report/export?' + ageingQuery(scope, { afterId, limit }))
 }
 
+const recurrenceModule = 'librefinance_obligations'
+
+/** Recurrence templates of the workspace with created/pending/blocked/cancelled counts. */
+export function recurrenceTemplates(spaceId, { sourceObligationId = 0, beforeId = 0 } = {}) {
+  const source = Number(sourceObligationId)
+  const before = Number(beforeId)
+  if (!Number.isSafeInteger(source) || source < 0 || !Number.isSafeInteger(before) || before < 0) {
+    throw new Error(invalidRequestMessage())
+  }
+  return financeApi(recurrenceModule, spaceId,
+    '/recurrence-templates?sourceObligationId=' + source + '&beforeId=' + before)
+}
+
+/** One page of occurrences of a template (created obligations and pending dates). */
+export function recurrenceOccurrences(spaceId, templateId, afterId = 0) {
+  const template = Number(templateId)
+  if (!Number.isSafeInteger(template) || template < 1) throw new Error(invalidRequestMessage())
+  return financeApi(recurrenceModule, spaceId,
+    '/recurrence-templates/' + template + '/occurrences?afterId=' + Number(afterId))
+}
+
+/**
+ * Enable generation by approving the exact previewed dates and amount.
+ * Creating the template creates no obligation, settlement, posting or bank instruction.
+ */
+export function approveRecurrence(spaceId, obligationId, { count, stepMonths, endOfMonth, approvedIssuedOn, approvedAmountMinor }) {
+  const source = Number(obligationId)
+  if (!Number.isSafeInteger(source) || source < 1) throw new Error(invalidRequestMessage())
+  return financeApi(recurrenceModule, spaceId, '/obligations/' + source + '/recurrence-templates', 'POST',
+    { count, stepMonths, endOfMonth, approvedIssuedOn, approvedAmountMinor })
+}
+
+/** Change a template to a new version; only pending occurrences are replaced. */
+export function reviseRecurrence(spaceId, templateId, { count, stepMonths, endOfMonth, approvedIssuedOn, approvedAmountMinor }) {
+  const template = Number(templateId)
+  if (!Number.isSafeInteger(template) || template < 1) throw new Error(invalidRequestMessage())
+  return financeApi(recurrenceModule, spaceId, '/recurrence-templates/' + template + '/revisions', 'POST',
+    { count, stepMonths, endOfMonth, approvedIssuedOn, approvedAmountMinor })
+}
+
+/** Pause, resume or stop a template; existing obligations are never deleted. */
+export function changeRecurrence(spaceId, templateId, action) {
+  const template = Number(templateId)
+  if (!Number.isSafeInteger(template) || template < 1 || !['pause', 'resume', 'stop'].includes(action)) {
+    throw new Error(invalidRequestMessage())
+  }
+  return financeApi(recurrenceModule, spaceId, '/recurrence-templates/' + template + '/' + action, 'POST', {})
+}
+
 /**
  * Read-only statement balance diagnostic for one bank account and cutoff.
  * Sends either OFX text or an explicit balance; nothing is stored or posted.

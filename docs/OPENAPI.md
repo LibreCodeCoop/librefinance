@@ -11,6 +11,16 @@ controllers e os tipos compartilhados em lib/ResponseDefinitions.php
 são a fonte da especificação. Não editar os JSONs produzidos nem manter
 um gerador alternativo ou uma tabela paralela de contratos.
 
+As rotas de ciclo de vida da recorrência (#176) são operações tipadas de
+`ObligationController`: `recurrenceTemplates`, `approveRecurrence`,
+`reviseRecurrence`, `pauseRecurrence`, `resumeRecurrence`, `stopRecurrence` e
+`recurrenceOccurrences`, com os tipos `LibreFinanceRecurrenceTemplate*` e
+`LibreFinanceRecurrenceOccurrence*` em `lib/ResponseDefinitions.php`. A aprovação
+declara `approvedIssuedOn` (lista de strings) e `approvedAmountMinor` (inteiro)
+obrigatórios; as ocorrências não têm membros de pagamento, lançamento ou
+autorização fiscal. `tests/openapi/native-pilot.mjs` valida o contrato e inclui a
+verificação negativa deliberada de uma especificação desatualizada.
+
 ## Gerar e validar
 
     composer install --working-dir=vendor-bin/openapi-extractor
