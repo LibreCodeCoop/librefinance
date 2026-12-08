@@ -396,150 +396,149 @@ and extension domains.
 ### Requalification against integrated main (#330)
 
 Issue #330 requalifies this handoff against the exact integrated main
-`d9fb670be093867a6e5b92bbbdafca39ccab45be`, CI run `48086633631`. Everything in
+`f127f6b6d02bddb7ae0cbd875e21285cdbae5a23`, CI run `48175728059`. Everything in
 the checkpoint above belongs to the earlier revision
-`f079dd7f253a963283611c568c34cf8970a89b41` (run `47011184385`) and is history,
-not evidence for `d9fb670b`. Only the observations below are attributed to
-`d9fb670b`. This document does not embed the hash of the commit that carries it.
-Any later relevant source change requires requalification. This is a
-documentation checkpoint: it does not declare the governance epic complete, and
-closed child issues are not evidence.
+`f079dd7f253a963283611c568c34cf8970a89b41` (run `47011184385`) and is history.
+An earlier requalification attributed to `d9fb670b` (run `48086633631`) is also
+history: its job IDs, PHP assertion counts, 62-case Chromium list and restore
+values are carried forward only as history and are not claimed for `f127f6b6`.
+Only the observations below are attributed to `f127f6b6`. This document does not
+embed the hash of the commit that carries it. Any later relevant source change
+requires requalification. This is a documentation checkpoint: it does not
+declare the governance epic complete, and closed child issues are not evidence.
 
-Required jobs of run `48086633631` (12 jobs, all conclusion `success`):
+Required jobs of run `48175728059` (12 jobs, all conclusion `success`):
 
 | Job | Job ID | Conclusion |
 | --- | --- | --- |
-| LibreFinance without optional apps / sqlite | 147548793107 | success |
-| Preserve historic Import app data / sqlite | 147548793700 | success |
-| Chromium browser / 2/3 | 147548793755 | success |
-| Installed Nextcloud + NFS-e draft app / pgsql | 147548793861 | success |
-| Preserve historic Import app data / pgsql | 147548793876 | success |
-| Installed Nextcloud + NFS-e draft app / sqlite | 147548793887 | success |
-| Core API and frontend contracts | 147548793892 | success |
-| Chromium browser / 1/3 | 147548793916 | success |
-| Preserve historic Import app data / mariadb | 147548793939 | success |
-| Chromium browser / 3/3 | 147548793977 | success |
-| Installed Nextcloud + NFS-e draft app / mariadb | 147548793997 | success |
-| LibreFinance integrated CI | 147567753241 | success |
+| Chromium browser / 1/3 | 147865110987 | success |
+| Chromium browser / 2/3 | 147865111470 | success |
+| Chromium browser / 3/3 | 147865111685 | success |
+| Preserve historic Import app data / pgsql | 147865111332 | success |
+| Preserve historic Import app data / sqlite | 147865111504 | success |
+| Preserve historic Import app data / mariadb | 147865111513 | success |
+| LibreFinance without optional apps / sqlite | 147865111368 | success |
+| Installed Nextcloud + NFS-e draft app / sqlite | 147865111419 | success |
+| Installed Nextcloud + NFS-e draft app / mariadb | 147865111442 | success |
+| Installed Nextcloud + NFS-e draft app / pgsql | 147865111501 | success |
+| Core API and frontend contracts | 147865111515 | success |
+| LibreFinance integrated CI | 147880749271 | success |
 
-Executed PHP suites, with assertion counts as observed. A count shows that the
-suite ran to completion with that many assertions; **it is not proof of any
-named assertion**:
+The coordinator receipt for `f127f6b6` supplies job-level success and the
+governance browser cases listed below only. For this revision the following are
+**not attributed on this revision**, and none is recorded as a pass:
 
-| Suite | sqlite, no optional apps (`147548793107`) | sqlite (`147548793887`) | pgsql (`147548793861`) | mariadb (`147548793997`) |
-| --- | --- | --- | --- | --- |
-| `tests/integration/saas-access.php` | 391 | 419 | 419 | 419 |
-| `tests/integration/saas-native-subadmin.php` | 133, fiscal draft cases `not_run` | 146, fiscal draft cases `ran` | 146, `ran` | 146, `ran` |
-| `tests/integration/saas-group-delete.php` | 18 | 18 | 18 | 18 |
-| `tests/integration/saas-lifecycle.php` | 23 | 23 | 23 | 23 |
-| `tests/integration/saas-policy.php` | 18 (and 19 in the `provenance` scenario) | 18 / 19 | 18 / 19 | 18 / 19 |
-| `tests/integration/saas-image-responses.php` | 83 | 83 | 83 | 83 |
-| `tests/integration/module-toggle-race.php` | 97 | 97 | 97 | 97 |
-| `tests/integration/modules.php` | not listed | 84 | 84 | 84 |
+- PHP suite assertion counts and per-suite results (`saas-access.php`,
+  `saas-native-subadmin.php`, `saas-lifecycle.php`, `saas-group-delete.php`,
+  `saas-policy.php` and the others): the PHP suites are job-level success only,
+  with no per-case lines.
+- The `tests/ci/smoke.sh` invocation.
+- OpenAPI and route-resolver counts (`composer openapi:check`,
+  `npm run test:openapi`).
+- Restore values of the historical upgrade scenario.
 
-`tests/ci/check-saas-schema.php`, `check-saas-policy-schema.php`,
-`check-saas-workspace-schema.php`, `check-saas-grant-revision-schema.php` and
-`check-saas-external-schema.php` were observed passing in all four installed
-jobs. The domain suites under `tests/integration/domains/` (banking,
-banking-candidates, obligations, invoicing, payments, reports-cash-flow,
-reports-general-ledger, reports-saved, import) were observed in the sqlite,
-mariadb and pgsql extension jobs with the per-suite assertion counts of that
-run. In the job without optional apps the fiscal draft cases were `not_run`; a
-case that did not run is not a pass.
+The `d9fb670b` figures (for example 391/419 assertions for `saas-access.php`, 213
+operations, 165 paths and the restore values) are history only. A count never
+proves a named assertion.
 
-Contract checks in `Core API and frontend contracts` (`147548793892`):
-`composer openapi:check` covered 213 operations; `npm run test:openapi` covered
-213 operations, 165 paths and 11 typed outputs, and its stale-specification
-negative test was observed passing. No per-test frontend result is claimed
-beyond the job-level success.
+Chromium governance cases attributed to `f127f6b6`, by `path:line`, title and
+job ID:
 
-Chromium shard cases observed (62 in total, by `path:line`):
+Job `147865111470` (`Chromium browser / 2/3`):
 
-- `Chromium browser / 2/3` (`147548793755`, 20 cases):
-  `finance.spec.mjs:1037` (unmocked server: mismatched bindings answer 409,
-  replay is idempotent, a viewer is denied), `finance.spec.mjs:1142`,
-  `finance.spec.mjs:1249`, `saas-admin-audit.spec.mjs:6`,
-  `saas-bank-import-formats.spec.mjs:7`, `:60`, `:79`,
-  `saas-finance-request-context.spec.mjs:7` (native environment selection binds
-  finance requests during a delayed workspace load),
-  `saas-internal-grant-revision.spec.mjs:10`, `:73`,
-  `saas-invitations.spec.mjs:7`, `:64`,
-  `saas-legal-company-bootstrap.spec.mjs:10`,
-  `saas-module-policy.spec.mjs:15`, `:46`, `saas-policy-audit.spec.mjs:6`,
-  `saas-real-authority.spec.mjs:57` (real SaaS browser sessions isolate roles,
-  forged IDs and immediate revocation), `saas-user-policy.spec.mjs:6`,
-  `saas-workspace-create-navigation.spec.mjs:7`, `:57`.
-- `Chromium browser / 1/3` (`147548793916`, 28 cases): `finance.spec.mjs` lines
-  6, 18, 45, 57, 72, 141, 213, 222, 236, 250, 268, 323, 338, 351, 377, 407,
-  432, 469, 486, 502, 515, 565, 577, 638, 651, 771, 893 and 958. This includes
-  the SaaS environment, suspended-environment, workspace policy editor and
-  stale-visual-state cases.
-- `Chromium browser / 3/3` (`147548793977`, 14 cases):
-  `saas-workspace-create-navigation.spec.mjs` lines 113, 135, 180 and 210,
-  `saas-workspace-pages.spec.mjs:9`, and `simplified-finance.spec.mjs` lines 6,
-  74, 98, 134, 178, 224, 245, 276 and 431.
+- `tests/e2e/saas-admin-audit.spec.mjs:6`: Nextcloud admin reads isolated SaaS
+  lifecycle audit with cursor pagination.
+- `tests/e2e/saas-bank-import-formats.spec.mjs:7`: SaaS banking menu offers only
+  policy-permitted CSV or OFX formats.
+- `tests/e2e/saas-bank-import-formats.spec.mjs:60`: unavailable SaaS policy
+  fails closed in the import menu.
+- `tests/e2e/saas-bank-import-formats.spec.mjs:79`: contextual statement
+  toolbar waits for effective policy and never offers forbidden import.
+- `tests/e2e/saas-finance-request-context.spec.mjs:7`: native environment
+  selection binds finance requests during a delayed workspace load.
+- `tests/e2e/saas-internal-grant-revision.spec.mjs:10`: SaaS member editor
+  sends current CAS revision for grant and revocation.
+- `tests/e2e/saas-internal-grant-revision.spec.mjs:73`: SaaS member buttons
+  follow the server-authorized management capability.
+- `tests/e2e/saas-invitations.spec.mjs:7`: SaaS owner creates and revokes a
+  read-only external invitation.
+- `tests/e2e/saas-invitations.spec.mjs:64`: invited account explicitly accepts
+  its own external financial invitation.
+- `tests/e2e/saas-legal-company-bootstrap.spec.mjs:10`: SaaS administrator
+  creates an independent legal company on mobile in dark mode.
+- `tests/e2e/saas-module-policy.spec.mjs:15`: SaaS module policy explains denial
+  and cannot be overridden by a local toggle.
+- `tests/e2e/saas-module-policy.spec.mjs:46`: native module navigation stays in
+  the authorized app route and exposes no injected code.
+- `tests/e2e/saas-policy-audit.spec.mjs:6`: native workspace policy editor shows
+  scoped cursor-paginated audit history.
+- `tests/e2e/saas-real-authority.spec.mjs:57`: real SaaS browser sessions
+  isolate roles, forged IDs and immediate revocation.
+- `tests/e2e/saas-user-policy.spec.mjs:6`: authenticated personal policy hides
+  financial dashboard KPI cards.
+- `tests/e2e/saas-workspace-create-navigation.spec.mjs:7`: a delayed workspace
+  creation respects subsequent browser navigation.
+- `tests/e2e/saas-workspace-create-navigation.spec.mjs:57`: a delayed workspace
+  creation respects a cancelled and reopened dialog.
 
-The 19-case list recorded for `f079dd7f` is superseded: some titles and line
-numbers changed on this revision, and only the cases above are claimed.
+Job `147865111685` (`Chromium browser / 3/3`):
 
-Historical upgrade (`tests/ci/upgrade-import.sh`, scenario
-`LF_UPGRADE_SCENARIO=saas`) was observed passing on sqlite (`147548793700`), pgsql
-(`147548793876`) and mariadb (`147548793939`). Restore observations
-(`scenario=saas chained_from_saas=yes`) were recorded on all three, with
-identical values: `cash_main` 12345, `cash_control` 6789, `invoice_total`
-12345, `invoice_tax` 2000, `obligation_paid` 12345, logo SHA-256
-`a39ef054ed053763632a8b53c28255db11c7d5fdc1b8615a791ec715e86bfca7`, 3 main
-journals and 1 control journal, `snapshot_byte_comparison` identical, replay of
-`upgrade-saas-receipt`, `upgrade-saas-expense` and `upgrade-personal-receipt`
-returning existing records without creating journals, and a revocation of
-`lfmaintestB` on the restored copy with the original verified unchanged. The
-statement-row digests differ per engine
-(sqlite `ced08273…678bb`, pgsql `bec8b341…59f5f`, mariadb `5eabf16e…e3ebb2fa9`,
-as recorded by each job) and are not comparable across engines. Engines:
-sqlite 3.46.1, PostgreSQL 17.12 (`pg_dump`), MariaDB 11.8.9 (`mariadb-dump`);
-Nextcloud `36.0.0 dev`.
+- `tests/e2e/saas-workspace-create-navigation.spec.mjs:113`: the creation dialog
+  offers only server-qualified currencies and submits the explicit choice.
+- `tests/e2e/saas-workspace-create-navigation.spec.mjs:135`: managed creation
+  submits the explicit currency, keeps it after a failure and replays the same
+  key.
+- `tests/e2e/saas-workspace-create-navigation.spec.mjs:180`: a delayed workspace
+  list never advertises a false first-run state.
+- `tests/e2e/saas-workspace-create-navigation.spec.mjs:210`: a failed initial
+  workspace list is not an empty list and can be retried.
+- `tests/e2e/saas-workspace-pages.spec.mjs:9`: SaaS environment workspace pages
+  keep 52 books scoped on a mobile screen.
 
-Synthetic independent-company verification. The regression sources below were
-inspected; their suites were observed completing in the jobs above, but the
-observations carry counts, not named lines, so no named case is claimed as an
-individually observed pass:
+The `finance.spec.mjs` and `simplified-finance.spec.mjs` cases in shards 1/3
+and 3/3 are not itemized for this revision. A successful job proves no skipped
+or unattributed case.
+
+Synthetic independent-company verification (isolation, revocation, suspension).
+The regression sources below are existing and were inspected, but only
+`tests/e2e/saas-real-authority.spec.mjs:57` is named-case attributed on
+`f127f6b6`. The PHP suites are job-level success only, with no per-case lines,
+so no named PHP case is claimed as an individually observed pass:
 
 - Workspace isolation: `tests/integration/saas-native-subadmin.php` (two
   environments with distinct owners and journals, 45600 vs 12300 minor units,
   cross-environment 404 in both directions) and
-  `tests/integration/saas-access.php` (N05 context cases such as "N05 dual-grant
-  actor cannot read B in A context"); browser case
+  `tests/integration/saas-access.php` (N05 context cases); browser case
   `tests/e2e/saas-real-authority.spec.mjs:57`.
-- Role revocation: `tests/integration/saas-access.php` ("A revokes B operator
-  membership in A2", the "stale A context: revoked A2 ..." cases, "A revokes B
-  viewer grant", "owner revokes manager grant", "manager revocation immediately
-  revokes ledger read") and the same browser case.
-- Suspension: `tests/integration/saas-native-subadmin.php` ("suspended
-  environment conceals its journals from the financial owner" through "suspended
-  environment cannot be provisioned by its native admin", plus recovery cases),
-  `tests/integration/saas-access.php` ("suspended environment denies direct owner
-  access") and `tests/integration/saas-lifecycle.php`.
+- Role revocation: `tests/integration/saas-access.php` (membership and grant
+  revocation cases, stale-context cases) and
+  `tests/e2e/saas-real-authority.spec.mjs:57`.
+- Suspension: `tests/integration/saas-native-subadmin.php` (suspended
+  environment conceals journals; provisioning denied with recovery cases),
+  `tests/integration/saas-access.php` and `tests/integration/saas-lifecycle.php`.
 
 Pending, explicitly not a pass:
 
 | Item | Status |
 | --- | --- |
 | Manual accessibility evidence (keyboard, screen reader, contrast, mobile, dark mode) for the governance screens | **pending**: none recorded; automated browser cases are not a substitute |
-| Independent review, REUSE/SPDX result and signed DCO on the commit carrying this document | **pending**, owned by the coordinator |
+| Independent review | **pending**, owned by the coordinator |
+| REUSE/SPDX result | **pending**, owned by the coordinator |
+| Signed DCO on the commit carrying this document | **pending**, owned by the coordinator |
 
-All existing governance criteria above are preserved unchanged. Production
-permissions are not changed by this requalification.
+All existing governance criteria and the four invariants above are preserved
+unchanged. Production permissions are not changed by this requalification.
 
 Real gaps identified, stated separately from the pending evidence:
 
 1. No post-SaaS historical upgrade source revision or migration is identified;
    upgrade and restore evidence covers only the pre-SaaS source `192bfb0b`.
-2. Fiscal draft cases (3f, 3g) are observed only as a `ran` flag in the three
-   extension jobs; no named per-case line is attributed, and the sqlite job
-   without optional apps reports them `not_run`.
-3. Named per-case server-side lines are not part of the attributed observations
-   for this revision; only suite assertion counts are.
+2. Fiscal draft cases (3f, 3g) are not attributed by name on this revision.
+3. Named per-case server-side PHP lines are not part of the attributed
+   observations for this revision.
 4. Manual accessibility and usability review has not been performed.
+5. The `f127f6b6` PHP suite counts, OpenAPI and route-resolver counts and
+   restore values are not attributed on this revision.
 
 Downstream handoff:
 
@@ -551,6 +550,7 @@ Downstream handoff:
   grants and exact minor-unit balances, must not infer ownership or split
   postings, and need a concrete supported source revision and a later
   migration before any post-SaaS upgrade is claimed.
+- The evidence-refresh rule is in `docs/TESTING.md`.
 
 ### Explicit financial environment selection
 
