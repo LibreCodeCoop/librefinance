@@ -131,6 +131,15 @@ destination mapping, idempotency, reconciliation and permissions exist.
 Rejected or inaccessible resources are not "0 records". Use a modal only
 for bounded actions; the multi-step migration remains in its existing route.
 
+The migration route uses a labelled step navigation with `aria-current="step"`,
+a mapping-plan region with a conflict-review heading, and a count vocabulary
+of **Observed: N**, **Verified empty** (explicit zero only) and **Unknown**
+(absent). A failed batch offers **Resume import** without duplicating
+records; changing the file, cutoff, destination or workspace, or a stale
+server response, clears the plan, confirmation and results. Preserve-only and
+unsupported resources are explained, and a successful catalog migration is
+not proof of financial-history equivalence.
+
 ### C. Commercial documents, payments and reporting
 
 ```text
