@@ -332,6 +332,50 @@ test('evidence links: exact link, ambiguity, modified file, share revocation, de
     const deniedRead = await other.get(privateBase + '/' + reference.evidenceId)
     expect([403, 404]).toContain(deniedRead.status())
     expect(await deniedRead.text()).not.toContain(sameName)
+
+    // Derived version: only the authorized API can create it (kind=derivative plus the
+    // evidenceId of the active original of the same subject); the panel then labels both.
+    const derivedName = 'derived-' + tag + '.txt'
+    const derivedContent = 'synthetic derived ' + tag
+    const idD = await putSyntheticFile(page, folderA + '/' + derivedName, derivedContent)
+    const originalList = await request('GET', evidence + '?subjectType=movement&subjectId='
+      + encodeURIComponent('journal:' + journals[0].id), 200)
+    const original = originalList.evidence.find(item => item.sha256 === sha256(contentA))
+    expect(original).toBeTruthy()
+    const derived = await request('POST', evidence, 201, {
+      fileId: idD, ...subject(journals[0].id), kind: 'derivative', derivativeId: original.evidenceId,
+    })
+    expect(derived.kind).toBe('derivative')
+    expect(derived.sha256).toBe(sha256(derivedContent))
+    async function reopen() {
+      await page.keyboard.press('Escape')
+      await expect(dialog).toHaveCount(0)
+      await row.getByRole('button', { name: 'Arquivos de evidência' }).click()
+      await expect(dialog).toBeVisible()
+      await expect(dialog.getByTestId('evidence-linked-row')).toHaveCount(2)
+    }
+    await reopen()
+    const originalRow = dialog.getByTestId('evidence-linked-row').filter({ hasText: sha256(contentA) })
+    const derivedRow = dialog.getByTestId('evidence-linked-row').filter({ hasText: sha256(derivedContent) })
+    await expect(originalRow).toContainText('Versão original')
+    await expect(derivedRow).toContainText('Versão derivada')
+    await expect(derivedRow).toContainText(String(idD))
+    await expect(derivedRow).not.toContainText(derivedName)
+    await expect(derivedRow).not.toContainText('Revogado')
+
+    // Revoking the derivative through the API shows the revoked state on reopen.
+    await request('POST', evidence + '/' + derived.evidenceId + '/revoke', 200)
+    await reopen()
+    // A revoked reference is listed in its redacted form (no hash, no kind), so it is
+    // identified as the row that no longer carries any hash, never by its former kind label.
+    const revokedRow = dialog.getByTestId('evidence-linked-row').filter({ hasNotText: sha256(contentA) })
+    await expect(revokedRow).toHaveCount(1)
+    await expect(revokedRow.getByTestId('evidence-state')).toHaveText('Revogado')
+    await expect(revokedRow).not.toContainText(sha256(derivedContent))
+    await expect(revokedRow).not.toContainText(derivedName)
+    const stillOriginal = dialog.getByTestId('evidence-linked-row').filter({ hasText: sha256(contentA) })
+    await expect(stillOriginal).toContainText('Versão original')
+    await expect(stillOriginal.getByTestId('evidence-state')).not.toHaveText('Revogado')
   } finally {
     // Every removal is attempted; failures are collected and reported once at the end.
     const cleanupFailures = []
