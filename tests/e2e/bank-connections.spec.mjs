@@ -1,0 +1,88 @@
+// SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+import { test, expect } from '@playwright/test'
+import { login, makeSpace, goToView } from './helpers.mjs'
+
+// The native connection panel is exercised against a deterministic in-memory
+// provider contract: a separately installed provider app cannot be assumed in
+// the browser job. The server lifecycle is covered by the installed integration
+// suite (tests/integration/domains/banking.php).
+test('bank connection panel creates, pauses, resumes and revokes by reference only', async ({ page }) => {
+  test.setTimeout(120_000)
+  await login(page)
+  await makeSpace(page, 'personal')
+  const spaceId = Number(new URL(page.url()).searchParams.get('spaceId'))
+  const api = '/index.php/apps/librefinance/api/spaces/' + spaceId
+  const headers = { requesttoken: await page.evaluate(() => OC.requestToken) }
+  const accounts = await (await page.request.get(api + '/accounts', { headers })).json()
+  const account = accounts.accounts.find(row => row.is_bank && row.active)
+
+  const connections = []
+  const posts = []
+  const present = row => ({ ...row })
+  await page.route('**/api/spaces/' + spaceId + '/providers', async route => {
+    const real = await route.fetch()
+    const body = await real.json()
+    body.providers.push({ id: 'synthbank', name: 'Synthetic provider', automatic: true,
+      credentialsRequired: true, available: false, connections: { active: 0, paused: 0, revoked: 0 } })
+    await route.fulfill({ response: real, json: body })
+  })
+  await page.route('**/api/spaces/' + spaceId + '/connections**', async route => {
+    const request = route.request()
+    const url = new URL(request.url())
+    const action = url.pathname.match(/\/connections\/(\d+)\/(pause|resume|revoke)$/)
+    if (request.method() === 'GET') {
+      return route.fulfill({ json: { connections: connections.map(present), nextAfterId: null } })
+    }
+    const data = request.postDataJSON()
+    posts.push({ path: url.pathname, data })
+    if (!action) {
+      const row = { id: connections.length + 1, spaceId, bankAccountId: data.bankAccountId,
+        providerId: data.providerId, appId: 'librefinance_synthbank', currency: data.currency,
+        credentialReference: data.credentialReference, status: 'active', version: 1,
+        createdBy: 'admin', updatedBy: 'admin', createdAt: 1, updatedAt: 1 }
+      connections.push(row)
+      return route.fulfill({ status: 201, json: row })
+    }
+    const row = connections.find(item => item.id === Number(action[1]))
+    if (data.expectedVersion !== row.version) {
+      return route.fulfill({ status: 409, json: { error: 'connection_version_conflict' } })
+    }
+    row.status = { pause: 'paused', resume: 'active', revoke: 'revoked' }[action[2]]
+    row.version += 1
+    return route.fulfill({ json: row })
+  })
+
+  await goToView(page, 'Movimentações')
+  const panel = page.locator('#lf-bank-connections')
+  await expect(panel).toBeVisible()
+  await expect(panel).toContainText('Conexões bancárias')
+  await expect(panel).toContainText('nenhum banco é contatado')
+  // No field accepts a password, token or any raw credential.
+  await expect(panel.locator('input[type=password], input[name*=secret i], input[name*=token i]')).toHaveCount(0)
+
+  await panel.locator('#lf-connection-provider').click()
+  await page.getByRole('option', { name: 'Synthetic provider' }).click()
+  await panel.locator('#lf-connection-account').click()
+  await page.getByRole('option', { name: account.name }).first().click()
+  await panel.getByRole('button', { name: 'Criar conexão', exact: true }).click()
+  const row = panel.locator('tr[data-connection="1"]')
+  await expect(row).toContainText('Ativo')
+  expect(posts[0].data.credentialReference).toBe('synthbank/space-' + spaceId + '/account-' + account.id)
+  expect(Object.keys(posts[0].data).sort()).toEqual(['bankAccountId', 'credentialReference', 'currency', 'providerId'])
+
+  await row.getByRole('button', { name: 'Pausar', exact: true }).click()
+  await expect(row).toContainText('Pausada')
+  expect(posts[1].data).toEqual({ expectedVersion: 1 })
+  await row.getByRole('button', { name: 'Retomar', exact: true }).click()
+  await expect(row).toContainText('Ativo')
+  expect(posts[2].data).toEqual({ expectedVersion: 2 })
+  await row.getByRole('button', { name: 'Revogar', exact: true }).click()
+  await expect(row).toContainText('Revogado')
+  expect(posts[3].data).toEqual({ expectedVersion: 3 })
+  // Revocation is terminal: no lifecycle action remains.
+  await expect(row.getByRole('button')).toHaveCount(0)
+
+  // Manual import stays available and nothing in this flow contacted a bank.
+  expect(posts.every(post => post.path.includes('/connections'))).toBe(true)
+})

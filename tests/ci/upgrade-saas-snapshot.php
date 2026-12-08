@@ -202,6 +202,13 @@ if (getenv('LF_UPGRADE_PHASE') === 'after') {
         $count = $qb->selectAlias($qb->func()->count('*'), 'count')->from($table)->executeQuery()->fetchOne();
         if ((int)$count !== 0) throw new RuntimeException('Upgrade invented recurrence data in ' . $table);
     }
+    // Bank connections (#332) are additive: both tables exist and the upgrade never infers a
+    // provider binding, credential reference or lifecycle event from historical bank rows.
+    foreach (['lfb_connections', 'lfb_connection_events'] as $table) {
+        $qb = $db->getQueryBuilder();
+        $count = $qb->selectAlias($qb->func()->count('*'), 'count')->from($table)->executeQuery()->fetchOne();
+        if ((int)$count !== 0) throw new RuntimeException('Upgrade invented bank connection data in ' . $table);
+    }
     // Evidence references are additive: the table exists, is empty (no historical
     // evidence or provenance is fabricated) and has its unique and subject indexes.
     $qb = $db->getQueryBuilder();

@@ -9,6 +9,7 @@ namespace OCA\LibreFinance\Controller;
 use OCP\AppFramework\Http\Attribute\FrontpageRoute;
 
 use DomainException;
+use OCA\LibreFinance\Domain\Banking\BankConnectionService;
 use OCA\LibreFinance\Domain\Banking\BankingService;
 use OCA\LibreFinance\PublicAPI\BankTransferApi;
 use OCA\LibreFinance\Domain\Banking\Providers\BankProviderRegistry;
@@ -24,6 +25,9 @@ use OCP\IRequest;
 /**
  * @psalm-import-type LibreFinanceError from ResponseDefinitions
  * @psalm-import-type LibreFinanceBankProviderList from ResponseDefinitions
+ * @psalm-import-type LibreFinanceBankConnection from ResponseDefinitions
+ * @psalm-import-type LibreFinanceBankConnectionList from ResponseDefinitions
+ * @psalm-import-type LibreFinanceBankConnectionDetail from ResponseDefinitions
  * @psalm-import-type LibreFinanceBankTransactionList from ResponseDefinitions
  * @psalm-import-type LibreFinanceBankTransferList from ResponseDefinitions
  * @psalm-import-type LibreFinanceBankImportPreview from ResponseDefinitions
@@ -33,6 +37,7 @@ use OCP\IRequest;
  */
 final class BankingController extends Controller {
     public function __construct(string $appName, IRequest $request, private BankingService $service,
+        private BankConnectionService $connections,
         private BankProviderRegistry $providers,
         private BankTransferApi $transfers) {
         parent::__construct($appName, $request);
@@ -274,6 +279,138 @@ final class BankingController extends Controller {
         return $response;
     }
 
+    /**
+     * List the bank connections of a workspace, 50 per page
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $afterId Cursor: only connections with a greater identifier
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceBankConnectionList, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Page of connections (secret references only, never credentials)
+     * 401: Authentication required
+     * 403: Capability bank.read denied or module disabled
+     * 404: Workspace or module not found
+     * 422: Invalid cursor
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/connections')]
+    public function connections(int $spaceId, int $afterId = 0): JSONResponse {
+        return $this->respond(fn() => $this->connections->list($spaceId, $afterId));
+    }
+
+    /**
+     * Inspect one bank connection and its lifecycle audit events
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $connectionId Connection identifier
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceBankConnectionDetail, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Connection and its audit events
+     * 401: Authentication required
+     * 403: Capability bank.read denied or module disabled
+     * 404: Workspace, module or connection not found
+     * 422: Invalid request
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/connections/{connectionId}')]
+    public function connection(int $spaceId, int $connectionId): JSONResponse {
+        return $this->respond(fn() => $this->connections->get($spaceId, $connectionId));
+    }
+
+    /**
+     * Create an active bank connection bound to a secret reference (no remote request is made)
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $bankAccountId Bank account of this workspace
+     * @param string $providerId Registered provider whose owning app is enabled
+     * @param string $currency Currency; must equal the account currency
+     * @param string $credentialReference Validated secret reference, never a credential
+     * @return JSONResponse<Http::STATUS_CREATED, LibreFinanceBankConnection, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 201: Connection created
+     * 401: Authentication required
+     * 403: Capability bank.manage denied or module disabled
+     * 404: Workspace, module or bank account not found
+     * 409: An active or paused connection already exists for this account and provider
+     * 422: Provider unavailable, currency mismatch or invalid reference
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/connections')]
+    public function createConnection(int $spaceId, int $bankAccountId, string $providerId,
+        string $currency, string $credentialReference): JSONResponse {
+        return $this->respond(fn() => $this->connections->create($spaceId, $bankAccountId,
+            $providerId, $currency, $credentialReference), 201);
+    }
+
+    /**
+     * Pause an active bank connection (prevents new execution)
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $connectionId Connection identifier
+     * @param int $expectedVersion Version the caller last read
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceBankConnection, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Connection paused
+     * 401: Authentication required
+     * 403: Capability bank.manage denied or module disabled
+     * 404: Workspace, module or connection not found
+     * 409: Stale version or connection not active
+     * 422: Invalid version
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/connections/{connectionId}/pause')]
+    public function pauseConnection(int $spaceId, int $connectionId, int $expectedVersion): JSONResponse {
+        return $this->respond(fn() => $this->connections->pause($spaceId, $connectionId, $expectedVersion));
+    }
+
+    /**
+     * Resume a paused bank connection
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $connectionId Connection identifier
+     * @param int $expectedVersion Version the caller last read
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceBankConnection, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Connection resumed
+     * 401: Authentication required
+     * 403: Capability bank.manage denied or module disabled
+     * 404: Workspace, module or connection not found
+     * 409: Stale version or connection not paused
+     * 422: Invalid version or provider unavailable
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/connections/{connectionId}/resume')]
+    public function resumeConnection(int $spaceId, int $connectionId, int $expectedVersion): JSONResponse {
+        return $this->respond(fn() => $this->connections->resume($spaceId, $connectionId, $expectedVersion));
+    }
+
+    /**
+     * Permanently revoke a bank connection (terminal; prevents any execution)
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $connectionId Connection identifier
+     * @param int $expectedVersion Version the caller last read
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceBankConnection, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Connection revoked
+     * 401: Authentication required
+     * 403: Capability bank.manage denied or module disabled
+     * 404: Workspace, module or connection not found
+     * 409: Stale version or connection already revoked
+     * 422: Invalid version
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/connections/{connectionId}/revoke')]
+    public function revokeConnection(int $spaceId, int $connectionId, int $expectedVersion): JSONResponse {
+        return $this->respond(fn() => $this->connections->revoke($spaceId, $connectionId, $expectedVersion));
+    }
+
     private function respond(callable $operation, int $status = 200): JSONResponse {
         try {
             return new JSONResponse($operation(), $status);
@@ -282,11 +419,14 @@ final class BankingController extends Controller {
             return new JSONResponse(['error' => $code], match ($code) {
                 'space_not_found', 'module_not_found', 'bank_account_not_found',
                 'bank_transaction_not_found', 'journal_posting_not_found',
-                'source_not_found', 'file_not_found', 'evidence_not_found' => 404,
+                'source_not_found', 'file_not_found', 'evidence_not_found',
+                'connection_not_found' => 404,
                 'permission_denied', 'module_disabled' => 403,
                 'bank_import_conflict', 'bank_import_preview_changed', 'journal_already_matched', 'bank_transaction_matched',
                 'journal_already_claimed', 'journal_not_available',
-                'account_reference_busy', 'fiscal_period_closed' => 409,
+                'account_reference_busy', 'fiscal_period_closed',
+                'connection_duplicate_active', 'connection_version_conflict',
+                'connection_state_conflict' => 409,
                 'authentication_required' => 401,
                 default => 422,
             });

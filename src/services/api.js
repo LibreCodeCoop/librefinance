@@ -68,6 +68,33 @@ export async function financeApi(app, spaceId, route, method = 'GET', data) {
   return requestFinancialWorkspace(spaceId, generateUrl(base), method, data)
 }
 
+const bankModule = 'librefinance_banking'
+
+/** Bank provider connections of the workspace (secret references only, never credentials). */
+export function listBankConnections(spaceId, afterId = 0) {
+  return financeApi(bankModule, spaceId, '/connections?afterId=' + Number(afterId))
+}
+
+/** One connection with its lifecycle audit events. */
+export function inspectBankConnection(spaceId, connectionId) {
+  return financeApi(bankModule, spaceId, '/connections/' + Number(connectionId))
+}
+
+/** The reference is derived from ids, so the browser never handles a credential. */
+export function createBankConnection(spaceId, { bankAccountId, providerId, currency }) {
+  return financeApi(bankModule, spaceId, '/connections', 'POST', {
+    bankAccountId: Number(bankAccountId), providerId, currency,
+    credentialReference: providerId + '/space-' + Number(spaceId) + '/account-' + Number(bankAccountId),
+  })
+}
+
+/** Lifecycle action pause, resume or revoke guarded by the version last read. */
+export function changeBankConnection(spaceId, connectionId, action, expectedVersion) {
+  if (!['pause', 'resume', 'revoke'].includes(action)) throw new Error(invalidRequestMessage())
+  return financeApi(bankModule, spaceId, '/connections/' + Number(connectionId) + '/' + action,
+    'POST', { expectedVersion: Number(expectedVersion) })
+}
+
 function ageingQuery(scope, extra = {}) {
   const query = new URLSearchParams({
     asOf: scope.asOf, direction: scope.direction,
