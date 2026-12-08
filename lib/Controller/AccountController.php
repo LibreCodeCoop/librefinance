@@ -393,6 +393,7 @@ final class AccountController extends ApiController {
      * @param string $date Cut-off date (YYYY-MM-DD) of the opening journal
      * @param int $counterpartAccountId Equity account that balances the opening journal
      * @param list<array{accountId: int, amountMinor?: int}> $balances Proposed natural balances in minor units per asset, liability or equity account (1 to 200 entries); a missing amount stays unresolved and negative amounts are abnormal balances
+     * @param array<string, string|int|float|bool|null> $customFields Journal custom field values keyed by field identifier; required when the workspace has an active required journal field, and bound to the preview hash
      * @return JSONResponse<Http::STATUS_OK, LibreFinanceOpeningBalancePreview, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 200: Proposed amounts, balancing counterpart, unresolved entries and the hash to confirm
@@ -405,8 +406,8 @@ final class AccountController extends ApiController {
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[\OCP\AppFramework\Http\Attribute\NoAdminRequired]
     #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/opening-balances/preview')]
-    public function previewOpeningBalances(int $spaceId, string $date, int $counterpartAccountId, array $balances): JSONResponse {
-        return $this->respond(fn() => $this->ledger->previewOpeningBalances($spaceId, $date, $this->rawCounterpartAccountId(), $balances));
+    public function previewOpeningBalances(int $spaceId, string $date, int $counterpartAccountId, array $balances, array $customFields = []): JSONResponse {
+        return $this->respond(fn() => $this->ledger->previewOpeningBalances($spaceId, $date, $this->rawCounterpartAccountId(), $balances, $customFields));
     }
 
     /**
@@ -418,6 +419,7 @@ final class AccountController extends ApiController {
      * @param list<array{accountId: int, amountMinor?: int}> $balances Exactly the previewed balances
      * @param string $previewHash Hash returned by the preview
      * @param true $confirmed Required to be true; only the JSON literal true confirms.
+     * @param array<string, string|int|float|bool|null> $customFields Exactly the previewed journal custom field values
      * @return JSONResponse<Http::STATUS_OK|Http::STATUS_CREATED, LibreFinanceOpeningBalanceConfirmed, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 201: Opening journal posted
@@ -431,15 +433,15 @@ final class AccountController extends ApiController {
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[\OCP\AppFramework\Http\Attribute\NoAdminRequired]
     #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/opening-balances/confirm')]
-    public function confirmOpeningBalances(int $spaceId, string $date, int $counterpartAccountId, array $balances, string $previewHash, ?bool $confirmed): JSONResponse {
+    public function confirmOpeningBalances(int $spaceId, string $date, int $counterpartAccountId, array $balances, string $previewHash, ?bool $confirmed, array $customFields = []): JSONResponse {
         $raw = $this->request->getParams()['confirmed'] ?? false;
         $body = file_get_contents('php://input');
         if (is_string($body) && self::countTopLevelMembers($body, 'confirmed') > 1) {
             $raw = false;
         }
         $result = null;
-        $response = $this->respond(function () use ($spaceId, $date, $balances, $previewHash, $raw, &$result) {
-            return $result = $this->ledger->confirmOpeningBalances($spaceId, $date, $this->rawCounterpartAccountId(), $balances, $previewHash, $raw === true);
+        $response = $this->respond(function () use ($spaceId, $date, $balances, $previewHash, $raw, $customFields, &$result) {
+            return $result = $this->ledger->confirmOpeningBalances($spaceId, $date, $this->rawCounterpartAccountId(), $balances, $previewHash, $raw === true, $customFields);
         });
         if (is_array($result) && ($result['replayed'] ?? true) === false) {
             $response->setStatus(Http::STATUS_CREATED);

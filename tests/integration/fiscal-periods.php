@@ -287,6 +287,24 @@ $t->check('changed content on a used key still conflicts', $a, 'POST', $root . '
     static fn(array $r): bool => $r === ['error' => 'idempotency_conflict']);
 $t->record('denied and replayed operations left balances and journals unchanged',
     $balancesNow() === $balancesBefore && $journalCountNow() === $countBefore, 'balances and journal count');
+// Dimension allocations (#168): a closed period rejects an allocated posting and stores nothing.
+$allocDef = $t->check('create allocation dimension for closed-period checks', $a, 'POST', $root . '/dimensions',
+    ['code' => 'FPDIM' . $tag, 'label' => 'Synthetic closed-period dimension'], 201);
+$allocValue = $t->check('create allocation value for closed-period checks', $a, 'POST',
+    $root . '/dimensions/' . $allocDef['id'] . '/values', ['code' => 'FPVAL' . $tag, 'label' => 'Synthetic value'], 201);
+$allocatedClosed = ['debitId' => $accounts['1000'], 'creditId' => $accounts['4000'], 'amountMinor' => 77,
+    'date' => '2028-02-15', 'memo' => 'Synthetic denied allocated posting',
+    'externalKey' => 'fiscal-alloc-denied:' . $tag, 'allocations' => [
+        ['legIndex' => 0, 'definitionId' => (int)$allocDef['id'], 'valueId' => (int)$allocValue['id'], 'amountMinor' => 77],
+        ['legIndex' => 1, 'definitionId' => (int)$allocDef['id'], 'valueId' => (int)$allocValue['id'], 'amountMinor' => -77],
+    ]];
+$t->check('allocated posting into a closed period is denied', $a, 'POST', $root . '/journals', $allocatedClosed, 409,
+    static fn(array $r): bool => $r === ['error' => 'fiscal_period_closed']);
+$t->check('denied allocated posting stored no allocation', $a, 'GET',
+    $root . '/dimensions/' . $allocDef['id'] . '/values/' . $allocValue['id'] . '/allocations', null, 200,
+    static fn(array $r): bool => $r['allocations'] === [] && $r['nextAfterId'] === null);
+$t->record('allocated denial left balances and journals unchanged',
+    $balancesNow() === $balancesBefore && $journalCountNow() === $countBefore, 'balances and journal count');
 $t->check('grant viewer for closure checks', $a, 'POST', $root . '/members', ['uid' => $b, 'role' => 'viewer'], 200);
 $t->check('viewer cannot reopen a closed period', $b, 'POST', $reopenUrl,
     ['expectedRevision' => $closedRevision, 'reason' => 'Synthetic viewer attempt'], 403);
@@ -767,4 +785,36 @@ $t->check('101 planned legs cannot be confirmed', $a, 'POST', $cRoot . '/opening
 $t->check('100 planned legs can be confirmed', $a, 'POST', $cRoot . '/opening-balances/preview',
     ['balances' => array_slice($mRows, 0, 99)] + $mBody, 200,
     static fn(array $r): bool => $r['canConfirm'] === true);
+
+// An active required journal custom field cannot be satisfied by the opening confirmation, so the
+// preview blocks it up front instead of offering a confirmation that always fails.
+$rField = $t->check('define an active required journal custom field', $a, 'POST', $cRoot . '/custom-fields/journal',
+    ['key' => 'synthetic_journal_ref', 'label' => 'Synthetic journal ref', 'type' => 'text', 'required' => true], 201);
+$rBody = ['balances' => array_slice($mRows, 0, 99)] + $mBody;
+$rPreview = $t->check('a required journal field blocks the preview confirmation', $a, 'POST',
+    $cRoot . '/opening-balances/preview', $rBody, 200,
+    static fn(array $r): bool => $r['canConfirm'] === false && $r['unresolvedCount'] === 0);
+$rJournalsBefore = count($cJournals());
+$t->check('confirmation is refused with the required field error', $a, 'POST', $cRoot . '/opening-balances/confirm',
+    $rBody + ['previewHash' => $rPreview['previewHash'], 'confirmed' => true], 422,
+    static fn(array $r): bool => $r === ['error' => 'required_custom_field']);
+$t->record('required field refusal left no journal behind', count($cJournals()) === $rJournalsBefore, 'unchanged');
+
+// With the required value supplied, the preview binds it and the confirmation posts the journal.
+$rFields = [(string)(int)$rField['id'] => 'SYN-REF-1'];
+$rSupplied = $t->check('the supplied required value makes the preview confirmable', $a, 'POST',
+    $cRoot . '/opening-balances/preview', $rBody + ['customFields' => $rFields], 200,
+    static fn(array $r): bool => $r['canConfirm'] === true && $r['previewHash'] !== $rPreview['previewHash']);
+$t->check('a changed custom field value conflicts with the previewed hash', $a, 'POST',
+    $cRoot . '/opening-balances/confirm',
+    $rBody + ['customFields' => [(string)(int)$rField['id'] => 'SYN-REF-2'],
+        'previewHash' => $rSupplied['previewHash'], 'confirmed' => true], 422,
+    static fn(array $r): bool => $r === ['error' => 'preview_stale']);
+$rConfirm = $rBody + ['customFields' => $rFields, 'previewHash' => $rSupplied['previewHash'], 'confirmed' => true];
+$rDone = $t->check('confirmation with the required value posts the opening journal', $a, 'POST',
+    $cRoot . '/opening-balances/confirm', $rConfirm, 201,
+    static fn(array $r): bool => $r['replayed'] === false);
+$t->check('an identical retry replays the same journal', $a, 'POST', $cRoot . '/opening-balances/confirm',
+    $rConfirm, 200, static fn(array $r): bool => $r['replayed'] === true && $r['journalId'] === $rDone['journalId']);
+$t->record('exactly one journal was added', count($cJournals()) === $rJournalsBefore + 1, 'one journal');
 $t->finish();

@@ -311,6 +311,21 @@
       "route": "librefinance.journal.create"
     },
     {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/journals/{journalId}/allocations",
+      "request": "GET",
+      "route": "librefinance.journal.journalallocations"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/postings/{postingId}/allocations",
+      "request": "GET",
+      "route": "librefinance.journal.postingallocations"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/dimensions/{definitionId}/values/{valueId}/allocations",
+      "request": "GET",
+      "route": "librefinance.journal.valueallocations"
+    },
+    {
       "path": "/apps/librefinance/api/spaces/{spaceId}/journals/{journalId}/reverse",
       "request": "POST",
       "route": "librefinance.journal.reverse"

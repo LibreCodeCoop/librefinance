@@ -517,6 +517,7 @@ function obMessage(e) {
   if (code === 'invalid_opening_counterpart') return t('librefinance', 'Choose an equity account that is not one of the listed accounts as the balancing counterpart.')
   if (code === 'fiscal_period_closed') return t('librefinance', 'The cut-off date is in a closed fiscal period.')
   if (code === 'confirmation_required') return t('librefinance', 'Confirm the preview before recording the opening balances.')
+  if (code === 'invalid_opening_balances') return t('librefinance', 'Enter between 1 and 200 account amounts to preview opening balances.')
   return financeError(e)
 }
 watch([obDate, obCounterpart, obAmounts], () => { obPreview.value = null; obConfirm.value = false; obDone.value = null }, { deep: true })
@@ -540,11 +541,16 @@ function obParse(text) {
   const minor = parseContextMoney(negative ? raw.slice(1) : raw, w.space.value, [], { allowZero: true })
   return negative ? -minor : minor
 }
+// Only accounts the user chose to open are sent (an explicit 0 is a deliberate zero); the server
+// accepts at most 200 rows and rejects any listed account that already has posted history.
+const OB_MAX_ROWS = 200
 function obPayload() {
   return {
     date: obDate.value,
     counterpartAccountId: Number(obCounterpart.value),
-    balances: obCandidates.value.filter(item => String(item.id) !== obCounterpart.value)
+    balances: obCandidates.value
+      .filter(item => String(item.id) !== obCounterpart.value
+        && String(obAmounts.value[item.id] ?? '').trim() !== '')
       .map(item => ({ accountId: item.id, amountMinor: obParse(obAmounts.value[item.id]) })),
   }
 }
@@ -557,7 +563,12 @@ async function previewOpeningBalances() {
   obDone.value = null
   const spaceId = Number(activeId.value)
   try {
-    const result = await financeApi('librefinance', spaceId, '/opening-balances/preview', 'POST', obPayload())
+    const payload = obPayload()
+    if (payload.balances.length < 1 || payload.balances.length > OB_MAX_ROWS) {
+      obError.value = t('librefinance', 'Enter between 1 and 200 account amounts to preview opening balances.')
+      return
+    }
+    const result = await financeApi('librefinance', spaceId, '/opening-balances/preview', 'POST', payload)
     obPreview.value = result
     obPreviewSpaceId = spaceId
   } catch (e) {
@@ -1298,7 +1309,7 @@ async function submit() {
       :name="t('librefinance', 'Opening balances')" @update:open="obOpen=$event">
       <div class="lf-dialog-form" data-testid="opening-balances-dialog">
         <NcNoteCard type="info">
-          {{ t('librefinance', 'Enter the verified balance of each account at the cut-off date. Assets are debit balances; liabilities and equity are credit balances. A negative amount marks an abnormal balance. Blank amounts stay unresolved. One balanced journal is recorded only after you confirm the preview; accounts with posted history are not accepted, and later corrections use a regular reversal or adjustment.') }}
+          {{ t('librefinance', 'Enter the verified balance of each account at the cut-off date. Assets are debit balances; liabilities and equity are credit balances. A negative amount marks an abnormal balance. Blank amounts keep the account out of this journal; at most 200 accounts are recorded at once. One balanced journal is recorded only after you confirm the preview; accounts with posted history are not accepted, and later corrections use a regular reversal or adjustment.') }}
         </NcNoteCard>
         <NcNoteCard v-if="obError" type="error" role="alert">{{ obError }}</NcNoteCard>
         <NcTextField v-model="obDate" :label="t('librefinance', 'Cut-off date (YYYY-MM-DD)')" />
@@ -1325,6 +1336,10 @@ async function submit() {
           </ul>
           <NcNoteCard v-if="obPreview.unresolvedCount" type="warning" role="alert">
             {{ t('librefinance', '{count} amounts are unresolved and block confirmation.', { count: obPreview.unresolvedCount }, { escape: false, sanitize: false }) }}
+          </NcNoteCard>
+          <NcNoteCard v-if="!obPreview.canConfirm && !obPreview.unresolvedCount" type="warning" role="alert"
+            data-testid="opening-balances-blocked">
+            {{ t('librefinance', 'This preview cannot be confirmed. Check for a required journal custom field, a preview without non-zero amounts, or more accounts than one journal accepts.') }}
           </NcNoteCard>
           <NcCheckboxRadioSwitch v-if="obPreview.canConfirm" v-model="obConfirm" type="checkbox" data-testid="opening-balances-confirm">
             {{ t('librefinance', 'I reviewed this preview and confirm recording these opening balances') }}

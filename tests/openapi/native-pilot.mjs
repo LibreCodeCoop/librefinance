@@ -515,7 +515,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   const operations = new Map(Object.entries(native.paths).flatMap(([path, item]) =>
     methods.filter(method => item[method]).map(method =>
       [method.toUpperCase() + ' ' + path.replace(/^\/index\.php/, ''), item[method]])))
-  assert.equal(routes.length, 27)
+  assert.equal(routes.length, 30)
   // The group's operations are exactly its route inventory.
   assert.deepEqual([...operations.keys()].filter(key => ledgerGroupKeys.has(key)).sort(),
     routes.map(keyOf).sort())
@@ -639,12 +639,12 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       ['currency', 'cutoffDate', 'counterpartAccountId', 'counterpartCode', 'counterpartName',
         'counterpartPostingMinor', 'totalDebitMinor', 'totalCreditMinor', 'lines', 'unresolvedCount',
         'canConfirm', 'previewHash'],
-      [['spaceId', true]], [['date', true], ['counterpartAccountId', true], ['balances', true]]],
+      [['spaceId', true]], [['date', true], ['counterpartAccountId', true], ['balances', true], ['customFields', false]]],
     // 201 when the opening journal was posted, 200 for an identical replay.
     'librefinance.account.confirmopeningbalances': [['201', '200'], ['401', '403', '404', '409', '422'],
       ['journalId', 'replayed', 'cutoffDate', 'previewHash', 'auditAction', 'auditEntityId'],
       [['spaceId', true]], [['date', true], ['counterpartAccountId', true], ['balances', true],
-        ['previewHash', true], ['confirmed', true]]],
+        ['customFields', false], ['previewHash', true], ['confirmed', true]]],
     'librefinance.account.update': ['200', ['401', '403', '404', '409', '422'],
       ['id', 'code', 'name', 'class', 'currency', 'is_bank', 'active', 'kind', 'parent_id'],
       [['spaceId', true], ['accountId', true]],
@@ -658,7 +658,14 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     'librefinance.journal.create': ['201', ['401', '403', '404', '409', '422'], ['id', 'replayed'],
       [['spaceId', true]], [['debitId', true], ['creditId', true], ['amountMinor', true], ['date', true],
         ['memo', true], ['externalKey', true], ['categoryId', false], ['customFields', false],
-        ['notesMarkdown', false], ['paymentMethodId', false]]],
+        ['notesMarkdown', false], ['paymentMethodId', false], ['allocations', false]]],
+    // Dimension allocations of immutable postings (#168): read and drill-down pages.
+    'librefinance.journal.journalallocations': ['200', ['401', '403', '404', '422'], ['allocations', 'nextAfterId'],
+      [['spaceId', true], ['journalId', true], ['afterId', false]], null],
+    'librefinance.journal.postingallocations': ['200', ['401', '403', '404', '422'], ['allocations', 'nextAfterId'],
+      [['spaceId', true], ['postingId', true], ['afterId', false]], null],
+    'librefinance.journal.valueallocations': ['200', ['401', '403', '404', '422'], ['allocations', 'nextAfterId'],
+      [['spaceId', true], ['definitionId', true], ['valueId', true], ['afterId', false]], null],
     'librefinance.journal.reverse': ['200', ['401', '403', '404', '409', '422'], ['id', 'replayed'],
       [['spaceId', true], ['journalId', true]], null],
     'librefinance.activity.index': ['200', importErrors, ['items', 'nextCursor'],
@@ -795,6 +802,42 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   assert(customVariants.some(sub => typeIs(sub, 'array') && sub.items !== undefined),
     'custom_fields accepts the empty-array representation with a valid items schema')
   assert(allowsNull(schemaOf('GET ' + base + 'journals').properties.nextBeforeId))
+  // Posting dimension allocations (#168): signed integer amounts, string stable dimension IDs,
+  // immutable snapshot fields and a nullable reversal link. A stale spec must be rejected.
+  const allocationOperations = [
+    'GET ' + base + 'journals/{journalId}/allocations',
+    'GET ' + base + 'postings/{postingId}/allocations',
+    'GET ' + base + 'dimensions/{definitionId}/values/{valueId}/allocations',
+  ]
+  const assertAllocations = specOperations => {
+    for (const name of allocationOperations) {
+      assert(specOperations.get(name), 'allocation route ' + name)
+      const page = specOperations.get(name).responses['200'].content['application/json'].schema
+      assert(allowsNull(page.properties.nextAfterId), 'allocation nextAfterId nullable')
+      const item = page.properties.allocations.items
+      for (const field of ['id', 'journalId', 'postingId', 'definitionId', 'definitionCode', 'valueId',
+        'valueCode', 'valueLabel', 'valueRevision', 'amountMinor', 'reversalOfId', 'createdAt']) {
+        assert(item.required.includes(field) && item.properties[field], 'allocation lacks ' + field)
+      }
+      assert.equal(item.properties.amountMinor.type, 'integer', 'allocation amount is an exact integer')
+      assert(isStringOnly(item.properties.valueId) && isStringOnly(item.properties.definitionId),
+        'allocation dimension IDs are strings')
+      assert(allowsNull(item.properties.reversalOfId), 'allocation reversal link nullable')
+    }
+    const body = specOperations.get('POST ' + base + 'journals').requestBody.content['application/json'].schema
+    assert(body.properties.allocations && !(body.required ?? []).includes('allocations'),
+      'journal create accepts optional allocations')
+  }
+  assertAllocations(operations)
+  const staleAllocation = new Map(operations)
+  const staleAllocationOperation = structuredClone(operations.get(allocationOperations[0]))
+  delete staleAllocationOperation.responses['200'].content['application/json'].schema
+    .properties.allocations.items.properties.reversalOfId
+  staleAllocation.set(allocationOperations[0], staleAllocationOperation)
+  assert.throws(() => assertAllocations(staleAllocation), /allocation lacks|Cannot read/)
+  const missingAllocationRoute = new Map(operations)
+  missingAllocationRoute.delete(allocationOperations[1])
+  assert.throws(() => assertAllocations(missingAllocationRoute), /allocation route/)
   // Accounts: exact integer balance, nullable bank identifiers.
   const account = schemaOf('GET ' + base + 'accounts').properties.accounts.items
   assert.equal(account.properties.balance_minor.type, 'integer')
@@ -870,7 +913,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   for (const name of ['POST ' + base + 'movement-import', 'POST ' + base + 'transfer-import']) {
     assert(operations.get(name).responses['200'] && !operations.get(name).responses['201'], name)
   }
-  console.log('Strict native OpenAPI ledger group: 25 account, journal, activity, movement, transfer and payment-method operations verified ('
+  console.log('Strict native OpenAPI ledger group: 28 account, journal, activity, movement, transfer and payment-method operations verified ('
     + excluded.length + ' HTML route excluded)')
 }
 
