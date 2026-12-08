@@ -966,6 +966,16 @@
       "route": "librefinance.fiscalperiod.deleteperiod"
     },
     {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/fiscal-periods/{periodId}/close",
+      "request": "POST",
+      "route": "librefinance.fiscalperiod.closeperiod"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/fiscal-periods/{periodId}/reopen",
+      "request": "POST",
+      "route": "librefinance.fiscalperiod.reopenperiod"
+    },
+    {
       "path": "/apps/librefinance/api/evidence/v1/spaces/{spaceId}/evidence",
       "request": "POST",
       "route": "librefinance.evidence.link"

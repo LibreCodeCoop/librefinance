@@ -286,7 +286,7 @@ final class BankingController extends Controller {
                 'permission_denied', 'module_disabled' => 403,
                 'bank_import_conflict', 'bank_import_preview_changed', 'journal_already_matched', 'bank_transaction_matched',
                 'journal_already_claimed', 'journal_not_available',
-                'account_reference_busy' => 409,
+                'account_reference_busy', 'fiscal_period_closed' => 409,
                 'authentication_required' => 401,
                 default => 422,
             });

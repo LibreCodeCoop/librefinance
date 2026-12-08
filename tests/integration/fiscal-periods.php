@@ -36,7 +36,7 @@ $t->check('unknown actor cannot create a year', $b, 'POST', $years,
 $t->check('unknown actor cannot look up a date', $b, 'GET', $periods . '/lookup?date=2028-02-29', null, 404);
 $t->check('new ledger has no definitions', $a, 'GET', $years, null, 200,
     static fn(array $r): bool => $r['years'] === [] && $r['nextAfterId'] === null
-        && $r['postingEnforcement'] === 'none');
+        && $r['postingEnforcement'] === 'closed_periods');
 
 // --- Leap-year fiscal year with exact month boundaries --------------------
 $fy = ['key' => 'fy-2028', 'label' => 'Synthetic FY 2028', 'startsOn' => '2028-01-01', 'endsOn' => '2028-12-31'];
@@ -147,7 +147,8 @@ foreach ([
 ] as $date => $key) {
     $t->check('lookup ' . $date . ' resolves ' . $key, $a, 'GET', $periods . '/lookup?date=' . $date, null, 200,
         static fn(array $r): bool => $r['date'] === $date && $r['period']['key'] === $key
-            && $r['year']['key'] === 'fy-2028' && $r['postingEnforcement'] === 'none');
+            && $r['year']['key'] === 'fy-2028' && $r['postingEnforcement'] === 'closed_periods'
+            && $r['period']['status'] === 'open');
 }
 foreach (['2027-12-31', '2030-01-01'] as $date) {
     $t->check('lookup ' . $date . ' has no definition', $a, 'GET', $periods . '/lookup?date=' . $date, null, 200,
@@ -219,6 +220,111 @@ $t->check('posted amounts are exact and unaffected by definitions', $a, 'GET', $
     static function (array $r): bool {
         // 1234 + 99 minor units, both posted despite the prepared year.
         return array_column($r['accounts'], 'balance_minor', 'code')['1000'] === 1333;
+    });
+
+// --- Closure, replay, denial, permission loss (issue #166) -----------------
+$febNow = static function () use ($t, $a, $years, $yearId): array {
+    $r = $t->check('read the current server period state', $a, 'GET', $years, null, 200);
+    foreach ($r['years'] as $year) {
+        if ($year['id'] === $yearId) {
+            foreach ($year['periods'] as $p) {
+                if ($p['key'] === '2028-m02') {
+                    return $p;
+                }
+            }
+        }
+    }
+    throw new RuntimeException('fixture period 2028-m02 not found');
+};
+$balancesNow = static fn(): array => array_column(
+    $t->check('read balances', $a, 'GET', $root . '/accounts', null, 200)['accounts'], 'balance_minor', 'code');
+$journalCountNow = static fn(): int => count($t->check('read journals', $a, 'GET', $root . '/journals', null, 200)['journals']);
+$leapPayload = ['debitId' => $accounts['1000'], 'creditId' => $accounts['4000'], 'amountMinor' => 1234,
+    'date' => '2028-02-29', 'memo' => 'Synthetic leap-day posting', 'externalKey' => 'fiscal:' . $tag];
+$febState = $febNow();
+$t->record('period starts open without closure facts', $febState['status'] === 'open'
+    && $febState['closedBy'] === null && $febState['cutoff'] === null && $febState['reason'] === null, 'open');
+$balancesBefore = $balancesNow();
+$countBefore = $journalCountNow();
+$closeUrl = $periods . '/' . $febState['id'] . '/close';
+$reopenUrl = $periods . '/' . $febState['id'] . '/reopen';
+$t->check('close requires a reason', $a, 'POST', $closeUrl,
+    ['expectedRevision' => $febState['revision'], 'reason' => '   '], 422,
+    static fn(array $r): bool => $r === ['error' => 'invalid_fiscal_reason']);
+$t->check('close without a reason is a domain error', $a, 'POST', $closeUrl,
+    ['expectedRevision' => $febState['revision']], 422,
+    static fn(array $r): bool => $r === ['error' => 'invalid_fiscal_reason']);
+$t->check('close without a revision is a domain error', $a, 'POST', $closeUrl,
+    ['reason' => 'Synthetic missing revision'], 422,
+    static fn(array $r): bool => $r === ['error' => 'invalid_revision']);
+$t->check('stale revision cannot close', $a, 'POST', $closeUrl,
+    ['expectedRevision' => $febState['revision'] + 1, 'reason' => 'Synthetic stale close'], 409,
+    static fn(array $r): bool => $r === ['error' => 'revision_conflict']);
+$closed = $t->check('close records actor, reason, revision and cutoff', $a, 'POST', $closeUrl,
+    ['expectedRevision' => $febState['revision'], 'reason' => 'Synthetic month-end close'], 200,
+    static fn(array $r): bool => $r['period']['status'] === 'closed' && $r['period']['closedBy'] === 'lfmaintestA'
+        && $r['period']['reason'] === 'Synthetic month-end close' && $r['period']['cutoff'] === '2028-02-29'
+        && $r['period']['revision'] === $febState['revision'] + 1
+        && $r['period']['closeRevision'] === $febState['revision'] + 1 && is_int($r['period']['closedAt']));
+$closedRevision = (int)$closed['period']['revision'];
+$t->check('closing a closed period conflicts', $a, 'POST', $closeUrl,
+    ['expectedRevision' => $closedRevision, 'reason' => 'Synthetic second close'], 409,
+    static fn(array $r): bool => $r === ['error' => 'fiscal_period_already_closed']);
+$t->check('lookup shows the actual server state', $a, 'GET', $periods . '/lookup?date=2028-02-29', null, 200,
+    static fn(array $r): bool => $r['period']['status'] === 'closed' && $r['period']['cutoff'] === '2028-02-29');
+$t->check('closed period definitions cannot return to draft', $a, 'POST', $yearPath . '/reopen',
+    ['expectedRevision' => $revision], 409, static fn(array $r): bool => $r === ['error' => 'fiscal_year_has_closed_periods']);
+foreach (['2028-02-29' => 'last day', '2028-02-01' => 'first day', '2028-02-15' => 'middle'] as $date => $label) {
+    $t->check('new posting on the ' . $label . ' of a closed period is denied', $a, 'POST', $root . '/journals',
+        ['debitId' => $accounts['1000'], 'creditId' => $accounts['4000'], 'amountMinor' => 77,
+            'date' => $date, 'memo' => 'Synthetic denied posting', 'externalKey' => 'fiscal-denied:' . str_replace(' ', '-', $label) . ':' . $tag], 409,
+        static fn(array $r): bool => $r === ['error' => 'fiscal_period_closed']);
+}
+$t->check('exact replay returns the prior result after closure', $a, 'POST', $root . '/journals', $leapPayload, 201,
+    static fn(array $r): bool => $r['replayed'] === true);
+$t->check('changed content on a used key still conflicts', $a, 'POST', $root . '/journals',
+    array_replace($leapPayload, ['amountMinor' => 1235]), 409,
+    static fn(array $r): bool => $r === ['error' => 'idempotency_conflict']);
+$t->record('denied and replayed operations left balances and journals unchanged',
+    $balancesNow() === $balancesBefore && $journalCountNow() === $countBefore, 'balances and journal count');
+$t->check('grant viewer for closure checks', $a, 'POST', $root . '/members', ['uid' => $b, 'role' => 'viewer'], 200);
+$t->check('viewer cannot reopen a closed period', $b, 'POST', $reopenUrl,
+    ['expectedRevision' => $closedRevision, 'reason' => 'Synthetic viewer attempt'], 403);
+$t->check('grant manager for closure checks', $a, 'POST', $root . '/members', ['uid' => $b, 'role' => 'manager'], 200);
+$t->check('reopen requires a reason', $b, 'POST', $reopenUrl,
+    ['expectedRevision' => $closedRevision, 'reason' => ''], 422,
+    static fn(array $r): bool => $r === ['error' => 'invalid_fiscal_reason']);
+$t->check('stale revision cannot reopen', $b, 'POST', $reopenUrl,
+    ['expectedRevision' => $closedRevision - 1, 'reason' => 'Synthetic stale reopen'], 409,
+    static fn(array $r): bool => $r === ['error' => 'revision_conflict']);
+$reopenedPeriod = $t->check('manager reopens explicitly with a reason', $b, 'POST', $reopenUrl,
+    ['expectedRevision' => $closedRevision, 'reason' => 'Synthetic correction window'], 200,
+    static fn(array $r): bool => $r['period']['status'] === 'open' && $r['period']['closedBy'] === null
+        && $r['period']['revision'] === $closedRevision + 1);
+$t->check('reopening an open period conflicts', $b, 'POST', $reopenUrl,
+    ['expectedRevision' => $closedRevision + 1, 'reason' => 'Synthetic double reopen'], 409,
+    static fn(array $r): bool => $r === ['error' => 'fiscal_period_not_closed']);
+$closedAgain = $t->check('owner closes again after reopen', $a, 'POST', $closeUrl,
+    ['expectedRevision' => $closedRevision + 1, 'reason' => 'Synthetic second close'], 200,
+    static fn(array $r): bool => $r['period']['status'] === 'closed' && $r['period']['revision'] === $closedRevision + 2);
+$t->check('revoke manager after close', $a, 'DELETE', $root . '/members/' . $b, null, 200);
+$t->check('permission loss denies reopen after close', $b, 'POST', $reopenUrl,
+    ['expectedRevision' => $closedRevision + 2, 'reason' => 'Synthetic revoked attempt'], 404);
+$t->check('permission loss denies close', $b, 'POST', $periods . '/' . $jan['id'] . '/close',
+    ['expectedRevision' => $jan['revision'], 'reason' => 'Synthetic revoked attempt'], 404);
+$t->record('permission loss left the period closed and balances unchanged',
+    $febNow()['status'] === 'closed' && $balancesNow() === $balancesBefore, 'state unchanged');
+$t->check('owner reopens to restore the fixture', $a, 'POST', $reopenUrl,
+    ['expectedRevision' => $closedRevision + 2, 'reason' => 'Synthetic restore'], 200,
+    static fn(array $r): bool => $r['period']['status'] === 'open');
+$t->check('year revision is unchanged by period closure', $a, 'GET', $years, null, 200,
+    static function (array $r) use ($yearId, $revision): bool {
+        foreach ($r['years'] as $year) {
+            if ($year['id'] === $yearId) {
+                return $year['revision'] === $revision;
+            }
+        }
+        return false;
     });
 
 $reopened = $t->check('reopen returns the year to draft', $a, 'POST', $yearPath . '/reopen',
@@ -362,6 +468,139 @@ $t->check('draft year can be deleted with its periods', $a, 'DELETE',
 $t->check('deleted year no longer resolves', $a, 'GET', $periods . '/lookup?date=2032-01-01', null, 200,
     static fn(array $r): bool => $r['year'] === null && $r['period'] === null);
 $t->check('deleting twice is not found', $a, 'DELETE', $years . '/' . $qid . '?expectedRevision=' . $qrev, null, 404);
+
+// --- Closure enforcement in an isolated ledger (issue #166) -----------------
+$cs = $t->check('create isolated closure ledger', $a, 'POST', '/spaces',
+    ['name' => 'Synthetic closure ' . $tag, 'kind' => 'organization', 'currency' => 'BRL'], 201);
+$cRoot = '/spaces/' . (int)$cs['id'];
+$cAcc = array_column($t->check('closure ledger accounts', $a, 'GET', $cRoot . '/accounts', null, 200)['accounts'], 'id', 'code');
+$cBalances = static fn(): array => array_column(
+    $t->check('closure balances', $a, 'GET', $cRoot . '/accounts', null, 200)['accounts'], 'balance_minor', 'code');
+$cJournals = static fn(): array => $t->check('closure journals', $a, 'GET', $cRoot . '/journals', null, 200)['journals'];
+$cPost = static fn(string $key, string $date, int $amount): array => ['debitId' => (int)$cAcc['1000'],
+    'creditId' => (int)$cAcc['4000'], 'amountMinor' => $amount, 'date' => $date,
+    'memo' => 'Synthetic closure posting', 'externalKey' => 'closure:' . $key . ':' . $tag];
+$cYearIds = [];
+$mkClosable = static function (string $key, string $from, string $to) use ($t, $a, $cRoot, &$cYearIds): array {
+    $y = $t->check('create closure year ' . $key, $a, 'POST', $cRoot . '/fiscal-years',
+        ['key' => $key, 'label' => 'Synthetic ' . $key, 'startsOn' => $from, 'endsOn' => $to], 201)['year'];
+    $p = $t->check('create closure period ' . $key, $a, 'POST', $cRoot . '/fiscal-years/' . $y['id'] . '/periods',
+        ['key' => $key . '-p', 'label' => 'Period ' . $key, 'startsOn' => $from, 'endsOn' => $to,
+            'expectedRevision' => $y['revision']], 201)['year'];
+    $r = $t->check('prepare closure year ' . $key, $a, 'POST', $cRoot . '/fiscal-years/' . $y['id'] . '/prepare',
+        ['expectedRevision' => $p['revision']], 200)['year'];
+    $cYearIds[$key] = (int)$r['id'];
+    return $r['periods'][0];
+};
+$p2050 = $mkClosable('fy-2050', '2050-01-01', '2050-12-31');
+$c2050 = $cRoot . '/fiscal-periods/' . $p2050['id'];
+$first = $t->check('post before closure', $a, 'POST', $cRoot . '/journals', $cPost('first', '2050-03-01', 500), 201,
+    static fn(array $r): bool => $r['replayed'] === false);
+
+// Close racing a new posting: exactly one consistent serialization wins.
+[$closeRace, $postRace] = $t->parallel(
+    ['user' => $a, 'method' => 'POST', 'path' => $c2050 . '/close',
+        'data' => ['expectedRevision' => $p2050['revision'], 'reason' => 'Synthetic race close']],
+    ['user' => $a, 'method' => 'POST', 'path' => $cRoot . '/journals', 'data' => $cPost('race', '2050-06-01', 100)],
+);
+if ($closeRace['code'] === 409 && ($closeRace['body']['error'] ?? null) === 'fiscal_period_busy') {
+    // Retryable contention (SQLite writer lock): nothing was written, so the
+    // same request with the same revision is repeated against fresh state.
+    $closeRace = $t->request($a, 'POST', $c2050 . '/close',
+        ['expectedRevision' => $p2050['revision'], 'reason' => 'Synthetic race close']);
+}
+$postWon = $postRace['code'] === 201;
+$postDenied = $postRace['code'] === 409 && in_array($postRace['body']['error'] ?? null,
+    ['fiscal_period_closed', 'account_reference_busy'], true);
+$t->record('close versus post race has one consistent outcome',
+    $closeRace['code'] === 200 && ($postWon || $postDenied)
+        && (int)$cBalances()['1000'] === ($postWon ? 600 : 500) && count($cJournals()) === ($postWon ? 2 : 1),
+    'close ' . $closeRace['code'] . ', post ' . $postRace['code'], ['close' => $closeRace, 'post' => $postRace]);
+$t->check('after the race a new posting is always denied', $a, 'POST', $cRoot . '/journals',
+    $cPost('after-race', '2050-06-02', 100), 409, static fn(array $r): bool => $r === ['error' => 'fiscal_period_closed']);
+$closedState = $t->check('closure ledger period is closed on the server', $a, 'GET',
+    $cRoot . '/fiscal-periods/lookup?date=2050-03-01', null, 200,
+    static fn(array $r): bool => $r['period']['status'] === 'closed');
+$balAfterRace = $cBalances();
+$countAfterRace = count($cJournals());
+$t->check('replay of a pre-closure posting returns the prior journal', $a, 'POST', $cRoot . '/journals',
+    $cPost('first', '2050-03-01', 500), 201, static fn(array $r): bool => $r['replayed'] === true && (int)$r['id'] === (int)$first['id']);
+$t->record('replay created no posting', $cBalances() === $balAfterRace && count($cJournals()) === $countAfterRace, 'unchanged');
+
+// Correction by linked reversal dated in an open period; the closed entry is untouched.
+$reversal = $t->check('reverse a closed-period journal into the open current period', $a, 'POST',
+    $cRoot . '/journals/' . $first['id'] . '/reverse', null, 200, static fn(array $r): bool => $r['replayed'] === false);
+$t->check('reversal links to the closed original', $a, 'GET', $cRoot . '/journals', null, 200,
+    static function (array $r) use ($reversal, $first): bool {
+        $link = null;
+        $originalDate = null;
+        foreach ($r['journals'] as $j) {
+            if ((int)$j['id'] === (int)$reversal['id']) {
+                $link = (int)$j['reversed_journal_id'];
+            }
+            if ((int)$j['id'] === (int)$first['id']) {
+                $originalDate = $j['effective_on'];
+            }
+        }
+        return $link === (int)$first['id'] && $originalDate === '2050-03-01';
+    });
+$t->check('repeating the reversal replays the first', $a, 'POST', $cRoot . '/journals/' . $first['id'] . '/reverse',
+    null, 200, static fn(array $r): bool => $r['replayed'] === true && (int)$r['id'] === (int)$reversal['id']);
+
+// Stale concurrent reopen/close: reopen explicitly, then two closes with one revision.
+$cur = $t->check('read closure period', $a, 'GET', $cRoot . '/fiscal-years', null, 200)['years'];
+$curPeriod = null;
+foreach ($cur as $year) {
+    foreach ($year['periods'] as $p) {
+        if ($p['id'] === $p2050['id']) {
+            $curPeriod = $p;
+        }
+    }
+}
+$t->record('fixture closure period found closed', is_array($curPeriod) && $curPeriod['status'] === 'closed', 'closed');
+$open = $t->check('explicit reopen with a reason', $a, 'POST', $c2050 . '/reopen',
+    ['expectedRevision' => $curPeriod['revision'], 'reason' => 'Synthetic late correction'], 200,
+    static fn(array $r): bool => $r['period']['status'] === 'open');
+$t->check('new posting succeeds after the explicit reopen', $a, 'POST', $cRoot . '/journals',
+    $cPost('after-reopen', '2050-06-03', 250), 201, static fn(array $r): bool => $r['replayed'] === false);
+$closePayload = ['expectedRevision' => (int)$open['period']['revision'], 'reason' => 'Synthetic duplicate close'];
+[$c1, $c2] = $t->parallel(
+    ['user' => $a, 'method' => 'POST', 'path' => $c2050 . '/close', 'data' => $closePayload],
+    ['user' => $a, 'method' => 'POST', 'path' => $c2050 . '/close', 'data' => $closePayload],
+);
+$closeCodes = [$c1['code'], $c2['code']];
+sort($closeCodes);
+$t->record('two closes with one revision: one wins, one is stale', $closeCodes === [200, 409],
+    'codes ' . implode(',', $closeCodes), ['one' => $c1, 'two' => $c2]);
+$loser = $c1['code'] === 200 ? $c2 : $c1;
+if (($loser['body']['error'] ?? null) === 'fiscal_period_busy') {
+    // Retryable contention: re-send with the original revision once the winner finished.
+    $loser = $t->request($a, 'POST', $c2050 . '/close', $closePayload);
+}
+$t->record('the losing close reports revision_conflict, not already-closed',
+    $loser['code'] === 409 && $loser['body'] === ['error' => 'revision_conflict'],
+    'HTTP ' . $loser['code'], $loser['body']);
+
+// The controlled lock interleavings need the installed-Nextcloud process and
+// live in journal-reversal.php (basic suite); this standalone script is HTTP only.
+
+// A reversal dated in a closed current period is denied and changes nothing.
+$year = (int)date('Y');
+$pNow = $mkClosable('fy-' . $year, $year . '-01-01', $year . '-12-31');
+$outside = $t->check('post a journal outside every definition', $a, 'POST', $cRoot . '/journals',
+    $cPost('outside', '2060-01-01', 40), 201);
+$t->check('close the period containing today', $a, 'POST', $cRoot . '/fiscal-periods/' . $pNow['id'] . '/close',
+    ['expectedRevision' => $pNow['revision'], 'reason' => 'Synthetic current close'], 200);
+$balBeforeDeny = $cBalances();
+$countBeforeDeny = count($cJournals());
+$t->check('reversal into a closed period is denied', $a, 'POST', $cRoot . '/journals/' . $outside['id'] . '/reverse',
+    null, 409, static fn(array $r): bool => $r === ['error' => 'fiscal_period_closed']);
+$t->record('denied reversal changed no balance or journal',
+    $cBalances() === $balBeforeDeny && count($cJournals()) === $countBeforeDeny, 'unchanged');
+$t->check('reopen the current period', $a, 'POST', $cRoot . '/fiscal-periods/' . $pNow['id'] . '/reopen',
+    ['expectedRevision' => $pNow['revision'] + 1, 'reason' => 'Synthetic current reopen'], 200);
+$t->check('the reversal succeeds once the period is open', $a, 'POST',
+    $cRoot . '/journals/' . $outside['id'] . '/reverse', null, 200, static fn(array $r): bool => $r['replayed'] === false);
 
 $t->check('definitions never altered the journal history', $a, 'GET', $root . '/journals', null, 200,
     static fn(array $r): bool => count($r['journals'] ?? $r) === count($journalsBefore['journals'] ?? $journalsBefore) + 2);

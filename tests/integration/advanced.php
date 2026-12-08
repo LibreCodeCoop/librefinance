@@ -11,6 +11,8 @@ require_once __DIR__ . '/TestHarness.php';
 
 use LibreFinance\Tests\Integration\TestHarness;
 use OCA\LibreFinance\Domain\Currency\RateQuote;
+use OCA\LibreFinance\Service\FiscalPeriodService;
+use OCA\LibreFinance\Service\JournalClaimService;
 use OCA\LibreFinance\Service\LedgerService;
 use OCA\LibreFinance\Service\WriteService;
 use OCP\DB\QueryBuilder\IQueryBuilder;
@@ -407,5 +409,57 @@ for ($round = 0; $round < 3; ++$round) {
         $postWins xor $deleteWins,
         'post ' . $post['code'] . ', delete ' . $delete['code'], ['post' => $post, 'delete' => $delete]);
 }
+
+// ---------------------------------------------------------------------------
+// Period closure at the service boundary (issue #166): denials, replay and
+// claims leave journals, postings, balances and audit IDs untouched.
+// ---------------------------------------------------------------------------
+$periodService = \OC::$server->get(FiscalPeriodService::class);
+$claimService = \OC::$server->get(JournalClaimService::class);
+$cYear = $periodService->createYear($typed, 'fy-2051', 'Synthetic FY 2051', '2051-01-01', '2051-12-31')['year'];
+$cYear = $periodService->createPeriod($typed, (int)$cYear['id'], 'fy-2051-p', 'Synthetic 2051',
+    '2051-01-01', '2051-12-31', (int)$cYear['revision'])['year'];
+$cYear = $periodService->prepareYear($typed, (int)$cYear['id'], (int)$cYear['revision'])['year'];
+$cPeriod = $cYear['periods'][0];
+$cPeriodId = (int)$cPeriod['id'];
+$pre = $ledger->postJournal($typed, '2051-05-05', 'Synthetic pre-close entry', 'closure:' . $tag . ':pre',
+    [$identity($cash, 300), $identity($income, -300)]);
+$cashBalance = static fn(): int => $sql('lf_postings', 'SUM(amount_minor)', ['space_id' => $typed, 'account_id' => $cash]);
+$auditMax = static fn(): int => $sql('lf_audit', 'MAX(id)', ['space_id' => $typed]);
+$closedPeriod = $periodService->close($typed, $cPeriodId, (int)$cPeriod['revision'], 'Synthetic service close')['period'];
+$closeAuditId = $sql('lf_audit', 'MAX(id)', ['space_id' => $typed, 'action' => 'fiscal_period.closed', 'entity_id' => $cPeriodId]);
+$t->record('close wrote one event that references its audit row',
+    $sql('lf_fiscal_period_events', 'COUNT(*)', ['space_id' => $typed, 'period_id' => $cPeriodId]) === 1
+        && $sql('lf_fiscal_period_events', 'MAX(audit_id)', ['space_id' => $typed, 'period_id' => $cPeriodId]) === $closeAuditId
+        && $closeAuditId > 0 && $closedPeriod['closedBy'] === $a && $closedPeriod['cutoff'] === '2051-12-31',
+    'event audit id ' . $closeAuditId);
+$closureSnapshot = static fn(): array => [$journalCount($typed), $postingCount($typed), $cashBalance(),
+    $sql('lf_audit', 'COUNT(*)', ['space_id' => $typed]), $auditMax()];
+$snapshotBefore = $closureSnapshot();
+$t->record('direct typed posting into a closed period is denied', $denies(static fn() => $ledger->postJournal(
+    $typed, '2051-05-06', 'Synthetic denied entry', 'closure:' . $tag . ':denied-typed',
+    [$identity($cash, 10), $identity($income, -10)]), 'fiscal_period_closed'), 'fiscal_period_closed');
+$t->record('direct two-leg posting into a closed period is denied', $denies(static fn() => $ledger->createJournal(
+    $typed, $cash, $income, 10, '2051-12-31', 'Synthetic denied entry', 'closure:' . $tag . ':denied-legacy'),
+    'fiscal_period_closed'), 'fiscal_period_closed');
+$t->record('a new journal claim on a closed-period journal is denied', $denies(static fn() => $claimService->claim(
+    $typed, (int)$pre['id'], 'librefinance_synthetic', 'closure-ref-' . $tag), 'fiscal_period_closed'), 'fiscal_period_closed');
+$replay = $ledger->postJournal($typed, '2051-05-05', 'Synthetic pre-close entry', 'closure:' . $tag . ':pre',
+    [$identity($cash, 300), $identity($income, -300)]);
+$t->record('exact replay returns the prior journal after closure',
+    $replay['replayed'] === true && (int)$replay['id'] === (int)$pre['id'], 'replayed');
+$t->record('denials and replay left journals, postings, balance and audit IDs unchanged',
+    $closureSnapshot() === $snapshotBefore, 'snapshot ' . json_encode($snapshotBefore));
+$t->record('a date outside every definition stays open', $ledger->postJournal($typed, '2052-01-01',
+    'Synthetic undefined period', 'closure:' . $tag . ':outside', [$identity($cash, 5), $identity($income, -5)])['replayed'] === false,
+    'posted');
+$reopenedPeriod = $periodService->reopen($typed, $cPeriodId, (int)$closedPeriod['revision'], 'Synthetic service reopen')['period'];
+$t->record('reopen is audited and recorded as a second event',
+    $reopenedPeriod['status'] === 'open'
+        && $sql('lf_fiscal_period_events', 'COUNT(*)', ['space_id' => $typed, 'period_id' => $cPeriodId]) === 2
+        && $sql('lf_audit', 'MAX(id)', ['space_id' => $typed, 'action' => 'fiscal_period.reopened', 'entity_id' => $cPeriodId]) > $closeAuditId,
+    'two events');
+$t->record('a new journal claim succeeds after the explicit reopen',
+    $claimService->claim($typed, (int)$pre['id'], 'librefinance_synthetic', 'closure-ref-' . $tag) === null, 'claimed');
 $session->setUser(null);
 $t->finish();

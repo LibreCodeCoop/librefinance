@@ -2138,7 +2138,13 @@ namespace OCA\LibreFinance;
  *     label: string,
  *     startsOn: string,
  *     endsOn: string,
+ *     status: string,
  *     revision: int,
+ *     closedAt: ?int,
+ *     closedBy: ?string,
+ *     reason: ?string,
+ *     closeRevision: ?int,
+ *     cutoff: ?string,
  *     createdBy: string,
  *     createdAt: int,
  *     updatedBy: string,
@@ -2173,11 +2179,16 @@ namespace OCA\LibreFinance;
  *     year: LibreFinanceFiscalYear,
  * }
  *
+ * @psalm-type LibreFinanceFiscalPeriodResult = array{
+ *     year: LibreFinanceFiscalYear,
+ *     period: LibreFinanceFiscalPeriod,
+ * }
+ *
  * @psalm-type LibreFinanceFiscalLookup = array{
  *     contractVersion: int,
  *     date: string,
  *     year: ?array{id: int, spaceId: int, key: string, label: string, startsOn: string, endsOn: string, status: string, revision: int, createdBy: string, createdAt: int, updatedBy: string, updatedAt: int},
- *     period: ?array{id: int, spaceId: int, yearId: int, key: string, label: string, startsOn: string, endsOn: string, revision: int, createdBy: string, createdAt: int, updatedBy: string, updatedAt: int},
+ *     period: ?array{id: int, spaceId: int, yearId: int, key: string, label: string, startsOn: string, endsOn: string, status: string, revision: int, closedAt: ?int, closedBy: ?string, reason: ?string, closeRevision: ?int, cutoff: ?string, createdBy: string, createdAt: int, updatedBy: string, updatedAt: int},
  *     postingEnforcement: string,
  * }
  *

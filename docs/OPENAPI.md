@@ -257,3 +257,30 @@ Ver [MCP e IA](MCP-AI.md), [contratos HTTP](API.md) e
 [testes](TESTING.md). Uma especificação válida isoladamente não
 comprova autorização nem equivalência contábil. As suítes de integração,
 Behat e E2E continuam necessárias.
+
+## Fechamento e reabertura de períodos fiscais
+
+`FiscalPeriodController::closePeriod` (`POST .../fiscal-periods/{periodId}/close`)
+e `reopenPeriod` (`POST .../fiscal-periods/{periodId}/reopen`) exigem a
+capacidade `workspace.configure`, uma `expectedRevision` e um `reason`
+obrigatórios. Revisão defasada responde 409; a ausência de motivo ou de
+revisão responde 422. A reabertura nunca concede acesso adicional ao
+espaço. Um lançamento, estorno ou vínculo novo datado em período fechado
+responde 409 `fiscal_period_closed` nas rotas de lançamento e estorno
+(`JournalController`) e também nas rotas de pagamento e de obrigação
+(mapa compartilhado de `ApiController`). `expectedRevision` e `reason`
+são anuláveis na assinatura apenas para que a omissão chegue ao serviço
+e responda 422 (`invalid_revision`, `invalid_fiscal_reason`), como nas
+rotas DELETE. Contenção transitória no
+fechamento ou na reabertura é repetida pelo servidor, de forma limitada, em
+nova transação; só se persistir após as tentativas responde 409
+`fiscal_period_busy`, e então basta repetir a requisição. Na criação de
+lançamento, repetir a mesma requisição com o mesmo `externalKey` e conteúdo
+idêntico devolve o lançamento anterior (`replayed: true`) sem novo lançamento.
+O estorno não tem chave do cliente: repetir o pedido autorizado de estorno do
+mesmo lançamento original devolve o estorno existente, sem novo lançamento.
+um fechamento ou uma reabertura já confirmada com o mesmo
+`expectedRevision` responde 409 `revision_conflict`; recarregue o período
+antes de agir de novo. Os tipos de resposta ficam em
+`lib/ResponseDefinitions.php`; o extrator oficial gera os três arquivos
+a partir deles, sem edição manual.

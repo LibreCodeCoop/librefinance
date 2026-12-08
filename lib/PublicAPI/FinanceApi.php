@@ -15,6 +15,7 @@ use OCA\LibreFinance\Service\CatalogService;
 use OCA\LibreFinance\Service\CategoryService;
 use OCA\LibreFinance\Service\CompanyService;
 use OCA\LibreFinance\Service\LedgerService;
+use OCA\LibreFinance\Service\FiscalPeriodService;
 use OCA\LibreFinance\Service\AccountReferenceGuard;
 use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\IDBConnection;
@@ -27,7 +28,8 @@ final class FinanceApi {
     public function __construct(private ModuleService $modules, private IDBConnection $db,
         private JournalClaimService $claims, private CatalogService $catalog,
         private CategoryService $categories, private CompanyService $companies,
-        private LedgerService $ledger, private AccountReferenceGuard $accountGuard) {}
+        private LedgerService $ledger, private AccountReferenceGuard $accountGuard,
+        private FiscalPeriodService $periods) {}
 
     public function requireModule(int $spaceId, string $moduleId, string $role = 'viewer'): void {
         $this->modules->requireEnabled($spaceId, $moduleId, $role);
@@ -43,6 +45,32 @@ final class FinanceApi {
         string $reference): void {
         $this->requireModuleCapability($spaceId, $moduleId, 'ledger.post');
         $this->claims->claim($spaceId, $journalId, $moduleId, $reference);
+    }
+
+    /**
+     * Take the lock of the fiscal period covering a posted journal's date.
+     * Callers that reserve accounts and then claim a journal call this FIRST,
+     * inside their open transaction, so they follow the one lock order shared
+     * with posting: period row, then accounts, then journal and claim rows.
+     * It decides nothing; claimJournal() still denies a new claim into a closed
+     * period. An unknown journal is rejected here with journal_not_found, so no
+     * caller can reserve accounts without the period lock already held.
+     */
+    public function lockJournalPeriod(int $spaceId, string $moduleId, int $journalId): void {
+        $this->requireModuleCapability($spaceId, $moduleId, 'ledger.post');
+        if (!$this->db->inTransaction()) {
+            throw new \LogicException('fiscal_period_lock_requires_transaction');
+        }
+        $q = $this->db->getQueryBuilder();
+        $q->select('effective_on')->from('lf_journals')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('id', $q->createNamedParameter($journalId, IQueryBuilder::PARAM_INT)));
+        $effectiveOn = $q->executeQuery()->fetchOne();
+        if ($effectiveOn === false) {
+            // Fail before any account lock so the period lock is always first.
+            throw new DomainException('journal_not_found');
+        }
+        $this->periods->lockPeriodClosed($spaceId, (string)$effectiveOn);
     }
 
     /** Authorized, Nextcloud-native import targets for migration adapters. */
@@ -292,6 +320,43 @@ final class FinanceApi {
             $codesFound[$category['code']] = (int)$category['id'];
         }
         return $codesFound;
+    }
+
+    /**
+     * Advisory, read-only accounting period state for a calendar day. The
+     * authoritative check stays inside the core posting transaction, which
+     * rejects a new posting into a closed period with fiscal_period_closed
+     * (HTTP 409 on the REST routes); replaying an exact prior request is not
+     * rejected. A date outside every definition is open.
+     *
+     * @return array{date:string,status:string,postingAllowed:bool,periodId:?int,cutoff:?string}
+     */
+    public function periodState(int $spaceId, string $moduleId, string $date): array {
+        $this->requireModuleCapability($spaceId, $moduleId, 'ledger.post');
+        try {
+            $period = $this->periods->resolve($spaceId, $date)['period'];
+        } catch (DomainException $e) {
+            if ($e->getMessage() !== 'invalid_fiscal_date') {
+                throw $e;
+            }
+            // A well-formed calendar day outside the supported fiscal years is
+            // covered by no definition and stays open, as the ledger accepts it.
+            $day = preg_match('/^\d{4}-\d{2}-\d{2}$/D', $date) === 1
+                ? \DateTimeImmutable::createFromFormat('!Y-m-d', $date, new \DateTimeZone('UTC'))
+                : false;
+            if ($day === false || $day->format('Y-m-d') !== $date) {
+                throw $e;
+            }
+            $period = null;
+        }
+        $closed = $period !== null && $period['status'] === FiscalPeriodService::STATUS_CLOSED;
+        return [
+            'date' => $date,
+            'status' => $closed ? FiscalPeriodService::STATUS_CLOSED : FiscalPeriodService::STATUS_OPEN,
+            'postingAllowed' => !$closed,
+            'periodId' => $period === null ? null : (int)$period['id'],
+            'cutoff' => $period['cutoff'] ?? null,
+        ];
     }
 
     public function currency(int $spaceId, string $moduleId): string {

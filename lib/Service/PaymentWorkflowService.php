@@ -30,6 +30,7 @@ final class PaymentWorkflowService {
         private InvoiceService $invoices,
         private ObligationService $obligations,
         private IDBConnection $db,
+        private FiscalPeriodService $periods,
     ) {}
 
     /** @return array<string,int|string|bool> */
@@ -68,8 +69,46 @@ final class PaymentWorkflowService {
             throw new DomainException('invalid_date');
         }
         $this->finance->requireModuleCapability($spaceId, 'librefinance_obligations', 'obligations.manage');
+        for ($busyRetries = 0; ; ) {
+            try {
+                return $this->linkExistingObligationOnce($spaceId, $obligationId,
+                    $bankAccountId, $journalId, $amountMinor, $paidOn, $operationKey);
+            } catch (DomainException $e) {
+                // The period lock maps SQLite contention to
+                // account_reference_busy; retry a genuinely new link from a
+                // fresh transaction, as LedgerService::reverse does.
+                if (!FiscalPeriodService::isRetryableBusy($e) || $busyRetries >= 19) {
+                    throw $e;
+                }
+                ++$busyRetries;
+                usleep(30000);
+            }
+        }
+    }
+
+    /** @return array<string,int|string|bool> */
+    private function linkExistingObligationOnce(int $spaceId, int $obligationId,
+        int $bankAccountId, int $journalId, int $amountMinor,
+        string $paidOn, string $operationKey): array {
+        // Read-only replay probe before any lock: an already committed link
+        // is resolved (or rejected as idempotency_conflict by
+        // settleWithJournal) without contending for the period lock.
+        $p = $this->db->getQueryBuilder();
+        $p->select('id')->from('lfob_settlements')
+            ->where($p->expr()->eq('space_id',
+                $p->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($p->expr()->eq('obligation_id',
+                $p->createNamedParameter($obligationId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($p->expr()->eq('operation_key',
+                $p->createNamedParameter('lfjournal:' . $operationKey)));
+        $recorded = $p->executeQuery()->fetchOne() !== false;
         $this->db->beginTransaction();
         try {
+            // Lock order: the period row first. The journal date equals
+            // $paidOn (checked below); a new settlement into a closed period
+            // is denied, an exact replay of a recorded one is not.
+            $periodClosed = $recorded ? false
+                : $this->periods->lockPeriodClosed($spaceId, $paidOn);
             $detail = $this->obligations->show($spaceId, $obligationId);
             if ($detail['obligation']['linkedInvoiceId'] !== null) {
                 throw new DomainException('invoice_payment_via_allocation');
@@ -96,6 +135,10 @@ final class PaymentWorkflowService {
             $payment = $this->obligations->settleWithJournal($spaceId, $obligationId,
                 $amountMinor, $paidOn, 'lfjournal:' . $operationKey,
                 $journalId, $bankAccountId);
+            if ($periodClosed && !(bool)($payment['replayed'] ?? false)) {
+                // Rolls back the settlement written above: nothing persists.
+                throw new DomainException('fiscal_period_closed');
+            }
             $this->db->commit();
             return ['replayed' => (bool)($payment['replayed'] ?? false),
                 'journalId' => $journalId, 'id' => (int)$payment['id'],
@@ -124,6 +167,9 @@ final class PaymentWorkflowService {
         $module = $source === 'invoice' ? 'librefinance_invoicing' : 'librefinance_obligations';
         $this->finance->requireModuleCapability($spaceId, $module,
             $source === 'invoice' ? 'invoice.manage' : 'obligations.manage');
+        // Expected journal request, set once derived, so the recovery below
+        // compares the same debit, credit, date and memo as the ledger hash.
+        $expected = null;
         $this->db->beginTransaction();
         try {
             $detail = $source === 'invoice'
@@ -188,6 +234,7 @@ final class PaymentWorkflowService {
             $debit = $bankIn ? $bankId : $counterId;
             $credit = $bankIn ? $counterId : $bankId;
             $memo = mb_substr($description, 0, 255);
+            $expected = [$debit, $credit, $paidOn, $memo];
             $journal = $this->ledger->createJournal($spaceId, $debit, $credit,
                 $amount, $paidOn, $memo, $externalKey);
             $journalId = (int)$journal['id'];
@@ -220,8 +267,67 @@ final class PaymentWorkflowService {
                 'id' => (int)$payment['id'], 'sourceId' => $sourceId];
         } catch (\Throwable $e) {
             $this->db->rollBack();
+            if ($expected !== null && $e instanceof DomainException
+                && in_array($e->getMessage(), ['fiscal_period_closed', 'account_reference_busy'], true)) {
+                // An identical payment may have committed after this request's
+                // replay lookup (and the period closed afterwards). The nested
+                // ledger recovery cannot see it from inside this rollback-only
+                // transaction, so reconcile here, after the outer transaction
+                // is left, from a fresh snapshot: a replay is never denied.
+                $replay = $this->committedPaymentReplay($source, $spaceId, $sourceId,
+                    $bankId, $amount, 'lfpay:' . $key, $expected);
+                if ($replay !== null) {
+                    return $replay;
+                }
+            }
             throw $e;
         }
+    }
+
+    /**
+     * Read-only lookup of an already committed identical payment (same
+     * idempotency key, journal, bank account and amount) and its payment link.
+     * Runs with no open transaction; writes nothing.
+     *
+     * The ledger owns the exact-request comparison (debit, credit, amount,
+     * date and memo); a key reused for a different request raises
+     * idempotency_conflict instead of replaying.
+     *
+     * @param array{0:int,1:int,2:string,3:string} $expected debit, credit, date, memo
+     * @return array<string,int|string|bool>|null
+     */
+    private function committedPaymentReplay(string $source, int $spaceId, int $sourceId,
+        int $bankId, int $amount, string $externalKey, array $expected): ?array {
+        $journalId = $this->ledger->committedJournalReplayId($spaceId, $expected[0],
+            $expected[1], $amount, $expected[2], $expected[3], $externalKey);
+        if ($journalId === null) {
+            return null;
+        }
+        // Fresh short transaction so the lookup is routed to the primary.
+        $prior = null;
+        $open = false;
+        try {
+            $this->db->beginTransaction();
+            $open = true;
+            $prior = $this->existingLinkedPayment($source, $spaceId, $sourceId,
+                $bankId, $journalId, $amount);
+            $this->db->commit();
+            $open = false;
+        } catch (\Throwable) {
+            if ($open) {
+                try {
+                    $this->db->rollBack();
+                } catch (\Throwable) {
+                    // lookup failed; the original error is preserved by the caller
+                }
+            }
+            $prior = null;
+        }
+        if ($prior === null) {
+            return null;
+        }
+        return ['replayed' => true, 'journalId' => (int)$journalId,
+            'id' => $prior, 'sourceId' => $sourceId];
     }
 
     /** @return array{class:string,currency:string,active:bool,is_bank:bool}|null */

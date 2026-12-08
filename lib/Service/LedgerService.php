@@ -28,7 +28,8 @@ final class LedgerService {
         private JournalClaimService $claims, private CategoryService $categories,
         private CustomFieldService $customFields,
         private PaymentMethodService $paymentMethods,
-        private AccountReferenceGuard $accountGuard) {}
+        private AccountReferenceGuard $accountGuard,
+        private FiscalPeriodService $periods) {}
 
     /**
      * Bank identifiers are structured for future connectors, not login secrets.
@@ -1624,6 +1625,34 @@ final class LedgerService {
     }
 
     /**
+     * Read-only lookup of an already committed two-leg journal for an
+     * idempotency key, applying the same request_hash comparison as
+     * createJournal (uncategorized, no custom fields or notes). Returns the
+     * journal id on an exact match, null when no journal holds the key, and
+     * throws idempotency_conflict when the key was used for a different
+     * request. Writes nothing; call it with no open transaction.
+     */
+    public function committedJournalReplayId(int $spaceId, int $debitId, int $creditId,
+        int $amountMinor, string $date, string $memo, string $externalKey): ?int {
+        $this->access->requireFinancialCapability($spaceId, 'ledger.post');
+        // Own short transaction so a lagging read replica cannot hide a winner.
+        $existing = $this->findByKeyOnPrimary($spaceId, $externalKey);
+        if ($existing === null) {
+            return null;
+        }
+        $currency = $this->spaceCurrency($spaceId);
+        $memo = trim($memo);
+        $hash = hash('sha256', json_encode(
+            [$debitId, $creditId, $amountMinor, $date, $memo, $currency, null], JSON_THROW_ON_ERROR));
+        $legacyHash = hash('sha256', json_encode(
+            [$debitId, $creditId, $amountMinor, $date, $memo, $currency], JSON_THROW_ON_ERROR));
+        if ($existing['request_hash'] !== $hash && $existing['request_hash'] !== $legacyHash) {
+            throw new DomainException('idempotency_conflict');
+        }
+        return (int)$existing['id'];
+    }
+
+    /**
      * Authoritative multi-line journal boundary. Legs use the keys accountId,
      * functionalMinor, kind and, per kind, originalCurrency, originalScale,
      * originalMinor, rateId, reason and evidence (docs/SCHEMA.md). Account
@@ -1740,6 +1769,9 @@ final class LedgerService {
                 $this->db->commit();
                 return ['id' => (int)$existing['id'], 'replayed' => true];
             }
+            // A genuinely new posting. Lock order: period row first, then
+            // accounts. A closed period denies it before any write.
+            $this->periods->assertPostingAllowed($spaceId, $date);
 
             if ($resolveCategory && $categoryId !== null) {
                 $resolvedAccountId = $this->categories->resolveForPosting($spaceId, $categoryId);
@@ -1819,6 +1851,26 @@ final class LedgerService {
             // A failed COMMIT can leave DBAL at level zero; a cleanup failure must not
             // replace $e, so the replay lookup below still runs for a busy commit.
             $this->abortTransaction();
+            if ($e instanceof DomainException && $e->getMessage() === 'fiscal_period_closed') {
+                // An identical request may have committed after our replay
+                // lookup (before the period closed, or while we waited for the
+                // period lock): a replay is never denied. Without a recorded
+                // journal the closed-period error is rethrown below.
+                $existing = null;
+                for ($attempt = 0; $attempt < 3 && $existing === null; ++$attempt) {
+                    $existing = $this->findByKeyOnPrimary($spaceId, $externalKey);
+                    if ($existing === null && $attempt < 2) {
+                        usleep(30000);
+                    }
+                }
+                if ($existing !== null) {
+                    if ($existing['request_hash'] !== $hash
+                        && ($legacyHash === null || $existing['request_hash'] !== $legacyHash)) {
+                        throw new DomainException('idempotency_conflict');
+                    }
+                    return ['id' => (int)$existing['id'], 'replayed' => true];
+                }
+            }
             // A raw driver exception (e.g. PDOException from a COMMIT blocked by a reader)
             // is admitted only when it is a recognized lock failure.
             // Wrapped (OCP) and raw driver failures alike: recognized lock contention only.
@@ -1905,12 +1957,39 @@ final class LedgerService {
                 // Only unwrap that exact domain error; ordinary business denials
                 // must never be retried.
                 if ($e instanceof DomainException) {
-                    $previous = $e->getPrevious();
-                    if ($e->getMessage() !== 'account_reference_busy' || !($previous instanceof DatabaseException)
-                        || !AccountReferenceGuard::isRetryableAccountLock($previous)) {
+                    if ($e->getMessage() === 'account_reference_busy') {
+                        // The covering-period lock translates contention into
+                        // account_reference_busy: retry transient busy states
+                        // from a fresh transaction.
+                        if (FiscalPeriodService::isRetryableBusy($e) && $lockRetries < 19) {
+                            ++$lockRetries;
+                            usleep(30000);
+                            continue;
+                        }
+                        $previous = $e->getPrevious();
+                        if (!($previous instanceof DatabaseException)
+                            || !AccountReferenceGuard::isRetryableAccountLock($previous)) {
+                            // A concurrent request may have committed this same
+                            // reversal while we waited: a replay is never denied.
+                            $replay = $this->probeReversalReplay($spaceId, $journalId);
+                            if ($replay !== null) {
+                                return $replay;
+                            }
+                            throw $e;
+                        }
+                        $e = $previous;
+                    } elseif ($e->getMessage() === 'fiscal_period_closed') {
+                        // The aborted transaction may have held a snapshot that
+                        // predates a committed reversal. A fresh read decides
+                        // whether this is a replay (returned) or a new denial.
+                        $replay = $this->probeReversalReplay($spaceId, $journalId);
+                        if ($replay !== null) {
+                            return $replay;
+                        }
+                        throw $e;
+                    } else {
                         throw $e;
                     }
-                    $e = $previous;
                 }
                 // An ordinary posting can take the legacy key after our lookup.
                 $reason = $e->getReason();
@@ -1932,6 +2011,10 @@ final class LedgerService {
                 $pgLockTimeout = self::hasPgLockTimeout($e);
                 if ((!$sqlite && ($reason === DatabaseException::REASON_LOCK_WAIT_TIMEOUT || $pgLockTimeout))
                     || $lockRetries >= 19) {
+                    $replay = $this->probeReversalReplay($spaceId, $journalId);
+                    if ($replay !== null) {
+                        return $replay;
+                    }
                     throw new DomainException('concurrent_change', previous: $e);
                 }
                 ++$lockRetries;
@@ -1950,13 +2033,71 @@ final class LedgerService {
         return false;
     }
 
+    /**
+     * Read-only, lock-free lookup of an already committed reversal.
+     * @return array<string,mixed>|null
+     */
+    private function probeReversalReplay(int $spaceId, int $journalId): ?array {
+        $probe = $this->db->getQueryBuilder();
+        $probe->select('id')->from('lf_journals')
+            ->where($probe->expr()->eq('space_id', $probe->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($probe->expr()->eq('reversed_journal_id', $probe->createNamedParameter($journalId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($probe->expr()->eq('status', $probe->createNamedParameter('posted')))
+            ->orderBy('id', 'ASC')->setMaxResults(1);
+        $probed = $probe->executeQuery()->fetchOne();
+        if ($probed === false) {
+            return null;
+        }
+        // Module claims still restrict a reversal replay (read-only, no lock).
+        $this->claims->assertNotClaimedLockFree($spaceId, $journalId);
+        return ['id' => (int)$probed, 'replayed' => true];
+    }
+
+    /**
+     * Idempotency-key lookup inside its own short transaction so Nextcloud
+     * routes it to the primary and a lagging replica cannot hide a winner.
+     * @return array<string,mixed>|null
+     */
+    private function findByKeyOnPrimary(int $spaceId, string $externalKey): ?array {
+        $open = false;
+        try {
+            $this->db->beginTransaction();
+            $open = true;
+            $existing = $this->findByKey($spaceId, $externalKey);
+            $this->db->commit();
+            $open = false;
+            return $existing;
+        } catch (\Throwable) {
+            if ($open) {
+                try {
+                    $this->db->rollBack();
+                } catch (\Throwable) {
+                    // lookup failed; caller treats it as not found
+                }
+            }
+            return null;
+        }
+    }
+
     /** @return array<string,mixed> */
     private function reverseOnce(int $spaceId, int $journalId, bool $sqlite): array {
+        // Read-only replay probe before any lock: an already committed
+        // reversal is returned without contending for the period lock. The
+        // locked re-check below still covers a reversal committing after it.
+        $replay = $this->probeReversalReplay($spaceId, $journalId);
+        if ($replay !== null) {
+            return $replay;
+        }
         $this->db->beginTransaction();
         try {
-            // Lock order is accounts first (ascending id), journal row second, like an ordinary
-            // posting and InvoiceService::allocate(). Postings are immutable, so the account ids
-            // can be read without a lock; they are rechecked under the journal lock below.
+            // Lock order: the period receiving the reversal first, then accounts
+            // (ascending id), then the original journal row, like an ordinary
+            // posting and InvoiceService::allocate(). The original closed entry
+            // is never mutated.
+            $reversalDate = date('Y-m-d');
+            $reversalPeriodClosed = $this->periods->lockPeriodClosed($spaceId, $reversalDate);
+            // Postings are immutable, so the account ids can be read without a
+            // lock; they are rechecked under the journal lock below.
             $q = $this->db->getQueryBuilder();
             $q->select('account_id')->from('lf_postings')
                 ->where($q->expr()->eq('journal_id', $q->createNamedParameter($journalId, IQueryBuilder::PARAM_INT)))
@@ -1983,6 +2124,20 @@ final class LedgerService {
             }
             // Preserve cross-module claims even when the claiming app is disabled.
             $this->claims->assertReversible($spaceId, $journalId);
+            if (!$sqlite) {
+                // Value-identical write that changes no fact. It gives the
+                // original row a newer committed version, so a claimer holding
+                // an older REPEATABLE READ snapshot fails its locking read of
+                // this row instead of missing the new reversal row (PostgreSQL
+                // raises 40001; MariaDB reads the latest row and sees it).
+                $t = $this->db->getQueryBuilder();
+                $t->update('lf_journals')
+                    ->set('status', $t->createNamedParameter('posted'))
+                    ->where($t->expr()->eq('space_id', $t->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                    ->andWhere($t->expr()->eq('id', $t->createNamedParameter($journalId, IQueryBuilder::PARAM_INT)))
+                    ->andWhere($t->expr()->eq('status', $t->createNamedParameter('posted')))
+                    ->executeStatement();
+            }
 
             $q = $this->db->getQueryBuilder();
             $q->select('id')->from('lf_journals')
@@ -1994,6 +2149,15 @@ final class LedgerService {
             if ($existingId !== false) {
                 $this->db->commit();
                 return ['id' => (int)$existingId, 'replayed' => true];
+            }
+            if ($reversalPeriodClosed) {
+                throw new DomainException('fiscal_period_closed');
+            }
+            // The day may have rolled over while waiting for locks: the stored
+            // date must be the one whose period was locked and checked. Retry
+            // from a fresh transaction (retryable busy, no database cause).
+            if (date('Y-m-d') !== $reversalDate) {
+                throw new DomainException('account_reference_busy');
             }
 
             $key = 'reverse:' . $journalId;
@@ -2020,7 +2184,7 @@ final class LedgerService {
                 throw new DomainException('concurrent_change');
             }
             $this->writer->insert('lf_journals', [
-                'space_id' => $spaceId, 'effective_on' => date('Y-m-d'),
+                'space_id' => $spaceId, 'effective_on' => $reversalDate,
                 'memo' => 'Estorno: ' . mb_substr((string)$original['memo'], 0, 245),
                 'external_key' => $key, 'request_hash' => hash('sha256', $key),
                 'category_id' => $original['category_id'],

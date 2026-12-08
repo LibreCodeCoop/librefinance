@@ -343,7 +343,8 @@ final class InvoiceController extends Controller {
                 'journal_already_claimed','journal_not_available',
                 'invoice_obligation_unlinked', 'invoice_obligation_mismatch',
                 'invoice_already_linked','origin_identity_conflict',
-                'invoice_has_dependents','invoice_dependency_unknown' => 409,
+                'invoice_has_dependents','invoice_dependency_unknown',
+                'fiscal_period_closed' => 409,
                 'authentication_required'=>401,
                 default=>422,
             });

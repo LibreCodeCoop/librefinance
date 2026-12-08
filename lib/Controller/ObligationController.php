@@ -222,7 +222,7 @@ final class ObligationController extends Controller {
                 'space_not_found', 'module_not_found', 'obligation_not_found', 'contact_not_found' => 404,
                 'permission_denied', 'module_disabled' => 403,
                 'reference_conflict', 'idempotency_conflict', 'concurrent_change', 'obligation_closed', 'amount_exceeds_balance',
-                'invoice_payment_via_allocation' => 409,
+                'invoice_payment_via_allocation', 'fiscal_period_closed' => 409,
                 'authentication_required' => 401,
                 default => 422,
             });

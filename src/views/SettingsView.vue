@@ -101,14 +101,17 @@ async function share() {
   else await shareGroup()
   if (!w.error.value) shareDialog.value=''
 }
-// Accounting period definitions (administrators only). They never lock or block posting.
+// Accounting periods (administrators only). Definitions never block posting; a
+// closed period denies new entries dated inside it. All state comes from the server.
 const fiscalYears = ref([])
 const fiscalLoaded = ref(false)
 const fiscalProblem = ref('')
 const fiscalBusy = ref(false)
 const fiscalForm = ref(null)
 const fiscalDelete = ref(null)
+const fiscalClosure = ref(null)
 let fiscalRequest = 0
+const fiscalStale = ['revision_conflict', 'fiscal_period_already_closed', 'fiscal_period_not_closed']
 const fiscalMessages = {
   fiscal_year_overlap: () => t('librefinance', 'The dates overlap another fiscal year.'),
   fiscal_period_overlap: () => t('librefinance', 'The dates overlap another period.'),
@@ -123,6 +126,11 @@ const fiscalMessages = {
   invalid_fiscal_key: () => t('librefinance', 'Use lowercase letters, digits, dots, hyphens or underscores for the key.'),
   invalid_fiscal_label: () => t('librefinance', 'Enter a label of up to 120 characters.'),
   revision_conflict: () => t('librefinance', 'The definitions changed. The list was refreshed; review it and try again.'),
+  fiscal_period_closed: () => t('librefinance', 'This period is closed. Reopen it with a reason, or post the correction in an open period.'),
+  fiscal_period_already_closed: () => t('librefinance', 'The period is already closed. The list was refreshed.'),
+  fiscal_period_not_closed: () => t('librefinance', 'The period is already open. The list was refreshed.'),
+  fiscal_year_has_closed_periods: () => t('librefinance', 'Reopen the closed periods before returning the year to draft.'),
+  invalid_fiscal_reason: () => t('librefinance', 'Enter a reason of up to 255 characters.'),
 }
 const fiscalError = (e) => {
   const code = e.response?.data?.error
@@ -167,17 +175,19 @@ async function fiscalCall(path, method, body) {
   fiscalProblem.value = ''
   const initiatingForm = fiscalForm.value
   const initiatingDelete = fiscalDelete.value
+  const initiatingClosure = fiscalClosure.value
   try {
     await financeApi('librefinance', activeId.value, path, method, body)
     await loadFiscal()
     return true
   } catch (e) {
     const message = fiscalError(e)
-    if (e.response?.data?.error === 'revision_conflict') {
+    if (fiscalStale.includes(e.response?.data?.error)) {
       // Targets hold pre-refresh revisions; require reopening from the refreshed list.
       // Clear only the dialogs that initiated this request; keep replacements.
       if (fiscalForm.value === initiatingForm) fiscalForm.value = null
       if (fiscalDelete.value === initiatingDelete) fiscalDelete.value = null
+      if (fiscalClosure.value === initiatingClosure) fiscalClosure.value = null
       await loadFiscal()
     }
     fiscalProblem.value = message
@@ -207,6 +217,18 @@ async function saveFiscalForm() {
 }
 const prepareFiscalYear = (year) => fiscalCall('/fiscal-years/' + year.id + '/prepare', 'POST', { expectedRevision: year.revision })
 const reopenFiscalYear = (year) => fiscalCall('/fiscal-years/' + year.id + '/reopen', 'POST', { expectedRevision: year.revision })
+function openFiscalClosure(mode, year, period) {
+  fiscalProblem.value = ''
+  fiscalClosure.value = { mode, year, period, reason: '' }
+}
+async function confirmFiscalClosure() {
+  const c = fiscalClosure.value
+  if (!c) return
+  const ok = await fiscalCall('/fiscal-periods/' + c.period.id + '/' + c.mode, 'POST',
+    { expectedRevision: c.period.revision, reason: c.reason })
+  if (ok && fiscalClosure.value === c) fiscalClosure.value = null
+}
+const hasClosedPeriod = (year) => year.periods.some((period) => period.status === 'closed')
 async function confirmFiscalDelete() {
   const target = fiscalDelete.value
   if (!target) return
@@ -295,9 +317,9 @@ async function confirmRemoval() {
         </div>
       </div>
       <NcNoteCard type="info" data-testid="fiscal-notice">
-        {{ t('librefinance', 'Defining or preparing a period does not block posting. Closing locks are not active; existing entries and new entries work exactly as before.') }}
+        {{ t('librefinance', 'Defining or preparing a period does not block posting. Closing a prepared period denies new entries dated inside it until a manager reopens it with a reason; existing entries are never changed.') }}
       </NcNoteCard>
-      <NcNoteCard v-if="fiscalProblem && !fiscalForm && !fiscalDelete" type="error" role="alert">{{ fiscalProblem }}</NcNoteCard>
+      <NcNoteCard v-if="fiscalProblem && !fiscalForm && !fiscalDelete && !fiscalClosure" type="error" role="alert">{{ fiscalProblem }}</NcNoteCard>
       <div v-for="year in fiscalYears" :key="year.id" class="lf-settings-module" :data-fiscal-year="year.key">
         <div class="lf-module-descriptor">
           <div><strong>{{ year.label }}</strong>
@@ -307,15 +329,33 @@ async function confirmRemoval() {
             <table v-if="year.periods.length" class="lf-data-table">
               <thead><tr><th>{{ t('librefinance', 'Key') }}</th><th>{{ t('librefinance', 'Label') }}</th>
                 <th>{{ t('librefinance', 'Starts on') }}</th><th>{{ t('librefinance', 'Ends on') }}</th>
+                <th>{{ t('librefinance', 'Status') }}</th>
                 <th>{{ t('librefinance', 'Actions') }}</th></tr></thead>
               <tbody>
-                <tr v-for="period in year.periods" :key="period.id" :data-fiscal-period="period.key">
+                <tr v-for="period in year.periods" :key="period.id" :data-fiscal-period="period.key"
+                  :data-fiscal-status="period.status">
                   <td>{{ period.key }}</td><td>{{ period.label }}</td><td>{{ period.startsOn }}</td><td>{{ period.endsOn }}</td>
+                  <td data-testid="fiscal-period-status">
+                    <strong>{{ period.status === 'closed' ? t('librefinance', 'Closed to posting') : t('librefinance', 'Open for posting') }}</strong>
+                    <template v-if="period.status === 'closed'">
+                      <small>{{ t('librefinance', 'Closed by {user}; cutoff {cutoff}; revision {revision}', { user: period.closedBy, cutoff: period.cutoff, revision: period.closeRevision }, { escape: false, sanitize: false }) }}</small>
+                      <small>{{ t('librefinance', 'Reason: {reason}', { reason: period.reason }, { escape: false, sanitize: false }) }}</small>
+                    </template>
+                  </td>
                   <td v-if="year.status === 'draft'">
                     <NcButton variant="tertiary" @click="openFiscalForm('period','edit',year,period)">{{ t('librefinance', 'Edit') }}</NcButton>
                     <NcButton variant="tertiary" @click="fiscalDelete={kind:'period',item:period}">{{ t('librefinance', 'Delete') }}</NcButton>
                   </td>
-                  <td v-else></td>
+                  <td v-else>
+                    <NcButton v-if="period.status === 'closed'" variant="secondary" :disabled="fiscalBusy"
+                      data-testid="fiscal-period-reopen" @click="openFiscalClosure('reopen', year, period)">
+                      {{ t('librefinance', 'Reopen period') }}
+                    </NcButton>
+                    <NcButton v-else variant="secondary" :disabled="fiscalBusy"
+                      data-testid="fiscal-period-close" @click="openFiscalClosure('close', year, period)">
+                      {{ t('librefinance', 'Close period') }}
+                    </NcButton>
+                  </td>
                 </tr>
               </tbody>
             </table>
@@ -329,7 +369,7 @@ async function confirmRemoval() {
               @click="prepareFiscalYear(year)">{{ t('librefinance', 'Prepare for closure') }}</NcButton>
             <NcButton variant="tertiary" data-testid="fiscal-year-delete" @click="fiscalDelete={kind:'year',item:year}">{{ t('librefinance', 'Delete') }}</NcButton>
           </template>
-          <NcButton v-else variant="secondary" :disabled="fiscalBusy" @click="reopenFiscalYear(year)">
+          <NcButton v-else variant="secondary" :disabled="fiscalBusy || hasClosedPeriod(year)" @click="reopenFiscalYear(year)">
             {{ t('librefinance', 'Return to draft') }}
           </NcButton>
         </div>
@@ -349,6 +389,23 @@ async function confirmRemoval() {
         <div class="lf-form-actions">
           <NcButton variant="tertiary" @click="fiscalForm = null">{{ t('librefinance', 'Cancel') }}</NcButton>
           <NcButton variant="primary" type="submit" :disabled="fiscalBusy">{{ t('librefinance', 'Save') }}</NcButton>
+        </div>
+      </form>
+    </NcDialog>
+    <NcDialog content-classes="lf-finance-dialog-content" :open="Boolean(fiscalClosure)"
+      :name="fiscalClosure?.mode === 'reopen' ? t('librefinance', 'Reopen period') : t('librefinance', 'Close period')"
+      @update:open="fiscalClosure = $event ? fiscalClosure : null">
+      <form v-if="fiscalClosure" class="lf-dialog-form" data-testid="fiscal-closure-dialog" @submit.prevent="confirmFiscalClosure">
+        <p v-if="fiscalClosure.mode === 'close'">{{ t('librefinance', 'Closing {name} denies new entries dated from {start} to {end}. Existing entries are not changed; correct them with a reversal or adjustment in an open period.', { name: fiscalClosure.period.label, start: fiscalClosure.period.startsOn, end: fiscalClosure.period.endsOn }, { escape: false, sanitize: false }) }}</p>
+        <p v-else>{{ t('librefinance', 'Reopening {name} allows new entries dated inside it again. The action is recorded in the audit trail and grants no additional access.', { name: fiscalClosure.period.label }, { escape: false, sanitize: false }) }}</p>
+        <NcTextField v-model="fiscalClosure.reason" :label="t('librefinance', 'Reason')" maxlength="255" required />
+        <NcNoteCard v-if="fiscalProblem" type="error" role="alert">{{ fiscalProblem }}</NcNoteCard>
+        <div class="lf-form-actions">
+          <NcButton variant="tertiary" @click="fiscalClosure = null">{{ t('librefinance', 'Cancel') }}</NcButton>
+          <NcButton variant="primary" type="submit" :disabled="fiscalBusy || !fiscalClosure.reason.trim()"
+            data-testid="fiscal-closure-confirm">
+            {{ fiscalClosure.mode === 'reopen' ? t('librefinance', 'Reopen period') : t('librefinance', 'Close period') }}
+          </NcButton>
         </div>
       </form>
     </NcDialog>

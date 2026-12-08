@@ -732,6 +732,16 @@ final class InvoiceService {
             $amount=(int)$inv['paid_minor']+$amountMinor;
             if($amount>(int)$inv['total_minor']){throw new DomainException('invoice_overpayment');}
             $signed=$inv['kind']==='invoice'?$amountMinor:-$amountMinor;
+            // Lock order shared with posting: covering period first, then the
+            // bank account, then the journal and claim rows.
+            try{
+                $this->finance->lockJournalPeriod($spaceId,self::MODULE,$journalId);
+            }catch(DomainException $e){
+                if($e->getMessage()==='journal_not_found'){
+                    throw new DomainException('journal_posting_not_found',previous:$e);
+                }
+                throw $e;
+            }
             $bankCurrencies=$this->finance->reserveBankAccountsForWrite($spaceId, self::MODULE, [$bankAccountId]);
             if(($bankCurrencies[$bankAccountId]??null)!==(string)$inv['currency']
                 ||(string)$inv['currency']!==$this->finance->currency($spaceId,self::MODULE)){
@@ -746,6 +756,9 @@ final class InvoiceService {
                 'bank_account_id'=>$bankAccountId,'journal_id'=>$journalId,
                 'amount_minor'=>$amountMinor,'created_by'=>$this->uid(),'created_at'=>time(),
             ]);
+            // Capture the allocation ID immediately after its INSERT: a later
+            // UPDATE resets the connection's last insert ID on MySQL/MariaDB.
+            $allocationId=(int)$this->db->lastInsertId('*PREFIX*lfi_allocations');
             $newStatus=$amount===(int)$inv['total_minor']?'paid':'partially_paid';
             $q=$this->db->getQueryBuilder();
             $updated=$q->update('lfi_invoices')
@@ -757,9 +770,6 @@ final class InvoiceService {
                 ->andWhere($q->expr()->eq('version',$q->createNamedParameter((int)$inv['version'],IQueryBuilder::PARAM_INT)))
                 ->executeStatement();
             if($updated!==1){throw new DomainException('invoice_concurrent_change');}
-            // Capture the allocation ID BEFORE inserting the corresponding
-            // obligation settlement, which changes the connection's last ID.
-            $allocationId=(int)$this->db->lastInsertId('*PREFIX*lfi_allocations');
             // The only payment writer for invoice-linked receivables. Both
             // financial projections change in the same database transaction.
             $this->obligations->recordInvoiceAllocation(

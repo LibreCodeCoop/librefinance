@@ -3621,7 +3621,13 @@
                             "label",
                             "startsOn",
                             "endsOn",
+                            "status",
                             "revision",
+                            "closedAt",
+                            "closedBy",
+                            "reason",
+                            "closeRevision",
+                            "cutoff",
                             "createdBy",
                             "createdAt",
                             "updatedBy",
@@ -3652,9 +3658,34 @@
                             "endsOn": {
                                 "type": "string"
                             },
+                            "status": {
+                                "type": "string"
+                            },
                             "revision": {
                                 "type": "integer",
                                 "format": "int64"
+                            },
+                            "closedAt": {
+                                "type": "integer",
+                                "format": "int64",
+                                "nullable": true
+                            },
+                            "closedBy": {
+                                "type": "string",
+                                "nullable": true
+                            },
+                            "reason": {
+                                "type": "string",
+                                "nullable": true
+                            },
+                            "closeRevision": {
+                                "type": "integer",
+                                "format": "int64",
+                                "nullable": true
+                            },
+                            "cutoff": {
+                                "type": "string",
+                                "nullable": true
                             },
                             "createdBy": {
                                 "type": "string"
@@ -3687,7 +3718,13 @@
                     "label",
                     "startsOn",
                     "endsOn",
+                    "status",
                     "revision",
+                    "closedAt",
+                    "closedBy",
+                    "reason",
+                    "closeRevision",
+                    "cutoff",
                     "createdBy",
                     "createdAt",
                     "updatedBy",
@@ -3718,9 +3755,34 @@
                     "endsOn": {
                         "type": "string"
                     },
+                    "status": {
+                        "type": "string"
+                    },
                     "revision": {
                         "type": "integer",
                         "format": "int64"
+                    },
+                    "closedAt": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "closedBy": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "reason": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "closeRevision": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "cutoff": {
+                        "type": "string",
+                        "nullable": true
                     },
                     "createdBy": {
                         "type": "string"
@@ -3735,6 +3797,21 @@
                     "updatedAt": {
                         "type": "integer",
                         "format": "int64"
+                    }
+                }
+            },
+            "FiscalPeriodResult": {
+                "type": "object",
+                "required": [
+                    "year",
+                    "period"
+                ],
+                "properties": {
+                    "year": {
+                        "$ref": "#/components/schemas/FiscalYear"
+                    },
+                    "period": {
+                        "$ref": "#/components/schemas/FiscalPeriod"
                     }
                 }
             },
@@ -19648,7 +19725,7 @@
                         }
                     },
                     "409": {
-                        "description": "Stale revision or year not prepared",
+                        "description": "Stale revision, year not prepared, or the year still has closed periods (fiscal_year_has_closed_periods); explicitly reopen every closed period first, then return the year to draft",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -20245,6 +20322,308 @@
                     },
                     "422": {
                         "description": "Invalid revision",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/fiscal-periods/{periodId}/close": {
+            "post": {
+                "operationId": "fiscal_period-close-period",
+                "summary": "Close a period: new postings dated inside it are denied",
+                "tags": [
+                    "fiscal_period"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "expectedRevision",
+                                    "reason"
+                                ],
+                                "properties": {
+                                    "expectedRevision": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "description": "Revision the client last read"
+                                    },
+                                    "reason": {
+                                        "type": "string",
+                                        "description": "Mandatory reason, 1 to 255 characters"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "periodId",
+                        "in": "path",
+                        "description": "Period identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Closed period with actor, reason, revision and cutoff",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/FiscalPeriodResult"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability workspace.configure denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace or period not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Stale revision, already closed or year not prepared for closure",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid revision or reason",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/fiscal-periods/{periodId}/reopen": {
+            "post": {
+                "operationId": "fiscal_period-reopen-period",
+                "summary": "Explicitly reopen a closed period (audited, reason required)",
+                "tags": [
+                    "fiscal_period"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "expectedRevision",
+                                    "reason"
+                                ],
+                                "properties": {
+                                    "expectedRevision": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "description": "Revision the client last read"
+                                    },
+                                    "reason": {
+                                        "type": "string",
+                                        "description": "Mandatory reason, 1 to 255 characters"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "periodId",
+                        "in": "path",
+                        "description": "Period identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Open period; no posted fact and no access grant changed",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/FiscalPeriodResult"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability workspace.configure denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace or period not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Stale revision or period not closed",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid revision or reason",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -23839,7 +24218,7 @@
                         }
                     },
                     "409": {
-                        "description": "Idempotency key reused with different content, or concurrent account change",
+                        "description": "Idempotency key reused with different content, concurrent account change, or the date is in a closed accounting period (fiscal_period_closed)",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -23965,7 +24344,7 @@
                         }
                     },
                     "409": {
-                        "description": "Journal claimed by another module or concurrent change",
+                        "description": "Journal claimed by another module, concurrent change, or today is in a closed accounting period (fiscal_period_closed)",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -35479,7 +35858,7 @@
         },
         {
             "name": "fiscal_period",
-            "description": "Accounting period DEFINITIONS. None of these routes locks, blocks or changes a posting; every route requires capability workspace.configure."
+            "description": "Accounting period definitions and closure. Defining or preparing a year never blocks a posting; closing a period denies new postings dated inside it until an explicit reopen. Every route requires capability workspace.configure."
         },
         {
             "name": "governance",
