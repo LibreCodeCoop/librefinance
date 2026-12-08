@@ -749,6 +749,41 @@ namespace OCA\LibreFinance;
  *     unchanged: list<string>,
  * }
  *
+ * @psalm-type LibreFinanceOpeningBalanceLine = array{
+ *     accountId: int,
+ *     code: string,
+ *     name: string,
+ *     class: string,
+ *     amountMinor: ?int,
+ *     postingMinor: ?int,
+ *     status: string,
+ *     reason: ?string,
+ * }
+ *
+ * @psalm-type LibreFinanceOpeningBalancePreview = array{
+ *     currency: string,
+ *     cutoffDate: string,
+ *     counterpartAccountId: int,
+ *     counterpartCode: string,
+ *     counterpartName: string,
+ *     counterpartPostingMinor: int,
+ *     totalDebitMinor: int,
+ *     totalCreditMinor: int,
+ *     lines: list<LibreFinanceOpeningBalanceLine>,
+ *     unresolvedCount: int,
+ *     canConfirm: bool,
+ *     previewHash: string,
+ * }
+ *
+ * @psalm-type LibreFinanceOpeningBalanceConfirmed = array{
+ *     journalId: int,
+ *     replayed: bool,
+ *     cutoffDate: string,
+ *     previewHash: string,
+ *     auditAction: string,
+ *     auditEntityId: int,
+ * }
+ *
  * @psalm-type LibreFinanceAccountDeletionPreview = array{
  *     accountId: int,
  *     canDelete: bool,

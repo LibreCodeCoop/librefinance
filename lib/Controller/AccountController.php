@@ -29,6 +29,8 @@ use OCP\IRequest;
  * @psalm-import-type LibreFinanceAccountTemplateList from ResponseDefinitions
  * @psalm-import-type LibreFinanceAccountTemplatePreview from ResponseDefinitions
  * @psalm-import-type LibreFinanceAccountTemplateApplied from ResponseDefinitions
+ * @psalm-import-type LibreFinanceOpeningBalancePreview from ResponseDefinitions
+ * @psalm-import-type LibreFinanceOpeningBalanceConfirmed from ResponseDefinitions
  */
 final class AccountController extends ApiController {
     public function __construct(string $appName, IRequest $request, private LedgerService $ledger) {
@@ -124,6 +126,25 @@ final class AccountController extends ApiController {
             }
         }
         throw new \DomainException('invalid_parent');
+    }
+
+    /** Strict counterpart id from the raw request: framework int casting would coerce 9.5 or "9abc" into 9. */
+    private function rawCounterpartAccountId(): int {
+        $value = $this->request->getParams()['counterpartAccountId'] ?? null;
+        $body = file_get_contents('php://input');
+        if (is_string($body) && self::countTopLevelMembers($body, 'counterpartAccountId') > 1) {
+            throw new \DomainException('invalid_counterpart');
+        }
+        if (is_int($value) && abs($value) <= 9007199254740991) {
+            return $value;
+        }
+        if (is_float($value) && is_finite($value) && floor($value) === $value && abs($value) <= 9007199254740991.0) {
+            $token = is_string($body) ? self::topLevelNumberToken($body, 'counterpartAccountId') : null;
+            if ($token !== null && self::isIntegralToken($token)) {
+                return (int)$value;
+            }
+        }
+        throw new \DomainException('invalid_counterpart');
     }
 
     /** Count top-level object members with the given key, whatever their value type. */
@@ -360,6 +381,69 @@ final class AccountController extends ApiController {
         });
         // 201 only when resources were created; a confirmed replay stays 200.
         if (is_array($result) && ($result['created'] ?? []) !== []) {
+            $response->setStatus(Http::STATUS_CREATED);
+        }
+        return $response;
+    }
+
+    /**
+     * Preview proposed opening balances; nothing is written
+     *
+     * @param int $spaceId Workspace identifier
+     * @param string $date Cut-off date (YYYY-MM-DD) of the opening journal
+     * @param int $counterpartAccountId Equity account that balances the opening journal
+     * @param list<array{accountId: int, amountMinor?: int}> $balances Proposed natural balances in minor units per asset, liability or equity account (1 to 200 entries); a missing amount stays unresolved and negative amounts are abnormal balances
+     * @param array<string, string|int|float|bool|null> $customFields Journal custom field values keyed by field identifier; required when the workspace has an active required journal field, and bound to the preview hash
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceOpeningBalancePreview, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Proposed amounts, balancing counterpart, unresolved entries and the hash to confirm
+     * 401: Authentication required
+     * 403: Capability ledger.post or accounts.read denied
+     * 404: Workspace or account not found in this workspace
+     * 409: The cut-off date is in a closed fiscal period
+     * 422: Invalid date, amounts, accounts or counterpart (invalid_counterpart for a fractional or non-integer id), or an account already has posted history
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[\OCP\AppFramework\Http\Attribute\NoAdminRequired]
+    #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/opening-balances/preview')]
+    public function previewOpeningBalances(int $spaceId, string $date, int $counterpartAccountId, array $balances, array $customFields = []): JSONResponse {
+        return $this->respond(fn() => $this->ledger->previewOpeningBalances($spaceId, $date, $this->rawCounterpartAccountId(), $balances, $customFields));
+    }
+
+    /**
+     * Confirm previewed opening balances as one balanced journal
+     *
+     * @param int $spaceId Workspace identifier
+     * @param string $date Cut-off date (YYYY-MM-DD) of the opening journal
+     * @param int $counterpartAccountId Equity account that balances the opening journal
+     * @param list<array{accountId: int, amountMinor?: int}> $balances Exactly the previewed balances
+     * @param string $previewHash Hash returned by the preview
+     * @param true $confirmed Required to be true; only the JSON literal true confirms.
+     * @param array<string, string|int|float|bool|null> $customFields Exactly the previewed journal custom field values
+     * @return JSONResponse<Http::STATUS_OK|Http::STATUS_CREATED, LibreFinanceOpeningBalanceConfirmed, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 201: Opening journal posted
+     * 200: Replay of the identical confirmed opening journal; nothing new was written
+     * 401: Authentication required
+     * 403: Capability ledger.post or accounts.read denied
+     * 404: Workspace or account not found in this workspace
+     * 409: Closed fiscal period or concurrent account use
+     * 422: Stale or changed preview, unresolved entries, existing posted history, or confirmation missing or invalid
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[\OCP\AppFramework\Http\Attribute\NoAdminRequired]
+    #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/opening-balances/confirm')]
+    public function confirmOpeningBalances(int $spaceId, string $date, int $counterpartAccountId, array $balances, string $previewHash, ?bool $confirmed, array $customFields = []): JSONResponse {
+        $raw = $this->request->getParams()['confirmed'] ?? false;
+        $body = file_get_contents('php://input');
+        if (is_string($body) && self::countTopLevelMembers($body, 'confirmed') > 1) {
+            $raw = false;
+        }
+        $result = null;
+        $response = $this->respond(function () use ($spaceId, $date, $balances, $previewHash, $raw, $customFields, &$result) {
+            return $result = $this->ledger->confirmOpeningBalances($spaceId, $date, $this->rawCounterpartAccountId(), $balances, $previewHash, $raw === true, $customFields);
+        });
+        if (is_array($result) && ($result['replayed'] ?? true) === false) {
             $response->setStatus(Http::STATUS_CREATED);
         }
         return $response;

@@ -622,4 +622,216 @@ $t->check('the reversal succeeds once the period is open', $a, 'POST',
 
 $t->check('definitions never altered the journal history', $a, 'GET', $root . '/journals', null, 200,
     static fn(array $r): bool => count($r['journals'] ?? $r) === count($journalsBefore['journals'] ?? $journalsBefore) + 2);
+
+// --- Verified opening balances (issue #169) --------------------------------
+$os = $t->check('create opening-balance ledger', $a, 'POST', '/spaces',
+    ['name' => 'Synthetic opening ' . $tag, 'kind' => 'organization', 'currency' => 'BRL'], 201);
+$oRoot = '/spaces/' . (int)$os['id'];
+$mkAccount = static fn(string $root, string $code, string $class): int => (int)$t->check('create account ' . $code, $a, 'POST',
+    $root . '/accounts', ['code' => $code, 'name' => 'Synthetic ' . $code, 'class' => $class], 201)['id'];
+$oBank = $mkAccount($oRoot, 'OB-BANK', 'asset');
+$oLoan = $mkAccount($oRoot, 'OB-LOAN', 'liability');
+$oCap = $mkAccount($oRoot, 'OB-CAP', 'equity');
+$oOver = $mkAccount($oRoot, 'OB-OVER', 'asset');
+$oZero = $mkAccount($oRoot, 'OB-ZERO', 'asset');
+$oRev = $mkAccount($oRoot, 'OB-REV', 'revenue');
+$oEq = $mkAccount($oRoot, 'OB-OPEN', 'equity');
+$oEq2 = $mkAccount($oRoot, 'OB-OPEN2', 'equity');
+$oBalances = static fn(): array => array_column(
+    $t->check('opening balances', $a, 'GET', $oRoot . '/accounts', null, 200)['accounts'], 'balance_minor', 'code');
+$oJournals = static fn(): array => $t->check('opening journals', $a, 'GET', $oRoot . '/journals', null, 200)['journals'];
+$oLines = [['accountId' => $oBank, 'amountMinor' => 100000], ['accountId' => $oLoan, 'amountMinor' => 40000],
+    ['accountId' => $oCap, 'amountMinor' => 50000], ['accountId' => $oOver, 'amountMinor' => -1500],
+    ['accountId' => $oZero, 'amountMinor' => 0]];
+$oBody = ['date' => '2031-01-01', 'counterpartAccountId' => $oEq, 'balances' => $oLines];
+$oPreviewUrl = $oRoot . '/opening-balances/preview';
+$oConfirmUrl = $oRoot . '/opening-balances/confirm';
+
+$t->check('unrelated user cannot preview opening balances', $b, 'POST', $oPreviewUrl, $oBody, 404);
+$t->check('unrelated user cannot confirm opening balances', $b, 'POST', $oConfirmUrl,
+    $oBody + ['previewHash' => str_repeat('a', 64), 'confirmed' => true], 404);
+$oPreview = $t->check('preview shows amounts, counterpart and currency', $a, 'POST', $oPreviewUrl, $oBody, 200,
+    static fn(array $r): bool => $r['currency'] === 'BRL' && $r['cutoffDate'] === '2031-01-01'
+        && $r['counterpartAccountId'] === $oEq && $r['counterpartPostingMinor'] === -8500
+        && $r['totalDebitMinor'] === 100000 && $r['totalCreditMinor'] === 100000
+        && $r['unresolvedCount'] === 0 && $r['canConfirm'] === true && count($r['lines']) === 5
+        && preg_match('/^[0-9a-f]{64}$/', $r['previewHash']) === 1
+        && array_column($r['lines'], 'postingMinor', 'accountId')[$oLoan] === -40000
+        && array_column($r['lines'], 'status', 'accountId')[$oZero] === 'zero');
+$t->record('preview wrote no journal and no balance', $oJournals() === []
+    && array_sum($oBalances()) === 0 && max($oBalances()) === 0 && min($oBalances()) === 0, 'unchanged');
+
+$t->check('missing amount stays unresolved', $a, 'POST', $oPreviewUrl,
+    ['balances' => [['accountId' => $oBank], ['accountId' => $oCap, 'amountMinor' => 5]]] + $oBody, 200,
+    static fn(array $r): bool => $r['unresolvedCount'] === 1 && $r['canConfirm'] === false
+        && $r['lines'][0]['status'] === 'unresolved' && $r['lines'][0]['reason'] === 'amount_missing');
+$oDup = $t->check('duplicate account is ambiguous and unresolved', $a, 'POST', $oPreviewUrl,
+    ['balances' => [['accountId' => $oBank, 'amountMinor' => 1], ['accountId' => $oBank, 'amountMinor' => 2]]] + $oBody, 200,
+    static fn(array $r): bool => $r['unresolvedCount'] === 2 && $r['canConfirm'] === false
+        && $r['lines'][0]['reason'] === 'duplicate_account');
+$t->check('unresolved preview cannot be confirmed', $a, 'POST', $oConfirmUrl,
+    ['balances' => [['accountId' => $oBank, 'amountMinor' => 1], ['accountId' => $oBank, 'amountMinor' => 2]],
+        'previewHash' => $oDup['previewHash'], 'confirmed' => true] + $oBody, 422,
+    static fn(array $r): bool => $r === ['error' => 'opening_unresolved']);
+$t->check('an all-zero proposal writes nothing', $a, 'POST', $oConfirmUrl,
+    ['balances' => [['accountId' => $oZero, 'amountMinor' => 0]], 'confirmed' => true,
+        'previewHash' => $t->check('zero preview', $a, 'POST', $oPreviewUrl,
+            ['balances' => [['accountId' => $oZero, 'amountMinor' => 0]]] + $oBody, 200)['previewHash']] + $oBody, 422,
+    static fn(array $r): bool => $r === ['error' => 'opening_empty']);
+$t->check('revenue accounts have no opening balance', $a, 'POST', $oPreviewUrl,
+    ['balances' => [['accountId' => $oRev, 'amountMinor' => 5]]] + $oBody, 422,
+    static fn(array $r): bool => $r === ['error' => 'invalid_opening_account']);
+$t->check('counterpart must be an equity account', $a, 'POST', $oPreviewUrl,
+    ['counterpartAccountId' => $oBank, 'balances' => [['accountId' => $oCap, 'amountMinor' => 5]]] + $oBody, 422,
+    static fn(array $r): bool => $r === ['error' => 'invalid_opening_counterpart']);
+$t->check('counterpart cannot be one of the balances', $a, 'POST', $oPreviewUrl,
+    ['counterpartAccountId' => $oCap] + $oBody, 422,
+    static fn(array $r): bool => $r === ['error' => 'invalid_opening_counterpart']);
+$t->check('an account of another workspace is not found', $a, 'POST', $oPreviewUrl,
+    ['balances' => [['accountId' => (int)$accounts['1000'], 'amountMinor' => 5]]] + $oBody, 404,
+    static fn(array $r): bool => $r === ['error' => 'account_not_found']);
+$t->check('invalid date is rejected', $a, 'POST', $oPreviewUrl, ['date' => '2031-02-30'] + $oBody, 422,
+    static fn(array $r): bool => $r === ['error' => 'invalid_date']);
+foreach (['fractional' => $oEq + 0.5, 'non-integer string' => $oEq . 'abc'] as $label => $badId) {
+    $t->check('a ' . $label . ' counterpart id is rejected on preview', $a, 'POST', $oPreviewUrl,
+        ['counterpartAccountId' => $badId] + $oBody, 422,
+        static fn(array $r): bool => $r === ['error' => 'invalid_counterpart']);
+    $t->check('a ' . $label . ' counterpart id is rejected on confirm', $a, 'POST', $oConfirmUrl,
+        ['counterpartAccountId' => $badId] + $oBody + ['previewHash' => $oPreview['previewHash'], 'confirmed' => true], 422,
+        static fn(array $r): bool => $r === ['error' => 'invalid_counterpart']);
+}
+
+$t->check('confirmation is required', $a, 'POST', $oConfirmUrl,
+    $oBody + ['previewHash' => $oPreview['previewHash'], 'confirmed' => false], 422,
+    static fn(array $r): bool => $r === ['error' => 'confirmation_required']);
+$t->check('malformed preview hash is rejected', $a, 'POST', $oConfirmUrl,
+    $oBody + ['previewHash' => 'nope', 'confirmed' => true], 422,
+    static fn(array $r): bool => $r === ['error' => 'invalid_preview_hash']);
+foreach (['amount' => ['balances' => [['accountId' => $oBank, 'amountMinor' => 100001]] + $oLines],
+    'cut-off' => ['date' => '2031-01-02'], 'counterpart' => ['counterpartAccountId' => $oEq2]] as $label => $change) {
+    $t->check('a changed ' . $label . ' conflicts with the previewed hash', $a, 'POST', $oConfirmUrl,
+        $change + $oBody + ['previewHash' => $oPreview['previewHash'], 'confirmed' => true], 422,
+        static fn(array $r): bool => $r === ['error' => 'preview_stale']);
+}
+$t->check('a revenue counterpart is rejected as invalid on confirmation', $a, 'POST', $oConfirmUrl,
+    ['counterpartAccountId' => $oRev] + $oBody + ['previewHash' => $oPreview['previewHash'], 'confirmed' => true], 422,
+    static fn(array $r): bool => $r === ['error' => 'invalid_opening_counterpart']);
+$t->check('the original counterpart previews to the same hash', $a, 'POST', $oPreviewUrl, $oBody, 200,
+    static fn(array $r): bool => $r['previewHash'] === $oPreview['previewHash']);
+$t->record('rejected confirmations wrote nothing', $oJournals() === [] && array_sum($oBalances()) === 0, 'unchanged');
+$t->check('grant a viewer on the opening ledger', $a, 'POST', $oRoot . '/members', ['uid' => $b, 'role' => 'viewer'], 200);
+$t->check('viewer cannot preview opening balances', $b, 'POST', $oPreviewUrl, $oBody, 403);
+$t->check('viewer cannot confirm opening balances', $b, 'POST', $oConfirmUrl,
+    $oBody + ['previewHash' => $oPreview['previewHash'], 'confirmed' => true], 403);
+
+$oConfirmBody = $oBody + ['previewHash' => $oPreview['previewHash'], 'confirmed' => true];
+$oDone = $t->check('confirmation posts one balanced opening journal', $a, 'POST', $oConfirmUrl, $oConfirmBody, 201,
+    static fn(array $r): bool => $r['replayed'] === false && $r['cutoffDate'] === '2031-01-01'
+        && $r['auditAction'] === 'journal.posted' && $r['auditEntityId'] === $r['journalId']);
+$oJournalList = $oJournals();
+$oPostings = $oJournalList[0]['postings'] ?? [];
+$t->record('one journal with a zero functional sum and no zero leg', count($oJournalList) === 1
+    && $oJournalList[0]['id'] === $oDone['journalId'] && $oJournalList[0]['effective_on'] === '2031-01-01'
+    && count($oPostings) === 5 && array_sum(array_column($oPostings, 'amountMinor')) === 0
+    && !in_array(0, array_column($oPostings, 'amountMinor'), true), 'journal ' . $oDone['journalId']);
+$oAfter = $oBalances();
+$t->record('trial balance and individual account balances match the confirmed preview',
+    $oAfter['OB-BANK'] === 100000 && $oAfter['OB-LOAN'] === -40000 && $oAfter['OB-CAP'] === -50000
+    && $oAfter['OB-OVER'] === -1500 && $oAfter['OB-ZERO'] === 0 && $oAfter['OB-REV'] === 0
+    && $oAfter['OB-OPEN'] === -8500 && array_sum($oAfter) === 0, 'balanced');
+// Source/destination comparison fixture for historical migration: a synthetic
+// source snapshot (natural balances) against the destination ledger after the
+// confirmed opening journal. The counterpart carries the unexplained remainder.
+$oSource = ['OB-BANK' => 100000, 'OB-LOAN' => 40000, 'OB-CAP' => 50000, 'OB-OVER' => -1500, 'OB-ZERO' => 0];
+$oNatural = static fn(array $b): array => ['OB-BANK' => $b['OB-BANK'], 'OB-LOAN' => -$b['OB-LOAN'],
+    'OB-CAP' => -$b['OB-CAP'], 'OB-OVER' => $b['OB-OVER'], 'OB-ZERO' => $b['OB-ZERO']];
+$oDestination = $oNatural($oAfter);
+$oDifferences = array_filter(array_map(static fn(string $code): int => $oDestination[$code] - $oSource[$code],
+    array_keys($oSource)));
+$t->record('destination matches every source snapshot balance exactly', $oDifferences === [], 'no difference');
+$oChangedSource = array_replace($oSource, ['OB-BANK' => 100001]);
+$t->record('a changed source balance is detected as a difference',
+    $oDestination['OB-BANK'] - $oChangedSource['OB-BANK'] === -1, '-1 minor');
+$t->check('exact replay returns the same journal without writing', $a, 'POST', $oConfirmUrl, $oConfirmBody, 200,
+    static fn(array $r): bool => $r['replayed'] === true && $r['journalId'] === $oDone['journalId']);
+$t->record('replay created no duplicate journal or balance change', count($oJournals()) === 1 && $oBalances() === $oAfter, 'unchanged');
+$t->check('a changed amount cannot reuse the confirmed preview', $a, 'POST', $oConfirmUrl,
+    ['balances' => [['accountId' => $oBank, 'amountMinor' => 100001]] + $oLines] + $oConfirmBody, 422,
+    static fn(array $r): bool => $r === ['error' => 'preview_stale']);
+$t->check('posted history blocks a second opening preview', $a, 'POST', $oPreviewUrl, $oBody, 422,
+    static fn(array $r): bool => $r === ['error' => 'opening_history_exists']);
+$t->record('no second journal and no changed balance after rejected attempts', count($oJournals()) === 1 && $oBalances() === $oAfter, 'unchanged');
+$t->check('correction follows the regular reversal path', $a, 'POST', $oRoot . '/journals/' . $oDone['journalId'] . '/reverse',
+    null, 200, static fn(array $r): bool => $r['replayed'] === false);
+
+// A closed fiscal period denies a confirmation that was previewed while it was open.
+$lBank = $mkAccount($cRoot, 'OB-BANK', 'asset');
+$lEq = $mkAccount($cRoot, 'OB-OPEN', 'equity');
+$pLocked = $mkClosable('fy-2062', '2062-01-01', '2062-12-31');
+$lBody = ['date' => '2062-06-01', 'counterpartAccountId' => $lEq, 'balances' => [['accountId' => $lBank, 'amountMinor' => 777]]];
+$lPreview = $t->check('preview inside a still-open period', $a, 'POST', $cRoot . '/opening-balances/preview', $lBody, 200);
+$t->check('close the period after the preview', $a, 'POST', $cRoot . '/fiscal-periods/' . $pLocked['id'] . '/close',
+    ['expectedRevision' => $pLocked['revision'], 'reason' => 'Synthetic opening lock'], 200);
+$lJournalsBefore = count($cJournals());
+$t->check('locked period denies the confirmation', $a, 'POST', $cRoot . '/opening-balances/confirm',
+    $lBody + ['previewHash' => $lPreview['previewHash'], 'confirmed' => true], 409,
+    static fn(array $r): bool => $r === ['error' => 'fiscal_period_closed']);
+$t->check('locked period denies a new preview', $a, 'POST', $cRoot . '/opening-balances/preview', $lBody, 409,
+    static fn(array $r): bool => $r === ['error' => 'fiscal_period_closed']);
+$t->record('locked period left no journal behind', count($cJournals()) === $lJournalsBefore, 'unchanged');
+
+// 100 non-zero rows plan 101 legs with the counterpart, beyond the posting boundary limit.
+$mRows = [];
+for ($i = 1; $i <= 100; $i++) {
+    $mRows[] = ['accountId' => $mkAccount($cRoot, 'OB-MANY-' . $i, 'asset'), 'amountMinor' => 1];
+}
+$mBody = ['date' => '2064-01-01', 'counterpartAccountId' => $lEq, 'balances' => $mRows];
+$t->check('101 planned legs cannot be confirmed', $a, 'POST', $cRoot . '/opening-balances/preview', $mBody, 200,
+    static fn(array $r): bool => $r['canConfirm'] === false);
+$t->check('100 planned legs can be confirmed', $a, 'POST', $cRoot . '/opening-balances/preview',
+    ['balances' => array_slice($mRows, 0, 99)] + $mBody, 200,
+    static fn(array $r): bool => $r['canConfirm'] === true);
+
+// An active required journal custom field cannot be satisfied by the opening confirmation, so the
+// preview blocks it up front instead of offering a confirmation that always fails.
+$rField = $t->check('define an active required journal custom field', $a, 'POST', $cRoot . '/custom-fields/journal',
+    ['key' => 'synthetic_journal_ref', 'label' => 'Synthetic journal ref', 'type' => 'text', 'required' => true], 201);
+$rBody = ['balances' => array_slice($mRows, 0, 99)] + $mBody;
+$rPreview = $t->check('a required journal field blocks the preview confirmation', $a, 'POST',
+    $cRoot . '/opening-balances/preview', $rBody, 200,
+    static fn(array $r): bool => $r['canConfirm'] === false && $r['unresolvedCount'] === 0);
+$rJournalsBefore = count($cJournals());
+$t->check('confirmation is refused with the required field error', $a, 'POST', $cRoot . '/opening-balances/confirm',
+    $rBody + ['previewHash' => $rPreview['previewHash'], 'confirmed' => true], 422,
+    static fn(array $r): bool => $r === ['error' => 'required_custom_field']);
+$t->record('required field refusal left no journal behind', count($cJournals()) === $rJournalsBefore, 'unchanged');
+
+// With the required value supplied, the preview binds it and the confirmation posts the journal.
+$rFields = [(string)(int)$rField['id'] => 'SYN-REF-1'];
+$rSupplied = $t->check('the supplied required value makes the preview confirmable', $a, 'POST',
+    $cRoot . '/opening-balances/preview', $rBody + ['customFields' => $rFields], 200,
+    static fn(array $r): bool => $r['canConfirm'] === true && $r['previewHash'] !== $rPreview['previewHash']);
+$t->check('a changed custom field value conflicts with the previewed hash', $a, 'POST',
+    $cRoot . '/opening-balances/confirm',
+    $rBody + ['customFields' => [(string)(int)$rField['id'] => 'SYN-REF-2'],
+        'previewHash' => $rSupplied['previewHash'], 'confirmed' => true], 422,
+    static fn(array $r): bool => $r === ['error' => 'preview_stale']);
+// Keys that resolve to the same field id ("N" and "0N") are ambiguous in either order and are refused.
+$rPadded = '0' . (int)$rField['id'];
+foreach ([[(string)(int)$rField['id'] => 'A', $rPadded => 'B'], [$rPadded => 'B', (string)(int)$rField['id'] => 'A']] as $rAmbiguous) {
+    $t->check('ambiguous custom field keys are refused by the preview', $a, 'POST',
+        $cRoot . '/opening-balances/preview', $rBody + ['customFields' => $rAmbiguous], 422,
+        static fn(array $r): bool => $r === ['error' => 'invalid_opening_custom_fields']);
+    $t->check('ambiguous custom field keys are refused by the confirmation', $a, 'POST',
+        $cRoot . '/opening-balances/confirm',
+        $rBody + ['customFields' => $rAmbiguous, 'previewHash' => $rSupplied['previewHash'], 'confirmed' => true], 422,
+        static fn(array $r): bool => $r === ['error' => 'invalid_opening_custom_fields']);
+}
+$rConfirm = $rBody + ['customFields' => $rFields, 'previewHash' => $rSupplied['previewHash'], 'confirmed' => true];
+$rDone = $t->check('confirmation with the required value posts the opening journal', $a, 'POST',
+    $cRoot . '/opening-balances/confirm', $rConfirm, 201,
+    static fn(array $r): bool => $r['replayed'] === false);
+$t->check('an identical retry replays the same journal', $a, 'POST', $cRoot . '/opening-balances/confirm',
+    $rConfirm, 200, static fn(array $r): bool => $r['replayed'] === true && $r['journalId'] === $rDone['journalId']);
+$t->record('exactly one journal was added', count($cJournals()) === $rJournalsBefore + 1, 'one journal');
 $t->finish();
