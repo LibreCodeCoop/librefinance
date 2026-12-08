@@ -494,7 +494,7 @@ journals and 1 control journal, `snapshot_byte_comparison` identical, replay of
 returning existing records without creating journals, and a revocation of
 `lfmaintestB` on the restored copy with the original verified unchanged. The
 statement-row digests differ per engine
-(sqlite `ced08273…678bb`, pgsql `bec8b341…59f5f`, mariadb `5eabf16e…e2ebb2fa9`,
+(sqlite `ced08273…678bb`, pgsql `bec8b341…59f5f`, mariadb `5eabf16e…e3ebb2fa9`,
 as recorded by each job) and are not comparable across engines. Engines:
 sqlite 3.46.1, PostgreSQL 17.12 (`pg_dump`), MariaDB 11.8.9 (`mariadb-dump`);
 Nextcloud `36.0.0 dev`.

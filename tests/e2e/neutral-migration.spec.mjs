@@ -61,7 +61,7 @@ test('neutral migration plan shows destination, cutoff, count states, preserve-o
     await route.fulfill({ response, json: data })
   })
   await box.fill(JSON.stringify(bundle))
-  const destination = page.locator('select.lf-select')
+  const destination = page.locator('section:not([data-testid="lf-source-providers"]) select.lf-select')
   const options = destination.locator('option')
   let destinationLabel = ''
   if (await options.count() > 1) {
@@ -211,7 +211,7 @@ test('neutral migration invalidates stale confirmation on file, destination and 
   await box.fill(JSON.stringify(bundle))
   await validate.click()
   await expect(plan).toBeVisible()
-  const destination = page.locator('select.lf-select')
+  const destination = page.locator('section:not([data-testid="lf-source-providers"]) select.lf-select')
   if (await destination.locator('option').count() > 1) {
     await confirm()
     await destination.selectOption({ index: 1 })
@@ -300,4 +300,75 @@ test('neutral migration applies, replays without duplicates, shows coverage and 
       await applyBundle()
     }
   }
+})
+
+test('source providers list unavailable ones as not selectable and run a bounded read-only preview', async ({ page }) => {
+  test.setTimeout(180_000)
+  await login(page)
+  await makeSpace(page, 'organization')
+  const spaceId = new URL(page.url()).searchParams.get('spaceId')
+  await goToView(page, 'Migração de dados')
+
+  // Reshape the real provider list to reach every refusal state a healthy workspace cannot produce.
+  const refused = [
+    ['disabled-app', 'disabled', 'app_disabled'],
+    ['future-source', 'incompatible', 'contract_version_unsupported'],
+    ['hidden-source', 'unauthorized', 'capability_not_authorized'],
+  ].map(([id, status, reason]) => ({ id, appId: 'librefinance_synthetic', contractVersion: 1,
+    formats: [{ id: 'synthetic-v1' }], capabilities: ['librefinance_import'], legacy: false,
+    status, reason, selectable: false }))
+  let previewRequests = 0
+  await page.route('**/import-sources', async route => {
+    const response = await route.fetch()
+    const data = await response.json()
+    // Synthetic second format (display only; never previewed) to prove a format change clears the preview.
+    data.providers = data.providers.map(row => row.id === 'akaunting'
+      ? { ...row, formats: [...row.formats, { id: 'akaunting-alt-v2' }] } : row)
+    data.providers = [...data.providers, ...refused]
+    await route.fulfill({ response, json: data })
+  })
+  await page.route('**/import-sources/*/preview', async route => {
+    ++previewRequests
+    await route.continue()
+  })
+  await page.reload()
+  await goToView(page, 'Migração de dados')
+
+  const section = page.getByTestId('lf-source-providers')
+  await expect(section).toBeVisible()
+  const select = page.getByTestId('lf-source-provider')
+  await expect(select.locator('option[value="akaunting"]')).toBeEnabled()
+  for (const [id] of refused.map(row => [row.id])) {
+    await expect(select.locator('option[value="' + id + '"]')).toBeDisabled()
+  }
+  await expect(page.getByTestId('lf-source-provider-list')).toContainText('disabled-app')
+  await expect(page.getByTestId('lf-source-provider-list').locator('[data-status="incompatible"]')).toHaveCount(1)
+  await expect(page.getByTestId('lf-source-provider-list').locator('[data-status="unauthorized"]')).toHaveCount(1)
+  await expect(page.getByTestId('lf-source-preview')).toBeDisabled()
+
+  await select.selectOption('akaunting')
+  await expect(page.getByTestId('lf-source-format')).toHaveValue('akaunting-3.3.2-public-rest-json')
+  const bundle = {
+    profile: 'akaunting-3.3.2-public-rest-json', sourceVersion: '3.3.2',
+    cutoff: '2026-12-02T23:23:01Z', snapshotId: 'synthetic-snapshot',
+    instances: { 'synthetic-alpha:1': { collections: { accounts: { pages: [
+      { cursor: null, next: null, total: 1, data: [{ id: 1, company_id: 1 }] }] } } } },
+  }
+  await section.getByRole('textbox', { name: 'Pacote de origem exportado (JSON)' }).fill(JSON.stringify(bundle))
+  await page.getByTestId('lf-source-preview').click()
+  const result = page.getByTestId('lf-source-preview-result')
+  await expect(result).toContainText('akaunting 3.3.2')
+  await expect(result).toContainText('synthetic-alpha:1')
+  await expect(result).toContainText('Observado: 1')
+  expect(previewRequests).toBe(1)
+  // Read-only: no import, no journal posting is offered by this section.
+  await expect(section.getByRole('button', { name: /Importar/ })).toHaveCount(0)
+  // The screenshot is redacted: only synthetic identifiers are on the page, and the
+  // exported bundle text area is masked.
+  await page.screenshot({ path: 'test-results/neutral-migration-source-providers.png',
+    animations: 'disabled', mask: [section.getByRole('textbox')] })
+  // Changing the format must not leave an inventory of the previous format on screen.
+  await page.getByTestId('lf-source-format').selectOption('akaunting-alt-v2')
+  await expect(result).toHaveCount(0)
+  expect(spaceId).toBeTruthy()
 })

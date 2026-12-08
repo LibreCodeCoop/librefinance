@@ -11,6 +11,71 @@ comparison. It can establish a bounded inventory of an adapter's **accessible
 snapshot**, not financial equivalence, inaccessible resources or attestation
 that a remote provider actually returned all its data.
 
+## Import source registration (public contract v1)
+
+Separately installed apps register migration adapters against the same
+source-neutral contracts (`DiscoverySource`, `SourceSystem`, the neutral bundle)
+without a vendor-specific import becoming a core dependency. Registration is a
+declaration; it grants nothing.
+
+- **Event**: `OCA\LibreFinance\PublicAPI\RegisterImportSourcesEvent`, modeled on
+  `RegisterModulesEvent`. A listener calls `register(ImportSourceInterface)`.
+  At most 50 registrations are kept; the event never throws, so a duplicate or
+  invalid claim is classified, not hidden.
+- **Descriptor** `ImportSourceInterface` (contract version 1): `sourceId()`
+  (validated with `SourceSystem::valid`, the same namespace as the historical
+  `lfm_records.source_system`), `contractVersion()` (1..65535), `appId()` (the
+  owning Nextcloud app), `formats()` (1..10 profile IDs, `[a-z][a-z0-9._-]{0,63}`),
+  `capabilities()` (workspace module IDs, `librefinance_*`) and
+  `createSource(format, bundleJson)`, the factory that returns the existing
+  `DiscoverySource` for an **already exported** bundle. There is deliberately no
+  write-grant field, URL, credential or transport.
+- **Registry** `ImportSourceRegistry` collects registrations through
+  `IEventDispatcher`, checks that the owning app is installed and enabled
+  (`IAppManager::isEnabledForUser`) and checks the capabilities against the real
+  workspace modules (`ModuleService::listForSpace`: visible for the caller's role
+  and enabled in the workspace). Core always also requires `librefinance_import`.
+- **Status** of each provider (first matching rule wins): `invalid` (malformed ID,
+  app, version, formats or capabilities, or a throwing descriptor), `duplicate`
+  (every claimant of an ID is refused; no registration order picks a winner),
+  `incompatible` (version outside the supported range `[1]`), `disabled` (app not
+  enabled, or a required module disabled in the workspace), `unauthorized` (a
+  required module is not visible to the caller, or not installed) and
+  `available`. Only `available` is selectable.
+- **Authority**: destination permissions, the `imports.read` gate and every write
+  stay in core. A provider can neither grant itself `imports.apply` nor write.
+  This slice does no network extraction, credential handling or automatic posting.
+- **Endpoints** (read-only, `imports.read`): `GET /spaces/{spaceId}/import-sources`
+  lists providers and formats with `status`, `reason` and `selectable`;
+  `POST /spaces/{spaceId}/import-sources/{sourceId}/preview` runs a bounded preview
+  reusing `DiscoveryInventory`/`DiscoveryPage`: `pageSize` 1..100, `maxPages` 1..20
+  (a TOTAL page budget for the whole preview: the workspace list plus every
+  supported resource collection each consume pages; the UI requests 20),
+  at most `pageSize*maxPages` records, a 10-second wall-clock limit (later pages
+  report `timeout`) and an 8 MiB bundle. A provider that is not `available` is
+  refused with 409 `import_source_unavailable` (404 `import_source_not_found`).
+  The result is an inventory only; nothing is persisted and no destination row is
+  written.
+
+### Compatibility and migration handoff
+
+Manual neutral import and the historical `source_system` identities (`generic`,
+`akaunting`, ...) never depend on a registered provider: with no optional app
+installed the manual flow is unchanged and the registry only lists the legacy
+adapter. `AkauntingRestExportSource` is a **legacy adapter** that implements the
+contract during the transition (`legacyProvider()`; source ID `akaunting`, app
+`librefinance`, format `akaunting-3.3.2-public-rest-json`). To move it out of core:
+
+1. Ship a separate app that registers the same source ID `akaunting`, the same
+   profile and the same normalized conversion, and declares contract version 1.
+2. The release of core that removes the built-in adapter lists no `akaunting`
+   provider of its own, so there is no duplicate (while both exist the ID is
+   refused as `duplicate`; never run both).
+3. Existing `lfm_records` rows, mappings and audit keep `source_system =
+   'akaunting'` and their source IDs; nothing is rewritten or migrated.
+4. A new contract version is published only with a core release that supports it;
+   an app declaring a newer version is listed as `incompatible`.
+
 ## Adapter contract
 
 An authorized integration supplies a `DiscoverySource` implementation to

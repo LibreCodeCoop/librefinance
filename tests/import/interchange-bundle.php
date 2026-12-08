@@ -168,6 +168,7 @@ unset($m->chunks[0]);$m->chunks = array_values($m->chunks);
 $changed = $chunks;unset($changed['account-a']);
 reject('empty parent collection cannot hide references','interchange_missing_reference',fn() => $validator->inspect(encode($m),$changed,$artifacts));
 // Issue #195: the converted synthetic Akaunting REST export uses the same validator, repacker and comparator paths.
+require_once dirname(__DIR__, 2) . '/lib/PublicAPI/ImportSourceInterface.php';
 foreach (['Source/DiscoveryPage', 'Source/DiscoverySource', 'Source/AkauntingRestExportSource',
     'Interchange/BundleRepacker', 'Interchange/ControlTotalComparator',
     'Interchange/AkauntingRestBundleConverter'] as $akFile) {

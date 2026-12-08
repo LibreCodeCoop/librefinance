@@ -160,6 +160,43 @@ zero. Resources listed in `unavailableResources` and preserve-only fields
 imported. A successful catalog migration does not prove financial-history
 equivalence: balances, postings and reconciliations are not verified by it.
 
+## Catalog items and tax rules in the normalized import
+
+The normalized import accepts optional `items` and `taxRules` arrays (still
+bounded by the 100-record batch limit). Unknown keys are rejected. Identity is
+the durable origin mapping `(system, source company, kind, sourceId)` stored in
+`lfm_records` (`record_kind` `item` / `taxRule`); a SKU or tax code alone never
+matches. The destination write and its mapping commit in one transaction through
+`CatalogService::createItem/updateItem` and `TaxService::create`, so a replay
+reports `mapped` and never duplicates, and an interrupted batch resumes at its
+offset. The plan states `create_candidate`, `mapped` (replay), `conflict` or
+`unavailable` per record.
+
+| Item field | Rule |
+| --- | --- |
+| `sourceId`, `sku`, `name`, `kind` (`product`/`service`) | SKU is normalized like the catalog; a SKU already used without a mapping is `conflict` (`item_sku_in_use`); a new item while an active required item custom field exists is `conflict` (`required_item_custom_field`), mapped items still replay |
+| `unitCode`, `unitLabel`, `enabled` | Preserved; a disabled source item is created disabled |
+| `unitPriceMinor`, `salePriceMinor`, `purchasePriceMinor` | Exact integer minor units; `null` sale/purchase stays missing, never inferred |
+| `currency`, `currencyScale` | Must equal the workspace currency and its registered scale, else `unavailable` (`currency_mismatch`, `currency_scale_mismatch`); amounts are never rescaled |
+
+| Tax rule field | Rule |
+| --- | --- |
+| `sourceId`, `code`, `label`, `country`, `region` | Identity and jurisdiction as stated by the source |
+| `kind` (`vat`/`sales`/`withholding`/`other`), `inclusive` | `null` means unknown: `unavailable` (`tax_classification_unknown`); inclusive withholding is a `conflict` |
+| `rateBps`, `sourceRatePercent` | Basis points; a decimal text finer than one basis point is unknown precision (`tax_precision_unknown`), never rounded |
+| `validFrom`, `validThrough`, `sourceRef` | Evidenced effective period; missing start or evidence is `unavailable` (`tax_validity_unknown`); `validThrough: null` means the source states no end |
+
+An operator resolves an `unavailable` record by completing the value in the
+export from the source evidence and re-planning; the importer never invents a
+fiscal regime. Overlapping periods of the same code conflict
+(`tax_period_overlap`). Imports create new dated revisions only: existing rules
+and the tax snapshots of issued documents are never changed. Unsupported source
+fields (`item`: inventory quantity, default tax rules, category links, custom
+fields, attachments; `taxRule`: compound order, fiscal regime, account mappings,
+statutory-calculation certification) are listed in the coverage report's
+`unsupportedSourceFields`. Historical document issuance and settlement remain out
+of scope.
+
 ## Operational bulk entry is different from migration
 
 Both workflows need stable identity, bounded non-mutating preview,
@@ -368,6 +405,22 @@ equivalence. Every resource classification remains non-`supported` until a
 destination planner promotes it. Blockers: nonempty invoice/tax/transfer/
 reconciliation layouts, manual CSV/XLSX export, attachment and fiscal artifact
 profiles, and exact REST amount and date field names beyond the observed rows.
+
+## Moving the Akaunting adapter out of core
+
+`AkauntingRestExportSource` is a legacy adapter that already implements the
+public import source contract (`ImportSourceInterface`, see
+`docs/SOURCE-DISCOVERY.md`). The conversion rules of this document do not change
+when it moves to a separate app:
+
+- the source ID stays `akaunting` and the profile `akaunting-3.3.2-public-rest-json`,
+  so historical `source_system` values, source IDs, mappings and audit remain valid
+  and no migration or re-keying is needed;
+- the new app declares contract version 1 and the module `librefinance_import`;
+  newer versions are listed as incompatible and never selected;
+- core keeps all destination permissions, previews and writes (`imports.read`,
+  `imports.apply`); the app only supplies a `DiscoverySource` for an exported bundle;
+- manual neutral import keeps working with no optional app installed.
 
 ## Handoff to historical migration (#66)
 

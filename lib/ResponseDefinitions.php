@@ -85,12 +85,57 @@ namespace OCA\LibreFinance;
  *     replayed: bool,
  * }
  *
+ * @psalm-type LibreFinanceBankProviderConnections = array{
+ *     active: int,
+ *     paused: int,
+ *     revoked: int,
+ * }
+ *
  * @psalm-type LibreFinanceBankProvider = array{
  *     id: string,
  *     name: string,
  *     automatic: bool,
  *     credentialsRequired: bool,
  *     available: bool,
+ *     connections: LibreFinanceBankProviderConnections,
+ * }
+ *
+ * @psalm-type LibreFinanceBankConnection = array{
+ *     id: int,
+ *     spaceId: int,
+ *     bankAccountId: int,
+ *     providerId: string,
+ *     appId: string,
+ *     currency: string,
+ *     credentialReference: string,
+ *     status: string,
+ *     version: int,
+ *     createdBy: string,
+ *     updatedBy: string,
+ *     createdAt: int,
+ *     updatedAt: int,
+ * }
+ *
+ * @psalm-type LibreFinanceBankConnectionEvent = array{
+ *     id: int,
+ *     connectionId: int,
+ *     action: string,
+ *     fromStatus: ?string,
+ *     toStatus: string,
+ *     version: int,
+ *     actorUid: string,
+ *     occurredAt: int,
+ * }
+ *
+ * @psalm-type LibreFinanceBankConnectionList = array{
+ *     connections: list<LibreFinanceBankConnection>,
+ *     nextAfterId: ?int,
+ * }
+ *
+ * @psalm-type LibreFinanceBankConnectionDetail = array{
+ *     connection: LibreFinanceBankConnection,
+ *     events: list<LibreFinanceBankConnectionEvent>,
+ *     nextEventAfterId: ?int,
  * }
  *
  * @psalm-type LibreFinanceBankProviderList = array{
@@ -443,6 +488,59 @@ namespace OCA\LibreFinance;
  *     deleted: bool,
  * }
  *
+ * @psalm-type LibreFinanceImportSourceFormat = array{
+ *     id: string,
+ * }
+ *
+ * @psalm-type LibreFinanceImportSourceProvider = array{
+ *     id: string,
+ *     appId: string,
+ *     contractVersion: int,
+ *     formats: list<LibreFinanceImportSourceFormat>,
+ *     capabilities: list<string>,
+ *     legacy: bool,
+ *     status: 'available'|'disabled'|'incompatible'|'unauthorized'|'duplicate'|'invalid',
+ *     reason: string,
+ *     selectable: bool,
+ * }
+ *
+ * @psalm-type LibreFinanceImportSourceList = array{
+ *     contractVersion: int,
+ *     supportedContractVersions: list<int>,
+ *     providers: list<LibreFinanceImportSourceProvider>,
+ * }
+ *
+ * @psalm-type LibreFinanceImportSourcePreviewResource = array{
+ *     status: string,
+ *     count: ?int,
+ *     observed: int,
+ *     reportedTotal: ?int,
+ *     unresolvedReferences: int,
+ *     unverifiedReferences: int,
+ * }
+ *
+ * @psalm-type LibreFinanceImportSourcePreviewWorkspace = array{
+ *     workspaceId: string,
+ *     resources: array<string, LibreFinanceImportSourcePreviewResource>,
+ * }
+ *
+ * @psalm-type LibreFinanceImportSourcePreview = array{
+ *     format: string,
+ *     providerId: string,
+ *     sourceSystem: string,
+ *     sourceVersion: string,
+ *     cutoff: string,
+ *     scope: string,
+ *     sourceAttested: bool,
+ *     complete: bool,
+ *     readOnly: bool,
+ *     limits: array{pageSize: int, maxPages: int, maxRecords: int, timeoutSeconds: int},
+ *     workspacesStatus: string,
+ *     workspacesObserved: int,
+ *     capabilities: array<string, string>,
+ *     inventory: list<LibreFinanceImportSourcePreviewWorkspace>,
+ * }
+ *
  * @psalm-type LibreFinanceImportCoverageKind = array{
  *     mapped: int,
  *     targetPresent: int,
@@ -460,7 +558,10 @@ namespace OCA\LibreFinance;
  *         contact: LibreFinanceImportCoverageKind,
  *         category: LibreFinanceImportCoverageKind,
  *         account: LibreFinanceImportCoverageKind,
+ *         item: LibreFinanceImportCoverageKind,
+ *         taxRule: LibreFinanceImportCoverageKind,
  *     },
+ *     unsupportedSourceFields: array{item: list<string>, taxRule: list<string>},
  *     sourceInventoryVerified: bool,
  *     completeSourceMigration: bool,
  *     note: string,
@@ -590,6 +691,8 @@ namespace OCA\LibreFinance;
  *         contact: LibreFinanceImportCoverageKind,
  *         category: LibreFinanceImportCoverageKind,
  *         account: LibreFinanceImportCoverageKind,
+ *         item: LibreFinanceImportCoverageKind,
+ *         taxRule: LibreFinanceImportCoverageKind,
  *     },
  *     items: list<LibreFinanceImportReportItem>,
  *     nextAfterId: int|null,

@@ -154,7 +154,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       [method.toUpperCase() + ' ' + path.replace(/^\/index\.php/, ''), item[method]]))
     .filter(([key]) => bankKeys.has(key)))
   const keyOf = route => route.request + ' ' + route.path
-  assert.equal(routes.length, 28)
+  assert.equal(routes.length, 36) // includes bank connections (#332) and import-sources list and preview (#331)
   assert.deepEqual([...operations.keys()].sort(), routes.map(keyOf).sort())
   {
     const key = exportRoute.request + ' ' + exportRoute.path
@@ -178,6 +178,21 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   const contracts = {
     'librefinance.banking.providers': ['200', ['401', '403', '404', '422'], ['providers', 'automaticSyncEnabled'],
       [['spaceId', true]], null],
+    // Bank connection lifecycle (#332): secret references only, optimistic versions.
+    'librefinance.banking.connections': ['200', ['401', '403', '404', '422'], ['connections', 'nextAfterId'],
+      [['spaceId', true], ['afterId', false]], null],
+    'librefinance.banking.connection': ['200', ['401', '403', '404', '422'], ['connection', 'events', 'nextEventAfterId'],
+      [['spaceId', true], ['connectionId', true], ['afterEventId', false]], null],
+    'librefinance.banking.createconnection': ['201', ['401', '403', '404', '409', '422'],
+      ['id', 'spaceId', 'bankAccountId', 'providerId', 'appId', 'currency', 'credentialReference', 'status', 'version',
+        'createdBy', 'updatedBy', 'createdAt', 'updatedAt'],
+      [['spaceId', true]], [['bankAccountId', true], ['providerId', true], ['currency', true], ['credentialReference', true]]],
+    'librefinance.banking.pauseconnection': ['200', ['401', '403', '404', '409', '422'], ['id', 'status', 'version'],
+      [['spaceId', true], ['connectionId', true]], [['expectedVersion', true]]],
+    'librefinance.banking.resumeconnection': ['200', ['401', '403', '404', '409', '422'], ['id', 'status', 'version'],
+      [['spaceId', true], ['connectionId', true]], [['expectedVersion', true]]],
+    'librefinance.banking.revokeconnection': ['200', ['401', '403', '404', '409', '422'], ['id', 'status', 'version'],
+      [['spaceId', true], ['connectionId', true]], [['expectedVersion', true]]],
     'librefinance.banking.index': ['200', ['401', '403', '404', '422'], ['transactions', 'sources', 'nextAfterId'],
       [['spaceId', true], ['bankAccountId', false], ['status', false], ['afterId', false], ['from', false], ['through', false]], null],
     'librefinance.banking.transfers': ['200', ['401', '403', '404', '422'], ['transfers', 'nextAfterId', 'allTransfersReconciled'],
@@ -236,7 +251,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     'librefinance.savedreport.deletepermanently': ['200', ['401', '403', '404', '422'], ['id', 'deleted'],
       [['spaceId', true], ['reportId', true]], null],
     'librefinance.import.coverage': ['200', ['401', '403', '404', '422'],
-      ['sourceSystem', 'sourceCompanyId', 'kinds', 'sourceInventoryVerified', 'completeSourceMigration', 'note'],
+      ['sourceSystem', 'sourceCompanyId', 'kinds', 'unsupportedSourceFields', 'sourceInventoryVerified', 'completeSourceMigration', 'note'],
       [['spaceId', true], ['sourceCompanyId', true], ['sourceSystem', false]], null],
     'librefinance.import.accounts': ['200', ['401', '403', '404', '422'],
       ['accounts', 'nextAfterId', 'sourceInventoryVerified', 'balanceReconciled'],
@@ -258,6 +273,14 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       ['format', 'source', 'kinds', 'items', 'nextAfterId', 'unresolvedResources',
         'sourceInventoryVerified', 'journalsCreated', 'readOnly'],
       [['spaceId', true], ['sourceCompanyId', true], ['sourceSystem', false], ['afterId', false]], null],
+    'librefinance.import.sources': ['200', ['401', '403', '404'],
+      ['contractVersion', 'supportedContractVersions', 'providers'],
+      [['spaceId', true]], null],
+    'librefinance.import.sourcepreview': ['200', ['401', '403', '404', '409', '422'],
+      ['format', 'providerId', 'sourceSystem', 'sourceVersion', 'cutoff', 'scope', 'sourceAttested',
+        'complete', 'readOnly', 'limits', 'inventory'],
+      [['spaceId', true], ['sourceId', true]],
+      [['format', true], ['bundleJson', true], ['pageSize', false], ['maxPages', false]]],
     'librefinance.inventory.preview': ['200', ['401', '403', '404', '422'],
       ['format', 'source', 'manifestHash', 'resources', 'summary', 'readOnly', 'notes'],
       [['spaceId', true]], [['inventoryJson', true]]],
@@ -452,6 +475,30 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     }
     assert.equal(result.properties.certified.type, 'boolean')
   }
+  // Bank connections (#332): a specification generated before the optimistic
+  // version existed must be rejected.
+  const assertConnections = ops => {
+    for (const name of ['pause', 'resume', 'revoke']) {
+      const operation = ops.get('POST ' + base + 'connections/{connectionId}/' + name)
+      assert(operation, 'connection ' + name + ' route')
+      const body = operation.requestBody.content['application/json'].schema
+      assert(body.properties.expectedVersion && body.required.includes('expectedVersion'),
+        'connection ' + name + ' lacks expectedVersion')
+    }
+    const created = ops.get('POST ' + base + 'connections')
+    assert(created, 'connection create route')
+    const props = created.requestBody.content['application/json'].schema.properties
+    assert(props.credentialReference, 'connection create lacks credentialReference')
+    for (const forbidden of ['password', 'secret', 'token', 'credentials']) {
+      assert.equal(props[forbidden], undefined, 'connection create accepts raw ' + forbidden)
+    }
+  }
+  assertConnections(operations)
+  const staleConnections = new Map(operations)
+  const staleRevoke = structuredClone(operations.get('POST ' + base + 'connections/{connectionId}/revoke'))
+  delete staleRevoke.requestBody.content['application/json'].schema.properties.expectedVersion
+  staleConnections.set('POST ' + base + 'connections/{connectionId}/revoke', staleRevoke)
+  assert.throws(() => assertConnections(staleConnections), /connection revoke lacks expectedVersion/)
   assertStatementBalance(operations)
   const staleBalance = new Map(operations)
   staleBalance.delete('POST ' + base + 'statement-balance')
@@ -1777,4 +1824,29 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   assert(!mcpRequest.required.includes('id') && !mcpRequest.required.includes('params'),
     'MCP id and params stay optional')
   console.log('Strict native AI, reconciliation and MCP metadata verified; remaining schema-expression gaps are tracked in docs/OPENAPI.md')
+}
+{
+  // Import source registry (#331): typed, read-only provider discovery and bounded preview.
+  // A stale generated specification is already rejected by generateNative (byte comparison).
+  const native = native30.standard
+  const base = '/index.php/apps/librefinance/api/spaces/{spaceId}/import-sources'
+  const list = native.paths[base]?.get
+  const start = native.paths[base + '/{sourceId}/preview']?.post
+  assert(list && start, 'import source operations are extracted from the controller metadata')
+  assert(!native.paths[base].post && !native.paths[base].put && !native.paths[base].delete,
+    'provider listing is read-only; no provider can write destination data')
+  for (const status of ['200', '401', '403', '404']) assert(list.responses[status], 'list ' + status)
+  for (const status of ['200', '401', '403', '404', '409', '422']) assert(start.responses[status], 'preview ' + status)
+  const schema = (operation, status) => operation.responses[status].content['application/json'].schema
+  const resolved = schema => schema.$ref
+    ? native.components.schemas[schema.$ref.split('/').pop()] : schema
+  const provider = resolved(resolved(schema(list, '200')).properties.providers.items)
+  assert.deepEqual(provider.properties.status.enum,
+    ['available', 'disabled', 'incompatible', 'unauthorized', 'duplicate', 'invalid'])
+  assert(!Object.keys(provider.properties).some(name => /write|grant|credential|url/i.test(name)),
+    'a provider descriptor has no write grant, credential or URL field')
+  const preview = resolved(schema(start, '200'))
+  assert.equal(preview.properties.readOnly.type, 'boolean')
+  assert(preview.required.includes('limits') && preview.required.includes('complete'))
+  console.log('Strict native import source registry contract verified')
 }

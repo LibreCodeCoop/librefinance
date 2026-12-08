@@ -9,6 +9,10 @@ namespace OCA\LibreFinance\PublicAPI;
 
 use DomainException;
 use OCA\LibreFinance\Domain\Currency\CurrencyMetadata;
+use OCA\LibreFinance\Import\Source\DiscoveryInventory;
+use OCA\LibreFinance\Import\Source\DiscoveryPage;
+use OCA\LibreFinance\Import\Source\DiscoverySource;
+use OCA\LibreFinance\Import\Source\SourceSystem;
 use OCA\LibreFinance\Service\ModuleService;
 use OCA\LibreFinance\Service\JournalClaimService;
 use OCA\LibreFinance\Service\CatalogService;
@@ -31,7 +35,8 @@ final class FinanceApi {
         private CategoryService $categories, private CompanyService $companies,
         private LedgerService $ledger, private AccountReferenceGuard $accountGuard,
         private FiscalPeriodService $periods,
-        private DimensionService $dimensions) {}
+        private DimensionService $dimensions,
+        private ImportSourceRegistry $importSources) {}
 
     public function requireModule(int $spaceId, string $moduleId, string $role = 'viewer'): void {
         $this->modules->requireEnabled($spaceId, $moduleId, $role);
@@ -169,6 +174,25 @@ final class FinanceApi {
     }
 
     /**
+     * Read-only preflight of the native item create rule: true when an active
+     * required item custom field exists, which an import cannot supply.
+     */
+    public function importItemRequiresCustomField(int $spaceId, string $moduleId): bool {
+        $this->requireModuleCapability($spaceId, $moduleId, 'imports.read');
+        $q = $this->db->getQueryBuilder();
+        $q->select('id')->from('lf_custom_fields')
+            ->where($q->expr()->eq('space_id',
+                $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('entity_kind', $q->createNamedParameter('item')))
+            ->andWhere($q->expr()->eq('required',
+                $q->createNamedParameter(true, IQueryBuilder::PARAM_BOOL)))
+            ->andWhere($q->expr()->eq('active',
+                $q->createNamedParameter(true, IQueryBuilder::PARAM_BOOL)))
+            ->setMaxResults(1);
+        return $q->executeQuery()->fetchOne() !== false;
+    }
+
+    /**
      * Read-only preflight of the native company create rules. Returns the
      * blocking reason (company_workspace_occupied or
      * required_company_custom_field) or null when a create can proceed.
@@ -213,6 +237,114 @@ final class FinanceApi {
             // of the approved batch (409), not a request error. Direct category requests keep
             // category_account_incompatible.
             if ($accountId !== null && $e->getMessage() === 'category_account_incompatible') {
+                throw new DomainException('import_conflict', previous: $e);
+            }
+            throw $e;
+        }
+    }
+
+    /**
+     * Existing item SKUs (disabled included) in ONE authorized finance space.
+     *
+     * @param list<string> $skus
+     * @return array<string,int> normalized SKU => item ID
+     */
+    public function importItemSkus(int $spaceId, string $moduleId, array $skus): array {
+        $this->requireModuleCapability($spaceId, $moduleId, 'imports.read');
+        $skus = array_values(array_unique($skus));
+        if ($skus === []) {
+            return [];
+        }
+        if (count($skus) > 100) {
+            throw new DomainException('invalid_import_batch');
+        }
+        $q = $this->db->getQueryBuilder();
+        $q->select('sku', 'id')->from('lf_items')
+            ->where($q->expr()->eq('space_id',
+                $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->in('sku',
+                $q->createNamedParameter($skus, IQueryBuilder::PARAM_STR_ARRAY)));
+        $found = [];
+        foreach ($q->executeQuery()->fetchAllAssociative() as $item) {
+            $found[(string)$item['sku']] = (int)$item['id'];
+        }
+        return $found;
+    }
+
+    /**
+     * Create one catalog item through the canonical catalog rules. Prices stay
+     * exact integer minor units in the space currency; a disabled source item is
+     * disabled by the canonical update in the same caller transaction.
+     *
+     * @param array<string,mixed> $pricing
+     * @return array<string,mixed>
+     */
+    public function importItem(int $spaceId, string $moduleId, string $sku, string $name,
+        string $kind, int $unitPriceMinor, ?string $description, bool $active,
+        array $pricing): array {
+        $this->requireModuleCapability($spaceId, $moduleId, 'imports.apply');
+        try {
+            $item = $this->catalog->createItem($spaceId, $sku, $name, $kind,
+                $unitPriceMinor, $description, [], $pricing);
+            if (!$active) {
+                $item = $this->catalog->updateItem($spaceId, (int)$item['id'], $sku, $name,
+                    $kind, $unitPriceMinor, $description, false, [], $pricing);
+            }
+            return $item;
+        } catch (DomainException $e) {
+            // A SKU claimed after inspection changed the approved batch (409).
+            if ($e->getMessage() === 'sku_conflict') {
+                throw new DomainException('import_conflict', previous: $e);
+            }
+            throw $e;
+        }
+    }
+
+    /**
+     * Read-only preflight of the canonical tax-rule create rules: returns the
+     * blocking reason or null. A code period overlapping an existing revision, or
+     * an unavailable tax-management capability, is reported, never worked around.
+     */
+    public function importTaxRuleBlock(int $spaceId, string $moduleId, string $code,
+        string $validFrom, ?string $validThrough): ?string {
+        $this->requireModuleCapability($spaceId, $moduleId, 'imports.read');
+        try {
+            $this->modules->requireEnabledForCapability($spaceId,
+                \OCA\LibreFinance\Domain\Invoicing\TaxService::MODULE, 'invoices.tax.manage');
+        } catch (\Throwable) {
+            return 'tax_capability_unavailable';
+        }
+        $q = $this->db->getQueryBuilder();
+        $q->select('valid_from', 'valid_through')->from('lfi_tax_rules')
+            ->where($q->expr()->eq('space_id',
+                $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('code', $q->createNamedParameter($code)));
+        $newEnd = $validThrough ?? '9999-12-31';
+        foreach ($q->executeQuery()->fetchAllAssociative() as $previous) {
+            $previousEnd = $previous['valid_through'] ?? '9999-12-31';
+            if ($validFrom <= $previousEnd && $previous['valid_from'] <= $newEnd) {
+                return 'tax_period_overlap';
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Create one dated tax-rule revision through the canonical tax service.
+     * Existing rules and document snapshots are never changed.
+     *
+     * @return array<string,mixed>
+     */
+    public function importTaxRule(int $spaceId, string $moduleId, string $code,
+        string $label, string $country, string $kind, int $rateBps, bool $inclusive,
+        string $validFrom, ?string $validThrough, ?string $region, string $sourceRef): array {
+        $this->requireModuleCapability($spaceId, $moduleId, 'imports.apply');
+        try {
+            return \OCP\Server::get(\OCA\LibreFinance\Domain\Invoicing\TaxService::class)
+                ->create($spaceId, $code, $label, $country, $kind, $rateBps, $inclusive,
+                    $validFrom, $validThrough, $region, $sourceRef);
+        } catch (DomainException $e) {
+            if (in_array($e->getMessage(), ['tax_period_overlap', 'tax_concurrent_change'], true)) {
                 throw new DomainException('import_conflict', previous: $e);
             }
             throw $e;
@@ -726,6 +858,145 @@ final class FinanceApi {
         unset($account);
         return ['through' => $through, 'accounts' => $rows,
             'nextAfterId' => $more ? (int)end($rows)['id'] : null];
+    }
+
+    public const IMPORT_PREVIEW_MAX_PAGE_SIZE = 100;
+    public const IMPORT_PREVIEW_MAX_PAGES = 20;
+    public const IMPORT_PREVIEW_TIMEOUT_SECONDS = 10;
+    public const IMPORT_PREVIEW_MAX_BUNDLE_BYTES = 8388608;
+
+    /**
+     * Read-only list of registered migration source providers with the status
+     * and reason of each. Authorized by imports.read; it never grants writes.
+     */
+    public function importSources(int $spaceId, string $moduleId): array {
+        $this->requireModuleCapability($spaceId, $moduleId, 'imports.read');
+        return [
+            'contractVersion' => 1,
+            'supportedContractVersions' => ImportSourceRegistry::SUPPORTED_CONTRACT_VERSIONS,
+            'providers' => array_map(static fn(array $p): array => $p['entry'],
+                $this->importSources->providers($this->visibleModules($spaceId))),
+        ];
+    }
+
+    /**
+     * Bounded, read-only discovery preview of an operator-supplied exported
+     * bundle through an AVAILABLE provider. No network, credential or posting;
+     * destination permissions stay the core imports.read gate.
+     */
+    public function previewImportSource(int $spaceId, string $moduleId, string $sourceId,
+        string $format, string $bundleJson, int $pageSize, int $maxPages): array {
+        $this->requireModuleCapability($spaceId, $moduleId, 'imports.read');
+        if (!SourceSystem::valid($sourceId)) {
+            throw new DomainException('invalid_import_source');
+        }
+        if ($pageSize < 1 || $pageSize > self::IMPORT_PREVIEW_MAX_PAGE_SIZE
+            || $maxPages < 1 || $maxPages > self::IMPORT_PREVIEW_MAX_PAGES) {
+            throw new DomainException('invalid_import_limits');
+        }
+        if ($bundleJson === '' || strlen($bundleJson) > self::IMPORT_PREVIEW_MAX_BUNDLE_BYTES) {
+            throw new DomainException('invalid_import_bundle');
+        }
+        $found = null;
+        foreach ($this->importSources->providers($this->visibleModules($spaceId)) as $provider) {
+            if ($provider['entry']['id'] !== $sourceId) {
+                continue;
+            }
+            if ($provider['entry']['selectable'] === true && $provider['source'] !== null) {
+                $found = $provider;
+                break;
+            }
+            $found ??= $provider;
+        }
+        if ($found === null) {
+            throw new DomainException('import_source_not_found');
+        }
+        if ($found['source'] === null || $found['entry']['selectable'] !== true) {
+            throw new DomainException('import_source_unavailable');
+        }
+        if (!in_array($format, array_column($found['entry']['formats'], 'id'), true)) {
+            throw new DomainException('unsupported_import_format');
+        }
+        try {
+            $source = $found['source']->createSource($format, $bundleJson);
+        } catch (\Throwable) {
+            throw new DomainException('invalid_import_bundle');
+        }
+        $maxRecords = min(20000, $pageSize * $maxPages);
+        try {
+            $inventory = (new DiscoveryInventory($pageSize, $maxPages, $maxRecords))
+                ->collect(self::deadline($source, microtime(true) + self::IMPORT_PREVIEW_TIMEOUT_SECONDS));
+        } catch (\Throwable) {
+            throw new DomainException('invalid_import_bundle');
+        }
+        if ($inventory['sourceSystem'] !== $sourceId) {
+            throw new DomainException('invalid_import_source');
+        }
+        $workspaces = [];
+        foreach ($inventory['inventory'] as $workspace) {
+            $resources = [];
+            foreach ($workspace['resources'] as $name => $r) {
+                $resources[(string)$name] = [
+                    'status' => (string)$r['status'],
+                    'count' => $r['count'],
+                    'observed' => (int)$r['observed'],
+                    'reportedTotal' => $r['reportedTotal'],
+                    'unresolvedReferences' => (int)($r['unresolvedReferences'] ?? 0),
+                    'unverifiedReferences' => (int)($r['unverifiedReferences'] ?? 0),
+                ];
+            }
+            $workspaces[] = ['workspaceId' => (string)$workspace['workspaceId'], 'resources' => $resources];
+        }
+        return [
+            'format' => $inventory['format'],
+            'providerId' => $sourceId,
+            'sourceSystem' => $inventory['sourceSystem'],
+            'sourceVersion' => $inventory['sourceVersion'],
+            'cutoff' => $inventory['cutoff'],
+            'scope' => $inventory['scope'],
+            'sourceAttested' => $inventory['sourceAttested'],
+            'complete' => $inventory['complete'],
+            'readOnly' => true,
+            'limits' => ['pageSize' => $pageSize, 'maxPages' => $maxPages,
+                'maxRecords' => $maxRecords, 'timeoutSeconds' => self::IMPORT_PREVIEW_TIMEOUT_SECONDS],
+            'workspacesStatus' => (string)$inventory['workspaces']['status'],
+            'workspacesObserved' => (int)$inventory['workspaces']['observed'],
+            'capabilities' => $inventory['capabilities'],
+            'inventory' => $workspaces,
+        ];
+    }
+
+    /** @return list<array{id:string,enabled:bool}> Modules visible to the caller's role. */
+    private function visibleModules(int $spaceId): array {
+        $out = [];
+        foreach ($this->modules->listForSpace($spaceId)['modules'] as $module) {
+            $out[] = ['id' => (string)$module['id'], 'enabled' => $module['enabled'] === true];
+        }
+        return $out;
+    }
+
+    /** Enforces the wall-clock limit: after it, every page reports `timeout`. */
+    private static function deadline(DiscoverySource $inner, float $deadline): DiscoverySource {
+        return new class($inner, $deadline) implements DiscoverySource {
+            public function __construct(private DiscoverySource $inner, private float $deadline) {}
+
+            public function describe(): array {
+                return $this->inner->describe();
+            }
+
+            public function workspaces(string $snapshotId, ?string $cursor, int $limit): DiscoveryPage {
+                return microtime(true) > $this->deadline
+                    ? new DiscoveryPage('timeout', $snapshotId)
+                    : $this->inner->workspaces($snapshotId, $cursor, $limit);
+            }
+
+            public function records(string $snapshotId, string $workspaceId, string $resource,
+                ?string $cursor, int $limit): DiscoveryPage {
+                return microtime(true) > $this->deadline
+                    ? new DiscoveryPage('timeout', $snapshotId)
+                    : $this->inner->records($snapshotId, $workspaceId, $resource, $cursor, $limit);
+            }
+        };
     }
 
     private static function date(string $value): void {
