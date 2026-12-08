@@ -461,5 +461,65 @@ $t->record('reopen is audited and recorded as a second event',
     'two events');
 $t->record('a new journal claim succeeds after the explicit reopen',
     $claimService->claim($typed, (int)$pre['id'], 'librefinance_synthetic', 'closure-ref-' . $tag) === null, 'claimed');
+// Dimension allocations (#168): exact arithmetic at the amount ceiling and typed invariants.
+$dimensionService = \OC::$server->get(\OCA\LibreFinance\Service\DimensionService::class);
+$advDef = $dimensionService->createDefinition($typed, 'ADVALLOC_' . $tag, 'Synthetic allocation dimension');
+$advOne = $dimensionService->createValue($typed, (int)$advDef['id'], 'ONE_' . $tag, 'Synthetic one');
+$advTwo = $dimensionService->createValue($typed, (int)$advDef['id'], 'TWO_' . $tag, 'Synthetic two');
+$ceiling = 9000000000000;
+$alloc = static fn(int $leg, array $value, int $amount): array => ['legIndex' => $leg,
+    'definitionId' => (int)$advDef['id'], 'valueId' => (int)$value['id'], 'amountMinor' => $amount];
+$advLegs = static fn(int $amount): array => [$identity($cash, $amount), $identity($income, -$amount)];
+$advPost = static fn(string $suffix, int $amount, array $allocations): array => $ledger->postJournal($typed,
+    '2052-02-02', 'Synthetic allocated entry', 'alloc:' . $tag . ':' . $suffix, $advLegs($amount), null, [], null, $allocations);
+$allocationsBefore = $sql('lf_posting_allocations', 'COUNT(*)', ['space_id' => $typed]);
+$t->record('allocation over the amount ceiling is rejected', $denies(static fn() => $advPost('ceiling', $ceiling,
+    [$alloc(0, $advOne, $ceiling + 1)]), 'invalid_amount'), 'invalid_amount');
+$t->record('allocation gap by one minor unit is rejected', $denies(static fn() => $advPost('gap', $ceiling,
+    [$alloc(0, $advOne, $ceiling - 1), $alloc(1, $advOne, -$ceiling)]), 'allocation_gap'), 'allocation_gap');
+$t->record('over-allocation by one minor unit is rejected', $denies(static fn() => $advPost('over', 100,
+    [$alloc(0, $advOne, 50), $alloc(0, $advTwo, 51), $alloc(1, $advOne, -100)]), 'allocation_over_allocated'),
+    'allocation_over_allocated');
+$t->record('allocation with the wrong sign for the credit posting is rejected', $denies(static fn() => $advPost('sign', 100,
+    [$alloc(0, $advOne, 100), $alloc(1, $advOne, 100)]), 'allocation_sign_mismatch'), 'allocation_sign_mismatch');
+$t->record('unknown dimension value is rejected', $denies(static fn() => $advPost('unknown', 100,
+    [$alloc(0, $advOne, 100), ['legIndex' => 1, 'definitionId' => (int)$advDef['id'], 'valueId' => 999999999,
+        'amountMinor' => -100]]), 'dimension_value_not_found'), 'dimension_value_not_found');
+$t->record('rejected allocations left no allocation row',
+    $sql('lf_posting_allocations', 'COUNT(*)', ['space_id' => $typed]) === $allocationsBefore, 'row count unchanged');
+$boundary = $advPost('boundary', $ceiling, [$alloc(0, $advOne, $ceiling - 1), $alloc(0, $advTwo, 1),
+    $alloc(1, $advOne, -$ceiling)]);
+$boundaryRows = $dimensionService->allocationsForJournal($typed, (int)$boundary['id'])['allocations'];
+$t->record('allocations at the amount ceiling reconcile exactly',
+    $boundary['replayed'] === false && count($boundaryRows) === 3
+        && array_sum(array_column(array_filter($boundaryRows, static fn(array $r): bool => $r['amountMinor'] > 0),
+            'amountMinor')) === $ceiling, 'ceiling split');
+$t->record('immutable snapshot keeps the stored value label after a relabel',
+    $dimensionService->reviseValue($typed, (int)$advOne['id'], 'Synthetic one renamed', null, 1, true)['label'] === 'Synthetic one renamed'
+        && array_values(array_unique(array_column(array_filter(
+            $dimensionService->allocationsForJournal($typed, (int)$boundary['id'])['allocations'],
+            static fn(array $r): bool => $r['valueId'] === (string)$advOne['id']), 'valueLabel'))) === ['Synthetic one'],
+    'snapshot label');
+// Idempotency binds each allocation to its owning leg: reordering equal legs while keeping the
+// same positional allocation must conflict; identical and allocation-reordered retries replay.
+$bindLegs = static fn(array $order): array => array_map(static fn(string $k): array => [
+    'A' => $identity($cash, 100), 'B' => $identity($expense, 100), 'C' => $identity($income, -200)][$k], $order);
+$bindPost = static fn(array $order, array $allocations): array => $ledger->postJournal($typed,
+    '2052-02-03', 'Synthetic bound allocation', 'bind:' . $tag, $bindLegs($order), null, [], null, $allocations);
+$bindFirst = $bindPost(['A', 'B', 'C'], [$alloc(0, $advOne, 100), $alloc(2, $advOne, -200)]);
+$t->record('identical allocated retry replays',
+    $bindPost(['A', 'B', 'C'], [$alloc(0, $advOne, 100), $alloc(2, $advOne, -200)])['id'] === $bindFirst['id'], 'replayed');
+$t->record('allocation rows reordered in the retry still replay',
+    $bindPost(['A', 'B', 'C'], [$alloc(2, $advOne, -200), $alloc(0, $advOne, 100)])['id'] === $bindFirst['id'], 'replayed');
+$t->record('allocation attached to the same leg after reordering still replays',
+    $bindPost(['B', 'A', 'C'], [$alloc(1, $advOne, 100), $alloc(2, $advOne, -200)])['id'] === $bindFirst['id'], 'same leg');
+$t->record('reordered equal legs with a positional allocation conflict',
+    $denies(static fn() => $bindPost(['B', 'A', 'C'], [$alloc(0, $advOne, 100), $alloc(2, $advOne, -200)]),
+        'idempotency_conflict'), 'idempotency_conflict');
+// A parent and its descendant in one split are rejected from the guarded ancestor chain.
+$advChild = $dimensionService->createValue($typed, (int)$advDef['id'], 'CHILD_' . $tag, 'Synthetic child', (int)$advTwo['id']);
+$t->record('ancestor and descendant in one split are ambiguous', $denies(static fn() => $advPost('ancestor', 100,
+    [$alloc(0, $advTwo, 50), $alloc(0, $advChild, 50), $alloc(1, $advOne, -100)]), 'allocation_ambiguous'),
+    'allocation_ambiguous');
 $session->setUser(null);
 $t->finish();

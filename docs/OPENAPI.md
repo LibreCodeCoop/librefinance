@@ -45,6 +45,15 @@ enviar inteiros). Qualquer outro valor (inclusive texto vazio) retorna 422 `inva
 `LibreFinanceBankTransaction` e `LibreFinanceBankImportResult` vêm de
 `lib/ResponseDefinitions.php`. Os JSONs são regenerados apenas pelo extrator.
 
+As alocações de dimensão em lançamentos são tipadas em `JournalController`:
+`create` aceita `allocations` (`list<LibreFinancePostingAllocationInput>`,
+opcional) e três leituras paginadas por `afterId` (`journalAllocations`,
+`postingAllocations`, `valueAllocations`) retornam
+`LibreFinancePostingAllocationPage` (`allocations`, `nextAfterId` ou `null`;
+`amountMinor` inteiro, IDs de dimensão em texto, `reversalOfId` anulável).
+O contrato é descrito em [API](API.md#posting-dimension-allocations);
+`tests/openapi/native-pilot.mjs` rejeita uma especificação desatualizada.
+
 O check executa novamente o extrator em um diretório temporário, compara
 todos os artefatos byte a byte e verifica a cobertura exata do inventário
 de rotas, além dos contratos de domínio. Não ignorar documentação ausente

@@ -11,6 +11,7 @@ namespace OCA\LibreFinance\Controller;
 use OCP\AppFramework\Http\Attribute\FrontpageRoute;
 
 use OCA\LibreFinance\ResponseDefinitions;
+use OCA\LibreFinance\Service\DimensionService;
 use OCA\LibreFinance\Service\LedgerService;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\OpenAPI;
@@ -21,18 +22,28 @@ use OCP\IRequest;
  * @psalm-import-type LibreFinanceError from ResponseDefinitions
  * @psalm-import-type LibreFinanceJournalList from ResponseDefinitions
  * @psalm-import-type LibreFinanceJournalPosted from ResponseDefinitions
+ * @psalm-import-type LibreFinancePostingAllocationInput from ResponseDefinitions
+ * @psalm-import-type LibreFinancePostingAllocationPage from ResponseDefinitions
  */
 final class JournalController extends ApiController {
-    public function __construct(string $appName, IRequest $request, private LedgerService $ledger) {
+    public function __construct(string $appName, IRequest $request, private LedgerService $ledger,
+        private DimensionService $dimensions) {
         parent::__construct($appName, $request);
     }
 
-    /** A new posting or reversal into a closed accounting period is a state conflict. */
+    /**
+     * A new posting or reversal into a closed accounting period is a state conflict;
+     * an unknown or foreign dimension id used by an allocation is not found.
+     */
     private function posting(callable $callback, int $status = 200): JSONResponse {
         $response = $this->respond($callback, $status);
         $data = $response->getData();
         if ($response->getStatus() === 422 && is_array($data) && ($data['error'] ?? null) === 'fiscal_period_closed') {
             return new JSONResponse($data, 409);
+        }
+        if ($response->getStatus() === 422 && is_array($data)
+            && in_array($data['error'] ?? null, ['dimension_definition_not_found', 'dimension_value_not_found'], true)) {
+            return new JSONResponse($data, 404);
         }
         return $response;
     }
@@ -81,14 +92,15 @@ final class JournalController extends ApiController {
      * @param array<string, string|int|float|bool|null> $customFields Custom field values keyed by field identifier
      * @param ?string $notesMarkdown Notes, up to 5000 characters
      * @param ?int $paymentMethodId Active payment method of the workspace
+     * @param list<LibreFinancePostingAllocationInput> $allocations Optional dimension allocations; legIndex 0 is the debit posting, 1 the credit posting. For each posting and dimension the signed amounts must sum exactly to the posting amount (debit positive, credit negative)
      * @return JSONResponse<Http::STATUS_CREATED, LibreFinanceJournalPosted, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 201: Journal posted, or the same request replayed (replayed: true)
      * 401: Authentication required
-     * 403: Capability ledger.post denied
-     * 404: Workspace, account, category or payment method not found
+     * 403: Capability ledger.post (or categories.use for allocations) denied
+     * 404: Workspace, account, category, payment method, dimension definition or dimension value not found
      * 409: Idempotency key reused with different content, concurrent account change, or the date is in a closed accounting period (fiscal_period_closed)
-     * 422: Invalid postings, amount, date, memo, notes, key or custom field
+     * 422: Invalid postings, amount, date, memo, notes, key, custom field or allocation (gap, over-allocation, ambiguous, zero amount, wrong sign, archived or not effective value)
      */
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[\OCP\AppFramework\Http\Attribute\NoAdminRequired]
@@ -105,11 +117,76 @@ final class JournalController extends ApiController {
         array $customFields = [],
         ?string $notesMarkdown = null,
         ?int $paymentMethodId = null,
+        array $allocations = [],
     ): JSONResponse {
         return $this->posting(
-            fn() => $this->ledger->createJournal($spaceId, $debitId, $creditId, $amountMinor, $date, $memo, $externalKey, $categoryId, $customFields, $notesMarkdown, $paymentMethodId),
+            fn() => $this->ledger->createJournal($spaceId, $debitId, $creditId, $amountMinor, $date, $memo, $externalKey, $categoryId, $customFields, $notesMarkdown, $paymentMethodId, $allocations),
             201,
         );
+    }
+
+    /**
+     * List the dimension allocations of every posting of a journal (keyset, 50 per page)
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $journalId Journal identifier
+     * @param int $afterId Cursor: only allocations with a greater identifier
+     * @return JSONResponse<Http::STATUS_OK, LibreFinancePostingAllocationPage, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Page of signed allocations with their immutable value snapshot; empty for an unallocated journal
+     * 401: Authentication required
+     * 403: Capability ledger.read denied
+     * 404: Workspace not found or not visible
+     * 422: Invalid cursor
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[\OCP\AppFramework\Http\Attribute\NoAdminRequired]
+    #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/journals/{journalId}/allocations')]
+    public function journalAllocations(int $spaceId, int $journalId, int $afterId = 0): JSONResponse {
+        return $this->respond(fn() => $this->dimensions->allocationsForJournal($spaceId, $journalId, $afterId));
+    }
+
+    /**
+     * List the dimension allocations of one posting (keyset, 50 per page)
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $postingId Posting identifier
+     * @param int $afterId Cursor: only allocations with a greater identifier
+     * @return JSONResponse<Http::STATUS_OK, LibreFinancePostingAllocationPage, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Page of signed allocations with their immutable value snapshot
+     * 401: Authentication required
+     * 403: Capability ledger.read denied
+     * 404: Workspace not found or not visible
+     * 422: Invalid cursor
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[\OCP\AppFramework\Http\Attribute\NoAdminRequired]
+    #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/postings/{postingId}/allocations')]
+    public function postingAllocations(int $spaceId, int $postingId, int $afterId = 0): JSONResponse {
+        return $this->respond(fn() => $this->dimensions->allocationsForPosting($spaceId, $postingId, $afterId));
+    }
+
+    /**
+     * Drill down into the allocations of one dimension value (keyset, 50 per page)
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $definitionId Dimension definition identifier
+     * @param int $valueId Dimension value identifier
+     * @param int $afterId Cursor: only allocations with a greater identifier
+     * @return JSONResponse<Http::STATUS_OK, LibreFinancePostingAllocationPage, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Page of signed allocations with their immutable value snapshot; empty for an unknown or foreign value
+     * 401: Authentication required
+     * 403: Capability ledger.read denied
+     * 404: Workspace not found or not visible
+     * 422: Invalid cursor
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[\OCP\AppFramework\Http\Attribute\NoAdminRequired]
+    #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/dimensions/{definitionId}/values/{valueId}/allocations')]
+    public function valueAllocations(int $spaceId, int $definitionId, int $valueId, int $afterId = 0): JSONResponse {
+        return $this->respond(fn() => $this->dimensions->allocationsForValue($spaceId, $definitionId, $valueId, $afterId));
     }
 
     /**
