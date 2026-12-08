@@ -28,6 +28,9 @@ use OCP\IRequest;
  * @psalm-import-type LibreFinanceObligationSettlementReplayed from ResponseDefinitions
  * @psalm-import-type LibreFinanceObligationCancelled from ResponseDefinitions
  * @psalm-import-type LibreFinanceObligationSettlementList from ResponseDefinitions
+ * @psalm-import-type LibreFinanceRecurrenceTemplateDetail from ResponseDefinitions
+ * @psalm-import-type LibreFinanceRecurrenceTemplateList from ResponseDefinitions
+ * @psalm-import-type LibreFinanceRecurrenceOccurrenceList from ResponseDefinitions
  */
 final class ObligationController extends Controller {
     public function __construct(string $appName, IRequest $request, private ObligationService $service) {
@@ -209,6 +212,164 @@ final class ObligationController extends Controller {
         return $this->respond(fn() => $this->service->settlements($spaceId, $obligationId, $afterId));
     }
 
+    /**
+     * List the recurrence templates of a workspace with their occurrence counts
+     *
+     * @param int $spaceId Workspace identifier
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceRecurrenceTemplateList, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Templates, newest first, at most 50
+     * 401: Authentication required
+     * 403: Capability obligations.read denied or module disabled
+     * 404: Workspace or module not found
+     * 422: Invalid request
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/recurrence-templates')]
+    public function recurrenceTemplates(int $spaceId): JSONResponse {
+        return $this->respond(fn() => $this->service->recurrenceTemplates($spaceId));
+    }
+
+    /**
+     * Enable generation for a previewed schedule by approving its exact dates and amount (nothing is created yet)
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $obligationId Source obligation identifier
+     * @param int $count Number of occurrences
+     * @param int $stepMonths Months between occurrences
+     * @param string $endOfMonth End-of-month policy: clamp or reject
+     * @param list<string> $approvedIssuedOn The previewed issue dates, in order
+     * @param int $approvedAmountMinor The previewed amount in minor units
+     * @return JSONResponse<Http::STATUS_CREATED, LibreFinanceRecurrenceTemplateDetail, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 201: Template approved with pending occurrences
+     * 401: Authentication required
+     * 403: Capability obligations.manage denied or module disabled
+     * 404: Workspace, module or obligation not found
+     * 409: Approved preview differs from the current preview, or a template is already enabled
+     * 422: Invalid template, recurrence parameters or no future occurrence
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/obligations/{obligationId}/recurrence-templates')]
+    public function approveRecurrence(int $spaceId, int $obligationId, int $count, int $stepMonths,
+        string $endOfMonth, array $approvedIssuedOn, int $approvedAmountMinor): JSONResponse {
+        return $this->respond(fn() => $this->service->approveRecurrence($spaceId, $obligationId,
+            $count, $stepMonths, $endOfMonth, $approvedIssuedOn, $approvedAmountMinor), 201);
+    }
+
+    /**
+     * Change a template to a new version; only pending occurrences are replaced
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $templateId Template identifier
+     * @param int $count Number of occurrences
+     * @param int $stepMonths Months between occurrences
+     * @param string $endOfMonth End-of-month policy: clamp or reject
+     * @param list<string> $approvedIssuedOn The previewed issue dates, in order
+     * @param int $approvedAmountMinor The previewed amount in minor units
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceRecurrenceTemplateDetail, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: New template version
+     * 401: Authentication required
+     * 403: Capability obligations.manage denied or module disabled
+     * 404: Workspace, module or template not found
+     * 409: Approved preview differs, template stopped or concurrent change
+     * 422: Invalid recurrence parameters or no future occurrence
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/recurrence-templates/{templateId}/revisions')]
+    public function reviseRecurrence(int $spaceId, int $templateId, int $count, int $stepMonths,
+        string $endOfMonth, array $approvedIssuedOn, int $approvedAmountMinor): JSONResponse {
+        return $this->respond(fn() => $this->service->reviseRecurrence($spaceId, $templateId,
+            $count, $stepMonths, $endOfMonth, $approvedIssuedOn, $approvedAmountMinor));
+    }
+
+    /**
+     * Pause generation; existing obligations are untouched
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $templateId Template identifier
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceRecurrenceTemplateDetail, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Template paused
+     * 401: Authentication required
+     * 403: Capability obligations.manage denied or module disabled
+     * 404: Workspace, module or template not found
+     * 409: Template stopped
+     * 422: Invalid request
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/recurrence-templates/{templateId}/pause')]
+    public function pauseRecurrence(int $spaceId, int $templateId): JSONResponse {
+        return $this->respond(fn() => $this->service->pauseRecurrence($spaceId, $templateId));
+    }
+
+    /**
+     * Resume generation and retry blocked occurrences
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $templateId Template identifier
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceRecurrenceTemplateDetail, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Template resumed
+     * 401: Authentication required
+     * 403: Capability obligations.manage denied or module disabled
+     * 404: Workspace, module or template not found
+     * 409: Template stopped
+     * 422: Invalid request
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/recurrence-templates/{templateId}/resume')]
+    public function resumeRecurrence(int $spaceId, int $templateId): JSONResponse {
+        return $this->respond(fn() => $this->service->resumeRecurrence($spaceId, $templateId));
+    }
+
+    /**
+     * Stop a template permanently; pending occurrences are cancelled and created obligations are kept
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $templateId Template identifier
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceRecurrenceTemplateDetail, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Template stopped
+     * 401: Authentication required
+     * 403: Capability obligations.cancel denied or module disabled
+     * 404: Workspace, module or template not found
+     * 422: Invalid request
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/recurrence-templates/{templateId}/stop')]
+    public function stopRecurrence(int $spaceId, int $templateId): JSONResponse {
+        return $this->respond(fn() => $this->service->stopRecurrence($spaceId, $templateId));
+    }
+
+    /**
+     * List the created, pending, blocked and cancelled occurrences of a template, 50 per page
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $templateId Template identifier
+     * @param int $afterId Cursor: only occurrences with a greater identifier
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceRecurrenceOccurrenceList, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Page of occurrences
+     * 401: Authentication required
+     * 403: Capability obligations.read denied or module disabled
+     * 404: Workspace, module or template not found
+     * 422: Invalid cursor
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/recurrence-templates/{templateId}/occurrences')]
+    public function recurrenceOccurrences(int $spaceId, int $templateId, int $afterId = 0): JSONResponse {
+        return $this->respond(fn() => $this->service->recurrenceOccurrences($spaceId, $templateId, $afterId));
+    }
+
     private function respond(callable $fn, int $status = 200): JSONResponse {
         try {
             $result = $fn();
@@ -219,10 +380,12 @@ final class ObligationController extends Controller {
         } catch (DomainException $exception) {
             $code = $exception->getMessage();
             return new JSONResponse(['error' => $code], match ($code) {
-                'space_not_found', 'module_not_found', 'obligation_not_found', 'contact_not_found' => 404,
+                'space_not_found', 'module_not_found', 'obligation_not_found', 'contact_not_found',
+                'recurrence_not_found' => 404,
                 'permission_denied', 'module_disabled' => 403,
                 'reference_conflict', 'idempotency_conflict', 'concurrent_change', 'obligation_closed', 'amount_exceeds_balance',
-                'invoice_payment_via_allocation', 'fiscal_period_closed' => 409,
+                'invoice_payment_via_allocation', 'fiscal_period_closed', 'preview_changed',
+                'recurrence_already_enabled', 'recurrence_stopped' => 409,
                 'authentication_required' => 401,
                 default => 422,
             });

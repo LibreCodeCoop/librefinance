@@ -195,6 +195,13 @@ if (getenv('LF_UPGRADE_PHASE') === 'after') {
     $qb = $db->getQueryBuilder();
     $count = $qb->selectAlias($qb->func()->count('*'), 'count')->from('lfi_origin_identities')->executeQuery()->fetchOne();
     if ((int)$count !== 0) throw new RuntimeException('Upgrade invented origin identities');
+    // Recurrence templates and occurrences are additive: both tables exist and the upgrade
+    // never infers a schedule or generates an obligation from historical titles.
+    foreach (['lfob_rec_templates', 'lfob_rec_occurrences'] as $table) {
+        $qb = $db->getQueryBuilder();
+        $count = $qb->selectAlias($qb->func()->count('*'), 'count')->from($table)->executeQuery()->fetchOne();
+        if ((int)$count !== 0) throw new RuntimeException('Upgrade invented recurrence data in ' . $table);
+    }
     // Evidence references are additive: the table exists, is empty (no historical
     // evidence or provenance is fabricated) and has its unique and subject indexes.
     $qb = $db->getQueryBuilder();

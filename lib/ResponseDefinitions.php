@@ -1979,6 +1979,61 @@ namespace OCA\LibreFinance;
  *     occurrences: list<LibreFinanceObligationOccurrence>,
  * }
  *
+ * @psalm-type LibreFinanceRecurrenceCounts = array{
+ *     pending: int,
+ *     created: int,
+ *     blocked: int,
+ *     cancelled: int,
+ * }
+ *
+ * @psalm-type LibreFinanceRecurrenceTemplate = array{
+ *     id: int,
+ *     sourceObligationId: int,
+ *     version: int,
+ *     count: int,
+ *     stepMonths: int,
+ *     endOfMonth: string,
+ *     effectiveStart: string,
+ *     stopOn: ?string,
+ *     paused: bool,
+ *     status: string,
+ *     kind: string,
+ *     description: string,
+ *     amountMinor: int,
+ *     currency: string,
+ *     contactId: ?int,
+ *     lastRunAt: ?int,
+ *     lastRunCreated: int,
+ *     createdBy: string,
+ *     updatedBy: string,
+ *     counts: LibreFinanceRecurrenceCounts,
+ * }
+ *
+ * @psalm-type LibreFinanceRecurrenceTemplateDetail = array{
+ *     template: LibreFinanceRecurrenceTemplate,
+ * }
+ *
+ * @psalm-type LibreFinanceRecurrenceTemplateList = array{
+ *     templates: list<LibreFinanceRecurrenceTemplate>,
+ * }
+ *
+ * @psalm-type LibreFinanceRecurrenceOccurrence = array{
+ *     id: int,
+ *     templateId: int,
+ *     templateVersion: int,
+ *     index: int,
+ *     issuedOn: string,
+ *     dueOn: string,
+ *     status: string,
+ *     obligationId: ?int,
+ *     blockedReason: ?string,
+ * }
+ *
+ * @psalm-type LibreFinanceRecurrenceOccurrenceList = array{
+ *     occurrences: list<LibreFinanceRecurrenceOccurrence>,
+ *     nextAfterId: ?int,
+ * }
+ *
  * @psalm-type LibreFinanceObligationCreated = array{
  *     id: int,
  *     reference: string,

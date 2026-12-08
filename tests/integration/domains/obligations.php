@@ -434,4 +434,259 @@ $t->checkModule('viewer cannot export the ageing report', $b, $app, 'GET',
 $t->check('revoke B on ageing space', $a, 'DELETE', $ageBase . '/members/' . $b, null, 200);
 $t->checkModule('revoked member cannot read the ageing drill-down', $b, $app, 'GET', $detail, null, 404);
 
+// Recurrence generation lifecycle (#176). Synthetic far-future dates keep every occurrence
+// "future" for the real clock; the job entry point receives an explicit date so a missed run
+// and catch-up can be driven deterministically. Nothing here settles, posts or touches a bank.
+$recSpace = $t->check('create isolated recurrence space', $a, 'POST', '/spaces',
+    ['name' => 'Synthetic recurrence ' . $token, 'kind' => 'organization', 'currency' => 'BRL'], 201);
+$recBase = '/spaces/' . (int)$recSpace['id'];
+$recSpaceId = (int)$recSpace['id'];
+$obligations = \OC::$server->get(\OCA\LibreFinance\Domain\Obligations\ObligationService::class);
+$recSource = static function (string $label, string $date, int $amount = 12345) use ($t, $a, $app, $recBase, $token): int {
+    $row = $t->checkModule('recurrence source ' . $label, $a, $app, 'POST', $recBase . '/obligations', [
+        'kind' => 'payable', 'description' => 'Synthetic recurring ' . $label, 'amountMinor' => $amount,
+        'issuedOn' => $date, 'dueOn' => $date, 'reference' => 'RSRC-' . $label . '-' . $token], 201);
+    return (int)$row['id'];
+};
+$recApprove = static function (string $label, int $sourceId, int $count, int $step, string $policy,
+    array $dates, int $amount, string $user, int $status, ?callable $check = null) use ($t, $app, $recBase): array {
+    return $t->checkModule($label, $user, $app, 'POST', $recBase . '/obligations/' . $sourceId . '/recurrence-templates',
+        ['count' => $count, 'stepMonths' => $step, 'endOfMonth' => $policy,
+            'approvedIssuedOn' => $dates, 'approvedAmountMinor' => $amount], $status, $check);
+};
+$recOccurrences = static function (int $templateId) use ($t, $a, $app, $recBase): array {
+    $page = $t->checkModule('list occurrences of template ' . $templateId, $a, $app, 'GET',
+        $recBase . '/recurrence-templates/' . $templateId . '/occurrences', null, 200);
+    return $page['occurrences'];
+};
+$recTitles = static function (int $templateId) use ($t, $a, $app, $recBase): array {
+    $page = $t->checkModule('list generated titles of template ' . $templateId, $a, $app, 'GET',
+        $recBase . '/obligations?search=' . rawurlencode('LF-REC-' . $templateId . '-'), null, 200);
+    return $page['obligations'];
+};
+$recStatuses = static fn(array $occurrences): array => array_map(
+    static fn(array $o): string => $o['status'], $occurrences);
+
+// Leap year: 2096 is a leap year, so the clamped February date is the 29th.
+$leapSource = $recSource('LEAP', '2095-12-31');
+$leapDates = ['2096-01-31', '2096-02-29', '2096-03-31'];
+$t->checkModule('stale amount approval is refused', $a, $app, 'POST',
+    $recBase . '/obligations/' . $leapSource . '/recurrence-templates',
+    ['count' => 3, 'stepMonths' => 1, 'endOfMonth' => 'clamp', 'approvedIssuedOn' => $leapDates,
+        'approvedAmountMinor' => 12344], 409, static fn(array $v): bool => ($v['error'] ?? null) === 'preview_changed');
+$recApprove('stale date approval is refused', $leapSource, 3, 1, 'clamp',
+    ['2096-01-31', '2096-02-28', '2096-03-31'], 12345, $a, 409,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'preview_changed');
+$recApprove('invalid recurrence is refused before anything is stored', $leapSource, 25, 1, 'clamp',
+    $leapDates, 12345, $a, 422, static fn(array $v): bool => ($v['error'] ?? null) === 'invalid_recurrence');
+$t->checkModule('nothing is stored by refused approvals', $a, $app, 'GET', $recBase . '/recurrence-templates', null, 200,
+    static fn(array $v): bool => ($v['templates'] ?? null) === []);
+$leap = $recApprove('approve leap-year schedule', $leapSource, 3, 1, 'clamp', $leapDates, 12345, $a, 201,
+    static fn(array $v): bool => ($v['template']['status'] ?? null) === 'active'
+        && ($v['template']['paused'] ?? null) === false && ($v['template']['version'] ?? null) === 1
+        && ($v['template']['effectiveStart'] ?? null) === '2096-01-31'
+        && ($v['template']['counts'] ?? null) === ['pending' => 3, 'created' => 0, 'blocked' => 0, 'cancelled' => 0]
+        && !array_key_exists('operationKey', $v['template']) && !array_key_exists('journalId', $v['template']));
+$leapId = (int)$leap['template']['id'];
+$recApprove('a second live template for the same source is refused', $leapSource, 3, 1, 'clamp',
+    $leapDates, 12345, $a, 409, static fn(array $v): bool => ($v['error'] ?? null) === 'recurrence_already_enabled');
+$t->record('approval creates no obligation before the job runs', $recTitles($leapId) === [], 'local assertion', []);
+$t->checkModule('outsider cannot approve', $b, $app, 'POST',
+    $recBase . '/obligations/' . $leapSource . '/recurrence-templates',
+    ['count' => 3, 'stepMonths' => 1, 'endOfMonth' => 'clamp', 'approvedIssuedOn' => $leapDates,
+        'approvedAmountMinor' => 12345], 404);
+$t->checkModule('outsider cannot list templates', $b, $app, 'GET', $recBase . '/recurrence-templates', null, 404);
+$t->checkModule('outsider cannot list occurrences', $b, $app, 'GET',
+    $recBase . '/recurrence-templates/' . $leapId . '/occurrences', null, 404);
+$t->check('grant B viewer on recurrence space', $a, 'POST', $recBase . '/members', ['uid' => $b, 'role' => 'viewer'], 200);
+$t->checkModule('viewer may list templates', $b, $app, 'GET', $recBase . '/recurrence-templates', null, 200);
+foreach (['pause', 'resume', 'stop'] as $action) {
+    $t->checkModule('viewer cannot ' . $action, $b, $app, 'POST',
+        $recBase . '/recurrence-templates/' . $leapId . '/' . $action, [], 403);
+}
+$t->check('revoke viewer B on recurrence space', $a, 'DELETE', $recBase . '/members/' . $b, null, 200);
+
+$early = $obligations->generateDue('2096-01-30', 50);
+$t->record('nothing is generated before the first issue date', $early['processed'] === 0 && $recTitles($leapId) === [],
+    'local assertion', $early);
+// Missed run: the first execution happens on 2096-02-29, so January AND February are caught up.
+$dbo2 = \OC::$server->get(\OCP\IDBConnection::class);
+$staleQuery = $dbo2->getQueryBuilder();
+$stale = $staleQuery->select('id', 'space_id', 'template_id', 'template_version', 'occurrence_index', 'issued_on', 'due_on')
+    ->from('lfob_rec_occurrences')
+    ->where($staleQuery->expr()->eq('template_id', $staleQuery->createNamedParameter($leapId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+    ->andWhere($staleQuery->expr()->eq('occurrence_index', $staleQuery->createNamedParameter(1, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+    ->executeQuery()->fetchAssociative();
+$caughtUp = $obligations->generateDue('2096-02-29', 50);
+$t->record('missed run catches up every elapsed occurrence', $caughtUp['processed'] === 2
+    && $caughtUp['created'] === 2 && $caughtUp['blocked'] === 0, 'local assertion', $caughtUp);
+$titles = $recTitles($leapId);
+$t->record('leap-year occurrences are exact standalone obligations', count($titles) === 2
+    && array_column($titles, 'due_on') === ['2096-01-31', '2096-02-29']
+    && array_column($titles, 'issued_on') === ['2096-01-31', '2096-02-29']
+    && array_unique(array_column($titles, 'amount_minor')) === [12345]
+    && array_unique(array_column($titles, 'status')) === ['open']
+    && array_unique(array_column($titles, 'paid_minor')) === [0]
+    && array_column($titles, 'reference') === ['LF-REC-' . $leapId . '-V1-1', 'LF-REC-' . $leapId . '-V1-2']
+    && array_unique(array_column($titles, 'linkedInvoiceId')) === [null]
+    && array_unique(array_column($titles, 'ledgerPaidMinor')) === [0],
+    'local assertion', ['titles' => $titles]);
+$t->record('occurrence list shows created and pending', $recStatuses($recOccurrences($leapId)) === ['created', 'created', 'pending'],
+    'local assertion', []);
+// Repeated job and a worker holding a stale candidate list never duplicate.
+$again = $obligations->generateDue('2096-02-29', 50);
+$method = new \ReflectionMethod($obligations, 'generateOccurrence');
+$staleOutcome = $method->invoke($obligations, $stale);
+$t->record('repeated job and stale concurrent worker create no duplicate',
+    $again['processed'] === 0 && $staleOutcome === 'skipped' && count($recTitles($leapId)) === 2,
+    'local assertion', ['again' => $again, 'stale' => $staleOutcome]);
+$duplicateRejected = false;
+try {
+    $dup = $dbo2->getQueryBuilder();
+    $dup->insert('lfob_rec_occurrences')->values([
+        'space_id' => $dup->createNamedParameter($recSpaceId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT),
+        'template_id' => $dup->createNamedParameter($leapId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT),
+        'template_version' => $dup->createNamedParameter(1, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT),
+        'occurrence_index' => $dup->createNamedParameter(2, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT),
+        'issued_on' => $dup->createNamedParameter('2096-02-29'), 'due_on' => $dup->createNamedParameter('2096-02-29'),
+        'status' => $dup->createNamedParameter('pending'), 'attempts' => $dup->createNamedParameter(0, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT),
+        'created_at' => $dup->createNamedParameter(time(), \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT),
+        'updated_at' => $dup->createNamedParameter(time(), \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT),
+    ])->executeStatement();
+} catch (\OCP\DB\Exception $e) {
+    $duplicateRejected = $e->getReason() === \OCP\DB\Exception::REASON_UNIQUE_CONSTRAINT_VIOLATION;
+}
+$t->record('database unique key rejects a duplicate occurrence identity', $duplicateRejected, 'local assertion', []);
+// Pause keeps pending dates and creates nothing; resume continues; no existing obligation is touched.
+$t->checkModule('pause template', $a, $app, 'POST', $recBase . '/recurrence-templates/' . $leapId . '/pause', [], 200,
+    static fn(array $v): bool => ($v['template']['paused'] ?? null) === true && $v['template']['counts']['pending'] === 1);
+$paused = $obligations->generateDue('2096-03-31', 50);
+$t->record('a paused template generates nothing', $paused['processed'] === 0 && count($recTitles($leapId)) === 2,
+    'local assertion', $paused);
+$t->checkModule('resume template', $a, $app, 'POST', $recBase . '/recurrence-templates/' . $leapId . '/resume', [], 200,
+    static fn(array $v): bool => ($v['template']['paused'] ?? null) === false);
+$resumed = $obligations->generateDue('2096-03-31', 50);
+$t->record('resumed template generates the remaining date', $resumed['created'] === 1
+    && array_column($recTitles($leapId), 'due_on') === ['2096-01-31', '2096-02-29', '2096-03-31'],
+    'local assertion', $resumed);
+
+// Nonleap year, bounded batches and a changed template version.
+$nonleapSource = $recSource('NONLEAP', '2096-12-31');
+$nonleap = $recApprove('approve nonleap-year schedule', $nonleapSource, 3, 1, 'clamp',
+    ['2097-01-31', '2097-02-28', '2097-03-31'], 12345, $a, 201);
+$nonleapId = (int)$nonleap['template']['id'];
+$batch = $obligations->generateDue('2097-03-31', 1);
+$t->record('a batch of one creates exactly one obligation in date order', $batch['processed'] === 1
+    && $batch['created'] === 1 && array_column($recTitles($nonleapId), 'due_on') === ['2097-01-31'],
+    'local assertion', $batch);
+$t->checkModule('template progress is durable', $a, $app, 'GET', $recBase . '/recurrence-templates', null, 200,
+    static function (array $v) use ($nonleapId): bool {
+        foreach ($v['templates'] as $row) {
+            if ($row['id'] === $nonleapId) {
+                return $row['lastRunAt'] !== null && $row['lastRunCreated'] === 1
+                    && $row['counts']['created'] === 1 && $row['counts']['pending'] === 2;
+            }
+        }
+        return false;
+    });
+$batchRefused = false;
+try {
+    $obligations->generateDue('2097-03-31', 101);
+} catch (\DomainException $e) {
+    $batchRefused = $e->getMessage() === 'invalid_batch';
+}
+$t->record('batch size above the bound is refused', $batchRefused, 'local assertion', []);
+$t->checkModule('stale revision approval is refused', $a, $app, 'POST',
+    $recBase . '/recurrence-templates/' . $nonleapId . '/revisions',
+    ['count' => 2, 'stepMonths' => 2, 'endOfMonth' => 'clamp', 'approvedIssuedOn' => ['2097-02-28', '2097-04-30'],
+        'approvedAmountMinor' => 1], 409, static fn(array $v): bool => ($v['error'] ?? null) === 'preview_changed');
+$t->checkModule('revise the template to every second month', $a, $app, 'POST',
+    $recBase . '/recurrence-templates/' . $nonleapId . '/revisions',
+    ['count' => 2, 'stepMonths' => 2, 'endOfMonth' => 'clamp', 'approvedIssuedOn' => ['2097-02-28', '2097-04-30'],
+        'approvedAmountMinor' => 12345], 200,
+    static fn(array $v): bool => $v['template']['version'] === 2 && $v['template']['counts']['created'] === 1
+        && $v['template']['counts']['cancelled'] === 2 && $v['template']['counts']['pending'] === 2);
+$afterRevision = $obligations->generateDue('2097-12-31', 50);
+$nonleapTitles = $recTitles($nonleapId);
+$t->record('only pending occurrences follow the new version; the created title is untouched',
+    $afterRevision['created'] === 2 && array_column($nonleapTitles, 'due_on') === ['2097-01-31', '2097-02-28', '2097-04-30']
+    && array_column($nonleapTitles, 'reference') === ['LF-REC-' . $nonleapId . '-V1-1',
+        'LF-REC-' . $nonleapId . '-V2-1', 'LF-REC-' . $nonleapId . '-V2-2'],
+    'local assertion', ['run' => $afterRevision, 'titles' => $nonleapTitles]);
+
+// Cancellation: stop keeps every created obligation and cancels only the pending dates.
+$stopSource = $recSource('STOP', '2098-12-31');
+$stopTemplate = $recApprove('approve schedule to stop', $stopSource, 3, 1, 'clamp',
+    ['2099-01-31', '2099-02-28', '2099-03-31'], 12345, $a, 201);
+$stopId = (int)$stopTemplate['template']['id'];
+$obligations->generateDue('2099-01-31', 50);
+$createdBeforeStop = $recTitles($stopId);
+$t->checkModule('stop template', $a, $app, 'POST', $recBase . '/recurrence-templates/' . $stopId . '/stop', [], 200,
+    static fn(array $v): bool => $v['template']['status'] === 'stopped' && $v['template']['stopOn'] !== null
+        && $v['template']['counts']['created'] === 1 && $v['template']['counts']['cancelled'] === 2
+        && $v['template']['counts']['pending'] === 0);
+$afterStop = $obligations->generateDue('2099-12-31', 50);
+$t->record('a stopped template creates nothing and deletes nothing', $afterStop['processed'] === 0
+    && $recTitles($stopId) === $createdBeforeStop && count($createdBeforeStop) === 1, 'local assertion', $afterStop);
+$t->checkModule('stopped template is repeatable', $a, $app, 'POST',
+    $recBase . '/recurrence-templates/' . $stopId . '/stop', [], 200,
+    static fn(array $v): bool => $v['template']['status'] === 'stopped');
+foreach (['pause', 'resume'] as $action) {
+    $t->checkModule('stopped template cannot ' . $action, $a, $app, 'POST',
+        $recBase . '/recurrence-templates/' . $stopId . '/' . $action, [], 409,
+        static fn(array $v): bool => ($v['error'] ?? null) === 'recurrence_stopped');
+}
+$t->checkModule('generated obligation survives the stop', $a, $app, 'GET',
+    $recBase . '/obligations/' . (int)$createdBeforeStop[0]['id'], null, 200,
+    static fn(array $v): bool => $v['obligation']['status'] === 'open');
+$t->checkModule('unknown template is not found', $a, $app, 'POST',
+    $recBase . '/recurrence-templates/99999999/stop', [], 404);
+
+// Revoked access: the occurrence is blocked with a reason, never created, and a later
+// authorized resume retries it as the resuming actor.
+$revokedSource = $recSource('REVOKED', '2100-12-31');
+$t->check('grant B manager on recurrence space', $a, 'POST', $recBase . '/members', ['uid' => $b, 'role' => 'manager'], 200);
+$revoked = $recApprove('manager B approves a schedule', $revokedSource, 2, 1, 'clamp',
+    ['2101-01-31', '2101-02-28'], 12345, $b, 201);
+$revokedId = (int)$revoked['template']['id'];
+$t->check('revoke manager B', $a, 'DELETE', $recBase . '/members/' . $b, null, 200);
+$blocked = $obligations->generateDue('2101-02-28', 50);
+$blockedRows = $recOccurrences($revokedId);
+$t->record('revoked approver blocks the occurrences without creating obligations',
+    $blocked['blocked'] === 2 && $blocked['created'] === 0 && $recTitles($revokedId) === []
+    && $recStatuses($blockedRows) === ['blocked', 'blocked']
+    && in_array($blockedRows[0]['blockedReason'], ['space_not_found', 'permission_denied'], true),
+    'local assertion', ['run' => $blocked, 'rows' => $blockedRows]);
+$t->checkModule('authorized owner resumes and retries blocked dates', $a, $app, 'POST',
+    $recBase . '/recurrence-templates/' . $revokedId . '/resume', [], 200,
+    static fn(array $v): bool => $v['template']['counts']['pending'] === 2 && $v['template']['counts']['blocked'] === 0
+        && $v['template']['updatedBy'] === 'lfmaintestA');
+$retried = $obligations->generateDue('2101-02-28', 50);
+$t->record('the retry creates each title once', $retried['created'] === 2
+    && array_column($recTitles($revokedId), 'due_on') === ['2101-01-31', '2101-02-28'], 'local assertion', $retried);
+
+// A currency or eligibility change after approval blocks instead of creating a wrong title.
+$currencySource = $recSource('CURRENCY', '2102-12-31');
+$currencyTemplate = $recApprove('approve schedule for a currency change', $currencySource, 1, 1, 'clamp',
+    ['2103-01-31'], 12345, $a, 201);
+$currencyId = (int)$currencyTemplate['template']['id'];
+$cq = $dbo2->getQueryBuilder();
+$cq->update('lf_spaces')->set('currency', $cq->createNamedParameter('USD'))
+    ->where($cq->expr()->eq('id', $cq->createNamedParameter($recSpaceId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+    ->executeStatement();
+$currencyRun = $obligations->generateDue('2103-01-31', 50);
+$currencyRows = $recOccurrences($currencyId);
+$t->record('a changed workspace currency blocks the occurrence', $currencyRun['blocked'] === 1
+    && $currencyRows[0]['status'] === 'blocked' && $currencyRows[0]['blockedReason'] === 'obligation_currency_mismatch'
+    && $recTitles($currencyId) === [], 'local assertion', ['run' => $currencyRun, 'rows' => $currencyRows]);
+$cq = $dbo2->getQueryBuilder();
+$cq->update('lf_spaces')->set('currency', $cq->createNamedParameter('BRL'))
+    ->where($cq->expr()->eq('id', $cq->createNamedParameter($recSpaceId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+    ->executeStatement();
+
+// Generation never settles, posts or instructs a bank.
+$t->checkModule('generated titles have no settlement', $a, $app, 'GET',
+    $recBase . '/obligations/' . (int)$recTitles($leapId)[0]['id'] . '/settlements', null, 200,
+    static fn(array $v): bool => ($v['settlements'] ?? null) === []);
+
 $t->finish();

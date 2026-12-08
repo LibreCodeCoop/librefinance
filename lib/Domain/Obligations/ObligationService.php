@@ -11,6 +11,7 @@ use DomainException;
 use OCA\LibreFinance\PublicAPI\FinanceApi;
 use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\IDBConnection;
+use OCP\IUserManager;
 use OCP\IUserSession;
 
 final class ObligationService {
@@ -21,6 +22,7 @@ final class ObligationService {
         private FinanceApi $finance,
         private IDBConnection $db,
         private IUserSession $session,
+        private IUserManager $users,
     ) {}
 
     /** @return array<string,mixed> */
@@ -660,6 +662,566 @@ final class ObligationService {
             'created_at' => time(),
         ]);
         $this->audit($spaceId, $obligationId, 'obligation.invoice_allocation');
+    }
+
+    /**
+     * Enable generation for a previewed schedule. The caller must present the
+     * exact previewed issue dates and the previewed amount; any drift is
+     * refused. Only future occurrences are materialized, as pending rows.
+     * Nothing is created, settled, posted or sent to a bank here.
+     *
+     * @param list<mixed> $approvedIssuedOn
+     * @return array<string,mixed>
+     */
+    public function approveRecurrence(int $spaceId, int $obligationId, int $count, int $stepMonths,
+        string $endOfMonth, array $approvedIssuedOn, int $approvedAmountMinor): array {
+        $this->finance->requireModuleCapability($spaceId, self::MODULE, 'obligations.manage');
+        $preview = $this->recurrencePreview($spaceId, $obligationId, $count, $stepMonths, $endOfMonth);
+        $source = $this->find($spaceId, $obligationId);
+        if ($source === null) {
+            throw new DomainException('obligation_not_found');
+        }
+        $this->assertApproved($preview['occurrences'], (int)$preview['amountMinor'],
+            $approvedIssuedOn, $approvedAmountMinor);
+        $future = $this->futureOccurrences($preview['occurrences'], gmdate('Y-m-d'));
+        if ($future === []) {
+            throw new DomainException('recurrence_not_future');
+        }
+        $uid = $this->uid();
+        $now = time();
+        $this->db->beginTransaction();
+        try {
+            $this->insert('lfob_rec_templates', [
+                'space_id' => $spaceId, 'source_obligation_id' => $obligationId,
+                'active_source_id' => $obligationId, 'version' => 1,
+                'occurrence_count' => $count, 'step_months' => $stepMonths,
+                'end_of_month' => $endOfMonth, 'effective_start' => reset($future)['issuedOn'],
+                'stop_on' => null, 'paused' => 0, 'status' => 'active',
+                'kind' => (string)$source['kind'], 'description' => (string)$source['description'],
+                'amount_minor' => (int)$source['amount_minor'], 'currency' => (string)$source['currency'],
+                'contact_id' => $source['contact_id'] === null ? null : (int)$source['contact_id'],
+                'base_issued_on' => (string)$source['issued_on'], 'base_due_on' => (string)$source['due_on'],
+                'last_run_created' => 0, 'created_by' => $uid, 'updated_by' => $uid,
+                'created_at' => $now, 'updated_at' => $now,
+            ]);
+            $templateId = (int)$this->db->lastInsertId('*PREFIX*lfob_rec_templates');
+            $this->insertOccurrences($spaceId, $templateId, 1, $future, $now);
+            $this->audit($spaceId, $obligationId, 'obligation.recurrence_approved');
+            $this->db->commit();
+        } catch (\Throwable $e) {
+            $this->db->rollBack();
+            if ($e instanceof \OCP\DB\Exception
+                && $e->getReason() === \OCP\DB\Exception::REASON_UNIQUE_CONSTRAINT_VIOLATION) {
+                throw new DomainException('recurrence_already_enabled', previous: $e);
+            }
+            throw $e;
+        }
+        return $this->templateDetail($spaceId, $templateId);
+    }
+
+    /**
+     * Change the template to a new version. Occurrences already created keep
+     * their obligation; only pending or blocked occurrences are replaced.
+     *
+     * @param list<mixed> $approvedIssuedOn
+     * @return array<string,mixed>
+     */
+    public function reviseRecurrence(int $spaceId, int $templateId, int $count, int $stepMonths,
+        string $endOfMonth, array $approvedIssuedOn, int $approvedAmountMinor): array {
+        $this->finance->requireModuleCapability($spaceId, self::MODULE, 'obligations.manage');
+        $tpl = $this->requireLiveTemplate($spaceId, $templateId);
+        $issued = RecurrenceSchedule::dates((string)$tpl['base_issued_on'], $count, $stepMonths, $endOfMonth);
+        $due = RecurrenceSchedule::dates((string)$tpl['base_due_on'], $count, $stepMonths, $endOfMonth);
+        $occurrences = [];
+        foreach ($issued as $i => $issuedOn) {
+            if ($due[$i] < $issuedOn) {
+                throw new DomainException('due_before_issue');
+            }
+            $occurrences[] = ['issuedOn' => $issuedOn, 'dueOn' => $due[$i]];
+        }
+        $this->assertApproved($occurrences, (int)$tpl['amount_minor'], $approvedIssuedOn, $approvedAmountMinor);
+        $q = $this->db->getQueryBuilder();
+        $q->select($q->func()->max('issued_on'))->from('lfob_rec_occurrences')
+            ->where($q->expr()->eq('template_id', $q->createNamedParameter($templateId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('status', $q->createNamedParameter('created')));
+        $lastCreated = $q->executeQuery()->fetchOne();
+        $floor = max(gmdate('Y-m-d'), $lastCreated === false || $lastCreated === null ? '' : (string)$lastCreated);
+        $future = $this->futureOccurrences($occurrences, $floor);
+        if ($future === []) {
+            throw new DomainException('recurrence_not_future');
+        }
+        $oldVersion = (int)$tpl['version'];
+        $now = time();
+        $this->db->beginTransaction();
+        try {
+            $q = $this->db->getQueryBuilder();
+            $changed = $q->update('lfob_rec_templates')
+                ->set('version', $q->createNamedParameter($oldVersion + 1, IQueryBuilder::PARAM_INT))
+                ->set('occurrence_count', $q->createNamedParameter($count, IQueryBuilder::PARAM_INT))
+                ->set('step_months', $q->createNamedParameter($stepMonths, IQueryBuilder::PARAM_INT))
+                ->set('end_of_month', $q->createNamedParameter($endOfMonth))
+                ->set('effective_start', $q->createNamedParameter(reset($future)['issuedOn']))
+                ->set('updated_by', $q->createNamedParameter($this->uid()))
+                ->set('updated_at', $q->createNamedParameter($now, IQueryBuilder::PARAM_INT))
+                ->where($q->expr()->eq('id', $q->createNamedParameter($templateId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('version', $q->createNamedParameter($oldVersion, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->neq('status', $q->createNamedParameter('stopped')))
+                ->executeStatement();
+            if ($changed !== 1) {
+                throw new DomainException('concurrent_change');
+            }
+            $this->cancelOpenOccurrences($templateId, $now);
+            $this->insertOccurrences($spaceId, $templateId, $oldVersion + 1, $future, $now);
+            $this->audit($spaceId, (int)$tpl['source_obligation_id'], 'obligation.recurrence_revised');
+            $this->db->commit();
+        } catch (\Throwable $e) {
+            $this->db->rollBack();
+            throw $e;
+        }
+        return $this->templateDetail($spaceId, $templateId);
+    }
+
+    /** @return array<string,mixed> */
+    public function pauseRecurrence(int $spaceId, int $templateId): array {
+        $this->finance->requireModuleCapability($spaceId, self::MODULE, 'obligations.manage');
+        $tpl = $this->requireLiveTemplate($spaceId, $templateId);
+        $this->updateTemplate($spaceId, $templateId, ['paused' => 1]);
+        $this->audit($spaceId, (int)$tpl['source_obligation_id'], 'obligation.recurrence_paused');
+        return $this->templateDetail($spaceId, $templateId);
+    }
+
+    /**
+     * Resume generation. Occurrences blocked in the current version are
+     * retried; created obligations are never touched.
+     *
+     * @return array<string,mixed>
+     */
+    public function resumeRecurrence(int $spaceId, int $templateId): array {
+        $this->finance->requireModuleCapability($spaceId, self::MODULE, 'obligations.manage');
+        $tpl = $this->requireLiveTemplate($spaceId, $templateId);
+        $this->db->beginTransaction();
+        try {
+            $this->updateTemplate($spaceId, $templateId, ['paused' => 0]);
+            $q = $this->db->getQueryBuilder();
+            $q->update('lfob_rec_occurrences')
+                ->set('status', $q->createNamedParameter('pending'))
+                ->set('blocked_reason', $q->createNamedParameter(null, IQueryBuilder::PARAM_NULL))
+                ->set('updated_at', $q->createNamedParameter(time(), IQueryBuilder::PARAM_INT))
+                ->where($q->expr()->eq('template_id', $q->createNamedParameter($templateId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('template_version',
+                    $q->createNamedParameter((int)$tpl['version'], IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('status', $q->createNamedParameter('blocked')))
+                ->executeStatement();
+            $this->audit($spaceId, (int)$tpl['source_obligation_id'], 'obligation.recurrence_resumed');
+            $this->db->commit();
+        } catch (\Throwable $e) {
+            $this->db->rollBack();
+            throw $e;
+        }
+        return $this->templateDetail($spaceId, $templateId);
+    }
+
+    /**
+     * Stop permanently. Pending and blocked occurrences are cancelled;
+     * already generated obligations are never deleted or changed.
+     *
+     * @return array<string,mixed>
+     */
+    public function stopRecurrence(int $spaceId, int $templateId): array {
+        $this->finance->requireModuleCapability($spaceId, self::MODULE, 'obligations.cancel');
+        $tpl = $this->findTemplate($spaceId, $templateId);
+        if ($tpl === null) {
+            throw new DomainException('recurrence_not_found');
+        }
+        if ($tpl['status'] === 'stopped') {
+            return $this->templateDetail($spaceId, $templateId);
+        }
+        $now = time();
+        $this->db->beginTransaction();
+        try {
+            $q = $this->db->getQueryBuilder();
+            $changed = $q->update('lfob_rec_templates')
+                ->set('status', $q->createNamedParameter('stopped'))
+                ->set('active_source_id', $q->createNamedParameter(null, IQueryBuilder::PARAM_NULL))
+                ->set('stop_on', $q->createNamedParameter(gmdate('Y-m-d')))
+                ->set('updated_by', $q->createNamedParameter($this->uid()))
+                ->set('updated_at', $q->createNamedParameter($now, IQueryBuilder::PARAM_INT))
+                ->where($q->expr()->eq('id', $q->createNamedParameter($templateId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->neq('status', $q->createNamedParameter('stopped')))
+                ->executeStatement();
+            if ($changed === 1) {
+                $this->cancelOpenOccurrences($templateId, $now);
+                $this->audit($spaceId, (int)$tpl['source_obligation_id'], 'obligation.recurrence_stopped');
+            }
+            $this->db->commit();
+        } catch (\Throwable $e) {
+            $this->db->rollBack();
+            throw $e;
+        }
+        return $this->templateDetail($spaceId, $templateId);
+    }
+
+    /** @return array<string,mixed> */
+    public function recurrenceTemplates(int $spaceId): array {
+        $this->finance->requireModuleCapability($spaceId, self::MODULE, 'obligations.read');
+        $q = $this->db->getQueryBuilder();
+        $q->select('*')->from('lfob_rec_templates')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->orderBy('id', 'DESC')->setMaxResults(50);
+        $rows = $q->executeQuery()->fetchAllAssociative();
+        $counts = $this->occurrenceCounts(array_map(static fn(array $r): int => (int)$r['id'], $rows));
+        return ['templates' => array_map(fn(array $r): array => $this->templateView($r,
+            $counts[(int)$r['id']] ?? []), $rows)];
+    }
+
+    /** @return array<string,mixed> */
+    public function recurrenceOccurrences(int $spaceId, int $templateId, int $afterId = 0): array {
+        $this->finance->requireModuleCapability($spaceId, self::MODULE, 'obligations.read');
+        if ($afterId < 0) {
+            throw new DomainException('invalid_cursor');
+        }
+        if ($this->findTemplate($spaceId, $templateId) === null) {
+            throw new DomainException('recurrence_not_found');
+        }
+        $q = $this->db->getQueryBuilder();
+        $q->select('*')->from('lfob_rec_occurrences')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('template_id', $q->createNamedParameter($templateId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->gt('id', $q->createNamedParameter($afterId, IQueryBuilder::PARAM_INT)))
+            ->orderBy('id', 'ASC')->setMaxResults(51);
+        $rows = $q->executeQuery()->fetchAllAssociative();
+        $more = count($rows) > 50;
+        $rows = array_slice($rows, 0, 50);
+        $out = array_map(static fn(array $r): array => [
+            'id' => (int)$r['id'], 'templateId' => (int)$r['template_id'],
+            'templateVersion' => (int)$r['template_version'], 'index' => (int)$r['occurrence_index'],
+            'issuedOn' => (string)$r['issued_on'], 'dueOn' => (string)$r['due_on'],
+            'status' => (string)$r['status'],
+            'obligationId' => $r['obligation_id'] === null ? null : (int)$r['obligation_id'],
+            'blockedReason' => $r['blocked_reason'] === null ? null : (string)$r['blocked_reason'],
+        ], $rows);
+        return ['occurrences' => $out, 'nextAfterId' => $more ? (int)end($out)['id'] : null];
+    }
+
+    /**
+     * Native background-job entry point: create the obligations of pending
+     * occurrences whose issue date has arrived, oldest first, at most $limit
+     * per call. Missed runs are caught up because selection is "issue date
+     * not after today". Each occurrence acts as the template's last authorized
+     * actor and revalidates that actor's current capability, so a revoked
+     * actor blocks the occurrence instead of creating it. The unique
+     * occurrence key plus a conditional claim make retries and concurrent
+     * workers harmless.
+     *
+     * @return array{processed:int,created:int,blocked:int,skipped:int,failed:int}
+     */
+    public function generateDue(string $today = '', int $limit = 50): array {
+        $today = $today === '' ? gmdate('Y-m-d') : $today;
+        self::date($today);
+        if ($limit < 1 || $limit > 100) {
+            throw new DomainException('invalid_batch');
+        }
+        $q = $this->db->getQueryBuilder();
+        $q->select('o.id', 'o.space_id', 'o.template_id', 'o.template_version',
+                'o.occurrence_index', 'o.issued_on', 'o.due_on')
+            ->from('lfob_rec_occurrences', 'o')
+            ->innerJoin('o', 'lfob_rec_templates', 't', 't.id = o.template_id AND t.version = o.template_version')
+            ->where($q->expr()->eq('o.status', $q->createNamedParameter('pending')))
+            ->andWhere($q->expr()->lte('o.issued_on', $q->createNamedParameter($today)))
+            ->andWhere($q->expr()->eq('t.status', $q->createNamedParameter('active')))
+            ->andWhere($q->expr()->eq('t.paused', $q->createNamedParameter(0, IQueryBuilder::PARAM_INT)))
+            ->orderBy('o.issued_on', 'ASC')->addOrderBy('o.id', 'ASC')
+            ->setMaxResults($limit);
+        $summary = ['processed' => 0, 'created' => 0, 'blocked' => 0, 'skipped' => 0, 'failed' => 0];
+        $perTemplate = [];
+        foreach ($q->executeQuery()->fetchAllAssociative() as $row) {
+            ++$summary['processed'];
+            $templateId = (int)$row['template_id'];
+            $perTemplate[$templateId] ??= 0;
+            try {
+                $outcome = $this->generateOccurrence($row);
+            } catch (\Throwable $e) {
+                // Leave the occurrence pending: the next run retries it.
+                $outcome = 'failed';
+            }
+            ++$summary[$outcome];
+            if ($outcome === 'created') {
+                ++$perTemplate[$templateId];
+            }
+        }
+        foreach ($perTemplate as $templateId => $created) {
+            $q = $this->db->getQueryBuilder();
+            $q->update('lfob_rec_templates')
+                ->set('last_run_at', $q->createNamedParameter(time(), IQueryBuilder::PARAM_INT))
+                ->set('last_run_created', $q->createNamedParameter($created, IQueryBuilder::PARAM_INT))
+                ->where($q->expr()->eq('id', $q->createNamedParameter($templateId, IQueryBuilder::PARAM_INT)))
+                ->executeStatement();
+        }
+        return $summary;
+    }
+
+    /**
+     * @param array<string,mixed> $row candidate occurrence (possibly stale)
+     * @return 'created'|'blocked'|'skipped'
+     */
+    private function generateOccurrence(array $row): string {
+        $occurrenceId = (int)$row['id'];
+        $tpl = $this->findTemplateById((int)$row['template_id']);
+        if ($tpl === null) {
+            return 'skipped';
+        }
+        $actor = $this->users->get((string)$tpl['updated_by']);
+        if ($actor === null || !$actor->isEnabled()) {
+            return $this->blockOccurrence($occurrenceId, 'actor_unavailable');
+        }
+        $previous = $this->session->getUser();
+        $this->session->setUser($actor);
+        try {
+            return $this->generateAsActor($row);
+        } finally {
+            $this->session->setUser($previous);
+        }
+    }
+
+    /**
+     * @param array<string,mixed> $row
+     * @return 'created'|'blocked'|'skipped'
+     */
+    private function generateAsActor(array $row): string {
+        $occurrenceId = (int)$row['id'];
+        $spaceId = (int)$row['space_id'];
+        $this->db->beginTransaction();
+        try {
+            // Conditional claim: only one worker flips the row from pending.
+            // A concurrent worker blocks on the row lock and then matches 0 rows.
+            $q = $this->db->getQueryBuilder();
+            $claimed = $q->update('lfob_rec_occurrences')
+                ->set('attempts', $q->createFunction('attempts + 1'))
+                ->set('updated_at', $q->createNamedParameter(time(), IQueryBuilder::PARAM_INT))
+                ->where($q->expr()->eq('id', $q->createNamedParameter($occurrenceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('status', $q->createNamedParameter('pending')))
+                ->executeStatement();
+            $tpl = $claimed === 1 ? $this->findTemplateById((int)$row['template_id']) : null;
+            if ($tpl === null || $tpl['status'] !== 'active' || (int)$tpl['paused'] !== 0
+                || (int)$tpl['version'] !== (int)$row['template_version']) {
+                $this->db->rollBack();
+                return 'skipped';
+            }
+            // Occurrence data comes from the stored row, never the caller's copy.
+            $q = $this->db->getQueryBuilder();
+            $q->select('*')->from('lfob_rec_occurrences')
+                ->where($q->expr()->eq('id', $q->createNamedParameter($occurrenceId, IQueryBuilder::PARAM_INT)));
+            $occurrence = $q->executeQuery()->fetchAssociative();
+            if ($occurrence === false) {
+                $this->db->rollBack();
+                return 'skipped';
+            }
+            $issuedOn = (string)$occurrence['issued_on'];
+            $dueOn = (string)$occurrence['due_on'];
+            // Eligibility, scope, currency and period rules, then the caller's
+            // current capability inside the authoritative create().
+            if ($this->find($spaceId, (int)$tpl['source_obligation_id']) === null) {
+                throw new DomainException('obligation_not_found');
+            }
+            if ($issuedOn < (string)$tpl['effective_start']
+                || ($tpl['stop_on'] !== null && $issuedOn > (string)$tpl['stop_on'])) {
+                throw new DomainException('occurrence_outside_period');
+            }
+            $this->finance->requireModuleCapability($spaceId, self::MODULE, 'obligations.manage');
+            if ((string)$tpl['currency'] !== $this->finance->currency($spaceId, self::MODULE)) {
+                throw new DomainException('obligation_currency_mismatch');
+            }
+            $created = $this->create($spaceId, (string)$tpl['kind'], (string)$tpl['description'],
+                sprintf('LF-REC-%d-V%d-%d', (int)$tpl['id'], (int)$occurrence['template_version'],
+                    (int)$occurrence['occurrence_index']),
+                (int)$tpl['amount_minor'], $issuedOn, $dueOn,
+                $tpl['contact_id'] === null ? null : (int)$tpl['contact_id']);
+            $q = $this->db->getQueryBuilder();
+            $done = $q->update('lfob_rec_occurrences')
+                ->set('status', $q->createNamedParameter('created'))
+                ->set('obligation_id', $q->createNamedParameter((int)$created['id'], IQueryBuilder::PARAM_INT))
+                ->set('updated_at', $q->createNamedParameter(time(), IQueryBuilder::PARAM_INT))
+                ->where($q->expr()->eq('id', $q->createNamedParameter($occurrenceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('status', $q->createNamedParameter('pending')))
+                ->executeStatement();
+            if ($done !== 1) {
+                throw new DomainException('concurrent_change');
+            }
+            $this->audit($spaceId, (int)$created['id'], 'obligation.recurrence_generated');
+            $this->db->commit();
+            return 'created';
+        } catch (DomainException $e) {
+            $this->db->rollBack();
+            return $this->blockOccurrence($occurrenceId, $e->getMessage());
+        } catch (\Throwable $e) {
+            $this->db->rollBack();
+            throw $e;
+        }
+    }
+
+    /** @return 'blocked'|'skipped' */
+    private function blockOccurrence(int $occurrenceId, string $reason): string {
+        $q = $this->db->getQueryBuilder();
+        $changed = $q->update('lfob_rec_occurrences')
+            ->set('status', $q->createNamedParameter('blocked'))
+            ->set('blocked_reason', $q->createNamedParameter(substr($reason, 0, 64)))
+            ->set('updated_at', $q->createNamedParameter(time(), IQueryBuilder::PARAM_INT))
+            ->where($q->expr()->eq('id', $q->createNamedParameter($occurrenceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('status', $q->createNamedParameter('pending')))
+            ->executeStatement();
+        return $changed === 1 ? 'blocked' : 'skipped';
+    }
+
+    /**
+     * @param list<array{issuedOn:string,dueOn:string}> $previewed
+     * @param list<mixed> $approvedIssuedOn
+     */
+    private function assertApproved(array $previewed, int $previewedAmount,
+        array $approvedIssuedOn, int $approvedAmount): void {
+        $expected = array_map(static fn(array $o): string => $o['issuedOn'], $previewed);
+        if ($approvedAmount !== $previewedAmount || array_values($approvedIssuedOn) !== $expected) {
+            throw new DomainException('preview_changed');
+        }
+    }
+
+    /**
+     * @param list<array{issuedOn:string,dueOn:string}> $occurrences
+     * @return array<int,array{issuedOn:string,dueOn:string}> keyed by 1-based index
+     */
+    private function futureOccurrences(array $occurrences, string $after): array {
+        $future = [];
+        foreach ($occurrences as $i => $occurrence) {
+            if ($occurrence['issuedOn'] > $after) {
+                $future[$i + 1] = $occurrence;
+            }
+        }
+        return $future;
+    }
+
+    /** @param array<int,array{issuedOn:string,dueOn:string}> $future */
+    private function insertOccurrences(int $spaceId, int $templateId, int $version, array $future, int $now): void {
+        foreach ($future as $index => $occurrence) {
+            $this->insert('lfob_rec_occurrences', [
+                'space_id' => $spaceId, 'template_id' => $templateId, 'template_version' => $version,
+                'occurrence_index' => $index, 'issued_on' => $occurrence['issuedOn'],
+                'due_on' => $occurrence['dueOn'], 'status' => 'pending', 'attempts' => 0,
+                'created_at' => $now, 'updated_at' => $now,
+            ]);
+        }
+    }
+
+    private function cancelOpenOccurrences(int $templateId, int $now): void {
+        $q = $this->db->getQueryBuilder();
+        $q->update('lfob_rec_occurrences')
+            ->set('status', $q->createNamedParameter('cancelled'))
+            ->set('updated_at', $q->createNamedParameter($now, IQueryBuilder::PARAM_INT))
+            ->where($q->expr()->eq('template_id', $q->createNamedParameter($templateId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->in('status', $q->createNamedParameter(
+                ['pending', 'blocked'], IQueryBuilder::PARAM_STR_ARRAY)))
+            ->executeStatement();
+    }
+
+    /** @param array<string,int> $values */
+    private function updateTemplate(int $spaceId, int $templateId, array $values): void {
+        $q = $this->db->getQueryBuilder();
+        $q->update('lfob_rec_templates');
+        foreach ($values as $column => $value) {
+            $q->set($column, $q->createNamedParameter($value, IQueryBuilder::PARAM_INT));
+        }
+        $q->set('updated_by', $q->createNamedParameter($this->uid()))
+            ->set('updated_at', $q->createNamedParameter(time(), IQueryBuilder::PARAM_INT))
+            ->where($q->expr()->eq('id', $q->createNamedParameter($templateId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('status', $q->createNamedParameter('active')))
+            ->executeStatement();
+    }
+
+    /** @return array<string,mixed> */
+    private function requireLiveTemplate(int $spaceId, int $templateId): array {
+        $tpl = $this->findTemplate($spaceId, $templateId);
+        if ($tpl === null) {
+            throw new DomainException('recurrence_not_found');
+        }
+        if ($tpl['status'] !== 'active') {
+            throw new DomainException('recurrence_stopped');
+        }
+        return $tpl;
+    }
+
+    /** @return array<string,mixed>|null */
+    private function findTemplate(int $spaceId, int $templateId): ?array {
+        $q = $this->db->getQueryBuilder();
+        $q->select('*')->from('lfob_rec_templates')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('id', $q->createNamedParameter($templateId, IQueryBuilder::PARAM_INT)));
+        return $q->executeQuery()->fetchAssociative() ?: null;
+    }
+
+    /** @return array<string,mixed>|null */
+    private function findTemplateById(int $templateId): ?array {
+        $q = $this->db->getQueryBuilder();
+        $q->select('*')->from('lfob_rec_templates')
+            ->where($q->expr()->eq('id', $q->createNamedParameter($templateId, IQueryBuilder::PARAM_INT)));
+        return $q->executeQuery()->fetchAssociative() ?: null;
+    }
+
+    /** @return array<string,mixed> */
+    private function templateDetail(int $spaceId, int $templateId): array {
+        $tpl = $this->findTemplate($spaceId, $templateId);
+        if ($tpl === null) {
+            throw new DomainException('recurrence_not_found');
+        }
+        $counts = $this->occurrenceCounts([$templateId]);
+        return ['template' => $this->templateView($tpl, $counts[$templateId] ?? [])];
+    }
+
+    /**
+     * @param list<int> $ids
+     * @return array<int,array<string,int>>
+     */
+    private function occurrenceCounts(array $ids): array {
+        if ($ids === []) {
+            return [];
+        }
+        $q = $this->db->getQueryBuilder();
+        $q->select('template_id', 'status')
+            ->selectAlias($q->func()->count('*'), 'total')
+            ->from('lfob_rec_occurrences')
+            ->where($q->expr()->in('template_id', $q->createNamedParameter($ids, IQueryBuilder::PARAM_INT_ARRAY)))
+            ->groupBy('template_id', 'status');
+        $counts = [];
+        foreach ($q->executeQuery()->fetchAllAssociative() as $r) {
+            $counts[(int)$r['template_id']][(string)$r['status']] = (int)$r['total'];
+        }
+        return $counts;
+    }
+
+    /**
+     * @param array<string,mixed> $r
+     * @param array<string,int> $counts
+     * @return array<string,mixed>
+     */
+    private function templateView(array $r, array $counts): array {
+        return [
+            'id' => (int)$r['id'], 'sourceObligationId' => (int)$r['source_obligation_id'],
+            'version' => (int)$r['version'], 'count' => (int)$r['occurrence_count'],
+            'stepMonths' => (int)$r['step_months'], 'endOfMonth' => (string)$r['end_of_month'],
+            'effectiveStart' => (string)$r['effective_start'],
+            'stopOn' => $r['stop_on'] === null ? null : (string)$r['stop_on'],
+            'paused' => (int)$r['paused'] === 1, 'status' => (string)$r['status'],
+            'kind' => (string)$r['kind'], 'description' => (string)$r['description'],
+            'amountMinor' => (int)$r['amount_minor'], 'currency' => (string)$r['currency'],
+            'contactId' => $r['contact_id'] === null ? null : (int)$r['contact_id'],
+            'lastRunAt' => $r['last_run_at'] === null ? null : (int)$r['last_run_at'],
+            'lastRunCreated' => (int)$r['last_run_created'],
+            'createdBy' => (string)$r['created_by'], 'updatedBy' => (string)$r['updated_by'],
+            'counts' => [
+                'pending' => $counts['pending'] ?? 0, 'created' => $counts['created'] ?? 0,
+                'blocked' => $counts['blocked'] ?? 0, 'cancelled' => $counts['cancelled'] ?? 0,
+            ],
+        ];
     }
 
     private function invoiceIdForObligation(int $spaceId, int $obligationId): ?int {
