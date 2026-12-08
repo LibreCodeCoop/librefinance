@@ -736,6 +736,41 @@ $t->record('a new reversal still takes the period lock',
     $reverseLockProbe->locks >= 1 && ($newReversal['replayed'] ?? false) !== true && (int)$newReversal['id'] > 0,
     'at least one lock attempt, a fresh reversal', ['result' => $newReversal, 'locks' => $reverseLockProbe->locks]);
 
+// Closed receiving period (#166): a double reports today's period as closed.
+// An already reversed journal still replays the first reversal id; a journal
+// with no prior reversal is denied with balances, journals and audit unchanged.
+$closedToday = new class($periodGuard) extends \OCA\LibreFinance\Service\FiscalPeriodService {
+    public function __construct(private \OCA\LibreFinance\Service\FiscalPeriodService $inner) {}
+    public function lockPeriodClosed(int $spaceId, string $date): bool {
+        return true;
+    }
+};
+$closedLedger = new \OCA\LibreFinance\Service\LedgerService($db, $writer,
+    \OC::$server->get(\OCA\LibreFinance\Service\AccessService::class),
+    \OC::$server->get(\OCA\LibreFinance\Service\JournalClaimService::class),
+    \OC::$server->get(\OCA\LibreFinance\Service\CategoryService::class),
+    \OC::$server->get(\OCA\LibreFinance\Service\CustomFieldService::class),
+    \OC::$server->get(\OCA\LibreFinance\Service\PaymentMethodService::class),
+    \OC::$server->get(\OCA\LibreFinance\Service\AccountReferenceGuard::class),
+    $closedToday);
+$closedReplay = $closedLedger->reverse($lockSpaceId, (int)$raceReplay['id']);
+$t->record('a reversal replay into a now-closed period returns the first reversal',
+    ($closedReplay['replayed'] ?? null) === true && (int)$closedReplay['id'] === (int)$firstReversal['id'],
+    'replayed=true, first reversal id', ['first' => $firstReversal, 'replay' => $closedReplay]);
+$closedFresh = $realLedger->createJournal($lockSpaceId, $raceDebit, $raceCredit, 10, '2057-02-01', 'Synthetic closed reversal control', $raceKey . ':closed-control');
+$beforeDenied = $countJournals();
+$deniedError = null;
+try {
+    $closedLedger->reverse($lockSpaceId, (int)$closedFresh['id']);
+} catch (\DomainException $e) {
+    $deniedError = $e->getMessage();
+}
+$afterDenied = $countJournals();
+$t->record('a reversal with no prior reversal into a closed period is still denied',
+    $deniedError === 'fiscal_period_closed' && $afterDenied['journals'] === $beforeDenied['journals']
+    && $afterDenied['audit'] === $beforeDenied['audit'],
+    'fiscal_period_closed, counts unchanged', ['error' => $deniedError, 'before' => $beforeDenied, 'after' => $afterDenied]);
+
 \OC::$server->get(\OCP\IUserSession::class)->setUser(null);
 
 // Native OpenAPI contract (#184): the remaining group suites share this

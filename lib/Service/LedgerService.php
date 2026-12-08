@@ -1977,6 +1977,15 @@ final class LedgerService {
                             throw $e;
                         }
                         $e = $previous;
+                    } elseif ($e->getMessage() === 'fiscal_period_closed') {
+                        // The aborted transaction may have held a snapshot that
+                        // predates a committed reversal. A fresh read decides
+                        // whether this is a replay (returned) or a new denial.
+                        $replay = $this->probeReversalReplay($spaceId, $journalId);
+                        if ($replay !== null) {
+                            return $replay;
+                        }
+                        throw $e;
                     } else {
                         throw $e;
                     }
