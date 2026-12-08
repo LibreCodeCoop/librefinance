@@ -1713,11 +1713,27 @@ final class LedgerService {
         // Order-insensitive fingerprint of the complete intent, including the
         // policy version, unit, original/booked values, quote IDs and basis.
         $encoded = array_map(static fn(array $l): string => json_encode(array_values($l), JSON_THROW_ON_ERROR), $normalized);
+        if ($allocations !== []) {
+            // Bind each allocation to its owning leg (not to a positional index) so a retry that
+            // reorders equal legs cannot move an allocation to another posting and still replay.
+            $bound = [];
+            foreach ($encoded as $i => $legEncoding) {
+                $own = [];
+                foreach ($allocations as $a) {
+                    if ($a['legIndex'] === $i) {
+                        $own[] = json_encode([$a['definitionId'], $a['valueId'], $a['amountMinor']], JSON_THROW_ON_ERROR);
+                    }
+                }
+                sort($own, SORT_STRING);
+                $bound[] = json_encode([$legEncoding, $own], JSON_THROW_ON_ERROR);
+            }
+            $encoded = $bound;
+        }
         sort($encoded, SORT_STRING);
         $fingerprint = ['journal.v2', self::POLICY_VERSION, $currency, $date, $memo,
             $categoryId, $customFields, $notesMarkdown, $encoded];
         if ($allocations !== []) {
-            $fingerprint[] = ['allocations', $allocations];
+            $fingerprint[] = 'allocations.v2';
         }
         $hash = hash('sha256', json_encode($fingerprint, JSON_THROW_ON_ERROR));
         return $this->commitJournal($spaceId, $date, $memo, $externalKey, $normalized, $hash, null,

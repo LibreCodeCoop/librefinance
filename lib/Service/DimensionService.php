@@ -337,12 +337,18 @@ final class DimensionService {
      */
     public function resolveValue(int $spaceId, int $definitionId, int $valueId,
         bool $forNewFact = false, ?string $onDate = null): array {
+        return $this->resolveValueWithChain($spaceId, $definitionId, $valueId, $forNewFact, $onDate)[0];
+    }
+
+    /** @return array{0:array<string,mixed>,1:list<int>} value and the ancestor IDs of the same guarded read */
+    private function resolveValueWithChain(int $spaceId, int $definitionId, int $valueId,
+        bool $forNewFact, ?string $onDate): array {
         $capability = $forNewFact ? 'categories.use' : 'categories.read';
         // Always a primary read (also for historical lookups) so a value committed moments ago is
         // never missed on a lagging replica; archived values still resolve when not for a new fact.
         // The capability is enforced inside readTarget() before any dimension row is read, and
         // before the date is validated, so an unauthorized caller never sees a validation error.
-        [$definitionStatus, $value, $chainSelectable] = $this->readTarget($spaceId, $definitionId, $valueId, $capability);
+        [$definitionStatus, $value, $chainSelectable, $ancestorIds] = $this->readTarget($spaceId, $definitionId, $valueId, $capability);
         if ($onDate !== null) {
             $parsed = preg_match('/^\d{4}-\d{2}-\d{2}$/D', $onDate) === 1
                 ? \DateTimeImmutable::createFromFormat('!Y-m-d', $onDate) : false;
@@ -362,8 +368,8 @@ final class DimensionService {
                 throw new DomainException('dimension_value_not_effective');
             }
         }
-        return $value + ['definitionId' => (string)$definitionId, 'selectable' => $definitionStatus !== DimensionHierarchy::STATUS_ARCHIVED
-            && $chainSelectable];
+        return [$value + ['definitionId' => (string)$definitionId, 'selectable' => $definitionStatus !== DimensionHierarchy::STATUS_ARCHIVED
+            && $chainSelectable], $ancestorIds];
     }
 
     /**
@@ -375,29 +381,17 @@ final class DimensionService {
      * @return array{definitionCode:string,valueCode:string,valueLabel:string,valueRevision:int,ancestorIds:list<int>}
      */
     public function resolveForAllocation(int $spaceId, int $definitionId, int $valueId, string $onDate): array {
-        $value = $this->resolveValue($spaceId, $definitionId, $valueId, true, $onDate);
+        // The ancestor chain comes from the same revision-guarded read as the value itself.
+        [$value, $ancestorIds] = $this->resolveValueWithChain($spaceId, $definitionId, $valueId, true, $onDate);
         $q = $this->db->getQueryBuilder();
         $q->select('code')->from('lf_dim_defs')
             ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->eq('id', $q->createNamedParameter($definitionId, IQueryBuilder::PARAM_INT)));
         $definitionCode = $q->executeQuery()->fetchOne();
         if ($definitionCode === false) { throw new DomainException('dimension_definition_not_found'); }
-        $ancestors = [];
-        $cursor = $value['parentId'] === null ? null : (int)$value['parentId'];
-        for ($depth = 0; $cursor !== null && $depth <= DimensionHierarchy::MAX_VALUES; $depth++) {
-            if (isset($ancestors[$cursor])) { break; }
-            $ancestors[$cursor] = true;
-            $a = $this->db->getQueryBuilder();
-            $a->select('parent_id')->from('lf_dim_values')
-                ->where($a->expr()->eq('space_id', $a->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
-                ->andWhere($a->expr()->eq('definition_id', $a->createNamedParameter($definitionId, IQueryBuilder::PARAM_INT)))
-                ->andWhere($a->expr()->eq('id', $a->createNamedParameter($cursor, IQueryBuilder::PARAM_INT)));
-            $parent = $a->executeQuery()->fetchOne();
-            $cursor = ($parent === false || $parent === null) ? null : (int)$parent;
-        }
         return ['definitionCode' => (string)$definitionCode, 'valueCode' => (string)$value['code'],
             'valueLabel' => (string)$value['label'], 'valueRevision' => (int)$value['revision'],
-            'ancestorIds' => array_map('intval', array_keys($ancestors))];
+            'ancestorIds' => $ancestorIds];
     }
 
     /** Allocations of one posting (keyset page, max 50). Reuses ledger.read; no dimension-based access. */
@@ -463,7 +457,7 @@ final class DimensionService {
      * guarded by the definition revision so an archive or reparent cannot yield a mixed result.
      * Whole-tree validation stays on the write and listing paths (loadTree).
      *
-     * @return array{0:string,1:?array<string,mixed>,2:bool}
+     * @return array{0:string,1:?array<string,mixed>,2:bool,3:list<int>}
      */
     private function readTarget(int $spaceId, int $definitionId, int $valueId, string $capability): array {
         $this->db->beginTransaction();
@@ -505,7 +499,10 @@ final class DimensionService {
                     $cursor = $r['parent_id'] === null ? null : (int)$r['parent_id'];
                 }
                 if ($this->definitionState($spaceId, $definitionId) === $before) {
-                    $result = [$before['status'], $value, $value !== null && $selectable];
+                    // Ancestor IDs come from this same guarded walk (never a second unguarded one).
+                    $ancestorIds = array_values(array_filter(array_map('intval', array_keys($seen)),
+                        static fn(int $id): bool => $id !== $valueId));
+                    $result = [$before['status'], $value, $value !== null && $selectable, $ancestorIds];
                     break;
                 }
             }

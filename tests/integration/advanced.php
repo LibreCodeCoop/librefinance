@@ -500,5 +500,26 @@ $t->record('immutable snapshot keeps the stored value label after a relabel',
             $dimensionService->allocationsForJournal($typed, (int)$boundary['id'])['allocations'],
             static fn(array $r): bool => $r['valueId'] === (string)$advOne['id']), 'valueLabel'))) === ['Synthetic one'],
     'snapshot label');
+// Idempotency binds each allocation to its owning leg: reordering equal legs while keeping the
+// same positional allocation must conflict; identical and allocation-reordered retries replay.
+$bindLegs = static fn(array $order): array => array_map(static fn(string $k): array => [
+    'A' => $identity($cash, 100), 'B' => $identity($expense, 100), 'C' => $identity($income, -200)][$k], $order);
+$bindPost = static fn(array $order, array $allocations): array => $ledger->postJournal($typed,
+    '2052-02-03', 'Synthetic bound allocation', 'bind:' . $tag, $bindLegs($order), null, [], null, $allocations);
+$bindFirst = $bindPost(['A', 'B', 'C'], [$alloc(0, $advOne, 100), $alloc(2, $advOne, -200)]);
+$t->record('identical allocated retry replays',
+    $bindPost(['A', 'B', 'C'], [$alloc(0, $advOne, 100), $alloc(2, $advOne, -200)])['id'] === $bindFirst['id'], 'replayed');
+$t->record('allocation rows reordered in the retry still replay',
+    $bindPost(['A', 'B', 'C'], [$alloc(2, $advOne, -200), $alloc(0, $advOne, 100)])['id'] === $bindFirst['id'], 'replayed');
+$t->record('allocation attached to the same leg after reordering still replays',
+    $bindPost(['B', 'A', 'C'], [$alloc(1, $advOne, 100), $alloc(2, $advOne, -200)])['id'] === $bindFirst['id'], 'same leg');
+$t->record('reordered equal legs with a positional allocation conflict',
+    $denies(static fn() => $bindPost(['B', 'A', 'C'], [$alloc(0, $advOne, 100), $alloc(2, $advOne, -200)]),
+        'idempotency_conflict'), 'idempotency_conflict');
+// A parent and its descendant in one split are rejected from the guarded ancestor chain.
+$advChild = $dimensionService->createValue($typed, (int)$advDef['id'], 'CHILD_' . $tag, 'Synthetic child', (int)$advTwo['id']);
+$t->record('ancestor and descendant in one split are ambiguous', $denies(static fn() => $advPost('ancestor', 100,
+    [$alloc(0, $advTwo, 50), $alloc(0, $advChild, 50), $alloc(1, $advOne, -100)]), 'allocation_ambiguous'),
+    'allocation_ambiguous');
 $session->setUser(null);
 $t->finish();
