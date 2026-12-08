@@ -178,6 +178,30 @@ Cache-Control: private, no-store, Content-Disposition: attachment e
 X-Content-Type-Options: nosniff; uma versao indisponivel ou referencia
 derivada retorna 409 evidence_unavailable.
 
+A listagem por assunto (GET /evidence) usa LibreFinanceEvidenceList, paginada
+por cursor (limit, beforeId; hasMore e nextCursor na resposta), sem leitura do
+conteudo. O status unverified vale apenas para referencias ativas cujo arquivo
+o ator ainda acessa nativamente; referencias revogadas ou arquivos inacessiveis
+retornam uma entrada redigida com status unavailable.
+Cada item do confirm e linked (apenas evidence, objeto completo ou redigido) ou
+refused (apenas error, codigo string). Nenhum dos dois declara membro somente
+null, que o extrator publicaria como {nullable: true} sem tipo e aceitaria
+qualquer valor; o esquema nao aceita string em evidence.
+
+Preview (POST /evidence/preview) e confirm (POST /evidence/confirm) usam
+LibreFinanceEvidencePreview, LibreFinanceEvidenceConfirm e os itens
+LibreFinanceEvidencePreviewItem e LibreFinanceEvidenceConfirmItem. O preview
+e somente leitura e nunca devolve nome, caminho ou bytes; o confirm declara 409
+(evidence_stale_workspace, evidence_stale_revision) e 422
+(evidence_ambiguous_selection). Os tres artefatos OpenAPI sao regenerados
+pelo extrator oficial, nunca editados.
+
+O limite de 1 a 50 itens de items (preview e confirm): o tipo non-empty-list
+faz o extrator oficial emitir minItems: 1 nos dois corpos de requisicao, mas
+o limite superior maxItems 50 nao e expressavel no esquema gerado. O servidor
+impoe o limite e responde 422 invalid_evidence_reference para 0 ou 51 itens.
+Nenhum esquema gerado foi editado a mao para expressar o limite.
+
 O servidor aplica as regras de kind/derivativeId e do par
 subjectType/subjectId, inclusive 422 para combinacoes invalidas. O ID de
 arquivo e um inteiro JSON exato de 1 a 9223372036854775807; clientes

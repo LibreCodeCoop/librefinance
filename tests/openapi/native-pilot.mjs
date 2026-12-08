@@ -889,7 +889,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   assert.deepEqual([...adminOperations.keys()].sort(), [...adminKeys].sort())
   for (const key of adminKeys) assert(!defaultOperations.has(key), key + ' stays out of the default scope')
   const operations = new Map([...defaultOperations, ...adminOperations])
-  assert.equal(routes.length, 93)
+  assert.equal(routes.length, 96)
   assert.deepEqual([...operations.keys()].sort(), routes.map(keyOf).sort())
   // Excluded, non-API route: the HTML page is never part of the specification.
   for (const spec of [native, admin]) {
@@ -949,6 +949,9 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     'librefinance.environment.recovergroup': ['200', conflict + ',423', environment, 'gid', 'reasonCode'],
     'librefinance.environment.provision': ['200', conflict + ',423', environment, 'environmentId', null],
     'librefinance.evidence.link': ['201', std, evidenceReference, 'spaceId', 'fileId,subjectType,subjectId,kind?,derivativeId?'],
+    'librefinance.evidence.preview': ['200', std, 'contractVersion,spaceId,workspaceRevision,summary,entries', 'spaceId', 'items'],
+    'librefinance.evidence.confirm': ['200', conflict, 'contractVersion,spaceId,results', 'spaceId', 'workspaceRevision,items'],
+    'librefinance.evidence.index': ['200', std, 'contractVersion,spaceId,evidence,hasMore,nextCursor', 'spaceId,subjectType,subjectId,limit?,beforeId?', null],
     'librefinance.evidence.read': ['200', std, evidenceReference, 'spaceId,evidenceId,subjectType?,subjectId?', null],
     'librefinance.evidence.revoke': ['200', std, evidenceReference, 'spaceId,evidenceId', null],
     'librefinance.evidence.download': ['200', conflict, null, 'spaceId,evidenceId,subjectType?,subjectId?', null],
@@ -1235,7 +1238,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   assert.strictEqual(derivative30.nullable, true, 'derivativeId accepts null (original) and a string (derivative)')
   assert(!(evidenceBody.required ?? []).includes('derivativeId') === false, 'derivativeId is always present')
   const enumOf = schema => [...(schema.enum ?? [])].sort()
-  assert.deepEqual(enumOf(evidenceBody.properties.status), ['available', 'unavailable'])
+  assert.deepEqual(enumOf(evidenceBody.properties.status), ['available', 'unavailable', 'unverified'])
   assert.deepEqual(enumOf(evidenceBody.properties.kind), ['derivative', 'original'])
   assert(!('content' in evidenceBody.properties) && !('path' in evidenceBody.properties))
   assert(!('content' in evidenceRedacted.properties) && !('path' in evidenceRedacted.properties))
@@ -1274,6 +1277,33 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   assert.deepEqual(enumOf(revoked.properties.state), ['revoked'])
   assert.deepEqual(enumOf(revoked.properties.status), ['unavailable'])
   assert(operations.get('GET /apps/librefinance/api/evidence/v1/spaces/{spaceId}/evidence/{evidenceId}/download').responses['409'])
+  // A confirm result is two shapes: linked (evidence is a full or redacted reference object, no
+  // error member) and refused (a string error code, no evidence member). Neither shape declares a
+  // null-only member: the extractor renders such a member as an untyped {nullable:true}, which
+  // validates any value including a string.
+  const confirmItems = body('POST /apps/librefinance/api/evidence/v1/spaces/{spaceId}/evidence/confirm')
+    .properties.results.items
+  const confirmShapes = confirmItems.anyOf ?? confirmItems.oneOf
+  assert(Array.isArray(confirmShapes) && confirmShapes.length === 2, 'confirm result has linked and refused shapes')
+  const confirmLinked = confirmShapes.find(v => enumOf(v.properties?.result).includes('linked'))
+  const confirmRefused = confirmShapes.find(v => enumOf(v.properties?.result).includes('refused'))
+  assert(confirmLinked && confirmRefused, 'confirm linked and refused shapes are declared')
+  const untyped = schema => !schema.type && !schema.$ref && !schema.anyOf && !schema.oneOf && !schema.allOf
+  for (const shape of [confirmLinked, confirmRefused]) {
+    for (const [field, schema] of Object.entries(shape.properties)) {
+      assert(!untyped(schema), 'confirm result member ' + field + ' is typed (no bare nullable)')
+    }
+  }
+  const linkedEvidence = confirmLinked.properties.evidence
+  assert(Array.isArray(linkedEvidence.anyOf) && !linkedEvidence.nullable
+    && linkedEvidence.anyOf.length === 2
+    && linkedEvidence.anyOf.every(v => v.type === 'object' && v.properties?.evidenceId && !v.nullable),
+  'linked evidence is exactly the full or redacted reference object')
+  assert(!('error' in confirmLinked.properties), 'linked results declare no error member')
+  assert(!('evidence' in confirmRefused.properties), 'refused results declare no evidence member')
+  assert.equal(confirmRefused.properties.error.type, 'string', 'refused error is a string code')
+  assert((confirmLinked.required ?? []).includes('evidence') && (confirmRefused.required ?? []).includes('error'),
+    'confirm shapes require their own member')
   // Native source contract checks replace the retired legacy-schema assertions.
   const evidencePath = '/apps/librefinance/api/evidence/v1/spaces/{spaceId}/evidence'
   const nativeLink = operations.get('POST ' + evidencePath)

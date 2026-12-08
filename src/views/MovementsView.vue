@@ -27,6 +27,7 @@ import CashPaymentDialog from '../components/CashPaymentDialog.vue'
 import StatementImportPreview from '../components/StatementImportPreview.vue'
 import { useStatementImportPreview } from '../composables/useStatementImportPreview.js'
 import CustomFieldsPanel from '../components/CustomFieldsPanel.vue'
+import EvidenceLinkPanel from '../components/EvidenceLinkPanel.vue'
 import { financeApi, financeError } from '../services/api.js'
 import { formatLedgerDate } from '../date.js'
 
@@ -347,6 +348,30 @@ function canPreviewRecurrence(row) {
     && Number.isSafeInteger(row.obligationId) && row.obligationId > 0
     && row.invoiceId === null && row.paidMinor === 0
 }
+
+// Evidence links use an explicit stable record identity (feed source and ID),
+// never a description or file name. The server enforces every capability.
+const evidenceRow = ref(null)
+const evidenceBusy = ref(false)
+const evidenceSubjectId = computed(() => evidenceRow.value
+  ? String(evidenceRow.value.source) + ':' + String(evidenceRow.value.sourceId) : '')
+// Revoking evidence is a manager/owner capability; operators may only read and link.
+const canRevokeEvidence = computed(() => {
+  const space = (w.spaces?.value || []).find(item => String(item.id) === String(w.activeId.value))
+  return ['owner', 'manager'].includes(space?.role)
+})
+// Inspecting saved evidence is separate from linking it (auditors may read); the server
+// enforces both capabilities, and the panel only offers the picker when linking is allowed.
+function canOpenEvidence(row) {
+  return /^[A-Za-z0-9][A-Za-z0-9_.-]{0,40}$/.test(String(row.source))
+    && /^[A-Za-z0-9][A-Za-z0-9_.-]{0,40}$/.test(String(row.sourceId))
+}
+function openEvidence(row) {
+  if (canOpenEvidence(row)) evidenceRow.value = row
+}
+// A workspace change closes the dialog and drops every selection and token.
+watch(() => w.activeId.value, () => { evidenceRow.value = null; evidenceBusy.value = false })
+watch(evidenceRow, value => { if (!value) evidenceBusy.value = false })
 
 const recurrenceRow = ref(null)
 const recurrenceLoading = ref(false)
@@ -836,6 +861,10 @@ const currency = row => w.money(row.amountMinor, row)
               <NcButton v-if="row.state==='pending' && canReviewBank && w.writable.value"
                 variant="tertiary" size="small"
                 @click="reviewStatement(row)">{{ t('librefinance', 'Review') }}</NcButton>
+              <NcButton v-if="canOpenEvidence(row)" variant="tertiary" size="small"
+                data-testid="evidence-open" @click="openEvidence(row)">
+                {{ t('librefinance', 'Evidence files') }}
+              </NcButton>
               <span v-if="row.state==='posted'" class="lf-muted">{{ t('librefinance', 'Recorded movement') }}</span>
             </td>
           </tr>
@@ -935,6 +964,16 @@ const currency = row => w.money(row.amountMinor, row)
           </NcButton>
         </div>
       </form>
+    </NcDialog>
+
+    <NcDialog :open="Boolean(evidenceRow)" size="large" content-classes="lf-finance-dialog-content"
+      :name="t('librefinance', 'Evidence files')" :close-on-click-outside="!evidenceBusy"
+      @update:open="!$event && !evidenceBusy && (evidenceRow = null)">
+      <EvidenceLinkPanel v-if="evidenceRow" :key="w.activeId.value + ':' + evidenceSubjectId"
+        @update:busy="evidenceBusy = $event"
+        :space-id="Number(w.activeId.value)" subject-type="movement"
+        :subject-id="evidenceSubjectId" :subject-label="evidenceRow.description"
+        :can-link="w.writable.value" :can-revoke="canRevokeEvidence" />
     </NcDialog>
 
     <NcDialog :open="Boolean(recurrenceRow)" size="normal" content-classes="lf-finance-dialog-content"

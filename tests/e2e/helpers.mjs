@@ -199,3 +199,92 @@ export async function openFinanceAction(page, action) {
   await expect(create).toBeVisible()
   await create.click()
 }
+
+// ---- Synthetic Nextcloud Files helpers (evidence journeys) ----
+// Every file uses synthetic bytes and a unique name; callers delete them.
+
+function davPath(user, name) {
+  return '/remote.php/dav/files/' + encodeURIComponent(user) + '/'
+    + name.split('/').map(encodeURIComponent).join('/')
+}
+
+async function requestToken(page) {
+  return page.evaluate(() => OC.requestToken)
+}
+
+/** Numeric native file ID (oc:fileid) of a path in the signed-in user's Files. */
+export async function syntheticFileId(page, name) {
+  const { user } = labIdentity()
+  const response = await page.request.fetch(davPath(user, name), {
+    method: 'PROPFIND',
+    headers: { requesttoken: await requestToken(page), Depth: '0', 'Content-Type': 'application/xml' },
+    data: '<?xml version="1.0"?><d:propfind xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns"><d:prop><oc:fileid/></d:prop></d:propfind>',
+  })
+  expect(response.status(), 'PROPFIND ' + name).toBe(207)
+  const match = /<oc:fileid>(\d+)<\/oc:fileid>/.exec(await response.text())
+  if (!match) throw new Error('Synthetic file has no native file ID')
+  return Number(match[1])
+}
+
+/** Create or replace a synthetic file; returns its native file ID. */
+export async function putSyntheticFile(page, name, content) {
+  const { user } = labIdentity()
+  const response = await page.request.fetch(davPath(user, name), {
+    method: 'PUT', data: content, headers: { requesttoken: await requestToken(page) },
+  })
+  expect([201, 204], 'PUT ' + name).toContain(response.status())
+  return syntheticFileId(page, name)
+}
+
+export async function makeSyntheticFolder(page, name) {
+  const { user } = labIdentity()
+  const response = await page.request.fetch(davPath(user, name), {
+    method: 'MKCOL', headers: { requesttoken: await requestToken(page) },
+  })
+  expect([201, 405], 'MKCOL ' + name).toContain(response.status())
+}
+
+export async function deleteSyntheticFile(page, name) {
+  const { user } = labIdentity()
+  // 423 is a transient native lock (e.g. a request still reading the file after the client
+  // dropped it); retry briefly, but any other unexpected status still fails.
+  let response
+  for (let attempt = 0; attempt < 8; attempt++) {
+    response = await page.request.fetch(davPath(user, name), {
+      method: 'DELETE', headers: { requesttoken: await requestToken(page) },
+    })
+    if (response.status() !== 423) break
+    await page.waitForTimeout(500 * (attempt + 1))
+  }
+  expect([204, 404], 'DELETE ' + name).toContain(response.status())
+}
+
+/** Share a synthetic file read-only with another synthetic user; returns the share ID. */
+export async function shareSyntheticFile(page, name, uid) {
+  const response = await page.request.fetch('/ocs/v2.php/apps/files_sharing/api/v1/shares?format=json', {
+    method: 'POST',
+    headers: { requesttoken: await requestToken(page), 'OCS-APIRequest': 'true', Accept: 'application/json' },
+    form: { path: '/' + name, shareType: '0', shareWith: uid, permissions: '1' },
+  })
+  expect(response.status(), 'share ' + name).toBe(200)
+  return String((await response.json()).ocs.data.id)
+}
+
+export async function unshareSyntheticFile(page, shareId) {
+  const response = await page.request.fetch(
+    '/ocs/v2.php/apps/files_sharing/api/v1/shares/' + encodeURIComponent(shareId) + '?format=json', {
+      method: 'DELETE',
+      headers: { requesttoken: await requestToken(page), 'OCS-APIRequest': 'true', Accept: 'application/json' },
+    })
+  expect([200, 404]).toContain(response.status())
+}
+
+/** Authenticated API context for a second synthetic user (basic auth, no UI session). */
+export async function userApiContext(playwright, page, uid) {
+  const { password } = labIdentity()
+  return playwright.request.newContext({
+    baseURL: new URL(page.url()).origin,
+    httpCredentials: { username: uid, password, send: 'always' },
+    extraHTTPHeaders: { 'OCS-APIRequest': 'true', Accept: 'application/json' },
+  })
+}

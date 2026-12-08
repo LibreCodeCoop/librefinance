@@ -2994,13 +2994,311 @@
                         "type": "string",
                         "enum": [
                             "available",
-                            "unavailable"
+                            "unavailable",
+                            "unverified"
                         ]
                     },
                     "createdBy": {
                         "type": "string"
                     },
                     "createdAt": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                }
+            },
+            "EvidenceConfirm": {
+                "type": "object",
+                "required": [
+                    "contractVersion",
+                    "spaceId",
+                    "results"
+                ],
+                "properties": {
+                    "contractVersion": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "spaceId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "results": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/EvidenceConfirmResult"
+                        }
+                    }
+                }
+            },
+            "EvidenceConfirmItem": {
+                "type": "object",
+                "required": [
+                    "fileId",
+                    "subjectType",
+                    "subjectId",
+                    "expectedRevision"
+                ],
+                "properties": {
+                    "fileId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "subjectType": {
+                        "type": "string"
+                    },
+                    "subjectId": {
+                        "type": "string"
+                    },
+                    "expectedRevision": {
+                        "type": "string"
+                    }
+                }
+            },
+            "EvidenceConfirmLinked": {
+                "type": "object",
+                "required": [
+                    "fileId",
+                    "subjectType",
+                    "subjectId",
+                    "result",
+                    "evidence"
+                ],
+                "properties": {
+                    "fileId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "subjectType": {
+                        "type": "string"
+                    },
+                    "subjectId": {
+                        "type": "string"
+                    },
+                    "result": {
+                        "type": "string",
+                        "enum": [
+                            "linked"
+                        ]
+                    },
+                    "evidence": {
+                        "anyOf": [
+                            {
+                                "$ref": "#/components/schemas/Evidence"
+                            },
+                            {
+                                "$ref": "#/components/schemas/EvidenceRedacted"
+                            }
+                        ]
+                    }
+                }
+            },
+            "EvidenceConfirmRefused": {
+                "type": "object",
+                "required": [
+                    "fileId",
+                    "subjectType",
+                    "subjectId",
+                    "result",
+                    "error"
+                ],
+                "properties": {
+                    "fileId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "subjectType": {
+                        "type": "string"
+                    },
+                    "subjectId": {
+                        "type": "string"
+                    },
+                    "result": {
+                        "type": "string",
+                        "enum": [
+                            "refused"
+                        ]
+                    },
+                    "error": {
+                        "type": "string"
+                    }
+                }
+            },
+            "EvidenceConfirmResult": {
+                "anyOf": [
+                    {
+                        "$ref": "#/components/schemas/EvidenceConfirmLinked"
+                    },
+                    {
+                        "$ref": "#/components/schemas/EvidenceConfirmRefused"
+                    }
+                ]
+            },
+            "EvidenceList": {
+                "type": "object",
+                "required": [
+                    "contractVersion",
+                    "spaceId",
+                    "evidence",
+                    "hasMore",
+                    "nextCursor"
+                ],
+                "properties": {
+                    "contractVersion": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "spaceId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "evidence": {
+                        "type": "array",
+                        "items": {
+                            "anyOf": [
+                                {
+                                    "$ref": "#/components/schemas/Evidence"
+                                },
+                                {
+                                    "$ref": "#/components/schemas/EvidenceRedacted"
+                                }
+                            ]
+                        }
+                    },
+                    "hasMore": {
+                        "type": "boolean"
+                    },
+                    "nextCursor": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    }
+                }
+            },
+            "EvidencePreview": {
+                "type": "object",
+                "required": [
+                    "contractVersion",
+                    "spaceId",
+                    "workspaceRevision",
+                    "summary",
+                    "entries"
+                ],
+                "properties": {
+                    "contractVersion": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "spaceId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "workspaceRevision": {
+                        "type": "string"
+                    },
+                    "summary": {
+                        "$ref": "#/components/schemas/EvidencePreviewSummary"
+                    },
+                    "entries": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/EvidencePreviewEntry"
+                        }
+                    }
+                }
+            },
+            "EvidencePreviewEntry": {
+                "type": "object",
+                "required": [
+                    "index",
+                    "fileId",
+                    "subjectType",
+                    "subjectId",
+                    "status",
+                    "versionId",
+                    "sha256",
+                    "expectedRevision"
+                ],
+                "properties": {
+                    "index": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "fileId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "subjectType": {
+                        "type": "string"
+                    },
+                    "subjectId": {
+                        "type": "string"
+                    },
+                    "status": {
+                        "type": "string",
+                        "enum": [
+                            "ok",
+                            "missing",
+                            "ambiguous",
+                            "unavailable"
+                        ]
+                    },
+                    "versionId": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "sha256": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "expectedRevision": {
+                        "type": "string",
+                        "nullable": true
+                    }
+                }
+            },
+            "EvidencePreviewItem": {
+                "type": "object",
+                "required": [
+                    "fileId",
+                    "subjectType",
+                    "subjectId"
+                ],
+                "properties": {
+                    "fileId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "subjectType": {
+                        "type": "string"
+                    },
+                    "subjectId": {
+                        "type": "string"
+                    }
+                }
+            },
+            "EvidencePreviewSummary": {
+                "type": "object",
+                "required": [
+                    "ok",
+                    "missing",
+                    "ambiguous",
+                    "unavailable"
+                ],
+                "properties": {
+                    "ok": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "missing": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "ambiguous": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "unavailable": {
                         "type": "integer",
                         "format": "int64"
                     }
@@ -17587,6 +17885,467 @@
                     },
                     "422": {
                         "description": "Invalid reference or file too large",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "get": {
+                "operationId": "evidence-index",
+                "summary": "List the evidence references of one explicit subject",
+                "tags": [
+                    "evidence"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "subjectType",
+                        "in": "query",
+                        "description": "Subject type (required, with subjectId)",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "subjectId",
+                        "in": "query",
+                        "description": "Subject identifier (required, with subjectType)",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "description": "Page size, 1 to 50 (default 50)",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
+                            "nullable": true,
+                            "default": null,
+                            "minimum": 1,
+                            "maximum": 50
+                        }
+                    },
+                    {
+                        "name": "beforeId",
+                        "in": "query",
+                        "description": "Cursor: the nextCursor of the previous page; the list is newest first",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
+                            "nullable": true,
+                            "default": null
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "One page (at most 50, newest first) of the subject's references with hasMore and nextCursor; each entry is the stored metadata only with native access to the file and an active reference (status unverified: no content is hashed here, use the single read for the exact status), otherwise the redacted core; never content",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/EvidenceList"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required; for JSON clients an unauthenticated request is rejected by the Nextcloud security middleware before the action runs, with the framework's JSON `message` rather than the LibreFinanceError `error` field. An unauthenticated HTML client (Accept: text/html) is redirected to login instead",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "anyOf": [
+                                                {
+                                                    "$ref": "#/components/schemas/FrameworkMessage"
+                                                },
+                                                {
+                                                    "$ref": "#/components/schemas/Error"
+                                                }
+                                            ]
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability evidence.read denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/FrameworkMessage"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid request or missing subject",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/evidence/v1/spaces/{spaceId}/evidence/preview": {
+            "post": {
+                "operationId": "evidence-preview",
+                "summary": "Preview a bulk link of explicit file IDs without writing anything",
+                "tags": [
+                    "evidence"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "items"
+                                ],
+                                "properties": {
+                                    "items": {
+                                        "type": "array",
+                                        "description": "One to 50 explicit pairs of a Nextcloud file ID and a subject; matching never uses file names",
+                                        "items": {
+                                            "$ref": "#/components/schemas/EvidencePreviewItem"
+                                        },
+                                        "minItems": 1
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Each entry is ok, missing, ambiguous or unavailable, with the expected-revision token (version and SHA-256) of an ok entry and the workspace revision; no file name, path or content is ever returned",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/EvidencePreview"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required; for JSON clients an unauthenticated request is rejected by the Nextcloud security middleware before the action runs, with the framework's JSON `message` rather than the LibreFinanceError `error` field. An unauthenticated HTML client (Accept: text/html) is redirected to login instead",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "anyOf": [
+                                                {
+                                                    "$ref": "#/components/schemas/FrameworkMessage"
+                                                },
+                                                {
+                                                    "$ref": "#/components/schemas/Error"
+                                                }
+                                            ]
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability evidence.link denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/FrameworkMessage"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid request",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/evidence/v1/spaces/{spaceId}/evidence/confirm": {
+            "post": {
+                "operationId": "evidence-confirm",
+                "summary": "Confirm the exact accepted links of a previewed bulk request",
+                "tags": [
+                    "evidence"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "workspaceRevision",
+                                    "items"
+                                ],
+                                "properties": {
+                                    "workspaceRevision": {
+                                        "type": "string",
+                                        "description": "Workspace revision returned by the preview"
+                                    },
+                                    "items": {
+                                        "type": "array",
+                                        "description": "One to 50 accepted pairs with the expected-revision token of the preview",
+                                        "items": {
+                                            "$ref": "#/components/schemas/EvidenceConfirmItem"
+                                        },
+                                        "minItems": 1
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Per-item result; each accepted pair is reported as linked or refused (for example evidence_link_failed); links committed earlier in the batch stay committed, and an exact replay returns linked without a second write only while it still passes the current preflight (a file changed since the first confirmation gives 409 evidence_stale_revision; list the saved references to learn whether a lost first response committed)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/EvidenceConfirm"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required; for JSON clients an unauthenticated request is rejected by the Nextcloud security middleware before the action runs, with the framework's JSON `message` rather than the LibreFinanceError `error` field. An unauthenticated HTML client (Accept: text/html) is redirected to login instead",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "anyOf": [
+                                                {
+                                                    "$ref": "#/components/schemas/FrameworkMessage"
+                                                },
+                                                {
+                                                    "$ref": "#/components/schemas/Error"
+                                                }
+                                            ]
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability evidence.link denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/FrameworkMessage"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace or a file not found or not readable; nothing was linked",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Stale workspace revision or changed file version (evidence_stale_workspace, evidence_stale_revision), including a change detected before the first write; nothing was linked",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid request or ambiguous selection",
                         "content": {
                             "application/json": {
                                 "schema": {

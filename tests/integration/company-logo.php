@@ -706,6 +706,17 @@ $viewDownload=$t->requestImage($b,$ev1Url.'/download');
 $t->record('view-only share does not release bytes',$viewDownload['code']===409&&json_decode($viewDownload['body'],true)===['error'=>'evidence_unavailable']&&!str_contains($viewDownload['body'],$bytes1),'HTTP '.$viewDownload['code']);
 $t->check('view-only share keeps evidence unavailable and redacted',$b,'GET',$ev1Url,null,200,
     static fn(array $v):bool=>$v['status']==='unavailable'&&$redacted($v));
+// The subject list gives a view-only-only actor the same redacted core as read() (no file identity).
+$t->check('view-only share list discloses only the redacted core',$b,'GET',
+    $evApi.'?subjectType='.rawurlencode((string)$ev1['subjectType']).'&subjectId='.rawurlencode((string)$ev1['subjectId']),null,200,
+    static function(array $v) use ($ev1,$redacted):bool{
+        foreach($v['evidence']??[] as $entry){
+            if(($entry['evidenceId']??null)===$ev1['evidenceId']){
+                return $redacted($entry)&&!isset($entry['fileId'],$entry['versionId'],$entry['sha256']);
+            }
+        }
+        return false;
+    });
 $t->record('view-only share revoked',$t->unshare($a,$viewShare['id'])===200,'unshare');
 // Alternate download grant: B holds a view-only direct share of the file AND a downloadable share
 // of the folder that contains it. The folder share is the only effective download grant, and it
@@ -1090,6 +1101,279 @@ $t->check('earlier-mtime evidence stays available on read',$a,'GET',$evApi.'/'.$
     static fn(array $v):bool=>$v['status']==='available');
 $earlier=$t->requestImage($a,$evApi.'/'.$ev5['evidenceId'].'/download');
 $t->record('earlier-mtime evidence downloads exact bytes',$earlier['code']===200&&$earlier['body']===$bytes5,'HTTP '.$earlier['code']);
+// ---- Bulk preview and confirm (issue #201): stateless preview, revalidating confirm ----
+$prevApi=$evApi.'/preview';
+$confApi=$evApi.'/confirm';
+$bulkSubject='bulk-'.$tag;
+// Persisted references of a subject, counted through the authorized subject-scoped list (this
+// suite is HTTP-only: it has no Nextcloud runtime to reach the database). The list includes
+// active and revoked references of that workspace and subject, so any new row is counted.
+$evCount=static function(string $subject) use ($t,$a,$evApi):int{
+    $v=$t->check('count persisted references of '.$subject,$a,'GET',
+        $evApi.'?subjectType=commercial.invoice&subjectId='.rawurlencode($subject),null,200,
+        static fn(array $r):bool=>is_array($r['evidence']??null));
+    return count($v['evidence']);
+};
+$countStart=$evCount($bulkSubject);
+$t->record('the bulk subject starts with no persisted reference',$countStart===0,'count '.$countStart);
+$noNames=static fn(string $json):bool=>!str_contains($json,$fileName)&&!str_contains($json,$bytes5)
+    &&!str_contains($json,'"name"')&&!str_contains($json,'"path"')&&!str_contains($json,'"content"');
+$prev=$t->check('preview classifies an exact explicit file ID as ok',$a,'POST',$prevApi,
+    ['items'=>[['fileId'=>$oldFileId,'subjectType'=>'commercial.invoice','subjectId'=>$bulkSubject],
+        ['fileId'=>$oldFileId+9000000,'subjectType'=>'commercial.invoice','subjectId'=>'missing-'.$tag]]],200,
+    static fn(array $v):bool=>$v['summary']===['ok'=>1,'missing'=>1,'ambiguous'=>0,'unavailable'=>0]
+        &&$v['entries'][0]['status']==='ok'&&$v['entries'][0]['sha256']===hash('sha256',$bytes5)
+        &&$v['entries'][0]['expectedRevision']===$v['entries'][0]['versionId'].':'.$v['entries'][0]['sha256']
+        &&$v['entries'][1]['status']==='missing'&&$v['entries'][1]['expectedRevision']===null
+        &&is_string($v['workspaceRevision'])&&(int)$v['spaceId']===$evId&&$noNames(json_encode($v)));
+$t->check('preview never resolves an ambiguous repeated file ID',$a,'POST',$prevApi,
+    ['items'=>[['fileId'=>$oldFileId,'subjectType'=>'commercial.invoice','subjectId'=>'amb-a-'.$tag],
+        ['fileId'=>$oldFileId,'subjectType'=>'commercial.invoice','subjectId'=>'amb-b-'.$tag]]],200,
+    static fn(array $v):bool=>$v['summary']['ambiguous']===2&&$v['summary']['ok']===0
+        &&$v['entries'][0]['sha256']===null&&$v['entries'][1]['expectedRevision']===null);
+$t->record('preview persisted nothing for the bulk subject',$evCount($bulkSubject)===0,'count '.$evCount($bulkSubject));
+$t->check('preview writes nothing: the bulk subject has no reference yet',$a,'GET',
+    $evApi.'/'.$ev5['evidenceId'].'?subjectType=commercial.invoice&subjectId='.$bulkSubject,null,200,
+    static fn(array $v):bool=>$v['status']==='unavailable');
+$bPrev=$t->check('operator without native file access previews the file as missing',$b,'POST',$prevApi,
+    ['items'=>[['fileId'=>$oldFileId,'subjectType'=>'commercial.invoice','subjectId'=>$bulkSubject]]],200,
+    static fn(array $v):bool=>$v['summary']['missing']===1&&$v['entries'][0]['versionId']===null
+        &&$v['entries'][0]['sha256']===null&&$noNames(json_encode($v)));
+$t->check('a non-member of another workspace cannot preview there',$b,'POST',$otherApi.'/preview',
+    ['items'=>[['fileId'=>$oldFileId,'subjectType'=>'commercial.invoice','subjectId'=>$bulkSubject]]],404,
+    static fn(array $v):bool=>($v['error']??null)==='space_not_found');
+$t->check('preview rejects an empty list',$a,'POST',$prevApi,['items'=>[]],422,
+    static fn(array $v):bool=>($v['error']??null)==='invalid_evidence_reference');
+$t->check('preview rejects an unknown member',$a,'POST',$prevApi,
+    ['items'=>[['fileId'=>$oldFileId,'subjectType'=>'commercial.invoice','subjectId'=>$bulkSubject,'name'=>'x']]],422,
+    static fn(array $v):bool=>($v['error']??null)==='invalid_evidence_reference');
+$t->check('preview rejects a non-positive file ID',$a,'POST',$prevApi,
+    ['items'=>[['fileId'=>0,'subjectType'=>'commercial.invoice','subjectId'=>$bulkSubject]]],422);
+$t->check('malformed workspace cannot preview',$a,'POST','/evidence/v1/spaces/'.$evId.'abc/evidence/preview',
+    ['items'=>[['fileId'=>$oldFileId,'subjectType'=>'commercial.invoice','subjectId'=>$bulkSubject]]],404,
+    static fn(array $v):bool=>($v['error']??null)==='space_not_found');
+// An object-valued items member plus a NUL-prefixed sibling key must be refused like the plain object.
+$nulItem='{"fileId":'.$oldFileId.',"subjectType":"commercial.invoice","subjectId":'.json_encode((string)$bulkSubject).'}';
+foreach (['preview'=>$prevApi,'confirm'=>$confApi] as $nulName=>$nulUrl) {
+    // confirm requires a string workspaceRevision before the items are read, so it is supplied
+    // here to reach the items-shape refusal (not the missing-revision invalid_request).
+    $nulBody='{"workspaceRevision":'.json_encode((string)$prev['workspaceRevision'])
+        .',"items":{"0":'.$nulItem.'},"\u0000k":1}';
+    $nulRes=$t->requestWithContentType($a,'POST',$nulUrl,$nulBody,'application/json');
+    $t->record($nulName.' refuses an object-valued items with a NUL sibling key',$nulRes['code']===422
+        &&($nulRes['body']['error']??null)==='invalid_evidence_reference','HTTP '.$nulRes['code'],$nulRes['body']);
+}
+$entry=$prev['entries'][0];
+// Bulk preview and confirm are JSON-only: form-encoded input cannot carry an exact integer fileId.
+$formItems='items%5B0%5D%5BfileId%5D='.$oldFileId.'&items%5B0%5D%5BsubjectType%5D=commercial.invoice'
+    .'&items%5B0%5D%5BsubjectId%5D='.rawurlencode((string)$bulkSubject);
+$formPrev=$t->requestWithContentType($a,'POST',$prevApi,$formItems,'application/x-www-form-urlencoded');
+$t->record('form-encoded preview is refused',$formPrev['code']===422
+    &&($formPrev['body']['error']??null)==='invalid_evidence_reference','HTTP '.$formPrev['code'],$formPrev['body']);
+$formConf=$t->requestWithContentType($a,'POST',$confApi,
+    'workspaceRevision='.rawurlencode((string)$prev['workspaceRevision']).'&'.$formItems,
+    'application/x-www-form-urlencoded');
+$t->record('form-encoded confirm is refused and writes nothing',$formConf['code']===422
+    &&($formConf['body']['error']??null)==='invalid_evidence_reference','HTTP '.$formConf['code'],$formConf['body']);
+// The unsupported media type is refused before the revision comparison: a stale revision gives the same code.
+$formStale=$t->requestWithContentType($a,'POST',$confApi,'workspaceRevision=wstale&'.$formItems,
+    'application/x-www-form-urlencoded');
+$t->record('form-encoded confirm with a stale revision gets the same refusal',$formStale['code']===422
+    &&($formStale['body']['error']??null)==='invalid_evidence_reference','HTTP '.$formStale['code'],$formStale['body']);
+$confirmItem=['fileId'=>$oldFileId,'subjectType'=>'commercial.invoice','subjectId'=>$bulkSubject,
+    'expectedRevision'=>$entry['expectedRevision']];
+$t->check('confirm refuses a stale workspace revision and writes nothing',$a,'POST',$confApi,
+    ['workspaceRevision'=>'wstale','items'=>[$confirmItem]],409,
+    static fn(array $v):bool=>($v['error']??null)==='evidence_stale_workspace');
+$t->check('confirm refuses a changed expected revision and writes nothing',$a,'POST',$confApi,
+    ['workspaceRevision'=>$prev['workspaceRevision'],
+        'items'=>[['expectedRevision'=>$entry['versionId'].':'.str_repeat('0',64)]+$confirmItem]],409,
+    static fn(array $v):bool=>($v['error']??null)==='evidence_stale_revision');
+// The workspace token is scoped to the caller's role: B must present the token of B's own preview.
+$t->check('a token issued to another actor is a stale workspace scope for B',$b,'POST',$confApi,
+    ['workspaceRevision'=>$prev['workspaceRevision'],'items'=>[$confirmItem]],409,
+    static fn(array $v):bool=>($v['error']??null)==='evidence_stale_workspace');
+$t->check('confirm refuses an unreadable file',$b,'POST',$confApi,
+    ['workspaceRevision'=>$bPrev['workspaceRevision'],'items'=>[$confirmItem]],404,
+    static fn(array $v):bool=>($v['error']??null)==='file_not_found');
+$t->check('confirm refuses a repeated file ID',$a,'POST',$confApi,
+    ['workspaceRevision'=>$prev['workspaceRevision'],'items'=>[$confirmItem,$confirmItem]],422,
+    static fn(array $v):bool=>($v['error']??null)==='evidence_ambiguous_selection');
+$t->check('confirm requires the expected revision token',$a,'POST',$confApi,
+    ['workspaceRevision'=>$prev['workspaceRevision'],'items'=>[array_diff_key($confirmItem,['expectedRevision'=>1])]],422);
+$t->record('refused confirmations persisted nothing for the bulk subject',$evCount($bulkSubject)===0,'count '.$evCount($bulkSubject));
+// Exact integral JSON file IDs (7.0, 7e0) are the integer they denote; inexact or non-integral
+// literals are rejected and nothing is linked for a rejected batch.
+$rawItems=static fn(string $literal,string $extra=''):string=>'{'.$extra.'"items":[{"fileId":'.$literal
+    .',"subjectType":"commercial.invoice","subjectId":"'.$bulkSubject.'"}]}';
+$floatOk=$t->requestWithContentType($a,'POST',$prevApi,$rawItems($oldFileId.'.0'),'application/json');
+$t->record('preview accepts an exact integral literal like an integer',
+    $floatOk['code']===200&&($floatOk['body']['entries'][0]['status']??'')==='ok'
+        &&($floatOk['body']['entries'][0]['fileId']??0)===$oldFileId,'HTTP '.$floatOk['code']);
+$expOk=$t->requestWithContentType($a,'POST',$prevApi,$rawItems($oldFileId.'e0'),'application/json');
+$t->record('preview accepts an exponent form of the exact ID',
+    $expOk['code']===200&&($expOk['body']['entries'][0]['fileId']??0)===$oldFileId,'HTTP '.$expOk['code']);
+foreach(['7.5','7.00000000000000001','1e400','0.0'] as $badLiteral){
+    $badFloat=$t->requestWithContentType($a,'POST',$prevApi,$rawItems($badLiteral),'application/json');
+    $t->record('preview rejects the inexact literal '.$badLiteral,
+        $badFloat['code']===422&&($badFloat['body']['error']??'')==='invalid_evidence_reference','HTTP '.$badFloat['code']);
+}
+$floatConfirm=$t->requestWithContentType($a,'POST',$confApi,
+    '{"workspaceRevision":"'.$prev['workspaceRevision'].'","items":[{"fileId":7.5,"subjectType":"commercial.invoice","subjectId":"'
+    .$bulkSubject.'","expectedRevision":"'.$entry['expectedRevision'].'"}]}','application/json');
+$t->record('confirm rejects a non-integral file ID literal',
+    $floatConfirm['code']===422&&($floatConfirm['body']['error']??'')==='invalid_evidence_reference','HTTP '.$floatConfirm['code']);
+// The contract is a JSON array: an object member is refused, the same item in an array still previews.
+$objItems=$t->requestWithContentType($a,'POST',$prevApi,
+    '{"items":{"0":{"fileId":'.$oldFileId.',"subjectType":"commercial.invoice","subjectId":"'.$bulkSubject.'"}}}','application/json');
+$t->record('preview rejects an object items member',
+    $objItems['code']===422&&($objItems['body']['error']??'')==='invalid_evidence_reference','HTTP '.$objItems['code']);
+$objConfirm=$t->requestWithContentType($a,'POST',$confApi,
+    '{"workspaceRevision":"'.$prev['workspaceRevision'].'","items":{"0":{"fileId":'.$oldFileId
+    .',"subjectType":"commercial.invoice","subjectId":"'.$bulkSubject.'","expectedRevision":"'.$entry['expectedRevision'].'"}}}','application/json');
+$t->record('confirm rejects an object items member',
+    $objConfirm['code']===422&&($objConfirm['body']['error']??'')==='invalid_evidence_reference','HTTP '.$objConfirm['code']);
+$t->record('rejected batches persisted nothing',$evCount($bulkSubject)===0,'count '.$evCount($bulkSubject));
+$t->check('nothing was linked by the refused confirmations',$a,'GET',
+    $evApi.'/'.$ev5['evidenceId'].'?subjectType=commercial.invoice&subjectId='.$bulkSubject,null,200,
+    static fn(array $v):bool=>$v['status']==='unavailable');
+$t->check('confirm links exactly the accepted pair through link()',$a,'POST',$confApi,
+    ['workspaceRevision'=>$prev['workspaceRevision'],'items'=>[$confirmItem]],200,
+    static fn(array $v):bool=>count($v['results'])===1&&$v['results'][0]['result']==='linked'
+        &&$v['results'][0]['evidence']['sha256']===hash('sha256',$bytes5)
+        &&$v['results'][0]['evidence']['subjectId']===$bulkSubject
+        &&$v['results'][0]['evidence']['versionId']===$entry['versionId']);
+$t->record('the accepted confirm persisted exactly one reference',$evCount($bulkSubject)===1,'count '.$evCount($bulkSubject));
+// A retried identical confirm is idempotent: the committed reference is returned, never duplicated.
+$retry=$t->check('retrying the identical confirm links nothing twice',$a,'POST',$confApi,
+    ['workspaceRevision'=>$prev['workspaceRevision'],'items'=>[$confirmItem]],200,
+    static fn(array $v):bool=>count($v['results'])===1&&$v['results'][0]['result']==='linked'
+        &&$v['results'][0]['evidence']['sha256']===hash('sha256',$bytes5));
+$t->record('the retry kept a single active reference',$evCount($bulkSubject)===1,'count '.$evCount($bulkSubject));
+// The replay is a committed-read idempotency: the same reference ID comes back, never a second
+// active original and never a refusal for a pair that is already committed.
+$replayList=$t->check('the replayed confirm returns the committed reference ID',$a,'GET',
+    $evApi.'?subjectType=commercial.invoice&subjectId='.rawurlencode($bulkSubject),null,200,
+    static fn(array $v):bool=>count($v['evidence'])===1);
+$t->record('the retry returned the same reference ID as the committed original',
+    ($retry['results'][0]['evidence']['evidenceId']??null)===($replayList['evidence'][0]['evidenceId']??0),
+    'retry '.json_encode($retry['results'][0]['evidence']['evidenceId']??null));
+// A different subject for the same approved file still creates its own link.
+$otherSubject='bulk-other-'.$tag;
+$t->check('a different subject still links the approved file',$a,'POST',$confApi,
+    ['workspaceRevision'=>$prev['workspaceRevision'],'items'=>[['subjectId'=>$otherSubject]+$confirmItem]],200,
+    static fn(array $v):bool=>$v['results'][0]['result']==='linked');
+$t->record('the other subject has its own single reference',$evCount($otherSubject)===1,'count '.$evCount($otherSubject));
+// The subject-scoped list returns only the references of that workspace and subject.
+$listed=$t->check('list returns only the references of the subject',$a,'GET',
+    $evApi.'?subjectType=commercial.invoice&subjectId='.$bulkSubject,null,200,
+    static fn(array $v):bool=>count($v['evidence'])===1&&$v['evidence'][0]['subjectId']===$bulkSubject
+        &&$v['evidence'][0]['sha256']===hash('sha256',$bytes5));
+$t->check('list requires both subject filters',$a,'GET',$evApi.'?subjectType=commercial.invoice',null,422);
+$t->check('list is not available across workspaces',$b,'GET',
+    $otherApi.'?subjectType=commercial.invoice&subjectId='.$bulkSubject,null,404);
+$t->check('list reveals no file data to an actor without native file access',$b,'GET',
+    $evApi.'?subjectType=commercial.invoice&subjectId='.$bulkSubject,null,200,
+    static fn(array $v):bool=>count($v['evidence'])===1&&!isset($v['evidence'][0]['sha256'])
+        &&!isset($v['evidence'][0]['fileId'])&&$noNames(json_encode($v)));
+// The list is a cheap, unverified, newest-first page: no content hashing, a cursor shape, and a
+// strict page-size validation. The exact status stays with the single-reference read.
+$t->check('list entries are unverified stored metadata with a page cursor',$a,'GET',
+    $evApi.'?subjectType=commercial.invoice&subjectId='.rawurlencode($bulkSubject).'&limit=1',null,200,
+    static fn(array $v):bool=>count($v['evidence'])===1&&$v['evidence'][0]['status']==='unverified'
+        &&$v['hasMore']===false&&$v['nextCursor']===null
+        &&$v['evidence'][0]['sha256']===hash('sha256',$bytes5));
+$t->check('list rejects a page size above 50',$a,'GET',
+    $evApi.'?subjectType=commercial.invoice&subjectId='.rawurlencode($bulkSubject).'&limit=51',null,422,
+    static fn(array $v):bool=>($v['error']??null)==='invalid_evidence_reference');
+$t->check('list rejects a non-numeric cursor',$a,'GET',
+    $evApi.'?subjectType=commercial.invoice&subjectId='.rawurlencode($bulkSubject).'&beforeId=abc',null,422);
+$t->check('an explicit read still reports the exact status',$a,'GET',
+    $evApi.'/'.$listed['evidence'][0]['evidenceId'],null,200,
+    static fn(array $v):bool=>$v['status']==='available');
+// Subject tokens are case-sensitive: a case variant is a distinct record, never reused or listed.
+$variantSubject='Bulk-'.$tag;
+$variantItem=['subjectId'=>$variantSubject]+$confirmItem;
+$t->check('a case-variant subject links as its own reference',$a,'POST',$confApi,
+    ['workspaceRevision'=>$prev['workspaceRevision'],'items'=>[$variantItem]],200,
+    static fn(array $v):bool=>$v['results'][0]['result']==='linked'
+        &&$v['results'][0]['evidence']['subjectId']===$variantSubject);
+$t->record('the case variant has exactly its own reference',$evCount($variantSubject)===1,'count '.$evCount($variantSubject));
+$t->record('the original subject list did not gain the case variant',$evCount($bulkSubject)===1,'count '.$evCount($bulkSubject));
+$t->check('retrying the case variant stays idempotent',$a,'POST',$confApi,
+    ['workspaceRevision'=>$prev['workspaceRevision'],'items'=>[$variantItem]],200,
+    static fn(array $v):bool=>$v['results'][0]['result']==='linked');
+$t->record('the case-variant retry kept one reference',$evCount($variantSubject)===1,'count '.$evCount($variantSubject));
+// The workspace revision of a JSON confirm comes from the body only, never from the query.
+$noBodyRevision=$t->requestWithContentType($a,'POST',$confApi.'?workspaceRevision='.rawurlencode($prev['workspaceRevision']),
+    '{"items":[{"fileId":'.$oldFileId.',"subjectType":"commercial.invoice","subjectId":"nobody-'.$tag
+    .'","expectedRevision":"'.$entry['expectedRevision'].'"}]}','application/json');
+$t->record('a JSON confirm without a body revision is refused despite a query revision',
+    $noBodyRevision['code']===422&&($noBodyRevision['body']['error']??'')==='invalid_request','HTTP '.$noBodyRevision['code']);
+$t->record('the refused confirm persisted nothing',$evCount('nobody-'.$tag)===0,'count '.$evCount('nobody-'.$tag));
+// The items list is body-authoritative too: a query-string list never fills a JSON body that omits it.
+$queryItems=http_build_query(['items'=>[['fileId'=>$oldFileId,'subjectType'=>'commercial.invoice',
+    'subjectId'=>'qitems-'.$tag,'expectedRevision'=>$entry['expectedRevision']]]]);
+$noBodyItems=$t->requestWithContentType($a,'POST',$confApi.'?'.$queryItems,
+    '{"workspaceRevision":"'.$prev['workspaceRevision'].'"}','application/json');
+$t->record('a JSON confirm without body items is refused despite query items',
+    $noBodyItems['code']===422&&($noBodyItems['body']['error']??'')==='invalid_evidence_reference','HTTP '.$noBodyItems['code']);
+$t->record('the confirm with query-only items persisted nothing',$evCount('qitems-'.$tag)===0,'count '.$evCount('qitems-'.$tag));
+$noBodyPreview=$t->requestWithContentType($a,'POST',$prevApi.'?'
+    .http_build_query(['items'=>[['fileId'=>$oldFileId,'subjectType'=>'commercial.invoice','subjectId'=>'qitems-'.$tag]]]),
+    '{}','application/json');
+$t->record('a JSON preview without body items is refused despite query items',
+    $noBodyPreview['code']===422&&($noBodyPreview['body']['error']??'')==='invalid_evidence_reference','HTTP '.$noBodyPreview['code']);
+// Paging comes from the raw query only: a JSON body on a GET never supplies or moves it.
+$bodyPaging=$t->requestWithContentType($a,'GET',
+    $evApi.'?subjectType=commercial.invoice&subjectId='.rawurlencode($bulkSubject),
+    '{"beforeId":1,"limit":0}','application/json');
+$t->record('a GET body cannot move the cursor or change the page size',
+    $bodyPaging['code']===200&&count($bodyPaging['body']['evidence']??[])===1,'HTTP '.$bodyPaging['code']);
+$t->check('a query page size of zero is still refused',$a,'GET',
+    $evApi.'?subjectType=commercial.invoice&subjectId='.rawurlencode($bulkSubject).'&limit=0',null,422,
+    static fn(array $v):bool=>($v['error']??null)==='invalid_evidence_reference');
+// Preview and confirm share one validity decision on the original body: a leading zero is
+// invalid JSON and is never made valid by the exact-integral rewriting of 7.0 or 7e0.
+// Preview takes only `items`; confirm adds its own members. Each pair differs only by the zero,
+// and the zero-free bodies are the controls proving the zero is the sole cause of the refusal.
+$zeroItem=static fn(string $fileLiteral):string=>'{"fileId":'.$fileLiteral
+    .',"subjectType":"commercial.invoice","subjectId":"zero-'.$tag.'"';
+$zeroPreviewBody=static fn(string $fileLiteral):string=>'{"items":['.$zeroItem($fileLiteral).'}]}';
+$zeroConfirmBody=static fn(string $fileLiteral):string=>'{"workspaceRevision":"'.$prev['workspaceRevision']
+    .'","items":['.$zeroItem($fileLiteral).',"expectedRevision":"'.$entry['expectedRevision'].'"}]}';
+$zeroPreviewControl=$t->requestWithContentType($a,'POST',$prevApi,$zeroPreviewBody((string)$oldFileId),'application/json');
+$zeroPreview=$t->requestWithContentType($a,'POST',$prevApi,$zeroPreviewBody('0'.$oldFileId.'.0'),'application/json');
+$t->record('preview accepts the zero-free body and refuses only the leading-zero fileId literal',
+    $zeroPreviewControl['code']===200&&$zeroPreview['code']===422,
+    'HTTP '.$zeroPreviewControl['code'].'/'.$zeroPreview['code']);
+$zeroConfirm=$t->requestWithContentType($a,'POST',$confApi,$zeroConfirmBody('0'.$oldFileId.'.0'),'application/json');
+$t->record('confirm refuses the leading-zero fileId literal',$zeroConfirm['code']===422,
+    'HTTP '.$zeroConfirm['code']);
+$t->record('the refused leading-zero confirm persisted nothing',$evCount('zero-'.$tag)===0,'count '.$evCount('zero-'.$tag));
+$zeroConfirmControl=$t->requestWithContentType($a,'POST',$confApi,$zeroConfirmBody((string)$oldFileId),'application/json');
+$t->record('the same confirm body without the zero is otherwise valid',
+    $zeroConfirmControl['code']===200,'HTTP '.$zeroConfirmControl['code']);
+// Replay limit: an identical confirmation repeated after the file changed fails the current
+// preflight (409) before any idempotent reuse; the original link stays listed, and the redacted
+// or full view never carries a hash the actor may no longer see. The unchanged replay above is the control.
+// The overwrite is conditional: the path must still name the fixture and the observed ETag is required.
+$changeIdentity=$t->davIdentity($a,'earlier-'.$fileName);
+$sameFixture=$changeIdentity['fileId']===$oldFileId&&$changeIdentity['etag']!=='';
+$t->record('the confirmed fixture path still names the linked file',$sameFixture,
+    'file '.$changeIdentity['fileId'].' expected '.$oldFileId);
+$changed=$sameFixture
+    ?$t->davPut($a,'earlier-'.$fileName,'synthetic changed after confirm '.$tag,time(),false,$changeIdentity['etag'])
+    :['code'=>0];
+$t->record('the confirmed file was modified through native Files',in_array($changed['code'],[200,201,204],true),
+    'HTTP '.$changed['code']);
+$t->check('an identical replay after a file change is refused as stale',$a,'POST',$confApi,
+    ['workspaceRevision'=>$prev['workspaceRevision'],'items'=>[$confirmItem]],409,
+    static fn(array $v):bool=>($v['error']??null)==='evidence_stale_revision');
+$t->record('the stale replay kept the original link listed once',$evCount($bulkSubject)===1,'count '.$evCount($bulkSubject));
+$t->check('the original link keeps its historical hash after the change',$a,'GET',
+    $evApi.'?subjectType=commercial.invoice&subjectId='.rawurlencode($bulkSubject),null,200,
+    static fn(array $v):bool=>count($v['evidence'])===1&&isset($v['evidence'][0]['sha256'])&&$v['evidence'][0]['sha256']===hash('sha256',$bytes5));
 // Evidence is additive: financial records created before it remain intact and readable.
 $t->check('pre-existing financial records are untouched by evidence',$a,'GET',$base.'/companies',null,200,
     static fn(array $v):bool=>count($v['companies']??[])===1&&(int)$v['companies'][0]['id']===$id);
