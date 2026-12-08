@@ -1771,7 +1771,7 @@ final class LedgerService {
         $result = $this->postJournalGuarded($spaceId, $date, 'Opening balances as of ' . $date,
             'opening:' . substr($previewHash, 0, 48), $computed['legs'], null, [], null,
             function () use ($spaceId, $lineIds): void {
-                $this->assertNoOpeningHistory($spaceId, $lineIds);
+                $this->assertNoOpeningHistory($spaceId, $lineIds, true);
             });
         return ['journalId' => (int)$result['id'], 'replayed' => (bool)$result['replayed'],
             'cutoffDate' => $date, 'previewHash' => $previewHash,
@@ -1779,7 +1779,7 @@ final class LedgerService {
     }
 
     /** @param list<int> $accountIds */
-    private function assertNoOpeningHistory(int $spaceId, array $accountIds): void {
+    private function assertNoOpeningHistory(int $spaceId, array $accountIds, bool $lock = false): void {
         if ($accountIds === []) {
             return;
         }
@@ -1788,6 +1788,10 @@ final class LedgerService {
             ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->in('account_id', $q->createNamedParameter($accountIds, IQueryBuilder::PARAM_INT_ARRAY)))
             ->setMaxResults(1);
+        if ($lock && $this->db->getDatabaseProvider() !== IDBConnection::PLATFORM_SQLITE) {
+            // Current read: a plain read could use a stale REPEATABLE READ snapshot.
+            $q->forUpdate();
+        }
         if ($q->executeQuery()->fetchOne() !== false) {
             throw new DomainException('opening_history_exists');
         }
@@ -1924,7 +1928,8 @@ final class LedgerService {
                 'counterpartCode' => (string)$counterpart['code'], 'counterpartName' => (string)$counterpart['name'],
                 'counterpartPostingMinor' => $counterpartPosting, 'totalDebitMinor' => $debit,
                 'totalCreditMinor' => $credit, 'lines' => $lines, 'unresolvedCount' => $unresolved,
-                'canConfirm' => $unresolved === 0 && $legs !== [], 'previewHash' => $hash],
+                'canConfirm' => $unresolved === 0 && count($legs) >= 2
+                    && count($legs) <= JournalPostingValidation::MAX_LEGS, 'previewHash' => $hash],
             'legs' => $legs,
             'lineIds' => $lineIds,
         ];

@@ -747,4 +747,16 @@ $t->check('locked period denies the confirmation', $a, 'POST', $cRoot . '/openin
 $t->check('locked period denies a new preview', $a, 'POST', $cRoot . '/opening-balances/preview', $lBody, 409,
     static fn(array $r): bool => $r === ['error' => 'fiscal_period_closed']);
 $t->record('locked period left no journal behind', count($cJournals()) === $lJournalsBefore, 'unchanged');
+
+// 100 non-zero rows plan 101 legs with the counterpart, beyond the posting boundary limit.
+$mRows = [];
+for ($i = 1; $i <= 100; $i++) {
+    $mRows[] = ['accountId' => $mkAccount($cRoot, 'OB-MANY-' . $i, 'asset'), 'amountMinor' => 1];
+}
+$mBody = ['date' => '2064-01-01', 'counterpartAccountId' => $lEq, 'balances' => $mRows];
+$t->check('101 planned legs cannot be confirmed', $a, 'POST', $cRoot . '/opening-balances/preview', $mBody, 200,
+    static fn(array $r): bool => $r['canConfirm'] === false);
+$t->check('100 planned legs can be confirmed', $a, 'POST', $cRoot . '/opening-balances/preview',
+    ['balances' => array_slice($mRows, 0, 99)] + $mBody, 200,
+    static fn(array $r): bool => $r['canConfirm'] === true);
 $t->finish();

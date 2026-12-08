@@ -522,7 +522,9 @@ function obMessage(e) {
 watch([obDate, obCounterpart, obAmounts], () => { obPreview.value = null; obConfirm.value = false; obDone.value = null }, { deep: true })
 function openOpeningBalances() {
   obOpen.value = true
-  obDate.value = new Date().toISOString().slice(0, 10)
+  const now = new Date()
+  obDate.value = String(now.getFullYear()).padStart(4, '0') + '-' + String(now.getMonth() + 1).padStart(2, '0')
+    + '-' + String(now.getDate()).padStart(2, '0')
   obCounterpart.value = obCounterpartOptions.value[0]?.value ?? ''
   obAmounts.value = {}
   obPreview.value = null
@@ -542,7 +544,7 @@ function obPayload() {
   return {
     date: obDate.value,
     counterpartAccountId: Number(obCounterpart.value),
-    balances: obCandidates.value.filter(item => String(obAmounts.value[item.id] ?? '').trim() !== '')
+    balances: obCandidates.value.filter(item => String(item.id) !== obCounterpart.value)
       .map(item => ({ accountId: item.id, amountMinor: obParse(obAmounts.value[item.id]) })),
   }
 }
