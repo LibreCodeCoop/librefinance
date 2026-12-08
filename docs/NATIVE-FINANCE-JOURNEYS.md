@@ -140,6 +140,15 @@ server response, clears the plan, confirmation and results. Preserve-only and
 unsupported resources are explained, and a successful catalog migration is
 not proof of financial-history equivalence.
 
+`tests/e2e/neutral-migration.spec.mjs` exercises this journey in a browser with
+synthetic neutral bundles: plan (source profile, destination, cutoff, count
+states, preserve-only and unsupported resources), conflict review with apply
+hidden, a denied (403) plan or apply that writes nothing, incomplete
+inventory, stale file/destination/workspace/server-409 invalidation, replay
+with existing records, the destination coverage report and navigation to the
+native Companies, Accounts, Contacts and Categories views. This verifies the
+catalog scope only and does not claim complete parity.
+
 ### C. Commercial documents, payments and reporting
 
 ```text

@@ -1,0 +1,303 @@
+// SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+import { test, expect } from '@playwright/test'
+import { login, makeSpace, goToView, selectFinanceSpace } from './helpers.mjs'
+
+// Synthetic neutral bundles only. The real authorized /preview, /mapping-plan,
+// /import and /coverage endpoints are used; network mocks only reshape
+// responses to reach states a healthy synthetic workspace cannot produce.
+function neutralBundle(tag, contacts = 1) {
+  const company = 'neutral-' + tag
+  return {
+    format: 'librefinance.normalized.v1',
+    source: { system: 'generic', companyId: company },
+    company: {
+      sourceId: company, legalName: 'Synthetic Neutral Ltd ' + tag, country: 'BR',
+      taxId: null, tradeName: null, municipalRegistration: null, stateRegistration: null,
+    },
+    accounts: [],
+    contacts: Array.from({ length: contacts }, (_, i) => ({
+      sourceId: 'n-' + (i + 1), name: 'Synthetic neutral contact ' + (i + 1) + ' ' + tag,
+      kind: 'customer', email: null, taxId: null,
+    })),
+    categories: [],
+  }
+}
+
+const CONFIRM = 'Confirmo a empresa de destino e autorizo somente os registros'
+
+function ui(page) {
+  return {
+    box: page.getByRole('textbox', { name: 'Ou cole o JSON normalizado' }),
+    validate: page.getByRole('button', { name: 'Validar e pré-visualizar' }),
+    apply: page.getByRole('button', { name: 'Importar lote validado' }),
+    plan: page.getByRole('region', { name: 'Plano de mapeamento' }),
+    done: page.getByRole('heading', { name: 'Importação concluída' }),
+    confirm: () => page.getByText(CONFIRM, { exact: false }).click(),
+  }
+}
+
+test('neutral migration plan shows destination, cutoff, count states, preserve-only and unsupported resources', async ({ page }) => {
+  test.setTimeout(180_000)
+  await login(page)
+  await makeSpace(page, 'organization')
+  const tag = Date.now().toString(36).toUpperCase()
+  const bundle = neutralBundle(tag)
+  const { box, validate, plan } = ui(page)
+  await goToView(page, 'Migração de dados')
+
+  // Reshape the real plan: preserve-only fields, an unsupported resource with
+  // an unknown count and a verified-empty one; absent counts stay unknown.
+  await page.route('**/mapping-plan', async route => {
+    const response = await route.fetch()
+    const data = await response.json()
+    data.counts = { mapped: 0, create_candidate: 2 }
+    if (data.records?.length) data.records[0].preserveOnly = ['balance', 'notes']
+    data.unavailableResources = [
+      { resource: 'documents', state: 'unsupported', reason: 'no_destination_mapper' },
+      { resource: 'transfers', state: 'verified_empty', reason: 'declared', count: 0 },
+      { resource: 'payments', state: 'unavailable', reason: 'not_inventoried' },
+    ]
+    await route.fulfill({ response, json: data })
+  })
+  await box.fill(JSON.stringify(bundle))
+  const destination = page.locator('select.lf-select')
+  const options = destination.locator('option')
+  let destinationLabel = ''
+  if (await options.count() > 1) {
+    destinationLabel = ((await options.nth(1).textContent()) || '').trim()
+    await destination.selectOption({ index: 1 })
+  }
+  await page.getByLabel('Data de corte (opcional)').fill('2026-01-31')
+  await validate.click()
+  await expect(plan).toBeVisible()
+  await expect(plan).toContainText('Perfil de origem: generic · Empresa neutral-' + tag)
+  await expect(plan).toContainText(destinationLabel
+    ? 'Empresa de destino: ' + destinationLabel : 'Empresa de destino: nenhuma selecionada')
+  await expect(plan).toContainText('Data de corte: 2026-01-31')
+  // Verified empty, observed and unknown are three distinct states.
+  await expect(plan).toContainText('Mapeados: Verificado vazio')
+  await expect(plan).toContainText('A criar: Observado: 2')
+  await expect(plan).toContainText('Conflitos: Desconhecido')
+  await expect(plan).toContainText('Relações ausentes: Desconhecido')
+  await expect(plan).not.toContainText('Conflitos: 0')
+  await expect(plan).not.toContainText('Relações ausentes: 0')
+  await expect(plan).toContainText('Apenas preservado, não aplicado: balance, notes')
+  await expect(plan.getByText('Recursos sem suporte ou indisponíveis não são importados e não são contados como zero', { exact: false })).toBeVisible()
+  await expect(plan).toContainText('documents: unsupported — no_destination_mapper')
+  await expect(plan).toContainText('payments: unavailable — not_inventoried')
+  await expect(plan).toContainText('transfers: verified_empty — declared (Verificado vazio)')
+  await expect(plan).not.toContainText('documents: unsupported — no_destination_mapper (0)')
+  await page.screenshot({ path: 'test-results/neutral-migration-plan.png', animations: 'disabled' })
+  await page.unroute('**/mapping-plan')
+})
+
+test('neutral migration conflict review blocks apply and denial writes nothing', async ({ page }) => {
+  test.setTimeout(180_000)
+  await login(page)
+  await makeSpace(page, 'organization')
+  const spaceId = new URL(page.url()).searchParams.get('spaceId')
+  const api = '/index.php/apps/librefinance/api/spaces/' + spaceId
+  const tag = Date.now().toString(36).toUpperCase()
+  const bundle = neutralBundle(tag)
+  const { box, validate, apply, plan, done, confirm } = ui(page)
+  await goToView(page, 'Migração de dados')
+
+  // Conflict review: apply and confirmation are hidden, the not-ready alert is shown.
+  await page.route('**/mapping-plan', async route => {
+    const response = await route.fetch()
+    const data = await response.json()
+    data.ready = false
+    data.counts = { ...(data.counts || {}), conflict: 1 }
+    data.records[0].state = 'conflict'
+    data.records[0].reasons = ['name_collision']
+    await route.fulfill({ response, json: data })
+  })
+  await box.fill(JSON.stringify(bundle))
+  await validate.click()
+  await expect(plan).toBeVisible()
+  const review = page.getByRole('region', { name: 'Revisão de conflitos' })
+  await expect(review).toBeVisible()
+  await expect(review).toContainText('n-1')
+  await expect(review).toContainText('name_collision')
+  await expect(page.getByRole('alert').filter({ hasText: 'O plano de mapeamento não está pronto' })).toBeVisible()
+  await expect(apply).toHaveCount(0)
+  await expect(page.getByRole('checkbox')).toHaveCount(0)
+  await page.screenshot({ path: 'test-results/neutral-migration-conflict.png', animations: 'disabled' })
+  await page.unroute('**/mapping-plan')
+
+  // Denied apply (403): an error alert, no result, and nothing is written.
+  await box.fill(JSON.stringify(bundle))
+  await validate.click()
+  await confirm()
+  await page.route('**/import', route => route.request().method() === 'POST'
+    ? route.fulfill({ status: 403, json: { error: 'permission_denied' } })
+    : route.continue())
+  await apply.click()
+  await expect(page.getByRole('alert').first()).toBeVisible()
+  await expect(done).toHaveCount(0)
+  await page.unroute('**/import')
+  const contacts = await (await page.request.get(api + '/contacts')).json()
+  expect((contacts.contacts || []).filter(c => String(c.name).includes(tag))).toHaveLength(0)
+
+  // Denied mapping plan (403): no plan, no apply control.
+  await page.route('**/mapping-plan', route => route.fulfill({ status: 403, json: { error: 'permission_denied' } }))
+  await box.fill(JSON.stringify(bundle))
+  await validate.click()
+  await expect(page.getByRole('alert').first()).toBeVisible()
+  await expect(plan).toHaveCount(0)
+  await expect(apply).toHaveCount(0)
+  await page.unroute('**/mapping-plan')
+})
+
+test('neutral migration incomplete inventory never shows guessed zero counts', async ({ page }) => {
+  test.setTimeout(120_000)
+  await login(page)
+  await makeSpace(page, 'organization')
+  const tag = Date.now().toString(36).toUpperCase()
+  const { box, validate } = ui(page)
+  await goToView(page, 'Migração de dados')
+  await page.getByRole('button', { name: 'Auditoria de cobertura' }).click()
+  await page.route('**/inventory-preview', route => route.fulfill({ json: {
+    source: { system: 'generic', companyId: 'neutral-' + tag },
+    summary: {},
+    resources: [
+      { resource: 'documents', status: 'not_implemented' },
+      { resource: 'contacts', sourceCount: 3, targetPresent: 2, missing: 1, status: 'gap' },
+    ],
+  } }))
+  await box.fill(JSON.stringify({
+    format: 'librefinance.inventory.v1',
+    source: { system: 'generic', companyId: 'neutral-' + tag }, counts: {},
+  }))
+  await validate.click()
+  const unknown = page.getByRole('row', { name: /documents/ })
+  await expect(unknown).toContainText('Desconhecido')
+  await expect(unknown).not.toContainText(/\b0\b/)
+  const observed = page.getByRole('row', { name: /contacts/ })
+  await expect(observed).toContainText('3')
+  await expect(observed).toContainText('Lacuna de cobertura')
+  await expect(page.getByText('Contagens coincidentes não demonstram igualdade', { exact: false })).toBeVisible()
+  // The coverage audit is read-only: it never offers confirmation or apply.
+  await expect(page.getByRole('button', { name: 'Importar lote validado' })).toHaveCount(0)
+  await expect(page.getByRole('checkbox')).toHaveCount(0)
+  await page.screenshot({ path: 'test-results/neutral-migration-inventory.png', animations: 'disabled' })
+  await page.unroute('**/inventory-preview')
+})
+
+test('neutral migration invalidates stale confirmation on file, destination and workspace change', async ({ page }) => {
+  test.setTimeout(240_000)
+  await login(page)
+  const firstSpace = await makeSpace(page, 'organization')
+  await makeSpace(page, 'organization')
+  const tag = Date.now().toString(36).toUpperCase()
+  const bundle = neutralBundle(tag)
+  const { box, validate, apply, plan, done, confirm } = ui(page)
+  await goToView(page, 'Migração de dados')
+  const boxChecked = page.getByRole('checkbox')
+
+  // File change.
+  await box.fill(JSON.stringify(bundle))
+  await validate.click()
+  await expect(plan).toBeVisible()
+  await confirm()
+  await expect(boxChecked).toBeChecked()
+  await box.fill(JSON.stringify({ ...bundle, contacts: [] }))
+  await expect(plan).toHaveCount(0)
+  await expect(boxChecked).toHaveCount(0)
+  await expect(apply).toHaveCount(0)
+
+  // Destination change, when an authorized destination company is offered.
+  await box.fill(JSON.stringify(bundle))
+  await validate.click()
+  await expect(plan).toBeVisible()
+  const destination = page.locator('select.lf-select')
+  if (await destination.locator('option').count() > 1) {
+    await confirm()
+    await destination.selectOption({ index: 1 })
+    await expect(plan).toHaveCount(0)
+    await expect(boxChecked).toHaveCount(0)
+    await expect(apply).toHaveCount(0)
+    await destination.selectOption({ index: 0 })
+    await validate.click()
+    await expect(plan).toBeVisible()
+  }
+
+  // Server stale (409): old results cleared, warning shown, apply unavailable
+  // until a new preview.
+  await confirm()
+  await page.route('**/import', route => route.request().method() === 'POST'
+    ? route.fulfill({ status: 409, json: { error: 'import_mapping_stale' } })
+    : route.continue())
+  await apply.click()
+  await expect(page.getByRole('alert').filter({ hasText: 'O arquivo, o plano ou o destino mudou' })).toBeVisible()
+  await expect(plan).toHaveCount(0)
+  await expect(done).toHaveCount(0)
+  await expect(apply).toHaveCount(0)
+  await page.unroute('**/import')
+  await page.getByRole('button', { name: 'Validar e pré-visualizar' }).click()
+  await expect(plan).toBeVisible()
+  await expect(boxChecked).not.toBeChecked()
+  await expect(apply).toBeDisabled()
+
+  // Workspace change.
+  await confirm()
+  await selectFinanceSpace(page, firstSpace)
+  await expect(plan).toHaveCount(0)
+  await expect(boxChecked).toHaveCount(0)
+  await expect(apply).toHaveCount(0)
+  await expect(done).toHaveCount(0)
+})
+
+test('neutral migration applies, replays without duplicates, shows coverage and opens native catalog views', async ({ page }) => {
+  test.setTimeout(300_000)
+  await login(page)
+  await makeSpace(page, 'organization')
+  const tag = Date.now().toString(36).toUpperCase()
+  const bundle = neutralBundle(tag)
+  const { box, validate, apply, plan, done, confirm } = ui(page)
+  await goToView(page, 'Migração de dados')
+
+  async function applyBundle() {
+    await box.fill(JSON.stringify(bundle))
+    await validate.click()
+    await expect(plan).toBeVisible()
+    await expect(apply).toBeDisabled()
+    await confirm()
+    await expect(apply).toBeEnabled()
+    await apply.click()
+    await expect(done).toBeVisible()
+  }
+
+  await applyBundle()
+  const results = page.getByRole('table').filter({ hasText: 'Resultado' }).last()
+  await expect(results).toContainText('n-1')
+  await expect(page.getByRole('status').filter({ hasText: 'Novos: ' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Cobertura no destino' })).toBeVisible()
+  await expect(page.getByText('Mapeamentos persistidos não comprovam equivalência funcional', { exact: false })).toBeVisible()
+  await expect(page.getByText('não prova a equivalência do histórico financeiro', { exact: false })).toBeVisible()
+  await page.screenshot({ path: 'test-results/neutral-migration-result.png', animations: 'disabled' })
+
+  // Replay: records already applied are reported as existing, not duplicated.
+  await applyBundle()
+  await expect(page.getByRole('status').filter({ hasText: 'Novos: 0. Existentes: ' })).toBeVisible()
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  await expect(page.locator('td.lf-code').filter({ hasText: /^n-1$/ })).toHaveCount(1)
+  await expect(page.getByRole('heading', { name: 'Cobertura no destino' })).toBeVisible()
+
+  // Native catalog navigation to each authorized view.
+  const views = [['Empresas', 'companies'], ['Contas', 'accounts'], ['Contatos', 'contacts'], ['Categorias', 'categories']]
+  for (const [label, view] of views) {
+    await page.getByRole('group', { name: 'Abrir registros importados' })
+      .getByRole('button', { name: label, exact: true }).click()
+    await expect(page).toHaveURL(new RegExp('view=' + view + '(&|$)'))
+    await expect(page.getByRole('textbox', { name: 'Ou cole o JSON normalizado' })).toHaveCount(0)
+    if (view === 'contacts') {
+      await expect(page.getByRole('row').filter({ hasText: 'Synthetic neutral contact 1 ' + tag })).toBeVisible()
+    }
+    if (view !== 'categories') {
+      await goToView(page, 'Migração de dados')
+      await applyBundle()
+    }
+  }
+})

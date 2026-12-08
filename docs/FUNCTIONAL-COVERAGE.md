@@ -69,7 +69,9 @@ unavailable); an absent count is never shown as zero. Only the supported
 catalog scope is applied, in resumable batches bound to the confirmed plan;
 preserve-only fields and unsupported resources are listed and not imported.
 A catalog migration does not prove financial-history equivalence, and
-matching counts do not demonstrate full parity.
+matching counts do not demonstrate full parity. The browser journey is covered
+by `tests/e2e/neutral-migration.spec.mjs` with synthetic bundles; it verifies
+the catalog workflow only and asserts no parity beyond it.
 
 ## Reconciliation at an epic handoff
 
