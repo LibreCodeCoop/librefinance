@@ -4081,6 +4081,7 @@
                     "sourceSystem",
                     "sourceCompanyId",
                     "kinds",
+                    "unsupportedSourceFields",
                     "sourceInventoryVerified",
                     "completeSourceMigration",
                     "note"
@@ -4098,7 +4099,9 @@
                             "company",
                             "contact",
                             "category",
-                            "account"
+                            "account",
+                            "item",
+                            "taxRule"
                         ],
                         "properties": {
                             "company": {
@@ -4112,6 +4115,33 @@
                             },
                             "account": {
                                 "$ref": "#/components/schemas/ImportCoverageKind"
+                            },
+                            "item": {
+                                "$ref": "#/components/schemas/ImportCoverageKind"
+                            },
+                            "taxRule": {
+                                "$ref": "#/components/schemas/ImportCoverageKind"
+                            }
+                        }
+                    },
+                    "unsupportedSourceFields": {
+                        "type": "object",
+                        "required": [
+                            "item",
+                            "taxRule"
+                        ],
+                        "properties": {
+                            "item": {
+                                "type": "array",
+                                "items": {
+                                    "type": "string"
+                                }
+                            },
+                            "taxRule": {
+                                "type": "array",
+                                "items": {
+                                    "type": "string"
+                                }
                             }
                         }
                     },
@@ -4499,7 +4529,9 @@
                             "company",
                             "contact",
                             "category",
-                            "account"
+                            "account",
+                            "item",
+                            "taxRule"
                         ],
                         "properties": {
                             "company": {
@@ -4512,6 +4544,12 @@
                                 "$ref": "#/components/schemas/ImportCoverageKind"
                             },
                             "account": {
+                                "$ref": "#/components/schemas/ImportCoverageKind"
+                            },
+                            "item": {
+                                "$ref": "#/components/schemas/ImportCoverageKind"
+                            },
+                            "taxRule": {
                                 "$ref": "#/components/schemas/ImportCoverageKind"
                             }
                         }

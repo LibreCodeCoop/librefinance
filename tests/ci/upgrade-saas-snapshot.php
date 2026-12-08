@@ -410,6 +410,38 @@ if (getenv('LF_UPGRADE_PHASE') === 'after') {
         }
     }
 }
+// Catalog item/tax-rule origin identities (issue #333): historical mappings keep
+// their kinds and the upgraded kind column can hold the new kinds.
+if (getenv('LF_UPGRADE_PHASE') === 'after') {
+    $qb = $db->getQueryBuilder();
+    $kinds = $qb->selectDistinct('record_kind')->from('lfm_records')->executeQuery()->fetchFirstColumn();
+    foreach ($kinds as $kind) {
+        if (!in_array($kind, ['company', 'contact', 'category', 'account', 'item', 'taxRule', 'transaction', 'transfer'], true)) {
+            throw new RuntimeException('Upgrade invented an origin mapping kind: ' . (string)$kind);
+        }
+    }
+    $probe = 'upgrade-synth-' . bin2hex(random_bytes(4));
+    try {
+        foreach (['item', 'taxRule'] as $kind) {
+            $qb = $db->getQueryBuilder();
+            $qb->insert('lfm_records')->values([
+                'space_id' => $qb->createNamedParameter(0, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT),
+                'source_system' => $qb->createNamedParameter('generic'),
+                'source_company_id' => $qb->createNamedParameter($probe),
+                'record_kind' => $qb->createNamedParameter($kind),
+                'source_record_id' => $qb->createNamedParameter($probe),
+                'target_id' => $qb->createNamedParameter(0, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT),
+                'payload_hash' => $qb->createNamedParameter(str_repeat('0', 64)),
+                'created_by' => $qb->createNamedParameter('upgrade-synth'),
+                'created_at' => $qb->createNamedParameter(0, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT),
+            ])->executeStatement();
+        }
+    } finally {
+        $qb = $db->getQueryBuilder();
+        $qb->delete('lfm_records')->where($qb->expr()->eq('source_company_id',
+            $qb->createNamedParameter($probe)))->executeStatement();
+    }
+}
 // stderr: stdout is byte-compared before/after by the caller and must not change.
 fwrite(STDERR, 'RESULT|upgrade-saas-snapshot|database=' . $db->getDatabaseProvider(true)
     . '|phase=' . (string)(getenv('LF_UPGRADE_PHASE') ?: 'unset') . '|status=passed' . PHP_EOL);
