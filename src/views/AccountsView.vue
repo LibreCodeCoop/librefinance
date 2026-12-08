@@ -3,7 +3,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later -->
 <script setup>
 import { computed, inject, ref, watch } from 'vue'
 import { t } from '@nextcloud/l10n'
-import { ledgerLocale, resolveMoneyContext } from '../money.js'
+import { ledgerLocale, resolveMoneyContext, parseContextMoney } from '../money.js'
 import { generateUrl } from '@nextcloud/router'
 import NcButton from '@nextcloud/vue/components/NcButton'
 import NcDialog from '@nextcloud/vue/components/NcDialog'
@@ -488,6 +488,103 @@ async function applyTemplate() {
     }
   } finally { if (generation === tplGeneration) tplBusy.value = false }
 }
+// Opening balances: the amounts are typed by the user, previewed by the server and
+// confirmed explicitly; nothing is posted from a source snapshot automatically.
+const obOpen = ref(false)
+const obDate = ref('')
+const obCounterpart = ref('')
+const obAmounts = ref({})
+const obPreview = ref(null)
+const obConfirm = ref(false)
+const obBusy = ref(false)
+const obError = ref('')
+const obDone = ref(null)
+let obPreviewSpaceId = 0
+const obCandidates = computed(() => accounts.value.filter(item => item.active && !isGroup(item)
+  && ['asset', 'liability', 'equity'].includes(item.class)))
+const obCounterpartOptions = computed(() => accounts.value.filter(item => item.active && !isGroup(item) && item.class === 'equity')
+  .map(item => ({ value: String(item.id), label: item.code + ' · ' + item.name })))
+const obClassNames = computed(() => ({
+  asset: t('librefinance', 'Asset'), liability: t('librefinance', 'Liability'), equity: t('librefinance', 'Equity'),
+}))
+function obMessage(e) {
+  const code = e?.response?.data?.error
+  if (code === 'preview_stale') return t('librefinance', 'The amounts, date or counterpart changed after this preview. Review the opening balances again before confirming.')
+  if (code === 'opening_history_exists') return t('librefinance', 'An account already has posted history, so opening balances cannot be recorded. Use a regular adjustment instead.')
+  if (code === 'opening_unresolved') return t('librefinance', 'Some amounts are missing or ambiguous. Resolve them before confirming.')
+  if (code === 'opening_empty') return t('librefinance', 'There is no non-zero opening balance to record.')
+  if (code === 'invalid_opening_account') return t('librefinance', 'Opening balances apply only to asset, liability and equity accounts.')
+  if (code === 'invalid_opening_counterpart') return t('librefinance', 'Choose an equity account that is not one of the listed accounts as the balancing counterpart.')
+  if (code === 'fiscal_period_closed') return t('librefinance', 'The cut-off date is in a closed fiscal period.')
+  if (code === 'confirmation_required') return t('librefinance', 'Confirm the preview before recording the opening balances.')
+  return financeError(e)
+}
+watch([obDate, obCounterpart, obAmounts], () => { obPreview.value = null; obConfirm.value = false; obDone.value = null }, { deep: true })
+function openOpeningBalances() {
+  obOpen.value = true
+  obDate.value = new Date().toISOString().slice(0, 10)
+  obCounterpart.value = obCounterpartOptions.value[0]?.value ?? ''
+  obAmounts.value = {}
+  obPreview.value = null
+  obConfirm.value = false
+  obError.value = ''
+  obDone.value = null
+}
+// Blank means unresolved; the sign is the abnormal-balance marker, never a guess.
+function obParse(text) {
+  const raw = String(text ?? '').trim()
+  if (raw === '') return null
+  const negative = raw.startsWith('-')
+  const minor = parseContextMoney(negative ? raw.slice(1) : raw, w.space.value, [], { allowZero: true })
+  return negative ? -minor : minor
+}
+function obPayload() {
+  return {
+    date: obDate.value,
+    counterpartAccountId: Number(obCounterpart.value),
+    balances: obCandidates.value.filter(item => String(obAmounts.value[item.id] ?? '').trim() !== '')
+      .map(item => ({ accountId: item.id, amountMinor: obParse(obAmounts.value[item.id]) })),
+  }
+}
+async function previewOpeningBalances() {
+  if (obBusy.value) return
+  obBusy.value = true
+  obError.value = ''
+  obPreview.value = null
+  obConfirm.value = false
+  obDone.value = null
+  const spaceId = Number(activeId.value)
+  try {
+    const result = await financeApi('librefinance', spaceId, '/opening-balances/preview', 'POST', obPayload())
+    obPreview.value = result
+    obPreviewSpaceId = spaceId
+  } catch (e) {
+    obError.value = e instanceof Error && !e.response ? e.message : obMessage(e)
+  } finally { obBusy.value = false }
+}
+async function confirmOpeningBalances() {
+  if (!obPreview.value || !obConfirm.value || obBusy.value) return
+  if (obPreviewSpaceId !== Number(activeId.value)) {
+    obPreview.value = null
+    obConfirm.value = false
+    obError.value = t('librefinance', 'The workspace changed. Review the opening balances again before confirming.')
+    return
+  }
+  obBusy.value = true
+  obError.value = ''
+  try {
+    const done = await financeApi('librefinance', obPreviewSpaceId, '/opening-balances/confirm', 'POST',
+      { ...obPayload(), previewHash: obPreview.value.previewHash, confirmed: true })
+    obDone.value = done
+    obPreview.value = null
+    obConfirm.value = false
+    await refreshCurrent({ preserveView: true })
+  } catch (e) {
+    obError.value = e instanceof Error && !e.response ? e.message : obMessage(e)
+    obPreview.value = null
+    obConfirm.value = false
+  } finally { obBusy.value = false }
+}
 function edit(account) {
   problem.value = ''
   logoReadToken++
@@ -919,6 +1016,10 @@ async function submit() {
           <template #icon><NcIconSvgWrapper :path="mdiFileTreeOutline" :size="20" /></template>
           {{ t('librefinance', 'Account templates') }}
         </NcButton>
+        <NcButton v-if="manager && !props.bankOnly" variant="secondary" data-testid="opening-balances-open"
+          @click="openOpeningBalances">
+          {{ t('librefinance', 'Opening balances') }}
+        </NcButton>
         <NcButton v-if="manager" variant="primary" @click="create">
           <template #icon><NcIconSvgWrapper :path="mdiPlus" :size="20" /></template>
           {{props.bankOnly ? t('librefinance', 'New bank or cash account') : t('librefinance', 'Create account')}}
@@ -1187,6 +1288,54 @@ async function submit() {
           <NcButton variant="primary" data-testid="account-template-apply"
             :disabled="tplBusy || !tplPreview || !tplConfirm" @click="applyTemplate">
             {{ t('librefinance', 'Apply template') }}
+          </NcButton>
+        </div>
+      </div>
+    </NcDialog>
+    <NcDialog size="large" content-classes="lf-finance-dialog-content" :open="obOpen"
+      :name="t('librefinance', 'Opening balances')" @update:open="obOpen=$event">
+      <div class="lf-dialog-form" data-testid="opening-balances-dialog">
+        <NcNoteCard type="info">
+          {{ t('librefinance', 'Enter the verified balance of each account at the cut-off date. Assets are debit balances; liabilities and equity are credit balances. A negative amount marks an abnormal balance. Blank amounts stay unresolved. One balanced journal is recorded only after you confirm the preview; accounts with posted history are not accepted, and later corrections use a regular reversal or adjustment.') }}
+        </NcNoteCard>
+        <NcNoteCard v-if="obError" type="error" role="alert">{{ obError }}</NcNoteCard>
+        <NcTextField v-model="obDate" :label="t('librefinance', 'Cut-off date (YYYY-MM-DD)')" />
+        <LfSelect id="lf-opening-counterpart" v-model="obCounterpart" :label="t('librefinance', 'Balancing equity account')"
+          :options="obCounterpartOptions" />
+        <p v-if="!obCounterpartOptions.length" class="lf-muted">{{ t('librefinance', 'Create an equity account to receive the balancing amount first.') }}</p>
+        <div v-for="item in obCandidates.filter(a => String(a.id) !== obCounterpart)" :key="item.id">
+          <NcTextField v-model="obAmounts[item.id]" :data-testid="'opening-amount-' + item.code"
+            :label="item.code + ' · ' + item.name + ' (' + obClassNames[item.class] + ')'" />
+        </div>
+        <NcButton variant="secondary" data-testid="opening-balances-preview"
+          :disabled="obBusy || !obCounterpart || !obDate" @click="previewOpeningBalances">
+          {{ t('librefinance', 'Preview') }}
+        </NcButton>
+        <div v-if="obPreview" data-testid="opening-balances-preview-result">
+          <p>{{ t('librefinance', 'Cut-off {date} in {currency}; the balancing equity account {account} receives {amount}.', { date: obPreview.cutoffDate, currency: obPreview.currency, account: obPreview.counterpartCode, amount: money(obPreview.counterpartPostingMinor) }, { escape: false, sanitize: false }) }}</p>
+          <ul class="lf-template-preview">
+            <li v-for="line in obPreview.lines" :key="line.accountId + ':' + line.status">
+              <strong>{{ line.code }}</strong> {{ line.name }}
+              <small class="lf-muted">{{ line.status === 'unresolved'
+                ? t('librefinance', 'Unresolved: missing or ambiguous amount')
+                : money(line.amountMinor) }}</small>
+            </li>
+          </ul>
+          <NcNoteCard v-if="obPreview.unresolvedCount" type="warning" role="alert">
+            {{ t('librefinance', '{count} amounts are unresolved and block confirmation.', { count: obPreview.unresolvedCount }, { escape: false, sanitize: false }) }}
+          </NcNoteCard>
+          <NcCheckboxRadioSwitch v-if="obPreview.canConfirm" v-model="obConfirm" type="checkbox" data-testid="opening-balances-confirm">
+            {{ t('librefinance', 'I reviewed this preview and confirm recording these opening balances') }}
+          </NcCheckboxRadioSwitch>
+        </div>
+        <NcNoteCard v-if="obDone" type="success" data-testid="opening-balances-done">
+          {{ t('librefinance', 'Opening journal {id} recorded. Audit reference: {action} #{id}.', { id: obDone.journalId, action: obDone.auditAction }, { escape: false, sanitize: false }) }}
+        </NcNoteCard>
+        <div class="lf-form-actions">
+          <NcButton variant="tertiary" data-testid="opening-balances-close" @click="obOpen=false">{{ t('librefinance', 'Close') }}</NcButton>
+          <NcButton variant="primary" data-testid="opening-balances-apply"
+            :disabled="obBusy || !obPreview || !obConfirm" @click="confirmOpeningBalances">
+            {{ t('librefinance', 'Record opening balances') }}
           </NcButton>
         </div>
       </div>

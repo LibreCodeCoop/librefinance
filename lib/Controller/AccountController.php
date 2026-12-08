@@ -29,6 +29,8 @@ use OCP\IRequest;
  * @psalm-import-type LibreFinanceAccountTemplateList from ResponseDefinitions
  * @psalm-import-type LibreFinanceAccountTemplatePreview from ResponseDefinitions
  * @psalm-import-type LibreFinanceAccountTemplateApplied from ResponseDefinitions
+ * @psalm-import-type LibreFinanceOpeningBalancePreview from ResponseDefinitions
+ * @psalm-import-type LibreFinanceOpeningBalanceConfirmed from ResponseDefinitions
  */
 final class AccountController extends ApiController {
     public function __construct(string $appName, IRequest $request, private LedgerService $ledger) {
@@ -360,6 +362,67 @@ final class AccountController extends ApiController {
         });
         // 201 only when resources were created; a confirmed replay stays 200.
         if (is_array($result) && ($result['created'] ?? []) !== []) {
+            $response->setStatus(Http::STATUS_CREATED);
+        }
+        return $response;
+    }
+
+    /**
+     * Preview proposed opening balances; nothing is written
+     *
+     * @param int $spaceId Workspace identifier
+     * @param string $date Cut-off date (YYYY-MM-DD) of the opening journal
+     * @param int $counterpartAccountId Equity account that balances the opening journal
+     * @param list<array{accountId: int, amountMinor?: int}> $balances Proposed natural balances in minor units per asset, liability or equity account (1 to 200 entries); a missing amount stays unresolved and negative amounts are abnormal balances
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceOpeningBalancePreview, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Proposed amounts, balancing counterpart, unresolved entries and the hash to confirm
+     * 401: Authentication required
+     * 403: Capability ledger.post or accounts.read denied
+     * 404: Workspace or account not found in this workspace
+     * 409: The cut-off date is in a closed fiscal period
+     * 422: Invalid date, amounts, accounts or counterpart, or an account already has posted history
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[\OCP\AppFramework\Http\Attribute\NoAdminRequired]
+    #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/opening-balances/preview')]
+    public function previewOpeningBalances(int $spaceId, string $date, int $counterpartAccountId, array $balances): JSONResponse {
+        return $this->respond(fn() => $this->ledger->previewOpeningBalances($spaceId, $date, $counterpartAccountId, $balances));
+    }
+
+    /**
+     * Confirm previewed opening balances as one balanced journal
+     *
+     * @param int $spaceId Workspace identifier
+     * @param string $date Cut-off date (YYYY-MM-DD) of the opening journal
+     * @param int $counterpartAccountId Equity account that balances the opening journal
+     * @param list<array{accountId: int, amountMinor?: int}> $balances Exactly the previewed balances
+     * @param string $previewHash Hash returned by the preview
+     * @param true $confirmed Required to be true; only the JSON literal true confirms.
+     * @return JSONResponse<Http::STATUS_OK|Http::STATUS_CREATED, LibreFinanceOpeningBalanceConfirmed, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 201: Opening journal posted
+     * 200: Replay of the identical confirmed opening journal; nothing new was written
+     * 401: Authentication required
+     * 403: Capability ledger.post or accounts.read denied
+     * 404: Workspace or account not found in this workspace
+     * 409: Closed fiscal period or concurrent account use
+     * 422: Stale or changed preview, unresolved entries, existing posted history, or confirmation missing or invalid
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[\OCP\AppFramework\Http\Attribute\NoAdminRequired]
+    #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/opening-balances/confirm')]
+    public function confirmOpeningBalances(int $spaceId, string $date, int $counterpartAccountId, array $balances, string $previewHash, ?bool $confirmed): JSONResponse {
+        $raw = $this->request->getParams()['confirmed'] ?? false;
+        $body = file_get_contents('php://input');
+        if (is_string($body) && self::countTopLevelMembers($body, 'confirmed') > 1) {
+            $raw = false;
+        }
+        $result = null;
+        $response = $this->respond(function () use ($spaceId, $date, $counterpartAccountId, $balances, $previewHash, $raw, &$result) {
+            return $result = $this->ledger->confirmOpeningBalances($spaceId, $date, $counterpartAccountId, $balances, $previewHash, $raw === true);
+        });
+        if (is_array($result) && ($result['replayed'] ?? true) === false) {
             $response->setStatus(Http::STATUS_CREATED);
         }
         return $response;

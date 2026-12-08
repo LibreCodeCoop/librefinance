@@ -515,7 +515,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   const operations = new Map(Object.entries(native.paths).flatMap(([path, item]) =>
     methods.filter(method => item[method]).map(method =>
       [method.toUpperCase() + ' ' + path.replace(/^\/index\.php/, ''), item[method]])))
-  assert.equal(routes.length, 25)
+  assert.equal(routes.length, 27)
   // The group's operations are exactly its route inventory.
   assert.deepEqual([...operations.keys()].filter(key => ledgerGroupKeys.has(key)).sort(),
     routes.map(keyOf).sort())
@@ -635,6 +635,16 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     'librefinance.account.applytemplate': [['201', '200'], accountHierarchyErrors,
       ['templateId', 'version', 'created', 'unchanged'],
       [['spaceId', true], ['templateId', true]], [['previewHash', true], ['confirmed', true]]],
+    'librefinance.account.previewopeningbalances': ['200', ['401', '403', '404', '409', '422'],
+      ['currency', 'cutoffDate', 'counterpartAccountId', 'counterpartCode', 'counterpartName',
+        'counterpartPostingMinor', 'totalDebitMinor', 'totalCreditMinor', 'lines', 'unresolvedCount',
+        'canConfirm', 'previewHash'],
+      [['spaceId', true]], [['date', true], ['counterpartAccountId', true], ['balances', true]]],
+    // 201 when the opening journal was posted, 200 for an identical replay.
+    'librefinance.account.confirmopeningbalances': [['201', '200'], ['401', '403', '404', '409', '422'],
+      ['journalId', 'replayed', 'cutoffDate', 'previewHash', 'auditAction', 'auditEntityId'],
+      [['spaceId', true]], [['date', true], ['counterpartAccountId', true], ['balances', true],
+        ['previewHash', true], ['confirmed', true]]],
     'librefinance.account.update': ['200', ['401', '403', '404', '409', '422'],
       ['id', 'code', 'name', 'class', 'currency', 'is_bank', 'active', 'kind', 'parent_id'],
       [['spaceId', true], ['accountId', true]],

@@ -181,6 +181,16 @@
       "route": "librefinance.account.applytemplate"
     },
     {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/opening-balances/preview",
+      "request": "POST",
+      "route": "librefinance.account.previewopeningbalances"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/opening-balances/confirm",
+      "request": "POST",
+      "route": "librefinance.account.confirmopeningbalances"
+    },
+    {
       "path": "/apps/librefinance/api/spaces/{spaceId}/accounts/{accountId}",
       "request": "PUT",
       "route": "librefinance.account.update"

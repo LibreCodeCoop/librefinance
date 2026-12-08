@@ -1664,6 +1664,16 @@ final class LedgerService {
      */
     public function postJournal(int $spaceId, string $date, string $memo, string $externalKey,
         array $legs, ?int $categoryId = null, array $customFields = [], ?string $notesMarkdown = null): array {
+        return $this->postJournalGuarded($spaceId, $date, $memo, $externalKey, $legs, $categoryId,
+            $customFields, $notesMarkdown, null);
+    }
+
+    /**
+     * @param list<array<string,mixed>> $legs
+     * @return array<string,mixed>
+     */
+    private function postJournalGuarded(int $spaceId, string $date, string $memo, string $externalKey,
+        array $legs, ?int $categoryId, array $customFields, ?string $notesMarkdown, ?\Closure $guard): array {
         $this->access->requireFinancialCapability($spaceId, 'ledger.post');
         $dateValue = str_contains($date, "\0") ? false : \DateTimeImmutable::createFromFormat('!Y-m-d', $date);
         if ($dateValue === false || $dateValue->format('Y-m-d') !== $date) {
@@ -1705,7 +1715,219 @@ final class LedgerService {
         $hash = hash('sha256', json_encode(['journal.v2', self::POLICY_VERSION, $currency, $date, $memo,
             $categoryId, $customFields, $notesMarkdown, $encoded], JSON_THROW_ON_ERROR));
         return $this->commitJournal($spaceId, $date, $memo, $externalKey, $normalized, $hash, null,
-            $categoryId, $customFields, $notesMarkdown, null, $currency, false, true);
+            $categoryId, $customFields, $notesMarkdown, null, $currency, false, true, $guard);
+    }
+
+    /**
+     * Read-only preview of a proposed opening-balance journal. Nothing is
+     * written and a source snapshot alone never authorizes a write: the caller
+     * proposes natural balances (assets as debit balances, liabilities and
+     * equity as credit balances; a negative amount is an abnormal balance), a
+     * cut-off date and one equity counterpart. A missing or ambiguous amount
+     * stays unresolved and blocks confirmation.
+     *
+     * @param list<array<string,mixed>> $balances
+     * @return array<string,mixed>
+     */
+    public function previewOpeningBalances(int $spaceId, string $date, int $counterpartAccountId, array $balances): array {
+        $this->access->requireFinancialCapability($spaceId, 'ledger.post');
+        $this->access->requireFinancialCapability($spaceId, 'accounts.read');
+        return $this->computeOpening($spaceId, $date, $counterpartAccountId, $balances, true)['preview'];
+    }
+
+    /**
+     * Confirm exactly the previewed opening balances as one balanced journal
+     * through the authoritative posting boundary. The idempotency key derives
+     * from the previewed intent, so a replay returns the same journal and a
+     * changed amount, date, counterpart or account set no longer matches the
+     * preview hash (preview_stale). Accounts must have no posted history; this
+     * is re-checked in the posting transaction under the account reservations.
+     *
+     * @param list<array<string,mixed>> $balances
+     * @return array<string,mixed>
+     */
+    public function confirmOpeningBalances(int $spaceId, string $date, int $counterpartAccountId, array $balances,
+        string $previewHash, bool $confirmed): array {
+        $this->access->requireFinancialCapability($spaceId, 'ledger.post');
+        $this->access->requireFinancialCapability($spaceId, 'accounts.read');
+        if (!$confirmed) {
+            throw new DomainException('confirmation_required');
+        }
+        if (!preg_match('/^[0-9a-f]{64}$/D', $previewHash)) {
+            throw new DomainException('invalid_preview_hash');
+        }
+        $computed = $this->computeOpening($spaceId, $date, $counterpartAccountId, $balances, false);
+        $preview = $computed['preview'];
+        if (!hash_equals($preview['previewHash'], $previewHash)) {
+            throw new DomainException('preview_stale');
+        }
+        if ($preview['unresolvedCount'] > 0) {
+            throw new DomainException('opening_unresolved');
+        }
+        if ($computed['legs'] === []) {
+            throw new DomainException('opening_empty');
+        }
+        $lineIds = $computed['lineIds'];
+        $result = $this->postJournalGuarded($spaceId, $date, 'Opening balances as of ' . $date,
+            'opening:' . substr($previewHash, 0, 48), $computed['legs'], null, [], null,
+            function () use ($spaceId, $lineIds): void {
+                $this->assertNoOpeningHistory($spaceId, $lineIds);
+            });
+        return ['journalId' => (int)$result['id'], 'replayed' => (bool)$result['replayed'],
+            'cutoffDate' => $date, 'previewHash' => $previewHash,
+            'auditAction' => 'journal.posted', 'auditEntityId' => (int)$result['id']];
+    }
+
+    /** @param list<int> $accountIds */
+    private function assertNoOpeningHistory(int $spaceId, array $accountIds): void {
+        if ($accountIds === []) {
+            return;
+        }
+        $q = $this->db->getQueryBuilder();
+        $q->select('id')->from('lf_postings')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->in('account_id', $q->createNamedParameter($accountIds, IQueryBuilder::PARAM_INT_ARRAY)))
+            ->setMaxResults(1);
+        if ($q->executeQuery()->fetchOne() !== false) {
+            throw new DomainException('opening_history_exists');
+        }
+    }
+
+    /**
+     * @param list<array<string,mixed>> $balances
+     * @return array{preview:array<string,mixed>,legs:list<array<string,mixed>>,lineIds:list<int>}
+     */
+    private function computeOpening(int $spaceId, string $date, int $counterpartId, array $balances, bool $strict): array {
+        $dateValue = str_contains($date, "\0") ? false : \DateTimeImmutable::createFromFormat('!Y-m-d', $date);
+        if ($dateValue === false || $dateValue->format('Y-m-d') !== $date) {
+            throw new DomainException('invalid_date');
+        }
+        if (!array_is_list($balances) || $balances === [] || count($balances) > 200) {
+            throw new DomainException('invalid_opening_balances');
+        }
+        if ($counterpartId < 1) {
+            throw new DomainException('invalid_opening_counterpart');
+        }
+        $currency = $this->spaceCurrency($spaceId);
+        $rows = [];
+        $seen = [];
+        foreach ($balances as $item) {
+            if (!is_array($item) || array_diff(array_keys($item), ['accountId', 'amountMinor']) !== []
+                || !isset($item['accountId']) || !is_int($item['accountId']) || $item['accountId'] < 1) {
+                throw new DomainException('invalid_opening_balances');
+            }
+            $amount = $item['amountMinor'] ?? null;
+            if ($amount !== null && (!is_int($amount) || abs($amount) > self::MAX_MINOR)) {
+                throw new DomainException('invalid_amount');
+            }
+            $rows[] = ['accountId' => $item['accountId'], 'amountMinor' => $amount];
+            $seen[$item['accountId']] = ($seen[$item['accountId']] ?? 0) + 1;
+        }
+        $lineIds = array_keys($seen);
+        sort($lineIds, SORT_NUMERIC);
+        if (in_array($counterpartId, $lineIds, true)) {
+            throw new DomainException('invalid_opening_counterpart');
+        }
+        if ($strict) {
+            $period = $this->periods->resolve($spaceId, $date)['period'];
+            if ($period !== null && ($period['status'] ?? '') === 'closed') {
+                throw new DomainException('fiscal_period_closed');
+            }
+        }
+        $q = $this->db->getQueryBuilder();
+        $q->select('id', 'code', 'name', 'class', 'kind', 'active', 'currency')->from('lf_accounts')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->in('id', $q->createNamedParameter(array_merge($lineIds, [$counterpartId]), IQueryBuilder::PARAM_INT_ARRAY)));
+        $accounts = [];
+        foreach ($q->executeQuery()->fetchAllAssociative() as $row) {
+            $accounts[(int)$row['id']] = $row;
+        }
+        foreach (array_merge($lineIds, [$counterpartId]) as $id) {
+            $account = $accounts[$id] ?? null;
+            if ($account === null || (string)$account['currency'] !== $currency) {
+                throw new DomainException('account_not_found');
+            }
+            if ($strict && (!(bool)$account['active'])) {
+                throw new DomainException('account_not_found');
+            }
+            if ($strict && (string)$account['kind'] !== AccountHierarchy::KIND_LEAF) {
+                throw new DomainException('account_not_postable');
+            }
+        }
+        if ((string)$accounts[$counterpartId]['class'] !== 'equity') {
+            throw new DomainException('invalid_opening_counterpart');
+        }
+        foreach ($lineIds as $id) {
+            if (!in_array((string)$accounts[$id]['class'], ['asset', 'liability', 'equity'], true)) {
+                throw new DomainException('invalid_opening_account');
+            }
+        }
+        if ($strict) {
+            $this->assertNoOpeningHistory($spaceId, $lineIds);
+        }
+        $lines = [];
+        $legs = [];
+        $sum = 0;
+        $unresolved = 0;
+        $normalized = [];
+        foreach ($rows as $row) {
+            $account = $accounts[$row['accountId']];
+            $amount = $row['amountMinor'];
+            $reason = null;
+            $posting = null;
+            if ($seen[$row['accountId']] > 1) {
+                $status = 'unresolved';
+                $reason = 'duplicate_account';
+            } elseif ($amount === null) {
+                $status = 'unresolved';
+                $reason = 'amount_missing';
+            } elseif ($amount === 0) {
+                $status = 'zero';
+                $posting = 0;
+            } else {
+                $status = 'proposed';
+                // Natural balance: assets are debit balances, liabilities and equity credit balances.
+                $posting = (string)$account['class'] === 'asset' ? $amount : -$amount;
+                $sum += $posting;
+                $legs[] = self::leg((int)$row['accountId'], $posting, 'conversion');
+            }
+            if ($status === 'unresolved') {
+                $unresolved++;
+            }
+            $normalized[] = [(int)$row['accountId'], $amount];
+            $lines[] = ['accountId' => (int)$row['accountId'], 'code' => (string)$account['code'],
+                'name' => (string)$account['name'], 'class' => (string)$account['class'],
+                'amountMinor' => $amount, 'postingMinor' => $posting, 'status' => $status, 'reason' => $reason];
+        }
+        if (abs($sum) > self::MAX_MINOR) {
+            throw new DomainException('invalid_amount');
+        }
+        $counterpartPosting = -$sum;
+        if ($counterpartPosting !== 0) {
+            $legs[] = self::leg($counterpartId, $counterpartPosting, 'conversion');
+        }
+        sort($normalized);
+        $debit = 0;
+        $credit = 0;
+        foreach ($legs as $leg) {
+            if ($leg['functionalMinor'] > 0) {
+                $debit += $leg['functionalMinor'];
+            } else {
+                $credit -= $leg['functionalMinor'];
+            }
+        }
+        $hash = hash('sha256', json_encode(['opening.v1', $spaceId, $currency, $date, $counterpartId, $normalized],
+            JSON_THROW_ON_ERROR));
+        $counterpart = $accounts[$counterpartId];
+        return [
+            'preview' => ['currency' => $currency, 'cutoffDate' => $date, 'counterpartAccountId' => $counterpartId,
+                'counterpartCode' => (string)$counterpart['code'], 'counterpartName' => (string)$counterpart['name'],
+                'counterpartPostingMinor' => $counterpartPosting, 'totalDebitMinor' => $debit,
+                'totalCreditMinor' => $credit, 'lines' => $lines, 'unresolvedCount' => $unresolved,
+                'canConfirm' => $unresolved === 0 && $legs !== [], 'previewHash' => $hash],
+            'legs' => $legs,
+            'lineIds' => $lineIds,
+        ];
     }
 
     /** @return array<string,mixed> */
@@ -1757,7 +1979,8 @@ final class LedgerService {
      */
     private function commitJournal(int $spaceId, string $date, string $memo, string $externalKey, array $legs,
         string $hash, ?string $legacyHash, ?int $categoryId, array $customFields, string $notesMarkdown,
-        ?int $paymentMethodId, string $currency, bool $workspaceUnitOnly, bool $resolveCategory = false): array {
+        ?int $paymentMethodId, string $currency, bool $workspaceUnitOnly, bool $resolveCategory = false,
+        ?\Closure $guard = null): array {
         $this->db->beginTransaction();
         try {
             $existing = $this->findByKey($spaceId, $externalKey);
@@ -1784,6 +2007,10 @@ final class LedgerService {
             sort($ids, SORT_NUMERIC);
             foreach ($ids as $id) {
                 $this->accountGuard->reserve($spaceId, $id);
+            }
+            if ($guard !== null) {
+                // Caller-specific preconditions re-checked under the account reservations.
+                $guard();
             }
             $custom = $this->customFields->validateValues($spaceId, $customFields, true, 0, 'journal');
             if ($paymentMethodId !== null) {
