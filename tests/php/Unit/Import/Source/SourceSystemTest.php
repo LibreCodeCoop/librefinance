@@ -22,6 +22,17 @@ final class SourceSystemTest extends TestCase {
         $this->assertSame($expected, SourceSystem::valid($source));
     }
 
+    public function testHistoricalAndRegisteredIdentitiesStayValid(): void {
+        // Identities stored in lfm_records.source_system must stay valid without optional apps.
+        foreach (['akaunting', 'generic', 'gnucash', 'synthetic-erp'] as $id) {
+            $this->assertTrue(SourceSystem::valid($id));
+        }
+        // A registered provider ID can never smuggle a path, spaces or uppercase.
+        foreach (['Akaunting', 'a b c', "abc\n", 'abc/def'] as $id) {
+            $this->assertFalse(SourceSystem::valid($id));
+        }
+    }
+
     public static function validSourceProvider(): array {
         return [
             'akaunting' => ['akaunting', true],

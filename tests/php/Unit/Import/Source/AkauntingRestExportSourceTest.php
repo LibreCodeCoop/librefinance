@@ -363,4 +363,27 @@ final class AkauntingRestExportSourceTest extends TestCase {
         $this->assertStringNotContainsString('private-name',
             json_encode(self::manifest($bundle), JSON_THROW_ON_ERROR));
     }
+
+    public function testLegacyAdapterImplementsTheImportSourceContract(): void {
+        $legacy = AkauntingRestExportSource::legacyProvider();
+        $this->assertInstanceOf(\OCA\LibreFinance\PublicAPI\ImportSourceInterface::class, $legacy);
+        $this->assertSame('akaunting', $legacy->sourceId());
+        $this->assertSame(1, $legacy->contractVersion());
+        $this->assertSame('librefinance', $legacy->appId());
+        $this->assertSame([AkauntingRestExportSource::PROFILE], $legacy->formats());
+        $this->assertSame(['librefinance_import'], $legacy->capabilities());
+        $this->assertTrue(\OCA\LibreFinance\Import\Source\SourceSystem::valid($legacy->sourceId()));
+        // The historical identity reported by describe() is the same source ID.
+        $this->assertSame($legacy->sourceId(), (new AkauntingRestExportSource(self::bundle()))->describe()['sourceSystem']);
+        $source = $legacy->createSource(AkauntingRestExportSource::PROFILE,
+            json_encode(self::bundle(), JSON_THROW_ON_ERROR));
+        $this->assertSame('complete', self::res(
+            (new DiscoveryInventory(2))->collect($source), self::ALPHA, 'accounts')['status']);
+    }
+
+    public function testLegacyAdapterRejectsUnknownFormat(): void {
+        $this->expectException(InvalidArgumentException::class);
+        AkauntingRestExportSource::legacyProvider()->createSource('other-format',
+            json_encode(self::bundle(), JSON_THROW_ON_ERROR));
+    }
 }

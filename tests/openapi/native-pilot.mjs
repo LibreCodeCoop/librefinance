@@ -154,7 +154,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       [method.toUpperCase() + ' ' + path.replace(/^\/index\.php/, ''), item[method]]))
     .filter(([key]) => bankKeys.has(key)))
   const keyOf = route => route.request + ' ' + route.path
-  assert.equal(routes.length, 28)
+  assert.equal(routes.length, 30) // includes import-sources list and preview (#331)
   assert.deepEqual([...operations.keys()].sort(), routes.map(keyOf).sort())
   {
     const key = exportRoute.request + ' ' + exportRoute.path
@@ -258,6 +258,14 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       ['format', 'source', 'kinds', 'items', 'nextAfterId', 'unresolvedResources',
         'sourceInventoryVerified', 'journalsCreated', 'readOnly'],
       [['spaceId', true], ['sourceCompanyId', true], ['sourceSystem', false], ['afterId', false]], null],
+    'librefinance.import.sources': ['200', ['401', '403', '404'],
+      ['contractVersion', 'supportedContractVersions', 'providers'],
+      [['spaceId', true]], null],
+    'librefinance.import.sourcepreview': ['200', ['401', '403', '404', '409', '422'],
+      ['format', 'providerId', 'sourceSystem', 'sourceVersion', 'cutoff', 'scope', 'sourceAttested',
+        'complete', 'readOnly', 'limits', 'inventory'],
+      [['spaceId', true], ['sourceId', true]],
+      [['format', true], ['bundleJson', true], ['pageSize', false], ['maxPages', false]]],
     'librefinance.inventory.preview': ['200', ['401', '403', '404', '422'],
       ['format', 'source', 'manifestHash', 'resources', 'summary', 'readOnly', 'notes'],
       [['spaceId', true]], [['inventoryJson', true]]],
@@ -1777,4 +1785,29 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   assert(!mcpRequest.required.includes('id') && !mcpRequest.required.includes('params'),
     'MCP id and params stay optional')
   console.log('Strict native AI, reconciliation and MCP metadata verified; remaining schema-expression gaps are tracked in docs/OPENAPI.md')
+}
+{
+  // Import source registry (#331): typed, read-only provider discovery and bounded preview.
+  // A stale generated specification is already rejected by generateNative (byte comparison).
+  const native = native30.standard
+  const base = '/index.php/apps/librefinance/api/spaces/{spaceId}/import-sources'
+  const list = native.paths[base]?.get
+  const start = native.paths[base + '/{sourceId}/preview']?.post
+  assert(list && start, 'import source operations are extracted from the controller metadata')
+  assert(!native.paths[base].post && !native.paths[base].put && !native.paths[base].delete,
+    'provider listing is read-only; no provider can write destination data')
+  for (const status of ['200', '401', '403', '404']) assert(list.responses[status], 'list ' + status)
+  for (const status of ['200', '401', '403', '404', '409', '422']) assert(start.responses[status], 'preview ' + status)
+  const schema = (operation, status) => operation.responses[status].content['application/json'].schema
+  const resolved = schema => schema.$ref
+    ? native.components.schemas[schema.$ref.split('/').pop()] : schema
+  const provider = resolved(resolved(schema(list, '200')).properties.providers.items)
+  assert.deepEqual(provider.properties.status.enum,
+    ['available', 'disabled', 'incompatible', 'unauthorized', 'duplicate', 'invalid'])
+  assert(!Object.keys(provider.properties).some(name => /write|grant|credential|url/i.test(name)),
+    'a provider descriptor has no write grant, credential or URL field')
+  const preview = resolved(schema(start, '200'))
+  assert.equal(preview.properties.readOnly.type, 'boolean')
+  assert(preview.required.includes('limits') && preview.required.includes('complete'))
+  console.log('Strict native import source registry contract verified')
 }

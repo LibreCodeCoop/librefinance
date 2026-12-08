@@ -9,6 +9,7 @@ namespace OCA\LibreFinance\Controller;
 use OCP\AppFramework\Http\Attribute\FrontpageRoute;
 
 use DomainException;
+use OCA\LibreFinance\PublicAPI\FinanceApi;
 use OCA\LibreFinance\Service\ImportService;
 use OCA\LibreFinance\ResponseDefinitions;
 use OCP\AppFramework\Controller;
@@ -26,10 +27,12 @@ use OCP\IRequest;
  * @psalm-import-type LibreFinanceImportPreview from ResponseDefinitions
  * @psalm-import-type LibreFinanceImportReport from ResponseDefinitions
  * @psalm-import-type LibreFinanceImportSourceAccountList from ResponseDefinitions
+ * @psalm-import-type LibreFinanceImportSourceList from ResponseDefinitions
+ * @psalm-import-type LibreFinanceImportSourcePreview from ResponseDefinitions
  */
 final class ImportController extends Controller {
     public function __construct(string $appName, IRequest $request,
-        private ImportService $service) {
+        private ImportService $service, private FinanceApi $finance) {
         parent::__construct($appName, $request);
     }
 
@@ -190,19 +193,66 @@ final class ImportController extends Controller {
             $sourceCompanyId, $sourceSystem, $afterId));
     }
 
+    /**
+     * List migration source providers and formats with status and reason (read-only)
+     *
+     * @param int $spaceId Workspace identifier
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceImportSourceList, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND, LibreFinanceError, array{}>
+     *
+     * 200: Registered providers; only the ones with status available are selectable
+     * 401: Authentication required
+     * 403: Capability imports.read denied or module disabled
+     * 404: Workspace or module not found
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/import-sources')]
+    public function sources(int $spaceId): JSONResponse {
+        return $this->respond(fn(): array =>
+            $this->finance->importSources($spaceId, 'librefinance_import'));
+    }
+
+    /**
+     * Start a bounded read-only preview of an exported bundle through an available provider (no network, credentials or posting)
+     *
+     * @param int $spaceId Workspace identifier
+     * @param string $sourceId Identifier of an available source provider
+     * @param string $format Source format supported by the provider
+     * @param string $bundleJson Already exported source bundle as JSON text
+     * @param int $pageSize Records per page from 1 to 100
+     * @param int $maxPages Maximum pages per collection from 1 to 20
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceImportSourcePreview, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Bounded inventory of the accessible snapshot; it writes nothing
+     * 401: Authentication required
+     * 403: Capability imports.read denied or module disabled
+     * 404: Workspace, module or provider not found
+     * 409: Provider is unavailable, disabled, incompatible, unauthorized or duplicate
+     * 422: Invalid provider, format, limits or bundle
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/import-sources/{sourceId}/preview')]
+    public function sourcePreview(int $spaceId, string $sourceId, string $format,
+        string $bundleJson, int $pageSize = 50, int $maxPages = 10): JSONResponse {
+        return $this->respond(fn(): array => $this->finance->previewImportSource($spaceId,
+            'librefinance_import', $sourceId, $format, $bundleJson, $pageSize, $maxPages));
+    }
+
     private function respond(callable $work): JSONResponse {
         try {
             return new JSONResponse($work(), 200);
         } catch (DomainException $e) {
             $name = $e->getMessage();
             return new JSONResponse(['error' => $name], match ($name) {
-                'space_not_found', 'module_not_found',
+                'space_not_found', 'module_not_found', 'import_source_not_found',
                     'destination_company_not_found' => 404,
                 'module_disabled', 'permission_denied' => 403,
                 'authentication_required' => 401,
                 'import_conflict', 'import_preview_changed',
                     'account_reference_busy', 'import_concurrent_change', 'category_code_conflict',
-                    'company_tax_id_conflict', 'import_mapping_stale' => 409,
+                    'company_tax_id_conflict', 'import_mapping_stale',
+                    'import_source_unavailable' => 409,
                 default => 422,
             });
         }

@@ -5,9 +5,15 @@
  */
 declare(strict_types=1);
 
-foreach (['SourceSystem', 'DiscoverySource', 'DiscoveryPage', 'DiscoveryInventory', 'AkauntingRestExportSource'] as $class) {
+foreach (['SourceSystem', 'DiscoverySource', 'DiscoveryPage', 'DiscoveryInventory'] as $class) {
     require_once dirname(__DIR__, 2) . '/lib/Import/Source/' . $class . '.php';
 }
+// The legacy Akaunting adapter implements the public import source contract.
+require_once dirname(__DIR__, 2) . '/lib/PublicAPI/ImportSourceInterface.php';
+require_once dirname(__DIR__, 2) . '/lib/Import/Source/AkauntingRestExportSource.php';
+require_once dirname(__DIR__, 2) . '/lib/PublicAPI/ImportSourceRegistry.php';
+use OCA\LibreFinance\PublicAPI\ImportSourceInterface;
+use OCA\LibreFinance\PublicAPI\ImportSourceRegistry;
 use OCA\LibreFinance\Import\Source\AkauntingRestExportSource;
 use OCA\LibreFinance\Import\Source\DiscoveryInventory;
 use OCA\LibreFinance\Import\Source\DiscoveryPage;
@@ -677,4 +683,40 @@ $empty->collections['workspaces'] = [];
 $m = inventory($empty);
 check('empty accessible workspace scope is explicit, never source attestation', $m['complete']
     && $m['workspaces']['status'] === 'empty' && !$m['sourceAttested']);
+// Import source registry: synthetic provider and refusal cases (pure classification).
+$syntheticProvider = static fn(string $id, int $version = 1, string $app = 'librefinance_synthetic',
+    array $capabilities = ['librefinance_import']): ImportSourceInterface =>
+    new class($id, $version, $app, $capabilities) implements ImportSourceInterface {
+        public function __construct(private string $id, private int $version, private string $app,
+            private array $capabilities) {}
+        public function sourceId(): string { return $this->id; }
+        public function contractVersion(): int { return $this->version; }
+        public function appId(): string { return $this->app; }
+        public function formats(): array { return ['synthetic-v1']; }
+        public function capabilities(): array { return $this->capabilities; }
+        public function createSource(string $format, string $bundleJson): DiscoverySource {
+            return new FixtureDiscoverySource();
+        }
+    };
+$registryModules = [['id' => 'librefinance_import', 'enabled' => true]];
+$statusOf = static function (array $sources, array $apps, array $modules) use ($registryModules): array {
+    return array_map(static fn(array $r): string => $r['entry']['status'],
+        ImportSourceRegistry::evaluate($sources, static fn(string $a): bool => in_array($a, $apps, true), $modules ?: $registryModules));
+};
+check('registry: a synthetic provider is available and carries a DiscoverySource factory',
+    $statusOf([$syntheticProvider('synthetic')], ['librefinance_synthetic'], []) === ['available']
+    && $syntheticProvider('synthetic')->createSource('synthetic-v1', '{}') instanceof DiscoverySource);
+check('registry: duplicate IDs are all refused',
+    $statusOf([$syntheticProvider('synthetic'), $syntheticProvider('synthetic')], ['librefinance_synthetic'], [])
+        === ['duplicate', 'duplicate']);
+check('registry: disabled app, incompatible version, unauthorized module and invalid ID are not selectable',
+    $statusOf([$syntheticProvider('synthetic')], [], []) === ['disabled']
+    && $statusOf([$syntheticProvider('synthetic', 2)], ['librefinance_synthetic'], []) === ['incompatible']
+    && $statusOf([$syntheticProvider('synthetic', 1, 'librefinance_synthetic', ['librefinance_hidden'])],
+        ['librefinance_synthetic'], []) === ['unauthorized']
+    && $statusOf([$syntheticProvider('Bad_ID')], ['librefinance_synthetic'], []) === ['invalid']);
+check('registry: the legacy Akaunting adapter is discovered as the historical akaunting identity',
+    $statusOf([AkauntingRestExportSource::legacyProvider()], ['librefinance'], []) === ['available']
+    && AkauntingRestExportSource::legacyProvider()->sourceId() === 'akaunting'
+    && $statusOf([], [], []) === []);
 echo 'ALL CHECKS PASSED: ', $checks, PHP_EOL;

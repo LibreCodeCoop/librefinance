@@ -314,6 +314,22 @@ tipo em `kinds`; `journal_entries`, `documents`, `settlements`, `workforce` e
 `fiscal_artifacts` aparecem em `unresolvedResources`. A prévia de inventário
 reutiliza esses totais.
 
+### Provedores de origem registrados (somente leitura)
+
+`GET /spaces/{spaceId}/import-sources` (capacidade `imports.read`) lista os
+provedores registrados por aplicativos instalados (`RegisterImportSourcesEvent`)
+com `id`, `appId`, `contractVersion`, `formats`, `capabilities`, `legacy`,
+`status` (`available`, `disabled`, `incompatible`, `unauthorized`, `duplicate`,
+`invalid`), `reason` e `selectable`. Somente `available` é selecionável.
+
+`POST /spaces/{spaceId}/import-sources/{sourceId}/preview` (`imports.read`) recebe
+`format`, `bundleJson` (pacote já exportado, até 8 MiB), `pageSize` (1 a 100,
+padrão 50) e `maxPages` (1 a 20, padrão 10) e devolve um inventário limitado
+(`limits`, 10 s de tempo máximo, `readOnly: true`). Um provedor indisponível
+responde 409 `import_source_unavailable`; desconhecido, 404
+`import_source_not_found`; limites, formato ou pacote inválidos, 422. Não há rede,
+credenciais, gravação nem lançamento automático.
+
 ## Relatórios e snapshots de origem: moeda e escala
 
 `GET /spaces/{spaceId}/profit-loss`, `cash-flow`, `trial-balance` e
