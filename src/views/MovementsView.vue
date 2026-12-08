@@ -533,27 +533,46 @@ function manageRecurrenceTemplate(template, event) {
 let recurrenceSourcesToken = 0
 // Source obligations with a live template, read page by page (bounded) so the
 // management action is offered even after the source can no longer be previewed.
+// Remaining cursor when the bounded scan stopped before the oldest template; the list then
+// offers "Load more recurrences" so older live templates stay reachable.
+const liveRecurrenceCursor = ref(0)
+async function scanRecurrenceTemplates(token, spaceId, startBefore, live) {
+  let beforeId = startBefore
+  for (let page = 0; page < 20; page++) {
+    const data = await recurrenceTemplates(spaceId, { beforeId })
+    if (token !== recurrenceSourcesToken) return false
+    for (const item of data.templates) if (item.status === 'active') live.push(item)
+    if (!data.nextBeforeId) { liveRecurrenceCursor.value = 0; return true }
+    beforeId = data.nextBeforeId
+  }
+  liveRecurrenceCursor.value = beforeId
+  return true
+}
 async function refreshRecurrenceSources() {
   const token = ++recurrenceSourcesToken
   const spaceId = Number(w.activeId.value)
   if (!canPlan.value || !Number.isSafeInteger(spaceId) || spaceId < 1) {
     liveRecurrenceTemplates.value = []
+    liveRecurrenceCursor.value = 0
     return
   }
   const live = []
   try {
-    let beforeId = 0
-    for (let page = 0; page < 20; page++) {
-      const data = await recurrenceTemplates(spaceId, { beforeId })
-      if (token !== recurrenceSourcesToken) return
-      for (const item of data.templates) if (item.status === 'active') live.push(item)
-      if (!data.nextBeforeId) break
-      beforeId = data.nextBeforeId
-    }
-    liveRecurrenceTemplates.value = live
+    if (await scanRecurrenceTemplates(token, spaceId, 0, live)) liveRecurrenceTemplates.value = live
   } catch {
-    if (token === recurrenceSourcesToken) liveRecurrenceTemplates.value = []
+    if (token === recurrenceSourcesToken) { liveRecurrenceTemplates.value = []; liveRecurrenceCursor.value = 0 }
   }
+}
+async function moreRecurrenceSources() {
+  const token = ++recurrenceSourcesToken
+  const spaceId = Number(w.activeId.value)
+  if (!canPlan.value || !liveRecurrenceCursor.value) return
+  const live = [...liveRecurrenceTemplates.value]
+  try {
+    if (await scanRecurrenceTemplates(token, spaceId, liveRecurrenceCursor.value, live)) {
+      liveRecurrenceTemplates.value = live
+    }
+  } catch { /* keep the templates already listed and the cursor for a retry */ }
 }
 // Follow the occurrence cursor until exhausted, with a bounded page count.
 async function allRecurrenceOccurrences(spaceId, templateId) {
@@ -607,12 +626,13 @@ async function enableRecurrence() {
     const data = existing
       ? await reviseRecurrence(spaceId, existing.id, payload)
       : await approveRecurrence(spaceId, row.obligationId, payload)
+    // The server changed: refresh the workspace list whether or not this dialog is still open.
+    refreshRecurrenceSources()
     if (!recurrenceCurrent(row, spaceId)) return
     const occurrences = await allRecurrenceOccurrences(spaceId, data.template.id)
     if (!recurrenceCurrent(row, spaceId)) return
     recurrenceTemplate.value = data.template
     recurrenceOccurrenceRows.value = occurrences
-    refreshRecurrenceSources()
     recurrenceNotice.value = existing
       ? t('librefinance', 'New version applied. Created obligations were kept.')
       : t('librefinance', 'Generation enabled. Obligations are created on their issue dates.')
@@ -632,12 +652,12 @@ async function changeRecurrenceState(action) {
   recurrenceNotice.value = ''
   try {
     const data = await changeRecurrence(spaceId, template.id, action)
+    refreshRecurrenceSources()
     if (!recurrenceCurrent(row, spaceId)) return
     const occurrences = await allRecurrenceOccurrences(spaceId, template.id)
     if (!recurrenceCurrent(row, spaceId)) return
     recurrenceTemplate.value = data.template
     recurrenceOccurrenceRows.value = occurrences
-    refreshRecurrenceSources()
     recurrenceNotice.value = action === 'stop'
       ? t('librefinance', 'Generation stopped. Existing obligations were kept.')
       : action === 'pause'
@@ -1080,6 +1100,8 @@ const currency = row => w.money(row.amountMinor, row)
             @click="manageRecurrenceTemplate(item, $event)">{{ t('librefinance', 'Manage recurrence') }}</NcButton>
         </li>
       </ul>
+      <NcButton v-if="liveRecurrenceCursor" variant="tertiary" size="small" data-testid="recurrence-live-more"
+        @click="moreRecurrenceSources">{{ t('librefinance', 'Load more recurrences') }}</NcButton>
     </section>
 
     <NcDialog :open="importOpen" size="normal"

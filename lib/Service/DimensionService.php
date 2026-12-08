@@ -20,8 +20,11 @@ use OCP\IDBConnection;
  *
  * Values are never deleted; archiving keeps them resolvable so facts that
  * already reference a stable value ID stay valid. Labels are display text only.
- * No allocation is persisted here: posting integration is out of scope until
- * the authoritative posting contract supports it.
+ * Allocations of immutable postings to dimension values are persisted by
+ * LedgerService inside the posting transaction (lf_posting_allocations); this
+ * service validates a value for allocation and serves the authorized read and
+ * drill-down views. Allocation grants no access and no balance: reads reuse
+ * the ledger.read capability and never depend on dimension membership.
  */
 final class DimensionService {
     public function __construct(private IDBConnection $db, private AccessService $access,
@@ -330,16 +333,22 @@ final class DimensionService {
      * effectiveness is checked only when $onDate is supplied, so callers needing the
      * effective-date guarantee must pass the fact date. Without $forNewFact any
      * existing value in this scope resolves so historical facts stay valid.
-     * Persists nothing; allocations are out of scope.
+     * Persists nothing; see resolveForAllocation() for the posting allocation contract.
      */
     public function resolveValue(int $spaceId, int $definitionId, int $valueId,
         bool $forNewFact = false, ?string $onDate = null): array {
+        return $this->resolveValueWithChain($spaceId, $definitionId, $valueId, $forNewFact, $onDate)[0];
+    }
+
+    /** @return array{0:array<string,mixed>,1:list<int>} value and the ancestor IDs of the same guarded read */
+    private function resolveValueWithChain(int $spaceId, int $definitionId, int $valueId,
+        bool $forNewFact, ?string $onDate): array {
         $capability = $forNewFact ? 'categories.use' : 'categories.read';
         // Always a primary read (also for historical lookups) so a value committed moments ago is
         // never missed on a lagging replica; archived values still resolve when not for a new fact.
         // The capability is enforced inside readTarget() before any dimension row is read, and
         // before the date is validated, so an unauthorized caller never sees a validation error.
-        [$definitionStatus, $value, $chainSelectable] = $this->readTarget($spaceId, $definitionId, $valueId, $capability);
+        [$definitionStatus, $value, $chainSelectable, $ancestorIds] = $this->readTarget($spaceId, $definitionId, $valueId, $capability);
         if ($onDate !== null) {
             $parsed = preg_match('/^\d{4}-\d{2}-\d{2}$/D', $onDate) === 1
                 ? \DateTimeImmutable::createFromFormat('!Y-m-d', $onDate) : false;
@@ -359,8 +368,88 @@ final class DimensionService {
                 throw new DomainException('dimension_value_not_effective');
             }
         }
-        return $value + ['definitionId' => (string)$definitionId, 'selectable' => $definitionStatus !== DimensionHierarchy::STATUS_ARCHIVED
-            && $chainSelectable];
+        return [$value + ['definitionId' => (string)$definitionId, 'selectable' => $definitionStatus !== DimensionHierarchy::STATUS_ARCHIVED
+            && $chainSelectable], $ancestorIds];
+    }
+
+    /**
+     * Validation contract used by LedgerService inside the posting transaction. The value is
+     * resolved as a new fact on the posting date (categories.use, archived and effective-date
+     * checks), then the immutable snapshot (definition code, value code, label, revision) and the
+     * ancestor IDs (to reject a parent and its descendant in one split) are returned.
+     *
+     * @return array{definitionCode:string,valueCode:string,valueLabel:string,valueRevision:int,ancestorIds:list<int>}
+     */
+    public function resolveForAllocation(int $spaceId, int $definitionId, int $valueId, string $onDate): array {
+        // The ancestor chain comes from the same revision-guarded read as the value itself.
+        [$value, $ancestorIds] = $this->resolveValueWithChain($spaceId, $definitionId, $valueId, true, $onDate);
+        $q = $this->db->getQueryBuilder();
+        $q->select('code')->from('lf_dim_defs')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('id', $q->createNamedParameter($definitionId, IQueryBuilder::PARAM_INT)));
+        $definitionCode = $q->executeQuery()->fetchOne();
+        if ($definitionCode === false) { throw new DomainException('dimension_definition_not_found'); }
+        return ['definitionCode' => (string)$definitionCode, 'valueCode' => (string)$value['code'],
+            'valueLabel' => (string)$value['label'], 'valueRevision' => (int)$value['revision'],
+            'ancestorIds' => $ancestorIds];
+    }
+
+    /** Allocations of one posting (keyset page, max 50). Reuses ledger.read; no dimension-based access. */
+    public function allocationsForPosting(int $spaceId, int $postingId, int $afterId = 0): array {
+        return $this->readAllocations($spaceId, 'posting_id', $postingId, null, $afterId);
+    }
+
+    /** Allocations of every posting of one journal (keyset page, max 50). */
+    public function allocationsForJournal(int $spaceId, int $journalId, int $afterId = 0): array {
+        return $this->readAllocations($spaceId, 'journal_id', $journalId, null, $afterId);
+    }
+
+    /** Drill-down of the allocations of one dimension value (keyset page, max 50). */
+    public function allocationsForValue(int $spaceId, int $definitionId, int $valueId, int $afterId = 0): array {
+        return $this->readAllocations($spaceId, 'value_id', $valueId, $definitionId, $afterId);
+    }
+
+    /**
+     * Snapshot rows are returned exactly as stored: later relabelling or archiving never alters them.
+     * The capability is rechecked on the primary around the read so a revoked grant never reads.
+     */
+    private function readAllocations(int $spaceId, string $column, int $id, ?int $definitionId, int $afterId): array {
+        if ($afterId < 0) { throw new DomainException('invalid_cursor'); }
+        $this->db->beginTransaction();
+        try {
+            $this->access->requireFinancialCapability($spaceId, 'ledger.read');
+            $q = $this->db->getQueryBuilder();
+            $q->select('id', 'journal_id', 'posting_id', 'definition_id', 'definition_code', 'value_id', 'value_code',
+                'value_label', 'value_revision', 'amount_minor', 'reversal_of_id', 'created_at')
+                ->from('lf_posting_allocations')
+                ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq($column, $q->createNamedParameter($id, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->gt('id', $q->createNamedParameter($afterId, IQueryBuilder::PARAM_INT)))
+                ->orderBy('id', 'ASC')->setMaxResults(51);
+            if ($definitionId !== null) {
+                $q->andWhere($q->expr()->eq('definition_id', $q->createNamedParameter($definitionId, IQueryBuilder::PARAM_INT)));
+            }
+            $rows = $q->executeQuery()->fetchAllAssociative();
+            $this->db->commit();
+        } catch (\Throwable $e) {
+            $this->db->rollBack();
+            $this->requireFreshReadCapability($spaceId, 'ledger.read');
+            throw $e;
+        }
+        $this->requireFreshReadCapability($spaceId, 'ledger.read');
+        $more = count($rows) > 50;
+        $rows = array_slice($rows, 0, 50);
+        $out = [];
+        foreach ($rows as $r) {
+            $out[] = ['id' => (int)$r['id'], 'journalId' => (int)$r['journal_id'], 'postingId' => (int)$r['posting_id'],
+                'definitionId' => (string)$r['definition_id'], 'definitionCode' => (string)$r['definition_code'],
+                'valueId' => (string)$r['value_id'], 'valueCode' => (string)$r['value_code'],
+                'valueLabel' => (string)$r['value_label'], 'valueRevision' => (int)$r['value_revision'],
+                'amountMinor' => (int)$r['amount_minor'],
+                'reversalOfId' => $r['reversal_of_id'] === null ? null : (int)$r['reversal_of_id'],
+                'createdAt' => (int)$r['created_at']];
+        }
+        return ['allocations' => $out, 'nextAfterId' => $more ? (int)end($rows)['id'] : null];
     }
 
     /**
@@ -368,7 +457,7 @@ final class DimensionService {
      * guarded by the definition revision so an archive or reparent cannot yield a mixed result.
      * Whole-tree validation stays on the write and listing paths (loadTree).
      *
-     * @return array{0:string,1:?array<string,mixed>,2:bool}
+     * @return array{0:string,1:?array<string,mixed>,2:bool,3:list<int>}
      */
     private function readTarget(int $spaceId, int $definitionId, int $valueId, string $capability): array {
         $this->db->beginTransaction();
@@ -410,7 +499,10 @@ final class DimensionService {
                     $cursor = $r['parent_id'] === null ? null : (int)$r['parent_id'];
                 }
                 if ($this->definitionState($spaceId, $definitionId) === $before) {
-                    $result = [$before['status'], $value, $value !== null && $selectable];
+                    // Ancestor IDs come from this same guarded walk (never a second unguarded one).
+                    $ancestorIds = array_values(array_filter(array_map('intval', array_keys($seen)),
+                        static fn(int $id): bool => $id !== $valueId));
+                    $result = [$before['status'], $value, $value !== null && $selectable, $ancestorIds];
                     break;
                 }
             }

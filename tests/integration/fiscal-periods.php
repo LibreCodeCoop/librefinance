@@ -287,6 +287,24 @@ $t->check('changed content on a used key still conflicts', $a, 'POST', $root . '
     static fn(array $r): bool => $r === ['error' => 'idempotency_conflict']);
 $t->record('denied and replayed operations left balances and journals unchanged',
     $balancesNow() === $balancesBefore && $journalCountNow() === $countBefore, 'balances and journal count');
+// Dimension allocations (#168): a closed period rejects an allocated posting and stores nothing.
+$allocDef = $t->check('create allocation dimension for closed-period checks', $a, 'POST', $root . '/dimensions',
+    ['code' => 'FPDIM' . $tag, 'label' => 'Synthetic closed-period dimension'], 201);
+$allocValue = $t->check('create allocation value for closed-period checks', $a, 'POST',
+    $root . '/dimensions/' . $allocDef['id'] . '/values', ['code' => 'FPVAL' . $tag, 'label' => 'Synthetic value'], 201);
+$allocatedClosed = ['debitId' => $accounts['1000'], 'creditId' => $accounts['4000'], 'amountMinor' => 77,
+    'date' => '2028-02-15', 'memo' => 'Synthetic denied allocated posting',
+    'externalKey' => 'fiscal-alloc-denied:' . $tag, 'allocations' => [
+        ['legIndex' => 0, 'definitionId' => (int)$allocDef['id'], 'valueId' => (int)$allocValue['id'], 'amountMinor' => 77],
+        ['legIndex' => 1, 'definitionId' => (int)$allocDef['id'], 'valueId' => (int)$allocValue['id'], 'amountMinor' => -77],
+    ]];
+$t->check('allocated posting into a closed period is denied', $a, 'POST', $root . '/journals', $allocatedClosed, 409,
+    static fn(array $r): bool => $r === ['error' => 'fiscal_period_closed']);
+$t->check('denied allocated posting stored no allocation', $a, 'GET',
+    $root . '/dimensions/' . $allocDef['id'] . '/values/' . $allocValue['id'] . '/allocations', null, 200,
+    static fn(array $r): bool => $r['allocations'] === [] && $r['nextAfterId'] === null);
+$t->record('allocated denial left balances and journals unchanged',
+    $balancesNow() === $balancesBefore && $journalCountNow() === $countBefore, 'balances and journal count');
 $t->check('grant viewer for closure checks', $a, 'POST', $root . '/members', ['uid' => $b, 'role' => 'viewer'], 200);
 $t->check('viewer cannot reopen a closed period', $b, 'POST', $reopenUrl,
     ['expectedRevision' => $closedRevision, 'reason' => 'Synthetic viewer attempt'], 403);

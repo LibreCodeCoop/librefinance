@@ -207,6 +207,32 @@ if (getenv('LF_UPGRADE_PHASE') === 'after') {
     $qb = $db->getQueryBuilder();
     $count = $qb->selectAlias($qb->func()->count('*'), 'count')->from('lf_evidence')->executeQuery()->fetchOne();
     if ((int)$count !== 0) throw new RuntimeException('Upgrade invented financial evidence');
+    // Posting dimension allocations (#168) are additive: the table exists, no historical posting
+    // (categorized or unallocated) is allocated by the upgrade, and its keys and indexes exist.
+    $qb = $db->getQueryBuilder();
+    $count = $qb->selectAlias($qb->func()->count('*'), 'count')->from('lf_posting_allocations')->executeQuery()->fetchOne();
+    if ((int)$count !== 0) throw new RuntimeException('Upgrade invented posting allocations');
+    $allocationTable = (string)\OC::$server->get(\OCP\IConfig::class)
+        ->getSystemValueString('dbtableprefix', 'oc_') . 'lf_posting_allocations';
+    $allocationSchema = $db->createSchema();
+    if (!$allocationSchema->hasTable($allocationTable)) throw new RuntimeException('Missing posting allocation table');
+    $allocations = $allocationSchema->getTable($allocationTable);
+    foreach (['space_id', 'journal_id', 'posting_id', 'definition_id', 'value_id', 'amount_minor', 'definition_code',
+        'value_code', 'value_label', 'value_revision', 'reversal_of_id', 'created_at'] as $column) {
+        if (!$allocations->hasColumn($column)) throw new RuntimeException('Missing allocation column: ' . $column);
+    }
+    $uniqueColumns = [];
+    foreach ($allocations->getIndexes() as $index) {
+        if ($index->isUnique() && !$index->isPrimary()) $uniqueColumns[] = $index->getColumns();
+    }
+    if (!in_array(['posting_id', 'value_id'], $uniqueColumns, true)) {
+        throw new RuntimeException('Missing unique allocation key per posting and value');
+    }
+    // Existing categorized and unallocated postings keep their journals and amounts (compared above
+    // against the legacy snapshot); the upgrade must not have touched the journal category column.
+    $qb = $db->getQueryBuilder();
+    $journalCount = (int)$qb->selectAlias($qb->func()->count('*'), 'count')->from('lf_postings')->executeQuery()->fetchOne();
+    if ($journalCount < 1) throw new RuntimeException('Historical postings were not preserved');
     // Real schema introspection through the native IDBConnection::createSchema().
     // createSchema() introspects physical names: configured prefix plus table.
     $evidenceTable = (string)\OC::$server->get(\OCP\IConfig::class)

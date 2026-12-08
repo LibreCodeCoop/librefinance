@@ -805,12 +805,26 @@ final class ObligationService {
      */
     public function resumeRecurrence(int $spaceId, int $templateId): array {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'obligations.manage');
-        $tpl = $this->requireLiveTemplate($spaceId, $templateId);
         $this->db->beginTransaction();
         try {
+            // The guarded update takes the row lock and serializes against revise/stop;
+            // the version used below is read only after that lock is held.
             $this->updateTemplate($spaceId, $templateId, ['paused' => 0]);
+            // Re-read after the update (some drivers report 0 rows for a no-op update).
+            $tpl = $this->requireLiveTemplate($spaceId, $templateId);
+            // Invalidate refusals computed by in-flight workers for the superseded state:
+            // the attempts counter is the occurrence's state token (see blockOccurrence()).
             $q = $this->db->getQueryBuilder();
             $q->update('lfob_rec_occurrences')
+                ->set('attempts', $q->createFunction('attempts + 1'))
+                ->where($q->expr()->eq('template_id', $q->createNamedParameter($templateId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('template_version',
+                    $q->createNamedParameter((int)$tpl['version'], IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('status', $q->createNamedParameter('pending')))
+                ->executeStatement();
+            $q = $this->db->getQueryBuilder();
+            $q->update('lfob_rec_occurrences')
+                ->set('attempts', $q->createFunction('attempts + 1'))
                 ->set('status', $q->createNamedParameter('pending'))
                 ->set('blocked_reason', $q->createNamedParameter(null, IQueryBuilder::PARAM_NULL))
                 ->set('updated_at', $q->createNamedParameter(time(), IQueryBuilder::PARAM_INT))
@@ -991,10 +1005,19 @@ final class ObligationService {
         if ($tpl === null) {
             return 'skipped';
         }
+        $q = $this->db->getQueryBuilder();
+        $q->select('attempts')->from('lfob_rec_occurrences')
+            ->where($q->expr()->eq('id', $q->createNamedParameter($occurrenceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('status', $q->createNamedParameter('pending')));
+        $seen = $q->executeQuery()->fetchOne();
+        if ($seen === false) {
+            return 'skipped';
+        }
+        $row['seen_attempts'] = (int)$seen;
         $actor = $this->users->get((string)$tpl['updated_by']);
         if ($actor === null || !$actor->isEnabled()) {
             return $this->blockOccurrence($occurrenceId, 'actor_unavailable', (int)$tpl['id'],
-                (string)$tpl['updated_by'], (int)$row['template_version']);
+                (string)$tpl['updated_by'], (int)$row['template_version'], (int)$seen);
         }
         $previous = $this->session->getUser();
         $this->session->setUser($actor);
@@ -1022,6 +1045,8 @@ final class ObligationService {
                 ->set('updated_at', $q->createNamedParameter(time(), IQueryBuilder::PARAM_INT))
                 ->where($q->expr()->eq('id', $q->createNamedParameter($occurrenceId, IQueryBuilder::PARAM_INT)))
                 ->andWhere($q->expr()->eq('status', $q->createNamedParameter('pending')))
+                ->andWhere($q->expr()->eq('attempts',
+                    $q->createNamedParameter((int)$row['seen_attempts'], IQueryBuilder::PARAM_INT)))
                 ->executeStatement();
             $tpl = $claimed === 1 ? $this->findTemplateById((int)$row['template_id']) : null;
             // Act only as the actor whose template state is validated here.
@@ -1094,29 +1119,36 @@ final class ObligationService {
         } catch (DomainException $e) {
             $this->db->rollBack();
             return $this->blockOccurrence($occurrenceId, $e->getMessage(), (int)$row['template_id'],
-                $actorUid, (int)$row['template_version']);
+                $actorUid, (int)$row['template_version'], (int)$row['seen_attempts']);
         } catch (\Throwable $e) {
             $this->db->rollBack();
             throw $e;
         }
     }
 
-    /** @return 'blocked'|'skipped' */
+    /**
+     * Record a refusal only for the state that produced it. $seenAttempts is the occurrence's
+     * attempts counter read when the worker picked it up; resume, pause and revision change
+     * it (or the status), so a refusal for superseded state never leaves the row blocked.
+     *
+     * @return 'blocked'|'skipped'
+     */
     private function blockOccurrence(int $occurrenceId, string $reason, int $templateId, string $actorUid,
-        int $version): string {
+        int $version, int $seenAttempts): string {
         $this->db->beginTransaction();
         try {
-            // Lock the template row only while it still holds the state (actor and version) that
-            // produced the refusal; a resume, revision or stop that ran meanwhile wins.
+            // Lock the template row only while it still holds the state (actor, version, not
+            // paused) that produced the refusal; a resume, revision or stop that ran meanwhile wins.
             $q = $this->db->getQueryBuilder();
             $held = $q->update('lfob_rec_templates')
                 ->set('last_run_at', $q->createFunction('last_run_at'))
                 ->where($q->expr()->eq('id', $q->createNamedParameter($templateId, IQueryBuilder::PARAM_INT)))
                 ->andWhere($q->expr()->eq('updated_by', $q->createNamedParameter($actorUid)))
                 ->andWhere($q->expr()->eq('version', $q->createNamedParameter($version, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('paused', $q->createNamedParameter(0, IQueryBuilder::PARAM_INT)))
                 ->andWhere($q->expr()->eq('status', $q->createNamedParameter('active')))
                 ->executeStatement();
-            $result = $held === 1 ? $this->writeBlock($occurrenceId, $reason) : 'skipped';
+            $result = $held === 1 ? $this->writeBlock($occurrenceId, $reason, $seenAttempts) : 'skipped';
             $this->db->commit();
             return $result;
         } catch (\Throwable $e) {
@@ -1126,7 +1158,7 @@ final class ObligationService {
     }
 
     /** @return 'blocked'|'skipped' */
-    private function writeBlock(int $occurrenceId, string $reason): string {
+    private function writeBlock(int $occurrenceId, string $reason, int $seenAttempts): string {
         $q = $this->db->getQueryBuilder();
         $changed = $q->update('lfob_rec_occurrences')
             ->set('status', $q->createNamedParameter('blocked'))
@@ -1134,6 +1166,7 @@ final class ObligationService {
             ->set('updated_at', $q->createNamedParameter(time(), IQueryBuilder::PARAM_INT))
             ->where($q->expr()->eq('id', $q->createNamedParameter($occurrenceId, IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->eq('status', $q->createNamedParameter('pending')))
+            ->andWhere($q->expr()->eq('attempts', $q->createNamedParameter($seenAttempts, IQueryBuilder::PARAM_INT)))
             ->executeStatement();
         return $changed === 1 ? 'blocked' : 'skipped';
     }
@@ -1188,18 +1221,19 @@ final class ObligationService {
     }
 
     /** @param array<string,int> $values */
-    private function updateTemplate(int $spaceId, int $templateId, array $values): void {
+    private function updateTemplate(int $spaceId, int $templateId, array $values): int {
         $q = $this->db->getQueryBuilder();
         $q->update('lfob_rec_templates');
         foreach ($values as $column => $value) {
             $q->set($column, $q->createNamedParameter($value, IQueryBuilder::PARAM_INT));
         }
-        $q->set('updated_by', $q->createNamedParameter($this->uid()))
+        $affected = $q->set('updated_by', $q->createNamedParameter($this->uid()))
             ->set('updated_at', $q->createNamedParameter(time(), IQueryBuilder::PARAM_INT))
             ->where($q->expr()->eq('id', $q->createNamedParameter($templateId, IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->eq('status', $q->createNamedParameter('active')))
             ->executeStatement();
+        return (int)$affected;
     }
 
     /** @return array<string,mixed> */

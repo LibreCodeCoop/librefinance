@@ -139,13 +139,16 @@ test('a live template is managed from the active recurrences list, independent o
   await expect(generation).toContainText('Ativo')
   await expect(generation.locator('tbody tr')).toHaveCount(2)
   await expect(dialog.getByRole('button', { name: 'Aprovar e ativar geração', exact: true })).toHaveCount(0)
+  // The occurrences reload after Stop fails: the workspace list must still drop the stopped template.
+  await page.route('**/recurrence-templates/' + template.template.id + '/occurrences*', route => route.abort())
   const stopped = page.waitForResponse(response => response.request().method() === 'POST'
     && new URL(response.url()).pathname.endsWith('/recurrence-templates/' + template.template.id + '/stop')
     && response.status() === 200)
   await generation.getByRole('button', { name: 'Interromper geração', exact: true }).click()
   expect((await (await stopped).json()).template).toMatchObject({
     status: 'stopped', counts: { pending: 0, cancelled: 2 } })
-  await dialog.getByRole('button', { name: 'Fechar', exact: true }).click()
+  // The dialog has a header close icon and a footer Close button; use the footer one explicitly.
+  await dialog.locator('form > .lf-form-actions').getByRole('button', { name: 'Fechar', exact: true }).click()
   await expect(page.getByTestId('recurrence-live-list')).toHaveCount(0)
 })
 

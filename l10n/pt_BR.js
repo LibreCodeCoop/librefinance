@@ -1357,6 +1357,7 @@ OC.L10N.register(
     "Stop generation" : "Interromper geração",
     "Manage recurrence" : "Gerenciar recorrência",
     "Active recurrences" : "Recorrências ativas",
+    "Load more recurrences" : "Carregar mais recorrências",
     "The approving user is unavailable" : "O usuário aprovador está indisponível",
     "The approving user no longer has permission" : "O usuário aprovador não tem mais permissão",
     "The approving user no longer has access to the workspace" : "O usuário aprovador não tem mais acesso ao espaço",

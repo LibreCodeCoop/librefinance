@@ -773,6 +773,214 @@ $t->record('a reversal with no prior reversal into a closed period is still deni
 
 \OC::$server->get(\OCP\IUserSession::class)->setUser(null);
 
+// ---- Dimension allocations of immutable postings (#168, synthetic data only) ----
+$countRows = static function (string $table, int $forSpace) use ($db): int {
+    $q = $db->getQueryBuilder();
+    $q->select($q->func()->count('*'))->from($table)
+        ->where($q->expr()->eq('space_id', $q->createNamedParameter($forSpace, IQueryBuilder::PARAM_INT)));
+    return (int)$q->executeQuery()->fetchOne();
+};
+$mkDefinition = static function (int $forSpace, string $code) use ($t, $owner): string {
+    $def = $t->check('create allocation dimension ' . $code, $owner, 'POST', '/spaces/' . $forSpace . '/dimensions',
+        ['code' => $code, 'label' => 'Synthetic ' . $code], 201);
+    return (string)$def['id'];
+};
+$mkValue = static function (int $forSpace, string $definition, string $code, string $label, ?int $parent = null)
+    use ($t, $owner): array {
+    $body = ['code' => $code, 'label' => $label] + ($parent === null ? [] : ['parentId' => $parent]);
+    return $t->check('create allocation value ' . $code, $owner, 'POST',
+        '/spaces/' . $forSpace . '/dimensions/' . $definition . '/values', $body, 201);
+};
+$costDef = $mkDefinition($spaceId, 'ACOST' . $tag);
+$projDef = $mkDefinition($spaceId, 'APROJ' . $tag);
+$valA = $mkValue($spaceId, $costDef, 'A' . $tag, 'Alpha centre');
+$valB = $mkValue($spaceId, $costDef, 'B' . $tag, 'Beta centre');
+$valC = $mkValue($spaceId, $costDef, 'C' . $tag, 'Gamma centre');
+$valAChild = $mkValue($spaceId, $costDef, 'AK' . $tag, 'Alpha child', (int)$valA['id']);
+$valP1 = $mkValue($spaceId, $projDef, 'P1' . $tag, 'Project one');
+$valP2 = $mkValue($spaceId, $projDef, 'P2' . $tag, 'Project two');
+$foreignDef = $mkDefinition((int)$other['id'], 'AFOR' . $tag);
+$foreignVal = $mkValue((int)$other['id'], $foreignDef, 'F' . $tag, 'Foreign value');
+$alloc = static fn(int $leg, string $def, array $value, int $amount): array => [
+    'legIndex' => $leg, 'definitionId' => (int)$def, 'valueId' => (int)$value['id'], 'amountMinor' => $amount];
+$postAlloc = static function (string $label, string $key, array $allocations, int $code, ?callable $verify = null,
+    int $amount = 10001) use ($t, $owner, $base, $expense, $cash, $today): array {
+    return $t->check($label, $owner, 'POST', $base . '/journals', [
+        'debitId' => $expense, 'creditId' => $cash, 'amountMinor' => $amount, 'date' => $today,
+        'memo' => 'Synthetic allocation fixture', 'externalKey' => $key, 'allocations' => $allocations,
+    ], $code, $verify);
+};
+$errorIs = static fn(string $error): callable => static fn(array $v): bool => ($v['error'] ?? null) === $error;
+
+// Exact uneven 100.01 split in thirds on one dimension plus a second independent dimension.
+$splitKey = 'alloc-split-' . $tag;
+$split = [
+    $alloc(0, $costDef, $valA, 3334), $alloc(0, $costDef, $valB, 3334), $alloc(0, $costDef, $valC, 3333),
+    $alloc(0, $projDef, $valP1, 6000), $alloc(0, $projDef, $valP2, 4001),
+    $alloc(1, $costDef, $valA, -3334), $alloc(1, $costDef, $valB, -3334), $alloc(1, $costDef, $valC, -3333),
+];
+$rowsBefore = $countRows('lf_posting_allocations', $spaceId);
+$journalsBefore = $countRows('lf_journals', $spaceId);
+$rejected = [
+    ['gap', [$alloc(0, $costDef, $valA, 3334), $alloc(0, $costDef, $valB, 3334)], 'allocation_gap', 422],
+    ['over-allocation', [$alloc(0, $costDef, $valA, 10001), $alloc(0, $costDef, $valB, 1)], 'allocation_over_allocated', 422],
+    ['duplicate value', [$alloc(0, $costDef, $valA, 5000), $alloc(0, $costDef, $valA, 5001)], 'allocation_ambiguous', 422],
+    ['value with its own ancestor', [$alloc(0, $costDef, $valA, 5000), $alloc(0, $costDef, $valAChild, 5001)],
+        'allocation_ambiguous', 422],
+    ['wrong sign', [$alloc(0, $costDef, $valA, -10001)], 'allocation_sign_mismatch', 422],
+    ['zero amount', [$alloc(0, $costDef, $valA, 0), $alloc(0, $costDef, $valB, 10001)], 'allocation_zero_amount', 422],
+    ['unknown leg', [$alloc(5, $costDef, $valA, 10001)], 'invalid_allocation', 422],
+    ['malformed row', [['legIndex' => 0, 'valueId' => (int)$valA['id']]], 'invalid_allocation', 422],
+    ['string amount', [['legIndex' => 0, 'definitionId' => (int)$costDef, 'valueId' => (int)$valA['id'],
+        'amountMinor' => '10001']], 'invalid_allocation', 422],
+    ['foreign definition', [$alloc(0, $foreignDef, $foreignVal, 10001)], 'dimension_definition_not_found', 404],
+    ['foreign value in own definition', [$alloc(0, $costDef, $foreignVal, 10001)], 'dimension_value_not_found', 404],
+    ['value of another definition', [$alloc(0, $costDef, $valP1, 10001)], 'dimension_value_not_found', 404],
+];
+foreach ($rejected as $i => [$name, $rows, $error, $status]) {
+    $postAlloc('allocation rejected: ' . $name, 'alloc-bad-' . $i . '-' . $tag, $rows, $status, $errorIs($error));
+}
+$t->record('rejected allocations leave no journal, posting or allocation behind',
+    $countRows('lf_posting_allocations', $spaceId) === $rowsBefore && $countRows('lf_journals', $spaceId) === $journalsBefore,
+    'row counts unchanged', ['rows' => $rowsBefore, 'journals' => $journalsBefore]);
+
+$first = $postAlloc('post journal with exact uneven multi-dimension allocations', $splitKey, $split, 201,
+    static fn(array $v): bool => ($v['replayed'] ?? null) === false);
+$journalAllocations = $t->check('read journal allocations', $owner, 'GET', $base . '/journals/' . $first['id'] . '/allocations',
+    null, 200, static fn(array $v): bool => count($v['allocations']) === 8 && $v['nextAfterId'] === null);
+$sums = [];
+foreach ($journalAllocations['allocations'] as $row) {
+    $sums[$row['postingId'] . ':' . $row['definitionId']] = ($sums[$row['postingId'] . ':' . $row['definitionId']] ?? 0) + $row['amountMinor'];
+}
+sort($sums);
+$t->record('allocations reconcile exactly per posting and dimension with signed amounts',
+    $sums === [-10001, 10001, 10001] && array_column(array_filter($journalAllocations['allocations'],
+        static fn(array $r): bool => $r['definitionId'] === $costDef && $r['amountMinor'] > 0), 'amountMinor') === [3334, 3334, 3333],
+    'debit 10001 on both dimensions, credit -10001 on cost; uneven 3334/3334/3333', $sums);
+$firstRow = $journalAllocations['allocations'][0];
+$t->check('allocation snapshot carries code, label and revision', $owner, 'GET',
+    $base . '/postings/' . $firstRow['postingId'] . '/allocations', null, 200,
+    static fn(array $v): bool => $v['allocations'] !== [] && $v['allocations'][0]['valueCode'] === 'A' . $tag
+        && $v['allocations'][0]['valueLabel'] === 'Alpha centre' && $v['allocations'][0]['valueRevision'] === 1
+        && $v['allocations'][0]['reversalOfId'] === null);
+$t->check('allocation keyset cursor returns the remaining rows', $owner, 'GET',
+    $base . '/journals/' . $first['id'] . '/allocations?afterId=' . $firstRow['id'], null, 200,
+    static fn(array $v): bool => count($v['allocations']) === 7 && $v['nextAfterId'] === null);
+$t->check('allocation cursor rejects a negative value', $owner, 'GET',
+    $base . '/journals/' . $first['id'] . '/allocations?afterId=-1', null, 422, $errorIs('invalid_cursor'));
+
+// Duplicate request: replay never allocates twice and a changed retry is a conflict.
+$t->check('duplicate request replays without allocating twice', $owner, 'POST', $base . '/journals', [
+    'debitId' => $expense, 'creditId' => $cash, 'amountMinor' => 10001, 'date' => $today,
+    'memo' => 'Synthetic allocation fixture', 'externalKey' => $splitKey, 'allocations' => array_reverse($split),
+], 201, static fn(array $v): bool => ($v['replayed'] ?? null) === true && (int)$v['id'] === (int)$first['id']);
+$postAlloc('same key with different allocations conflicts', $splitKey,
+    [$alloc(0, $costDef, $valA, 10001), $alloc(1, $costDef, $valA, -10001)], 409, $errorIs('idempotency_conflict'));
+$postAlloc('same key without allocations conflicts', $splitKey, [], 409, $errorIs('idempotency_conflict'));
+
+// Concurrent identical requests: one journal, one set of allocations.
+$concurrentKey = 'alloc-parallel-' . $tag;
+$concurrentBody = ['debitId' => $expense, 'creditId' => $cash, 'amountMinor' => 10001, 'date' => $today,
+    'memo' => 'Synthetic allocation fixture', 'externalKey' => $concurrentKey, 'allocations' => $split];
+$concurrentRequest = ['user' => $owner, 'method' => 'POST', 'path' => $base . '/journals', 'data' => $concurrentBody];
+$concurrent = $t->parallel($concurrentRequest, $concurrentRequest);
+$concurrentIds = array_unique(array_map(static fn(array $r): int => (int)($r['body']['id'] ?? 0), $concurrent));
+$concurrentFresh = array_filter($concurrent, static fn(array $r): bool => ($r['body']['replayed'] ?? null) === false);
+$t->record('concurrent identical allocated requests create one journal with one allocation set',
+    count($concurrentIds) === 1 && $concurrentIds[0] > 0 && count($concurrentFresh) === 1
+        && $countRows('lf_posting_allocations', $spaceId) === $rowsBefore + 16,
+    'two successes, one new journal, 8 more allocation rows', $concurrent);
+$firstAllocationRow = $db->getQueryBuilder();
+$firstAllocationRow->select('posting_id', 'value_id')->from('lf_posting_allocations')
+    ->where($firstAllocationRow->expr()->eq('id', $firstAllocationRow->createNamedParameter((int)$firstRow['id'], IQueryBuilder::PARAM_INT)));
+$existingRow = $firstAllocationRow->executeQuery()->fetchAssociative();
+$duplicateError = null;
+try {
+    $writer->insert('lf_posting_allocations', [
+        'space_id' => $spaceId, 'journal_id' => (int)$first['id'], 'posting_id' => (int)$existingRow['posting_id'],
+        'definition_id' => (int)$costDef, 'value_id' => (int)$existingRow['value_id'], 'amount_minor' => 1,
+        'definition_code' => 'x', 'value_code' => 'x', 'value_label' => 'x', 'value_revision' => 1, 'created_at' => time(),
+    ]);
+} catch (\OCP\DB\Exception $e) {
+    $duplicateError = $e->getReason();
+}
+$t->record('the unique key per posting and value backs idempotent replay',
+    $duplicateError === \OCP\DB\Exception::REASON_UNIQUE_CONSTRAINT_VIOLATION, 'unique constraint violation');
+
+// Compatibility: unallocated postings and an unrelated plain posting behave as before.
+$t->check('historic unallocated journal has no allocations', $owner, 'GET',
+    $base . '/journals/' . $collisionId . '/allocations', null, 200,
+    static fn(array $v): bool => $v['allocations'] === [] && $v['nextAfterId'] === null);
+$plain = $t->check('plain journal without allocations is unchanged', $owner, 'POST', $base . '/journals',
+    array_replace($ordinary, ['externalKey' => 'alloc-plain-' . $tag]), 201, static fn(array $v): bool => ($v['replayed'] ?? null) === false);
+$t->check('plain journal has no allocations', $owner, 'GET', $base . '/journals/' . $plain['id'] . '/allocations',
+    null, 200, static fn(array $v): bool => $v['allocations'] === []);
+
+// Immutable history: relabel and archive never alter the stored snapshot.
+$t->check('relabel an allocated value', $owner, 'PUT', $base . '/dimension-values/' . $valA['id'],
+    ['label' => 'Alpha renamed', 'expectedRevision' => 1], 200);
+$t->check('archive an allocated value', $owner, 'PUT', $base . '/dimension-values/' . $valA['id'] . '/archive',
+    ['archived' => true, 'expectedRevision' => 2], 200);
+$t->check('historic snapshot is unchanged after relabel and archive', $owner, 'GET',
+    $base . '/journals/' . $first['id'] . '/allocations', null, 200,
+    static fn(array $v): bool => count(array_filter($v['allocations'], static fn(array $r): bool =>
+        $r['valueId'] === (string)$valA['id'] && $r['valueLabel'] === 'Alpha centre' && $r['valueRevision'] === 1
+        && $r['valueCode'] === 'A' . $tag)) === 2);
+$postAlloc('an archived value cannot receive new allocations', 'alloc-archived-' . $tag,
+    [$alloc(0, $costDef, $valA, 10001), $alloc(1, $costDef, $valA, -10001)], 422, $errorIs('dimension_value_archived'));
+
+// Reversal: linked opposite allocations, even though the value is now archived; replay adds none.
+$reversal = $t->check('reverse an allocated journal', $owner, 'POST', $base . '/journals/' . $first['id'] . '/reverse',
+    null, 200, static fn(array $v): bool => ($v['replayed'] ?? null) === false);
+$reversalRows = $t->check('read reversal allocations', $owner, 'GET',
+    $base . '/journals/' . $reversal['id'] . '/allocations', null, 200,
+    static fn(array $v): bool => count($v['allocations']) === 8);
+$originalByKey = [];
+foreach ($journalAllocations['allocations'] as $row) {
+    $originalByKey[$row['id']] = $row;
+}
+$linked = 0;
+foreach ($reversalRows['allocations'] as $row) {
+    $orig = $originalByKey[$row['reversalOfId']] ?? null;
+    if ($orig !== null && $row['amountMinor'] === -$orig['amountMinor'] && $row['valueId'] === $orig['valueId']
+        && $row['valueLabel'] === $orig['valueLabel'] && $row['postingId'] !== $orig['postingId']) {
+        $linked++;
+    }
+}
+$t->record('reversal creates one linked opposite allocation per original allocation', $linked === 8,
+    '8 negated rows linked to the originals', $reversalRows);
+$t->check('reversal replay does not allocate twice', $owner, 'POST', $base . '/journals/' . $first['id'] . '/reverse',
+    null, 200, static fn(array $v): bool => ($v['replayed'] ?? null) === true && (int)$v['id'] === (int)$reversal['id']);
+$t->check('value drill-down nets to zero after reversal', $owner, 'GET',
+    $base . '/dimensions/' . $costDef . '/values/' . $valB['id'] . '/allocations', null, 200,
+    static fn(array $v): bool => count(array_filter($v['allocations'], static fn(array $r): bool =>
+            in_array($r['journalId'], [(int)$first['id'], (int)$reversal['id']], true))) === 4
+        && array_sum(array_map(static fn(array $r): int => $r['amountMinor'], array_filter($v['allocations'],
+            static fn(array $r): bool => $r['journalId'] === (int)$reversal['id']))) === 0
+        && array_sum(array_map(static fn(array $r): int => abs($r['amountMinor']), array_filter($v['allocations'],
+            static fn(array $r): bool => $r['journalId'] === (int)$reversal['id']))) === 6668);
+
+// Access: no access or balance model derives from dimension membership.
+$t->check('non-member cannot read allocations', $manager, 'GET', $base . '/journals/' . $first['id'] . '/allocations',
+    null, 404, $errorIs('space_not_found'));
+$t->check('other workspace sees no allocations of this journal id', $owner, 'GET',
+    '/spaces/' . $other['id'] . '/journals/' . $first['id'] . '/allocations', null, 200,
+    static fn(array $v): bool => $v['allocations'] === []);
+$t->check('other workspace drill-down of a foreign value is empty', $owner, 'GET',
+    '/spaces/' . $other['id'] . '/dimensions/' . $costDef . '/values/' . $valB['id'] . '/allocations', null, 200,
+    static fn(array $v): bool => $v['allocations'] === []);
+$t->check('grant viewer for allocation access checks', $owner, 'POST', $base . '/members',
+    ['uid' => $manager, 'role' => 'viewer'], 200);
+$t->check('viewer can read allocations', $manager, 'GET', $base . '/journals/' . $first['id'] . '/allocations',
+    null, 200, static fn(array $v): bool => count($v['allocations']) === 8);
+$t->check('viewer cannot post allocated journals', $manager, 'POST', $base . '/journals', [
+    'debitId' => $expense, 'creditId' => $cash, 'amountMinor' => 10001, 'date' => $today,
+    'memo' => 'Synthetic denied allocation', 'externalKey' => 'alloc-denied-' . $tag, 'allocations' => [
+        $alloc(0, $projDef, $valP1, 10001), $alloc(1, $projDef, $valP1, -10001)],
+], 403, $errorIs('permission_denied'));
+$t->check('revoke viewer after allocation access checks', $owner, 'DELETE', $base . '/members/' . $manager, null, 200);
+\OC::$server->get(\OCP\IUserSession::class)->setUser(null);
+
 // Native OpenAPI contract (#184): the remaining group suites share this
 // harness so their checks count in the single basic-suite completion marker.
 require __DIR__ . '/activity-feed.php';
