@@ -242,7 +242,15 @@ function selectDefaultIssuer() {
   const current = issuers.value.some(i => i.value === Number(profileCompanyId.value))
   if (!current) profileCompanyId.value = issuers.value[0]?.value ?? 0
 }
-watch(profileCompanyId, loadProfile)
+// The load identity is the workspace, the company and its CNPJ: a refresh that
+// keeps the company ID but changes its tax ID invalidates and reloads the panel,
+// while re-emitting identical companies does nothing.
+const profileIdentity = computed(() => {
+  const company = companies.value.find(c => c.id === Number(profileCompanyId.value))
+  return company && issuers.value.some(i => i.value === company.id)
+    ? activeId.value + ':' + company.id + ':' + company.tax_id : ''
+})
+watch(profileIdentity, loadProfile)
 watch(issuers, selectDefaultIssuer)
 watch(activeId, () => {
   // A workspace switch invalidates any pending and any displayed profile.

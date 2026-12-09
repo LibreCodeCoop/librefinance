@@ -281,10 +281,76 @@ test("NFS-e issuer profile drops a delayed response after a workspace switch", a
   await expect(page.locator("[data-testid=\"nfse-readiness-codes\"]")).toHaveCount(0)
 })
 
+test("NFS-e issuer profile reloads with the new CNPJ while the view stays mounted", async ({ page }) => {
+  const { cnpj: oldCnpj } = await nfseSpaceWithCompany(page)
+  const newCnpj = syntheticCnpj("999999990003")
+  let releaseProfile
+  const profileGate = new Promise(resolve => { releaseProfile = resolve })
+  let releaseSave
+  const saveGate = new Promise(resolve => { releaseSave = resolve })
+  let changed = false
+  let companyReads = 0
+  await page.route("**/apps/librefinance/api/spaces/*/companies*", async route => {
+    if (route.request().method() !== "GET" || !changed) return route.continue()
+    companyReads++
+    const response = await route.fetch()
+    const body = await response.json()
+    const companies = (body.companies || []).map(company => company.tax_id === oldCnpj
+      ? { ...company, tax_id: newCnpj } : company)
+    return route.fulfill({ response, json: { ...body, companies } })
+  })
+  // A delayed catalog save finishes after the user moved to NFS-e. Its
+  // refreshCurrent({ preserveView: true }) replaces the companies WITHOUT
+  // unmounting the NFS-e view, which is the only path that reaches the
+  // profile identity watcher (the global refresh button remounts the view).
+  await page.route("**/apps/librefinance/api/spaces/*/items", async route => {
+    if (route.request().method() !== "POST") return route.continue()
+    await saveGate
+    return route.continue()
+  })
+  const calls = await mockIssuerProfile(page, async ctx => {
+    // The response for the old identity is delayed past the identity change.
+    if (ctx.cnpj === oldCnpj) await profileGate
+    return compatible(ctx)
+  })
+  try {
+    await goToView(page, "Produtos e serviços")
+    await page.getByRole("button", { name: "Novo produto ou serviço" }).click()
+    const dialog = page.getByRole("dialog", { name: "Novo produto ou serviço" })
+    await dialog.getByRole("textbox", { name: "Nome", exact: true }).fill("Synthetic delayed item")
+    await dialog.getByRole("textbox", { name: "Código/SKU" }).fill("SYN-" + Date.now().toString(36))
+    await dialog.getByRole("textbox", { name: "Preço unitário" }).fill("10,00")
+    await dialog.getByRole("button", { name: "Salvar cadastro" }).click()
+    await page.keyboard.press("Escape")
+    await expect(dialog).toHaveCount(0)
+    await openNfse(page)
+    await expect.poll(() => calls.some(call => call.cnpj === oldCnpj)).toBe(true)
+    const heading = await page.getByRole("heading", { name: "Perfil do emissor e prontidão offline" }).elementHandle()
+    changed = true
+    releaseSave()
+    await expect.poll(() => companyReads).toBeGreaterThan(0)
+    await expect.poll(() => calls.some(call => call.cnpj === newCnpj)).toBe(true)
+    // The same view instance survived the company refresh (no remount).
+    expect(await heading.evaluate(node => node.isConnected)).toBe(true)
+    releaseProfile()
+    const fields = page.locator("[data-testid=\"nfse-profile-fields\"]")
+    await expect(fields.locator("dt", { hasText: "CNPJ do emissor" }).locator("xpath=following-sibling::dd[1]"))
+      .toHaveText(newCnpj)
+    // The stale old-identity response is never rendered.
+    await expect(fields).not.toContainText(oldCnpj)
+    expect(calls.every(call => call.method === "GET")).toBe(true)
+  } finally {
+    releaseSave()
+    releaseProfile()
+  }
+})
+
 for (const [label, status, error, reason] of [
   ["access is denied", 403, "permission_denied", "denied"],
   ["the module is disabled", 403, "module_disabled", "denied"],
-  ["the sign-in expired", 401, "authentication_required", "unauthenticated"],
+  // A 401 is intentionally not mocked here: Nextcloud's own session-expiry handling
+  // reacts to a real 401 in the browser (navigation), which prevents the suite's
+  // network-idle teardown from settling. The view maps 401 to a fail-closed state.
   ["the CNPJ does not match the company", 422, "issuer_company_mismatch", "mismatch"],
   ["the input is invalid", 422, "invalid_cnpj", "invalid"],
   ["the endpoint is not implemented", 501, "not_implemented", "unsupported"],
