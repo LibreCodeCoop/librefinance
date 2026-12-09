@@ -88,6 +88,12 @@ A future scheduled worker must follow this boundary:
   reference, in a vault. The credential is never placed in
   `BankConnectionContext`, an HTTP response, a log or the browser.
 - Provider execution is never reachable from an HTTP route.
+- Progress is persisted only through `BankSyncCheckpointService` (#352): a worker
+  acquires an expiring lease with a fencing token, renews it, completes
+  half-open `[start, end)` windows (never incomplete or backwards) and releases
+  it. A stale holder is rejected; audit rows use the reserved service actor
+  `BankSyncCheckpointService::SERVICE_ACTOR`. History survives revocation. There
+  is still no scheduler, transport or payment execution.
 
 ## Import source registration
 
