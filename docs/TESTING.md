@@ -29,6 +29,22 @@ limites com outros trabalhos da máquina. Em falhas, o script registra o estado
 dos contêineres e sinais de OOM antes da limpeza; não oferece repetição
 automática de requisições financeiras.
 
+## Regra de atualização de evidências
+
+A evidência por caso de uma revisão só vale quando atribuída ao ID do job de CI
+que a observou (revisão exata, execução e job). Sucesso de job, contagens de
+asserções ou de casos e caminhos de regressão nunca contam como prova de um caso
+nomeado. Os caminhos de regressão existentes, como
+`tests/integration/saas-native-subadmin.php`,
+`tests/integration/saas-access.php`, `tests/integration/saas-lifecycle.php` e
+`tests/e2e/saas-real-authority.spec.mjs`, são apenas citados como caminhos, sem
+alegação de aprovação por caso, salvo quando o recibo traz o caso com o ID do
+job. Itens sem recibo ficam registrados como não atribuídos, nunca como
+aprovados. Qualquer mudança relevante de código exige nova qualificação.
+O ponto de partida atual está em `docs/SAAS-CONTRACTS.md` (revisão `72a05697`,
+execução `48302515701`); a evidência por caso de PHP, smoke, OpenAPI e PHPUnit
+dessa revisão não consta do recibo e permanece registrada como bloqueio.
+
 ## Testes unitários PHP
 
 Na raiz do repositório, execute `composer install` e `composer test:unit`.
@@ -138,8 +154,12 @@ navegador ou de PHP deve citar `caminho:linha` e o ID do job. Ao mudar a revisã
 integrada, requalifique-a em vez de reaproveitá-la. Registre apenas IDs de
 jobs, suítes e casos efetivamente atribuídos, trate o que não foi atribuído
 como "não atribuído nesta revisão" e a revisão manual de acessibilidade como
-pendente. Um job bem-sucedido não prova casos ignorados ou não
-identificados, e uma contagem não prova uma asserção nomeada. O documento não
+pendente. A evidência por caso de uma revisão deve ser atribuída a IDs de
+job; sucesso de job, contagens e caminhos de regressão nunca contam como prova
+de um caso nomeado. Um job bem-sucedido não prova casos ignorados ou não
+identificados, e uma contagem não prova uma asserção nomeada. Quando o recibo
+da revisão não trouxer a evidência por caso de PHP, smoke, OpenAPI ou PHPUnit,
+registre o bloqueio em vez de inventá-la. O documento não
 deve conter o hash do próprio commit que o carrega. O ponto de controle
 vigente está em `docs/SAAS-CONTRACTS.md`, seção "Requalification against
 integrated main (#330)". Os caminhos de regressão existentes para isolamento
