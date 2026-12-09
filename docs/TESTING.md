@@ -133,7 +133,8 @@ ou de acessibilidade integral.
 
 **Regra de atualização de evidências.** Evidência de CI pertence somente à
 revisão exata (SHA), à execução (run) e ao job em que foi observada; toda
-afirmação deve ser atribuída a esses três identificadores. Ao mudar a revisão
+afirmação deve ser atribuída a esses três identificadores, e cada caso de
+navegador ou de PHP deve citar `caminho:linha` e o ID do job. Ao mudar a revisão
 integrada, requalifique-a em vez de reaproveitá-la. Registre apenas IDs de
 jobs, suítes e casos efetivamente atribuídos, trate o que não foi atribuído
 como "não atribuído nesta revisão" e a revisão manual de acessibilidade como
