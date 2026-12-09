@@ -26,8 +26,8 @@ import StatementImportPreview from '../components/StatementImportPreview.vue'
 import { useStatementImportPreview } from '../composables/useStatementImportPreview.js'
 import ReconciliationSuggestions from '../components/ReconciliationSuggestions.vue'
 import LfDateField from '../components/LfDateField.vue'
-import { changeBankConnection, createBankConnection, downloadDerivedOfx, financeApi, financeError,
-  listBankConnections, loadStatementBalance } from '../services/api.js'
+import { bankSyncStatus, changeBankConnection, createBankConnection, downloadDerivedOfx, financeApi, financeError,
+  listBankConnections, loadStatementBalance, runBankSync } from '../services/api.js'
 import { formatGeneralLedgerAmount } from '../generalLedger.js'
 import { formatLedgerDate } from '../date.js'
 const props=defineProps({ embedded:{type:Boolean,default:false} })
@@ -593,6 +593,46 @@ async function changeConnection(connection,action) {
   }
   finally{connectionBusy.value=false}
 }
+const syncStatuses=ref({})
+const syncFailureLabel=code=>({
+  sync_lease_held:t('librefinance', 'Another synchronization is already running. Try again later.'),
+  sync_lease_stale:t('librefinance', 'The synchronization lease expired. Run it again.'),
+  sync_connection_inactive:t('librefinance', 'The connection is paused, revoked or its provider is unavailable.'),
+  sync_window_incomplete:t('librefinance', 'The provider returned an incomplete result. Nothing was marked as synchronized.'),
+  sync_result_too_large:t('librefinance', 'The provider returned too many entries for one window. Nothing was marked as synchronized.'),
+  sync_result_invalid:t('librefinance', 'The provider returned an invalid result. Nothing was marked as synchronized.'),
+  sync_result_out_of_window:t('librefinance', 'The provider returned entries outside the requested window. Nothing was marked as synchronized.'),
+  sync_evidence_conflict:t('librefinance', 'The provider evidence conflicts with stored statements. Nothing was marked as synchronized.'),
+  sync_staging_unverified:t('librefinance', 'The staged evidence could not be verified. Nothing was marked as synchronized.'),
+  sync_provider_failed:t('librefinance', 'The provider failed. Nothing was marked as synchronized.'),
+  sync_history_invalid:t('librefinance', 'The requested history is out of range.'),
+}[code] ?? t('librefinance', 'The synchronization failed. Nothing was marked as synchronized.'))
+function syncSummary(connectionId) {
+  const s=syncStatuses.value[connectionId]
+  if (!s || !s.lastStatus) return t('librefinance', 'Never synchronized')
+  if (s.lastStatus==='failed') return syncFailureLabel(s.lastFailureCode)
+  return t('librefinance', 'Synchronized. {count} pending entries staged in the last window.', {count:Number(s.stagedCount ?? 0)})
+}
+async function loadSyncStatuses() {
+  const token=connectionGeneration
+  const next={}
+  for (const connection of connections.value) {
+    try { next[connection.id]=await bankSyncStatus(activeId.value,connection.id) } catch { /* status stays unknown */ }
+  }
+  if (token===connectionGeneration) syncStatuses.value=next
+}
+async function synchronizeConnection(connection) {
+  if (connectionBusy.value || !canManageConnections.value) return
+  connectionBusy.value=true
+  connectionError.value=''
+  try {
+    await runBankSync(activeId.value,connection.id)
+    success.value=t('librefinance', 'Synchronization finished. Pending entries still need your review.')
+  }catch(e){connectionError.value=financeError(e)}
+  finally{connectionBusy.value=false}
+  await loadSyncStatuses()
+}
+watch(connections,()=>{loadSyncStatuses()})
 watch(activeId,()=>{connectionProvider.value='';connectionAccount.value=0;loadConnections()})
 // The embedded toolbar uses the same resolved authority as this dialog.
 defineExpose({ canImport, openImportDialog })
@@ -871,11 +911,15 @@ onBeforeUnmount(() => { ++generation; ++formatPolicySequence })
           <tbody><tr v-for="connection in connections" :key="connection.id" :data-connection="connection.id">
             <td>{{ connection.providerId }}</td>
             <td>{{ bankName(connection.bankAccountId) }} · {{ connection.currency }}</td>
-            <td><span class="lf-state" :data-status="connection.status">{{ connectionStatusLabel(connection.status) }}</span></td>
+            <td><span class="lf-state" :data-status="connection.status">{{ connectionStatusLabel(connection.status) }}</span>
+              <div class="lf-muted" :data-sync-status="connection.id">{{ syncSummary(connection.id) }}</div></td>
             <td>{{ connection.updatedBy }}</td>
             <td v-if="canManageConnections">
               <NcButton v-if="connection.status==='active'" variant="tertiary" :disabled="connectionBusy"
                 @click="changeConnection(connection,'pause')">{{ t('librefinance', 'Pause') }}</NcButton>
+              <NcButton v-if="connection.status==='active'" variant="tertiary" :disabled="connectionBusy"
+                :data-sync-run="connection.id"
+                @click="synchronizeConnection(connection)">{{ t('librefinance', 'Synchronize') }}</NcButton>
               <NcButton v-if="connection.status==='paused'" variant="tertiary" :disabled="connectionBusy"
                 @click="changeConnection(connection,'resume')">{{ t('librefinance', 'Resume') }}</NcButton>
               <NcButton v-if="connection.status!=='revoked'" variant="tertiary" :disabled="connectionBusy"

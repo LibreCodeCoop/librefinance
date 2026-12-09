@@ -1783,6 +1783,120 @@
                     }
                 }
             },
+            "BankSyncRun": {
+                "type": "object",
+                "required": [
+                    "status",
+                    "windowStart",
+                    "windowEnd",
+                    "entries",
+                    "created",
+                    "skipped",
+                    "hasMore"
+                ],
+                "properties": {
+                    "status": {
+                        "type": "string"
+                    },
+                    "windowStart": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "windowEnd": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "entries": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "created": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "skipped": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "hasMore": {
+                        "type": "boolean"
+                    }
+                }
+            },
+            "BankSyncStatus": {
+                "type": "object",
+                "required": [
+                    "connectionId",
+                    "windowStart",
+                    "windowEnd",
+                    "revision",
+                    "fence",
+                    "leased",
+                    "leaseExpiresAt",
+                    "lastStatus",
+                    "lastFailureCode",
+                    "lastAttemptAt",
+                    "lastSuccessAt",
+                    "stagedCount"
+                ],
+                "properties": {
+                    "connectionId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "windowStart": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "windowEnd": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "revision": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "fence": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "leased": {
+                        "type": "boolean"
+                    },
+                    "leaseExpiresAt": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "lastStatus": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "lastFailureCode": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "lastAttemptAt": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "lastSuccessAt": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "stagedCount": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    }
+                }
+            },
             "BankTransaction": {
                 "type": "object",
                 "required": [
@@ -15099,6 +15213,246 @@
                     },
                     "422": {
                         "description": "Invalid version",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/connections/{connectionId}/sync": {
+            "get": {
+                "operationId": "banking-sync-status",
+                "summary": "Safe synchronization status of one bank connection (no lease holder, payload or credential)",
+                "tags": [
+                    "banking"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "connectionId",
+                        "in": "path",
+                        "description": "Connection identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Checkpoint window, lease flag, last status, actionable failure code and counters",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/BankSyncStatus"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability bank.read denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, module or connection not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid request",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "post": {
+                "operationId": "banking-run-sync",
+                "summary": "Run one bounded, read-only synchronization window of an active connection (stages pending evidence only)",
+                "tags": [
+                    "banking"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "connectionId",
+                        "in": "path",
+                        "description": "Connection identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Window completed or already up to date",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/BankSyncRun"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability bank.manage denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, module or connection not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Lease held or stale, connection not active, or conflicting evidence (checkpoint not advanced)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Incomplete, over-limit or invalid provider result (checkpoint not advanced)",
                         "content": {
                             "application/json": {
                                 "schema": {

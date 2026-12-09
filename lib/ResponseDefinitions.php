@@ -138,6 +138,31 @@ namespace OCA\LibreFinance;
  *     nextEventAfterId: ?int,
  * }
  *
+ * @psalm-type LibreFinanceBankSyncStatus = array{
+ *     connectionId: int,
+ *     windowStart: ?int,
+ *     windowEnd: ?int,
+ *     revision: int,
+ *     fence: int,
+ *     leased: bool,
+ *     leaseExpiresAt: ?int,
+ *     lastStatus: ?string,
+ *     lastFailureCode: ?string,
+ *     lastAttemptAt: ?int,
+ *     lastSuccessAt: ?int,
+ *     stagedCount: ?int,
+ * }
+ *
+ * @psalm-type LibreFinanceBankSyncRun = array{
+ *     status: string,
+ *     windowStart: ?int,
+ *     windowEnd: ?int,
+ *     entries: int,
+ *     created: int,
+ *     skipped: int,
+ *     hasMore: bool,
+ * }
+ *
  * @psalm-type LibreFinanceBankProviderList = array{
  *     providers: list<LibreFinanceBankProvider>,
  *     automaticSyncEnabled: bool,

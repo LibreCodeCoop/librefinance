@@ -95,6 +95,16 @@ export function changeBankConnection(spaceId, connectionId, action, expectedVers
     'POST', { expectedVersion: Number(expectedVersion) })
 }
 
+/** Safe synchronization status (window, last status, failure code, counters). */
+export function bankSyncStatus(spaceId, connectionId) {
+  return financeApi(bankModule, spaceId, '/connections/' + Number(connectionId) + '/sync')
+}
+
+/** Explicit, bounded, read-only synchronization of one window (pending evidence only). */
+export function runBankSync(spaceId, connectionId) {
+  return financeApi(bankModule, spaceId, '/connections/' + Number(connectionId) + '/sync', 'POST', {})
+}
+
 /** Registered migration source providers with status and reason (read-only). */
 export function importSources(spaceId) {
   return financeApi('librefinance', spaceId, '/import-sources')
