@@ -174,7 +174,7 @@ final class ImportServiceTest extends TestCase {
     public function testBillRejectsFloatsUnknownKeysBadDatesAndDuplicates(): void {
         foreach ([['totalMinor' => 110.5], ['unexpected' => true], ['issueOn' => '2024-02-30'],
             ['dueOn' => "2024-04-10\0"], ['lines' => []], ['paidMinor' => -1],
-            ['currencyScale' => 9], ['number' => 'a']] as $bad) {
+            ['currencyScale' => 9], ['number' => 'a'], ['sourceId' => "b1\n"]] as $bad) {
             try {
                 $this->call('normalizeBills', [self::bill($bad)]);
                 self::fail('Expected rejection');
@@ -184,6 +184,12 @@ final class ImportServiceTest extends TestCase {
         }
         $this->expectExceptionMessage('duplicate_import_bill');
         $this->call('normalizeBills', [self::bill(), self::bill(['sourceId' => 'bill-2'])]);
+    }
+
+    public function testDistinctCanonicalSourceIdsStillNormalize(): void {
+        $rows = $this->call('normalizeBills', [self::bill(['sourceId' => 'b1']),
+            self::bill(['sourceId' => 'b2', 'number' => 'HB-2'])]);
+        self::assertCount(2, $rows);
     }
 
     public function testStatusEvidenceNeverInfersSettlement(): void {

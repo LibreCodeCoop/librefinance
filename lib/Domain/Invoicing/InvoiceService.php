@@ -874,7 +874,8 @@ final class InvoiceService {
             // financial projections change in the same database transaction.
             $this->obligations->recordInvoiceAllocation(
                 $spaceId,$invoiceId,$journalId,$amountMinor,
-                (int)$inv['paid_minor'],$payableTotal);
+                (int)$inv['paid_minor']+((int)$inv['total_minor']-$payableTotal),
+                (int)$inv['total_minor']);
             $this->audit($spaceId,$invoiceId,'invoice.allocation_linked');
             $this->db->commit();
             return ['id'=>$allocationId,'invoiceId'=>$invoiceId,'status'=>$newStatus,

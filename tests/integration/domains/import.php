@@ -3211,14 +3211,18 @@ $t->checkModule('bill carries its durable verified origin identity', $a, 'libref
     'GET', $bwBase . '/invoice-origin-identities?' . http_build_query(['sourceNamespace' => 'generic',
         'sourceCompany' => $bwCo, 'resource' => 'bill', 'sourceRecordId' => 'open']), null, 200,
     static fn(array $v): bool => $v['status'] === 'verified' && $v['invoiceId'] === $bwOpenId);
-$t->checkModule('payables hold only the evidenced outstanding amounts and no settlement',
+$t->checkModule('payables keep the document total, with historical paid evidence and no settlement',
     $a, 'librefinance_obligations', 'GET', $bwBase . '/obligations?kind=payable', null, 200,
     static function (array $v): bool {
-        $amounts = array_map(static fn(array $r): int => (int)$r['amount_minor'], $v['obligations']);
-        sort($amounts);
-        return $amounts === [11000, 15000]
+        $remaining = array_map(static fn(array $r): int =>
+            (int)$r['amount_minor'] - (int)$r['paid_minor'], $v['obligations']);
+        sort($remaining);
+        $totals = array_map(static fn(array $r): int => (int)$r['amount_minor'], $v['obligations']);
+        sort($totals);
+        return $remaining === [11000, 15000] && $totals === [11000, 20000]
             && count(array_filter($v['obligations'], static fn(array $r): bool =>
-                (int)$r['paid_minor'] !== 0 || $r['status'] !== 'open')) === 0;
+                ((int)$r['amount_minor'] === 20000)
+                !== ((int)$r['paid_minor'] === 5000 && $r['status'] === 'partial'))) === 0;
     });
 $t->check('importing bills created no journal entry', $a, 'GET', $bwBase . '/journals', null, 200,
     static fn(array $v): bool => ($v['journals'] ?? null) === []);

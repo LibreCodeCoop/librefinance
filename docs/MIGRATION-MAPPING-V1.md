@@ -116,8 +116,10 @@ tax rule (`taxRule`) are already mapped; a missing relation is
 Status rules (never inferred): `open` with `paidMinor = 0` becomes an issued
 (commercial, never fiscal) bill with an open payable for the full total;
 `partial` with `0 < paidMinor < total` becomes an issued bill whose payable
-carries ONLY the evidenced outstanding amount (`total - paidMinor`), the paid
-amount staying historical evidence. `paid`, any unknown status, missing
+keeps the document total as `amount_minor` and records `paid_minor = paidMinor`
+as historical evidence with no settlement row (status `partial`, remaining
+payable `total - paidMinor`); payable ageing therefore reports it as
+`evidence_unavailable` instead of a verified historical balance. `paid`, any unknown status, missing
 `paidMinor` and contradictory evidence are `unavailable` with
 `bill_paid_requires_review`, `bill_status_unknown`,
 `bill_payment_evidence_missing` or `bill_payment_inconsistent` and block the

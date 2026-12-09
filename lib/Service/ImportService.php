@@ -2449,7 +2449,7 @@ final class ImportService {
 
     private static function identifier(mixed $value, int $limit): bool {
         return is_string($value) && strlen($value) <= $limit
-            && preg_match('/^[A-Za-z0-9_.:-]+$/', $value) === 1;
+            && preg_match('/^[A-Za-z0-9_.:-]+$/D', $value) === 1;
     }
 
     private static function nullableIdentifier(mixed $value, int $limit): ?string {

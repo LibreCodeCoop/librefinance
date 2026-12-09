@@ -542,7 +542,9 @@ final class ObligationService {
      * document, in the same SQL transaction as the invoice status change.
      * A historical import may state the evidenced outstanding amount of a
      * partially paid document: the obligation then carries ONLY that amount,
-     * with no settlement recorded. It never exceeds the document total.
+     * with no settlement recorded: amount_minor keeps the document total and
+     * paid_minor holds the historical paid portion with no settlement row, so
+     * ageing reports it as evidence_unavailable. Outstanding never exceeds the total.
      * @param array<string,mixed> $invoice
      */
     public function linkIssuedInvoice(int $spaceId, int $invoiceId, array $invoice,
@@ -566,12 +568,14 @@ final class ObligationService {
                 . (string)$invoice['number'],
             'reference' => $reference,
             'contact_id' => $invoice['contact_id'] === null ? null : (int)$invoice['contact_id'],
-            'amount_minor' => $outstandingMinor ?? (int)$invoice['total_minor'],
-            'paid_minor' => 0,
+            'amount_minor' => (int)$invoice['total_minor'],
+            'paid_minor' => $outstandingMinor === null ? 0
+                : (int)$invoice['total_minor'] - $outstandingMinor,
             'currency' => (string)$invoice['currency'],
             'issued_on' => (string)$invoice['issue_on'],
             'due_on' => (string)$invoice['due_on'],
-            'status' => 'open',
+            'status' => ($outstandingMinor === null || $outstandingMinor === (int)$invoice['total_minor'])
+                ? 'open' : 'partial',
             'version' => 0,
             'created_by' => $this->uid(),
             'created_at' => time(),
