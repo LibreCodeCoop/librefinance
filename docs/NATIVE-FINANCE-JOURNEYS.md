@@ -21,6 +21,20 @@ Workspace changes re-resolve the current context. This does not enable a new
 currency, change the server's write restrictions, change tax rates or quantities,
 or change the separate optional NFS-e contract.
 
+### NFS-e: issuer profile and offline readiness
+
+In **Brazilian NFS-e**, a panel below the drafts selects an active BR company with a
+14-digit CNPJ and reads, in parallel and without mutation, its versioned issuer
+profile and offline readiness from the optional NFS-e module. It shows schema version,
+revision, CNPJ, municipality, service code, registration, Simples option and
+apuration, special regime, ISSQN taxation and the non-secret credential reference
+(absent facts read "Not informed"), plus readiness codes and permanent emission
+blockers with a note that nothing is authorized or issued. Changing company or
+workspace discards pending responses. With the module disabled, denied, older
+(404), mismatched (422) or malformed, the panel fails closed with a dedicated message
+while drafts keep working. Installed paired qualification is coordinator-owned and not
+yet claimed as passed. See [paired contract](MODULES.md).
+
 ### Recurring obligations: preview, generation and payment
 
 The Movements view opens one dialog for a standalone, open, unpaid obligation.
