@@ -569,7 +569,9 @@ Real gaps identified, stated separately from the pending evidence:
 
 Integrated pull requests of the governance work (source review marked pending
 for every PR: the receipt contains no review findings, and no source review is
-claimed; PR 334 has no formal CodeRabbit review):
+claimed). PR 334 has a formal CodeRabbit review with state `CHANGES_REQUESTED`
+on commit `5aa30100`; there is no later formal review of its final head
+`a62f247f`, so the source review of that head stays pending:
 
 | PR | Head | Merge commit | Source review |
 | --- | --- | --- | --- |
