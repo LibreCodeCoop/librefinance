@@ -431,12 +431,14 @@ with no per-case lines and no per-case pass claimed:
 - PHP suites `saas-access.php`, `saas-native-subadmin.php`,
   `saas-lifecycle.php`, `saas-group-delete.php` and `saas-policy.php`.
 - The `tests/ci/smoke.sh` invocation and its SaaS markers.
-- The route resolver, `composer openapi:check`, `npm run test:openapi` and the
-  PHPUnit checks.
+- The route resolver, `composer openapi:check` and `npm run test:openapi`.
 
 Not attributed for this revision, and none recorded as a pass:
 
 - Fiscal draft cases 3f and 3g, which stay unattributed by name.
+- PHPUnit. Run `48220367187` is the `finance-integration.yml` workflow, which
+  has no PHPUnit job or step, so it carries no PHPUnit evidence. No PHPUnit
+  run or job ID is recorded for this revision.
 - Restore values of the historical upgrade scenario beyond job-level success of
   the three Preserve historic Import app data jobs.
 
