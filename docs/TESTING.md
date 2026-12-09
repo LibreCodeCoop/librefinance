@@ -29,6 +29,22 @@ limites com outros trabalhos da máquina. Em falhas, o script registra o estado
 dos contêineres e sinais de OOM antes da limpeza; não oferece repetição
 automática de requisições financeiras.
 
+## Regra de atualização de evidências
+
+A evidência por caso de uma revisão só vale quando atribuída ao ID do job de CI
+que a observou (revisão exata, execução e job). Sucesso de job, contagens de
+asserções ou de casos e caminhos de regressão nunca contam como prova de um caso
+nomeado. Os caminhos de regressão existentes, como
+`tests/integration/saas-native-subadmin.php`,
+`tests/integration/saas-access.php`, `tests/integration/saas-lifecycle.php` e
+`tests/e2e/saas-real-authority.spec.mjs`, são apenas citados como caminhos, sem
+alegação de aprovação por caso, salvo quando o recibo traz o caso com o ID do
+job. Itens sem recibo ficam registrados como não atribuídos, nunca como
+aprovados. Qualquer mudança relevante de código exige nova qualificação.
+O ponto de partida atual está em `docs/SAAS-CONTRACTS.md` (revisão `72a05697`,
+execução `48302515701`); a evidência por caso de PHP, smoke, OpenAPI e PHPUnit
+dessa revisão não consta do recibo e permanece registrada como bloqueio.
+
 ## Testes unitários PHP
 
 Na raiz do repositório, execute `composer install` e `composer test:unit`.
