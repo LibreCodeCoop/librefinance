@@ -214,6 +214,31 @@ final class BankConnectionService {
     }
 
     /**
+     * Session-free gate for the synchronization checkpoint service (#352): the
+     * connection must exist in the workspace (connection_not_found) and still
+     * yield an execution context (sync_connection_inactive: paused, revoked,
+     * app disabled, provider gone, account or currency mismatch). No write
+     * happens before this passes, and no credential is read or returned.
+     */
+    public function requireExecutionContext(int $spaceId, int $connectionId): BankConnectionContext {
+        $this->find($spaceId, $connectionId);
+        $context = $this->executionContext($spaceId, $connectionId);
+        if ($context === null) {
+            throw new DomainException('sync_connection_inactive');
+        }
+        return $context;
+    }
+
+    /**
+     * Read gate (bank.read) for synchronization progress of an existing
+     * connection of the workspace, in any lifecycle status.
+     */
+    public function requireReadableConnection(int $spaceId, int $connectionId): void {
+        $this->finance->requireModuleCapability($spaceId, self::MODULE, 'bank.read');
+        $this->find($spaceId, $connectionId);
+    }
+
+    /**
      * @param list<string> $from
      * @return array<string,mixed>
      */
