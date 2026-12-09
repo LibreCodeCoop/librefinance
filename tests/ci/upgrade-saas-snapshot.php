@@ -216,6 +216,22 @@ if (getenv('LF_UPGRADE_PHASE') === 'after') {
         $count = $qb->selectAlias($qb->func()->count('*'), 'count')->from($table)->executeQuery()->fetchOne();
         if ((int)$count !== 0) throw new RuntimeException('Upgrade invented sync progress in ' . $table);
     }
+    // Provider statement batches (#351) are additive: the replay ledger exists, is empty (no
+    // historical bank row is attributed to a provider batch) and keeps its unique replay key.
+    $qb = $db->getQueryBuilder();
+    $count = $qb->selectAlias($qb->func()->count('*'), 'count')->from('lfb_provider_batches')->executeQuery()->fetchOne();
+    if ((int)$count !== 0) throw new RuntimeException('Upgrade invented provider statement batches');
+    $batchTable = (string)\OC::$server->get(\OCP\IConfig::class)->getSystemValueString('dbtableprefix', 'oc_')
+        . 'lfb_provider_batches';
+    $batchSchema = $db->createSchema();
+    if (!$batchSchema->hasTable($batchTable)) throw new RuntimeException('Missing provider batch table');
+    $batchUnique = [];
+    foreach ($batchSchema->getTable($batchTable)->getIndexes() as $index) {
+        if ($index->isUnique() && !$index->isPrimary()) $batchUnique[] = $index->getColumns();
+    }
+    if (!in_array(['space_id', 'connection_id', 'batch_key'], $batchUnique, true)) {
+        throw new RuntimeException('Missing provider batch replay unique key');
+    }
     // Evidence references are additive: the table exists, is empty (no historical
     // evidence or provenance is fabricated) and has its unique and subject indexes.
     $qb = $db->getQueryBuilder();
