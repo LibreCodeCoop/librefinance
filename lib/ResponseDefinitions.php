@@ -1963,6 +1963,8 @@ namespace OCA\LibreFinance;
  *     issued_at: LibreFinanceNullableInvoiceTimestamp|string,
  *     custom_fields: LibreFinanceCustomFieldValues,
  *     origin: array{status: string, identities: list<LibreFinanceOriginIdentity>},
+ *     historical_paid_minor?: int,
+ *     remaining_minor?: int,
  * }
  *
  * @psalm-type LibreFinanceInvoiceLine = array{

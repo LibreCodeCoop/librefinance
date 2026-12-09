@@ -174,6 +174,25 @@ final class FinanceApi {
     }
 
     /**
+     * Read-only preflight of the native bill create rule: true when an active
+     * required bill custom field exists, which an import cannot supply.
+     */
+    public function importBillRequiresCustomField(int $spaceId, string $moduleId): bool {
+        $this->requireModuleCapability($spaceId, $moduleId, 'imports.read');
+        $q = $this->db->getQueryBuilder();
+        $q->select('id')->from('lf_custom_fields')
+            ->where($q->expr()->eq('space_id',
+                $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('entity_kind', $q->createNamedParameter('bill')))
+            ->andWhere($q->expr()->eq('required',
+                $q->createNamedParameter(true, IQueryBuilder::PARAM_BOOL)))
+            ->andWhere($q->expr()->eq('active',
+                $q->createNamedParameter(true, IQueryBuilder::PARAM_BOOL)))
+            ->setMaxResults(1);
+        return $q->executeQuery()->fetchOne() !== false;
+    }
+
+    /**
      * Read-only preflight of the native item create rule: true when an active
      * required item custom field exists, which an import cannot supply.
      */
@@ -373,6 +392,7 @@ final class FinanceApi {
         $q->select('id')->from('lfi_invoices')
             ->where($q->expr()->eq('space_id',
                 $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('kind', $q->createNamedParameter('bill')))
             ->andWhere($q->expr()->eq('number', $q->createNamedParameter($number)));
         if ($q->executeQuery()->fetchOne() !== false) {
             return 'bill_number_in_use';

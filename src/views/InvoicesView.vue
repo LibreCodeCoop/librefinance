@@ -353,8 +353,8 @@ async function showInvoice(id, refresh=false) {
       chosenObligationId.value=response.obligationId
       chosenLines.value=response.lines||[]
       allocation.value={bankAccountId:0,journalId:0,
-        amount:w.amountInput(Number(response.invoice.total_minor)
-          -Number(response.invoice.paid_minor), response.invoice)}
+        amount:w.amountInput(Number(response.invoice.remaining_minor
+          ??(Number(response.invoice.total_minor)-Number(response.invoice.paid_minor))), response.invoice)}
     }
   }catch(e){
     if(token===generation && request===detailVersion){
@@ -948,7 +948,7 @@ function openLinkedObligation() {
           <div class="lf-kpi"><span>{{ t('librefinance', 'Total') }}</span>
             <strong>{{money(chosen.total_minor, chosen)}}</strong></div>
           <div class="lf-kpi"><span>{{ t('librefinance', 'Outstanding') }}</span>
-            <strong>{{money(chosen.total_minor-chosen.paid_minor, chosen)}}</strong></div>
+            <strong>{{money(chosen.remaining_minor??(chosen.total_minor-chosen.paid_minor), chosen)}}</strong></div>
         </div>
         <InvoiceDuplicateCandidates :invoice-id="Number(chosen.id)" @inspect="showInvoice($event)" />
         <NcButton v-if="manager&&chosen.status==='draft'" variant="primary"

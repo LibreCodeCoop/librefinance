@@ -6299,6 +6299,14 @@
                                 }
                             }
                         }
+                    },
+                    "historical_paid_minor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "remaining_minor": {
+                        "type": "integer",
+                        "format": "int64"
                     }
                 }
             },

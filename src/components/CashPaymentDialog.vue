@@ -54,6 +54,9 @@ watch(journalId, () => {
 })
 const outstanding = computed(() => {
   const record = props.record ?? {}
+  if (record.remaining_minor !== undefined && record.remaining_minor !== null) {
+    return Number(record.remaining_minor)
+  }
   const total = Number(record.amount_minor ?? record.total_minor ?? 0)
   return total - Number(record.paid_minor ?? 0)
 })

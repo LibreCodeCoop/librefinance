@@ -346,6 +346,11 @@ final class InvoiceService {
         $cast['custom_fields']=$this->customFields->valuesForEntities($spaceId,
             $cast['kind'],[$invoiceId])[$invoiceId]??[];
         $cast['origin']=$this->origins->originFor($spaceId,[$invoiceId])[$invoiceId];
+        // Historical evidence is reported apart from recorded settlements; the
+        // remaining payable balance is total - evidence - allocations.
+        $historical=$this->historicalPaid($spaceId,$invoiceId);
+        $cast['historical_paid_minor']=$historical;
+        $cast['remaining_minor']=max(0,(int)$cast['total_minor']-$historical-(int)$cast['paid_minor']);
         return ['invoice'=>$cast,'lines'=>$lines,'allocations'=>$allocations,
             'obligationId'=>$this->obligations->linkedObligationId($spaceId,$invoiceId)];
     }

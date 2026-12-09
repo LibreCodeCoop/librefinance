@@ -3240,6 +3240,41 @@ $t->checkModule('a bill number owned by another origin is a conflict', $a, $app,
         JSON_THROW_ON_ERROR)], 200,
     static fn(array $v): bool => ($v['ready'] ?? null) === false
         && in_array('bill_number_in_use', $v['records'][0]['reasons'], true));
+// The number uniqueness is per kind: a sales invoice with the same number does
+// not block a purchase bill, while a second bill with that number still does.
+$bwSaleNumber = 'HB-SALE-' . $tag;
+$t->checkModule('create a sales invoice that shares a number with a later bill', $a,
+    'librefinance_invoicing', 'POST', $bwBase . '/invoices', [
+        'number' => $bwSaleNumber, 'kind' => 'invoice',
+        'contactId' => (int)$bwList['invoices'][0]['contact_id'],
+        'issueOn' => '2024-03-10', 'dueOn' => '2024-04-10', 'country' => 'BR',
+        'lines' => [['description' => 'Synthetic sale', 'quantity' => 1,
+            'unitPriceMinor' => 500, 'taxRuleId' => null]]], 201);
+$t->checkModule('a sales invoice number does not block a purchase bill', $a, $app, 'POST',
+    $bwBase . '/mapping-plan', ['exportJson' => json_encode($bwFixture([
+        'bills' => [$bwBill('shared', ['number' => $bwSaleNumber])]]), JSON_THROW_ON_ERROR)],
+    200, static fn(array $v): bool => ($v['ready'] ?? null) === true
+        && $v['records'][0]['state'] === 'create_candidate');
+$t->checkModule('a second bill with a used bill number is still rejected', $a, $app, 'POST',
+    $bwBase . '/mapping-plan', ['exportJson' => json_encode($bwFixture([
+        'bills' => [$bwBill('shared', ['number' => $bwBill('open')['number']])]]),
+        JSON_THROW_ON_ERROR)], 200,
+    static fn(array $v): bool => ($v['ready'] ?? null) === false
+        && in_array('bill_number_in_use', $v['records'][0]['reasons'], true));
+
+// An active required bill custom field cannot be supplied by an export: a new
+// bill is blocked at preview, while an already mapped bill stays replayable.
+$t->check('define an active required bill custom field', $a, 'POST',
+    $bwBase . '/custom-fields/bill', ['key' => 'synthetic_bill_ref',
+        'label' => 'Synthetic bill ref', 'type' => 'text', 'required' => true], 201);
+$t->checkModule('a new bill is blocked by a required bill custom field', $a, $app, 'POST',
+    $bwBase . '/mapping-plan', ['exportJson' => json_encode($bwFixture([
+        'bills' => [$bwBill('needsfield')]]), JSON_THROW_ON_ERROR)], 200,
+    static fn(array $v): bool => ($v['ready'] ?? null) === false
+        && in_array('required_custom_field', $v['records'][0]['reasons'], true));
+$t->checkModule('an already mapped bill stays replayable under the required field', $a, $app,
+    'POST', $bwBase . '/mapping-plan', ['exportJson' => $bwJson], 200,
+    static fn(array $v): bool => ($v['ready'] ?? null) === true);
 $t->checkModule('coverage counts the mapped bills', $a, $app, 'GET',
     $bwBase . '/coverage?sourceCompanyId=' . $bwCo, null, 200,
     static fn(array $v): bool => $v['kinds']['bill']['mapped'] === 2
@@ -3266,6 +3301,13 @@ $bwAllocate = static fn(int $invoice, array $journal, int $amount, int $status, 
         'POST', $bwBase . '/invoices/' . $invoice . '/allocations',
         ['journalId' => (int)$journal['id'], 'bankAccountId' => $bwChart['1000'],
             'amountMinor' => $amount], $status, $check);
+$bwRemaining = static fn(string $label, int $invoice, int $evidence, int $remaining)
+    => $t->checkModule($label, $a, 'librefinance_invoicing', 'GET', $bwBase . '/invoices/' . $invoice,
+        null, 200, static fn(array $v): bool => (int)$v['invoice']['historical_paid_minor'] === $evidence
+            && (int)$v['invoice']['remaining_minor'] === $remaining
+            && (int)$v['invoice']['paid_minor'] === ($remaining === 0 ? (int)$v['invoice']['total_minor'] - $evidence : 0));
+$bwRemaining('open bill exposes its full remaining balance', $bwOpenId, 0, 11000);
+$bwRemaining('partial bill exposes evidence apart from settlements and a 15000 remainder', $bwPartialId, 5000, 15000);
 // Control: the open bill is payable for its full total.
 $bwAllocate($bwOpenId, $bwPost('open', 11000), 11000, 201,
     static fn(array $v): bool => $v['status'] === 'paid' && $v['paidMinor'] === 11000);
@@ -3281,6 +3323,9 @@ $t->checkModule('invoice and payable stay consistent after settling the outstand
 $t->checkModule('the partial bill is paid and keeps its historical evidence unchanged', $a,
     'librefinance_invoicing', 'GET', $bwBase . '/invoices/' . $bwPartialId, null, 200,
     static fn(array $v): bool => $v['invoice']['status'] === 'paid'
-        && (int)$v['invoice']['total_minor'] === 20000);
+        && (int)$v['invoice']['total_minor'] === 20000
+        && (int)$v['invoice']['historical_paid_minor'] === 5000
+        && (int)$v['invoice']['remaining_minor'] === 0);
+$bwRemaining('the settled open bill shows zero remaining', $bwOpenId, 0, 0);
 
 $t->finish();

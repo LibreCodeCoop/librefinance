@@ -2187,6 +2187,9 @@ final class ImportService {
                     $block = $this->finance->importBillBlock($spaceId, self::MODULE,
                         $row['number'], $batch['source']['system'],
                         $batch['source']['companyId'], $sourceId);
+                    if ($this->finance->importBillRequiresCustomField($spaceId, self::MODULE)) {
+                        $reasons[] = 'required_custom_field';
+                    }
                     if ($block !== null) {
                         $reasons[] = $block;
                     } elseif (!$relationsMissing && !in_array('bill_supplier_not_imported', $reasons, true)) {
