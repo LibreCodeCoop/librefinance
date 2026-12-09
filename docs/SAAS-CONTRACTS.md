@@ -396,55 +396,55 @@ and extension domains.
 ### Requalification against integrated main (#330)
 
 Issue #330 requalifies this handoff against the exact integrated main
-`f127f6b6d02bddb7ae0cbd875e21285cdbae5a23`, CI run `48175728059`. Everything in
+`fdee8b0e2d26b5d2a6791cb7add611cbe4897923`, CI run `48185921250`. Everything in
 the checkpoint above belongs to the earlier revision
 `f079dd7f253a963283611c568c34cf8970a89b41` (run `47011184385`) and is history.
-An earlier requalification attributed to `d9fb670b` (run `48086633631`) is also
-history: its job IDs, PHP assertion counts, 62-case Chromium list and restore
-values are carried forward only as history and are not claimed for `f127f6b6`.
-Only the observations below are attributed to `f127f6b6`. This document does not
-embed the hash of the commit that carries it. Any later relevant source change
-requires requalification. This is a documentation checkpoint: it does not
-declare the governance epic complete, and closed child issues are not evidence.
+Earlier requalifications are also history and are not claimed for the current
+revision: `d9fb670b` (run `48086633631`: job IDs, PHP assertion counts, 62-case
+Chromium list, restore values) and `f127f6b6` (run `48175728059`: its job IDs
+and 21 attributed Chromium cases). Only the observations below are attributed to
+`fdee8b0e`. This document does not embed the hash of the commit that carries it.
+Any later relevant source change requires requalification. This is a
+documentation checkpoint: it does not declare the governance epic complete, and
+closed child issues are not evidence.
 
-Required jobs of run `48175728059` (12 jobs, all conclusion `success`):
+Required jobs of run `48185921250` (12 jobs, all conclusion `success`):
 
 | Job | Job ID | Conclusion |
 | --- | --- | --- |
-| Chromium browser / 1/3 | 147865110987 | success |
-| Chromium browser / 2/3 | 147865111470 | success |
-| Chromium browser / 3/3 | 147865111685 | success |
-| Preserve historic Import app data / pgsql | 147865111332 | success |
-| Preserve historic Import app data / sqlite | 147865111504 | success |
-| Preserve historic Import app data / mariadb | 147865111513 | success |
-| LibreFinance without optional apps / sqlite | 147865111368 | success |
-| Installed Nextcloud + NFS-e draft app / sqlite | 147865111419 | success |
-| Installed Nextcloud + NFS-e draft app / mariadb | 147865111442 | success |
-| Installed Nextcloud + NFS-e draft app / pgsql | 147865111501 | success |
-| Core API and frontend contracts | 147865111515 | success |
-| LibreFinance integrated CI | 147880749271 | success |
+| Core API and frontend contracts | 147900810285 | success |
+| Installed Nextcloud + NFS-e draft app / pgsql | 147900810786 | success |
+| Installed Nextcloud + NFS-e draft app / sqlite | 147900810940 | success |
+| Installed Nextcloud + NFS-e draft app / mariadb | 147900810982 | success |
+| Preserve historic Import app data / mariadb | 147900810819 | success |
+| Preserve historic Import app data / pgsql | 147900810867 | success |
+| Preserve historic Import app data / sqlite | 147900811088 | success |
+| Chromium browser / 1/3 | 147900810837 | success |
+| Chromium browser / 2/3 | 147900811131 | success |
+| Chromium browser / 3/3 | 147900811125 | success |
+| LibreFinance without optional apps / sqlite | 147900810921 | success |
+| LibreFinance integrated CI | 147911703770 | success |
 
-The coordinator receipt for `f127f6b6` supplies job-level success and the
+The coordinator receipt for `fdee8b0e` supplies job-level success and the
 governance browser cases listed below only. For this revision the following are
-**not attributed on this revision**, and none is recorded as a pass:
+**not attributed**, and none is recorded as a pass:
 
-- PHP suite assertion counts and per-suite results (`saas-access.php`,
-  `saas-native-subadmin.php`, `saas-lifecycle.php`, `saas-group-delete.php`,
-  `saas-policy.php` and the others): the PHP suites are job-level success only,
-  with no per-case lines.
-- The `tests/ci/smoke.sh` invocation.
+- Per-suite PHP results for `saas-access.php`, `saas-native-subadmin.php`,
+  `saas-lifecycle.php`, `saas-group-delete.php` and `saas-policy.php`: these
+  suites are job-level success only, with no per-case lines.
+- The `tests/ci/smoke.sh` invocation and its SaaS markers.
 - OpenAPI and route-resolver counts (`composer openapi:check`,
   `npm run test:openapi`).
 - Restore values of the historical upgrade scenario.
+- Fiscal draft cases 3f and 3g, which stay unattributed by name.
 
-The `d9fb670b` figures (for example 391/419 assertions for `saas-access.php`, 213
-operations, 165 paths and the restore values) are history only. A count never
-proves a named assertion.
+Figures from `d9fb670b` and `f127f6b6` are history only. A count never proves a
+named assertion.
 
-Chromium governance cases attributed to `f127f6b6`, by `path:line`, title and
+Chromium governance cases attributed to `fdee8b0e`, by `path:line`, title and
 job ID:
 
-Job `147865111470` (`Chromium browser / 2/3`):
+Job `147900811131` (`Chromium browser / 2/3`, 17 cases):
 
 - `tests/e2e/saas-admin-audit.spec.mjs:6`: Nextcloud admin reads isolated SaaS
   lifecycle audit with cursor pagination.
@@ -481,7 +481,7 @@ Job `147865111470` (`Chromium browser / 2/3`):
 - `tests/e2e/saas-workspace-create-navigation.spec.mjs:57`: a delayed workspace
   creation respects a cancelled and reopened dialog.
 
-Job `147865111685` (`Chromium browser / 3/3`):
+Job `147900811125` (`Chromium browser / 3/3`, 5 cases):
 
 - `tests/e2e/saas-workspace-create-navigation.spec.mjs:113`: the creation dialog
   offers only server-qualified currencies and submits the explicit choice.
@@ -495,27 +495,27 @@ Job `147865111685` (`Chromium browser / 3/3`):
 - `tests/e2e/saas-workspace-pages.spec.mjs:9`: SaaS environment workspace pages
   keep 52 books scoped on a mobile screen.
 
-The `finance.spec.mjs` and `simplified-finance.spec.mjs` cases in shards 1/3
-and 3/3 are not itemized for this revision. A successful job proves no skipped
-or unattributed case.
+Shard `147900810837` (`Chromium browser / 1/3`) is job-level success only, with
+no itemized cases. Other cases in shards 2/3 and 3/3 are not itemized as
+governance evidence. A successful job proves no skipped or unattributed case.
 
 Synthetic independent-company verification (isolation, revocation, suspension).
 The regression sources below are existing and were inspected, but only
-`tests/e2e/saas-real-authority.spec.mjs:57` is named-case attributed on
-`f127f6b6`. The PHP suites are job-level success only, with no per-case lines,
-so no named PHP case is claimed as an individually observed pass:
+`tests/e2e/saas-real-authority.spec.mjs:57` is a named observed case on
+`fdee8b0e`. The PHP suites are job-level success only, with no per-case pass
+claimed:
 
 - Workspace isolation: `tests/integration/saas-native-subadmin.php` (two
   environments with distinct owners and journals, 45600 vs 12300 minor units,
   cross-environment 404 in both directions) and
-  `tests/integration/saas-access.php` (N05 context cases); browser case
+  `tests/integration/saas-access.php`; named browser case
   `tests/e2e/saas-real-authority.spec.mjs:57`.
-- Role revocation: `tests/integration/saas-access.php` (membership and grant
-  revocation cases, stale-context cases) and
-  `tests/e2e/saas-real-authority.spec.mjs:57`.
-- Suspension: `tests/integration/saas-native-subadmin.php` (suspended
-  environment conceals journals; provisioning denied with recovery cases),
-  `tests/integration/saas-access.php` and `tests/integration/saas-lifecycle.php`.
+- Role revocation: `tests/integration/saas-access.php` and
+  `tests/integration/saas-lifecycle.php` (job-level success only) and named
+  browser case `tests/e2e/saas-real-authority.spec.mjs:57`.
+- Suspension: `tests/integration/saas-native-subadmin.php`,
+  `tests/integration/saas-access.php` and `tests/integration/saas-lifecycle.php`
+  (job-level success only; no per-case pass claimed).
 
 Pending, explicitly not a pass:
 
@@ -527,18 +527,16 @@ Pending, explicitly not a pass:
 | Signed DCO on the commit carrying this document | **pending**, owned by the coordinator |
 
 All existing governance criteria and the four invariants above are preserved
-unchanged. Production permissions are not changed by this requalification.
+unchanged. Production permissions are not changed by this requalification, and
+the governance epic is not declared complete.
 
 Real gaps identified, stated separately from the pending evidence:
 
 1. No post-SaaS historical upgrade source revision or migration is identified;
    upgrade and restore evidence covers only the pre-SaaS source `192bfb0b`.
-2. Fiscal draft cases (3f, 3g) are not attributed by name on this revision.
-3. Named per-case server-side PHP lines are not part of the attributed
-   observations for this revision.
-4. Manual accessibility and usability review has not been performed.
-5. The `f127f6b6` PHP suite counts, OpenAPI and route-resolver counts and
-   restore values are not attributed on this revision.
+2. Named per-case server-side PHP lines are not part of the attributed
+   observations for this revision (this includes fiscal draft cases 3f and 3g).
+3. Manual accessibility and usability review has not been performed.
 
 Downstream handoff:
 
