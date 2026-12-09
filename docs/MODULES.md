@@ -89,6 +89,28 @@ A future scheduled worker must follow this boundary:
   `BankConnectionContext`, an HTTP response, a log or the browser.
 - Provider execution is never reachable from an HTTP route.
 
+### Provider statement staging
+
+`ProviderStatementIngestionService::accept(spaceId, connectionId, batchKey,
+entries, currency?)` accepts one bounded batch (1–100 `BankStatementEntry`) from
+a registered provider as **pending evidence only**:
+
+- Authority is `BankConnectionService::executionContext()` (a `null` context
+  rejects the batch with `connection_unavailable`) plus the workspace
+  `imports.enabled` policy (`module_disabled`). A supplied currency must match
+  the connection and account currency (`import_currency_mismatch`).
+- Rows and audit events use the reserved core-owned service actor
+  `librefinance:bank-provider`. It is a constant, never a provider value or the
+  session user; a Nextcloud user id can never contain `:`.
+- External IDs are derived in the manual-import `lfm:` space per account, and
+  deduplication/conflict rules are the manual ones, including the database's own
+  identifier equality. Identical rows are skipped; any conflicting row rejects
+  the whole batch (`bank_import_conflict`) in one transaction.
+- `lfb_provider_batches` makes replays idempotent and concurrent submissions
+  safe (`provider_batch_conflict` for the same key with another payload).
+- It writes no journal, match or payment, calls no bank and never reconciles.
+  Manual CSV/OFX imports keep their session actor.
+
 ## Import source registration
 
 Optional apps that provide migration adapters register through

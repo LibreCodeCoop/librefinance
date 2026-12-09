@@ -1,0 +1,300 @@
+<?php
+/**
+ * SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+declare(strict_types=1);
+
+namespace OCA\LibreFinance\Domain\Banking;
+
+use DomainException;
+use OCA\LibreFinance\Domain\Banking\Providers\BankConnectionContext;
+use OCA\LibreFinance\Domain\Banking\Providers\BankStatementEntry;
+use OCA\LibreFinance\Domain\Currency\CurrencyMetadata;
+use OCA\LibreFinance\Service\AccountReferenceGuard;
+use OCA\LibreFinance\Service\SaasPolicyRuntimeGate;
+use OCP\DB\Exception as DbException;
+use OCP\DB\QueryBuilder\IQueryBuilder;
+use OCP\IDBConnection;
+
+/**
+ * Accepts one bounded statement batch from a registered bank provider as
+ * PENDING evidence only. It never writes a journal, a match or a payment,
+ * never calls a bank and never reconciles.
+ *
+ * Authority comes exclusively from BankConnectionService::executionContext()
+ * (active connection, enabled app, registered provider, matching account) plus
+ * the workspace imports policy. Rows and audit events are attributed to the
+ * reserved core-owned service actor SERVICE_ACTOR. That value is a constant:
+ * it can be neither supplied by a provider nor taken from a user session
+ * (a Nextcloud user id can never contain ':').
+ *
+ * Deduplication reuses the manual-import rules: the same lfm: identifier
+ * space, the database's own identifier equality (StatementIdentifierEquivalence),
+ * identical amount/date/description is a replay, anything else a conflict that
+ * rejects the WHOLE batch in one transaction. lfb_provider_batches records
+ * provenance and makes replays and concurrent submissions idempotent.
+ */
+final class ProviderStatementIngestionService {
+    public const SERVICE_ACTOR = 'librefinance:bank-provider';
+    public const MAX_ENTRIES = 100;
+    private const ACTION = 'bank_transaction.provider_imported';
+
+    public function __construct(
+        private IDBConnection $db,
+        private BankConnectionService $connections,
+        private SaasPolicyRuntimeGate $policies,
+        private StatementIdentifierEquivalence $identifiers,
+        private AccountReferenceGuard $accountGuard,
+    ) {}
+
+    /**
+     * @param list<BankStatementEntry> $entries
+     * @return array{batchKey:string,replayed:bool,entries:int,created:int,skipped:int,
+     *     currency:string,transactionIds:list<int>}
+     */
+    public function accept(int $spaceId, int $connectionId, string $batchKey, array $entries,
+        ?string $currency = null): array {
+        if (preg_match('/\A[A-Za-z0-9_.:-]{1,128}\z/D', $batchKey) !== 1
+            || $entries === [] || count($entries) > self::MAX_ENTRIES || !array_is_list($entries)) {
+            throw new DomainException('invalid_import_batch');
+        }
+        $seen = [];
+        foreach ($entries as $entry) {
+            if (!($entry instanceof BankStatementEntry) || isset($seen[$entry->externalId])) {
+                throw new DomainException('invalid_import_transaction');
+            }
+            $seen[$entry->externalId] = true;
+        }
+        $this->policies->requireWorkspaceEnabled($spaceId, 'imports.enabled');
+        $context = $this->context($spaceId, $connectionId, $currency);
+        $rows = $this->rows($context, $entries);
+        $hash = hash('sha256', json_encode([
+            'v' => 1, 'connectionId' => $connectionId, 'accountId' => $context->bankAccountId,
+            'currency' => $context->currency, 'rows' => $rows,
+        ], JSON_THROW_ON_ERROR));
+
+        $known = $this->findBatch($spaceId, $connectionId, $batchKey);
+        if ($known !== null) {
+            return $this->replay($known, $hash, $context->currency);
+        }
+        try {
+            return $this->store($spaceId, $connectionId, $batchKey, $currency, $rows, $hash);
+        } catch (DbException $e) {
+            if ($e->getReason() !== DbException::REASON_UNIQUE_CONSTRAINT_VIOLATION) {
+                throw $e;
+            }
+            // A concurrent submission won the unique key: replay or reject.
+            $winner = $this->findBatch($spaceId, $connectionId, $batchKey);
+            if ($winner === null) {
+                throw new DomainException('bank_import_conflict', previous: $e);
+            }
+            return $this->replay($winner, $hash, $context->currency);
+        }
+    }
+
+    private function context(int $spaceId, int $connectionId, ?string $currency): BankConnectionContext {
+        $context = $this->connections->executionContext($spaceId, $connectionId);
+        if ($context === null) {
+            throw new DomainException('connection_unavailable');
+        }
+        // Stored precision is authoritative; an unsupported currency is rejected.
+        CurrencyMetadata::precision($context->currency);
+        if ($currency !== null && $currency !== $context->currency) {
+            throw new DomainException('import_currency_mismatch');
+        }
+        return $context;
+    }
+
+    /**
+     * @param list<BankStatementEntry> $entries
+     * @return list<array{id:string,date:string,amountMinor:int,description:string}>
+     */
+    private function rows(BankConnectionContext $context, array $entries): array {
+        $rows = [];
+        foreach ($entries as $entry) {
+            if (trim($entry->description) !== $entry->description) {
+                throw new DomainException('invalid_import_transaction');
+            }
+            $rows[] = [
+                'id' => 'lfm:' . hash('sha256', json_encode(['bank_provider', $context->providerId,
+                    $context->bankAccountId, $entry->externalId], JSON_THROW_ON_ERROR)),
+                'date' => $entry->date, 'amountMinor' => $entry->amountMinor,
+                'description' => $entry->description,
+            ];
+        }
+        return $rows;
+    }
+
+    /**
+     * @param list<array{id:string,date:string,amountMinor:int,description:string}> $rows
+     * @return array{batchKey:string,replayed:bool,entries:int,created:int,skipped:int,
+     *     currency:string,transactionIds:list<int>}
+     */
+    private function store(int $spaceId, int $connectionId, string $batchKey, ?string $currency,
+        array $rows, string $hash): array {
+        $this->db->beginTransaction();
+        try {
+            // Serializes with every other writer of this account, including a
+            // concurrent submission of the same batch, BEFORE any read.
+            $this->accountGuard->reserve($spaceId, $this->accountOf($spaceId, $connectionId), true);
+            $this->policies->requireWorkspaceEnabled($spaceId, 'imports.enabled');
+            $context = $this->context($spaceId, $connectionId, $currency);
+            $accountId = $context->bankAccountId;
+            $known = $this->findBatch($spaceId, $connectionId, $batchKey);
+            if ($known !== null) {
+                $result = $this->replay($known, $hash, $context->currency);
+                $this->db->commit();
+                return $result;
+            }
+            $existing = $this->existing($spaceId, $accountId, $rows);
+            $groups = $this->identifiers->representatives(array_column($rows, 'id'));
+            $prospective = [];
+            $plan = [];
+            foreach ($rows as $index => $row) {
+                $current = $existing[$row['id']] ?? $prospective[$groups[$index]] ?? null;
+                if ($current === null) {
+                    $prospective[$groups[$index]] = $row;
+                    $plan[$index] = null;
+                    continue;
+                }
+                if ($current['amountMinor'] !== $row['amountMinor'] || $current['date'] !== $row['date']
+                    || $current['description'] !== $row['description']) {
+                    // One conflicting entry rejects the whole batch.
+                    throw new DomainException('bank_import_conflict');
+                }
+                // false: an identical equivalent entry earlier in this batch is inserted once.
+                $plan[$index] = $current['dbId'] ?? false;
+            }
+            $now = time();
+            $ids = [];
+            $created = 0;
+            foreach ($rows as $index => $row) {
+                if ($plan[$index] === false) {
+                    continue;
+                }
+                if ($plan[$index] !== null) {
+                    $ids[] = $plan[$index];
+                    continue;
+                }
+                $this->insert('lfb_transactions', [
+                    'space_id' => $spaceId, 'bank_account_id' => $accountId,
+                    'external_id' => $row['id'], 'booking_date' => $row['date'],
+                    'amount_minor' => $row['amountMinor'], 'description' => $row['description'],
+                    'status' => 'pending', 'matched_journal_id' => null,
+                    'created_by' => self::SERVICE_ACTOR, 'created_at' => $now,
+                ]);
+                $id = (int)$this->db->lastInsertId('*PREFIX*lfb_transactions');
+                $this->insert('lfb_audit', [
+                    'space_id' => $spaceId, 'transaction_id' => $id,
+                    'actor_uid' => self::SERVICE_ACTOR, 'action' => self::ACTION,
+                    'occurred_at' => $now,
+                ]);
+                $ids[] = $id;
+                ++$created;
+            }
+            $this->insert('lfb_provider_batches', [
+                'space_id' => $spaceId, 'connection_id' => $connectionId,
+                'bank_account_id' => $accountId, 'provider_id' => $context->providerId,
+                'batch_key' => $batchKey, 'payload_hash' => $hash,
+                'entry_count' => count($rows), 'created_count' => $created,
+                'transaction_ids' => json_encode($ids, JSON_THROW_ON_ERROR),
+                'actor_uid' => self::SERVICE_ACTOR, 'created_at' => $now,
+            ]);
+            $this->db->commit();
+            return ['batchKey' => $batchKey, 'replayed' => false, 'entries' => count($rows),
+                'created' => $created, 'skipped' => count($rows) - $created,
+                'currency' => $context->currency, 'transactionIds' => $ids];
+        } catch (\Throwable $e) {
+            $this->db->rollBack();
+            throw $e;
+        }
+    }
+
+    private function accountOf(int $spaceId, int $connectionId): int {
+        $q = $this->db->getQueryBuilder();
+        $q->select('bank_account_id')->from('lfb_connections')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('id', $q->createNamedParameter($connectionId, IQueryBuilder::PARAM_INT)));
+        $account = $q->executeQuery()->fetchOne();
+        if ($account === false) {
+            throw new DomainException('connection_unavailable');
+        }
+        return (int)$account;
+    }
+
+    /** @return ?array<string,mixed> */
+    private function findBatch(int $spaceId, int $connectionId, string $batchKey): ?array {
+        $q = $this->db->getQueryBuilder();
+        $q->select('*')->from('lfb_provider_batches')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('connection_id', $q->createNamedParameter($connectionId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('batch_key', $q->createNamedParameter($batchKey)));
+        $row = $q->executeQuery()->fetchAssociative();
+        return $row === false ? null : $row;
+    }
+
+    /**
+     * @param array<string,mixed> $batch
+     * @return array{batchKey:string,replayed:bool,entries:int,created:int,skipped:int,
+     *     currency:string,transactionIds:list<int>}
+     */
+    private function replay(array $batch, string $hash, string $currency): array {
+        if (!hash_equals((string)$batch['payload_hash'], $hash)) {
+            throw new DomainException('provider_batch_conflict');
+        }
+        $ids = json_decode((string)$batch['transaction_ids'], true, 4, JSON_THROW_ON_ERROR);
+        return ['batchKey' => (string)$batch['batch_key'], 'replayed' => true,
+            'entries' => (int)$batch['entry_count'], 'created' => 0,
+            'skipped' => (int)$batch['entry_count'], 'currency' => $currency,
+            'transactionIds' => array_map('intval', $ids)];
+    }
+
+    /**
+     * Uses the column's own equality (including a case-insensitive legacy
+     * collation), in bounded chunks, like the manual import.
+     *
+     * @param list<array{id:string,date:string,amountMinor:int,description:string}> $rows
+     * @return array<string,array{dbId:int,date:string,amountMinor:int,description:string}>
+     */
+    private function existing(int $spaceId, int $accountId, array $rows): array {
+        $existing = [];
+        foreach (array_chunk(array_column($rows, 'id'), 100) as $ids) {
+            $q = $this->db->getQueryBuilder();
+            $q->select('id', 'amount_minor', 'booking_date', 'description')
+                ->from('lfb_transactions')
+                ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('bank_account_id', $q->createNamedParameter($accountId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->in('external_id', $q->createNamedParameter($ids, IQueryBuilder::PARAM_STR_ARRAY)));
+            foreach ($ids as $index => $id) {
+                $parameter = $q->createNamedParameter($id);
+                $q->selectAlias($q->createFunction('CASE WHEN external_id = ' . $parameter
+                    . ' THEN 1 ELSE 0 END'), 'matches_' . $index);
+            }
+            if ($this->db->getDatabaseProvider() !== IDBConnection::PLATFORM_SQLITE) {
+                $q->forUpdate();
+            }
+            foreach ($q->executeQuery()->fetchAllAssociative() as $row) {
+                $current = ['dbId' => (int)$row['id'], 'amountMinor' => (int)$row['amount_minor'],
+                    'date' => (string)$row['booking_date'], 'description' => (string)$row['description']];
+                foreach ($ids as $index => $id) {
+                    if ((int)$row['matches_' . $index] === 1) {
+                        $existing[$id] = $current;
+                    }
+                }
+            }
+        }
+        return $existing;
+    }
+
+    /** @param array<string,int|string|null> $values */
+    private function insert(string $table, array $values): void {
+        $q = $this->db->getQueryBuilder();
+        $params = [];
+        foreach ($values as $name => $value) {
+            $params[$name] = $q->createNamedParameter($value,
+                is_int($value) ? IQueryBuilder::PARAM_INT : IQueryBuilder::PARAM_STR);
+        }
+        $q->insert($table)->values($params)->executeStatement();
+    }
+}
