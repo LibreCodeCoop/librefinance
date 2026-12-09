@@ -4318,6 +4318,443 @@
                     }
                 }
             },
+            "HistoricalAllocation": {
+                "type": "object",
+                "required": [
+                    "state",
+                    "allocatedMinor",
+                    "remainingMinor",
+                    "settlementIds"
+                ],
+                "properties": {
+                    "state": {
+                        "type": "string"
+                    },
+                    "allocatedMinor": {
+                        "type": "string"
+                    },
+                    "remainingMinor": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "settlementIds": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    }
+                }
+            },
+            "HistoricalCollection": {
+                "type": "object",
+                "required": [
+                    "workspaceId",
+                    "resource",
+                    "status",
+                    "known"
+                ],
+                "properties": {
+                    "workspaceId": {
+                        "type": "string"
+                    },
+                    "resource": {
+                        "type": "string"
+                    },
+                    "status": {
+                        "type": "string"
+                    },
+                    "known": {
+                        "type": "boolean"
+                    }
+                }
+            },
+            "HistoricalControlTotal": {
+                "type": "object",
+                "required": [
+                    "workspaceId",
+                    "accountSourceId",
+                    "destinationAccountId",
+                    "currency",
+                    "scale",
+                    "inflowMinor",
+                    "outflowMinor",
+                    "netMinor",
+                    "events"
+                ],
+                "properties": {
+                    "workspaceId": {
+                        "type": "string"
+                    },
+                    "accountSourceId": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "destinationAccountId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "currency": {
+                        "type": "string"
+                    },
+                    "scale": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "inflowMinor": {
+                        "type": "string"
+                    },
+                    "outflowMinor": {
+                        "type": "string"
+                    },
+                    "netMinor": {
+                        "type": "string"
+                    },
+                    "events": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                }
+            },
+            "HistoricalDestination": {
+                "type": "object",
+                "required": [
+                    "state",
+                    "targetId",
+                    "targetStatus",
+                    "stagingExternalId"
+                ],
+                "properties": {
+                    "state": {
+                        "type": "string"
+                    },
+                    "targetId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "targetStatus": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "stagingExternalId": {
+                        "type": "string",
+                        "nullable": true
+                    }
+                }
+            },
+            "HistoricalItem": {
+                "type": "object",
+                "required": [
+                    "workspaceId",
+                    "resource",
+                    "id",
+                    "classification",
+                    "counted",
+                    "inTotals",
+                    "sourceState",
+                    "status",
+                    "date",
+                    "currency",
+                    "scale",
+                    "amountMinor",
+                    "direction",
+                    "accountSourceId",
+                    "counterAccountSourceId",
+                    "destinationAccountId",
+                    "destination",
+                    "eventKey",
+                    "relatedIds",
+                    "allocation",
+                    "evidence"
+                ],
+                "properties": {
+                    "workspaceId": {
+                        "type": "string"
+                    },
+                    "resource": {
+                        "type": "string"
+                    },
+                    "id": {
+                        "type": "string"
+                    },
+                    "classification": {
+                        "type": "string"
+                    },
+                    "counted": {
+                        "type": "boolean"
+                    },
+                    "inTotals": {
+                        "type": "boolean"
+                    },
+                    "sourceState": {
+                        "type": "string"
+                    },
+                    "status": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "date": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "currency": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "scale": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "amountMinor": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "direction": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "accountSourceId": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "counterAccountSourceId": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "destinationAccountId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "destination": {
+                        "$ref": "#/components/schemas/HistoricalDestination"
+                    },
+                    "eventKey": {
+                        "type": "string"
+                    },
+                    "relatedIds": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "allocation": {
+                        "nullable": true,
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/HistoricalAllocation"
+                            }
+                        ]
+                    },
+                    "evidence": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    }
+                }
+            },
+            "HistoricalRelationshipPreview": {
+                "type": "object",
+                "required": [
+                    "format",
+                    "source",
+                    "snapshotId",
+                    "cutoff",
+                    "bundleStatus",
+                    "complete",
+                    "planHash",
+                    "collections",
+                    "counts",
+                    "controlTotals",
+                    "controlTotalCheck",
+                    "evidenceSummary",
+                    "items",
+                    "total",
+                    "offset",
+                    "nextOffset",
+                    "readOnly",
+                    "postingCreated",
+                    "paymentCreated",
+                    "reconciliationCreated",
+                    "sourceActivated"
+                ],
+                "properties": {
+                    "format": {
+                        "type": "string"
+                    },
+                    "source": {
+                        "type": "object",
+                        "required": [
+                            "system",
+                            "instanceId"
+                        ],
+                        "properties": {
+                            "system": {
+                                "type": "string"
+                            },
+                            "instanceId": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "snapshotId": {
+                        "type": "string"
+                    },
+                    "cutoff": {
+                        "type": "string"
+                    },
+                    "bundleStatus": {
+                        "type": "string"
+                    },
+                    "complete": {
+                        "type": "boolean"
+                    },
+                    "planHash": {
+                        "type": "string"
+                    },
+                    "collections": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/HistoricalCollection"
+                        }
+                    },
+                    "counts": {
+                        "type": "object",
+                        "required": [
+                            "records",
+                            "economicEvents",
+                            "standaloneMovements",
+                            "documentSettlements",
+                            "transferLegs",
+                            "transfers",
+                            "documents",
+                            "reconciliations",
+                            "bankEvidence"
+                        ],
+                        "properties": {
+                            "records": {
+                                "type": "integer",
+                                "format": "int64"
+                            },
+                            "economicEvents": {
+                                "type": "integer",
+                                "format": "int64"
+                            },
+                            "standaloneMovements": {
+                                "type": "integer",
+                                "format": "int64"
+                            },
+                            "documentSettlements": {
+                                "type": "integer",
+                                "format": "int64"
+                            },
+                            "transferLegs": {
+                                "type": "integer",
+                                "format": "int64"
+                            },
+                            "transfers": {
+                                "type": "integer",
+                                "format": "int64"
+                            },
+                            "documents": {
+                                "type": "integer",
+                                "format": "int64"
+                            },
+                            "reconciliations": {
+                                "type": "integer",
+                                "format": "int64"
+                            },
+                            "bankEvidence": {
+                                "type": "integer",
+                                "format": "int64"
+                            }
+                        }
+                    },
+                    "controlTotals": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/HistoricalControlTotal"
+                        }
+                    },
+                    "controlTotalCheck": {
+                        "type": "object",
+                        "required": [
+                            "status",
+                            "scopes",
+                            "differences"
+                        ],
+                        "properties": {
+                            "status": {
+                                "type": "string"
+                            },
+                            "scopes": {
+                                "type": "integer",
+                                "format": "int64"
+                            },
+                            "differences": {
+                                "type": "integer",
+                                "format": "int64"
+                            }
+                        }
+                    },
+                    "evidenceSummary": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "required": [
+                                "code",
+                                "count"
+                            ],
+                            "properties": {
+                                "code": {
+                                    "type": "string"
+                                },
+                                "count": {
+                                    "type": "integer",
+                                    "format": "int64"
+                                }
+                            }
+                        }
+                    },
+                    "items": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/HistoricalItem"
+                        }
+                    },
+                    "total": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "offset": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "nextOffset": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "readOnly": {
+                        "type": "boolean"
+                    },
+                    "postingCreated": {
+                        "type": "boolean"
+                    },
+                    "paymentCreated": {
+                        "type": "boolean"
+                    },
+                    "reconciliationCreated": {
+                        "type": "boolean"
+                    },
+                    "sourceActivated": {
+                        "type": "boolean"
+                    }
+                }
+            },
             "ImportApplied": {
                 "type": "object",
                 "required": [
@@ -24243,6 +24680,143 @@
                     },
                     "422": {
                         "description": "Invalid provider, format, limits or bundle",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/historical-relationships": {
+            "post": {
+                "operationId": "import-historical-relationships",
+                "summary": "Preview historical payment, allocation, transfer and reconciliation relationships of a neutral bundle (read-only, never posts, pays, reconciles or activates a source)",
+                "tags": [
+                    "import"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "bundleJson"
+                                ],
+                                "properties": {
+                                    "bundleJson": {
+                                        "type": "string",
+                                        "description": "JSON object with the manifest text, the chunk texts by identifier and optional artifacts"
+                                    },
+                                    "limit": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "default": 50,
+                                        "description": "Items per page from 1 to 100"
+                                    },
+                                    "offset": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "default": 0,
+                                        "description": "Zero-based position in the deterministic item order"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Bounded deterministic plan with control totals and per-record evidence",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HistoricalRelationshipPreview"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability imports.read denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace or module not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid bundle, limits or interchange content",
                         "content": {
                             "application/json": {
                                 "schema": {

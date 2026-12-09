@@ -966,6 +966,69 @@ final class FinanceApi {
         ];
     }
 
+    /**
+     * Read-only lookup of durable source-to-destination mappings (lfm_records)
+     * for one record kind, bounded to the caller's space. Authorized by
+     * imports.read; it never writes.
+     *
+     * @param list<string> $sourceIds
+     * @return array<string,array{targetId:int,payloadHash:string}>
+     */
+    public function historicalMappings(int $spaceId, string $moduleId, string $system,
+        string $companyId, string $kind, array $sourceIds): array {
+        $this->requireModuleCapability($spaceId, $moduleId, 'imports.read');
+        $found = [];
+        foreach (array_chunk(array_values(array_unique($sourceIds)), 500) as $part) {
+            $q = $this->db->getQueryBuilder();
+            $q->select('source_record_id', 'target_id', 'payload_hash')
+                ->from('lfm_records')
+                ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('source_system', $q->createNamedParameter($system)))
+                ->andWhere($q->expr()->eq('source_company_id', $q->createNamedParameter($companyId)))
+                ->andWhere($q->expr()->eq('record_kind', $q->createNamedParameter($kind)))
+                ->andWhere($q->expr()->in('source_record_id',
+                    $q->createNamedParameter($part, IQueryBuilder::PARAM_STR_ARRAY)));
+            foreach ($q->executeQuery()->fetchAllAssociative() as $row) {
+                $found[(string)$row['source_record_id']] = ['targetId' => (int)$row['target_id'],
+                    'payloadHash' => (string)$row['payload_hash']];
+            }
+        }
+        return $found;
+    }
+
+    /**
+     * Read-only status of staged banking rows. Null means the banking
+     * collection is not accessible to the caller (unknown, never empty).
+     *
+     * @param 'transaction'|'transfer' $kind
+     * @param list<int> $targetIds
+     * @return array<int,string>|null
+     */
+    public function historicalStagedStatuses(int $spaceId, string $kind, array $targetIds): ?array {
+        try {
+            $this->requireModuleCapability($spaceId, 'librefinance_banking', 'bank.read');
+        } catch (DomainException) {
+            return null;
+        }
+        $table = $kind === 'transfer' ? 'lfb_transfers' : 'lfb_transactions';
+        $found = [];
+        try {
+            foreach (array_chunk(array_values(array_unique($targetIds)), 500) as $part) {
+                $q = $this->db->getQueryBuilder();
+                $q->select('id', 'status')->from($table)
+                    ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                    ->andWhere($q->expr()->in('id',
+                        $q->createNamedParameter($part, IQueryBuilder::PARAM_INT_ARRAY)));
+                foreach ($q->executeQuery()->fetchAllAssociative() as $row) {
+                    $found[(int)$row['id']] = (string)$row['status'];
+                }
+            }
+        } catch (\Throwable) {
+            return null;
+        }
+        return $found;
+    }
+
     /** @return list<array{id:string,enabled:bool}> Modules visible to the caller's role. */
     private function visibleModules(int $spaceId): array {
         $out = [];

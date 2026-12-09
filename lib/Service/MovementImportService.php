@@ -412,7 +412,8 @@ final class MovementImportService {
         return hash('sha256', json_encode($data, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
     }
 
-    private static function externalId(array $source, string $sourceId): string {
+    /** Staging identity of a movement; also reported by the read-only relationship preview. */
+    public static function externalId(array $source, string $sourceId): string {
         return 'lfm:' . hash('sha256', json_encode([$source['system'],
             $source['companyId'], $sourceId], JSON_THROW_ON_ERROR));
     }
