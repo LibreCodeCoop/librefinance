@@ -88,6 +88,12 @@ A future scheduled worker must follow this boundary:
   reference, in a vault. The credential is never placed in
   `BankConnectionContext`, an HTTP response, a log or the browser.
 - Provider execution is never reachable from an HTTP route.
+- Progress is persisted only through `BankSyncCheckpointService` (#352): a worker
+  acquires an expiring lease with a fencing token, renews it, completes
+  half-open `[start, end)` windows (never incomplete or backwards) and releases
+  it. A stale holder is rejected; audit rows use the reserved service actor
+  `BankSyncCheckpointService::SERVICE_ACTOR`. History survives revocation. There
+  is still no scheduler, transport or payment execution.
 
 ### Provider statement staging
 
@@ -108,6 +114,11 @@ a registered provider as **pending evidence only**:
   the whole batch (`bank_import_conflict`) in one transaction.
 - `lfb_provider_batches` makes replays idempotent and concurrent submissions
   safe (`provider_batch_conflict` for the same key with another payload).
+- Cutoff: the transaction's first write locks the connection row, then the
+  account is reserved, before any read. A concurrent pause or revoke waits until
+  the batch commits, so a stop that has returned success is ordered after every
+  batch it did not wait for; later batches get `connection_unavailable`.
+- An archived workspace is rejected with `space_not_found`, like manual import.
 - It writes no journal, match or payment, calls no bank and never reconciles.
   Manual CSV/OFX imports keep their session actor.
 

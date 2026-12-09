@@ -209,6 +209,13 @@ if (getenv('LF_UPGRADE_PHASE') === 'after') {
         $count = $qb->selectAlias($qb->func()->count('*'), 'count')->from($table)->executeQuery()->fetchOne();
         if ((int)$count !== 0) throw new RuntimeException('Upgrade invented bank connection data in ' . $table);
     }
+    // Synchronization checkpoints (#352) are additive: both tables exist and the upgrade never
+    // infers a checkpoint, lease or sync history from historical bank rows or connections.
+    foreach (['lfb_sync_checkpoints', 'lfb_sync_history'] as $table) {
+        $qb = $db->getQueryBuilder();
+        $count = $qb->selectAlias($qb->func()->count('*'), 'count')->from($table)->executeQuery()->fetchOne();
+        if ((int)$count !== 0) throw new RuntimeException('Upgrade invented sync progress in ' . $table);
+    }
     // Provider statement batches (#351) are additive: the replay ledger exists, is empty (no
     // historical bank row is attributed to a provider batch) and keeps its unique replay key.
     $qb = $db->getQueryBuilder();

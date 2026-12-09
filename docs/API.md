@@ -140,7 +140,7 @@ a importação manual CSV/OFX é inalterada.
 | `POST .../connections/{connectionId}/pause` | `bank.manage` | `active → paused`; corpo `expectedVersion` (obrigatório) |
 | `POST .../connections/{connectionId}/resume` | `bank.manage` | `paused → active`; corpo `expectedVersion` (obrigatório); revalida o app dono |
 | `POST .../connections/{connectionId}/revoke` | `bank.manage` | `active\|paused → revoked` (terminal); corpo `expectedVersion` (obrigatório) |
-| PHP `ProviderStatementIngestionService::accept(spaceId, connectionId, batchKey, entries)` | contexto de execução (sem sessão de usuário) | Fronteira interna (sem rota HTTP): lote de 1–100 `BankStatementEntry` vira evidência `pending` com o ator de serviço reservado `librefinance:bank-provider`. Exige conexão ativa, política `imports.enabled` e moeda igual à da conta. Replay (mesma chave e payload) devolve o resultado original; conflito rejeita o lote inteiro; não cria lançamentos, conciliação nem pagamentos |
+| PHP `ProviderStatementIngestionService::accept(spaceId, connectionId, batchKey, entries)` | contexto de execução (sem sessão de usuário) | Fronteira interna (sem rota HTTP): lote de 1–100 `BankStatementEntry` vira evidência `pending` com o ator de serviço reservado `librefinance:bank-provider`. Exige conexão ativa, workspace não arquivado (`space_not_found`, como na importação manual), política `imports.enabled` e moeda igual à da conta. Submissões concorrentes do mesmo lote resultam em uma criação e um `replayed=true`. Replay (mesma chave e payload) devolve o resultado original; conflito rejeita o lote inteiro; não cria lançamentos, conciliação nem pagamentos |
 
 Regras: o provedor precisa estar registrado por `RegisterBankProvidersEvent` e o
 app dono habilitado (`422 bank_provider_unavailable`); a conta é uma conta
@@ -194,7 +194,7 @@ A resposta traz `statementEvidence.sha256` (proveniência por hash, sem
 persistir), `sources`, `matched`, `pending` para detalhamento,
 `certified: false` e `adjustment: null`. Erros: 403, 404 (conta de outro
 espaço ou não bancária) e 422 (`invalid_date`, `invalid_statement_evidence`,
-`invalid_statement_amount`). Não existe tabela de checkpoint durável nesta etapa.
+`invalid_statement_amount`). O progresso de sincronização bancária é durável por conexão em `lfb_sync_checkpoints` (#352), mas somente por serviço (`BankSyncCheckpointService`, sem rota HTTP): janela concluída semiaberta `[início, fim)` em segundos unix, `revision` monotônica e lease expirável com token de fence; o checkpoint nunca avança para janela incompleta, com fim ≤ início ou fim anterior ao armazenado (`sync_window_incomplete`, `sync_window_invalid`, `sync_checkpoint_backwards`); titular obsoleto recebe `sync_lease_stale` e disputa perdida `sync_lease_held`. Leitura com `bank.read`; sem credencial.
 
 `statementBalanceMinor` tem esquema publicado `integer|null`; clientes devem
 enviar inteiros. Texto inteiro canônico (`"1250"`, `"-40"`, `"0"`) é apenas uma

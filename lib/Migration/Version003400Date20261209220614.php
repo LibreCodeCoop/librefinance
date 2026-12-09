@@ -19,7 +19,7 @@ use OCP\Migration\SimpleMigrationStep;
  * on SQLite, MariaDB and PostgreSQL. No existing row is read, rewritten or
  * backfilled, and no batch is invented for historical bank transactions.
  */
-final class Version003300Date20261209184324 extends SimpleMigrationStep {
+final class Version003400Date20261209220614 extends SimpleMigrationStep {
     public function changeSchema(IOutput $output, Closure $schemaClosure, array $options): ?ISchemaWrapper {
         $schema = $schemaClosure();
         if (!$schema->hasTable('lfb_provider_batches')) {

@@ -11,8 +11,79 @@ declare(strict_types=1);
 // $bcBank, $bcService, $bcServiceOff, $bcThirdResumed, $bcActAs, $bcExpect).
 // The harness is finished by banking.php. It runs unchanged on SQLite,
 // MariaDB and PostgreSQL because it only uses the query builder.
+// Synthetic overlapping worker (a separate PHP process with its own database
+// connection), started by the concurrency checks at the end of this file with
+// proc_open, like tests/ci/check-bank-preview-policy-race.php. Protocol:
+// print READY, wait for GO on stdin, run one operation, print RESULT or ERROR.
+if (PHP_SAPI === 'cli' && ($argv[1] ?? '') === '--worker') {
+    if (realpath((string)($_SERVER['SCRIPT_FILENAME'] ?? '')) !== __FILE__) {
+        throw new \LogicException('the provider staging worker must be started directly');
+    }
+    require_once '/var/www/html/lib/base.php';
+    \OC_App::loadApp('librefinance');
+    [, , $wMode, $wSpace, $wConn, $wKey, $wCount, $wVersion] = array_pad($argv, 8, '0');
+    $wStub = new class('lfsynthbank', 'librefinance_synthbank')
+        implements \OCA\LibreFinance\Domain\Banking\Providers\BankProviderInterface {
+        public function __construct(private string $id, public string $app) {}
+        public function appId(): string { return $this->app; }
+        public function id(): string { return $this->id; }
+        public function name(): string { return 'Synthetic bank'; }
+        public function fetch(\OCA\LibreFinance\Domain\Banking\Providers\BankConnectionContext $context,
+            \DateTimeImmutable $from, \DateTimeImmutable $through): iterable {
+            throw new \LogicException('no remote bank request is allowed in this slice');
+        }
+    };
+    \OC::$server->get(\OCP\EventDispatcher\IEventDispatcher::class)->addListener(
+        \OCA\LibreFinance\Domain\Banking\Providers\RegisterBankProvidersEvent::class,
+        static function (\OCA\LibreFinance\Domain\Banking\Providers\RegisterBankProvidersEvent $event) use ($wStub): void {
+            $event->register($wStub);
+        });
+    $wSession = \OC::$server->get(\OCP\IUserSession::class);
+    $wSession->setUser(\OC::$server->get(\OCP\IUserManager::class)->get('lfmaintestA'));
+    $wDb = \OC::$server->get(\OCP\IDBConnection::class);
+    $wGuard = \OC::$server->get(\OCA\LibreFinance\Service\AccountReferenceGuard::class);
+    $wConnections = new \OCA\LibreFinance\Domain\Banking\BankConnectionService(
+        \OC::$server->get(\OCA\LibreFinance\PublicAPI\FinanceApi::class), $wDb, $wSession,
+        \OC::$server->get(\OCA\LibreFinance\Domain\Banking\Providers\BankProviderRegistry::class)
+            ->withEnabledApps(['librefinance_synthbank']), $wGuard);
+    $wIngest = new \OCA\LibreFinance\Domain\Banking\ProviderStatementIngestionService($wDb, $wConnections,
+        \OC::$server->get(\OCA\LibreFinance\Service\SaasPolicyRuntimeGate::class),
+        \OC::$server->get(\OCA\LibreFinance\Domain\Banking\StatementIdentifierEquivalence::class), $wGuard);
+    echo "READY\n";
+    fflush(STDOUT);
+    if (trim((string)fgets(STDIN)) !== 'GO') {
+        exit(2);
+    }
+    try {
+        if ($wMode === 'accept') {
+            $wEntries = [];
+            for ($i = 0; $i < (int)$wCount; ++$i) {
+                $wEntries[] = new \OCA\LibreFinance\Domain\Banking\Providers\BankStatementEntry(
+                    "ps-par-$wKey-$i", '2026-12-01', 100 + $i, "Parallel entry $i");
+            }
+            echo 'RESULT ' . json_encode($wIngest->accept((int)$wSpace, (int)$wConn, $wKey, $wEntries, 'BRL'),
+                JSON_THROW_ON_ERROR) . "\n";
+        } elseif ($wMode === 'pause') {
+            $wPaused = $wConnections->pause((int)$wSpace, (int)$wConn, (int)$wVersion);
+            echo 'RESULT ' . json_encode(['status' => $wPaused['status']], JSON_THROW_ON_ERROR) . "\n";
+        } else {
+            echo "ERROR unknown_mode\n";
+        }
+    } catch (\Throwable $e) {
+        echo 'ERROR ' . get_class($e) . ':' . $e->getMessage() . "\n";
+    }
+    exit(0);
+}
+
 if (!isset($t, $bcService, $bcServiceOff, $bcThirdResumed, $bcId, $bcBase, $bcBank, $fxDb)) {
-    throw new \LogicException('banking-provider-staging.php must be required by banking.php');
+    // The CI runner executes every domain file directly. This suite needs the
+    // banking.php fixtures, so run it through banking.php, which requires this
+    // file at its end (with the scope set) and finishes the harness.
+    if (realpath((string)($_SERVER['SCRIPT_FILENAME'] ?? '')) !== __FILE__) {
+        throw new \LogicException('banking-provider-staging.php must be required by banking.php');
+    }
+    require __DIR__ . '/banking.php';
+    exit(0);
 }
 
 use OCA\LibreFinance\Domain\Banking\ProviderStatementIngestionService as PsIngest;
@@ -218,6 +289,59 @@ $psPolicyOk = $psIngest->accept($bcId, (int)$psConn2['id'], "batch-policy-$psTag
 $t->record('the same key is accepted once imports are enabled again', $psPolicyOk['created'] === 1 && $psPolicyOk['replayed'] === false,
     'accepted', $psPolicyOk);
 
+// ---- an archived workspace receives no provider evidence; restoring it accepts again ----
+$psSetArchived = static function (bool $archived) use ($fxDb, $bcId): void {
+    $q = $fxDb->getQueryBuilder();
+    $q->update('lf_spaces')->set('archived', $q->createNamedParameter($archived, PsQb::PARAM_BOOL))
+        ->where($q->expr()->eq('id', $q->createNamedParameter($bcId, PsQb::PARAM_INT)))->executeStatement();
+};
+$psArchTx = $psCount('lfb_transactions');
+$psArchAudit = $psCount('lfb_audit');
+$psArchBatches = $psCount('lfb_provider_batches');
+$psSetArchived(true);
+try {
+    $bcExpect('an archived workspace rejects the provider batch', static fn() => $psIngest->accept($bcId,
+        (int)$psConn2['id'], "batch-archived-$psTag",
+        [new PsEntry("ps-6-$psTag", '2026-11-29', 9, 'Archived workspace')], 'BRL'), 'space_not_found');
+} finally {
+    $psSetArchived(false);
+}
+$t->record('the archived workspace wrote no transaction, audit or batch row',
+    $psCount('lfb_transactions') === $psArchTx && $psCount('lfb_audit') === $psArchAudit
+        && $psCount('lfb_provider_batches') === $psArchBatches, 'archived atomic');
+$psRestored = $psIngest->accept($bcId, (int)$psConn2['id'], "batch-archived-$psTag",
+    [new PsEntry("ps-6-$psTag", '2026-11-29', 9, 'Archived workspace')], 'BRL');
+$t->record('the restored workspace accepts the same batch key', $psRestored['created'] === 1 && $psRestored['replayed'] === false,
+    'restored', $psRestored);
+
+// ---- loser of a same-key race: it already passed the pre-check, so it enters store() after the
+// winner committed. The harness reaches the service only in-process (no HTTP route), so the
+// interleaving is reproduced deterministically by calling store() directly, exactly as accept()
+// does after its pre-check miss. A moved read above the reservation or a lost replay branch fails here.
+$psCtx2 = $bcService->executionContext($bcId, (int)$psConn2['id']);
+$psRaceEntry = new PsEntry("ps-5-$psTag", '2026-11-27', 1, 'Policy restored');
+$psRaceRows = (new \ReflectionMethod(PsIngest::class, 'rows'))->invoke($psIngest, $psCtx2, [$psRaceEntry]);
+$psRaceHash = hash('sha256', json_encode(['v' => 1, 'connectionId' => (int)$psConn2['id'],
+    'accountId' => $psCtx2->bankAccountId, 'currency' => $psCtx2->currency, 'rows' => $psRaceRows], JSON_THROW_ON_ERROR));
+$psStore = new \ReflectionMethod(PsIngest::class, 'store');
+$psRaceTx = $psCount('lfb_transactions');
+$psRaceAudit = $psCount('lfb_audit');
+$psRaceBatches = $psCount('lfb_provider_batches');
+$psLoser = $psStore->invoke($psIngest, $bcId, (int)$psConn2['id'], $psCtx2->bankAccountId, "batch-policy-$psTag",
+    'BRL', $psRaceRows, $psRaceHash);
+$t->record('the loser of a same-key race replays the winner without error or duplicates',
+    $psLoser['replayed'] === true && $psLoser['created'] === 0
+        && $psLoser['transactionIds'] === $psPolicyOk['transactionIds']
+        && $psCount('lfb_transactions') === $psRaceTx && $psCount('lfb_audit') === $psRaceAudit
+        && $psCount('lfb_provider_batches') === $psRaceBatches, 'race replay', $psLoser);
+$bcExpect('the loser with a different payload under the same key is rejected', static fn() => $psStore->invoke(
+    $psIngest, $bcId, (int)$psConn2['id'], $psCtx2->bankAccountId, "batch-policy-$psTag", 'BRL', $psRaceRows,
+    str_repeat('b', 64)), 'provider_batch_conflict');
+$psDifferent = $psIngest->accept($bcId, (int)$psConn2['id'], "batch-other-key-$psTag",
+    [new PsEntry("ps-7-$psTag", '2026-11-30', 11, 'Different key, same account')], 'BRL');
+$t->record('a different batch key on the same account still stages normally',
+    $psDifferent['created'] === 1 && $psDifferent['replayed'] === false, 'different key', $psDifferent);
+
 // ---- nothing but pending evidence changed; manual imports keep their session actor ----
 [$psJournalsAfter, $psAccountsAfter] = $psLedger();
 $t->record('provider staging does not change journals', $psJournalsAfter === $psJournalsBefore, 'journals unchanged');
@@ -238,4 +362,96 @@ $psManualRow->select('created_by')->from('lfb_transactions')
     ->andWhere($psManualRow->expr()->eq('description', $psManualRow->createNamedParameter('Synthetic manual after provider')));
 $t->record('the manual import actor is the session user', $psManualRow->executeQuery()->fetchOne() === $a, 'session actor');
 $t->record('provider batches accumulated only the accepted keys',
-    $psCount('lfb_provider_batches') === $psBatchesBefore + 5, 'five accepted batches');
+    $psCount('lfb_provider_batches') === $psBatchesBefore + 7, 'seven accepted batches');
+
+// ---- real overlap: separate PHP processes with their own database connections ----
+// $psRun starts the workers, waits (bounded by stream timeouts) until every one is READY,
+// releases them together with GO and collects one RESULT/ERROR line each.
+$psRun = static function (array $jobs) use ($psTag): array {
+    $running = [];
+    foreach ($jobs as $i => $job) {
+        $pipes = [];
+        $process = proc_open([PHP_BINARY, __FILE__, '--worker', ...array_map('strval', $job)],
+            [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+        if (!is_resource($process)) {
+            throw new \RuntimeException('Unable to start the synthetic provider worker');
+        }
+        stream_set_timeout($pipes[1], 60);
+        $running[$i] = [$process, $pipes];
+    }
+    $outputs = [];
+    try {
+        foreach ($running as $i => [, $pipes]) {
+            $ready = fgets($pipes[1]);
+            if (!is_string($ready) || trim($ready) !== 'READY') {
+                throw new \RuntimeException('Worker not ready: ' . (string)stream_get_contents($pipes[2]));
+            }
+        }
+        foreach ($running as [, $pipes]) {
+            fwrite($pipes[0], "GO\n");
+            fflush($pipes[0]);
+        }
+        foreach ($running as $i => [, $pipes]) {
+            $line = fgets($pipes[1]);
+            $outputs[$i] = is_string($line) ? trim($line) : 'ERROR no_output ' . (string)stream_get_contents($pipes[2]);
+        }
+    } finally {
+        foreach ($running as [$process, $pipes]) {
+            foreach ($pipes as $pipe) {
+                fclose($pipe);
+            }
+            proc_close($process);
+        }
+    }
+    return $outputs;
+};
+$psDecode = static fn(string $line): ?array => str_starts_with($line, 'RESULT ')
+    ? json_decode(substr($line, 7), true, 8, JSON_THROW_ON_ERROR) : null;
+
+// N parallel submissions of the same key and payload: one creates, the rest replay it.
+for ($psRound = 1; $psRound <= 3; ++$psRound) {
+    $psKey = "par-$psRound-$psTag";
+    $psTx0 = $psCount('lfb_transactions');
+    $psAu0 = $psCount('lfb_audit');
+    $psBa0 = $psCount('lfb_provider_batches');
+    $psLines = $psRun(array_fill(0, 4, ['accept', $bcId, (int)$psConn2['id'], $psKey, 3]));
+    $psResults = array_map($psDecode, $psLines);
+    $psAllOk = !in_array(null, $psResults, true);
+    $psCreators = $psAllOk ? array_filter($psResults, static fn(array $r): bool => $r['replayed'] === false) : [];
+    $psIds = $psAllOk ? array_unique(array_map(static fn(array $r): string => json_encode($r['transactionIds']), $psResults)) : [];
+    $t->record("parallel same-key submissions round $psRound: every worker succeeds, exactly one creates",
+        $psAllOk && count($psCreators) === 1 && array_values($psCreators)[0]['created'] === 3
+            && count($psIds) === 1 && count(array_unique(array_column($psResults, 'batchKey'))) === 1,
+        'one creator, the rest replayed', $psLines);
+    $t->record("parallel same-key submissions round $psRound: no duplicate transaction, audit or batch row",
+        $psCount('lfb_transactions') === $psTx0 + 3 && $psCount('lfb_audit') === $psAu0 + 3
+            && $psCount('lfb_provider_batches') === $psBa0 + 1, 'exact row deltas');
+}
+
+// A pause overlapping an in-flight batch ends in one of two consistent orders: the batch
+// commits (and the pause follows it) or it is refused with connection_unavailable and writes nothing.
+$psKey = "par-pause-$psTag";
+$psVersionQ = $fxDb->getQueryBuilder();
+$psVersionQ->select('version')->from('lfb_connections')
+    ->where($psVersionQ->expr()->eq('id', $psVersionQ->createNamedParameter((int)$psConn2['id'], PsQb::PARAM_INT)));
+$psVersion = (int)$psVersionQ->executeQuery()->fetchOne();
+$psTx0 = $psCount('lfb_transactions');
+$psBa0 = $psCount('lfb_provider_batches');
+[$psAcceptLine, $psPauseLine] = $psRun([
+    ['accept', $bcId, (int)$psConn2['id'], $psKey, 100],
+    ['pause', $bcId, (int)$psConn2['id'], $psKey, 0, $psVersion],
+]);
+$psPauseResult = $psDecode($psPauseLine);
+$psAcceptResult = $psDecode($psAcceptLine);
+$psBatchWon = $psAcceptResult !== null && $psAcceptResult['created'] === 100
+    && $psCount('lfb_transactions') === $psTx0 + 100 && $psCount('lfb_provider_batches') === $psBa0 + 1;
+$psBatchRefused = str_contains($psAcceptLine, 'connection_unavailable')
+    && $psCount('lfb_transactions') === $psTx0 && $psCount('lfb_provider_batches') === $psBa0;
+$t->record('a pause overlapping a batch is ordered consistently with it',
+    $psPauseResult !== null && $psPauseResult['status'] === 'paused' && ($psBatchWon || $psBatchRefused),
+    'batch before stop, or refused with nothing written', [$psAcceptLine, $psPauseLine]);
+$bcExpect('after the stop returned a new batch is refused', static fn() => $psIngest->accept($bcId,
+    (int)$psConn2['id'], "par-after-pause-$psTag", [new PsEntry("ps-8-$psTag", '2026-12-02', 5, 'After stop')], 'BRL'),
+    'connection_unavailable');
+$t->record('the refused batch after the stop wrote nothing',
+    $psCount('lfb_provider_batches') === $psBa0 + ($psBatchWon ? 1 : 0), 'no batch row after the stop');

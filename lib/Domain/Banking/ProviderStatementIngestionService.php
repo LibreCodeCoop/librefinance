@@ -79,7 +79,8 @@ final class ProviderStatementIngestionService {
             return $this->replay($known, $hash, $context->currency);
         }
         try {
-            return $this->store($spaceId, $connectionId, $batchKey, $currency, $rows, $hash);
+            return $this->store($spaceId, $connectionId, $context->bankAccountId, $batchKey, $currency,
+                $rows, $hash);
         } catch (DbException $e) {
             if ($e->getReason() !== DbException::REASON_UNIQUE_CONSTRAINT_VIOLATION) {
                 throw $e;
@@ -131,16 +132,28 @@ final class ProviderStatementIngestionService {
      * @return array{batchKey:string,replayed:bool,entries:int,created:int,skipped:int,
      *     currency:string,transactionIds:list<int>}
      */
-    private function store(int $spaceId, int $connectionId, string $batchKey, ?string $currency,
-        array $rows, string $hash): array {
+    private function store(int $spaceId, int $connectionId, int $accountId, string $batchKey,
+        ?string $currency, array $rows, string $hash): array {
         $this->db->beginTransaction();
         try {
+            // First write: a same-value UPDATE locks the connection row, so a
+            // concurrent pause/revoke (which UPDATEs it) waits until this batch
+            // commits. A stop that succeeds is therefore ordered after the batch.
+            $lock = $this->db->getQueryBuilder();
+            $lock->update('lfb_connections')
+                ->set('updated_at', $lock->createFunction('updated_at'))
+                ->where($lock->expr()->eq('id', $lock->createNamedParameter($connectionId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($lock->expr()->eq('space_id', $lock->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)));
+            $lock->executeStatement();
             // Serializes with every other writer of this account, including a
             // concurrent submission of the same batch, BEFORE any read.
-            $this->accountGuard->reserve($spaceId, $this->accountOf($spaceId, $connectionId), true);
+            $this->accountGuard->reserve($spaceId, $accountId, true);
+            $this->requireActiveSpace($spaceId);
             $this->policies->requireWorkspaceEnabled($spaceId, 'imports.enabled');
             $context = $this->context($spaceId, $connectionId, $currency);
-            $accountId = $context->bankAccountId;
+            if ($context->bankAccountId !== $accountId) {
+                throw new DomainException('connection_unavailable');
+            }
             $known = $this->findBatch($spaceId, $connectionId, $batchKey);
             if ($known !== null) {
                 $result = $this->replay($known, $hash, $context->currency);
@@ -211,16 +224,15 @@ final class ProviderStatementIngestionService {
         }
     }
 
-    private function accountOf(int $spaceId, int $connectionId): int {
+    /** Same error as the manual path gives for an archived or missing workspace. */
+    private function requireActiveSpace(int $spaceId): void {
         $q = $this->db->getQueryBuilder();
-        $q->select('bank_account_id')->from('lfb_connections')
-            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
-            ->andWhere($q->expr()->eq('id', $q->createNamedParameter($connectionId, IQueryBuilder::PARAM_INT)));
-        $account = $q->executeQuery()->fetchOne();
-        if ($account === false) {
-            throw new DomainException('connection_unavailable');
+        $q->select('archived')->from('lf_spaces')
+            ->where($q->expr()->eq('id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)));
+        $space = $q->executeQuery()->fetchAssociative();
+        if (!$space || (bool)$space['archived']) {
+            throw new DomainException('space_not_found');
         }
-        return (int)$account;
     }
 
     /** @return ?array<string,mixed> */
