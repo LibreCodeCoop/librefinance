@@ -434,9 +434,9 @@ with no per-case lines and no per-case pass claimed:
   `tests/integration/saas-native-subadmin.php` and
   `tests/integration/saas-lifecycle.php`, cited as paths only.
 
-Unattributed for this revision (recorded as unattributed, not as a pass; nothing
-is attributed to `be780a6c` in this document, and a green job does not prove
-them):
+Unattributed for this revision (recorded as unattributed, not as a pass; none of
+the items listed below is attributed to `be780a6c`, and a green job does not
+prove them):
 
 - The `saas-access`, `saas-native-subadmin`, `saas-lifecycle`,
   `saas-group-delete` and `saas-policy` suite markers.
