@@ -2102,4 +2102,6 @@ $t->record('a reactivated account allows create, pause and resume with an execut
 $t->checkModule('event cursor is accepted by the detail route', $a, $app, 'GET',
     $bcBase . '/connections/' . $bcConn['id'] . '?afterEventId=0', null, 200,
     static fn(array $v): bool => count($v['events']) === 6 && $v['nextEventAfterId'] === null);
+// Provider statement staging (#351) shares this scope and the same installed database.
+require __DIR__ . '/banking-provider-staging.php';
 $t->finish();

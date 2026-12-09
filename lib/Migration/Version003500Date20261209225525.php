@@ -19,7 +19,7 @@ use OCP\Migration\SimpleMigrationStep;
  * is evidence only: it never records a payment, a settlement or a journal.
  * No existing row is read, rewritten or backfilled.
  */
-final class Version003400Date20261209202342 extends SimpleMigrationStep {
+final class Version003500Date20261209225525 extends SimpleMigrationStep {
     public function changeSchema(IOutput $output, Closure $schemaClosure, array $options): ?ISchemaWrapper {
         $schema = $schemaClosure();
         if (!$schema->hasTable('lfi_bill_origins')) {
