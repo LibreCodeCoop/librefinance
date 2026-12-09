@@ -138,8 +138,12 @@ navegador ou de PHP deve citar `caminho:linha` e o ID do job. Ao mudar a revisã
 integrada, requalifique-a em vez de reaproveitá-la. Registre apenas IDs de
 jobs, suítes e casos efetivamente atribuídos, trate o que não foi atribuído
 como "não atribuído nesta revisão" e a revisão manual de acessibilidade como
-pendente. Um job bem-sucedido não prova casos ignorados ou não
-identificados, e uma contagem não prova uma asserção nomeada. O documento não
+pendente. A evidência por caso de uma revisão deve ser atribuída a IDs de
+job; sucesso de job, contagens e caminhos de regressão nunca contam como prova
+de um caso nomeado. Um job bem-sucedido não prova casos ignorados ou não
+identificados, e uma contagem não prova uma asserção nomeada. Quando o recibo
+da revisão não trouxer a evidência por caso de PHP, smoke, OpenAPI ou PHPUnit,
+registre o bloqueio em vez de inventá-la. O documento não
 deve conter o hash do próprio commit que o carrega. O ponto de controle
 vigente está em `docs/SAAS-CONTRACTS.md`, seção "Requalification against
 integrated main (#330)". Os caminhos de regressão existentes para isolamento

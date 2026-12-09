@@ -396,61 +396,62 @@ and extension domains.
 ### Requalification against integrated main (#330)
 
 Issue #330 requalifies this handoff against the exact integrated main
-`2cc453aa1a0176a0f9fc07648ce4ce8f9e0eafcc` (merge of PR 347), CI run
-`48292839316`. Everything in the checkpoint above belongs to the earlier
-revision `f079dd7f253a963283611c568c34cf8970a89b41` (run `47011184385`) and is
-history. Historical requalifications are not claimed for the current revision:
+`72a05697fe0797302f9538e809686b901cbe6896` (merge of PR 348, head
+`5bd52aaa03b206e5c339796f53c0bf3bfabb3160`), CI run `48302515701`. Everything in
+the checkpoint above belongs to the earlier revision
+`f079dd7f253a963283611c568c34cf8970a89b41` (run `47011184385`) and is history.
+Historical requalifications are not claimed for the current revision:
 `d9fb670b` (run `48086633631`), `f127f6b6` (run `48175728059`), `fdee8b0e`
 (run `48185921250`), `90f3e8d9` (run `48220367187`), `346abb7d` (run
 `48230066097`), `be780a6c` (run `48236549999`), `37fa065e` (run
 `48247988968`), `e1db9e56` (run `48255841522`), `6f2dc32` (run
 `48264476100`), `b1a1652c953dc1fa96dfacfcde93c8bc69bcb3cb` (run
-`48273954136`) and `8ca985607c2ef85d6a141f40cfc0f0be216d7195` (merge of PR 346,
-run `48283447559`). Only the observations below are attributed to `2cc453aa`.
-This document does not embed the hash of the commit that carries it. Any later
-relevant source change requires requalification. This is a documentation
-checkpoint: it does not declare the governance epic complete, and closed child
-issues are not evidence.
+`48273954136`), `8ca985607c2ef85d6a141f40cfc0f0be216d7195` (merge of PR 346,
+run `48283447559`) and `2cc453aa1a0176a0f9fc07648ce4ce8f9e0eafcc` (merge of
+PR 347, run `48292839316`). Only the observations below are attributed to
+`72a05697`. This document does not embed the hash of the commit that carries it.
+Any later relevant source change requires requalification. This is a
+documentation checkpoint: it does not declare the governance epic complete, and
+closed child issues are not evidence.
 
-Required jobs of run `48292839316` (12 jobs, all conclusion `success`):
+Required jobs of run `48302515701` (12 jobs, all conclusion `success`):
 
 | Job | Job ID | Conclusion |
 | --- | --- | --- |
-| Core API and frontend contracts | 148264503497 | success |
-| Chromium browser / 3/3 | 148264503744 | success |
-| Chromium browser / 1/3 | 148264503772 | success |
-| Chromium browser / 2/3 | 148264503885 | success |
-| Installed Nextcloud + NFS-e draft app / sqlite | 148264503774 | success |
-| Installed Nextcloud + NFS-e draft app / pgsql | 148264503845 | success |
-| Installed Nextcloud + NFS-e draft app / mariadb | 148264503877 | success |
-| LibreFinance without optional apps / sqlite | 148264503829 | success |
-| Preserve historic Import app data / sqlite | 148264503852 | success |
-| Preserve historic Import app data / pgsql | 148264503953 | success |
-| Preserve historic Import app data / mariadb | 148264503980 | success |
-| LibreFinance integrated CI | 148277804255 | success |
+| Core API and frontend contracts | 148298260259 | success |
+| Chromium browser / 1/3 | 148298260685 | success |
+| Chromium browser / 2/3 | 148298260822 | success |
+| Chromium browser / 3/3 | 148298260884 | success |
+| Installed Nextcloud + NFS-e draft app / pgsql | 148298260694 | success |
+| Installed Nextcloud + NFS-e draft app / sqlite | 148298260766 | success |
+| Installed Nextcloud + NFS-e draft app / mariadb | 148298260837 | success |
+| Preserve historic Import app data / pgsql | 148298260664 | success |
+| Preserve historic Import app data / sqlite | 148298260873 | success |
+| Preserve historic Import app data / mariadb | 148298260952 | success |
+| LibreFinance without optional apps / sqlite | 148298260991 | success |
+| LibreFinance integrated CI | 148310603066 | success |
 
-The coordinator receipt for `2cc453aa` supplies job-level success and the
-governance browser cases listed below. The following are job-level success only,
-with no per-case pass claimed:
+The coordinator receipt supplied to this stage for `72a05697` carries job-level
+success and the governance browser cases listed below. The following are
+job-level success only, with no per-case pass claimed:
 
-- The installed Nextcloud + NFS-e draft app jobs (sqlite, pgsql, mariadb) and
+- The installed Nextcloud + NFS-e draft app jobs (pgsql, sqlite, mariadb) and
   the sqlite job without optional apps.
-- The three Preserve historic Import app data jobs (sqlite, pgsql, mariadb).
+- The three Preserve historic Import app data jobs (pgsql, sqlite, mariadb).
 - PHP regression paths `tests/integration/saas-access.php`,
   `tests/integration/saas-native-subadmin.php` and
   `tests/integration/saas-lifecycle.php`, cited as paths only.
 
-Unattributed for this revision (recorded as unattributed, not as a pass; none of
-the items listed below is attributed to `2cc453aa`, and a green job does not
-prove them, because this checkpoint records no per-case evidence for them):
+Unattributed for this revision (recorded as unattributed, not as a pass; the
+receipt supplied to this stage has no per-case evidence for them, and a green
+job does not prove them):
 
 - The `saas-access`, `saas-native-subadmin`, `saas-lifecycle`,
   `saas-group-delete` and `saas-policy` suite markers and RESULT lines.
 - The `tests/ci/smoke.sh` invocation.
 - The route resolver, `composer openapi:check`, `npm run test:openapi` and the
   stale-spec check.
-- PHPUnit counts. No PHPUnit run or job ID is recorded for this revision
-  (`2cc453aa`).
+- PHPUnit counts. No PHPUnit run or job ID is recorded for this revision.
 - Per-case PHP evidence. `tests/integration/*.php` are cited as regression
   paths only.
 - PNG artifact evidence.
@@ -458,13 +459,16 @@ prove them, because this checkpoint records no per-case evidence for them):
   app data jobs.
 - Fiscal draft cases 3f and 3g.
 
-Figures from earlier revisions are history only. A count never proves a named
-assertion.
+Genuine blocker: the per-case PHP, smoke, OpenAPI and PHPUnit evidence for
+`72a05697` is not in the receipt supplied to this stage, and none is invented
+here. If the development stage receives a fuller receipt with these markers, it
+must be cited per case and per job ID. Figures from earlier revisions are
+history only. A count never proves a named assertion.
 
-Chromium governance cases attributed to `2cc453aa` (22 cases: 17 in shard 2/3
+Chromium governance cases attributed to `72a05697` (22 cases: 17 in shard 2/3
 and 5 in shard 3/3), by `path:line`, title and job ID:
 
-Job `148264503885` (`Chromium browser / 2/3`, 17 cases):
+Job `148298260822` (`Chromium browser / 2/3`, 17 cases):
 
 - `tests/e2e/saas-admin-audit.spec.mjs:6`: Nextcloud admin reads isolated SaaS
   lifecycle audit with cursor pagination.
@@ -501,7 +505,7 @@ Job `148264503885` (`Chromium browser / 2/3`, 17 cases):
 - `tests/e2e/saas-workspace-create-navigation.spec.mjs:57`: a delayed workspace
   creation respects a cancelled and reopened dialog.
 
-Job `148264503744` (`Chromium browser / 3/3`, 5 cases):
+Job `148298260884` (`Chromium browser / 3/3`, 5 cases):
 
 - `tests/e2e/saas-workspace-create-navigation.spec.mjs:113`: the creation dialog
   offers only server-qualified currencies and submits the explicit choice.
@@ -515,14 +519,14 @@ Job `148264503744` (`Chromium browser / 3/3`, 5 cases):
 - `tests/e2e/saas-workspace-pages.spec.mjs:9`: SaaS environment workspace pages
   keep 52 books scoped on a mobile screen.
 
-Shard `148264503772` (`Chromium browser / 1/3`) is job-level success only, with
-no itemized governance cases. Other cases in the shards are not itemized as
-governance evidence. A successful job proves no skipped or unattributed case.
+Shard `148298260685` (`Chromium browser / 1/3`) is job-level success only, with
+no itemized cases. Other cases in the shards are not itemized as governance
+evidence. A successful job proves no skipped or unattributed case.
 
 Synthetic independent-company verification (isolation, revocation, suspension).
 The regression sources below are existing and were inspected, but only
-`tests/e2e/saas-real-authority.spec.mjs:57` (job `148264503885`) is a named
-observed case on `2cc453aa`. The PHP suites are cited as regression paths
+`tests/e2e/saas-real-authority.spec.mjs:57` (job `148298260822`) is a named
+observed case on `72a05697`. The PHP suites are cited as regression paths
 without a per-case pass claim, and the installed jobs are job-level success
 only:
 
@@ -534,13 +538,13 @@ only:
   `tests/integration/saas-access.php`.
 - Role revocation: named browser case
   `tests/e2e/saas-real-authority.spec.mjs:57`. Regression paths only:
-  `tests/integration/saas-access.php`,
   `tests/integration/saas-native-subadmin.php` and
-  `tests/integration/saas-lifecycle.php`.
-- Suspension: `tests/integration/saas-native-subadmin.php`,
+  `tests/integration/saas-access.php`.
+- Suspension: no observed case. Regression paths only:
+  `tests/integration/saas-native-subadmin.php`,
   `tests/integration/saas-access.php` and `tests/integration/saas-lifecycle.php`
-  (regression paths only; no per-case pass claimed). Suspension has no named
-  observed case on `2cc453aa` and is recorded as unattributed, not as a pass.
+  (no per-case pass claimed). Suspension has no named observed case on
+  `72a05697` and is recorded as unattributed, not as a pass.
 
 Pending, explicitly not a pass:
 
@@ -560,12 +564,12 @@ Real gaps identified, stated separately from the pending evidence:
 1. No post-SaaS historical upgrade source revision or migration is identified;
    upgrade and restore evidence covers only the pre-SaaS source `192bfb0b`.
 2. Per-case server-side PHP lines (including fiscal draft cases 3f and 3g) are
-   unattributed for this revision (`2cc453aa`).
+   unattributed for this revision (`72a05697`).
 3. Manual accessibility and usability review has not been performed.
 
-Integrated pull requests of the governance work (source review marked pending:
-the receipt contains no review findings, and PR 334 has no formal CodeRabbit
-review):
+Integrated pull requests of the governance work (source review marked pending
+for every PR: the receipt contains no review findings, and no source review is
+claimed; PR 334 has no formal CodeRabbit review):
 
 | PR | Head | Merge commit | Source review |
 | --- | --- | --- | --- |
@@ -577,6 +581,7 @@ review):
 | 347 | `5dbf3f1f37da89fd91a794b49f452a85677be5da` | `2cc453aa1a0176a0f9fc07648ce4ce8f9e0eafcc` | pending |
 | 346 | `1cfba7c2b52cfd0e5516c31b765403693fafa517` | `8ca985607c2ef85d6a141f40cfc0f0be216d7195` | pending |
 | 342 | `c8d85e87f5a1d7dee4c18dcd2c51e1996f1ade77` | `37fa065e0992ee00f17a7c81f201f23c2d64b59b` | pending |
+| 348 | `5bd52aaa03b206e5c339796f53c0bf3bfabb3160` | `72a05697fe0797302f9538e809686b901cbe6896` | pending |
 | 343 | `6b1f610e365285eba5e3fab2c47e708f4f694dab` | `e1db9e56142194b87220a02b63b0855a33a5e573` | pending |
 | 339 | `1d0098c5d4ca61232bb2b016deffed9f68e5e8eb` | `90f3e8d93e82fe07d9dcd2f5862925f0c6324d45` | pending |
 | 340 | `705ff9a03216336728d7c518e9880039022e6509` | `346abb7de5e38c71ce0adf228271b7604b2e9c76` | pending |
@@ -587,13 +592,13 @@ Downstream handoff:
   consume the invariants above, check the current workspace capability on
   the server for every operation, and must not treat environment, group,
   delegation or visibility as a financial grant. They may cite only the
-  attributed `2cc453aa` observations of this checkpoint and must requalify after
+  attributed `72a05697` observations of this checkpoint and must requalify after
   any relevant source change.
 - Migration contracts must treat legacy ambiguity as review-only, preserve IDs,
   grants and exact minor-unit balances, must not infer ownership or split
   postings, and need a concrete supported source revision and a later
   migration before any post-SaaS upgrade is claimed. They may cite only the
-  attributed `2cc453aa` observations and must requalify after any relevant
+  attributed `72a05697` observations and must requalify after any relevant
   source change. The invariants and production permissions are unchanged, and
   the epic is not declared complete from closed children.
 - The evidence-refresh rule is in `docs/TESTING.md`.
