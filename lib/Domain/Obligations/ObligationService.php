@@ -540,13 +540,19 @@ final class ObligationService {
     /**
      * Construct exactly one payable/receivable for a newly issued commercial
      * document, in the same SQL transaction as the invoice status change.
+     * A historical import may state the evidenced outstanding amount of a
+     * partially paid document: the obligation then carries ONLY that amount,
+     * with no settlement recorded. It never exceeds the document total.
      * @param array<string,mixed> $invoice
      */
-    public function linkIssuedInvoice(int $spaceId, int $invoiceId, array $invoice): int {
+    public function linkIssuedInvoice(int $spaceId, int $invoiceId, array $invoice,
+        ?int $outstandingMinor = null): int {
         $this->finance->requireModuleCapability($spaceId, 'librefinance_invoicing', 'invoice.issue');
         if ($invoiceId < 1 || (int)($invoice['paid_minor'] ?? -1) !== 0
             || (int)($invoice['total_minor'] ?? 0) <= 0
-            || !in_array($invoice['kind'] ?? null, ['invoice', 'bill'], true)) {
+            || !in_array($invoice['kind'] ?? null, ['invoice', 'bill'], true)
+            || ($outstandingMinor !== null && ($outstandingMinor < 1
+                || $outstandingMinor > (int)$invoice['total_minor']))) {
             throw new DomainException('invoice_link_invalid');
         }
         if ($this->linkedObligationId($spaceId, $invoiceId) !== null) {
@@ -560,7 +566,7 @@ final class ObligationService {
                 . (string)$invoice['number'],
             'reference' => $reference,
             'contact_id' => $invoice['contact_id'] === null ? null : (int)$invoice['contact_id'],
-            'amount_minor' => (int)$invoice['total_minor'],
+            'amount_minor' => $outstandingMinor ?? (int)$invoice['total_minor'],
             'paid_minor' => 0,
             'currency' => (string)$invoice['currency'],
             'issued_on' => (string)$invoice['issue_on'],

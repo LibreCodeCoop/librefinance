@@ -560,8 +560,9 @@ namespace OCA\LibreFinance;
  *         account: LibreFinanceImportCoverageKind,
  *         item: LibreFinanceImportCoverageKind,
  *         taxRule: LibreFinanceImportCoverageKind,
+ *         bill: LibreFinanceImportCoverageKind,
  *     },
- *     unsupportedSourceFields: array{item: list<string>, taxRule: list<string>},
+ *     unsupportedSourceFields: array{item: list<string>, taxRule: list<string>, bill: list<string>},
  *     sourceInventoryVerified: bool,
  *     completeSourceMigration: bool,
  *     note: string,
@@ -631,6 +632,7 @@ namespace OCA\LibreFinance;
  *     disposition: string|null,
  *     reasons: list<string>,
  *     preserveOnly: list<string>,
+ *     unmappedFields?: list<string>,
  * }
  *
  * @psalm-type LibreFinanceImportMappingPlan = array{
@@ -693,6 +695,7 @@ namespace OCA\LibreFinance;
  *         account: LibreFinanceImportCoverageKind,
  *         item: LibreFinanceImportCoverageKind,
  *         taxRule: LibreFinanceImportCoverageKind,
+ *         bill: LibreFinanceImportCoverageKind,
  *     },
  *     items: list<LibreFinanceImportReportItem>,
  *     nextAfterId: int|null,

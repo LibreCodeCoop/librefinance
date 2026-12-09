@@ -252,6 +252,7 @@ final class ImportController extends Controller {
                 'import_conflict', 'import_preview_changed',
                     'account_reference_busy', 'import_concurrent_change', 'category_code_conflict',
                     'company_tax_id_conflict', 'import_mapping_stale',
+                    'import_bill_total_mismatch', 'import_bill_status_review',
                     'import_source_unavailable' => 409,
                 default => 422,
             });
