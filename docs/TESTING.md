@@ -132,14 +132,16 @@ A matriz acima é o critério executável, não uma certificação de produção
 ou de acessibilidade integral.
 
 **Regra de atualização de evidências.** Evidência de CI pertence somente à
-revisão exata e à execução em que foi observada; ao mudar a revisão
+revisão exata (SHA), à execução (run) e ao job em que foi observada; toda
+afirmação deve ser atribuída a esses três identificadores. Ao mudar a revisão
 integrada, requalifique-a em vez de reaproveitá-la. Registre apenas IDs de
 jobs, suítes e casos efetivamente atribuídos, trate o que não foi atribuído
 como "não atribuído nesta revisão" e a revisão manual de acessibilidade como
 pendente. Um job bem-sucedido não prova casos ignorados ou não
-identificados. O ponto de controle vigente está em
-`docs/SAAS-CONTRACTS.md`, seção "Requalification against integrated main
-(#330)".
+identificados, e uma contagem não prova uma asserção nomeada. O documento não
+deve conter o hash do próprio commit que o carrega. O ponto de controle
+vigente está em `docs/SAAS-CONTRACTS.md`, seção "Requalification against
+integrated main (#330)".
 
 ## Contrato das rotas declaradas nos controllers
 
