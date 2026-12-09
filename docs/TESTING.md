@@ -141,7 +141,13 @@ pendente. Um job bem-sucedido não prova casos ignorados ou não
 identificados, e uma contagem não prova uma asserção nomeada. O documento não
 deve conter o hash do próprio commit que o carrega. O ponto de controle
 vigente está em `docs/SAAS-CONTRACTS.md`, seção "Requalification against
-integrated main (#330)".
+integrated main (#330)". Os caminhos de regressão existentes para isolamento
+entre espaços, revogação de papéis e suspensão são
+`tests/integration/saas-access.php`,
+`tests/integration/saas-native-subadmin.php`,
+`tests/integration/saas-lifecycle.php` e
+`tests/e2e/saas-real-authority.spec.mjs`; são citados como caminhos, sem
+afirmação de aprovação por caso além da atribuída naquele documento.
 
 ## Contrato das rotas declaradas nos controllers
 

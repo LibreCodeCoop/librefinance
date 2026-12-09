@@ -396,35 +396,36 @@ and extension domains.
 ### Requalification against integrated main (#330)
 
 Issue #330 requalifies this handoff against the exact integrated main
-`346abb7de5e38c71ce0adf228271b7604b2e9c76`, CI run `48230066097`. Everything in
+`be780a6ca06f25691a1c43679dd3a873a949ff7c`, CI run `48236549999`. Everything in
 the checkpoint above belongs to the earlier revision
 `f079dd7f253a963283611c568c34cf8970a89b41` (run `47011184385`) and is history.
 Earlier requalifications are also history and are not claimed for the current
 revision: `d9fb670b` (run `48086633631`), `f127f6b6` (run `48175728059`),
-`fdee8b0e` (run `48185921250`) and `90f3e8d9` (run `48220367187`). Only the
-observations below are attributed to `346abb7d`. This document does not embed
-the hash of the commit that carries it. Any later relevant source change
-requires requalification. This is a documentation checkpoint: it does not
-declare the governance epic complete, and closed child issues are not evidence.
+`fdee8b0e` (run `48185921250`), `90f3e8d9` (run `48220367187`) and `346abb7d`
+(run `48230066097`). Only the observations below are attributed to `be780a6c`.
+This document does not embed the hash of the commit that carries it. Any later
+relevant source change requires requalification. This is a documentation
+checkpoint: it does not declare the governance epic complete, and closed child
+issues are not evidence.
 
-Required jobs of run `48230066097` (12 jobs, all conclusion `success`):
+Required jobs of run `48236549999` (12 jobs, all conclusion `success`):
 
 | Job | Job ID | Conclusion |
 | --- | --- | --- |
-| Preserve historic Import app data / mariadb | 148051376929 | success |
-| Preserve historic Import app data / pgsql | 148051377080 | success |
-| Preserve historic Import app data / sqlite | 148051377082 | success |
-| Chromium browser / 1/3 | 148051377118 | success |
-| Chromium browser / 2/3 | 148051376579 | success |
-| Chromium browser / 3/3 | 148051376950 | success |
-| Installed Nextcloud + NFS-e draft app / pgsql | 148051376979 | success |
-| Installed Nextcloud + NFS-e draft app / mariadb | 148051376982 | success |
-| Installed Nextcloud + NFS-e draft app / sqlite | 148051376990 | success |
-| LibreFinance without optional apps / sqlite | 148051376988 | success |
-| Core API and frontend contracts | 148051377065 | success |
-| LibreFinance integrated CI | 148060667996 | success |
+| Preserve historic Import app data / mariadb | 148072957006 | success |
+| Preserve historic Import app data / pgsql | 148072956973 | success |
+| Preserve historic Import app data / sqlite | 148072957099 | success |
+| Chromium browser / 1/3 | 148072957147 | success |
+| Chromium browser / 2/3 | 148072956926 | success |
+| Chromium browser / 3/3 | 148072956821 | success |
+| Installed Nextcloud + NFS-e draft app / pgsql | 148072956918 | success |
+| Installed Nextcloud + NFS-e draft app / mariadb | 148072956991 | success |
+| Installed Nextcloud + NFS-e draft app / sqlite | 148072957052 | success |
+| LibreFinance without optional apps / sqlite | 148072956686 | success |
+| Core API and frontend contracts | 148072956856 | success |
+| LibreFinance integrated CI | 148083228160 | success |
 
-The coordinator receipt for `346abb7d` supplies job-level success and the
+The coordinator receipt for `be780a6c` supplies job-level success and the
 governance browser cases listed below. The following are job-level success only,
 with no per-case lines and no per-case pass claimed:
 
@@ -433,8 +434,9 @@ with no per-case lines and no per-case pass claimed:
   `tests/integration/saas-native-subadmin.php` and
   `tests/integration/saas-lifecycle.php`, cited as paths only.
 
-Not attributed for this revision, and none recorded as a pass. A green job does
-not prove them:
+Unattributed for this revision (recorded as unattributed, not as a pass; nothing
+is attributed to `be780a6c` in this document, and a green job does not prove
+them):
 
 - The `saas-access`, `saas-native-subadmin`, `saas-lifecycle`,
   `saas-group-delete` and `saas-policy` suite markers.
@@ -449,10 +451,10 @@ not prove them:
 Figures from earlier revisions are history only. A count never proves a named
 assertion.
 
-Chromium governance cases attributed to `346abb7d` (22 cases), by `path:line`,
+Chromium governance cases attributed to `be780a6c` (22 cases), by `path:line`,
 title and job ID:
 
-Job `148051376579` (`Chromium browser / 2/3`, 17 cases):
+Job `148072956926` (`Chromium browser / 2/3`, 17 cases):
 
 - `tests/e2e/saas-admin-audit.spec.mjs:6`: Nextcloud admin reads isolated SaaS
   lifecycle audit with cursor pagination.
@@ -489,7 +491,7 @@ Job `148051376579` (`Chromium browser / 2/3`, 17 cases):
 - `tests/e2e/saas-workspace-create-navigation.spec.mjs:57`: a delayed workspace
   creation respects a cancelled and reopened dialog.
 
-Job `148051376950` (`Chromium browser / 3/3`, 5 cases):
+Job `148072956821` (`Chromium browser / 3/3`, 5 cases):
 
 - `tests/e2e/saas-workspace-create-navigation.spec.mjs:113`: the creation dialog
   offers only server-qualified currencies and submits the explicit choice.
@@ -503,14 +505,14 @@ Job `148051376950` (`Chromium browser / 3/3`, 5 cases):
 - `tests/e2e/saas-workspace-pages.spec.mjs:9`: SaaS environment workspace pages
   keep 52 books scoped on a mobile screen.
 
-Shard `148051377118` (`Chromium browser / 1/3`) is job-level success only, with
+Shard `148072957147` (`Chromium browser / 1/3`) is job-level success only, with
 no itemized governance cases. Other cases in the shards are not itemized as
 governance evidence. A successful job proves no skipped or unattributed case.
 
 Synthetic independent-company verification (isolation, revocation, suspension).
 The regression sources below are existing and were inspected, but only
-`tests/e2e/saas-real-authority.spec.mjs:57` (job `148051376579`) is a named
-observed case on `346abb7d`. The PHP suites are cited as regression paths
+`tests/e2e/saas-real-authority.spec.mjs:57` (job `148072956926`) is a named
+observed case on `be780a6c`. The PHP suites are cited as regression paths
 without a per-case pass claim, and the installed jobs are job-level success
 only:
 
