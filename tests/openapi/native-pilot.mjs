@@ -154,7 +154,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       [method.toUpperCase() + ' ' + path.replace(/^\/index\.php/, ''), item[method]]))
     .filter(([key]) => bankKeys.has(key)))
   const keyOf = route => route.request + ' ' + route.path
-  assert.equal(routes.length, 42) // includes migration control totals (#371), bank connections (#332), auto-sync opt-in (#372), sync status and trigger (#361), import-sources list and preview (#331), historical relationships (#360) and source bindings (#368)
+  assert.equal(routes.length, 43) // includes migration control totals (#371), bank connections (#332), auto-sync opt-in (#372), sync status and trigger (#361), import-sources list and preview (#331), historical relationships (#360), source bindings (#368) and ledger controls (#377)
   assert.deepEqual([...operations.keys()].sort(), routes.map(keyOf).sort())
   {
     const key = exportRoute.request + ' ' + exportRoute.path
@@ -237,6 +237,9 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       [['spaceId', true], ['accountId', true], ['from', true], ['through', true], ['snapshot', true], ['afterDate', false], ['afterId', false]], null],
     'librefinance.report.generalledgerjournal': ['200', ['403', '404', '422'], ['id', 'date', 'memo', 'reversedJournalId', 'postings'],
       [['spaceId', true], ['journalId', true]], null],
+    'librefinance.report.ledgercontrols': ['200', ['403', '404', '409', '422', '429'],
+      ['cutoff', 'fingerprint', 'destination', 'unavailable', 'accounts', 'nextContinuation'],
+      [['spaceId', true], ['effectiveOn', true], ['cutoff', false], ['continuation', false]], null],
     'librefinance.report.ageing': ['200', ['403', '404', '422', '429'],
       ['asOf', 'direction', 'partyId', 'currencyFilter', 'basis', 'bucketBoundaries', 'currencies'],
       [['spaceId', true], ['asOf', true], ['direction', true], ['partyId', false], ['currency', false]], null],
@@ -633,6 +636,38 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   const missingControls = new Map(operations)
   missingControls.delete(controlsName)
   assert.throws(() => assertControlTotals(missingControls), /migration control totals route/)
+  // Destination ledger controls (#377): additive, exact string totals in the
+  // comparator shape, unknown precision nullable. A stale spec must be rejected.
+  const assertLedgerControls = specOperations => {
+    const operation = specOperations.get('GET ' + base + 'ledger-controls')
+    assert(operation, 'ledger-controls route')
+    const parameters = operation.parameters.map(parameter => parameter.name)
+    for (const name of ['effectiveOn', 'cutoff', 'continuation']) {
+      assert(parameters.includes(name), 'ledger-controls lacks parameter ' + name)
+    }
+    const result = operation.responses['200'].content['application/json'].schema
+    for (const field of ['cutoff', 'fingerprint', 'destination', 'unavailable', 'accounts', 'nextContinuation']) {
+      assert(result.properties[field] && result.required.includes(field), 'ledger-controls lacks ' + field)
+    }
+    assert.equal(result.properties.currencyPrecision.nullable, true, 'ledger-controls unknown precision is null')
+    const scope = result.properties.destination.properties.scopes.items
+    assert.equal(scope.properties.controls.items.properties.minor.type, 'string', 'ledger control minor is a string')
+    const account = result.properties.accounts.items
+    for (const field of ['debitMinor', 'creditMinor', 'balanceMinor']) {
+      assert.equal(account.properties[field].type, 'string', 'ledger-controls account ' + field)
+      assert.equal(account.properties[field].nullable, true, 'ledger-controls unavailable ' + field + ' is null')
+    }
+    assert(operation.responses['409'] && operation.responses['429'], 'ledger-controls stale and budget responses')
+  }
+  assertLedgerControls(operations)
+  const missingLedgerControls = new Map(operations)
+  missingLedgerControls.delete('GET ' + base + 'ledger-controls')
+  assert.throws(() => assertLedgerControls(missingLedgerControls), /ledger-controls route/)
+  const staleLedgerControlsShape = new Map(operations)
+  const staleLedgerControlsOperation = structuredClone(operations.get('GET ' + base + 'ledger-controls'))
+  delete staleLedgerControlsOperation.responses['200'].content['application/json'].schema.properties.fingerprint
+  staleLedgerControlsShape.set('GET ' + base + 'ledger-controls', staleLedgerControlsOperation)
+  assert.throws(() => assertLedgerControls(staleLedgerControlsShape), /ledger-controls lacks fingerprint/)
   assert(operations.get('POST ' + base + 'imports').responses['201'])
   assert(!operations.get('POST ' + base + 'imports').responses['200'])
   assert(operations.get('POST ' + base + 'saved-reports').responses['201'])
@@ -1541,7 +1576,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       || recurrenceLifecyclePath(path.replace(/^\/index\.php/, ''))).flatMap(([path, item]) =>
     methods.filter(method => item[method]).map(method =>
       [method.toUpperCase() + ' ' + path.replace(/^\/index\.php/, ''), item[method]])))
-  assert.equal(routes.length, 29)
+  assert.equal(routes.length, 30)
   assert.deepEqual([...operations.keys()].sort(), routes.map(keyOf).sort())
 
   // [success status, other statuses, required response fields,
@@ -1568,7 +1603,10 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     'librefinance.invoice.recordoriginidentity': ['201', write, ['replayed', 'identity'],
       [['spaceId', true], ['invoiceId', true]],
       [['sourceNamespace', true], ['sourceCompany', true], ['resource', true], ['sourceRecordId', true]]],
-    'librefinance.invoice.show': ['200', write, ['invoice', 'lines', 'allocations', 'obligationId'],
+    'librefinance.invoice.cancel': ['200', write,
+      ['id', 'number', 'kind', 'status', 'version', 'obligationId', 'obligationStatus', 'obligationVersion', 'reason', 'fiscalCancellation'],
+      [['spaceId', true], ['invoiceId', true]], [['expectedVersion', true], ['reason', true]]],
+    'librefinance.invoice.show': ['200', write, ['invoice', 'lines', 'allocations', 'obligationId', 'cancellation'],
       [['spaceId', true], ['invoiceId', true]], null],
     'librefinance.invoice.create': ['201', write,
       ['id', 'number', 'status', 'currency', 'country', 'region', 'subtotalMinor', 'taxMinor', 'withheldMinor', 'totalMinor'],
@@ -1692,6 +1730,19 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     const { $ref, ...siblings } = schema
     return resolve({ ...target, ...siblings })
   }
+  // InvoiceDetail.cancellation is null for draft and issued documents: it must be a
+  // directly typed nullable object, not a nullable allOf wrapper.
+  {
+    const showRoute = routes.find(route => route.route === 'librefinance.invoice.show')
+    const detail = resolve(operations.get(keyOf(showRoute)).responses['200'].content['application/json'].schema)
+    const cancellation = resolve(detail.properties.cancellation)
+    assert.equal(cancellation.type, 'object', 'invoice detail cancellation is a typed object')
+    assert.equal(cancellation.nullable, true, 'invoice detail cancellation accepts null')
+    assert(!cancellation.allOf, 'invoice detail cancellation is not a nullable allOf wrapper')
+    for (const field of ['reason', 'cancelledBy', 'cancelledAt', 'fiscalCancellation']) {
+      assert(cancellation.properties[field], 'invoice detail cancellation ' + field)
+    }
+  }
   const accepts = (raw, value) => {
     const schema = resolve(raw)
     // OpenAPI 3.0.3 semantics: null is accepted only when `nullable: true` is set
@@ -1796,6 +1847,20 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   assert.equal(schemaOf(base + 'obligations/{obligationId}').properties.obligation.properties.amount_minor.type, 'integer')
   assert.equal(schemaOf(post + 'invoices/{invoiceId}/allocations', '201').properties.paidMinor.type, 'integer')
   assert.equal(schemaOf(post + 'invoices/{invoiceId}/issue').properties.isFiscalDocument.type, 'boolean')
+  // Commercial cancellation contract. A spec generated before the typed route
+  // existed must fail here with an explicit stale-spec message, never pass.
+  const cancelOperation = operations.get(post + 'invoices/{invoiceId}/cancel')
+  assert(cancelOperation, 'stale OpenAPI spec: invoices/{invoiceId}/cancel is missing; regenerate it with the official nextcloud/openapi-extractor')
+  assert(cancelOperation.responses['200'] && !cancelOperation.responses['201'], 'cancel answers 200')
+  for (const code of ['401', '403', '404', '409', '422']) {
+    assert(cancelOperation.responses[code], 'cancel documents ' + code)
+  }
+  const cancelled = schemaOf(post + 'invoices/{invoiceId}/cancel')
+  assert.equal(cancelled.properties.fiscalCancellation.type, 'boolean')
+  assert.equal(cancelled.properties.status.enum?.[0] ?? cancelled.properties.status.const, 'cancelled')
+  assert.equal(cancelled.properties.obligationStatus.enum?.[0] ?? cancelled.properties.obligationStatus.const, 'cancelled')
+  assert.equal(cancelled.properties.version.type, 'integer')
+  assert.equal(cancelled.properties.reason.type, 'string')
   const nextAfterId = schemaOf(base + 'invoice-duplicate-candidates').properties.nextAfterId
   // An empty page returns `nextAfterId: null`. In OpenAPI 3.0.3 the schema must accept
   // null through `nullable: true` beside an explicit `type`, accept an id, and reject

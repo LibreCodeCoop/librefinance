@@ -105,22 +105,29 @@ A future scheduled worker must follow this boundary:
   half-open `[start, end)` windows (never incomplete or backwards) and releases
   it. A stale holder is rejected; audit rows use the reserved service actor
   `BankSyncCheckpointService::SERVICE_ACTOR`. History survives revocation. There
-  is still no scheduler, transport or payment execution.
+   is no transport or payment execution; the only scheduler is the opt-in
+   `BankSynchronizationJob` (see Scheduled catch-up (#372)).
 
 ### Scheduled catch-up (#372)
 
 `BankSynchronizationJob` is a native `TimedJob` (900 s, time insensitive, no
-parallel runs), registered by migration `Version003800Date20261210154134`. It is
+parallel runs), registered by migration `Version003900Date20261210181737` in `postSchemaChange()`
+(Nextcloud runs it for every migration step, on install and upgrade, as the
+recurring-obligation job already relies on; the installed integration suite asserts
+`IJobList::has(BankSynchronizationJob::class, null)`). It is
 **opt-in per connection**: `lfb_connections.auto_sync` defaults to 0 and is
 changed only by `POST .../connections/{id}/auto-sync` (`bank.manage`, optimistic
 `expectedVersion`, audited as `auto_sync_on`/`auto_sync_off`). The job runs with
 no user session as `BankSyncCheckpointService::SERVICE_ACTOR`, stores no
 credential and only calls `BankSynchronizationService::run()`, so eligibility
 (`requireExecutionContext`: active, enabled app, read-only, matching account and
-currency), the fenced lease, the durable checkpoint and pending-evidence staging
+currency, plus a session-free workspace lifecycle gate: non-archived workspace
+and, for SaaS scopes, environments enabled, managed mode on, confirmed binding,
+active environment and group), the fenced lease, the durable checkpoint and pending-evidence staging
 are unchanged. Per execution it scans at most 10 opted-in active connections by
 ascending id across workspaces (`BankConnectionService::scanAutoSync`), runs at
-most 3 windows each, and stores the keyset cursor in the app value
+most 3 windows per connection (so at most 30 windows per execution), skips
+archived or suspended scopes without consuming the page, and stores the keyset cursor in the app value
 `bank_sync_scan_cursor`, wrapping at the end, so connections beyond one page are
 eventually reached. A failure or `sync_lease_held` (overlap with a manual run)
 skips that connection only and never advances its checkpoint; only codes and
@@ -158,8 +165,8 @@ records are preserved.
 
 Operational limits: one window per call; one run per connection at a time
 (`sync_lease_held`); 100 entries and 31 days per window; an empty result is
-treated as a complete empty window; no scheduler (a periodic job would need
-`appinfo/info.xml`, out of scope); no live bank request, payment, Pix, posting
+treated as a complete empty window; periodic execution exists only through the
+opt-in `BankSynchronizationJob` (Scheduled catch-up (#372)); no live bank request, payment, Pix, posting
 or reconciliation. Tests use a synthetic injected provider only.
 
 ### Provider statement staging

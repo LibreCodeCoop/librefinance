@@ -13,6 +13,9 @@ use OCA\LibreFinance\Domain\Banking\Providers\BankConnectionContext;
 use OCA\LibreFinance\Domain\Banking\Providers\BankProviderRegistry;
 use OCA\LibreFinance\PublicAPI\FinanceApi;
 use OCA\LibreFinance\Service\AccountReferenceGuard;
+use OCA\LibreFinance\Service\GovernanceService;
+use OCA\LibreFinance\Service\SaasPolicyRuntimeGate;
+use OCP\BackgroundJob\IJobList;
 use OCP\DB\Exception as DbException;
 use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\IDBConnection;
@@ -42,7 +45,42 @@ class BankConnectionService {
         private IUserSession $session,
         private BankProviderRegistry $providers,
         private AccountReferenceGuard $accountGuard,
+        private SaasPolicyRuntimeGate $policies,
+        private GovernanceService $governance,
+        private ?IJobList $jobs = null,
     ) {}
+
+    /**
+     * Session-free workspace lifecycle gate for the scheduled path, mirroring
+     * AccessService::requireRole(): the workspace must exist and not be
+     * archived and, when bound to a SaaS environment, the instance must enable
+     * environments and managed mode, the binding must be confirmed and the
+     * environment and its group must be active.
+     */
+    private function spaceLifecycleActive(int $spaceId): bool {
+        $q = $this->db->getQueryBuilder();
+        $q->select('archived')->from('lf_spaces')
+            ->where($q->expr()->eq('id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)));
+        $space = $q->executeQuery()->fetchAssociative();
+        if ($space === false || (bool)$space['archived']) {
+            return false;
+        }
+        $q = $this->db->getQueryBuilder();
+        $q->select('es.review_state', 'e.status AS environment_status', 'g.state AS group_state')
+            ->from('lf_environment_spaces', 'es')
+            ->leftJoin('es', 'lf_environments', 'e', 'e.id = es.environment_id')
+            ->leftJoin('es', 'lf_environment_groups', 'g', 'g.environment_id = es.environment_id')
+            ->where($q->expr()->eq('es.space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)));
+        $scope = $q->executeQuery()->fetchAssociative();
+        if ($scope === false) {
+            return true;
+        }
+        return $this->policies->instance('environments.enabled')['effectiveValue'] === true
+            && ($scope['review_state'] ?? null) === 'confirmed'
+            && $this->governance->enabled()
+            && (string)($scope['environment_status'] ?? '') === 'active'
+            && (string)($scope['group_state'] ?? '') === 'active';
+    }
 
     /** @return array<string,mixed> */
     public function list(int $spaceId, int $afterId = 0): array {
@@ -222,6 +260,11 @@ class BankConnectionService {
             $this->db->rollBack();
             throw $e;
         }
+        if ($enabled && $this->jobs !== null) {
+            // Idempotent safety net (same pattern as recurring obligations): the
+            // migration registers the job; opting in guarantees it exists.
+            $this->jobs->add(\OCA\LibreFinance\BackgroundJob\BankSynchronizationJob::class);
+        }
         return $this->present($this->find($spaceId, $connectionId));
     }
 
@@ -238,18 +281,38 @@ class BankConnectionService {
         if ($afterId < 0 || $limit < 1) {
             throw new DomainException('invalid_cursor');
         }
-        $q = $this->db->getQueryBuilder();
-        $q->select('id', 'space_id')->from('lfb_connections')
-            ->where($q->expr()->eq('auto_sync', $q->createNamedParameter(1, IQueryBuilder::PARAM_INT)))
-            ->andWhere($q->expr()->eq('status', $q->createNamedParameter('active')))
-            ->andWhere($q->expr()->gt('id', $q->createNamedParameter($afterId, IQueryBuilder::PARAM_INT)))
-            ->orderBy('id', 'ASC')->setMaxResults($limit + 1);
-        $rows = $q->executeQuery()->fetchAllAssociative();
-        $more = count($rows) > $limit;
-        $rows = array_slice($rows, 0, $limit);
-        $items = array_map(static fn(array $r): array => ['spaceId' => (int)$r['space_id'],
-            'connectionId' => (int)$r['id']], $rows);
-        return ['items' => $items, 'nextAfterId' => $more ? (int)end($rows)['id'] : null];
+        $items = [];
+        $lifecycle = [];
+        $cursor = $afterId;
+        $more = false;
+        while (true) {
+            $q = $this->db->getQueryBuilder();
+            $q->select('id', 'space_id')->from('lfb_connections')
+                ->where($q->expr()->eq('auto_sync', $q->createNamedParameter(1, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('status', $q->createNamedParameter('active')))
+                ->andWhere($q->expr()->gt('id', $q->createNamedParameter($cursor, IQueryBuilder::PARAM_INT)))
+                ->orderBy('id', 'ASC')->setMaxResults($limit + 1);
+            $rows = $q->executeQuery()->fetchAllAssociative();
+            foreach ($rows as $r) {
+                $cursor = (int)$r['id'];
+                $sid = (int)$r['space_id'];
+                // Archived or suspended scopes must not consume the page.
+                $lifecycle[$sid] ??= $this->spaceLifecycleActive($sid);
+                if (!$lifecycle[$sid]) {
+                    continue;
+                }
+                if (count($items) >= $limit) {
+                    $more = true;
+                    break 2;
+                }
+                $items[] = ['spaceId' => $sid, 'connectionId' => $cursor];
+            }
+            if (count($rows) <= $limit) {
+                break;
+            }
+        }
+        $next = $more && $items !== [] ? $items[count($items) - 1]['connectionId'] : null;
+        return ['items' => $items, 'nextAfterId' => $next];
     }
 
     /**
@@ -294,7 +357,10 @@ class BankConnectionService {
      */
     public function requireExecutionContext(int $spaceId, int $connectionId): BankConnectionContext {
         $this->find($spaceId, $connectionId);
-        $context = $this->executionContext($spaceId, $connectionId);
+        // Lifecycle gate before any lease, write or provider call. Staging keeps
+        // its own archived-workspace check (space_not_found) in executionContext().
+        $context = $this->spaceLifecycleActive($spaceId)
+            ? $this->executionContext($spaceId, $connectionId) : null;
         if ($context === null) {
             throw new DomainException('sync_connection_inactive');
         }

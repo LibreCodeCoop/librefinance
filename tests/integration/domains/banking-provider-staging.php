@@ -45,7 +45,9 @@ if (PHP_SAPI === 'cli' && ($argv[1] ?? '') === '--worker') {
     $wConnections = new \OCA\LibreFinance\Domain\Banking\BankConnectionService(
         \OC::$server->get(\OCA\LibreFinance\PublicAPI\FinanceApi::class), $wDb, $wSession,
         \OC::$server->get(\OCA\LibreFinance\Domain\Banking\Providers\BankProviderRegistry::class)
-            ->withEnabledApps(['librefinance_synthbank']), $wGuard);
+            ->withEnabledApps(['librefinance_synthbank']), $wGuard,
+        \OC::$server->get(\OCA\LibreFinance\Service\SaasPolicyRuntimeGate::class),
+        \OC::$server->get(\OCA\LibreFinance\Service\GovernanceService::class));
     $wIngest = new \OCA\LibreFinance\Domain\Banking\ProviderStatementIngestionService($wDb, $wConnections,
         \OC::$server->get(\OCA\LibreFinance\Service\SaasPolicyRuntimeGate::class),
         \OC::$server->get(\OCA\LibreFinance\Domain\Banking\StatementIdentifierEquivalence::class), $wGuard);

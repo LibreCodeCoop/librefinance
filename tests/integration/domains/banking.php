@@ -1939,7 +1939,9 @@ $bcMake = static fn(array $enabledApps): \OCA\LibreFinance\Domain\Banking\BankCo
     new \OCA\LibreFinance\Domain\Banking\BankConnectionService(
         \OC::$server->get(\OCA\LibreFinance\PublicAPI\FinanceApi::class), $fxDb, $bcSession,
         $bcRegistry->withEnabledApps($enabledApps),
-        \OC::$server->get(\OCA\LibreFinance\Service\AccountReferenceGuard::class));
+        \OC::$server->get(\OCA\LibreFinance\Service\AccountReferenceGuard::class),
+        \OC::$server->get(\OCA\LibreFinance\Service\SaasPolicyRuntimeGate::class),
+        \OC::$server->get(\OCA\LibreFinance\Service\GovernanceService::class));
 $bcService = $bcMake([$bcStubApp]);
 // Same database and sessions, but the owning app is disabled.
 $bcServiceOff = $bcMake([]);

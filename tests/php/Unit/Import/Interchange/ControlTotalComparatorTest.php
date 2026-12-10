@@ -371,4 +371,42 @@ final class ControlTotalComparatorTest extends TestCase {
         $this->expectExceptionMessageMatches('/\Ainvalid_control_comparison_list\z/');
         $this->compare($this->source, $oversized);
     }
+
+    /** Destination ledger controls: end-of-day label of an inclusive date, hand-calculated totals. */
+    private function ledgerPlan(): array {
+        return [['sourceWorkspaceId' => 'book-a', 'destinationWorkspaceId' => 'ledger-a', 'currency' => 'BRL',
+            'scale' => 2, 'requiredControls' => ['ledger_debit_total', 'ledger_credit_total']]];
+    }
+
+    private function ledgerSide(string $workspace, string $cutoff, string $debit, ?string $credit): array {
+        $controls = [$this->control('ledger_debit_total', $debit)];
+        if ($credit !== null) {
+            $controls[] = $this->control('ledger_credit_total', $credit);
+        }
+        return ['cutoff' => $cutoff, 'scopes' => [$this->scope($workspace, 'BRL', 2, $controls)]];
+    }
+
+    public function testLedgerControlsExactMatchAndOneMinorUnitDifference(): void {
+        $cutoff = '2026-01-31T23:59:59Z';
+        $source = $this->ledgerSide('book-a', $cutoff, '1603', '350');
+        self::assertSame(['status' => 'matched', 'diagnostics' => []], $this->comparator->compare($cutoff,
+            $this->ledgerPlan(), $source, $this->ledgerSide('ledger-a', $cutoff, '1603', '350')));
+        $different = $this->comparator->compare($cutoff, $this->ledgerPlan(), $source,
+            $this->ledgerSide('ledger-a', $cutoff, '1603', '351'));
+        self::assertSame('different', $different['status']);
+        self::assertSame('ledger_credit_total', $different['diagnostics'][0]['control']);
+    }
+
+    public function testLedgerControlsIncompatibleCutoffAndUnavailableCreditAreUnverified(): void {
+        $cutoff = '2026-01-31T23:59:59Z';
+        $source = $this->ledgerSide('book-a', $cutoff, '1603', '350');
+        $other = $this->comparator->compare($cutoff, $this->ledgerPlan(), $source,
+            $this->ledgerSide('ledger-a', '2026-02-01T23:59:59Z', '1603', '350'));
+        self::assertSame('unverified', $other['status']);
+        self::assertSame('cutoff_mismatch', $other['diagnostics'][0]['code']);
+        $omitted = $this->comparator->compare($cutoff, $this->ledgerPlan(), $source,
+            $this->ledgerSide('ledger-a', $cutoff, '1603', null));
+        self::assertSame('unverified', $omitted['status']);
+        self::assertSame('missing_control', $omitted['diagnostics'][0]['code']);
+    }
 }

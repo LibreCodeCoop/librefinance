@@ -65,7 +65,10 @@ $actAs = static function (string $uid) use ($users, $session): void {
 };
 $registry = \OC::$server->get(\OCA\LibreFinance\Domain\Banking\Providers\BankProviderRegistry::class);
 $conns = new BankConnectionService(\OC::$server->get(\OCA\LibreFinance\PublicAPI\FinanceApi::class), $db, $session,
-    $registry->withEnabledApps([$stubApp]), \OC::$server->get(\OCA\LibreFinance\Service\AccountReferenceGuard::class));
+    $registry->withEnabledApps([$stubApp]), \OC::$server->get(\OCA\LibreFinance\Service\AccountReferenceGuard::class),
+    \OC::$server->get(\OCA\LibreFinance\Service\SaasPolicyRuntimeGate::class),
+    \OC::$server->get(\OCA\LibreFinance\Service\GovernanceService::class),
+    \OC::$server->get(\OCP\BackgroundJob\IJobList::class));
 $clock = new class extends \OC\AppFramework\Utility\TimeFactory {
     public int $offset = 0;
     public function getTime(): int { return parent::getTime() + $this->offset; }
@@ -491,6 +494,9 @@ $t->record('a disabled connection is not synchronized by the job',
 $expect('a stale version cannot change the policy',
     static fn() => $conns->setAutoSync($spId, $cid3, true, 99), 'connection_version_conflict');
 $enabled = $conns->setAutoSync($spId, $cid3, true, (int)$conn3['version']);
+$t->record('the installed app registers the scheduled catch-up job through the migration',
+    \OC::$server->get(\OCP\BackgroundJob\IJobList::class)
+        ->has(\OCA\LibreFinance\BackgroundJob\BankSynchronizationJob::class, null), 'job registered');
 $scan = $conns->scanAutoSync(0, 200);
 $optInEvents = $conns->get($spId, $cid3)['events'];
 $t->record('opt-in is versioned and audited and makes the connection scannable',
@@ -542,9 +548,38 @@ $runJob();
 $t->record('a paused connection is skipped by the job',
     $svc->status($spId, $cid3)['windowEnd'] === $jobEnd2 && $stub->calls === $jobCalls3, 'job paused');
 $resumed = $conns->resume($spId, $cid3, $pausedAuto['version']);
+
+// Lifecycle gate: an archived workspace is neither scanned nor synchronized.
+$setArchived = static function (bool $archived) use ($db, $spId): void {
+    $q = $db->getQueryBuilder();
+    $q->update('lf_spaces')
+        ->set('archived', $q->createNamedParameter($archived, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_BOOL))
+        ->where($q->expr()->eq('id', $q->createNamedParameter($spId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+        ->executeStatement();
+};
+$setArchived(true);
+$archCalls = $stub->calls;
+$runJob();
+// status() is a user read gate that an archived workspace rightly rejects: read the row directly.
+$qa = $db->getQueryBuilder();
+$qa->select('window_end', 'last_status')->from('lfb_sync_checkpoints')
+    ->where($qa->expr()->eq('space_id', $qa->createNamedParameter($spId, $ids)))
+    ->andWhere($qa->expr()->eq('connection_id', $qa->createNamedParameter($cid3, $ids)));
+$archRow = $qa->executeQuery()->fetchAssociative();
+$t->record('an archived workspace is skipped: no provider call, checkpoint and status unchanged',
+    $stub->calls === $archCalls && (int)$archRow['window_end'] === $jobEnd2
+    && (string)$archRow['last_status'] === 'failed'
+    && !in_array($cid3, array_column($conns->scanAutoSync(0, 200)['items'], 'connectionId'), true),
+    'job archived');
+$setArchived(false);
+$runJob();
+$t->record('a restored workspace resumes from the old checkpoint',
+    $stub->calls > $archCalls && $svc->status($spId, $cid3)['windowEnd'] > $jobEnd2, 'job restored');
+$stubCallsBeforeOff = $stub->calls;
+$offEnd = $svc->status($spId, $cid3)['windowEnd'];
 $off = $conns->setAutoSync($spId, $cid3, false, $resumed['version']);
 $runJob();
 $t->record('disabling the policy stops the job and every ledger row stays pending',
-    $off['autoSync'] === false && $svc->status($spId, $cid3)['windowEnd'] === $jobEnd2
-    && $stub->calls === $jobCalls3 && $nonPending($spId) === $jobNonPending0, 'job off');
+    $off['autoSync'] === false && $svc->status($spId, $cid3)['windowEnd'] === $offEnd
+    && $stub->calls === $stubCallsBeforeOff && $nonPending($spId) === $jobNonPending0, 'job off');
 $t->finish();
