@@ -61,18 +61,23 @@ declaration; it grants nothing.
 
 Manual neutral import and the historical `source_system` identities (`generic`,
 `akaunting`, ...) never depend on a registered provider: with no optional app
-installed the manual flow is unchanged and the registry only lists the legacy
-adapter. `AkauntingRestExportSource` is a **legacy adapter** that implements the
-contract during the transition (`legacyProvider()`; source ID `akaunting`, app
-`librefinance`, format `akaunting-3.3.2-public-rest-json`). To move it out of core:
+installed the manual flow is unchanged and the registry lists **no provider**.
+The core contains no vendor provider, discovery source or converter and has no
+vendor fallback or hard dependency.
 
-1. Ship a separate app that registers the same source ID `akaunting`, the same
-   profile and the same normalized conversion, and declares contract version 1.
-2. The release of core that removes the built-in adapter lists no `akaunting`
-   provider of its own, so there is no duplicate (while both exist the ID is
-   refused as `duplicate`; never run both).
+Upgrade and activation requirements:
+
+1. To keep the Akaunting source, install and enable the optional
+   `librefinance_akaunting` app. It registers the same source ID `akaunting`, the
+   same format `akaunting-3.3.2-public-rest-json` and the same normalized
+   conversion through `RegisterImportSourcesEvent`, and declares contract
+   version 1. With the app enabled exactly one provider is available; with it
+   disabled or absent none is.
+2. Never install a second provider claiming the same source ID: every claimant is
+   refused as `duplicate`.
 3. Existing `lfm_records` rows, mappings and audit keep `source_system =
-   'akaunting'` and their source IDs; nothing is rewritten or migrated.
+   'akaunting'` and their source IDs. There is no data migration and no
+   production activation; nothing is rewritten.
 4. A new contract version is published only with a core release that supports it;
    an app declaring a newer version is listed as `incompatible`.
 
@@ -155,8 +160,11 @@ financial cutover. No live connector or cutover is enabled here.
 
 ## Akaunting public export profile (partial, issue #193)
 
-`tests/import/fixtures/akaunting-profile-v1.php` is a deterministic synthetic
-two-company example with a capability/verification matrix. It reuses the
+The Akaunting profile, its synthetic fixture, discovery adapter and converter are
+no longer part of the core: they are maintained and tested in the optional
+`librefinance_akaunting` app, and this section is kept as historical profile
+documentation. The core ships no vendor provider. The synthetic
+two-company example with a capability/verification matrix reuses the
 neutral discovery vocabulary and the statuses of
 [MIGRATION-MAPPING-V1](MIGRATION-MAPPING-V1.md); it adds no second schema. It
 is not proof of import parity and contains no real records.
@@ -290,6 +298,7 @@ not manual export column names, and no manual layout is claimed.
 
 ### Conversion to the neutral interchange format
 
+Implemented and tested in the optional `librefinance_akaunting` app, not in core.
 `AkauntingRestBundleConverter` converts the decoded
 `akaunting-3.3.2-public-rest-json` bundle that `AkauntingRestExportSource`
 accepts into a `librefinance.interchange.v1` manifest, `.chunk.v1` chunks and
