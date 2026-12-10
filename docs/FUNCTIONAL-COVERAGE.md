@@ -84,6 +84,18 @@ No payment, settlement, historical journal entry or fiscal document is created
 [normalization](../tests/php/Unit/Service/ImportServiceTest.php),
 [upgrade](../tests/ci/upgrade-saas-snapshot.php),
 [browser](../tests/e2e/neutral-migration.spec.mjs)).
+Historical sales invoices (`salesInvoices`) follow the same contract with a
+customer and a receivable for the evidenced outstanding amount only; `paid`
+evidence equal to the total is recorded as evidence only, inconsistent evidence
+stays in review, and nothing is settled, journaled, re-issued as a
+fiscal document or sent as a collection
+([integration](../tests/integration/domains/import.php),
+[normalization](../tests/php/Unit/Service/ImportServiceTest.php),
+[origin identity](../tests/php/Unit/Domain/Invoicing/OriginIdentityServiceTest.php),
+[control totals](../tests/php/Unit/Import/Interchange/ControlTotalComparatorTest.php),
+[upgrade](../tests/ci/upgrade-saas-snapshot.php),
+[browser](../tests/e2e/finance.spec.mjs), [OpenAPI](../tests/openapi/native-pilot.mjs)).
+The Akaunting REST converter does not yet carry sales invoices.
 A catalog migration does not prove financial-history equivalence, and
 matching counts do not demonstrate full parity. The browser journey is covered
 by `tests/e2e/neutral-migration.spec.mjs` with synthetic bundles; it verifies

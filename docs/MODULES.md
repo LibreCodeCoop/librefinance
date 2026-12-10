@@ -55,8 +55,9 @@ The core contains no vendor-specific provider, discovery source or converter.
 Vendor adapters are optional apps that register through `RegisterImportSourcesEvent`.
 To keep the Akaunting source (ID `akaunting`, format
 `akaunting-3.3.2-public-rest-json`) after upgrading, install and enable the
-optional `librefinance_akaunting` app; without it the registry lists no provider
-and the neutral and manual imports keep working. Existing source IDs and
+optional `librefinance_akaunting` app; without it the registry lists no Akaunting
+provider (other installed providers may still register), and neutral and manual
+imports keep working. Existing source IDs and
 `source_system` values are unchanged: there is no data migration and no
 production activation.
 

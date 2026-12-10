@@ -61,7 +61,7 @@ declaration; it grants nothing.
 
 Manual neutral import and the historical `source_system` identities (`generic`,
 `akaunting`, ...) never depend on a registered provider: with no optional app
-installed the manual flow is unchanged and the registry lists **no provider**.
+installed the manual flow is unchanged and the registry lists no vendor provider.
 The core contains no vendor provider, discovery source or converter and has no
 vendor fallback or hard dependency.
 
@@ -69,10 +69,12 @@ Upgrade and activation requirements:
 
 1. To keep the Akaunting source, install and enable the optional
    `librefinance_akaunting` app. It registers the same source ID `akaunting`, the
-   same format `akaunting-3.3.2-public-rest-json` and the same normalized
-   conversion through `RegisterImportSourcesEvent`, and declares contract
-   version 1. With the app enabled exactly one provider is available; with it
-   disabled or absent none is.
+   same format `akaunting-3.3.2-public-rest-json` through
+   `RegisterImportSourcesEvent`, and declares contract version 1. Conversion
+   is a separate operation implemented by the optional app's converter.
+   With the app enabled, the import module enabled and access authorized,
+   exactly one Akaunting provider is available; with the app disabled or
+   absent, no Akaunting provider is available.
 2. Never install a second provider claiming the same source ID: every claimant is
    refused as `duplicate`.
 3. Existing `lfm_records` rows, mappings and audit keep `source_system =

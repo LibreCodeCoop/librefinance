@@ -254,6 +254,13 @@ if (getenv('LF_UPGRADE_PHASE') === 'after') {
     $qb = $db->getQueryBuilder();
     $count = $qb->selectAlias($qb->func()->count('*'), 'count')->from('lfi_bill_origins')->executeQuery()->fetchOne();
     if ((int)$count !== 0) throw new RuntimeException('Upgrade invented historical bill evidence');
+    // Historical sales invoices (#359) reuse the same evidence table and the same origin identity
+    // table: the upgrade never maps a sales document to a source or invents a collected amount.
+    $qb = $db->getQueryBuilder();
+    $count = $qb->selectAlias($qb->func()->count('*'), 'count')->from('lfm_records')
+        ->where($qb->expr()->eq('record_kind', $qb->createNamedParameter('salesInvoice')))
+        ->executeQuery()->fetchOne();
+    if ((int)$count !== 0) throw new RuntimeException('Upgrade invented historical sales invoice mappings');
     // Evidence references are additive: the table exists, is empty (no historical
     // evidence or provenance is fabricated) and has its unique and subject indexes.
     $qb = $db->getQueryBuilder();

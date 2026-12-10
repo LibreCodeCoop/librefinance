@@ -298,7 +298,12 @@ limitado e vinculado ao plano; cada registro `bill` traz `unmappedFields`.
 (nunca fiscal) e conta a pagar apenas pelo valor em aberto comprovado; `paid`,
 status desconhecido, evidência ausente ou contraditória e totais divergentes
 ficam em revisão (`unavailable`/`conflict`), sem pagamento, baixa ou lançamento
-inferido. A
+inferido. A lista opcional `salesInvoices` (faturas de venda históricas) segue o
+mesmo contrato com `customerSourceId` no lugar do fornecedor, identidade de
+origem de recurso `invoice`, motivos com prefixo `invoice_` e conta a receber
+apenas pelo valor em aberto comprovado; `paid` com `paidMinor` igual ao total é registrado só como evidência (recebível `settled`, sem baixa) e `coverage`
+e `import-report` passam a expor o tipo `salesInvoice`. Nenhuma cobrança,
+pagamento, baixa, lançamento ou documento fiscal é criado. A
 identidade vem apenas do mapeamento durável (sistema, empresa de origem, tipo e
 ID de origem), nunca de rótulo, código ou ID numérico coincidente. Recursos
 fora do planejador aparecem em `unavailableResources`; nada é omitido em

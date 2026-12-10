@@ -141,6 +141,50 @@ source row, a number or origin identity already owned by another document is a
 conflict (409). Bill, lines, payable, origin identity, status evidence and the
 `lfm_records` mapping commit in one transaction or not at all.
 
+### Historical sales invoices (`salesInvoices`, record kind `salesInvoice`)
+
+The optional `salesInvoices` list of `librefinance.normalized.v1` reuses the
+purchase-bill contract above with the customer in place of the supplier
+(`customerSourceId`, an already mapped `contact`; a purchase-shaped row with
+`supplierSourceId` is rejected as `invalid_import_sales_invoice`). It counts
+toward the same `MAX_RECORDS` and bounded `limit` of the batch and is applied
+only in a confirmed, plan-bound batch.
+
+| Source (neutral) | Destination |
+| --- | --- |
+| `invoices.id` (+ source company, system) | durable `lfm_records` mapping (`salesInvoice`) and the verified origin identity (`OriginIdentityService`, resource `invoice`) |
+| number, issue/due dates, `reference` | `lfi_invoices` (`kind=invoice`) through `InvoiceService::create`; the number is unique per kind |
+| customer, lines, discounts, taxes | the mapped contact and tax rules through the durable mapping; native tax snapshot |
+| `totalMinor` / `subtotalMinor` / `taxMinor` | must EQUAL the native calculation, otherwise `invoice_total_mismatch` |
+| `status` + `paidMinor` | `lfi_bill_origins` (same additive evidence table; original status and exact amounts, evidence only) and a receivable carrying only `total - paidMinor` |
+
+Reasons use the `invoice_` prefix: `invoice_customer_not_imported`,
+`invoice_tax_rule_not_imported`, `invoice_number_in_use`,
+`invoice_status_unknown`,
+`invoice_payment_evidence_missing`, `invoice_payment_inconsistent` (also for
+`paidMinor` above the total or a `paid` status whose evidence is not the full
+total), `invoice_quantity_unsupported`, plus the shared `currency_mismatch`,
+`currency_scale_mismatch` and `required_custom_field` (invoice custom fields).
+No payment, allocation, settlement, journal entry, fiscal re-issuance or outbound
+collection is created; the native detail shows the evidence as imported history
+and the outstanding balance from `remaining_minor`. A later collection goes only
+through the native allocation, capped at the evidenced outstanding amount.
+
+Paid evidence: a sales invoice with `status=paid` and `paidMinor = total` is
+recorded by evidence only: invoice status `paid` with `paid_minor = 0`, a
+receivable `settled` with `paid_minor = total` and no settlement row (ageing
+reports `evidence_unavailable`), `remaining_minor = 0`, no allocation, payment
+or journal; it cannot be allocated again. `paid` with any other `paidMinor` is
+`invoice_payment_inconsistent`. Purchase bills keep `paid` in review.
+
+Unresolved evidence: fractional quantities, attachments, custom
+fields, recurrence, notes, history, payment transactions, fiscal documents and
+collection actions are not carried (`coverage` reports them). The Akaunting REST
+bundle converter and source adapter still declare `invoices` as empty-only; a
+sales export reaches this importer through the neutral `salesInvoices` list,
+not through the Akaunting REST bundle. The control-total comparator accepts
+separate `receivable_outstanding` and `payable_outstanding` controls.
+
 Handoff: review the plan, then run the confirmed
 `POST /spaces/{spaceId}/import` with the same `previewHash`, the exact
 `planHash`, `destinationCompanyId` and `cutoff`, and a bounded `limit`/`offset`.
