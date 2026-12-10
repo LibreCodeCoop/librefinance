@@ -9,6 +9,7 @@ namespace OCA\LibreFinance\Tests\Unit\Domain\Invoicing;
 
 use DomainException;
 use OCA\LibreFinance\Domain\Invoicing\InvoiceDraftRevision;
+use OCA\LibreFinance\Domain\Invoicing\InvoiceService;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
@@ -136,5 +137,96 @@ final class InvoiceDraftRevisionTest extends TestCase {
             fn() => InvoiceDraftRevision::assertRemovable(self::draft(), 3, $partial, false));
         $this->assertCode('invalid_invoice_dependency',
             fn() => InvoiceDraftRevision::assertRemovable(self::draft(), 3, self::none(['obligations' => -1]), false));
+    }
+
+    // Commercial cancellation of an issued unpaid document (issue #374).
+    private static function issued(array $override = []): array {
+        return $override + ['status' => 'issued', 'version' => 1, 'paid_minor' => 0, 'issued_at' => 1700000000];
+    }
+
+    private static function open(array $override = []): array {
+        return $override + ['obligations' => 1, 'allocations' => 0, 'journals' => 0,
+            'settlements' => 0, 'historical_paid' => 0];
+    }
+
+    public function testIssuedUnpaidDocumentIsCancellableAtItsRevision(): void {
+        self::assertSame(['nextVersion' => 2, 'reason' => 'Customer withdrew'],
+            InvoiceService::assertCancellable(self::issued(), 1, '  Customer withdrew ', self::open()));
+        self::assertSame(['nextVersion' => 2, 'reason' => 'x'],
+            InvoiceService::assertCancellable(self::issued(['version' => '1', 'paid_minor' => '0']), 1, 'x', self::open()));
+    }
+
+    public function testCancellationRejectsStaleAndInvalidRevisions(): void {
+        $this->assertCode('invoice_concurrent_change',
+            fn() => InvoiceService::assertCancellable(self::issued(), 0, 'Reason', self::open()));
+        $this->assertCode('invalid_invoice_version',
+            fn() => InvoiceService::assertCancellable(self::issued(), -1, 'Reason', self::open()));
+        $this->assertCode('invalid_invoice_version',
+            fn() => InvoiceService::assertCancellable(self::issued(['version' => '1abc']), 1, 'Reason', self::open()));
+    }
+
+    #[DataProvider('notCancellableProvider')]
+    public function testCancellationRejectsEveryOtherState(array $row): void {
+        $this->assertCode('invoice_not_cancellable',
+            fn() => InvoiceService::assertCancellable($row, 1, 'Reason', self::open()));
+    }
+
+    public static function notCancellableProvider(): array {
+        return [
+            'draft' => [self::issued(['status' => 'draft'])],
+            'removed' => [self::issued(['status' => 'removed'])],
+            'partially paid' => [self::issued(['status' => 'partially_paid'])],
+            'paid' => [self::issued(['status' => 'paid'])],
+            'already cancelled' => [self::issued(['status' => 'cancelled'])],
+            'issued with paid amount' => [self::issued(['paid_minor' => 1])],
+            'issued with malformed paid amount' => [self::issued(['paid_minor' => '0.0'])],
+            'issued without issue timestamp' => [self::issued(['issued_at' => null])],
+            'missing status' => [['version' => 1, 'paid_minor' => 0, 'issued_at' => 1]],
+        ];
+    }
+
+    #[DataProvider('cancellationReasonProvider')]
+    public function testCancellationRequiresABoundedReason(string $reason): void {
+        $this->assertCode('invalid_cancellation_reason',
+            fn() => InvoiceService::assertCancellable(self::issued(), 1, $reason, self::open()));
+    }
+
+    public static function cancellationReasonProvider(): array {
+        return [
+            'empty' => [''], 'blank' => ["  \t "], 'too long' => [str_repeat('x', 501)],
+            'control character' => ["bad\x07reason"], 'newline' => ["line\nbreak"],
+            'invalid utf-8' => ["bad\xC3\x28"],
+        ];
+    }
+
+    public function testReasonBoundaryAndMultibyteLengthAreCharacters(): void {
+        self::assertSame(str_repeat('x', 500), InvoiceService::normalizeReason(str_repeat('x', 500)));
+        self::assertSame(str_repeat('ç', 500), InvoiceService::normalizeReason(str_repeat('ç', 500)));
+        $this->assertCode('invalid_cancellation_reason', fn() => InvoiceService::normalizeReason(str_repeat('ç', 501)));
+    }
+
+    #[DataProvider('cancellationEvidenceProvider')]
+    public function testCancellationRejectsAllocationSettlementJournalAndHistoricalEvidence(string $key): void {
+        $this->assertCode('invoice_has_dependents',
+            fn() => InvoiceService::assertCancellable(self::issued(), 1, 'Reason', self::open([$key => 1])));
+    }
+
+    public static function cancellationEvidenceProvider(): array {
+        return [['allocations'], ['journals'], ['settlements'], ['historical_paid']];
+    }
+
+    public function testCancellationRequiresExactlyOneLinkedObligationAndKnownEvidence(): void {
+        $this->assertCode('invoice_obligation_unlinked',
+            fn() => InvoiceService::assertCancellable(self::issued(), 1, 'Reason', self::open(['obligations' => 0])));
+        $this->assertCode('invoice_obligation_mismatch',
+            fn() => InvoiceService::assertCancellable(self::issued(), 1, 'Reason', self::open(['obligations' => 2])));
+        $missing = self::open();
+        unset($missing['historical_paid']);
+        $this->assertCode('invoice_dependency_unknown',
+            fn() => InvoiceService::assertCancellable(self::issued(), 1, 'Reason', $missing));
+        foreach (['1', true, 1.0, null, -1] as $bad) {
+            $this->assertCode('invalid_invoice_dependency',
+                fn() => InvoiceService::assertCancellable(self::issued(), 1, 'Reason', self::open(['allocations' => $bad])));
+        }
     }
 }

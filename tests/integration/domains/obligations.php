@@ -978,4 +978,122 @@ $t->checkModule('generated titles have no settlement', $a, $app, 'GET',
     $recBase . '/obligations/' . (int)$recTitles($leapId)[0]['id'] . '/settlements', null, 200,
     static fn(array $v): bool => ($v['settlements'] ?? null) === []);
 
+// Commercial cancellation (issue #374): the linked obligation is excluded from open
+// balances and ageing only when the cancellation is verified; no allocation or
+// settlement can reach it; a standalone cancellation keeps its existing behavior.
+$cxSpace = $t->check('create commercial cancellation space', $a, 'POST', '/spaces',
+    ['name' => 'Synthetic commercial cancellation', 'kind' => 'organization', 'currency' => 'BRL'], 201);
+$cxBase = '/spaces/' . (int)$cxSpace['id'];
+$cxContact = $t->check('create commercial cancellation contact', $a, 'POST', $cxBase . '/contacts',
+    ['name' => 'Synthetic cancellation client', 'kind' => 'both'], 201);
+$cxIssue = static function (string $suffix, string $kind, int $minor) use ($t, $a, $cxBase, $cxContact, $token): int {
+    $draft = $t->checkModule('create cancellable ' . $suffix, $a, 'librefinance_invoicing', 'POST',
+        $cxBase . '/invoices', ['number' => 'OB-CX-' . $suffix . '-' . $token, 'kind' => $kind,
+            'contactId' => (int)$cxContact['id'], 'issueOn' => '2026-11-20', 'dueOn' => '2026-12-20',
+            'country' => 'GB', 'lines' => [['description' => 'Synthetic line', 'quantity' => 1,
+                'unitPriceMinor' => $minor, 'taxRuleId' => null]]], 201);
+    $t->checkModule('issue cancellable ' . $suffix, $a, 'librefinance_invoicing', 'POST',
+        $cxBase . '/invoices/' . (int)$draft['id'] . '/issue', ['expectedVersion' => 0], 200);
+    return (int)$draft['id'];
+};
+$cxKeep = $cxIssue('KEEP', 'invoice', 2500);
+$cxDrop = $cxIssue('DROP', 'invoice', 9000);
+$cxBill = $cxIssue('BILL', 'bill', 1100);
+// Cancellations are audited at the real current time, so the exclusion checks use a cutoff
+// that is never before that moment (the fixed 2026-11-25 cutoff below stays historical).
+$cxCutoff = max('2026-12-31', gmdate('Y-m-d'));
+$cxAgeing = $cxBase . '/ageing-report/detail?direction=receivable&asOf=' . $cxCutoff . '&currency=BRL&limit=50';
+$t->checkModule('ageing lists both open receivables before cancellation', $a, $app, 'GET', $cxAgeing, null, 200,
+    static fn(array $v): bool => count($v['items']) === 2
+        && array_sum(array_column($v['items'], 'outstandingMinor')) === 11500);
+$t->checkModule('operator cancels the unpaid receivable document', $a, 'librefinance_invoicing', 'POST',
+    $cxBase . '/invoices/' . $cxDrop . '/cancel', ['expectedVersion' => 1, 'reason' => 'Duplicate order'], 200,
+    static fn(array $v): bool => ($v['status'] ?? null) === 'cancelled' && ($v['obligationStatus'] ?? null) === 'cancelled');
+$t->checkModule('ageing detail excludes the verified cancelled receivable', $a, $app, 'GET', $cxAgeing, null, 200,
+    static fn(array $v): bool => count($v['items']) === 1 && $v['items'][0]['linkedInvoiceId'] === $cxKeep
+        && $v['items'][0]['outstandingMinor'] === 2500);
+$t->checkModule('ageing summary excludes it from open balances and counts', $a, $app, 'GET',
+    $cxBase . '/ageing-report?direction=receivable&asOf=' . $cxCutoff . '&currency=BRL', null, 200,
+    static fn(array $v): bool => count($v['currencies']) === 1 && $v['currencies'][0]['obligationCount'] === 1
+        && $v['currencies'][0]['outstandingMinor'] === '2500'
+        && $v['currencies'][0]['evidenceUnavailable']['count'] === 0);
+// A cutoff before the audited cancellation keeps the title outstanding (history is not rewritten).
+$t->checkModule('ageing detail before the cancellation date still lists the cancelled receivable', $a, $app, 'GET',
+    $cxBase . '/ageing-report/detail?direction=receivable&asOf=2026-11-25&currency=BRL&limit=50', null, 200,
+    static fn(array $v): bool => count($v['items']) === 2
+        && count(array_filter($v['items'], static fn(array $i): bool =>
+            $i['linkedInvoiceId'] === $cxDrop && $i['outstandingMinor'] === 9000 && $i['state'] === 'outstanding')) === 1);
+$t->checkModule('ageing summary before the cancellation date keeps the cancelled receivable outstanding', $a, $app, 'GET',
+    $cxBase . '/ageing-report?direction=receivable&asOf=2026-11-25&currency=BRL', null, 200,
+    static fn(array $v): bool => count($v['currencies']) === 1 && $v['currencies'][0]['obligationCount'] === 2
+        && $v['currencies'][0]['outstandingMinor'] === '11500'
+        && $v['currencies'][0]['evidenceUnavailable']['count'] === 0);
+$t->checkModule('operator cancels the unpaid payable document', $a, 'librefinance_invoicing', 'POST',
+    $cxBase . '/invoices/' . $cxBill . '/cancel', ['expectedVersion' => 1, 'reason' => 'Supplier error'], 200);
+$t->checkModule('ageing payables exclude the cancelled bill obligation', $a, $app, 'GET',
+    $cxBase . '/ageing-report?direction=payable&asOf=' . $cxCutoff . '&currency=BRL', null, 200,
+    static fn(array $v): bool => ($v['currencies'] ?? []) === []
+        || ($v['currencies'][0]['obligationCount'] === 0 && $v['currencies'][0]['outstandingMinor'] === '0'));
+$t->checkModule('cancelled obligations remain visible in the cancelled worklist with their document', $a, $app,
+    'GET', $cxBase . '/obligations?status=cancelled', null, 200,
+    static fn(array $v): bool => count($v['obligations']) === 2
+        && count(array_filter($v['obligations'], static fn(array $row): bool =>
+            $row['status'] === 'cancelled' && $row['paid_minor'] === 0 && is_int($row['linkedInvoiceId']))) === 2);
+$t->checkModule('open worklist keeps only the uncancelled receivable', $a, $app, 'GET',
+    $cxBase . '/obligations?status=open', null, 200,
+    static fn(array $v): bool => count($v['obligations']) === 1
+        && $v['obligations'][0]['linkedInvoiceId'] === $cxKeep);
+$cxDropObligation = 0;
+foreach ($t->requestModule($a, $app, 'GET', $cxBase . '/obligations?status=cancelled', null)['body']['obligations'] as $row) {
+    if ($row['linkedInvoiceId'] === $cxDrop) {
+        $cxDropObligation = (int)$row['id'];
+    }
+}
+$t->checkModule('a cancelled document obligation cannot be settled administratively', $a, $app, 'POST',
+    $cxBase . '/obligations/' . $cxDropObligation . '/settlements',
+    ['amountMinor' => 9000, 'paidOn' => '2026-11-21', 'operationKey' => 'cx-ob-' . $token . '-01'], 409);
+$t->checkModule('a cancelled document obligation cannot be cancelled again through the standalone route', $a, $app,
+    'POST', $cxBase . '/obligations/' . $cxDropObligation . '/cancel', [], 409);
+$cxStandalone = $t->checkModule('standalone obligation is still cancellable', $a, $app, 'POST', $cxBase . '/obligations',
+    ['kind' => 'receivable', 'description' => 'Synthetic standalone', 'reference' => 'CX-SA-' . $token,
+        'amountMinor' => 700, 'issuedOn' => '2026-11-20', 'dueOn' => '2026-12-20'], 201);
+$t->checkModule('standalone cancellation keeps its unchanged behavior', $a, $app, 'POST',
+    $cxBase . '/obligations/' . (int)$cxStandalone['id'] . '/cancel', [], 200,
+    static fn(array $v): bool => ($v['status'] ?? null) === 'cancelled');
+// A native standalone cancel writes one audit event today (UTC), on or before the cutoff:
+// it is a verified cancellation with zero outstanding (#371), not unavailable evidence.
+$t->checkModule('a standalone native cancelled title is a verified cancellation with zero outstanding', $a, $app,
+    'GET', $cxAgeing, null, 200,
+    static fn(array $v): bool => count(array_filter($v['items'], static fn(array $i): bool =>
+        $i['id'] === (int)$cxStandalone['id'] && $i['state'] === 'verified_cancelled'
+        && $i['outstandingMinor'] === 0 && $i['bucket'] === null && $i['unavailableReason'] === null)) === 1);
+
+// Migration controls: a currency whose only titles are verified cancellations keeps its
+// scope with a verifiable zero outstanding (issue #374); other cases are controls.
+$cmSpace = $t->check('create cancelled-only control space', $a, 'POST', '/spaces',
+    ['name' => 'Synthetic cancelled-only controls', 'kind' => 'organization', 'currency' => 'BRL'], 201);
+$cmBase = '/spaces/' . (int)$cmSpace['id'];
+$cmContact = $t->check('create cancelled-only control contact', $a, 'POST', $cmBase . '/contacts',
+    ['name' => 'Synthetic control client', 'kind' => 'both'], 201);
+$cmDraft = $t->checkModule('create control invoice', $a, 'librefinance_invoicing', 'POST', $cmBase . '/invoices',
+    ['number' => 'OB-CM-' . $token, 'kind' => 'invoice', 'contactId' => (int)$cmContact['id'],
+        'issueOn' => '2026-11-20', 'dueOn' => '2026-12-20', 'country' => 'GB',
+        'lines' => [['description' => 'Synthetic line', 'quantity' => 1, 'unitPriceMinor' => 2500, 'taxRuleId' => null]]], 201);
+$t->checkModule('issue control invoice', $a, 'librefinance_invoicing', 'POST',
+    $cmBase . '/invoices/' . (int)$cmDraft['id'] . '/issue', ['expectedVersion' => 0], 200);
+$cmToday = max('2026-12-31', gmdate('Y-m-d'));
+$t->checkModule('control totals keep the uncancelled receivable outstanding', $a, $reportApp, 'GET',
+    $ctlPath($cmBase, $cmToday), null, 200,
+    static fn(array $v): bool => ($brlScope($v)['controls'][0] ?? null) === ['name' => 'receivable_outstanding', 'minor' => '2500']);
+$t->checkModule('cancel the only control invoice', $a, 'librefinance_invoicing', 'POST',
+    $cmBase . '/invoices/' . (int)$cmDraft['id'] . '/cancel', ['expectedVersion' => 1, 'reason' => 'Control case'], 200);
+$t->checkModule('control totals before the cancellation still show the outstanding amount', $a, $reportApp, 'GET',
+    $ctlPath($cmBase, '2026-11-25'), null, 200,
+    static fn(array $v): bool => ($brlScope($v)['controls'][0] ?? null) === ['name' => 'receivable_outstanding', 'minor' => '2500']);
+$t->checkModule('control totals keep a BRL scope with zero after a verified cancellation', $a, $reportApp, 'GET',
+    $ctlPath($cmBase, $cmToday), null, 200,
+    static fn(array $v): bool => $brlScope($v) !== []
+        && ($brlScope($v)['controls'][0] ?? null) === ['name' => 'receivable_outstanding', 'minor' => '0']
+        && $v['diagnostics'] === []);
+
 $t->finish();

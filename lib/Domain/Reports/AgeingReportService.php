@@ -88,10 +88,16 @@ final class AgeingReportService {
                 if ($scanned > self::MAX_SCAN) {
                     throw new DomainException('ageing_scope_too_large');
                 }
+                // classify() omits verified-effective cancellations; their
+                // currency still has a verifiable zero outstanding, so the
+                // scope must be present (every row yields an item or is
+                // such a verified omission).
+                foreach ($rows as $row) {
+                    $currencies[(string)$row['currency']] ??= self::controlAccumulator();
+                }
                 foreach ($this->classify($scope, $rows) as $item) {
                     $cur = $item['currency'];
-                    $currencies[$cur] ??= ['outstanding' => '0', 'verified' => 0, 'verifiedCancelled' => 0,
-                        'unverified' => [], 'unverifiedIds' => []];
+                    $currencies[$cur] ??= self::controlAccumulator();
                     if ($item['state'] === 'evidence_unavailable') {
                         $reason = (string)$item['unavailableReason'];
                         $currencies[$cur]['unverified'][$reason] = ($currencies[$cur]['unverified'][$reason] ?? 0) + 1;
@@ -118,6 +124,17 @@ final class AgeingReportService {
             unset($entry);
             return $currencies;
         });
+    }
+
+    /**
+     * Single definition of the per-currency control accumulator.
+     *
+     * @return array{outstanding:string,verified:int,verifiedCancelled:int,
+     *     unverified:array<string,int>,unverifiedIds:list<int>}
+     */
+    private static function controlAccumulator(): array {
+        return ['outstanding' => '0', 'verified' => 0, 'verifiedCancelled' => 0,
+            'unverified' => [], 'unverifiedIds' => []];
     }
 
     /**
@@ -194,6 +211,9 @@ final class AgeingReportService {
         $sums = $this->settled($scope['spaceId'], $ids, $scope['asOf']);
         $current = $this->currentPaid($scope['spaceId'], $ids);
         $links = $this->links($scope['spaceId'], $ids);
+        $verifiedCancelled = $this->verifiedCancelledInvoices($scope['spaceId'], array_values($links));
+        $cutoffEnd = (new \DateTimeImmutable($scope['asOf'], new \DateTimeZone('UTC')))
+            ->modify('+1 day')->getTimestamp() - 1;
         $cancelledIds = [];
         foreach ($rows as $row) {
             if ($row['status'] === 'cancelled') {
@@ -213,15 +233,30 @@ final class AgeingReportService {
             // The immutable settlement rows must add up to the stored paid
             // amount, both as first read and when re-read after the sums;
             // otherwise some payment has no dated evidence or changed meanwhile.
-            if ($row['status'] === 'cancelled') {
+            // A commercially cancelled document (issue #374) is verified by
+            // three independent facts: the obligation is cancelled and unpaid
+            // with no settlement, its linked document is cancelled, and that
+            // cancellation has its audit row. Such an obligation is not a
+            // receivable/payable and is excluded rather than reported.
+            // The exclusion applies only from the audited cancellation date: for
+            // an earlier cutoff the title was still outstanding, so it is kept
+            // and classified by its settlement evidence.
+            $cancelledAt = isset($links[$id]) ? ($verifiedCancelled[$links[$id]] ?? null) : null;
+            $effective = $cancelledAt !== null && $cancelledAt <= $cutoffEnd;
+            $cleanCancelled = $totalSettled === 0 && (int)$row['paid_minor'] === 0
+                && ($current[$id] ?? null) === 0;
+            if ($row['status'] === 'cancelled' && $cancelledAt !== null && $cleanCancelled) {
+                if ($effective) {
+                    continue;
+                }
+            } elseif ($row['status'] === 'cancelled') {
                 // A native cancellation is evidenced only by exactly one
                 // recorded audit event on an obligation with no payment history.
                 $events = $cancellations[$id] ?? [];
                 if ($events === []) {
                     $evidence = 'evidence_unavailable';
                     $reason = 'cancelled_without_effective_date';
-                } elseif ((int)$row['paid_minor'] !== 0 || isset($sums[$id])
-                    || ($current[$id] ?? null) !== 0) {
+                } elseif (!$cleanCancelled) {
                     $evidence = 'evidence_unavailable';
                     $reason = 'settlement_history_incomplete';
                 } elseif (count($events) !== 1) {
@@ -369,6 +404,42 @@ final class AgeingReportService {
             $links[(int)$link['obligation_id']] = (int)$link['invoice_id'];
         }
         return $links;
+    }
+
+    /**
+     * Documents whose status is cancelled AND that carry an invoice.cancelled
+     * audit row. Returns the earliest cancellation timestamp per document id.
+     *
+     * @param list<int> $invoiceIds
+     * @return array<int,int>
+     */
+    private function verifiedCancelledInvoices(int $spaceId, array $invoiceIds): array {
+        if ($invoiceIds === []) {
+            return [];
+        }
+        $q = $this->db->getQueryBuilder();
+        $q->select('i.id')->from('lfi_invoices', 'i')
+            ->where($q->expr()->eq('i.space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->in('i.id', $q->createNamedParameter($invoiceIds, IQueryBuilder::PARAM_INT_ARRAY)))
+            ->andWhere($q->expr()->eq('i.status', $q->createNamedParameter('cancelled')));
+        $cancelled = array_map('intval', $q->executeQuery()->fetchFirstColumn());
+        if ($cancelled === []) {
+            return [];
+        }
+        $a = $this->db->getQueryBuilder();
+        $a->select('invoice_id', 'occurred_at')->from('lfi_audit')
+            ->where($a->expr()->eq('space_id', $a->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($a->expr()->in('invoice_id', $a->createNamedParameter($cancelled, IQueryBuilder::PARAM_INT_ARRAY)))
+            ->andWhere($a->expr()->eq('action', $a->createNamedParameter('invoice.cancelled')));
+        $verified = [];
+        foreach ($a->executeQuery()->fetchAllAssociative() as $audit) {
+            $invoiceId = (int)$audit['invoice_id'];
+            $at = (int)$audit['occurred_at'];
+            if (!isset($verified[$invoiceId]) || $at < $verified[$invoiceId]) {
+                $verified[$invoiceId] = $at;
+            }
+        }
+        return $verified;
     }
 
     /**

@@ -455,6 +455,17 @@ unverified; no date is inferred. A currency without a known scale is likewise
 unverified. The endpoint requires `reports.read` and `obligations.read`, is
 read-only and subject to the report budget and scan limit.
 
+The destination side can be produced read-only by
+`GET /spaces/{spaceId}/ledger-controls?effectiveOn=YYYY-MM-DD` (see API.md):
+`ledger_debit_total` is the sum of positive posted amounts and
+`ledger_credit_total` the absolute sum of negative posted amounts, in the
+registered functional currency and scale. The cutoff is the UTC end-of-day
+label of the inclusive `effectiveOn` date (no timestamp conversion); an
+incompatible cutoff is rejected, not adjusted. Unavailable totals, unknown
+precision or incompatible currencies omit the control, so the comparison is
+unverified, never zero. Matching destination totals alone do not prove source
+coverage or accounting equivalence.
+
 This helper does not compute the source or destination totals, authenticate
 provenance, map accounts, import records or establish migration readiness.
 The owning domain contracts must still define independently reproducible

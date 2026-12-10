@@ -45,10 +45,12 @@ const ageingBucketLabels = {
 const ageingStateLabels = {
   outstanding: t('librefinance', 'Outstanding'),
   verified_zero: t('librefinance', 'Verified zero balance'),
+  verified_cancelled: t('librefinance', 'Verified cancellation'),
   evidence_unavailable: t('librefinance', 'Evidence unavailable'),
 }
 const ageingReasonLabels = {
   cancelled_without_effective_date: t('librefinance', 'Cancelled; the cancellation has no effective date, so the balance at the cutoff cannot be proven.'),
+  cancelled_without_verified_evidence: t('librefinance', 'Cancelled; the recorded cancellation evidence is duplicated or contradictory, so the balance at the cutoff cannot be proven.'),
   settlement_history_incomplete: t('librefinance', 'The dated settlements do not add up to the recorded payments, so the balance at the cutoff cannot be proven.'),
 }
 const ageingAsOf = ref(today)
@@ -483,7 +485,7 @@ onBeforeUnmount(() => { ++generation; resetAgeing() })
           <NcNoteCard type="info">
             <p>{{ t('librefinance', 'Only obligations issued on or before the cutoff are included. The outstanding balance is the original amount minus the settlements paid on or before the cutoff; today’s paid amount is never used for a past date.') }}</p>
             <p>{{ t('librefinance', 'Buckets count days past due at the cutoff, with inclusive limits: not due (0 days or less), 1-30, 31-60, 61-90 and over 90 days. Currencies are never converted or added together.') }}</p>
-            <p>{{ t('librefinance', 'Cancelled titles and titles whose dated settlements cannot be proven are shown as evidence unavailable, never as a verified zero balance. This report is read-only: it does not collect, remind or post.') }}</p>
+            <p>{{ t('librefinance', 'A title cancelled in LibreFinance on or before the cutoff day (UTC) is a verified cancellation with no balance; one cancelled after it was still open. Imported or otherwise unproven cancellations and titles whose dated settlements cannot be proven are shown as evidence unavailable, never as a verified zero balance. This report is read-only: it does not collect, remind or post.') }}</p>
           </NcNoteCard>
           <NcNoteCard v-if="ageingError" type="error" role="alert">{{ ageingError }}</NcNoteCard>
           <div v-if="ageingBusy && !ageingSummaryData" class="lf-loading" role="status"><NcLoadingIcon :size="30" /><p>{{ t('librefinance', 'Calculating report…') }}</p></div>
@@ -512,6 +514,7 @@ onBeforeUnmount(() => { ++generation; resetAgeing() })
                 </tbody>
               </table>
               <p class="lf-muted">{{ t('librefinance', 'Verified zero balance: {count} titles', { count: entry.verifiedZeroCount }, { escape: false, sanitize: false }) }}</p>
+              <p class="lf-muted" data-verified-cancelled :data-count="entry.verifiedCancelledCount">{{ t('librefinance', 'Verified cancellation: {count} titles', { count: entry.verifiedCancelledCount }, { escape: false, sanitize: false }) }}</p>
               <p v-if="entry.evidenceUnavailable.count" class="lf-muted" data-unavailable>{{ t('librefinance', 'Evidence unavailable: {count} titles, original amount {amount}. Their balance at the cutoff is not included above.', { count: entry.evidenceUnavailable.count, amount: ageingAmount(entry.evidenceUnavailable.originalAmountMinor, entry.currency) }, { escape: false, sanitize: false }) }}</p>
             </div>
             <div class="lf-report-actions">

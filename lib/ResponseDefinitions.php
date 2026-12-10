@@ -396,6 +396,47 @@ namespace OCA\LibreFinance;
  *     postings: list<LibreFinanceLedgerPosting>,
  * }
  *
+ * @psalm-type LibreFinanceLedgerControl = array{
+ *     name: string,
+ *     minor: string,
+ * }
+ *
+ * @psalm-type LibreFinanceLedgerControlScope = array{
+ *     workspaceId: string,
+ *     currency: string,
+ *     scale: int,
+ *     controls: list<LibreFinanceLedgerControl>,
+ * }
+ *
+ * @psalm-type LibreFinanceLedgerControlUnavailable = array{
+ *     control: string,
+ *     reason: string,
+ * }
+ *
+ * @psalm-type LibreFinanceLedgerControlAccount = array{
+ *     id: int,
+ *     code: string,
+ *     name: string,
+ *     class: string,
+ *     currency: string,
+ *     debitMinor: ?string,
+ *     creditMinor: ?string,
+ *     balanceMinor: ?string,
+ * }
+ *
+ * @psalm-type LibreFinanceLedgerControls = array{
+ *     basis: string,
+ *     effectiveOn: string,
+ *     cutoff: string,
+ *     currency: string,
+ *     currencyPrecision: ?int,
+ *     fingerprint: string,
+ *     destination: array{cutoff: string, scopes: list<LibreFinanceLedgerControlScope>},
+ *     unavailable: list<LibreFinanceLedgerControlUnavailable>,
+ *     accounts: list<LibreFinanceLedgerControlAccount>,
+ *     nextContinuation: ?string,
+ * }
+ *
  * @psalm-type LibreFinanceAgeingBucketBoundary = array{
  *     key: string,
  *     fromDays: ?int,
@@ -2153,6 +2194,20 @@ namespace OCA\LibreFinance;
  *     lines: list<LibreFinanceInvoiceLine>,
  *     allocations: list<LibreFinanceInvoiceAllocation>,
  *     obligationId: ?int,
+ *     cancellation: ?array{reason: string, cancelledBy: string, cancelledAt: int, fiscalCancellation: bool},
+ * }
+ *
+ * @psalm-type LibreFinanceInvoiceCancelled = array{
+ *     id: int,
+ *     number: string,
+ *     kind: string,
+ *     status: 'cancelled',
+ *     version: int,
+ *     obligationId: int,
+ *     obligationStatus: 'cancelled',
+ *     obligationVersion: int,
+ *     reason: string,
+ *     fiscalCancellation: bool,
  * }
  *
  * @psalm-type LibreFinanceInvoiceDuplicateEvidence = array{
