@@ -3605,4 +3605,133 @@ $t->checkModule('the paid receivable is settled by evidence with no settlement r
         (int)$r['amount_minor'] === 11000 && $r['status'] === 'settled'
         && (int)$r['paid_minor'] === 11000)) >= 1);
 
+// Historical relationship preview (#360): read-only, deterministic, workspace bound.
+$hrSpace = $t->check('create workspace for the historical relationship preview', $a, 'POST',
+    '/spaces', ['name' => 'Synthetic historical relationships', 'kind' => 'organization',
+        'currency' => 'BRL'], 201);
+$hrBase = '/spaces/' . (int)$hrSpace['id'];
+$hrWs = 'hr-' . $tag;
+$hrEncode = static fn(mixed $v): string => json_encode($v, JSON_THROW_ON_ERROR
+    | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_LINE_TERMINATORS);
+$hrRecord = static fn(string $id, string $kind, array $money, array $refs, array $observed): array => [
+    'id' => $id, 'version' => 'v1', 'kind' => $kind, 'state' => 'active', 'createdAt' => null,
+    'updatedAt' => null, 'money' => $money, 'references' => $refs, 'artifacts' => [],
+    'fields' => ['observed' => (object)$observed]];
+$hrMoney = static fn(string $minor): array => [['role' => 'amount', 'minor' => $minor,
+    'currency' => 'BRL', 'scale' => 2]];
+$hrRef = static fn(string $resource, string $id, string $role, string $type): array => [
+    'workspaceId' => $hrWs, 'resource' => $resource, 'id' => $id, 'role' => $role, 'type' => $type];
+$hrSettlement = static fn(string $id, string $type, string $minor, array $refs, array $extra = []): array =>
+    $hrRecord($id, 'settlement', $hrMoney($minor), array_merge([$hrRef('accounts', 'acc-1', 'account', 'reference')], $refs),
+        ['type' => $type, 'paid_at' => '2024-03-05 10:00:00', 'status' => 'paid'] + $extra);
+$hrChunks = [
+    'accounts' => [$hrRecord('acc-1', 'master_data', [], [], ['name' => 'Synthetic bank'])],
+    'bills' => [$hrRecord('bill-1', 'commercial_document', $hrMoney('10000'), [],
+        ['issued_at' => '2024-03-01', 'status' => 'open'])],
+    'settlements' => [
+        $hrSettlement('pay-1', 'expense', '4000', [$hrRef('bills', 'bill-1', 'bill', 'parent')],
+            ['reference' => 'SHARED-1']),
+        $hrSettlement('pay-2', 'expense', '1500', [$hrRef('bills', 'bill-1', 'bill', 'parent')],
+            ['reference' => 'SHARED-1']),
+    ],
+];
+$hrManifestChunks = [];
+$hrResources = [];
+$hrChunkTexts = [];
+foreach ($hrChunks as $resource => $records) {
+    $text = $hrEncode(['format' => 'librefinance.interchange.chunk.v1', 'id' => 'c-' . $resource,
+        'workspaceId' => $hrWs, 'resource' => $resource, 'records' => $records]);
+    $hrChunkTexts['c-' . $resource] = $text;
+    $hrManifestChunks[] = ['id' => 'c-' . $resource, 'workspaceId' => $hrWs, 'resource' => $resource,
+        'count' => count($records), 'bytes' => strlen($text), 'sha256' => hash('sha256', $text)];
+    $hrResources[] = ['resource' => $resource, 'status' => 'complete', 'count' => count($records)];
+}
+foreach (['payments', 'transfers', 'reconciliations', 'bank_statement_lines', 'invoices'] as $resource) {
+    $hrResources[] = ['resource' => $resource, 'status' => 'empty', 'count' => 0];
+}
+$hrManifest = $hrEncode(['format' => 'librefinance.interchange.v1',
+    'source' => ['system' => 'generic', 'instanceId' => 'hr-inst', 'version' => '1'],
+    'snapshotId' => 'hr-snap', 'cutoff' => '2024-12-31T00:00:00Z',
+    'workspaces' => [['id' => $hrWs, 'resources' => $hrResources]],
+    'chunks' => $hrManifestChunks, 'artifacts' => []]);
+$hrBody = ['bundleJson' => $hrEncode(['manifest' => $hrManifest, 'chunks' => $hrChunkTexts])];
+$hrPath = $hrBase . '/historical-relationships';
+
+$hrContactsBefore = $t->check('contacts before the relationship preview', $a, 'GET',
+    $hrBase . '/contacts', null, 200);
+$hrPlan = $t->checkModule('relationship preview classifies partial payment and shared reference', $a,
+    $app, 'POST', $hrPath, $hrBody, 200,
+    static fn(array $v): bool => $v['readOnly'] === true && $v['postingCreated'] === false
+        && $v['paymentCreated'] === false && $v['reconciliationCreated'] === false
+        && $v['sourceActivated'] === false && $v['complete'] === true
+        && $v['counts']['economicEvents'] === 2 && $v['counts']['documentSettlements'] === 2
+        && $v['controlTotalCheck']['status'] === 'matched'
+        && $v['controlTotals'][0]['accountSourceId'] === 'acc-1'
+        && $v['controlTotals'][0]['outflowMinor'] === '5500'
+        && $v['controlTotals'][0]['netMinor'] === '-5500'
+        && in_array('partial_payment', $v['items'][2]['evidence'], true)
+        && in_array('shared_transaction_reference', $v['items'][2]['evidence'], true)
+        && $v['items'][0]['allocation']['state'] === 'partial'
+        && $v['items'][0]['allocation']['remainingMinor'] === '4500');
+$t->checkModule('replaying the same bundle is deterministic', $a, $app, 'POST', $hrPath, $hrBody, 200,
+    static fn(array $v): bool => $v['planHash'] === $hrPlan['planHash'] && $v === $hrPlan);
+$t->checkModule('the plan is bounded and paged deterministically', $a, $app, 'POST', $hrPath,
+    $hrBody + ['limit' => 2, 'offset' => 0], 200,
+    static fn(array $v): bool => count($v['items']) === 2 && $v['nextOffset'] === 2
+        && $v['planHash'] === $hrPlan['planHash']);
+$t->checkModule('an oversized page is rejected', $a, $app, 'POST', $hrPath,
+    $hrBody + ['limit' => 101], 422);
+$t->checkModule('a malformed bundle is rejected', $a, $app, 'POST', $hrPath,
+    ['bundleJson' => '{"manifest":"x"}'], 422);
+$hrTampered = $hrChunkTexts;
+$hrTampered['c-settlements'] = str_replace('4000', '4001', $hrTampered['c-settlements']);
+$t->checkModule('a tampered chunk fails the interchange integrity check', $a, $app, 'POST', $hrPath,
+    ['bundleJson' => $hrEncode(['manifest' => $hrManifest, 'chunks' => $hrTampered])], 422);
+$t->check('viewer B added for the relationship preview', $a, 'POST', $hrBase . '/members',
+    ['uid' => $b, 'role' => 'viewer'], 200);
+$t->checkModule('a viewer without imports.read cannot preview relationships', $b, $app, 'POST',
+    $hrPath, $hrBody, 403);
+$t->check('viewer B removed after the relationship preview', $a, 'DELETE',
+    $hrBase . '/members/' . $b, null, 200);
+$t->checkModule('an outside user cannot preview relationships of a foreign workspace', $b, $app,
+    'POST', $hrPath, $hrBody, 404);
+$t->check('the relationship preview left the contacts unchanged', $a, 'GET',
+    $hrBase . '/contacts', null, 200, static fn(array $v): bool => $v === $hrContactsBefore);
+$t->checkModule('the relationship preview created no source mappings', $a, $app, 'GET',
+    $hrBase . '/coverage?sourceCompanyId=' . $hrWs, null, 200,
+    static fn(array $v): bool => ($v['sourceInventoryVerified'] ?? null) === false
+        && array_sum(array_column($v['kinds'], 'mapped')) === 0);
+// The general coverage above counts only catalogue kinds; the preview resolves
+// transaction and transfer mappings, so those kinds are checked explicitly.
+$t->checkModule('the relationship preview created no transaction mapping', $a, $app, 'GET',
+    $hrBase . '/movement-coverage?sourceCompanyId=' . $hrWs, null, 200,
+    static fn(array $v): bool => ($v['mapped'] ?? null) === 0 && ($v['targetPresent'] ?? null) === 0);
+$t->checkModule('the relationship preview created no transfer mapping', $a, $app, 'GET',
+    $hrBase . '/transfer-coverage?sourceCompanyId=' . $hrWs, null, 200,
+    static fn(array $v): bool => ($v['mapped'] ?? null) === 0 && ($v['targetPresent'] ?? null) === 0);
+
+// Banking destination ids and fingerprints need banking access, not only imports.read.
+$hrStates = static function (array $plan): array {
+    $out = [];
+    foreach ($plan['items'] as $item) {
+        if ($item['resource'] === 'settlements') {
+            $out[] = $item['destination']['state'] . '|' . var_export($item['destination']['targetId'], true);
+        }
+    }
+    return $out;
+};
+$t->check('banking enabled control: unmapped movements stay unmapped', $a, 'PUT',
+    $hrBase . '/modules/librefinance_banking', ['enabled' => true], 200);
+$t->checkModule('banking available: settlements without mapping report unmapped', $a, $app, 'POST',
+    $hrPath, $hrBody, 200,
+    static fn(array $v): bool => $hrStates($v) === ['unmapped|NULL', 'unmapped|NULL']);
+$t->check('disable banking for the relationship preview', $a, 'PUT',
+    $hrBase . '/modules/librefinance_banking', ['enabled' => false], 200);
+$t->checkModule('banking disabled: the preview reports the banking collection unknown, not unmapped',
+    $a, $app, 'POST', $hrPath, $hrBody, 200,
+    static fn(array $v): bool => $hrStates($v) === ['mapped_state_unknown|NULL', 'mapped_state_unknown|NULL']
+        && !str_contains(json_encode($v), 'payloadHash'));
+$t->check('reactivate banking after the relationship preview denial test', $a, 'PUT',
+    $hrBase . '/modules/librefinance_banking', ['enabled' => true], 200);
+
 $t->finish();

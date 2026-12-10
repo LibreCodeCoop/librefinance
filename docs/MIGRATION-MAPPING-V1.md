@@ -206,6 +206,41 @@ row per batch keyed to the plan, source hash and destination options (no new
 column or migration). `GET /spaces/{spaceId}/import-report` verifies the
 mapped identities and category parent/ledger-account relations against live
 destination rows and lists the unsupported resources as `unresolved`.
+`POST /spaces/{spaceId}/historical-relationships` is the read-only preview of
+historical payment, allocation, cash movement, transfer and reconciliation
+relationships of a neutral bundle. Source company identity is the bundle
+workspace id; destinations are resolved only through the existing
+`lfm_records` kinds `account`, `transaction`, `transfer` and `document` and the
+`lfm:`/`lfmt:` staging external identities of `MovementImportService` and
+`TransferImportService`; no new column or migration exists. A settlement with
+an explicit parent bill or invoice is a `document_settlement`; paired
+`*-transfer` legs (explicit `from_transaction`/`to_transaction` references of a
+`transfers` record, or exactly two active opposite legs, equal in amount,
+currency and scale, that share a pairing key) are one economic event. The
+pairing key is `split_id` when present, otherwise `reference`; a shared
+reference with differing `split_id` values is evidence only and leaves the legs
+unpaired (`transfer_leg_unpaired`). Deleted legs never pair and keep
+`source_deleted`. When two active transfer records claim one leg, the first in
+key order owns it and the others are uncounted with `transfer_leg_multiple_owners`.
+Reconciliations and bank statement lines are relationships and never events. An
+identical origin (same reference, type, account, date, amount and parent
+documents) repeated under one reference is counted once (`duplicate_origin`); a
+shared reference is evidence only. `lfm_records` stores no source instance, so
+the HTTP endpoint reports every existing mapping as `mapped_instance_unverified`
+(`destination_instance_unverified`) and exposes no target; bills are looked up
+under the persisted kind `bill`. A `settlements` and a `payments` record with
+the same id share the legacy `transaction` mapping; their destination is
+`ambiguous` (`destination_ambiguous`) only where the mapping is bound to the
+bundle's instance, which is reachable through the planner, not the endpoint. An
+undeclared `payments` collection is `unknown`, never empty, whatever
+`source.system` claims; a producer must declare it (`empty` or `complete`). A settlement with several parent
+documents has an `ambiguous_allocation` and is not split. A linked settlement
+with a missing or negative amount is a `conflicting_allocation`. Partial
+payments, over-allocation, currency or direction mismatches, unresolved targets
+and inaccessible collections (`unknown`) are per-record evidence. Totals are
+exact minor-unit strings by account, currency and scale, compared exactly even
+beyond the 38-digit comparator range. Apply, posting, payment, reconciliation
+and source activation stay separate.
 Readiness also reflects native create rules before the first write: an active
 required contact custom field (not suppliable by the export) marks every new
 contact `required_contact_custom_field`, and a proposed company create (no

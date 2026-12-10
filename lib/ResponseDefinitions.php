@@ -732,6 +732,90 @@ namespace OCA\LibreFinance;
  *     readOnly: bool,
  * }
  *
+ * @psalm-type LibreFinanceHistoricalCollection = array{
+ *     workspaceId: string,
+ *     resource: string,
+ *     status: string,
+ *     known: bool,
+ * }
+ *
+ * @psalm-type LibreFinanceHistoricalDestination = array{
+ *     state: string,
+ *     targetId: int|null,
+ *     targetStatus: string|null,
+ *     stagingExternalId: string|null,
+ * }
+ *
+ * @psalm-type LibreFinanceHistoricalItem = array{
+ *     workspaceId: string,
+ *     resource: string,
+ *     id: string,
+ *     classification: string,
+ *     counted: bool,
+ *     inTotals: bool,
+ *     sourceState: string,
+ *     status: string|null,
+ *     date: string|null,
+ *     currency: string|null,
+ *     scale: int|null,
+ *     amountMinor: string|null,
+ *     direction: string|null,
+ *     accountSourceId: string|null,
+ *     counterAccountSourceId: string|null,
+ *     destinationAccountId: int|null,
+ *     destination: LibreFinanceHistoricalDestination,
+ *     eventKey: string,
+ *     relatedIds: list<string>,
+ *     allocation: ?array{state: string, allocatedMinor: string|null, remainingMinor: string|null, settlementIds: list<string>},
+ *     evidence: list<string>,
+ * }
+ *
+ * @psalm-type LibreFinanceHistoricalControlTotal = array{
+ *     workspaceId: string,
+ *     accountSourceId: string|null,
+ *     destinationAccountId: int|null,
+ *     currency: string,
+ *     scale: int,
+ *     inflowMinor: string,
+ *     outflowMinor: string,
+ *     netMinor: string,
+ *     events: int,
+ * }
+ *
+ * @psalm-type LibreFinanceHistoricalRelationshipPreview = array{
+ *     format: string,
+ *     source: array{system: string, instanceId: string},
+ *     snapshotId: string,
+ *     cutoff: string,
+ *     bundleStatus: string,
+ *     complete: bool,
+ *     planHash: string,
+ *     collections: list<LibreFinanceHistoricalCollection>,
+ *     counts: array{
+ *         records: int,
+ *         economicEvents: int,
+ *         standaloneMovements: int,
+ *         documentSettlements: int,
+ *         transferLegs: int,
+ *         transfers: int,
+ *         documents: int,
+ *         reconciliations: int,
+ *         bankEvidence: int,
+ *     },
+ *     controlTotals: list<LibreFinanceHistoricalControlTotal>,
+ *     controlTotalCheck: array{status: string, scopes: int, differences: int},
+ *     evidenceSummary: list<array{code: string, count: int}>,
+ *     items: list<LibreFinanceHistoricalItem>,
+ *     total: int,
+ *     offset: int,
+ *     nextOffset: int|null,
+ *     readOnly: bool,
+ *     postingCreated: bool,
+ *     paymentCreated: bool,
+ *     reconciliationCreated: bool,
+ *     sourceActivated: bool,
+ * }
+ *
  * @psalm-type LibreFinanceInventoryResource = array{
  *     resource: string,
  *     sourceCount: int,
