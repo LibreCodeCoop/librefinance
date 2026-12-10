@@ -28,9 +28,14 @@ message for each closed provider code (rate limited, access rejected, provider
 unavailable, account mismatch, review required, reader unavailable) and always
 states that nothing was marked as synchronized. Unknown provider failures show
 the generic provider-failed message; no provider text, URL or payload is shown.
-Trying again resumes from the same unadvanced start, so the failed window is
-never skipped or treated as empty. The end is recalculated on each run and may
-be later if the UTC day changed.
+For any failure before the checkpoint commit, trying again resumes from the
+same unadvanced start, so the failed window is never skipped or treated as
+empty. The end is recalculated on each run and may be later if the UTC day
+changed. If a failure happens after the checkpoint commit (for example while
+reading the committed row back), the run is reported as failed and its status
+is recorded as failed, but the window end has already advanced; the staged
+entries were committed beforehand, so a retry resumes from the advanced end and
+no data is lost.
 
 ### NFS-e: issuer profile and offline readiness
 
@@ -85,7 +90,7 @@ justified contract change is necessary.
 | --- | --- | --- |
 | Movements, incoming/outgoing | Registration and statement import are already grouped. Filters labeled only "Todas" are ambiguous; the pale status badge is difficult to read on light background. Add explicit filter names, amounts and state announcements, preserve context and avoid duplicate registration. | P1 |
 | Account and bank evidence | A mobile account-statement empty state distinguishes evidence from ledger facts. Keep selected account/currency visible, show pending/reconciled evidence and restore filters when returning. Introduce comparison/preview only through an established server contract. The statement balance review is reachable for any registered bank account (even without movements); switching account or workspace, or editing any evidence field, discards typed evidence, the loaded OFX and the previous result, and a late file read never attaches to another selection. The account review panel (`POST /statement-balance`) shows cutoff, statement and ledger balances, unmatched evidence, unresolved difference, source hash and pending drill-down; missing coverage reads "Unknown", never zero, and it always states "Not certified". | P1 |
-| Invoice and settlement | A single invoice action and explanatory empty state exist. Show the commercial nature, amounts, state and link to the one canonical payment workflow. Distinguish partial, paid, reversed, failed and unavailable states; no fiscal issuance is implied. | P1 |
+| Invoice and settlement | A single invoice action and explanatory empty state exist. Show the commercial nature, amounts, state and link to the one canonical payment workflow. Distinguish partial, paid, reversed, failed and unavailable states; no fiscal issuance is implied. An issued unpaid document offers "Cancel sale"/"Cancel purchase" in its details through a native confirmation dialog with a mandatory reason (#374); the cancelled document and its linked obligation are labelled "Cancelled (commercial)" in the worklists and details, explicitly not a fiscal cancellation, with no refund, reversal, journal entry or fiscal transmission, and localized errors for stale, paid or evidenced documents. Cancelled obligations are listed by the obligations worklist ("A pagar e receber", status "Cancelled obligations"); the Movimentações feed lists only open and partial obligations, so cancelled documents are intentionally absent there. | P1 |
 | Migration | An offline neutral bundle is not a destination import. The catalog step of the migration screen validates the file (`/preview`), builds the read-only mapping plan (`/mapping-plan`) with an optional authorized destination company and UTC cutoff, and shows source profile, destination, cutoff, per-record mapping state, preserve-only fields and unsupported/unavailable resources (never as zero; unknown counts read "Unknown"). Applying requires the explicit confirmation and exactly this plan; it runs in resumable bounded batches (`planHash`, `offset`) and shows the per-record result. A 409 or any change of file, destination, cutoff or workspace clears the confirmation, plan and earlier results. After completion, native buttons open the imported companies, accounts, contacts and categories; a successful catalog import is not proof of financial-history equivalence. Movements and transfers keep their existing preview/confirm flow. | P1 |
 | Reports | Mobile model list is usable but there is a long transition between model, period, saved configuration and result. Keep account/period context, identify the authoritative posted basis, distinguish empty result, load failure and unavailable report. | P2 |
 | Workspace and delegation | Separate environment, book and role. Membership, policy, invitations and book creation can make a dense mobile page; disclose sections progressively. Some icon-only controls require explicit accessible names. | P1 |

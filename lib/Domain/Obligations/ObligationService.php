@@ -594,6 +594,52 @@ final class ObligationService {
         return $obligationId;
     }
 
+    /**
+     * Cancel the open, unpaid obligation linked to a commercially cancelled
+     * document. InvoiceService owns the transaction and cancels the document in
+     * the same one. Nothing is settled, reversed, posted or deleted: only the
+     * status and version change, through a compare-and-swap that also pins
+     * paid_minor to zero, and an obligation audit row is written.
+     *
+     * @return array{obligationId:int,version:int}
+     */
+    public function cancelForInvoice(int $spaceId, int $invoiceId, int $invoiceTotalMinor): array {
+        $this->finance->requireModuleCapability($spaceId, 'librefinance_invoicing', 'invoice.manage');
+        $obligationId = $this->linkedObligationId($spaceId, $invoiceId);
+        if ($obligationId === null) {
+            throw new DomainException('invoice_obligation_unlinked');
+        }
+        $obligation = $this->find($spaceId, $obligationId);
+        if ($obligation === null || $obligation['status'] !== 'open'
+            || (int)$obligation['paid_minor'] !== 0
+            || (int)$obligation['amount_minor'] !== $invoiceTotalMinor) {
+            throw new DomainException('invoice_obligation_mismatch');
+        }
+        $q = $this->db->getQueryBuilder();
+        $q->select($q->func()->count('*'))->from('lfob_settlements')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('obligation_id', $q->createNamedParameter($obligationId, IQueryBuilder::PARAM_INT)));
+        if ((int)$q->executeQuery()->fetchOne() > 0) {
+            throw new DomainException('invoice_has_dependents');
+        }
+        $version = (int)$obligation['version'];
+        $q = $this->db->getQueryBuilder();
+        $changed = $q->update('lfob_obligations')
+            ->set('status', $q->createNamedParameter('cancelled'))
+            ->set('version', $q->createNamedParameter($version + 1, IQueryBuilder::PARAM_INT))
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('id', $q->createNamedParameter($obligationId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('status', $q->createNamedParameter('open')))
+            ->andWhere($q->expr()->eq('paid_minor', $q->createNamedParameter(0, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('version', $q->createNamedParameter($version, IQueryBuilder::PARAM_INT)))
+            ->executeStatement();
+        if ($changed !== 1) {
+            throw new DomainException('invoice_obligation_mismatch');
+        }
+        $this->audit($spaceId, $obligationId, 'obligation.invoice_cancelled');
+        return ['obligationId' => $obligationId, 'version' => $version + 1];
+    }
+
     /** Read-only one-to-one relationship for a visible commercial invoice. */
     public function linkedObligationId(int $spaceId, int $invoiceId): ?int {
         $this->finance->requireModuleCapability($spaceId, 'librefinance_invoicing', 'invoice.read');

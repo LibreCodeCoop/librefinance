@@ -6193,6 +6193,63 @@
                     }
                 }
             },
+            "InvoiceCancelled": {
+                "type": "object",
+                "required": [
+                    "id",
+                    "number",
+                    "kind",
+                    "status",
+                    "version",
+                    "obligationId",
+                    "obligationStatus",
+                    "obligationVersion",
+                    "reason",
+                    "fiscalCancellation"
+                ],
+                "properties": {
+                    "id": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "number": {
+                        "type": "string"
+                    },
+                    "kind": {
+                        "type": "string"
+                    },
+                    "status": {
+                        "type": "string",
+                        "enum": [
+                            "cancelled"
+                        ]
+                    },
+                    "version": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "obligationId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "obligationStatus": {
+                        "type": "string",
+                        "enum": [
+                            "cancelled"
+                        ]
+                    },
+                    "obligationVersion": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "reason": {
+                        "type": "string"
+                    },
+                    "fiscalCancellation": {
+                        "type": "boolean"
+                    }
+                }
+            },
             "InvoiceCreated": {
                 "type": "object",
                 "required": [
@@ -6252,7 +6309,8 @@
                     "invoice",
                     "lines",
                     "allocations",
-                    "obligationId"
+                    "obligationId",
+                    "cancellation"
                 ],
                 "properties": {
                     "invoice": {
@@ -6274,6 +6332,31 @@
                         "type": "integer",
                         "format": "int64",
                         "nullable": true
+                    },
+                    "cancellation": {
+                        "type": "object",
+                        "nullable": true,
+                        "required": [
+                            "reason",
+                            "cancelledBy",
+                            "cancelledAt",
+                            "fiscalCancellation"
+                        ],
+                        "properties": {
+                            "reason": {
+                                "type": "string"
+                            },
+                            "cancelledBy": {
+                                "type": "string"
+                            },
+                            "cancelledAt": {
+                                "type": "integer",
+                                "format": "int64"
+                            },
+                            "fiscalCancellation": {
+                                "type": "boolean"
+                            }
+                        }
                     }
                 }
             },
@@ -25769,7 +25852,7 @@
                     {
                         "name": "status",
                         "in": "query",
-                        "description": "Optional status filter: draft, issued, partially_paid, paid or attention; empty for all",
+                        "description": "Optional status filter: draft, issued, partially_paid, paid, cancelled or attention; empty for all",
                         "schema": {
                             "type": "string",
                             "default": ""
@@ -26839,6 +26922,157 @@
                     },
                     "422": {
                         "description": "Invalid expectedVersion",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/invoices/{invoiceId}/cancel": {
+            "post": {
+                "operationId": "invoice-cancel",
+                "summary": "Cancel an issued, unpaid document and its linked obligation with an audited reason (commercial cancellation only; no ledger posting, refund, reversal, deletion or fiscal transmission)",
+                "tags": [
+                    "invoice"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "expectedVersion",
+                                    "reason"
+                                ],
+                                "properties": {
+                                    "expectedVersion": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "description": "Document revision the operator reviewed (required; validated from the raw request)"
+                                    },
+                                    "reason": {
+                                        "type": "string",
+                                        "description": "Cancellation reason, 1 to 500 characters without control characters"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "invoiceId",
+                        "in": "path",
+                        "description": "Issued document identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Document and obligation cancelled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/InvoiceCancelled"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability invoice.manage denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace or document not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "invoice_concurrent_change for a stale revision; invoice_not_cancellable when the document is not an issued unpaid document; invoice_has_dependents when an allocation, settlement, journal claim or historical paid evidence exists; invoice_obligation_unlinked or invoice_obligation_mismatch when the linked obligation is not open and unpaid",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid expectedVersion or cancellation reason",
                         "content": {
                             "application/json": {
                                 "schema": {
