@@ -110,6 +110,10 @@ function queueBatch(entry) {
   if (batch.value.some(item => item.transactionId === entry.transactionId || item.journalId === entry.journalId)) {
     batch.value = batch.value.filter(item => item.transactionId !== entry.transactionId && item.journalId !== entry.journalId)
   }
+  if (batch.value.some(item => item.windowDays !== entry.windowDays)) {
+    reconciliationError.value = t('librefinance', 'All pairs in a batch must be reviewed with the same date window.')
+    return
+  }
   if (batch.value.length >= BATCH_LIMIT) {
     reconciliationError.value = t('librefinance', 'A batch holds at most {max} pairs.', { max: BATCH_LIMIT })
     return
@@ -162,7 +166,7 @@ async function confirmBatch() {
   batchError.value = ''
   try {
     const out = await financeApi('librefinance_banking', space, '/reconciliation-matches/batch', 'POST',
-      { pairs: sent, windowDays: windows.length === 1 ? windows[0] : Math.max(...windows) })
+      { pairs: sent, windowDays: windows[0] })
     // A response for another workspace or an abandoned review is stale.
     if (token !== batchGeneration || space !== Number(activeId.value)) return
     if (out.contractVersion !== 1 || !Array.isArray(out.results)
@@ -179,7 +183,13 @@ async function confirmBatch() {
       await load()
     }
   } catch (e) {
-    if (token === batchGeneration) batchError.value = financeError(e)
+    if (token === batchGeneration) {
+      batchError.value = financeError(e)
+      // Some pairs may have committed before the failure: reload authoritative state.
+      if (space === Number(activeId.value)) {
+        try { await load() } catch { /* the batch error is already shown */ }
+      }
+    }
   } finally {
     if (token === batchGeneration) batchBusy.value = false
   }

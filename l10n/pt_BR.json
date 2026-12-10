@@ -443,6 +443,7 @@
     "Already linked by another reconciliation" : "Já vinculado por outra conciliação",
     "Unsupported reconciliation batch response." : "Resposta de lote de conciliação não suportada.",
     "Reconciled movements: {count}." : "Movimentações conciliadas: {count}.",
+    "All pairs in a batch must be reviewed with the same date window." : "Todos os pares de um lote devem ser revisados com a mesma janela de datas.",
     "Review batch ({count})" : "Revisar lote ({count})",
     "Confirm reconciliation batch" : "Confirmar lote de conciliação",
     "Review each pair before confirming. Each pair is confirmed independently; a failed pair stays unchanged. Nothing is posted or paid, and no existing link is released." : "Revise cada par antes de confirmar. Cada par é confirmado de forma independente; um par com falha permanece inalterado. Nada é lançado ou pago, e nenhum vínculo existente é liberado.",

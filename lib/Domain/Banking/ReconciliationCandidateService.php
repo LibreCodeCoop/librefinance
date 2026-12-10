@@ -45,7 +45,13 @@ final class ReconciliationCandidateService {
         $results = [];
         $summary = ['requested' => count($ordered), 'matched' => 0, 'alreadyMatched' => 0, 'failed' => 0];
         foreach ($ordered as [$transactionId, $journalId]) {
-            $outcome = $this->confirmPair($spaceId, $transactionId, $journalId, $windowDays, $uid);
+            try {
+                $outcome = $this->confirmPair($spaceId, $transactionId, $journalId, $windowDays, $uid);
+            } catch (\Throwable) {
+                // An unexpected error stays isolated to this row; match() has
+                // rolled back its own transaction. A retry re-derives the state.
+                $outcome = 'stale';
+            }
             if ($outcome === 'matched') {
                 $summary['matched']++;
             } elseif ($outcome === 'already_matched_by_this_request') {
@@ -134,7 +140,7 @@ final class ReconciliationCandidateService {
                 return 'wrong_currency';
             }
             if ($this->journalClaimed($spaceId, $journalId)) {
-                return 'competing_claim';
+                return $this->claimOutcome($spaceId, $transactionId, $journalId, $uid);
             }
             $page = $this->candidates($spaceId, $transactionId, $windowDays);
             if ($page['candidateStatus'] === 'no_candidate') {
@@ -157,7 +163,7 @@ final class ReconciliationCandidateService {
     private function failure(string $code, int $spaceId, int $transactionId, int $journalId, string $uid): string {
         return match ($code) {
             'bank_transaction_matched' => $this->settled($spaceId, $transactionId, $journalId, $uid),
-            'journal_already_matched', 'journal_already_claimed' => 'competing_claim',
+            'journal_already_matched', 'journal_already_claimed' => $this->claimOutcome($spaceId, $transactionId, $journalId, $uid),
             'fiscal_period_closed' => 'closed_period',
             'journal_not_available' => 'reversed',
             'permission_denied', 'module_disabled', 'authentication_required' => 'denied',
@@ -193,6 +199,13 @@ final class ReconciliationCandidateService {
             ->andWhere($c->expr()->eq('reference', $c->createNamedParameter(self::CLAIM_PREFIX . $transactionId)));
         $by = $c->executeQuery()->fetchOne();
         return $by !== false && (string)$by === $uid ? 'already_matched_by_this_request' : 'competing_claim';
+    }
+
+    /** A claim exists: an exact replay by this actor is not a competing claim. */
+    private function claimOutcome(int $spaceId, int $transactionId, int $journalId, string $uid): string {
+        return $this->settled($spaceId, $transactionId, $journalId, $uid) === 'already_matched_by_this_request'
+            ? 'already_matched_by_this_request'
+            : 'competing_claim';
     }
 
     private function journalClaimed(int $spaceId, int $journalId): bool {
