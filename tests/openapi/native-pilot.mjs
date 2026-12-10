@@ -1567,7 +1567,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       || recurrenceLifecyclePath(path.replace(/^\/index\.php/, ''))).flatMap(([path, item]) =>
     methods.filter(method => item[method]).map(method =>
       [method.toUpperCase() + ' ' + path.replace(/^\/index\.php/, ''), item[method]])))
-  assert.equal(routes.length, 29)
+  assert.equal(routes.length, 30)
   assert.deepEqual([...operations.keys()].sort(), routes.map(keyOf).sort())
 
   // [success status, other statuses, required response fields,
@@ -1594,7 +1594,10 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     'librefinance.invoice.recordoriginidentity': ['201', write, ['replayed', 'identity'],
       [['spaceId', true], ['invoiceId', true]],
       [['sourceNamespace', true], ['sourceCompany', true], ['resource', true], ['sourceRecordId', true]]],
-    'librefinance.invoice.show': ['200', write, ['invoice', 'lines', 'allocations', 'obligationId'],
+    'librefinance.invoice.cancel': ['200', write,
+      ['id', 'number', 'kind', 'status', 'version', 'obligationId', 'obligationStatus', 'obligationVersion', 'reason', 'fiscalCancellation'],
+      [['spaceId', true], ['invoiceId', true]], [['expectedVersion', true], ['reason', true]]],
+    'librefinance.invoice.show': ['200', write, ['invoice', 'lines', 'allocations', 'obligationId', 'cancellation'],
       [['spaceId', true], ['invoiceId', true]], null],
     'librefinance.invoice.create': ['201', write,
       ['id', 'number', 'status', 'currency', 'country', 'region', 'subtotalMinor', 'taxMinor', 'withheldMinor', 'totalMinor'],
@@ -1718,6 +1721,19 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     const { $ref, ...siblings } = schema
     return resolve({ ...target, ...siblings })
   }
+  // InvoiceDetail.cancellation is null for draft and issued documents: it must be a
+  // directly typed nullable object, not a nullable allOf wrapper.
+  {
+    const showRoute = routes.find(route => route.route === 'librefinance.invoice.show')
+    const detail = resolve(operations.get(keyOf(showRoute)).responses['200'].content['application/json'].schema)
+    const cancellation = resolve(detail.properties.cancellation)
+    assert.equal(cancellation.type, 'object', 'invoice detail cancellation is a typed object')
+    assert.equal(cancellation.nullable, true, 'invoice detail cancellation accepts null')
+    assert(!cancellation.allOf, 'invoice detail cancellation is not a nullable allOf wrapper')
+    for (const field of ['reason', 'cancelledBy', 'cancelledAt', 'fiscalCancellation']) {
+      assert(cancellation.properties[field], 'invoice detail cancellation ' + field)
+    }
+  }
   const accepts = (raw, value) => {
     const schema = resolve(raw)
     // OpenAPI 3.0.3 semantics: null is accepted only when `nullable: true` is set
@@ -1822,6 +1838,20 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   assert.equal(schemaOf(base + 'obligations/{obligationId}').properties.obligation.properties.amount_minor.type, 'integer')
   assert.equal(schemaOf(post + 'invoices/{invoiceId}/allocations', '201').properties.paidMinor.type, 'integer')
   assert.equal(schemaOf(post + 'invoices/{invoiceId}/issue').properties.isFiscalDocument.type, 'boolean')
+  // Commercial cancellation contract. A spec generated before the typed route
+  // existed must fail here with an explicit stale-spec message, never pass.
+  const cancelOperation = operations.get(post + 'invoices/{invoiceId}/cancel')
+  assert(cancelOperation, 'stale OpenAPI spec: invoices/{invoiceId}/cancel is missing; regenerate it with the official nextcloud/openapi-extractor')
+  assert(cancelOperation.responses['200'] && !cancelOperation.responses['201'], 'cancel answers 200')
+  for (const code of ['401', '403', '404', '409', '422']) {
+    assert(cancelOperation.responses[code], 'cancel documents ' + code)
+  }
+  const cancelled = schemaOf(post + 'invoices/{invoiceId}/cancel')
+  assert.equal(cancelled.properties.fiscalCancellation.type, 'boolean')
+  assert.equal(cancelled.properties.status.enum?.[0] ?? cancelled.properties.status.const, 'cancelled')
+  assert.equal(cancelled.properties.obligationStatus.enum?.[0] ?? cancelled.properties.obligationStatus.const, 'cancelled')
+  assert.equal(cancelled.properties.version.type, 'integer')
+  assert.equal(cancelled.properties.reason.type, 'string')
   const nextAfterId = schemaOf(base + 'invoice-duplicate-candidates').properties.nextAfterId
   // An empty page returns `nextAfterId: null`. In OpenAPI 3.0.3 the schema must accept
   // null through `nullable: true` beside an explicit `type`, accept an id, and reject

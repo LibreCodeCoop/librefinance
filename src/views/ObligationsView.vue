@@ -434,7 +434,9 @@ onBeforeUnmount(()=>{++generation;++focusedSequence;if(searchTimer)clearTimeout(
                   ?t('librefinance', 'Settled by movement and administrative settlement')
                   : row.ledgerPaidMinor>0
                     ?t('librefinance', 'Settled by journal entry'):t('librefinance', 'Settled administratively'),
-                cancelled:t('librefinance', 'Cancelled obligation')
+                cancelled:row.linkedInvoiceId
+                  ?t('librefinance', 'Cancelled with its document (commercial)')
+                  :t('librefinance', 'Cancelled obligation')
               }[row.status]||row.status)}}</span></td>
             <td v-if="writable" class="lf-row-actions">
               <NcButton v-if="['open','partial'].includes(row.status)&&!row.linkedInvoiceId"
