@@ -395,6 +395,35 @@ try {
 }
 $t->record('a non-member cannot trigger a synchronization', $denied, 'trigger denied');
 
+// Retry after a committed batch whose checkpoint write was lost: provider order is irrelevant.
+$rewindTo = static function (int $to) use ($db, $ids, $cid2): void {
+    $r = $db->getQueryBuilder();
+    $r->update('lfb_sync_checkpoints')->set('window_end', $r->createNamedParameter($to, $ids))
+        ->where($r->expr()->eq('connection_id', $r->createNamedParameter($cid2, $ids)))->executeStatement();
+};
+$ordStart = $limitNow() - $day;
+$rewindTo($ordStart);
+$entA = $entry('ordA', $ordStart, 1111, 'Order A');
+$entB = $entry('ordB', $ordStart, -2222, 'Order B');
+$feed = [$entA, $entB];
+$ordFirst = $sync->run($spId, $cid2);
+$t->record('control: a committed batch [A,B] completes with two created rows',
+    $ordFirst['status'] === 'completed' && $ordFirst['created'] === 2, 'order first', $ordFirst);
+$rewindTo($ordStart);
+$feed = [$entB, $entA];
+$ordTx = $txCount($spId);
+$ordReplay = $sync->run($spId, $cid2);
+$t->record('the same entries in another order are an idempotent replay and the checkpoint advances',
+    $ordReplay['status'] === 'completed' && $ordReplay['created'] === 0 && $ordReplay['skipped'] === 2
+    && $txCount($spId) === $ordTx && $svc->status($spId, $cid2)['windowEnd'] === $limitNow(), 'order replay', $ordReplay);
+$rewindTo($ordStart);
+$feed = [$entA, $entry('ordB', $ordStart, -2223, 'Order B')];
+$expect('altered content of a known entry still conflicts', static fn() => $sync->run($spId, $cid2), 'sync_evidence_conflict');
+$t->record('the conflicting retry kept the checkpoint and evidence',
+    $svc->status($spId, $cid2)['windowEnd'] === $ordStart && $txCount($spId) === $ordTx, 'order conflict');
+$rewindTo($limitNow());
+$feed = [];
+
 // Disabled and revoked connections are rejected before any write; records are preserved.
 $feed = [$entry('late', $limitNow() - $day, 100, 'Late entry')];
 $txKept = $txCount($spId);
@@ -410,4 +439,21 @@ $conns->revoke($spId, $cid2, (int)$pausedConn['version']);
 $expect('a revoked connection cannot synchronize', static fn() => $sync->run($spId, $cid2), 'sync_connection_inactive');
 $t->record('revocation preserves staged evidence and the checkpoint',
     $txCount($spId) === $txKept && $svc->status($spId, $cid2) === $statusKept, 'revoked');
+
+// An unfinished initial window is fixed once: a retry after UTC midnight covers the same range.
+$conn3 = $conns->create($spId, $bank, $provider, 'BRL', $ref($spId, $bank));
+$cid3 = (int)$conn3['id'];
+$firstStart = $limitNow() - BankSynchronizationService::DEFAULT_HISTORY_DAYS * $day;
+$feed = static function (): iterable {
+    throw new \DomainException('sync_provider_unavailable');
+};
+$expect('the first initial fetch fails', static fn() => $sync->run($spId, $cid3), 'sync_provider_unavailable');
+$t->record('a failed initial window leaves no completed checkpoint',
+    $svc->status($spId, $cid3)['windowEnd'] === null, 'initial failed');
+$clock->offset += $day;
+$feed = [];
+$initRetry = $sync->run($spId, $cid3);
+$t->record('the retry after midnight reuses the original initial window start',
+    $initRetry['status'] === 'completed' && $initRetry['windowStart'] === $firstStart
+    && $firstStart !== $limitNow() - BankSynchronizationService::DEFAULT_HISTORY_DAYS * $day, 'initial retry', $initRetry);
 $t->finish();

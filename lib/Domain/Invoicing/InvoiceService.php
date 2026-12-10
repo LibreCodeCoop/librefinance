@@ -346,6 +346,11 @@ final class InvoiceService {
         $cast['custom_fields']=$this->customFields->valuesForEntities($spaceId,
             $cast['kind'],[$invoiceId])[$invoiceId]??[];
         $cast['origin']=$this->origins->originFor($spaceId,[$invoiceId])[$invoiceId];
+        // Historical evidence is reported apart from recorded settlements; the
+        // remaining payable balance is total - evidence - allocations.
+        $historical=$this->historicalPaid($spaceId,$invoiceId);
+        $cast['historical_paid_minor']=$historical;
+        $cast['remaining_minor']=max(0,(int)$cast['total_minor']-$historical-(int)$cast['paid_minor']);
         return ['invoice'=>$cast,'lines'=>$lines,'allocations'=>$allocations,
             'obligationId'=>$this->obligations->linkedObligationId($spaceId,$invoiceId)];
     }
@@ -631,6 +636,22 @@ final class InvoiceService {
         if($dueOn<$issueOn){throw new DomainException('invalid_invoice_period');}
         if($contactId<=0){throw new DomainException('contact_required');}
         $this->finance->requireActiveContact($spaceId,self::MODULE,$contactId);
+        ['details'=>$details,'totals'=>$totals]=$this->calculateLines($spaceId,$issueOn,$lines,$country,$region);
+        $currency=$this->finance->currency($spaceId,self::MODULE);
+        $custom=$this->customFields->validateValues($spaceId,$customFields,$isNew,$entityId,$kind);
+        return ['country'=>$country,'region'=>$region,'details'=>$details,'totals'=>$totals,
+            'currency'=>$currency,'custom'=>$custom];
+    }
+
+    /**
+     * Native exact line, tax-snapshot and total calculation shared by draft
+     * validation and the read-only historical-bill preview; performs no writes.
+     *
+     * @param list<array<string,mixed>> $lines
+     * @return array{details:list<array<string,mixed>>,totals:array<string,int>}
+     */
+    private function calculateLines(int $spaceId,string $issueOn,array $lines,string $country,
+        ?string $region):array {
         if(count($lines)<1 || count($lines)>20){throw new DomainException('invalid_invoice_lines');}
         $details=[];$totals=['baseMinor'=>0,'taxMinor'=>0,'withheldMinor'=>0,'totalMinor'=>0];
         foreach($lines as $index=>$line){
@@ -680,10 +701,84 @@ final class InvoiceService {
             ];
         }
         if($totals['totalMinor']<=0){throw new DomainException('invalid_invoice_total');}
-        $currency=$this->finance->currency($spaceId,self::MODULE);
-        $custom=$this->customFields->validateValues($spaceId,$customFields,$isNew,$entityId,$kind);
-        return ['country'=>$country,'region'=>$region,'details'=>$details,'totals'=>$totals,
-            'currency'=>$currency,'custom'=>$custom];
+        return ['details'=>$details,'totals'=>$totals];
+    }
+
+    /**
+     * Read-only exact totals of historical bill lines through the native tax
+     * calculator, so an import preview compares source amounts to the amounts
+     * the core will actually store. Writes nothing.
+     *
+     * @param list<array<string,mixed>> $lines
+     * @return array{baseMinor:int,taxMinor:int,withheldMinor:int,totalMinor:int}
+     */
+    public function previewTotals(int $spaceId,string $issueOn,array $lines,string $country,
+        ?string $region=null):array {
+        $this->finance->requireModuleCapability($spaceId, self::MODULE, 'invoice.read');
+        $country=strtoupper(trim($country));
+        $region=$region!==null && trim($region)!==''?strtoupper(trim($region)):null;
+        if(!preg_match('/^[A-Z]{2}$/',$country)
+            ||($region!==null && !preg_match('/^[A-Z0-9-]{1,32}$/',$region))){
+            throw new DomainException('invalid_invoice_jurisdiction');
+        }
+        self::date($issueOn);
+        return $this->calculateLines($spaceId,$issueOn,$lines,$country,$region)['totals'];
+    }
+
+    /**
+     * Apply one neutral historical purchase bill: a draft through the native
+     * create path, its durable origin identity, the commercial issue (never a
+     * fiscal document) that builds the payable, and the original-status
+     * evidence, all in ONE transaction. The payable carries only the evidenced
+     * outstanding amount; the historical paid amount is evidence, never a
+     * settlement. No payment, allocation or journal is created. Exact source
+     * totals must equal the native calculation or nothing is written.
+     *
+     * @param list<array<string,mixed>> $lines
+     * @param array{subtotalMinor:?int,taxMinor:?int,totalMinor:int} $expected
+     * @return array<string,mixed>
+     */
+    public function importHistoricalBill(int $spaceId,string $number,int $contactId,
+        string $issueOn,string $dueOn,array $lines,string $country,?string $region,
+        string $sourceNamespace,string $sourceCompany,string $sourceRecordId,
+        string $sourceStatus,?string $sourceReference,array $expected,int $paidMinor):array {
+        $this->finance->requireModuleCapability($spaceId, self::MODULE, 'invoice.manage');
+        $totalMinor=(int)$expected['totalMinor'];
+        if($paidMinor<0 || $paidMinor>=$totalMinor
+            || !in_array($sourceStatus,['open','partial'],true)
+            || ($sourceStatus==='open')!==($paidMinor===0)){
+            throw new DomainException('import_bill_status_review');
+        }
+        $this->db->beginTransaction();
+        try{
+            $draft=$this->create($spaceId,$number,'bill',$contactId,$issueOn,$dueOn,
+                $lines,$country,$region);
+            if($draft['totalMinor']!==$totalMinor
+                ||($expected['subtotalMinor']!==null && $draft['subtotalMinor']!==$expected['subtotalMinor'])
+                ||($expected['taxMinor']!==null && $draft['taxMinor']!==$expected['taxMinor'])){
+                throw new DomainException('import_bill_total_mismatch');
+            }
+            $invoiceId=(int)$draft['id'];
+            $this->origins->record($spaceId,$invoiceId,$sourceNamespace,$sourceCompany,
+                'bill',$sourceRecordId);
+            $outstanding=$totalMinor-$paidMinor;
+            $this->issue($spaceId,$invoiceId,null,$paidMinor>0?$outstanding:null);
+            $obligationId=$this->obligations->linkedObligationId($spaceId,$invoiceId);
+            if($obligationId===null){throw new DomainException('invoice_obligation_unlinked');}
+            $this->insert('lfi_bill_origins',[
+                'space_id'=>$spaceId,'invoice_id'=>$invoiceId,'obligation_id'=>$obligationId,
+                'source_status'=>$sourceStatus,'source_reference'=>$sourceReference,
+                'source_total_minor'=>$totalMinor,'source_paid_minor'=>$paidMinor,
+                'outstanding_minor'=>$outstanding,'created_by'=>$this->uid(),
+                'created_at'=>time(),
+            ]);
+            $this->audit($spaceId,$invoiceId,'invoice.historical_bill_imported');
+            $this->commitTransaction();
+            return ['id'=>$invoiceId,'obligationId'=>$obligationId,'totalMinor'=>$totalMinor,
+                'paidEvidenceMinor'=>$paidMinor,'outstandingMinor'=>$outstanding];
+        }catch(\Throwable $e){
+            throw $this->abortTransaction($e);
+        }
     }
 
     /**
@@ -691,7 +786,8 @@ final class InvoiceService {
      * revision the approver reviewed; a correction committed since then is
      * rejected as a concurrent change. Omitting it keeps the legacy behavior.
      */
-    public function issue(int $spaceId,int $invoiceId,?int $expectedVersion=null):array {
+    public function issue(int $spaceId,int $invoiceId,?int $expectedVersion=null,
+        ?int $historicalOutstandingMinor=null):array {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'invoice.issue');
         $this->db->beginTransaction();
         try{
@@ -708,7 +804,7 @@ final class InvoiceService {
             if(!$changed){throw new DomainException('invoice_concurrent_change');}
             // The commercial document and its payable/receivable become
             // visible together, or neither becomes visible after a rollback.
-            $this->obligations->linkIssuedInvoice($spaceId,$invoiceId,$inv);
+            $this->obligations->linkIssuedInvoice($spaceId,$invoiceId,$inv,$historicalOutstandingMinor);
             $this->audit($spaceId,$invoiceId,'invoice.issued');
             $this->commitTransaction();
             return ['id'=>$invoiceId,'status'=>'issued','isFiscalDocument'=>false];
@@ -730,7 +826,11 @@ final class InvoiceService {
                 throw new DomainException('invoice_not_issued');
             }
             $amount=(int)$inv['paid_minor']+$amountMinor;
-            if($amount>(int)$inv['total_minor']){throw new DomainException('invoice_overpayment');}
+            // An imported historical partial bill is payable only for its
+            // evidenced outstanding amount (total minus historical paid evidence);
+            // that evidence is never a settlement and is never paid twice.
+            $payableTotal=(int)$inv['total_minor']-$this->historicalPaid($spaceId,$invoiceId);
+            if($amount>$payableTotal){throw new DomainException('invoice_overpayment');}
             $signed=$inv['kind']==='invoice'?$amountMinor:-$amountMinor;
             // Lock order shared with posting: covering period first, then the
             // bank account, then the journal and claim rows.
@@ -759,7 +859,7 @@ final class InvoiceService {
             // Capture the allocation ID immediately after its INSERT: a later
             // UPDATE resets the connection's last insert ID on MySQL/MariaDB.
             $allocationId=(int)$this->db->lastInsertId('*PREFIX*lfi_allocations');
-            $newStatus=$amount===(int)$inv['total_minor']?'paid':'partially_paid';
+            $newStatus=$amount===$payableTotal?'paid':'partially_paid';
             $q=$this->db->getQueryBuilder();
             $updated=$q->update('lfi_invoices')
                 ->set('paid_minor',$q->createNamedParameter($amount,IQueryBuilder::PARAM_INT))
@@ -774,7 +874,8 @@ final class InvoiceService {
             // financial projections change in the same database transaction.
             $this->obligations->recordInvoiceAllocation(
                 $spaceId,$invoiceId,$journalId,$amountMinor,
-                (int)$inv['paid_minor'],(int)$inv['total_minor']);
+                (int)$inv['paid_minor']+((int)$inv['total_minor']-$payableTotal),
+                (int)$inv['total_minor']);
             $this->audit($spaceId,$invoiceId,'invoice.allocation_linked');
             $this->db->commit();
             return ['id'=>$allocationId,'invoiceId'=>$invoiceId,'status'=>$newStatus,
@@ -787,6 +888,16 @@ final class InvoiceService {
             }
             throw $e;
         }
+    }
+
+    /** Historical paid evidence of an imported bill (0 when none); never a settlement. */
+    private function historicalPaid(int $spaceId,int $invoiceId):int {
+        $q=$this->db->getQueryBuilder();
+        $q->select('source_paid_minor')->from('lfi_bill_origins')
+            ->where($q->expr()->eq('space_id',$q->createNamedParameter($spaceId,IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('invoice_id',$q->createNamedParameter($invoiceId,IQueryBuilder::PARAM_INT)));
+        $paid=$q->executeQuery()->fetchOne();
+        return $paid===false?0:(int)$paid;
     }
 
     private function changeStatus(int $spaceId,int $invoiceId,int $version,

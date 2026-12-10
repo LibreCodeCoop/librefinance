@@ -194,6 +194,7 @@ final class BankSyncCheckpointService {
                 ->set('last_attempt_at', $q->createNamedParameter($now, IQueryBuilder::PARAM_INT))
                 ->set('last_success_at', $q->createNamedParameter($now, IQueryBuilder::PARAM_INT))
                 ->set('staged_count', $q->createNamedParameter($stagedCount ?? 0, IQueryBuilder::PARAM_INT))
+                ->set('pending_start', $q->createNamedParameter(null, IQueryBuilder::PARAM_NULL))
                 ->where($this->key($q, $spaceId, $connectionId))
                 ->andWhere($q->expr()->eq('revision', $q->createNamedParameter($revision, IQueryBuilder::PARAM_INT)))
                 ->andWhere($q->expr()->eq('lease_holder', $q->createNamedParameter($holder)))
@@ -220,6 +221,33 @@ final class BankSyncCheckpointService {
         $this->connections->requireExecutionContext($spaceId, $connectionId);
         $row = $this->row($spaceId, $connectionId);
         return $row['window_end'] === null ? null : (int)$row['window_end'];
+    }
+
+    /**
+     * Fix the start of the initial window once (first writer wins, under the
+     * current lease) and return the stored value, so a retry after an
+     * interrupted or failed first run covers the same range. Completed
+     * checkpoint progress is never touched.
+     */
+    public function claimInitialStart(int $spaceId, int $connectionId, string $holder, int $fence,
+        int $candidate): int {
+        self::validateHolder($holder);
+        $now = $this->clock->getTime();
+        $q = $this->db->getQueryBuilder();
+        $q->update('lfb_sync_checkpoints')
+            ->set('pending_start', $q->createNamedParameter($candidate, IQueryBuilder::PARAM_INT))
+            ->where($this->key($q, $spaceId, $connectionId))
+            ->andWhere($q->expr()->isNull('pending_start'))
+            ->andWhere($q->expr()->isNull('window_end'))
+            ->andWhere($q->expr()->eq('lease_holder', $q->createNamedParameter($holder)))
+            ->andWhere($q->expr()->eq('fence', $q->createNamedParameter($fence, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->gt('lease_expires_at', $q->createNamedParameter($now, IQueryBuilder::PARAM_INT)));
+        $q->executeStatement();
+        $row = $this->row($spaceId, $connectionId);
+        if ($row['lease_holder'] !== $holder || (int)$row['fence'] !== $fence) {
+            throw new DomainException('sync_lease_stale');
+        }
+        return ($row['pending_start'] ?? null) === null ? $candidate : (int)$row['pending_start'];
     }
 
     /** Pure rule: a failure code is a short lowercase identifier, never free text. */

@@ -74,6 +74,16 @@ services; unknown validity, classification or rate precision is `unavailable`
 until the operator completes it, and the coverage report lists
 `unsupportedSourceFields` ([item/tax tests](../tests/integration/domains/import.php),
 [normalization](../tests/php/Unit/Service/ImportServiceTest.php)).
+Historical purchase bills (`bills`) are applied only in confirmed, bounded,
+plan-bound batches through the native invoicing and obligation services: open
+and partial bills with consistent evidence keep exact totals, their origin
+identity, original status evidence and a payable for the evidenced outstanding
+amount only; paid, unknown, missing or contradictory evidence stays in review.
+No payment, settlement, historical journal entry or fiscal document is created
+([integration](../tests/integration/domains/import.php),
+[normalization](../tests/php/Unit/Service/ImportServiceTest.php),
+[upgrade](../tests/ci/upgrade-saas-snapshot.php),
+[browser](../tests/e2e/neutral-migration.spec.mjs)).
 A catalog migration does not prove financial-history equivalence, and
 matching counts do not demonstrate full parity. The browser journey is covered
 by `tests/e2e/neutral-migration.spec.mjs` with synthetic bundles; it verifies

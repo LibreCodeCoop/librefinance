@@ -289,7 +289,16 @@ e contas líquidas — e, opcionalmente, `items` (SKU, unidade, ativo, preços d
 venda/compra em unidades menores exatas, moeda e escala) e `taxRules`
 (identidade, tipo, taxa em bps, inclusão/retenção e vigência evidenciada) — devolve, por registro, `state` (`mapped`, `create_candidate`,
 `conflict`, `missing_relation`, `unavailable`), `reasons`, `contentHash`,
-`destinationId` e `preserveOnly` (saldos de origem são só snapshot). A
+`destinationId` e `preserveOnly` (saldos de origem são só snapshot). A lista
+opcional `bills` (faturas de compra históricas: fornecedor e regras fiscais já
+mapeados, datas, referência, linhas com desconto e impostos, valores exatos em
+unidades menores e `status`/`paidMinor`) aplica-se somente em lote confirmado,
+limitado e vinculado ao plano; cada registro `bill` traz `unmappedFields`.
+`open` e `partial` com evidência consistente criam documento comercial emitido
+(nunca fiscal) e conta a pagar apenas pelo valor em aberto comprovado; `paid`,
+status desconhecido, evidência ausente ou contraditória e totais divergentes
+ficam em revisão (`unavailable`/`conflict`), sem pagamento, baixa ou lançamento
+inferido. A
 identidade vem apenas do mapeamento durável (sistema, empresa de origem, tipo e
 ID de origem), nunca de rótulo, código ou ID numérico coincidente. Recursos
 fora do planejador aparecem em `unavailableResources`; nada é omitido em

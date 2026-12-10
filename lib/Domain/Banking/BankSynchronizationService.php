@@ -119,8 +119,15 @@ final class BankSynchronizationService {
         $lease = $this->checkpoints->acquire($spaceId, $connectionId, $holder, self::LEASE_TTL);
         $fence = (int)$lease['fence'];
         try {
-            $plan = self::plan($this->checkpoints->resumePoint($spaceId, $connectionId),
-                $this->clock->getTime(), $historyDays);
+            $now = $this->clock->getTime();
+            $stored = $this->checkpoints->resumePoint($spaceId, $connectionId);
+            if ($stored === null) {
+                // Initial window: fixed once before the fetch and reused until it completes.
+                $first = self::plan(null, $now, $historyDays);
+                $stored = $this->checkpoints->claimInitialStart($spaceId, $connectionId, $holder, $fence,
+                    (int)$first['start']);
+            }
+            $plan = self::plan($stored, $now, $historyDays);
             if ($plan === null) {
                 return ['status' => 'up_to_date', 'windowStart' => null, 'windowEnd' => null,
                     'entries' => 0, 'created' => 0, 'skipped' => 0, 'hasMore' => false];
@@ -193,6 +200,10 @@ final class BankSynchronizationService {
             }
             $entries[] = $entry;
         }
+        // Canonical order: a retry returning the same entries in another order
+        // is an idempotent replay, while changed content still conflicts.
+        usort($entries, static fn(BankStatementEntry $a, BankStatementEntry $b): int
+            => strcmp($a->externalId, $b->externalId));
         return $entries;
     }
 }
