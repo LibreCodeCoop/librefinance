@@ -18,7 +18,7 @@ use OCP\Migration\SimpleMigrationStep;
  * connections keep NULL (legacy, no binding); no row is read, rewritten or
  * deleted. Idempotent: a repeated run finds the column and changes nothing.
  */
-final class Version003900Date20261210193752 extends SimpleMigrationStep {
+final class Version003900Date20261210203226 extends SimpleMigrationStep {
     public function changeSchema(IOutput $output, Closure $schemaClosure, array $options): ?ISchemaWrapper {
         $schema = $schemaClosure();
         if (!$schema->hasTable('lfb_connections')) {

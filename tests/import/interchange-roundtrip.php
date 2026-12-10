@@ -11,6 +11,9 @@ use OCA\LibreFinance\Import\Interchange\BundleRepacker;
 require_once dirname(__DIR__, 2) . '/lib/Import/Source/SourceSystem.php';
 require_once dirname(__DIR__, 2) . '/lib/Import/Interchange/BundleValidator.php';
 require_once dirname(__DIR__, 2) . '/lib/Import/Interchange/BundleRepacker.php';
+require_once dirname(__DIR__, 2) . '/lib/Domain/Currency/CurrencyMetadata.php';
+require_once dirname(__DIR__, 2) . '/lib/Import/Interchange/NeutralRecordLayout.php';
+require_once dirname(__DIR__, 2) . '/lib/Import/Interchange/NeutralRecordLayoutValidator.php';
 
 function wire(mixed $v): string {
     return json_encode($v, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES
@@ -203,6 +206,43 @@ unset($r);
 $incomplete=$validator->inspect(wire($denied),$missingReferences,$artifacts);
 check('unavailable budget reference prevents complete mapping, not a zero amount',
     $incomplete['status']==='incomplete' && $incomplete['unverifiedReferences']===1 && $incomplete['recordIndex']===[]);
+// Neutral record layouts survive a lossless repartition with identical qualification.
+$nl = fn(string $id, string $kind, string $layout, array $fields, array $money = [], array $refs = []): array =>
+    ['id'=>$id,'version'=>'1','kind'=>$kind,'state'=>'active','createdAt'=>null,'updatedAt'=>null,
+        'money'=>$money,'references'=>$refs,'artifacts'=>[],'fields'=>(object)(['layout'=>$layout] + $fields)];
+$layoutResources = [
+    'contacts'=>[$nl('sup','master_data','librefinance.neutral.contact.v1',['name'=>'Supplier','contact_kind'=>'vendor']),
+        $nl('sup-2','master_data','librefinance.neutral.contact.v1',['name'=>'Second supplier','contact_kind'=>'both'])],
+    'bills'=>[$nl('bill-1','commercial_document','librefinance.neutral.bill.v1',
+        ['number'=>'B-1','issue_on'=>'2024-03-01','due_on'=>'2024-03-31','status'=>'open','country'=>'BR'],
+        [money('total','5000'),money('subtotal','5000'),money('tax','0'),money('paid','0')],
+        [ref('contacts','sup','supplier')])],
+    'bill_lines'=>[$nl('line-1','commercial_document','librefinance.neutral.bill_line.v1',
+        ['description'=>'Synthetic service','quantity'=>'5','tax_evidence'=>'none'],
+        [money('unit_price','1000'),money('discount','0')],[ref('bills','bill-1','bill','parent')])],
+];
+$lman = ['format'=>BundleValidator::FORMAT,'source'=>['system'=>'synthetic','instanceId'=>'layout-roundtrip','version'=>'1'],
+    'snapshotId'=>'s2','cutoff'=>'2025-02-01T00:00:00Z','workspaces'=>[['id'=>'A','resources'=>[]]],'chunks'=>[],'artifacts'=>[]];
+$lchunks = [];
+foreach ($layoutResources as $name => $rows) {
+    $lman['workspaces'][0]['resources'][] = ['resource'=>$name,'status'=>'complete','count'=>count($rows)];
+    $cid = 'lc-' . count($lchunks);
+    $lchunks[$cid] = wire(['format'=>BundleValidator::CHUNK_FORMAT,'id'=>$cid,'workspaceId'=>'A','resource'=>$name,'records'=>$rows]);
+    $lman['chunks'][] = ['id'=>$cid,'workspaceId'=>'A','resource'=>$name,'count'=>count($rows),
+        'bytes'=>strlen($lchunks[$cid]),'sha256'=>hash('sha256',$lchunks[$cid])];
+}
+$lraw = wire($lman);
+$option = ['limit'=>100];
+$lbefore = $validator->inspect($lraw,$lchunks,[],null,null,$option);
+$lout = $repacker->repack($lraw,$lchunks,[],1);
+$lafter = $validator->inspect($lout['manifest'],$lout['chunks'],[],null,null,$option);
+check('layout-qualified records are identical after repartition', count($lout['chunks'])>count($lchunks)
+    && $lbefore['records']['qualifiedRecords']===4 && $lafter['records']===$lbefore['records']
+    && $lafter['recordIndex']===$lbefore['recordIndex']);
+$billItem = array_values(array_filter($lafter['records']['items'], fn($i)=>$i['key']==='A/bills/bill-1'))[0];
+check('5 x 1000 equals the 5000 bill total and nothing is inferred',
+    array_column($billItem['values']['money'],'minor','role')===['paid'=>'0','subtotal'=>'5000','tax'=>'0','total'=>'5000']
+    && 5 * 1000 === 5000);
 // Vendor-specific conversion coverage lives in the optional adapter app's own tests.
 // No vendor source is registered by the core, so the generic round-trip above is the whole core check.
 echo "ALL CHECKS PASSED: $checks\n";

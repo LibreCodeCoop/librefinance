@@ -418,7 +418,10 @@ verbatim) ou, para conteúdo binário, o objeto
 `{"encoding":"base64","data":"<base64>"}`, decodificado antes da validação
 (limite de 4 MiB decodificados; excedê-lo ou base64 inválido retorna 422).
 O pacote neutro é validado por
-`BundleValidator`, e `limit` (1 a 100, padrão 50) e `offset`. Responde com um
+`BundleValidator`, e `limit` (1 a 100, padrão 50) e `offset`. (A qualificação
+opcional dos registros pelos layouts neutros, `ImportService::inspectInterchangeRecords`,
+é somente leitura, exige `imports.read` e ainda não tem rota REST; ver
+`MIGRATION-MAPPING-V1.md`.) Responde com um
 plano determinístico e limitado: cada registro recebe uma classificação
 (`standalone_movement`, `document_settlement`, `transfer_leg`, `transfer`,
 `document`, `reconciliation`, `bank_evidence`), `counted` (um evento

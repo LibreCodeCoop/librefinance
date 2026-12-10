@@ -42,10 +42,26 @@ final class BundleValidator {
      *        It is a resumption hint, never evidence in lieu of resupplied bytes.
      * @param ?array<string,mixed> $previous Complete, authorized prior inventory
      *        from the same source instance, for conflict detection only.
+     * @param ?array{limit?:int,offset?:int} $records Opt-in, bounded page of the
+     *        structurally verified records qualified against NeutralRecordLayout.
+     *        Absent (null) leaves the response byte-for-byte unchanged. Exposes no
+     *        artifact bytes, no unvalidated field, no attestation and no apply authority.
      * @return array<string,mixed>
      */
     public function inspect(string $manifestBytes, array $chunks, array $artifacts = [],
-        ?array $checkpoint = null, ?array $previous = null): array {
+        ?array $checkpoint = null, ?array $previous = null, ?array $records = null): array {
+        $page = null;
+        if ($records !== null) {
+            $limit = $records['limit'] ?? 50;
+            $offset = $records['offset'] ?? 0;
+            if (array_diff(array_keys($records), ['limit', 'offset']) !== []
+                || !$this->boundedInt($limit, 1, 100) || !$this->boundedInt($offset, 0, self::MAX_RECORDS)) {
+                $this->fail('invalid_interchange_records_option');
+            }
+            $page = [$limit, $offset];
+        }
+        $collected = [];
+        $incompleteScopes = [];
         $manifest = $this->decode($manifestBytes, self::MAX_MANIFEST);
         if (($manifest->format ?? null) !== self::FORMAT) {
             $this->fail('unsupported_interchange_format');
@@ -157,6 +173,7 @@ final class BundleValidator {
         foreach ($descriptors as $id => $desc) {
             if (!array_key_exists($id, $chunks)) {
                 $missingChunks[] = $desc->id;
+                $incompleteScopes[$desc->workspaceId . '/' . $desc->resource] = true;
                 $order += $desc->count;
                 continue;
             }
@@ -200,6 +217,12 @@ final class BundleValidator {
                 $index[$key]['sha256'] = hash('sha256', $this->encode([
                     $this->sorted($record), $attachmentDigests,
                 ]));
+                if ($page !== null) {
+                    $collected[$key] = ['workspaceId' => $desc->workspaceId, 'resource' => $desc->resource,
+                        'id' => $record->id, 'version' => $record->version, 'state' => $record->state,
+                        'sha256' => $index[$key]['sha256'],
+                        'record' => json_decode($this->encode($record), true, 32, JSON_THROW_ON_ERROR)];
+                }
                 if (count($relations) > 40000) $this->fail('interchange_bundle_limit');
             }
             $verifiedChunks[] = ['id' => $desc->id, 'sha256' => $desc->sha256];
@@ -274,7 +297,7 @@ final class BundleValidator {
                 }
             }
         }
-        return [
+        $result = [
             'format' => self::FORMAT, 'status' => $complete ? 'complete' : 'incomplete',
             'sourceIdentity' => $sourceIdentity, 'sourceVersion' => $source->version,
             'cutoff' => $manifest->cutoff, 'sourceAttested' => false, 'applyAuthorized' => false,
@@ -286,6 +309,28 @@ final class BundleValidator {
                 'verifiedArtifacts' => $verifiedArtifacts, 'missingChunks' => $missingChunks,
                 'missingArtifacts' => $missingArtifacts],
         ];
+        if ($page !== null) {
+            $states = [];
+            foreach ($resources as $w => $byResource) {
+                foreach ($byResource as $name => $r) $states[$w . '/' . $name] = $r['status'];
+            }
+            $qualified = (new NeutralRecordLayoutValidator())->qualify($collected, $states, $incompleteScopes);
+            [$limit, $offset] = $page;
+            $items = array_slice($qualified['items'], $offset, $limit);
+            $total = count($qualified['items']);
+            // Additive and opt-in; hashes, checkpoint and every default field stay as above.
+            $result['records'] = [
+                'layoutVersion' => NeutralRecordLayout::VERSION,
+                'limit' => $limit, 'offset' => $offset, 'total' => $total,
+                'nextOffset' => $offset + $limit < $total ? $offset + $limit : null,
+                'qualifiedRecords' => $qualified['qualified'],
+                'unqualifiedRecords' => $qualified['unqualified'],
+                'items' => $items,
+                'diagnostics' => $qualified['diagnostics'],
+                'sourceAttested' => false, 'applyAuthorized' => false,
+            ];
+        }
+        return $result;
     }
 
     private function record(mixed $r, stdClass $desc, string $cutoff): void {
