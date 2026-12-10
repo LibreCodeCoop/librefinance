@@ -1281,3 +1281,47 @@ test('visual QA: desktop dashboard and native navigation fit a 1280-pixel viewpo
   expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.clientWidth + 2)
   await page.screenshot({ path: '/tmp/librefinance-native-dashboard-1280.png', fullPage: true })
 })
+
+test('native invoice details show an imported receivable balance as evidence, not a payment', async ({ page }) => {
+  test.setTimeout(180_000)
+  await login(page)
+  await makeSpace(page, 'organization')
+  const spaceId = new URL(page.url()).searchParams.get('spaceId')
+  const api = '/index.php/apps/librefinance/api/spaces/' + spaceId
+  const headers = { requesttoken: await page.evaluate(() => OC.requestToken) }
+  const request = async (method, path, code, data) => {
+    const response = await page.request.fetch(api + path, { method, headers,
+      ...(data === undefined ? {} : { data }) })
+    expect(response.status()).toBe(code)
+    return response.json()
+  }
+  const customer = await request('POST', '/contacts', 201, { name: 'Synthetic customer', kind: 'customer' })
+  const invoice = await request('POST', '/invoices', 201, { number: 'HIST-SALE-1', kind: 'invoice',
+    contactId: customer.id, issueOn: '2026-11-20', dueOn: '2026-12-20', country: 'BR',
+    lines: [{ description: 'Synthetic sale', quantity: 1, unitPriceMinor: 20000 }] })
+  await request('POST', '/invoices/' + invoice.id + '/issue', 200, {})
+  // The imported evidence (4000 paid before the import) is served by the native detail contract;
+  // the UI must show the outstanding balance from remaining_minor and never a settlement.
+  await page.route('**/invoices/' + invoice.id, async route => {
+    if (route.request().method() !== 'GET') return route.continue()
+    const response = await route.fetch()
+    const data = await response.json()
+    data.invoice.historical_paid_minor = 4000
+    data.invoice.remaining_minor = 16000
+    await route.fulfill({ response, json: data })
+  })
+  const writes = []
+  page.on('request', r => {
+    if (r.method() !== 'GET' && r.url().includes('/apps/librefinance/api/')) {
+      writes.push(r.method() + ' ' + r.url())
+    }
+  })
+  await page.reload()
+  await goToView(page, 'Faturas')
+  await page.getByRole('row', { name: /HIST-SALE-1/ }).getByRole('button', { name: 'Detalhes' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Detalhes da fatura' })
+  await expect(dialog.locator('.lf-kpi').filter({ hasText: 'Em aberto' })).toContainText('160,00')
+  await expect(dialog.locator('[data-historical-evidence]')).toContainText('40,00')
+  await expect(dialog.locator('[data-historical-evidence]')).toContainText('nenhuma cobrança é enviada')
+  expect(writes).toEqual([])
+})

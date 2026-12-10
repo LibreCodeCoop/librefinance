@@ -553,7 +553,7 @@ final class ObligationService {
         if ($invoiceId < 1 || (int)($invoice['paid_minor'] ?? -1) !== 0
             || (int)($invoice['total_minor'] ?? 0) <= 0
             || !in_array($invoice['kind'] ?? null, ['invoice', 'bill'], true)
-            || ($outstandingMinor !== null && ($outstandingMinor < 1
+            || ($outstandingMinor !== null && ($outstandingMinor < 0
                 || $outstandingMinor > (int)$invoice['total_minor']))) {
             throw new DomainException('invoice_link_invalid');
         }
@@ -574,8 +574,11 @@ final class ObligationService {
             'currency' => (string)$invoice['currency'],
             'issued_on' => (string)$invoice['issue_on'],
             'due_on' => (string)$invoice['due_on'],
-            'status' => ($outstandingMinor === null || $outstandingMinor === (int)$invoice['total_minor'])
-                ? 'open' : 'partial',
+            // Zero evidenced outstanding (historical paid import): settled by
+            // evidence only, with no settlement row, journal or payment.
+            'status' => $outstandingMinor === 0 ? 'settled'
+                : (($outstandingMinor === null || $outstandingMinor === (int)$invoice['total_minor'])
+                    ? 'open' : 'partial'),
             'version' => 0,
             'created_by' => $this->uid(),
             'created_at' => time(),

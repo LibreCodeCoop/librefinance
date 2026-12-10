@@ -3332,4 +3332,277 @@ $t->checkModule('the partial bill is paid and keeps its historical evidence unch
         && (int)$v['invoice']['remaining_minor'] === 0);
 $bwRemaining('the settled open bill shows zero remaining', $bwOpenId, 0, 0);
 
+// Historical SALES invoices: the same evidence contract as bills, with a
+// customer and a receivable. Balances come only from the evidenced outstanding
+// amount; paid evidence stays in review; nothing is settled, journaled or sent.
+$swSpace = $t->check('create workspace for historical sales invoices', $a, 'POST', '/spaces',
+    ['name' => 'Synthetic historical sales', 'kind' => 'organization', 'currency' => 'BRL'], 201);
+$swBase = '/spaces/' . (int)$swSpace['id'];
+$swCo = 'sale-' . $tag;
+$swFixture = static fn(array $extra): array => array_replace([
+    'format' => 'librefinance.normalized.v1',
+    'source' => ['system' => 'generic', 'companyId' => $swCo],
+    'contacts' => [], 'categories' => [],
+], $extra);
+$swCustomer = ['sourceId' => 'customer-1', 'name' => 'Synthetic customer', 'kind' => 'customer',
+    'email' => null, 'taxId' => null];
+$swVat = ['sourceId' => 'vat-1', 'code' => 'SALEVAT' . strtoupper($tag),
+    'label' => 'Synthetic sales VAT', 'country' => 'BR', 'region' => null, 'kind' => 'vat',
+    'rateBps' => 1000, 'inclusive' => false, 'validFrom' => '2020-01-01',
+    'validThrough' => null, 'sourceRef' => 'synthetic-evidence'];
+$swCatalogJson = json_encode($swFixture(['contacts' => [$swCustomer], 'taxRules' => [$swVat]]),
+    JSON_THROW_ON_ERROR);
+$swCatalogPlan = $t->checkModule('catalog plan for customer and tax rule', $a, $app, 'POST',
+    $swBase . '/mapping-plan', ['exportJson' => $swCatalogJson], 200,
+    static fn(array $v): bool => ($v['ready'] ?? null) === true);
+$swCatalogPreview = $t->checkModule('sales catalog preview', $a, $app, 'POST',
+    $swBase . '/preview', ['exportJson' => $swCatalogJson], 200);
+$t->checkModule('sales catalog applies customer and tax rule', $a, $app, 'POST',
+    $swBase . '/import', ['exportJson' => $swCatalogJson,
+        'previewHash' => $swCatalogPreview['previewHash'],
+        'planHash' => $swCatalogPlan['planHash'], 'confirmed' => true], 200,
+    static fn(array $v): bool => $v['created'] === 2 && $v['complete'] === true);
+$swInvoice = static fn(string $id, array $over = []): array => [...[
+    'sourceId' => $id, 'number' => 'HS-' . strtoupper($id) . '-' . $tag,
+    'customerSourceId' => 'customer-1', 'issueOn' => '2024-03-10', 'dueOn' => '2024-04-10',
+    'reference' => 'SO-' . $id, 'currency' => 'BRL', 'currencyScale' => 2, 'status' => 'open',
+    'totalMinor' => 11000, 'subtotalMinor' => 10000, 'taxMinor' => 1000, 'paidMinor' => 0,
+    'country' => 'BR', 'region' => null, 'unmappedFields' => ['attachments'],
+    'lines' => [['sourceId' => $id . '-l1', 'description' => 'Synthetic goods', 'quantity' => 2,
+        'unitPriceMinor' => 5000, 'discountMinor' => 0, 'taxRuleSourceIds' => ['vat-1']]],
+], ...$over];
+$swPartial = $swInvoice('partial', ['status' => 'partial', 'totalMinor' => 20000,
+    'subtotalMinor' => 20000, 'taxMinor' => 0, 'paidMinor' => 5000,
+    'lines' => [['sourceId' => 'partial-l1', 'description' => 'Synthetic services', 'quantity' => 1,
+        'unitPriceMinor' => 20000, 'discountMinor' => 0, 'taxRuleSourceIds' => []]]]);
+$swReviewJson = json_encode($swFixture(['salesInvoices' => [
+    $swInvoice('paid', ['status' => 'paid', 'paidMinor' => 11000]),
+    $swInvoice('paidopen', ['status' => 'paid', 'paidMinor' => 100]),
+    $swInvoice('unknown', ['status' => 'cancelled', 'paidMinor' => null]),
+    $swInvoice('noevidence', ['paidMinor' => null]),
+    $swInvoice('contradict', ['paidMinor' => 100]),
+    $swInvoice('overpaid', ['status' => 'partial', 'paidMinor' => 12000]),
+]]), JSON_THROW_ON_ERROR);
+$t->checkModule('paid, inconsistent and unknown sales invoices need review, never settled',
+    $a, $app, 'POST', $swBase . '/mapping-plan', ['exportJson' => $swReviewJson], 200,
+    static function (array $v): bool {
+        $by = [];
+        foreach ($v['records'] as $r) { $by[$r['sourceId']] = $r; }
+        return ($v['ready'] ?? null) === false
+            && $by['paid']['state'] === 'create_candidate'
+            && $by['paid']['reasons'] === []
+            && $by['paidopen']['reasons'] === ['invoice_payment_inconsistent']
+            && $by['unknown']['reasons'] === ['invoice_status_unknown']
+            && $by['noevidence']['reasons'] === ['invoice_payment_evidence_missing']
+            && $by['contradict']['reasons'] === ['invoice_payment_inconsistent']
+            && in_array('invoice_payment_inconsistent', $by['overpaid']['reasons'], true);
+    });
+$t->checkModule('a sales total that differs from the native calculation is a conflict', $a,
+    $app, 'POST', $swBase . '/mapping-plan', ['exportJson' => json_encode($swFixture([
+        'salesInvoices' => [$swInvoice('wrong', ['totalMinor' => 11001])]]), JSON_THROW_ON_ERROR)],
+    200, static fn(array $v): bool => ($v['ready'] ?? null) === false
+        && in_array('invoice_total_mismatch', $v['records'][0]['reasons'], true));
+$t->checkModule('a currency mismatch blocks a sales invoice', $a, $app, 'POST',
+    $swBase . '/mapping-plan', ['exportJson' => json_encode($swFixture([
+        'salesInvoices' => [$swInvoice('usd', ['currency' => 'USD'])]]), JSON_THROW_ON_ERROR)],
+    200, static fn(array $v): bool => ($v['ready'] ?? null) === false
+        && in_array('currency_mismatch', $v['records'][0]['reasons'], true));
+$t->checkModule('a sales invoice without a mapped customer is a missing relation', $a, $app,
+    'POST', $swBase . '/mapping-plan', ['exportJson' => json_encode($swFixture([
+        'salesInvoices' => [$swInvoice('orphan', ['customerSourceId' => 'customer-404'])]]),
+        JSON_THROW_ON_ERROR)], 200,
+    static fn(array $v): bool => $v['records'][0]['state'] === 'missing_relation'
+        && in_array('invoice_customer_not_imported', $v['records'][0]['reasons'], true));
+$t->checkModule('a sales invoice with an unmapped tax rule is a missing relation', $a, $app,
+    'POST', $swBase . '/mapping-plan', ['exportJson' => json_encode($swFixture([
+        'salesInvoices' => [$swInvoice('notax', ['lines' => [['description' => 'X', 'quantity' => 1,
+            'unitPriceMinor' => 100, 'taxRuleSourceIds' => ['vat-404']]]])]]),
+        JSON_THROW_ON_ERROR)], 200,
+    static fn(array $v): bool => $v['records'][0]['state'] === 'missing_relation'
+        && in_array('invoice_tax_rule_not_imported', $v['records'][0]['reasons'], true));
+$t->check('workspace has no sales invoice before the confirmed apply', $a, 'GET',
+    $swBase . '/invoices?kind=invoice', null, 200,
+    static fn(array $v): bool => ($v['invoices'] ?? null) === []);
+$swJson = json_encode($swFixture(['salesInvoices' => [$swInvoice('open'), $swPartial]]),
+    JSON_THROW_ON_ERROR);
+$swPlan = $t->checkModule('open and partial sales invoices plan as create candidates', $a, $app,
+    'POST', $swBase . '/mapping-plan', ['exportJson' => $swJson], 200,
+    static fn(array $v): bool => ($v['ready'] ?? null) === true
+        && $v['counts']['create_candidate'] === 2);
+$swPreview = $t->checkModule('sales preview is new and ready', $a, $app, 'POST',
+    $swBase . '/preview', ['exportJson' => $swJson], 200,
+    static fn(array $v): bool => $v['ready'] === true && $v['counts']['new'] === 2);
+$t->checkModule('another user cannot plan sales invoices in a foreign workspace', $b, $app,
+    'POST', $swBase . '/mapping-plan', ['exportJson' => $swJson], 404);
+$t->checkModule('another user cannot apply sales invoices in a foreign workspace', $b, $app,
+    'POST', $swBase . '/import', ['exportJson' => $swJson,
+        'previewHash' => $swPreview['previewHash'], 'planHash' => $swPlan['planHash'],
+        'confirmed' => true], 404);
+$t->checkModule('sales invoices are never applied without explicit confirmation', $a, $app,
+    'POST', $swBase . '/import', ['exportJson' => $swJson,
+        'previewHash' => $swPreview['previewHash'], 'planHash' => $swPlan['planHash'],
+        'confirmed' => false], 422);
+$t->checkModule('sales invoices are never applied as an unbound whole batch', $a, $app, 'POST',
+    $swBase . '/import', ['exportJson' => $swJson, 'previewHash' => $swPreview['previewHash'],
+        'confirmed' => true], 422);
+
+// Rollback: a native invoice takes a planned number after the plan was confirmed.
+// The batch fails closed and nothing from it (not even the other row) remains.
+$swTaken = $swInvoice('partial')['number'];
+$t->checkModule('create a native sales invoice that takes a planned number', $a,
+    'librefinance_invoicing', 'POST', $swBase . '/invoices', [
+        'number' => $swTaken, 'kind' => 'invoice',
+        'contactId' => 0 + (int)($t->check('read customer', $a, 'GET', $swBase . '/contacts', null,
+            200)['contacts'][0]['id'] ?? 0),
+        'issueOn' => '2024-03-10', 'dueOn' => '2024-04-10', 'country' => 'BR',
+        'lines' => [['description' => 'Synthetic native sale', 'quantity' => 1,
+            'unitPriceMinor' => 500, 'taxRuleId' => null]]], 201);
+$t->checkModule('a batch hitting a taken sales number fails closed', $a, $app, 'POST',
+    $swBase . '/import', ['exportJson' => $swJson, 'previewHash' => $swPreview['previewHash'],
+        'planHash' => $swPlan['planHash'], 'confirmed' => true], 409);
+$t->check('rollback left only the native invoice', $a, 'GET', $swBase . '/invoices?kind=invoice',
+    null, 200, static fn(array $v): bool => count($v['invoices']) === 1
+        && $v['invoices'][0]['number'] === strtoupper($swTaken)
+        && (int)$v['invoices'][0]['total_minor'] === 500);
+$t->checkModule('a sales number in use is a conflict at planning', $a, $app, 'POST',
+    $swBase . '/mapping-plan', ['exportJson' => $swJson], 200,
+    static fn(array $v): bool => ($v['ready'] ?? null) === false
+        && in_array('invoice_number_in_use', $v['records'][1]['reasons'], true));
+
+// With the number free again (a distinct partial document) the confirmed batch applies.
+$swPartial2 = $swInvoice('partial2', ['status' => 'partial', 'totalMinor' => 20000,
+    'subtotalMinor' => 20000, 'taxMinor' => 0, 'paidMinor' => 5000,
+    'lines' => $swPartial['lines']]);
+$swJson2 = json_encode($swFixture(['salesInvoices' => [$swInvoice('open'), $swPartial2]]),
+    JSON_THROW_ON_ERROR);
+$swPlan2 = $t->checkModule('replanned sales batch is ready', $a, $app, 'POST',
+    $swBase . '/mapping-plan', ['exportJson' => $swJson2], 200,
+    static fn(array $v): bool => ($v['ready'] ?? null) === true);
+$swPreview2 = $t->checkModule('replanned sales preview', $a, $app, 'POST', $swBase . '/preview',
+    ['exportJson' => $swJson2], 200);
+$t->checkModule('confirmed sales batch writes invoices, receivables and origin mappings', $a,
+    $app, 'POST', $swBase . '/import', ['exportJson' => $swJson2,
+        'previewHash' => $swPreview2['previewHash'], 'planHash' => $swPlan2['planHash'],
+        'confirmed' => true], 200,
+    static fn(array $v): bool => $v['created'] === 2 && $v['complete'] === true);
+$swList = $t->check('imported sales invoices keep exact amounts and issued status', $a, 'GET',
+    $swBase . '/invoices?kind=invoice', null, 200, static function (array $v): bool {
+        $totals = array_map(static fn(array $r): int => (int)$r['total_minor'], $v['invoices']);
+        sort($totals);
+        return count($v['invoices']) === 3 && $totals === [500, 11000, 20000];
+    });
+$swOpenId = 0;
+$swPartialId = 0;
+foreach ($swList['invoices'] as $row) {
+    if ((int)$row['total_minor'] === 11000) { $swOpenId = (int)$row['id']; }
+    if ((int)$row['total_minor'] === 20000) { $swPartialId = (int)$row['id']; }
+}
+$t->checkModule('sales invoice carries its durable verified origin identity', $a,
+    'librefinance_invoicing', 'GET', $swBase . '/invoice-origin-identities?'
+    . http_build_query(['sourceNamespace' => 'generic', 'sourceCompany' => $swCo,
+        'resource' => 'invoice', 'sourceRecordId' => 'open']), null, 200,
+    static fn(array $v): bool => $v['status'] === 'verified' && $v['invoiceId'] === $swOpenId);
+$t->checkModule('receivables keep the document total with historical evidence and no settlement',
+    $a, 'librefinance_obligations', 'GET', $swBase . '/obligations?kind=receivable', null, 200,
+    static function (array $v): bool {
+        $imported = array_values(array_filter($v['obligations'], static fn(array $r): bool =>
+            in_array((int)$r['amount_minor'], [11000, 20000], true)));
+        $remaining = array_map(static fn(array $r): int =>
+            (int)$r['amount_minor'] - (int)$r['paid_minor'], $imported);
+        sort($remaining);
+        return count($imported) === 2 && $remaining === [11000, 15000];
+    });
+$t->check('importing sales invoices created no journal entry', $a, 'GET', $swBase . '/journals',
+    null, 200, static fn(array $v): bool => ($v['journals'] ?? null) === []);
+$t->checkModule('identical sales replay is a no-op without a duplicate', $a, $app, 'POST',
+    $swBase . '/import', ['exportJson' => $swJson2, 'previewHash' => $swPreview2['previewHash'],
+        'planHash' => $swPlan2['planHash'], 'confirmed' => true], 200,
+    static fn(array $v): bool => $v['created'] === 0 && $v['replayed'] === 2);
+$t->check('replay left exactly three sales invoices', $a, 'GET', $swBase . '/invoices?kind=invoice',
+    null, 200, static fn(array $v): bool => count($v['invoices']) === 3);
+$t->checkModule('a changed source sales invoice is a conflict, never an overwrite', $a, $app,
+    'POST', $swBase . '/mapping-plan', ['exportJson' => json_encode($swFixture([
+        'salesInvoices' => [$swInvoice('open', ['reference' => 'SO-CHANGED']), $swPartial2]]),
+        JSON_THROW_ON_ERROR)], 200,
+    static fn(array $v): bool => ($v['ready'] ?? null) === false
+        && in_array('source_record_changed', $v['records'][0]['reasons'], true));
+$t->checkModule('a sales number owned by another origin is a conflict', $a, $app, 'POST',
+    $swBase . '/mapping-plan', ['exportJson' => json_encode($swFixture([
+        'salesInvoices' => [$swInvoice('copy', ['number' => $swInvoice('open')['number']])]]),
+        JSON_THROW_ON_ERROR)], 200,
+    static fn(array $v): bool => ($v['ready'] ?? null) === false
+        && in_array('invoice_number_in_use', $v['records'][0]['reasons'], true));
+$t->checkModule('coverage counts the mapped sales invoices', $a, $app, 'GET',
+    $swBase . '/coverage?sourceCompanyId=' . $swCo, null, 200,
+    static fn(array $v): bool => $v['kinds']['salesInvoice']['mapped'] === 2
+        && $v['kinds']['salesInvoice']['targetPresent'] === 2
+        && in_array('collectionActions', $v['unsupportedSourceFields']['salesInvoice'], true));
+$swRemaining = static fn(string $label, int $invoice, int $evidence, int $remaining)
+    => $t->checkModule($label, $a, 'librefinance_invoicing', 'GET', $swBase . '/invoices/' . $invoice,
+        null, 200, static fn(array $v): bool => (int)$v['invoice']['historical_paid_minor'] === $evidence
+            && (int)$v['invoice']['remaining_minor'] === $remaining
+            && (int)$v['invoice']['paid_minor'] === 0);
+$swRemaining('open sales invoice exposes its full remaining balance', $swOpenId, 0, 11000);
+$swRemaining('partial sales invoice exposes evidence apart from settlements', $swPartialId, 5000, 15000);
+
+// Follow-up collection through the native allocation path only: the imported
+// partial invoice is collectable ONLY for its evidenced outstanding amount.
+$swChart = [];
+foreach ($t->check('read chart of the sales workspace', $a, 'GET', $swBase . '/accounts', null,
+    200)['accounts'] as $acc) {
+    $swChart[$acc['code']] = (int)$acc['id'];
+}
+$swPost = static fn(string $key, int $amount): array => $t->check('post bank inflow ' . $key, $a,
+    'POST', $swBase . '/journals', ['debitId' => $swChart['1000'], 'creditId' => $swChart['4000'],
+        'amountMinor' => $amount, 'date' => '2026-11-20', 'memo' => 'Synthetic sales receipt',
+        'externalKey' => 'sw:' . $key . ':' . $tag], 201);
+$swAllocate = static fn(int $invoice, array $journal, int $amount, int $status, ?callable $check = null)
+    => $t->checkModule('allocate ' . $amount . ' to sales invoice ' . $invoice, $a,
+        'librefinance_invoicing', 'POST', $swBase . '/invoices/' . $invoice . '/allocations',
+        ['journalId' => (int)$journal['id'], 'bankAccountId' => $swChart['1000'],
+            'amountMinor' => $amount], $status, $check);
+$swAllocate($swPartialId, $swPost('over', 20000), 20000, 409,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'invoice_overpayment');
+$swAllocate($swPartialId, $swPost('rest', 15000), 15000, 201,
+    static fn(array $v): bool => $v['status'] === 'paid' && $v['paidMinor'] === 15000);
+$t->checkModule('the partial sales invoice is paid and keeps its historical evidence', $a,
+    'librefinance_invoicing', 'GET', $swBase . '/invoices/' . $swPartialId, null, 200,
+    static fn(array $v): bool => $v['invoice']['status'] === 'paid'
+        && (int)$v['invoice']['historical_paid_minor'] === 5000
+        && (int)$v['invoice']['remaining_minor'] === 0);
+
+// A historical PAID sales invoice is recorded by evidence only: paid status, zero
+// remaining, a settled receivable with no settlement row, no journal, no allocation.
+$swPaidRow = $swInvoice('paidok', ['status' => 'paid', 'paidMinor' => 11000]);
+$swPaidJson = json_encode($swFixture(['salesInvoices' => [$swPaidRow]]), JSON_THROW_ON_ERROR);
+$swPaidPlan = $t->checkModule('a consistent paid sales invoice plans as a create candidate', $a,
+    $app, 'POST', $swBase . '/mapping-plan', ['exportJson' => $swPaidJson], 200,
+    static fn(array $v): bool => ($v['ready'] ?? null) === true
+        && $v['records'][0]['state'] === 'create_candidate');
+$swPaidPreview = $t->checkModule('paid sales preview', $a, $app, 'POST', $swBase . '/preview',
+    ['exportJson' => $swPaidJson], 200);
+$t->checkModule('confirmed batch records the paid sales invoice by evidence only', $a, $app,
+    'POST', $swBase . '/import', ['exportJson' => $swPaidJson,
+        'previewHash' => $swPaidPreview['previewHash'], 'planHash' => $swPaidPlan['planHash'],
+        'confirmed' => true], 200,
+    static fn(array $v): bool => $v['created'] === 1 && $v['complete'] === true);
+$swPaidId = 0;
+foreach ($t->check('list sales invoices after the paid import', $a, 'GET',
+    $swBase . '/invoices?kind=invoice', null, 200)['invoices'] as $row) {
+    if ((int)$row['total_minor'] === 11000 && $row['status'] === 'paid') { $swPaidId = (int)$row['id']; }
+}
+$t->checkModule('the paid sales invoice has zero remaining and no allocation', $a,
+    'librefinance_invoicing', 'GET', $swBase . '/invoices/' . $swPaidId, null, 200,
+    static fn(array $v): bool => $v['invoice']['status'] === 'paid'
+        && (int)$v['invoice']['paid_minor'] === 0
+        && (int)$v['invoice']['historical_paid_minor'] === 11000
+        && (int)$v['invoice']['remaining_minor'] === 0);
+$swAllocate($swPaidId, $swPost('paidagain', 100), 100, 409,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'invoice_not_issued');
+$t->checkModule('the paid receivable is settled by evidence with no settlement row', $a,
+    'librefinance_obligations', 'GET', $swBase . '/obligations?kind=receivable', null, 200,
+    static fn(array $v): bool => count(array_filter($v['obligations'], static fn(array $r): bool =>
+        (int)$r['amount_minor'] === 11000 && $r['status'] === 'settled'
+        && (int)$r['paid_minor'] === 11000)) >= 1);
+
 $t->finish();

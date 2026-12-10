@@ -950,6 +950,9 @@ function openLinkedObligation() {
           <div class="lf-kpi"><span>{{ t('librefinance', 'Outstanding') }}</span>
             <strong>{{money(chosen.remaining_minor??(chosen.total_minor-chosen.paid_minor), chosen)}}</strong></div>
         </div>
+        <p v-if="Number(chosen.historical_paid_minor)>0" class="lf-muted" data-historical-evidence>
+          {{ t('librefinance', 'Imported history: {amount} was paid before the import. This is source evidence only; it is not a payment recorded here and no collection is sent.', { amount: money(chosen.historical_paid_minor, chosen) }, { escape: false, sanitize: false }) }}
+        </p>
         <InvoiceDuplicateCandidates :invoice-id="Number(chosen.id)" @inspect="showInvoice($event)" />
         <NcButton v-if="manager&&chosen.status==='draft'" variant="primary"
           :disabled="busy || detailLoading" @click="issue">{{isPurchase?t('librefinance', 'Confirm purchase'):t('librefinance', 'Confirm sale')}}</NcButton>

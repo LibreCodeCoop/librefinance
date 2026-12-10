@@ -409,3 +409,38 @@ test('neutral migration shows unmapped bill fields and keeps paid or unknown bil
   await expect(page.getByRole('checkbox')).toHaveCount(0)
   await page.unroute('**/mapping-plan')
 })
+
+test('neutral migration keeps paid or inconsistent sales invoices in review', async ({ page }) => {
+  test.setTimeout(180_000)
+  await login(page)
+  await makeSpace(page, 'organization')
+  const tag = Date.now().toString(36).toUpperCase()
+  const bundle = neutralBundle(tag)
+  const { box, validate, apply, plan } = ui(page)
+  await goToView(page, 'Migração de dados')
+
+  // A sales invoice whose paid evidence is inconsistent is reviewed, never
+  // settled by inference: it appears in the conflict review and apply stays hidden.
+  await page.route('**/mapping-plan', async route => {
+    const response = await route.fetch()
+    const data = await response.json()
+    data.ready = false
+    data.counts = { ...(data.counts || {}), unavailable: 1 }
+    data.records = [...(data.records || []), {
+      kind: 'salesInvoice', sourceId: 'sale-paid-' + tag, state: 'unavailable', contentHash: 'b'.repeat(64),
+      destinationId: null, disposition: null, reasons: ['invoice_payment_inconsistent'],
+      preserveOnly: [], unmappedFields: ['paymentTransactions'],
+    }]
+    await route.fulfill({ response, json: data })
+  })
+  await box.fill(JSON.stringify(bundle))
+  await validate.click()
+  await expect(plan).toBeVisible()
+  const review = page.getByRole('region', { name: 'Revisão de conflitos' })
+  await expect(review).toBeVisible()
+  await expect(review).toContainText('Fatura de venda')
+  await expect(review).toContainText('sale-paid-' + tag)
+  await expect(review).toContainText('invoice_payment_inconsistent')
+  await expect(apply).toHaveCount(0)
+  await page.unroute('**/mapping-plan')
+})

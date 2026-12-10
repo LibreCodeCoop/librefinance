@@ -407,6 +407,27 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   staleReport.delete('GET ' + base + 'import-report')
   assert.throws(() => assertPlanBinding(staleReport), /identity report route/)
 
+  // Historical sales invoices (#359) reuse the purchase-bill contract: coverage and the
+  // identity report must expose the salesInvoice kind and its unsupported source fields.
+  const assertSalesInvoiceKind = specOperations => {
+    const coverage = specOperations.get('GET ' + base + 'coverage')
+      .responses['200'].content['application/json'].schema
+    assert(coverage.properties.kinds.properties.salesInvoice, 'coverage lacks salesInvoice kind')
+    assert(coverage.properties.unsupportedSourceFields.properties.salesInvoice,
+      'coverage lacks salesInvoice unsupported source fields')
+    const report = specOperations.get('GET ' + base + 'import-report')
+      .responses['200'].content['application/json'].schema
+    assert(report.properties.kinds.properties.salesInvoice, 'import report lacks salesInvoice kind')
+  }
+  assertSalesInvoiceKind(operations)
+  // Deliberate stale-spec negative check: a specification generated before the sales
+  // kind existed must be rejected by the same assertion.
+  const staleSales = new Map(operations)
+  const staleCoverage = structuredClone(operations.get('GET ' + base + 'coverage'))
+  delete staleCoverage.responses['200'].content['application/json'].schema.properties.kinds.properties.salesInvoice
+  staleSales.set('GET ' + base + 'coverage', staleCoverage)
+  assert.throws(() => assertSalesInvoiceKind(staleSales), /coverage lacks salesInvoice kind/)
+
   // Exact monetary and nullable semantics visible to clients.
   const schemaOf = (name, status = '200') =>
     operations.get(name).responses[status].content['application/json'].schema

@@ -51,4 +51,11 @@ final class OriginIdentityServiceTest extends TestCase {
         self::assertNotSame($a, OriginIdentityService::normalize('erp', 'company-a', 'invoice', '100'));
         self::assertSame($a, OriginIdentityService::normalize('ERP', 'company-a', 'BILL', '100'));
     }
+
+    public function testSalesInvoiceIdentityIsDistinctFromTheSameRecordIdOfAPurchaseBill(): void {
+        $sale = OriginIdentityService::normalize('Generic', 'co-1', ' Invoice ', '77');
+        self::assertSame(['sourceNamespace' => 'generic', 'sourceCompany' => 'co-1',
+            'resource' => 'invoice', 'sourceRecordId' => '77'], $sale);
+        self::assertNotSame($sale, OriginIdentityService::normalize('generic', 'co-1', 'bill', '77'));
+    }
 }

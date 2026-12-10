@@ -4281,7 +4281,8 @@
                             "account",
                             "item",
                             "taxRule",
-                            "bill"
+                            "bill",
+                            "salesInvoice"
                         ],
                         "properties": {
                             "company": {
@@ -4304,6 +4305,9 @@
                             },
                             "bill": {
                                 "$ref": "#/components/schemas/ImportCoverageKind"
+                            },
+                            "salesInvoice": {
+                                "$ref": "#/components/schemas/ImportCoverageKind"
                             }
                         }
                     },
@@ -4312,7 +4316,8 @@
                         "required": [
                             "item",
                             "taxRule",
-                            "bill"
+                            "bill",
+                            "salesInvoice"
                         ],
                         "properties": {
                             "item": {
@@ -4328,6 +4333,12 @@
                                 }
                             },
                             "bill": {
+                                "type": "array",
+                                "items": {
+                                    "type": "string"
+                                }
+                            },
+                            "salesInvoice": {
                                 "type": "array",
                                 "items": {
                                     "type": "string"
@@ -4728,7 +4739,8 @@
                             "account",
                             "item",
                             "taxRule",
-                            "bill"
+                            "bill",
+                            "salesInvoice"
                         ],
                         "properties": {
                             "company": {
@@ -4750,6 +4762,9 @@
                                 "$ref": "#/components/schemas/ImportCoverageKind"
                             },
                             "bill": {
+                                "$ref": "#/components/schemas/ImportCoverageKind"
+                            },
+                            "salesInvoice": {
                                 "$ref": "#/components/schemas/ImportCoverageKind"
                             }
                         }
