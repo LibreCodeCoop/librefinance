@@ -211,7 +211,8 @@ final class LedgerControlServiceTest extends TestCase {
     // Budget exhaustion (ledger_report_busy, HTTP 429 with Retry-After) cannot be
     // unit tested here: LedgerQueryBudget needs OCP\IDBConnection, which this
     // suite does not provide, and FinanceApi is final. It is covered by
-    // tests/ci/check-ledger-budget.php and the ReportController mapping.
+    // tests/ci/check-ledger-budget.php, which requests /ledger-controls while the
+    // workspace admission slots are held (429) and again after release (200).
 
     /** Scales 0 (JPY), 2 (BRL) and 3 (KWD): 5000 + 1234 = 6234 debit, 0 credit, etc. */
     #[DataProvider('scales')]

@@ -345,11 +345,10 @@ $t->checkModule('member without reports.read is denied a continuation with 403',
 $t->checkModule('outside user still gets 404 for the foreign workspace controls', $b, $app, 'GET',
     $ctl('2099-12-31'), null, 404);
 
-// LedgerQueryBudget exhaustion (429 ledger_report_busy) is not asserted over HTTP
-// here: reaching 120 starts in one aligned minute depends on runner speed, so such
-// a check would pass or fail on latency rather than on budget behaviour. The
-// deterministic proof (held admission locks and seeded counters on a real database
-// handle) lives in tests/ci/check-ledger-budget.php. Kept last on purpose.
+// LedgerQueryBudget exhaustion (429 ledger_report_busy) is not asserted with a
+// latency-dependent loop here. The deterministic check, which holds the workspace
+// admission slots and requests /ledger-controls, lives in
+// tests/ci/check-ledger-budget.php. Kept last on purpose.
 $t->checkModule('ledger controls reads of this workspace are still admitted by the budget', $a, $app, 'GET',
     $ctl('2099-12-31'), null, 200);
 $t->finish();

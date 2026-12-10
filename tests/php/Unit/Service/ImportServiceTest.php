@@ -246,4 +246,49 @@ final class ImportServiceTest extends TestCase {
         $this->call('normalizeSalesInvoices', [self::sale(),
             self::sale(['sourceId' => 'sale-2'])]);
     }
+
+    /** @return string Wire JSON of a one-contact synthetic neutral bundle. */
+    private static function neutralBundle(bool $withLayout): string {
+        $wire = static fn(mixed $v): string => json_encode($v, JSON_THROW_ON_ERROR
+            | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_LINE_TERMINATORS);
+        $fields = ['name' => 'Synthetic customer', 'contact_kind' => 'customer'];
+        if ($withLayout) {
+            $fields = ['layout' => 'librefinance.neutral.contact.v1'] + $fields;
+        }
+        $chunk = $wire(['format' => 'librefinance.interchange.chunk.v1', 'id' => 'c-0', 'workspaceId' => 'A',
+            'resource' => 'contacts', 'records' => [['id' => 'c1', 'version' => '1', 'kind' => 'master_data',
+                'state' => 'active', 'createdAt' => null, 'updatedAt' => null, 'money' => [],
+                'references' => [], 'artifacts' => [], 'fields' => (object)$fields]]]);
+        $manifest = $wire(['format' => 'librefinance.interchange.v1',
+            'source' => ['system' => 'synthetic', 'instanceId' => 'svc-example', 'version' => '1'],
+            'snapshotId' => 's1', 'cutoff' => '2025-02-01T00:00:00Z',
+            'workspaces' => [['id' => 'A', 'resources' => [['resource' => 'contacts', 'status' => 'complete', 'count' => 1]]]],
+            'chunks' => [['id' => 'c-0', 'workspaceId' => 'A', 'resource' => 'contacts', 'count' => 1,
+                'bytes' => strlen($chunk), 'sha256' => hash('sha256', $chunk)]], 'artifacts' => []]);
+        return $wire(['manifest' => $manifest, 'chunks' => ['c-0' => $chunk]]);
+    }
+
+    public function testInterchangeRecordsQualifiesOnlyLayoutConformantRecords(): void {
+        $ok = $this->call('interchangeRecords', self::neutralBundle(true), 50, 0);
+        self::assertSame('complete', $ok['status']);
+        self::assertFalse($ok['applyAuthorized']);
+        self::assertTrue($ok['records']['items'][0]['qualified']);
+        self::assertSame('Synthetic customer', $ok['records']['items'][0]['values']['name']);
+        $legacy = $this->call('interchangeRecords', self::neutralBundle(false), 50, 0);
+        self::assertSame('complete', $legacy['status']);
+        self::assertFalse($legacy['records']['items'][0]['qualified']);
+        self::assertSame(['layout_missing'], $legacy['records']['items'][0]['reasons']);
+    }
+
+    public function testInterchangeRecordsRejectsBadLimitsAndBundles(): void {
+        foreach ([[self::neutralBundle(true), 0, 0], [self::neutralBundle(true), 101, 0],
+            [self::neutralBundle(true), 10, -1], ['', 10, 0], ['{"x":1}', 10, 0], ['[]', 10, 0]] as [$json, $limit, $offset]) {
+            try {
+                $this->call('interchangeRecords', $json, $limit, $offset);
+                self::fail('Expected rejection');
+            } catch (DomainException $e) {
+                self::assertContains($e->getMessage(), ['invalid_import_limits', 'invalid_import_bundle']);
+            }
+        }
+    }
 }
