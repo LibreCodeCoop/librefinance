@@ -1874,6 +1874,16 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     for (const field of ['inflowMinor', 'outflowMinor', 'netMinor']) {
       assert.equal(total.properties[field].type, 'string', 'exact minor units: ' + field)
     }
+    // A settlement row carries allocation null and a document an object: the schema
+    // must be a directly typed nullable object, not a nullable allOf wrapper.
+    const item = resolved(resolved(plan.properties.items).items)
+    const allocation = item.properties.allocation
+    assert.equal(allocation.type, 'object', 'allocation is a typed object')
+    assert.equal(allocation.nullable, true, 'allocation accepts null')
+    assert(!allocation.allOf, 'allocation is not a nullable allOf wrapper')
+    for (const field of ['state', 'allocatedMinor', 'remainingMinor', 'settlementIds']) {
+      assert(allocation.properties[field], 'allocation ' + field)
+    }
   }
   assertRelationshipPreview(native.paths)
   // Deliberate stale-spec negative check: a specification without the operation is rejected.

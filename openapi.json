@@ -4169,33 +4169,6 @@
                     }
                 }
             },
-            "HistoricalAllocation": {
-                "type": "object",
-                "required": [
-                    "state",
-                    "allocatedMinor",
-                    "remainingMinor",
-                    "settlementIds"
-                ],
-                "properties": {
-                    "state": {
-                        "type": "string"
-                    },
-                    "allocatedMinor": {
-                        "type": "string"
-                    },
-                    "remainingMinor": {
-                        "type": "string",
-                        "nullable": true
-                    },
-                    "settlementIds": {
-                        "type": "array",
-                        "items": {
-                            "type": "string"
-                        }
-                    }
-                }
-            },
             "HistoricalCollection": {
                 "type": "object",
                 "required": [
@@ -4392,12 +4365,32 @@
                         }
                     },
                     "allocation": {
+                        "type": "object",
                         "nullable": true,
-                        "allOf": [
-                            {
-                                "$ref": "#/components/schemas/HistoricalAllocation"
+                        "required": [
+                            "state",
+                            "allocatedMinor",
+                            "remainingMinor",
+                            "settlementIds"
+                        ],
+                        "properties": {
+                            "state": {
+                                "type": "string"
+                            },
+                            "allocatedMinor": {
+                                "type": "string"
+                            },
+                            "remainingMinor": {
+                                "type": "string",
+                                "nullable": true
+                            },
+                            "settlementIds": {
+                                "type": "array",
+                                "items": {
+                                    "type": "string"
+                                }
                             }
-                        ]
+                        }
                     },
                     "evidence": {
                         "type": "array",
@@ -4717,7 +4710,8 @@
                             "category",
                             "account",
                             "item",
-                            "taxRule"
+                            "taxRule",
+                            "bill"
                         ],
                         "properties": {
                             "company": {
@@ -4737,6 +4731,9 @@
                             },
                             "taxRule": {
                                 "$ref": "#/components/schemas/ImportCoverageKind"
+                            },
+                            "bill": {
+                                "$ref": "#/components/schemas/ImportCoverageKind"
                             }
                         }
                     },
@@ -4744,7 +4741,8 @@
                         "type": "object",
                         "required": [
                             "item",
-                            "taxRule"
+                            "taxRule",
+                            "bill"
                         ],
                         "properties": {
                             "item": {
@@ -4754,6 +4752,12 @@
                                 }
                             },
                             "taxRule": {
+                                "type": "array",
+                                "items": {
+                                    "type": "string"
+                                }
+                            },
+                            "bill": {
                                 "type": "array",
                                 "items": {
                                     "type": "string"
@@ -5012,6 +5016,12 @@
                         "items": {
                             "type": "string"
                         }
+                    },
+                    "unmappedFields": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
                     }
                 }
             },
@@ -5147,7 +5157,8 @@
                             "category",
                             "account",
                             "item",
-                            "taxRule"
+                            "taxRule",
+                            "bill"
                         ],
                         "properties": {
                             "company": {
@@ -5166,6 +5177,9 @@
                                 "$ref": "#/components/schemas/ImportCoverageKind"
                             },
                             "taxRule": {
+                                "$ref": "#/components/schemas/ImportCoverageKind"
+                            },
+                            "bill": {
                                 "$ref": "#/components/schemas/ImportCoverageKind"
                             }
                         }
@@ -6566,6 +6580,14 @@
                                 }
                             }
                         }
+                    },
+                    "historical_paid_minor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "remaining_minor": {
+                        "type": "integer",
+                        "format": "int64"
                     }
                 }
             },

@@ -174,6 +174,25 @@ final class FinanceApi {
     }
 
     /**
+     * Read-only preflight of the native bill create rule: true when an active
+     * required bill custom field exists, which an import cannot supply.
+     */
+    public function importBillRequiresCustomField(int $spaceId, string $moduleId): bool {
+        $this->requireModuleCapability($spaceId, $moduleId, 'imports.read');
+        $q = $this->db->getQueryBuilder();
+        $q->select('id')->from('lf_custom_fields')
+            ->where($q->expr()->eq('space_id',
+                $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('entity_kind', $q->createNamedParameter('bill')))
+            ->andWhere($q->expr()->eq('required',
+                $q->createNamedParameter(true, IQueryBuilder::PARAM_BOOL)))
+            ->andWhere($q->expr()->eq('active',
+                $q->createNamedParameter(true, IQueryBuilder::PARAM_BOOL)))
+            ->setMaxResults(1);
+        return $q->executeQuery()->fetchOne() !== false;
+    }
+
+    /**
      * Read-only preflight of the native item create rule: true when an active
      * required item custom field exists, which an import cannot supply.
      */
@@ -345,6 +364,89 @@ final class FinanceApi {
                     $validFrom, $validThrough, $region, $sourceRef);
         } catch (DomainException $e) {
             if (in_array($e->getMessage(), ['tax_period_overlap', 'tax_concurrent_change'], true)) {
+                throw new DomainException('import_conflict', previous: $e);
+            }
+            throw $e;
+        }
+    }
+
+    /**
+     * Read-only preflight of a historical purchase bill: the blocking reason or
+     * null. Reports an unavailable invoicing capability, an invalid or already
+     * used bill number and an origin identity that already points elsewhere.
+     */
+    public function importBillBlock(int $spaceId, string $moduleId, string $number,
+        string $sourceNamespace, string $sourceCompany, string $sourceRecordId): ?string {
+        $this->requireModuleCapability($spaceId, $moduleId, 'imports.read');
+        try {
+            $this->modules->requireEnabledForCapability($spaceId,
+                'librefinance_invoicing', 'invoice.manage');
+        } catch (\Throwable) {
+            return 'bill_capability_unavailable';
+        }
+        $number = strtoupper(trim($number));
+        if (!preg_match('~^[A-Z0-9_./:-]{2,80}$~', $number)) {
+            return 'bill_number_invalid';
+        }
+        $q = $this->db->getQueryBuilder();
+        $q->select('id')->from('lfi_invoices')
+            ->where($q->expr()->eq('space_id',
+                $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('kind', $q->createNamedParameter('bill')))
+            ->andWhere($q->expr()->eq('number', $q->createNamedParameter($number)));
+        if ($q->executeQuery()->fetchOne() !== false) {
+            return 'bill_number_in_use';
+        }
+        try {
+            \OCP\Server::get(\OCA\LibreFinance\Domain\Invoicing\OriginIdentityService::class)
+                ->lookup($spaceId, $sourceNamespace, $sourceCompany, 'bill', $sourceRecordId);
+            return 'origin_identity_conflict';
+        } catch (DomainException $e) {
+            return $e->getMessage() === 'origin_identity_not_found' ? null : 'bill_origin_invalid';
+        }
+    }
+
+    /**
+     * Read-only exact totals of historical bill lines through the native tax
+     * calculator. A rejection by the core is returned as its stable reason.
+     *
+     * @param list<array<string,mixed>> $lines
+     * @return array{totals:?array<string,int>,reason:?string}
+     */
+    public function importBillTotals(int $spaceId, string $moduleId, string $issueOn,
+        array $lines, string $country, ?string $region = null): array {
+        $this->requireModuleCapability($spaceId, $moduleId, 'imports.read');
+        try {
+            return ['totals' => \OCP\Server::get(\OCA\LibreFinance\Domain\Invoicing\InvoiceService::class)
+                ->previewTotals($spaceId, $issueOn, $lines, $country, $region), 'reason' => null];
+        } catch (DomainException $e) {
+            return ['totals' => null, 'reason' => 'bill_calculation_rejected'];
+        }
+    }
+
+    /**
+     * Apply one historical purchase bill through the native invoicing and
+     * obligation services, with its origin identity and original-status
+     * evidence, in the caller's transaction. Creates no payment, allocation,
+     * journal or fiscal document.
+     *
+     * @param list<array<string,mixed>> $lines
+     * @param array{subtotalMinor:?int,taxMinor:?int,totalMinor:int} $expected
+     * @return array<string,mixed>
+     */
+    public function importBill(int $spaceId, string $moduleId, string $number, int $contactId,
+        string $issueOn, string $dueOn, array $lines, string $country, ?string $region,
+        string $sourceNamespace, string $sourceCompany, string $sourceRecordId,
+        string $sourceStatus, ?string $sourceReference, array $expected, int $paidMinor): array {
+        $this->requireModuleCapability($spaceId, $moduleId, 'imports.apply');
+        try {
+            return \OCP\Server::get(\OCA\LibreFinance\Domain\Invoicing\InvoiceService::class)
+                ->importHistoricalBill($spaceId, $number, $contactId, $issueOn, $dueOn,
+                    $lines, $country, $region, $sourceNamespace, $sourceCompany,
+                    $sourceRecordId, $sourceStatus, $sourceReference, $expected, $paidMinor);
+        } catch (DomainException $e) {
+            if (in_array($e->getMessage(), ['invoice_number_conflict',
+                'origin_identity_conflict', 'invoice_concurrent_change'], true)) {
                 throw new DomainException('import_conflict', previous: $e);
             }
             throw $e;

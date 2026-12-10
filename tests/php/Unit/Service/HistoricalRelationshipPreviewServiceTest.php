@@ -63,13 +63,14 @@ final class HistoricalRelationshipPreviewServiceTest extends TestCase {
     }
 
     private function plan(array $records, array $unknown = [], array $mappings = [],
-        array $staged = [], int $limit = 100, int $offset = 0): array {
+        array $staged = [], int $limit = 100, int $offset = 0, string $instance = 'inst-1',
+        array $owners = [self::W => 'inst-1']): array {
         $service = (new ReflectionClass(HistoricalRelationshipPreviewService::class))->newInstanceWithoutConstructor();
-        return $service->plan(['source' => ['system' => 'akaunting', 'instanceId' => 'inst-1'],
+        return $service->plan(['source' => ['system' => 'akaunting', 'instanceId' => $instance],
             'snapshotId' => 'snap-1', 'cutoff' => '2024-12-31T00:00:00Z',
             'status' => $unknown === [] ? 'complete' : 'incomplete',
             'collections' => self::collections($unknown), 'records' => $records],
-            $mappings, $staged, $limit, $offset);
+            $mappings, $staged, $limit, $offset, $owners);
     }
 
     /** @return array<string,array<string,mixed>> */
@@ -128,6 +129,24 @@ final class HistoricalRelationshipPreviewServiceTest extends TestCase {
         self::assertSame('4000', $items['bills/b1']['allocation']['allocatedMinor']);
         self::assertSame('6000', $items['bills/b1']['allocation']['remainingMinor']);
         self::assertContains('partial_payment', $items['settlements/s1']['evidence']);
+    }
+
+    public function testUndeclaredPaymentsScopeIsKnownOnlyForTheAkauntingProducer(): void {
+        $records = [...self::accounts(), self::bill('b1', '100'),
+            self::movement('s1', 'expense', '40', 'a1', [], [self::ref('bills', 'b1', 'bill', 'parent')])];
+        $collections = array_values(array_filter(self::collections([]),
+            static fn (array $c): bool => $c['resource'] !== 'payments'));
+        $run = function (string $system) use ($records, $collections): array {
+            $service = (new ReflectionClass(HistoricalRelationshipPreviewService::class))->newInstanceWithoutConstructor();
+            return self::byId($service->plan(['source' => ['system' => $system, 'instanceId' => 'inst-1'],
+                'snapshotId' => 'snap-1', 'cutoff' => '2024-12-31T00:00:00Z', 'status' => 'complete',
+                'collections' => $collections, 'records' => $records], [], [], 100, 0));
+        };
+        $akaunting = $run('akaunting');
+        self::assertSame('partial', $akaunting['bills/b1']['allocation']['state']);
+        self::assertSame('60', $akaunting['bills/b1']['allocation']['remainingMinor']);
+        $other = $run('generic');
+        self::assertSame('unknown', $other['bills/b1']['allocation']['state']);
     }
 
     public function testConflictingAllocationExceedsTheDocumentTotal(): void {
@@ -229,6 +248,26 @@ final class HistoricalRelationshipPreviewServiceTest extends TestCase {
         self::assertContains('reconciliation_without_movement', $items['reconciliations/rc1']['evidence']);
     }
 
+    public function testMappedAccountWithUnverifiedInstanceIsNotReportedUnmapped(): void {
+        $records = [...self::accounts(), self::movement('s1', 'income', '10', 'a1'),
+            self::rec('transfers', 'tr1', ['money' => self::money('900'), 'references' => [
+                self::ref('accounts', 'a1', 'from_account'), self::ref('accounts', 'a2', 'to_account')],
+                'fields' => ['observed' => ['paid_at' => '2024-02-02', 'status' => 'done']]])];
+        $mappings = ['account' => [self::W => ['a1' => ['targetId' => 77, 'payloadHash' => 'h']]]];
+        $unverified = self::byId($this->plan($records, [], $mappings, [], 100, 0, 'inst-1', []));
+        foreach (['settlements/s1', 'transfers/tr1'] as $key) {
+            self::assertContains('destination_account_instance_unverified', $unverified[$key]['evidence']);
+            self::assertNull($unverified[$key]['destinationAccountId']);
+        }
+        self::assertNotContains('destination_account_unmapped', $unverified['settlements/s1']['evidence']);
+        self::assertContains('destination_account_unmapped', $unverified['transfers/tr1']['evidence'],
+            'a2 is absent from the mappings (control)');
+        $verified = self::byId($this->plan($records, [], $mappings));
+        self::assertNotContains('destination_account_instance_unverified', $verified['settlements/s1']['evidence']);
+        self::assertNotContains('destination_account_unmapped', $verified['settlements/s1']['evidence']);
+        self::assertSame(77, $verified['settlements/s1']['destinationAccountId']);
+    }
+
     public function testDestinationRelationshipsUseMappingAndStagingIdentities(): void {
         $records = [...self::accounts(), self::movement('s1', 'income', '10', 'a1'),
             self::movement('s2', 'income', '20', 'a1'), self::movement('s3', 'income', '30', 'a1')];
@@ -247,6 +286,22 @@ final class HistoricalRelationshipPreviewServiceTest extends TestCase {
         self::assertSame(77, $items['settlements/s1']['destinationAccountId']);
         $unknown = self::byId($this->plan($records, [], $mappings, ['transaction' => null]));
         self::assertSame('mapped_state_unknown', $unknown['settlements/s1']['destination']['state']);
+    }
+
+    public function testMappingFromAnotherSourceInstanceIsNotConfirmed(): void {
+        $records = [...self::accounts(), self::movement('s1', 'income', '10', 'a1')];
+        $mappings = ['account' => [self::W => ['a1' => ['targetId' => 77, 'payloadHash' => 'h']]],
+            'transaction' => [self::W => ['s1' => ['targetId' => 5, 'payloadHash' => 'h']]]];
+        $staged = ['transaction' => [5 => 'pending']];
+        $other = self::byId($this->plan($records, [], $mappings, $staged, 100, 0, 'inst-B'));
+        self::assertSame('mapped_instance_unverified', $other['settlements/s1']['destination']['state']);
+        self::assertNull($other['settlements/s1']['destination']['targetId']);
+        self::assertContains('destination_instance_unverified', $other['settlements/s1']['evidence']);
+        $unowned = self::byId($this->plan($records, [], $mappings, $staged, 100, 0, 'inst-1', []));
+        self::assertSame('mapped_instance_unverified', $unowned['settlements/s1']['destination']['state']);
+        $same = self::byId($this->plan($records, [], $mappings, $staged));
+        self::assertSame('mapped_present', $same['settlements/s1']['destination']['state']);
+        self::assertSame(5, $same['settlements/s1']['destination']['targetId']);
     }
 
     public function testExactMinorUnitsAtThirtyEightDigitsAndDeterministicReplay(): void {
@@ -271,5 +326,160 @@ final class HistoricalRelationshipPreviewServiceTest extends TestCase {
         self::assertSame(['s3'], array_column($last['items'], 'id'));
         self::assertNull($last['nextOffset']);
         self::assertSame($page['planHash'], $last['planHash']);
+    }
+
+    public function testSharedReferenceWithDifferentSplitIdsLeavesLegsUnpaired(): void {
+        $legs = static fn(string $s1, string $s2): array => [...self::accounts(),
+            self::movement('t1', 'expense-transfer', '700', 'a1', ['reference' => 'R', 'split_id' => $s1]),
+            self::movement('t2', 'income-transfer', '700', 'a2', ['reference' => 'R', 'split_id' => $s2])];
+        $plan = $this->plan($legs('s1', 's2'));
+        $items = self::byId($plan);
+        foreach (['settlements/t1', 'settlements/t2'] as $k) {
+            self::assertContains('transfer_leg_unpaired', $items[$k]['evidence']);
+            self::assertNotContains('paired_transfer', $items[$k]['evidence']);
+            self::assertTrue($items[$k]['counted']);
+        }
+        $paired = self::byId($this->plan($legs('s1', 's1')));
+        self::assertContains('paired_transfer', $paired['settlements/t1']['evidence']);
+        self::assertFalse($paired['settlements/t2']['counted']);
+    }
+
+    public function testDeletedLegNeverPairsAndActiveLegStaysCounted(): void {
+        $plan = $this->plan([...self::accounts(),
+            self::movement('t1', 'expense-transfer', '700', 'a1', ['reference' => 'R']),
+            self::movement('t2', 'income-transfer', '700', 'a2', ['reference' => 'R'], [], ['state' => 'deleted'])]);
+        $items = self::byId($plan);
+        self::assertTrue($items['settlements/t1']['counted']);
+        self::assertContains('transfer_leg_unpaired', $items['settlements/t1']['evidence']);
+        self::assertNotContains('paired_transfer', $items['settlements/t1']['evidence']);
+        self::assertContains('source_deleted', $items['settlements/t2']['evidence']);
+        self::assertFalse($items['settlements/t2']['counted']);
+        self::assertSame('700', $plan['controlTotals'][0]['outflowMinor']);
+    }
+
+    public function testDuplicateKeyIncludesParentDocumentAndIsDelimiterSafe(): void {
+        $parent = static fn(string $b): array => [self::ref('bills', $b, 'bill', 'parent')];
+        $plan = $this->plan([...self::accounts(), self::bill('b1', '100'), self::bill('b2', '100'),
+            self::bill('b3', '100'),
+            self::movement('s1', 'expense', '100', 'a1', ['reference' => 'X'], $parent('b1')),
+            self::movement('s2', 'expense', '100', 'a1', ['reference' => 'X'], $parent('b2')),
+            self::movement('s3', 'expense', '100', 'a1', ['reference' => 'Y'], $parent('b3')),
+            self::movement('s4', 'expense', '100', 'a1', ['reference' => 'Y'], $parent('b3')),
+            self::movement('s5', 'income', '5', 'a1', ['reference' => 'R|income']),
+            self::movement('s6', 'income|income', '5', 'a1', ['reference' => 'R'])]);
+        $items = self::byId($plan);
+        self::assertTrue($items['settlements/s1']['counted']);
+        self::assertTrue($items['settlements/s2']['counted']);
+        self::assertNotContains('duplicate_origin', $items['settlements/s2']['evidence']);
+        self::assertSame('settled', $items['bills/b1']['allocation']['state']);
+        self::assertSame('settled', $items['bills/b2']['allocation']['state']);
+        self::assertFalse($items['settlements/s4']['counted']);
+        self::assertContains('duplicate_origin', $items['settlements/s4']['evidence']);
+        self::assertTrue($items['settlements/s5']['counted']);
+        self::assertTrue($items['settlements/s6']['counted']);
+        self::assertNotContains('duplicate_origin', $items['settlements/s6']['evidence']);
+    }
+
+    public function testSettlementAndPaymentWithOneIdHaveAmbiguousDestination(): void {
+        $records = [...self::accounts(), self::movement('42', 'income', '10', 'a1'),
+            self::movement('42', 'income', '20', 'a1', [], [], ['resource' => 'payments'])];
+        $mappings = ['transaction' => [self::W => ['42' => ['targetId' => 5, 'payloadHash' => 'h']]]];
+        $items = self::byId($this->plan($records, [], $mappings, ['transaction' => [5 => 'pending']]));
+        foreach (['settlements/42', 'payments/42'] as $k) {
+            self::assertSame('ambiguous', $items[$k]['destination']['state']);
+            self::assertNull($items[$k]['destination']['targetId']);
+            self::assertContains('destination_ambiguous', $items[$k]['evidence']);
+            self::assertNotContains('duplicate_origin', $items[$k]['evidence']);
+        }
+        $single = self::byId($this->plan([...self::accounts(), self::movement('42', 'income', '10', 'a1')],
+            [], $mappings, ['transaction' => [5 => 'pending']]));
+        self::assertSame('mapped_present', $single['settlements/42']['destination']['state']);
+    }
+
+    public function testSettlementWithTwoParentsIsAmbiguousAndNeverSplit(): void {
+        $plan = $this->plan([...self::accounts(), self::bill('A', '100'), self::bill('B', '100'),
+            self::movement('s1', 'expense', '100', 'a1', [], [
+                self::ref('bills', 'A', 'bill', 'parent'), self::ref('bills', 'B', 'bill', 'parent')])]);
+        $items = self::byId($plan);
+        foreach (['bills/A', 'bills/B'] as $k) {
+            self::assertSame('ambiguous', $items[$k]['allocation']['state']);
+            self::assertNull($items[$k]['allocation']['remainingMinor']);
+        }
+        self::assertContains('ambiguous_allocation', $items['settlements/s1']['evidence']);
+        self::assertSame('100', $plan['controlTotals'][0]['outflowMinor']);
+        $single = self::byId($this->plan([...self::accounts(), self::bill('A', '100'),
+            self::movement('s1', 'expense', '100', 'a1', [], [self::ref('bills', 'A', 'bill', 'parent')])]));
+        self::assertSame('settled', $single['bills/A']['allocation']['state']);
+    }
+
+    public function testNegativeLinkedSettlementIsConflictNotKnownBalance(): void {
+        $items = self::byId($this->plan([...self::accounts(), self::bill('b1', '100'),
+            self::movement('s1', 'expense', '-50', 'a1', [], [self::ref('bills', 'b1', 'bill', 'parent')])]));
+        self::assertSame('conflict', $items['bills/b1']['allocation']['state']);
+        self::assertNull($items['bills/b1']['allocation']['remainingMinor']);
+        self::assertContains('conflicting_allocation', $items['settlements/s1']['evidence']);
+        self::assertContains('conflicting_allocation', $items['bills/b1']['evidence']);
+        $ok = self::byId($this->plan([...self::accounts(), self::bill('b1', '100'),
+            self::movement('s1', 'expense', '40', 'a1', [], [self::ref('bills', 'b1', 'bill', 'parent')])]));
+        self::assertSame('partial', $ok['bills/b1']['allocation']['state']);
+        self::assertSame('60', $ok['bills/b1']['allocation']['remainingMinor']);
+    }
+
+    public function testReconciliationsAreCountedAsDistinctRecords(): void {
+        $base = [...self::accounts(), self::movement('m1', 'income', '10', 'a1')];
+        $one = self::byId($this->plan([...$base, self::rec('reconciliations', 'rc1', ['kind' => 'bank_evidence',
+            'references' => [self::ref('settlements', 'm1', 'first'), self::ref('settlements', 'm1', 'second')]])]));
+        self::assertNotContains('multiple_reconciliations', $one['settlements/m1']['evidence']);
+        self::assertNotContains('multiple_reconciliations', $one['reconciliations/rc1']['evidence']);
+        $two = self::byId($this->plan([...$base,
+            self::rec('reconciliations', 'rc1', ['kind' => 'bank_evidence', 'references' => [self::ref('settlements', 'm1', 'a')]]),
+            self::rec('reconciliations', 'rc2', ['kind' => 'bank_evidence', 'references' => [self::ref('settlements', 'm1', 'a')]])]));
+        foreach (['settlements/m1', 'reconciliations/rc1', 'reconciliations/rc2'] as $k) {
+            self::assertContains('multiple_reconciliations', $two[$k]['evidence']);
+        }
+    }
+
+    public function testTwoActiveTransfersClaimingOneLegAreCountedOnce(): void {
+        $transfer = static fn(string $id, array $over = []): array => self::rec('transfers', $id, [...[
+            'money' => self::money('900'), 'references' => [
+                self::ref('accounts', 'a1', 'from_account'), self::ref('accounts', 'a2', 'to_account'),
+                self::ref('settlements', 'm1', 'from_transaction'), self::ref('settlements', 'm2', 'to_transaction')],
+            'fields' => ['observed' => ['paid_at' => '2024-02-02']]], ...$over]);
+        $records = fn(array $second = []): array => [...self::accounts(),
+            self::movement('m1', 'expense-transfer', '900', 'a1'), self::movement('m2', 'income-transfer', '900', 'a2'),
+            $transfer('tr1'), $transfer('tr2', $second)];
+        $plan = $this->plan($records());
+        $items = self::byId($plan);
+        foreach (['settlements/m1', 'transfers/tr1', 'transfers/tr2'] as $k) {
+            self::assertContains('transfer_leg_multiple_owners', $items[$k]['evidence']);
+        }
+        self::assertTrue($items['transfers/tr1']['counted']);
+        self::assertFalse($items['transfers/tr2']['counted']);
+        self::assertSame(1, $plan['counts']['economicEvents']);
+        self::assertSame('900', $plan['controlTotals'][1]['inflowMinor']);
+        self::assertSame('unverified', $plan['controlTotalCheck']['status']);
+        self::assertSame($plan['planHash'], $this->plan($records())['planHash']);
+        $deleted = self::byId($this->plan($records(['state' => 'deleted'])));
+        self::assertNotContains('transfer_leg_multiple_owners', $deleted['settlements/m1']['evidence']);
+    }
+
+    public function testTotalsBeyondComparatorRangeAreComparedExactly(): void {
+        $nines = '9' . str_repeat('0', 37);
+        $plan = $this->plan([...self::accounts(), self::movement('s1', 'income', $nines, 'a1'),
+            self::movement('s2', 'income', $nines, 'a1')]);
+        self::assertSame('18' . str_repeat('0', 37), $plan['controlTotals'][0]['netMinor']);
+        self::assertSame('matched', $plan['controlTotalCheck']['status']);
+        self::assertSame(0, $plan['controlTotalCheck']['differences']);
+
+        $service = (new ReflectionClass(HistoricalRelationshipPreviewService::class))->newInstanceWithoutConstructor();
+        $compare = new \ReflectionMethod(HistoricalRelationshipPreviewService::class, 'compareTotals');
+        $scopes = [self::W . "\x1fBRL\x1f2" => ['workspaceId' => self::W, 'currency' => 'BRL', 'scale' => 2,
+            'in' => '18' . str_repeat('0', 37), 'out' => '0']];
+        $total = static fn(string $net): array => [['workspaceId' => self::W, 'currency' => 'BRL', 'scale' => 2,
+            'netMinor' => $net]];
+        $same = $compare->invoke($service, '2024-12-31T00:00:00Z', $scopes, $total('18' . str_repeat('0', 37)));
+        self::assertSame(['status' => 'matched', 'scopes' => 1, 'differences' => 0], $same);
+        $off = $compare->invoke($service, '2024-12-31T00:00:00Z', $scopes, $total('18' . str_repeat('0', 36) . '1'));
+        self::assertSame(['status' => 'different', 'scopes' => 1, 'differences' => 1], $off);
     }
 }

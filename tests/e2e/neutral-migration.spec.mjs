@@ -372,3 +372,40 @@ test('source providers list unavailable ones as not selectable and run a bounded
   await expect(result).toHaveCount(0)
   expect(spaceId).toBeTruthy()
 })
+
+test('neutral migration shows unmapped bill fields and keeps paid or unknown bills in review', async ({ page }) => {
+  test.setTimeout(180_000)
+  await login(page)
+  await makeSpace(page, 'organization')
+  const tag = Date.now().toString(36).toUpperCase()
+  const bundle = neutralBundle(tag)
+  const { box, validate, apply, plan } = ui(page)
+  await goToView(page, 'Migração de dados')
+
+  // A bill whose status evidence is paid/unknown is reviewed, never settled by
+  // inference: it appears in the conflict review, and apply stays hidden.
+  await page.route('**/mapping-plan', async route => {
+    const response = await route.fetch()
+    const data = await response.json()
+    data.ready = false
+    data.counts = { ...(data.counts || {}), unavailable: 1 }
+    data.records = [...(data.records || []), {
+      kind: 'bill', sourceId: 'bill-paid-' + tag, state: 'unavailable', contentHash: 'a'.repeat(64),
+      destinationId: null, disposition: null, reasons: ['bill_paid_requires_review'],
+      preserveOnly: [], unmappedFields: ['attachments', 'notes'],
+    }]
+    await route.fulfill({ response, json: data })
+  })
+  await box.fill(JSON.stringify(bundle))
+  await validate.click()
+  await expect(plan).toBeVisible()
+  const review = page.getByRole('region', { name: 'Revisão de conflitos' })
+  await expect(review).toBeVisible()
+  await expect(review).toContainText('Fatura de compra')
+  await expect(review).toContainText('bill-paid-' + tag)
+  await expect(review).toContainText('bill_paid_requires_review')
+  await expect(plan).toContainText('Campos de origem sem mapeamento, não importados: attachments, notes')
+  await expect(apply).toHaveCount(0)
+  await expect(page.getByRole('checkbox')).toHaveCount(0)
+  await page.unroute('**/mapping-plan')
+})

@@ -257,7 +257,12 @@ cutoff, limit e offset e devolve replayed, planHash, offset, nextOffset e items
 (campos opcionais, compatíveis). A operação report (import-report) é somente
 leitura. O extrator oficial do Nextcloud é o único gerador; o teste
 tests/openapi/native-pilot.mjs inclui uma verificação negativa de
-especificação desatualizada. Ver [mapeamento de migração](MIGRATION-MAPPING-V1.md).
+especificação desatualizada. Faturas de compra históricas (`bill`) reutilizam as
+mesmas operações, sem rota nova: os tipos LibreFinanceImportCoverage,
+LibreFinanceImportMappingRecord (campo opcional `unmappedFields`) e
+LibreFinanceImportReport ganham o tipo `bill`, e os rótulos 409
+(`import_bill_total_mismatch`, `import_bill_status_review`) vêm do controller.
+Ver [mapeamento de migração](MIGRATION-MAPPING-V1.md).
 
 ## Provedores de origem de importação
 

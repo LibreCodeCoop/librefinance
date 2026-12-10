@@ -157,7 +157,9 @@ final class HistoricalRelationshipPreviewService {
             $staged[$kind] = $targetIds === [] ? []
                 : $this->finance->historicalStagedStatuses($spaceId, $kind, $targetIds);
         }
-        return $this->plan($bundle, $mappings, $staged, $limit, $offset);
+        // lfm_records persists no source instance, so no live mapping can be bound to
+        // this bundle's instance: they are reported as unresolved provenance.
+        return $this->plan($bundle, $mappings, $staged, $limit, $offset, []);
     }
 
     /**
@@ -167,14 +169,35 @@ final class HistoricalRelationshipPreviewService {
      * @param array<string,array<string,array<string,array{targetId:int,payloadHash:string}>>> $mappings
      *        kind => workspaceId => sourceId => mapping
      * @param array<string,array<int,string>|null> $staged kind => target id => status; null is unknown
+     * @param array<string,string> $mappingInstances workspaceId => source instance established as owner of the mapping key
      * @return array<string,mixed>
      */
-    public function plan(array $bundle, array $mappings, array $staged, int $limit, int $offset): array {
+    public function plan(array $bundle, array $mappings, array $staged, int $limit, int $offset,
+        array $mappingInstances = []): array {
+        // lfm_records is keyed by system and company only. A mapping is a confirmed
+        // destination only when the instance owning that company key is established
+        // and equals the bundle's source instance; otherwise it is unresolved provenance.
+        $unverified = [];
+        foreach ($mappings as $mKind => $byWorkspace) {
+            foreach ($byWorkspace as $mWorkspace => $byId) {
+                if (($mappingInstances[(string)$mWorkspace] ?? null) !== $bundle['source']['instanceId']) {
+                    $unverified[$mKind][$mWorkspace] = $byId;
+                    unset($mappings[$mKind][$mWorkspace]);
+                }
+            }
+        }
         $sourceKey = ['system' => $bundle['source']['system']];
         $known = [];
         foreach ($bundle['collections'] as $c) {
             $known[$c['workspaceId'] . '/' . $c['resource']] = $c['known'];
         }
+        // The Akaunting producer emits every transaction as `settlements` and declares no
+        // `payments` scope, so an undeclared `payments` collection is not unknown for it.
+        // A declared `payments` collection, or any other producer, must be known.
+        $paymentsImplicit = $bundle['source']['system'] === 'akaunting';
+        $movementsKnown = static fn (string $workspaceId): bool
+            => ($known[$workspaceId . '/settlements'] ?? false)
+            && ($known[$workspaceId . '/payments'] ?? $paymentsImplicit);
         $index = [];
         foreach ($bundle['records'] as $r) {
             $index[$r['workspaceId'] . '/' . $r['resource'] . '/' . $r['id']] = $r;
@@ -242,6 +265,7 @@ final class HistoricalRelationshipPreviewService {
         // decide whether it is counted or only evidence of another event.
         $postings = [];
         $legOf = [];
+        $claimants = [];
         foreach ($rows as $key => $row) {
             if ($row['classification'] !== 'transfer') {
                 continue;
@@ -250,9 +274,16 @@ final class HistoricalRelationshipPreviewService {
                 $legKey = $ref['workspaceId'] . '/' . $ref['resource'] . '/' . $ref['id'];
                 if (in_array($ref['resource'], self::MOVEMENTS, true)
                     && in_array($ref['role'], ['from_transaction', 'to_transaction'], true)) {
-                    $legOf[$legKey] = $key;
+                    $claimants[$legKey][$key] = $row['sourceState'] !== 'deleted';
                 }
             }
+        }
+        // Each leg has one owner: the first active claimant in key order (else the first claimant).
+        $activeClaims = [];
+        foreach ($claimants as $legKey => $byTransfer) {
+            $active = array_keys(array_filter($byTransfer));
+            $activeClaims[$legKey] = $active;
+            $legOf[$legKey] = $active[0] ?? array_key_first($byTransfer);
         }
         $pairGroups = [];
         foreach ($rows as $key => &$row) {
@@ -293,13 +324,16 @@ final class HistoricalRelationshipPreviewService {
             if ($row['date'] === null) {
                 $add($key, 'date_missing');
             }
-            self::resolveAccount($row, $key, $known, $index, $mappings, $add);
+            self::resolveAccount($row, $key, $known, $index, $mappings, $unverified, $add);
         }
         unset($row);
 
         // Paired transfer legs outside an explicit transfer record.
         ksort($pairGroups, SORT_STRING);
-        foreach ($pairGroups as $keys) {
+        foreach ($pairGroups as $allKeys) {
+            // Deleted legs never take part in inferred pairing; they keep their own evidence.
+            $keys = array_values(array_filter($allKeys,
+                static fn(string $k): bool => $rows[$k]['sourceState'] !== 'deleted'));
             sort($keys, SORT_STRING);
             $paired = false;
             if (count($keys) === 2) {
@@ -323,9 +357,6 @@ final class HistoricalRelationshipPreviewService {
                     $rows[$first]['counterAccountSourceId'] = $rows[$in]['accountSourceId'];
                     $add($first, 'paired_transfer');
                     $add($second, 'paired_transfer');
-                    if ($rows[$first]['sourceState'] === 'deleted' || $rows[$second]['sourceState'] === 'deleted') {
-                        $rows[$first]['counted'] = false;
-                    }
                 }
             }
             if (!$paired) {
@@ -377,8 +408,11 @@ final class HistoricalRelationshipPreviewService {
                 $add($key, 'transfer_account_missing');
             }
             foreach ([$from, $to] as $accountId) {
-                if ($accountId !== null && !isset($mappings['account'][$row['workspaceId']][$accountId])) {
-                    $add($key, 'destination_account_unmapped');
+                if ($accountId !== null) {
+                    $code = self::accountMappingCode($mappings, $unverified, $row['workspaceId'], $accountId);
+                    if ($code !== null) {
+                        $add($key, $code);
+                    }
                 }
             }
             $row['destinationAccountId'] = $from !== null
@@ -386,11 +420,25 @@ final class HistoricalRelationshipPreviewService {
             sort($legs, SORT_STRING);
             $present = 0;
             foreach ($legs as $legKey) {
-                if (!isset($rows[$legKey])) {
+                if (!isset($rows[$legKey], $legOf[$legKey])) {
                     continue;
                 }
                 ++$present;
                 $row['relatedIds'][] = $rows[$legKey]['id'];
+                if (count($activeClaims[$legKey] ?? []) > 1) {
+                    // Two active transfers claim one leg: only the owner is a counted event.
+                    $add($legKey, 'transfer_leg_multiple_owners');
+                    if ($row['counted']) {
+                        $add($key, 'transfer_leg_multiple_owners');
+                        if ($legOf[$legKey] !== $key) {
+                            $row['counted'] = false;
+                            $row['eventKey'] = $legOf[$legKey];
+                        }
+                    }
+                }
+                if ($legOf[$legKey] !== $key) {
+                    continue;
+                }
                 $rows[$legKey]['eventKey'] = $key;
                 $rows[$legKey]['relatedIds'] = [$row['id']];
                 if ($rows[$legKey]['amountMinor'] !== $row['amountMinor']
@@ -401,8 +449,7 @@ final class HistoricalRelationshipPreviewService {
                 }
             }
             if ($present < 2) {
-                $unknown = !($known[$row['workspaceId'] . '/settlements'] ?? false)
-                    || !($known[$row['workspaceId'] . '/payments'] ?? false);
+                $unknown = !$movementsKnown($row['workspaceId']);
                 $add($key, $unknown ? 'transfer_leg_collection_unknown' : 'transfer_leg_missing');
             }
         }
@@ -419,13 +466,21 @@ final class HistoricalRelationshipPreviewService {
             if ($reference === null || isset($ev[$key]['paired_transfer'])) {
                 continue;
             }
-            $byReference[$row['workspaceId'] . '|' . $reference][] = $key;
+            $byReference[json_encode([$row['workspaceId'], $reference], JSON_THROW_ON_ERROR)][] = $key;
             if (!$row['counted'] || $row['classification'] === 'transfer_leg') {
                 continue;
             }
-            $fp = implode('|', [$row['workspaceId'], $reference, $details[$key]['type'] ?? '',
+            $parents = [];
+            foreach ($details[$key]['refs'] as $ref) {
+                if (in_array($ref['resource'], self::DOCUMENTS, true) && $ref['type'] === 'parent') {
+                    $parents[$ref['workspaceId'] . '/' . $ref['resource'] . '/' . $ref['id']] = true;
+                }
+            }
+            $parents = array_keys($parents);
+            sort($parents, SORT_STRING);
+            $fp = json_encode([$row['workspaceId'], $reference, $details[$key]['type'] ?? '',
                 $row['accountSourceId'] ?? '', $row['date'] ?? '', $row['currency'] ?? '',
-                (string)($row['scale'] ?? ''), $row['amountMinor'] ?? '']);
+                $row['scale'], $row['amountMinor'], $parents], JSON_THROW_ON_ERROR);
             if (isset($fingerprints[$fp])) {
                 $row['counted'] = false;
                 $row['eventKey'] = $fingerprints[$fp];
@@ -464,6 +519,21 @@ final class HistoricalRelationshipPreviewService {
                 default => null,
             };
             $map = $mappings[$kind][$row['workspaceId']][$row['id']] ?? null;
+            if ($map !== null && $kind === 'transaction'
+                && isset($index[$row['workspaceId'] . '/settlements/' . $row['id']],
+                    $index[$row['workspaceId'] . '/payments/' . $row['id']])) {
+                // The legacy transaction mapping is not resource aware: refuse to guess.
+                $row['destination'] = ['state' => 'ambiguous', 'targetId' => null,
+                    'targetStatus' => null, 'stagingExternalId' => $external];
+                $add($key, 'destination_ambiguous');
+                continue;
+            }
+            if ($map === null && isset($unverified[$kind][$row['workspaceId']][$row['id']])) {
+                $row['destination'] = ['state' => 'mapped_instance_unverified', 'targetId' => null,
+                    'targetStatus' => null, 'stagingExternalId' => $external];
+                $add($key, 'destination_instance_unverified');
+                continue;
+            }
             if ($map === null) {
                 $state = 'unmapped';
                 $status = null;
@@ -499,13 +569,19 @@ final class HistoricalRelationshipPreviewService {
 
         // Document allocations: settlements grouped by their explicit parent document.
         $byDocument = [];
+        $parentsOf = [];
         foreach ($rows as $sKey => $s) {
             if ($s['classification'] !== 'document_settlement') {
                 continue;
             }
+            $parentsOf[$sKey] = [];
             foreach ($details[$sKey]['refs'] as $ref) {
                 if (in_array($ref['resource'], self::DOCUMENTS, true) && $ref['type'] === 'parent') {
-                    $byDocument[$ref['workspaceId'] . '/' . $ref['resource'] . '/' . $ref['id']][] = $sKey;
+                    $docKey = $ref['workspaceId'] . '/' . $ref['resource'] . '/' . $ref['id'];
+                    if (!isset($parentsOf[$sKey][$docKey])) {
+                        $parentsOf[$sKey][$docKey] = true;
+                        $byDocument[$docKey][] = $sKey;
+                    }
                 }
             }
         }
@@ -520,12 +596,12 @@ final class HistoricalRelationshipPreviewService {
             if ($doc['sourceState'] === 'deleted') {
                 $add($key, 'source_deleted');
             }
-            $settlementsKnown = ($known[$doc['workspaceId'] . '/settlements'] ?? false)
-                && ($known[$doc['workspaceId'] . '/payments'] ?? false);
+            $settlementsKnown = $movementsKnown($doc['workspaceId']);
             $allocated = '0';
             $ids = [];
             $members = [];
             $conflict = false;
+            $ambiguous = false;
             $expected = $doc['resource'] === 'bills' ? 'outflow' : 'inflow';
             foreach ($byDocument[$key] ?? [] as $sKey) {
                 $s = $rows[$sKey];
@@ -534,17 +610,26 @@ final class HistoricalRelationshipPreviewService {
                 }
                 $members[] = $sKey;
                 $ids[] = $s['id'];
+                $rows[$sKey]['relatedIds'][] = $doc['id'];
+                if (count($parentsOf[$sKey]) > 1) {
+                    // One amount cannot be split across several parents without per-parent amounts.
+                    $ambiguous = true;
+                    $add($sKey, 'ambiguous_allocation');
+                    continue;
+                }
                 $bad = $s['direction'] !== null && $s['direction'] !== $expected;
                 if ($total !== null && ($s['currency'] !== $total['currency'] || $s['scale'] !== $total['scale'])) {
+                    $bad = true;
+                }
+                if ($s['amountMinor'] === null || str_starts_with($s['amountMinor'], '-')) {
                     $bad = true;
                 }
                 if ($bad) {
                     $conflict = true;
                     $add($sKey, 'conflicting_allocation');
-                } elseif ($s['amountMinor'] !== null && !str_starts_with($s['amountMinor'], '-')) {
+                } else {
                     $allocated = self::addUnsigned($allocated, $s['amountMinor']);
                 }
-                $rows[$sKey]['relatedIds'][] = $doc['id'];
             }
             $totalMinor = $total['minor'] ?? null;
             if ($totalMinor === null || str_starts_with($totalMinor, '-')) {
@@ -552,6 +637,9 @@ final class HistoricalRelationshipPreviewService {
                 $remaining = null;
             } elseif (!$settlementsKnown) {
                 $state = 'unknown';
+                $remaining = null;
+            } elseif ($ambiguous) {
+                $state = 'ambiguous';
                 $remaining = null;
             } elseif ($conflict || self::cmpUnsigned($allocated, $totalMinor) > 0) {
                 $state = 'conflict';
@@ -573,6 +661,8 @@ final class HistoricalRelationshipPreviewService {
                 foreach ($members as $sKey) {
                     $add($sKey, 'partial_payment');
                 }
+            } elseif ($state === 'ambiguous') {
+                $add($key, 'ambiguous_allocation');
             } elseif ($state === 'unknown') {
                 $add($key, 'settlement_collection_unknown');
             } elseif ($state === 'total_unavailable') {
@@ -618,7 +708,7 @@ final class HistoricalRelationshipPreviewService {
                 if (in_array($ref['resource'], array_merge(self::MOVEMENTS, ['transfers']), true)) {
                     ++$movements;
                     if ($row['classification'] === 'reconciliation') {
-                        $reconciledBy[$target][] = $key;
+                        $reconciledBy[$target][$key] = true;
                     }
                 }
             }
@@ -627,7 +717,8 @@ final class HistoricalRelationshipPreviewService {
             }
         }
         unset($row);
-        foreach ($reconciledBy as $target => $by) {
+        foreach ($reconciledBy as $target => $set) {
+            $by = array_keys($set);
             if (count($by) > 1) {
                 foreach (array_merge([$target], $by) as $k) {
                     $add($k, 'multiple_reconciliations');
@@ -685,6 +776,13 @@ final class HistoricalRelationshipPreviewService {
             strcmp($a['workspaceId'] . "\x1f" . ($a['accountSourceId'] ?? '') . "\x1f" . $a['currency'] . "\x1f" . $a['scale'],
                 $b['workspaceId'] . "\x1f" . ($b['accountSourceId'] ?? '') . "\x1f" . $b['currency'] . "\x1f" . $b['scale']));
         $check = $this->compareTotals($bundle['cutoff'], $scopes, $controlTotals);
+        foreach ($ev as $codes) {
+            if (isset($codes['transfer_leg_multiple_owners'])) {
+                // Ambiguous leg ownership: the totals cannot be called matched.
+                $check['status'] = 'unverified';
+                break;
+            }
+        }
 
         // Evidence is attached last, sorted and unique.
         $summary = [];
@@ -783,28 +881,47 @@ final class HistoricalRelationshipPreviewService {
         $required = [];
         $source = [];
         $destination = [];
+        $wide = 0;
+        $wideDifferences = 0;
         foreach ($scopes as $sk => $s) {
+            $a = $byAccount[$sk] ?? ['in' => '0', 'out' => '0'];
+            $sourceNet = self::net($s['in'], $s['out']);
+            $destinationNet = self::net($a['in'], $a['out']);
+            if (strlen(ltrim($sourceNet, '-')) > 38 || strlen(ltrim($destinationNet, '-')) > 38) {
+                // Beyond the comparator's range: compare the exact strings here.
+                ++$wide;
+                if ($sourceNet !== $destinationNet) {
+                    ++$wideDifferences;
+                }
+                continue;
+            }
             $required[] = ['sourceWorkspaceId' => $s['workspaceId'],
                 'destinationWorkspaceId' => $s['workspaceId'], 'currency' => $s['currency'],
                 'scale' => $s['scale'], 'requiredControls' => ['settlement_net']];
             $source[] = ['workspaceId' => $s['workspaceId'], 'currency' => $s['currency'],
-                'scale' => $s['scale'], 'controls' => [['name' => 'settlement_net',
-                    'minor' => self::net($s['in'], $s['out'])]]];
-            $a = $byAccount[$sk] ?? ['in' => '0', 'out' => '0'];
+                'scale' => $s['scale'], 'controls' => [['name' => 'settlement_net', 'minor' => $sourceNet]]];
             $destination[] = ['workspaceId' => $s['workspaceId'], 'currency' => $s['currency'],
-                'scale' => $s['scale'], 'controls' => [['name' => 'settlement_net',
-                    'minor' => self::net($a['in'], $a['out'])]]];
+                'scale' => $s['scale'], 'controls' => [['name' => 'settlement_net', 'minor' => $destinationNet]]];
         }
-        try {
-            $at = DateTimeImmutable::createFromFormat('!Y-m-d\TH:i:s\Z', $cutoff, new DateTimeZone('UTC'));
-            $stamp = $at === false ? '1970-01-01T00:00:00Z' : $at->format('Y-m-d\TH:i:s\Z');
-            $result = (new ControlTotalComparator())->compare($stamp, $required,
-                ['cutoff' => $stamp, 'scopes' => $source], ['cutoff' => $stamp, 'scopes' => $destination]);
-        } catch (DomainException) {
-            return ['status' => 'unverified', 'scopes' => count($scopes), 'differences' => 0];
+        $status = 'matched';
+        $differences = 0;
+        if ($required !== []) {
+            try {
+                $at = DateTimeImmutable::createFromFormat('!Y-m-d\TH:i:s\Z', $cutoff, new DateTimeZone('UTC'));
+                $stamp = $at === false ? '1970-01-01T00:00:00Z' : $at->format('Y-m-d\TH:i:s\Z');
+                $result = (new ControlTotalComparator())->compare($stamp, $required,
+                    ['cutoff' => $stamp, 'scopes' => $source], ['cutoff' => $stamp, 'scopes' => $destination]);
+            } catch (DomainException) {
+                return ['status' => 'unverified', 'scopes' => count($scopes), 'differences' => 0];
+            }
+            $status = $result['status'];
+            $differences = count($result['diagnostics']);
         }
-        return ['status' => $result['status'], 'scopes' => count($scopes),
-            'differences' => count($result['diagnostics'])];
+        if ($wideDifferences > 0 && $status !== 'unverified') {
+            $status = 'different';
+        }
+        return ['status' => $status, 'scopes' => count($scopes),
+            'differences' => $differences + $wideDifferences];
     }
 
     /**
@@ -813,7 +930,7 @@ final class HistoricalRelationshipPreviewService {
      * @param array<string,array<string,mixed>> $index
      */
     private static function resolveAccount(array &$row, string $key, array $known, array $index,
-        array $mappings, callable $add): void {
+        array $mappings, array $unverified, callable $add): void {
         $account = $row['accountSourceId'];
         if ($account === null) {
             $add($key, 'account_reference_missing');
@@ -823,9 +940,26 @@ final class HistoricalRelationshipPreviewService {
             $add($key, ($known[$row['workspaceId'] . '/accounts'] ?? false)
                 ? 'account_target_unresolved' : 'account_collection_unknown');
         }
-        if (!isset($mappings['account'][$row['workspaceId']][$account])) {
-            $add($key, 'destination_account_unmapped');
+        $code = self::accountMappingCode($mappings, $unverified, $row['workspaceId'], $account);
+        if ($code !== null) {
+            $add($key, $code);
         }
+    }
+
+    /**
+     * Shared account-mapping verdict: null when confirmed, an unverified-instance code when
+     * the mapping exists without a verified source instance, otherwise unmapped.
+     *
+     * @param array<string,mixed> $mappings
+     * @param array<string,mixed> $unverified
+     */
+    private static function accountMappingCode(array $mappings, array $unverified, string $workspaceId,
+        string $account): ?string {
+        if (isset($mappings['account'][$workspaceId][$account])) {
+            return null;
+        }
+        return isset($unverified['account'][$workspaceId][$account])
+            ? 'destination_account_instance_unverified' : 'destination_account_unmapped';
     }
 
     /** @param array<string,mixed> $record */

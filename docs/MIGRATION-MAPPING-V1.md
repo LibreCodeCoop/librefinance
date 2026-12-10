@@ -95,6 +95,52 @@ mapping revision (scoped to the workspace and the selected destination
 company) and an optional cutoff; changed source, stale mapping,
 duplicate identities and foreign destination references are rejected.
 
+### Historical purchase bills (`bills`, record kind `bill`)
+
+The neutral `commercial_document` resources `bills` and `bill_lines` map to the
+optional `bills` list of `librefinance.normalized.v1` (one entry per bill, its
+lines nested). Applied only in a confirmed, bounded, plan-bound batch (never as
+an unbound whole batch), after the supplier (`contact`) and every referenced
+tax rule (`taxRule`) are already mapped; a missing relation is
+`missing_relation` (`bill_supplier_not_imported`, `bill_tax_rule_not_imported`).
+
+| Source (neutral) | Destination |
+| --- | --- |
+| `bills.id` (+ source company, system) | durable `lfm_records` mapping and the verified origin identity (`OriginIdentityService`, resource `bill`) |
+| number, issue/due dates, `reference` | `lfi_invoices` (`kind=bill`) through `InvoiceService::create`; reference kept as status evidence |
+| supplier | the mapped contact, only through the durable mapping |
+| lines: description, integer quantity, unit price, `discountMinor`, tax rules | `lfi_invoice_lines` with the native tax snapshot |
+| `totalMinor` / `subtotalMinor` / `taxMinor` | must EQUAL the native calculation, otherwise `bill_total_mismatch`; nothing is rounded |
+| `status` + `paidMinor` | `lfi_bill_origins` (original status and exact amounts, evidence only) |
+
+Status rules (never inferred): `open` with `paidMinor = 0` becomes an issued
+(commercial, never fiscal) bill with an open payable for the full total;
+`partial` with `0 < paidMinor < total` becomes an issued bill whose payable
+keeps the document total as `amount_minor` and records `paid_minor = paidMinor`
+as historical evidence with no settlement row (status `partial`, remaining
+payable `total - paidMinor`); payable ageing therefore reports it as
+`evidence_unavailable` instead of a verified historical balance. `paid`, any unknown status, missing
+`paidMinor` and contradictory evidence are `unavailable` with
+`bill_paid_requires_review`, `bill_status_unknown`,
+`bill_payment_evidence_missing` or `bill_payment_inconsistent` and block the
+plan until the operator corrects the export. No payment, allocation,
+settlement, journal entry or fiscal document is ever created. A non-integer
+quantity is `bill_quantity_unsupported`. Fields the exporter could not map are
+listed per bill in `unmappedFields` and shown in the plan; the unsupported
+source fields (`attachments`, `customFields`, `recurrence`, `notes`,
+`history`, `paymentTransactions`, `fiscalDocument`) are reported by `coverage`.
+
+Later payment: a partial bill is settled only through the native invoice
+allocation, which caps the payable amount at the evidenced outstanding amount
+(`total - paidMinor`); the historical paid evidence is never paid twice
+(`invoice_overpayment`), and the invoice and its payable end `paid`/`settled`
+together.
+
+Replay: an identical bill is `replayed` (no duplicate, no write); a changed
+source row, a number or origin identity already owned by another document is a
+conflict (409). Bill, lines, payable, origin identity, status evidence and the
+`lfm_records` mapping commit in one transaction or not at all.
+
 Handoff: review the plan, then run the confirmed
 `POST /spaces/{spaceId}/import` with the same `previewHash`, the exact
 `planHash`, `destinationCompanyId` and `cutoff`, and a bounded `limit`/`offset`.
@@ -125,14 +171,26 @@ workspace id; destinations are resolved only through the existing
 `TransferImportService`; no new column or migration exists. A settlement with
 an explicit parent bill or invoice is a `document_settlement`; paired
 `*-transfer` legs (explicit `from_transaction`/`to_transaction` references of a
-`transfers` record, or exactly two opposite legs sharing `split_id` or
-`reference`, equal in amount and currency) are one economic event; reconciliations and bank statement
-lines are relationships and never events. An identical origin repeated under one
-reference is counted once (`duplicate_origin`); a shared reference is evidence
-only. Partial payments, over-allocation, currency or direction mismatches,
-unresolved targets and inaccessible collections (`unknown`) are per-record
-evidence. Totals are exact minor-unit strings by account, currency and scale.
-Apply, posting, payment, reconciliation and source activation stay separate.
+`transfers` record, or exactly two active opposite legs, equal in amount,
+currency and scale, that share a pairing key) are one economic event. The
+pairing key is `split_id` when present, otherwise `reference`; a shared
+reference with differing `split_id` values is evidence only and leaves the legs
+unpaired (`transfer_leg_unpaired`). Deleted legs never pair and keep
+`source_deleted`. When two active transfer records claim one leg, the first in
+key order owns it and the others are uncounted with `transfer_leg_multiple_owners`.
+Reconciliations and bank statement lines are relationships and never events. An
+identical origin (same reference, type, account, date, amount and parent
+documents) repeated under one reference is counted once (`duplicate_origin`); a
+shared reference is evidence only. A `settlements` and a `payments` record with
+the same id share the legacy `transaction` mapping, so their destination is
+`ambiguous` (`destination_ambiguous`). A settlement with several parent
+documents has an `ambiguous_allocation` and is not split. A linked settlement
+with a missing or negative amount is a `conflicting_allocation`. Partial
+payments, over-allocation, currency or direction mismatches, unresolved targets
+and inaccessible collections (`unknown`) are per-record evidence. Totals are
+exact minor-unit strings by account, currency and scale, compared exactly even
+beyond the 38-digit comparator range. Apply, posting, payment, reconciliation
+and source activation stay separate.
 Readiness also reflects native create rules before the first write: an active
 required contact custom field (not suppliable by the export) marks every new
 contact `required_contact_custom_field`, and a proposed company create (no

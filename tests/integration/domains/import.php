@@ -3095,6 +3095,242 @@ $t->checkModule('coverage lists item and tax kinds and unsupported source fields
         && $v['kinds']['item']['targetPresent'] === 1
         && $v['kinds']['taxRule']['mapped'] === 0
         && in_array('fiscalRegime', $v['unsupportedSourceFields']['taxRule'], true));
+// Historical purchase bills (#355): synthetic supplier, tax rule, exact amounts,
+// open/partial/paid/unknown status, replay, conflict, workspace isolation and
+// proof that no payment, settlement or journal is invented.
+$bw = $t->check('create workspace for historical bills', $a, 'POST', '/spaces',
+    ['name' => 'Synthetic historical bills', 'kind' => 'organization', 'currency' => 'BRL'], 201);
+$bwBase = '/spaces/' . (int)$bw['id'];
+$bwCo = 'bill-' . $tag;
+$bwFixture = static fn(array $extra): array => array_replace([
+    'format' => 'librefinance.normalized.v1',
+    'source' => ['system' => 'generic', 'companyId' => $bwCo],
+    'contacts' => [], 'categories' => [],
+], $extra);
+$bwSupplier = ['sourceId' => 'supplier-1', 'name' => 'Synthetic supplier', 'kind' => 'vendor',
+    'email' => null, 'taxId' => null];
+$bwVat = ['sourceId' => 'vat-1', 'code' => 'BILLVAT' . strtoupper($tag),
+    'label' => 'Synthetic purchase VAT', 'country' => 'BR', 'region' => null, 'kind' => 'vat',
+    'rateBps' => 1000, 'inclusive' => false, 'validFrom' => '2020-01-01',
+    'validThrough' => null, 'sourceRef' => 'synthetic-evidence'];
+$bwCatalogJson = json_encode($bwFixture(['contacts' => [$bwSupplier], 'taxRules' => [$bwVat]]),
+    JSON_THROW_ON_ERROR);
+$bwCatalogPlan = $t->checkModule('catalog plan for supplier and tax rule', $a, $app, 'POST',
+    $bwBase . '/mapping-plan', ['exportJson' => $bwCatalogJson], 200,
+    static fn(array $v): bool => ($v['ready'] ?? null) === true);
+$bwCatalogPreview = $t->checkModule('catalog preview', $a, $app, 'POST', $bwBase . '/preview',
+    ['exportJson' => $bwCatalogJson], 200);
+$t->checkModule('catalog applies supplier and tax rule', $a, $app, 'POST', $bwBase . '/import',
+    ['exportJson' => $bwCatalogJson, 'previewHash' => $bwCatalogPreview['previewHash'],
+        'planHash' => $bwCatalogPlan['planHash'], 'confirmed' => true], 200,
+    static fn(array $v): bool => $v['created'] === 2 && $v['complete'] === true);
+$bwBill = static fn(string $id, array $over = []): array => [...[
+    'sourceId' => $id, 'number' => 'HB-' . strtoupper($id) . '-' . $tag,
+    'supplierSourceId' => 'supplier-1', 'issueOn' => '2024-03-10', 'dueOn' => '2024-04-10',
+    'reference' => 'PO-' . $id, 'currency' => 'BRL', 'currencyScale' => 2, 'status' => 'open',
+    'totalMinor' => 11000, 'subtotalMinor' => 10000, 'taxMinor' => 1000, 'paidMinor' => 0,
+    'country' => 'BR', 'region' => null, 'unmappedFields' => ['attachments'],
+    'lines' => [['sourceId' => $id . '-l1', 'description' => 'Synthetic goods', 'quantity' => 2,
+        'unitPriceMinor' => 5000, 'discountMinor' => 0, 'taxRuleSourceIds' => ['vat-1']]],
+], ...$over];
+$bwPartial = $bwBill('partial', ['status' => 'partial', 'totalMinor' => 20000,
+    'subtotalMinor' => 20000, 'taxMinor' => 0, 'paidMinor' => 5000,
+    'lines' => [['sourceId' => 'partial-l1', 'description' => 'Synthetic services', 'quantity' => 1,
+        'unitPriceMinor' => 20000, 'discountMinor' => 0, 'taxRuleSourceIds' => []]]]);
+$bwReview = [
+    $bwBill('paid', ['status' => 'paid', 'paidMinor' => 11000]),
+    $bwBill('unknown', ['status' => 'cancelled', 'paidMinor' => null]),
+    $bwBill('noevidence', ['paidMinor' => null]),
+    $bwBill('contradict', ['paidMinor' => 100]),
+];
+$bwReviewJson = json_encode($bwFixture(['bills' => $bwReview]), JSON_THROW_ON_ERROR);
+$t->checkModule('paid, unknown and contradictory bills need review, never inferred settlement',
+    $a, $app, 'POST', $bwBase . '/mapping-plan', ['exportJson' => $bwReviewJson], 200,
+    static function (array $v): bool {
+        $by = [];
+        foreach ($v['records'] as $r) { $by[$r['sourceId']] = $r; }
+        return ($v['ready'] ?? null) === false
+            && $by['paid']['state'] === 'unavailable'
+            && $by['paid']['reasons'] === ['bill_paid_requires_review']
+            && $by['unknown']['reasons'] === ['bill_status_unknown']
+            && $by['noevidence']['reasons'] === ['bill_payment_evidence_missing']
+            && $by['contradict']['reasons'] === ['bill_payment_inconsistent']
+            && $by['paid']['unmappedFields'] === ['attachments'];
+    });
+$t->checkModule('a source total that differs from the native calculation is a conflict',
+    $a, $app, 'POST', $bwBase . '/mapping-plan', ['exportJson' => json_encode($bwFixture([
+        'bills' => [$bwBill('wrong', ['totalMinor' => 11001])]]), JSON_THROW_ON_ERROR)], 200,
+    static fn(array $v): bool => ($v['ready'] ?? null) === false
+        && $v['records'][0]['state'] === 'conflict'
+        && in_array('bill_total_mismatch', $v['records'][0]['reasons'], true));
+$t->checkModule('a bill without a mapped supplier is a missing relation', $a, $app, 'POST',
+    $bwBase . '/mapping-plan', ['exportJson' => json_encode($bwFixture([
+        'bills' => [$bwBill('orphan', ['supplierSourceId' => 'supplier-404'])]]),
+        JSON_THROW_ON_ERROR)], 200,
+    static fn(array $v): bool => $v['records'][0]['state'] === 'missing_relation'
+        && in_array('bill_supplier_not_imported', $v['records'][0]['reasons'], true));
+$t->check('workspace has no bill before the confirmed apply', $a, 'GET',
+    $bwBase . '/invoices?kind=bill', null, 200, static fn(array $v): bool => ($v['invoices'] ?? null) === []);
+$bwJson = json_encode($bwFixture(['bills' => [$bwBill('open'), $bwPartial]]), JSON_THROW_ON_ERROR);
+$bwPlan = $t->checkModule('open and partial bills plan as create candidates', $a, $app, 'POST',
+    $bwBase . '/mapping-plan', ['exportJson' => $bwJson], 200,
+    static fn(array $v): bool => ($v['ready'] ?? null) === true
+        && $v['counts']['create_candidate'] === 2);
+$bwPreview = $t->checkModule('bill preview is new and ready', $a, $app, 'POST',
+    $bwBase . '/preview', ['exportJson' => $bwJson], 200,
+    static fn(array $v): bool => $v['ready'] === true && $v['counts']['new'] === 2);
+$t->checkModule('another user cannot plan bills in a foreign workspace', $b, $app, 'POST',
+    $bwBase . '/mapping-plan', ['exportJson' => $bwJson], 404);
+$t->checkModule('another user cannot apply bills in a foreign workspace', $b, $app, 'POST',
+    $bwBase . '/import', ['exportJson' => $bwJson, 'previewHash' => $bwPreview['previewHash'],
+        'planHash' => $bwPlan['planHash'], 'confirmed' => true], 404);
+$t->checkModule('bills are never applied without explicit confirmation', $a, $app, 'POST',
+    $bwBase . '/import', ['exportJson' => $bwJson, 'previewHash' => $bwPreview['previewHash'],
+        'planHash' => $bwPlan['planHash'], 'confirmed' => false], 422);
+$t->checkModule('bills are never applied as an unbound whole batch', $a, $app, 'POST',
+    $bwBase . '/import', ['exportJson' => $bwJson, 'previewHash' => $bwPreview['previewHash'],
+        'confirmed' => true], 422);
+$t->checkModule('confirmed bill batch writes bills, payables and origin mappings', $a, $app,
+    'POST', $bwBase . '/import', ['exportJson' => $bwJson,
+        'previewHash' => $bwPreview['previewHash'], 'planHash' => $bwPlan['planHash'],
+        'confirmed' => true], 200,
+    static fn(array $v): bool => $v['created'] === 2 && $v['complete'] === true);
+$bwList = $t->check('imported bills keep exact amounts and issued status', $a, 'GET',
+    $bwBase . '/invoices?kind=bill', null, 200, static function (array $v): bool {
+        $totals = array_map(static fn(array $r): int => (int)$r['total_minor'], $v['invoices']);
+        sort($totals);
+        return count($v['invoices']) === 2 && $totals === [11000, 20000]
+            && count(array_filter($v['invoices'], static fn(array $r): bool =>
+                $r['status'] !== 'issued' || (int)$r['paid_minor'] !== 0)) === 0;
+    });
+$bwOpenId = 0;
+foreach ($bwList['invoices'] as $row) {
+    if ((int)$row['total_minor'] === 11000) { $bwOpenId = (int)$row['id']; }
+}
+$t->checkModule('bill carries its durable verified origin identity', $a, 'librefinance_invoicing',
+    'GET', $bwBase . '/invoice-origin-identities?' . http_build_query(['sourceNamespace' => 'generic',
+        'sourceCompany' => $bwCo, 'resource' => 'bill', 'sourceRecordId' => 'open']), null, 200,
+    static fn(array $v): bool => $v['status'] === 'verified' && $v['invoiceId'] === $bwOpenId);
+$t->checkModule('payables keep the document total, with historical paid evidence and no settlement',
+    $a, 'librefinance_obligations', 'GET', $bwBase . '/obligations?kind=payable', null, 200,
+    static function (array $v): bool {
+        $remaining = array_map(static fn(array $r): int =>
+            (int)$r['amount_minor'] - (int)$r['paid_minor'], $v['obligations']);
+        sort($remaining);
+        $totals = array_map(static fn(array $r): int => (int)$r['amount_minor'], $v['obligations']);
+        sort($totals);
+        return $remaining === [11000, 15000] && $totals === [11000, 20000]
+            && count(array_filter($v['obligations'], static fn(array $r): bool =>
+                ((int)$r['amount_minor'] === 20000)
+                !== ((int)$r['paid_minor'] === 5000 && $r['status'] === 'partial'))) === 0;
+    });
+$t->check('importing bills created no journal entry', $a, 'GET', $bwBase . '/journals', null, 200,
+    static fn(array $v): bool => ($v['journals'] ?? null) === []);
+$t->checkModule('identical bill replay is a no-op without a duplicate', $a, $app, 'POST',
+    $bwBase . '/import', ['exportJson' => $bwJson, 'previewHash' => $bwPreview['previewHash'],
+        'planHash' => $bwPlan['planHash'], 'confirmed' => true], 200,
+    static fn(array $v): bool => $v['created'] === 0 && $v['replayed'] === 2);
+$t->check('replay left exactly two bills', $a, 'GET', $bwBase . '/invoices?kind=bill', null, 200,
+    static fn(array $v): bool => count($v['invoices']) === 2);
+$t->checkModule('a changed source bill is a conflict, never an overwrite', $a, $app, 'POST',
+    $bwBase . '/mapping-plan', ['exportJson' => json_encode($bwFixture([
+        'bills' => [$bwBill('open', ['reference' => 'PO-CHANGED']), $bwPartial]]),
+        JSON_THROW_ON_ERROR)], 200,
+    static fn(array $v): bool => ($v['ready'] ?? null) === false
+        && in_array('source_record_changed', $v['records'][0]['reasons'], true));
+$t->checkModule('a bill number owned by another origin is a conflict', $a, $app, 'POST',
+    $bwBase . '/mapping-plan', ['exportJson' => json_encode(
+        $bwFixture(['bills' => [$bwBill('copy', ['number' => $bwBill('open')['number']])]]),
+        JSON_THROW_ON_ERROR)], 200,
+    static fn(array $v): bool => ($v['ready'] ?? null) === false
+        && in_array('bill_number_in_use', $v['records'][0]['reasons'], true));
+// The number uniqueness is per kind: a sales invoice with the same number does
+// not block a purchase bill, while a second bill with that number still does.
+$bwSaleNumber = 'HB-SALE-' . $tag;
+$t->checkModule('create a sales invoice that shares a number with a later bill', $a,
+    'librefinance_invoicing', 'POST', $bwBase . '/invoices', [
+        'number' => $bwSaleNumber, 'kind' => 'invoice',
+        'contactId' => (int)$bwList['invoices'][0]['contact_id'],
+        'issueOn' => '2024-03-10', 'dueOn' => '2024-04-10', 'country' => 'BR',
+        'lines' => [['description' => 'Synthetic sale', 'quantity' => 1,
+            'unitPriceMinor' => 500, 'taxRuleId' => null]]], 201);
+$t->checkModule('a sales invoice number does not block a purchase bill', $a, $app, 'POST',
+    $bwBase . '/mapping-plan', ['exportJson' => json_encode($bwFixture([
+        'bills' => [$bwBill('shared', ['number' => $bwSaleNumber])]]), JSON_THROW_ON_ERROR)],
+    200, static fn(array $v): bool => ($v['ready'] ?? null) === true
+        && $v['records'][0]['state'] === 'create_candidate');
+$t->checkModule('a second bill with a used bill number is still rejected', $a, $app, 'POST',
+    $bwBase . '/mapping-plan', ['exportJson' => json_encode($bwFixture([
+        'bills' => [$bwBill('shared', ['number' => $bwBill('open')['number']])]]),
+        JSON_THROW_ON_ERROR)], 200,
+    static fn(array $v): bool => ($v['ready'] ?? null) === false
+        && in_array('bill_number_in_use', $v['records'][0]['reasons'], true));
+
+// An active required bill custom field cannot be supplied by an export: a new
+// bill is blocked at preview, while an already mapped bill stays replayable.
+$t->check('define an active required bill custom field', $a, 'POST',
+    $bwBase . '/custom-fields/bill', ['key' => 'synthetic_bill_ref',
+        'label' => 'Synthetic bill ref', 'type' => 'text', 'required' => true], 201);
+$t->checkModule('a new bill is blocked by a required bill custom field', $a, $app, 'POST',
+    $bwBase . '/mapping-plan', ['exportJson' => json_encode($bwFixture([
+        'bills' => [$bwBill('needsfield')]]), JSON_THROW_ON_ERROR)], 200,
+    static fn(array $v): bool => ($v['ready'] ?? null) === false
+        && in_array('required_custom_field', $v['records'][0]['reasons'], true));
+$t->checkModule('an already mapped bill stays replayable under the required field', $a, $app,
+    'POST', $bwBase . '/mapping-plan', ['exportJson' => $bwJson], 200,
+    static fn(array $v): bool => ($v['ready'] ?? null) === true);
+$t->checkModule('coverage counts the mapped bills', $a, $app, 'GET',
+    $bwBase . '/coverage?sourceCompanyId=' . $bwCo, null, 200,
+    static fn(array $v): bool => $v['kinds']['bill']['mapped'] === 2
+        && $v['kinds']['bill']['targetPresent'] === 2
+        && in_array('paymentTransactions', $v['unsupportedSourceFields']['bill'], true));
+
+// Follow-up settlement through the native allocation path: the imported partial
+// bill is payable ONLY for its evidenced outstanding amount, consistently on the
+// invoice and the payable; the historical paid evidence is never paid twice.
+$bwChart = [];
+foreach ($t->check('read chart of the bill workspace', $a, 'GET', $bwBase . '/accounts', null, 200)['accounts'] as $acc) {
+    $bwChart[$acc['code']] = (int)$acc['id'];
+}
+$bwPartialId = 0;
+foreach ($bwList['invoices'] as $row) {
+    if ((int)$row['total_minor'] === 20000) { $bwPartialId = (int)$row['id']; }
+}
+$bwPost = static fn(string $key, int $amount): array => $t->check('post bank outflow ' . $key, $a,
+    'POST', $bwBase . '/journals', ['debitId' => $bwChart['5000'], 'creditId' => $bwChart['1000'],
+        'amountMinor' => $amount, 'date' => '2026-11-20', 'memo' => 'Synthetic bill payment',
+        'externalKey' => 'bw:' . $key . ':' . $tag], 201);
+$bwAllocate = static fn(int $invoice, array $journal, int $amount, int $status, ?callable $check = null)
+    => $t->checkModule('allocate ' . $amount . ' to bill ' . $invoice, $a, 'librefinance_invoicing',
+        'POST', $bwBase . '/invoices/' . $invoice . '/allocations',
+        ['journalId' => (int)$journal['id'], 'bankAccountId' => $bwChart['1000'],
+            'amountMinor' => $amount], $status, $check);
+$bwRemaining = static fn(string $label, int $invoice, int $evidence, int $remaining)
+    => $t->checkModule($label, $a, 'librefinance_invoicing', 'GET', $bwBase . '/invoices/' . $invoice,
+        null, 200, static fn(array $v): bool => (int)$v['invoice']['historical_paid_minor'] === $evidence
+            && (int)$v['invoice']['remaining_minor'] === $remaining
+            && (int)$v['invoice']['paid_minor'] === ($remaining === 0 ? (int)$v['invoice']['total_minor'] - $evidence : 0));
+$bwRemaining('open bill exposes its full remaining balance', $bwOpenId, 0, 11000);
+$bwRemaining('partial bill exposes evidence apart from settlements and a 15000 remainder', $bwPartialId, 5000, 15000);
+// Control: the open bill is payable for its full total.
+$bwAllocate($bwOpenId, $bwPost('open', 11000), 11000, 201,
+    static fn(array $v): bool => $v['status'] === 'paid' && $v['paidMinor'] === 11000);
+// The partial bill cannot be paid beyond the outstanding 15000 (5000 already paid historically).
+$bwAllocate($bwPartialId, $bwPost('over', 20000), 20000, 409,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'invoice_overpayment');
+$bwAllocate($bwPartialId, $bwPost('rest', 15000), 15000, 201,
+    static fn(array $v): bool => $v['status'] === 'paid' && $v['paidMinor'] === 15000);
+$t->checkModule('invoice and payable stay consistent after settling the outstanding amount',
+    $a, 'librefinance_obligations', 'GET', $bwBase . '/obligations?kind=payable', null, 200,
+    static fn(array $v): bool => count(array_filter($v['obligations'], static fn(array $r): bool =>
+        $r['status'] === 'settled' && $r['paid_minor'] === $r['amount_minor'])) === 2);
+$t->checkModule('the partial bill is paid and keeps its historical evidence unchanged', $a,
+    'librefinance_invoicing', 'GET', $bwBase . '/invoices/' . $bwPartialId, null, 200,
+    static fn(array $v): bool => $v['invoice']['status'] === 'paid'
+        && (int)$v['invoice']['total_minor'] === 20000
+        && (int)$v['invoice']['historical_paid_minor'] === 5000
+        && (int)$v['invoice']['remaining_minor'] === 0);
+$bwRemaining('the settled open bill shows zero remaining', $bwOpenId, 0, 0);
 
 // Historical relationship preview (#360): read-only, deterministic, workspace bound.
 $hrSpace = $t->check('create workspace for the historical relationship preview', $a, 'POST',
@@ -3192,5 +3428,13 @@ $t->checkModule('the relationship preview created no source mappings', $a, $app,
     $hrBase . '/coverage?sourceCompanyId=' . $hrWs, null, 200,
     static fn(array $v): bool => ($v['sourceInventoryVerified'] ?? null) === false
         && array_sum(array_column($v['kinds'], 'mapped')) === 0);
+// The general coverage above counts only catalogue kinds; the preview resolves
+// transaction and transfer mappings, so those kinds are checked explicitly.
+$t->checkModule('the relationship preview created no transaction mapping', $a, $app, 'GET',
+    $hrBase . '/movement-coverage?sourceCompanyId=' . $hrWs, null, 200,
+    static fn(array $v): bool => ($v['mapped'] ?? null) === 0 && ($v['targetPresent'] ?? null) === 0);
+$t->checkModule('the relationship preview created no transfer mapping', $a, $app, 'GET',
+    $hrBase . '/transfer-coverage?sourceCompanyId=' . $hrWs, null, 200,
+    static fn(array $v): bool => ($v['mapped'] ?? null) === 0 && ($v['targetPresent'] ?? null) === 0);
 
 $t->finish();
