@@ -31,6 +31,10 @@ final class ControlTotalComparator {
         'bank_opening_balance',
         'bank_closing_balance',
         'obligation_outstanding',
+        // Sales and purchase outstanding balances are separate controls so an
+        // offsetting receivable and payable cannot hide a difference.
+        'receivable_outstanding',
+        'payable_outstanding',
         'settlement_net',
     ];
 

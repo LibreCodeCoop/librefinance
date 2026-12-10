@@ -47,6 +47,7 @@ const kindLabels = {
   contact: t('librefinance', 'Contact'),
   category: t('librefinance', 'Category'),
   bill: t('librefinance', 'Purchase bill'),
+  salesInvoice: t('librefinance', 'Sales invoice'),
 }
 const step = ref('catalog')
 const selected = computed(() => kinds.find(item => item.id === step.value))
@@ -314,9 +315,10 @@ function countLabel(value) {
 }
 const planConflicts = computed(() => (plan.value?.records || [])
   .filter(row => row.state === 'conflict' || row.state === 'missing_relation'
-    // A bill with missing, unknown, paid or contradictory status evidence is reviewed, never settled.
-    || (row.kind === 'bill' && row.state === 'unavailable')))
+    // A bill or sales invoice with missing, unknown, paid or contradictory status evidence is reviewed, never settled.
+    || ((row.kind === 'bill' || row.kind === 'salesInvoice') && row.state === 'unavailable')))
 const planHasBills = computed(() => (plan.value?.records || []).some(row => row.kind === 'bill'))
+const planHasSalesInvoices = computed(() => (plan.value?.records || []).some(row => row.kind === 'salesInvoice'))
 const isInventory = computed(() => step.value === 'inventory')
 const rows = computed(() => isInventory.value
   ? preview.value?.resources || []
@@ -631,6 +633,9 @@ async function previewProvider() {
       <template v-else-if="readyForStep">
         <NcNoteCard v-if="planHasBills" type="info">
           {{ t('librefinance', 'Purchase bills are created as commercial documents with a payable only for the evidenced outstanding amount. No payment, settlement, journal entry or fiscal document is created, and paid or unknown statuses stay in review.') }}
+        </NcNoteCard>
+        <NcNoteCard v-if="planHasSalesInvoices" type="info">
+          {{ t('librefinance', 'Sales invoices are created as commercial documents with a receivable only for the evidenced outstanding amount. No payment, settlement, journal entry, fiscal document or collection is created; a paid status is recorded as evidence only, and unknown or inconsistent statuses stay in review.') }}
         </NcNoteCard>
         <NcCheckboxRadioSwitch v-model="confirmed" type="checkbox" :disabled="busy">
           {{ t('librefinance', 'I confirm the destination company and authorize only the records validated in this preview, leaving journal entries and reconciliations pending.') }}

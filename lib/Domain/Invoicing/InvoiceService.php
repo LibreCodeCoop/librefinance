@@ -742,16 +742,49 @@ final class InvoiceService {
         string $issueOn,string $dueOn,array $lines,string $country,?string $region,
         string $sourceNamespace,string $sourceCompany,string $sourceRecordId,
         string $sourceStatus,?string $sourceReference,array $expected,int $paidMinor):array {
+        return $this->importHistorical('bill',$spaceId,$number,$contactId,$issueOn,$dueOn,
+            $lines,$country,$region,$sourceNamespace,$sourceCompany,$sourceRecordId,
+            $sourceStatus,$sourceReference,$expected,$paidMinor);
+    }
+
+    /**
+     * Apply one neutral historical SALES invoice with the same contract as a
+     * historical bill: native draft, durable origin identity (resource
+     * "invoice"), commercial issue building the receivable with only the
+     * evidenced outstanding amount, and original-status evidence. No
+     * payment, allocation, journal, fiscal document or collection is created.
+     *
+     * @param list<array<string,mixed>> $lines
+     * @param array{subtotalMinor:?int,taxMinor:?int,totalMinor:int} $expected
+     * @return array<string,mixed>
+     */
+    public function importHistoricalInvoice(int $spaceId,string $number,int $contactId,
+        string $issueOn,string $dueOn,array $lines,string $country,?string $region,
+        string $sourceNamespace,string $sourceCompany,string $sourceRecordId,
+        string $sourceStatus,?string $sourceReference,array $expected,int $paidMinor):array {
+        return $this->importHistorical('invoice',$spaceId,$number,$contactId,$issueOn,$dueOn,
+            $lines,$country,$region,$sourceNamespace,$sourceCompany,$sourceRecordId,
+            $sourceStatus,$sourceReference,$expected,$paidMinor);
+    }
+
+    /** @return array<string,mixed> */
+    private function importHistorical(string $kind,int $spaceId,string $number,int $contactId,
+        string $issueOn,string $dueOn,array $lines,string $country,?string $region,
+        string $sourceNamespace,string $sourceCompany,string $sourceRecordId,
+        string $sourceStatus,?string $sourceReference,array $expected,int $paidMinor):array {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'invoice.manage');
         $totalMinor=(int)$expected['totalMinor'];
-        if($paidMinor<0 || $paidMinor>=$totalMinor
+        // A historical PAID sales invoice (evidenced outstanding exactly zero) is
+        // recorded as paid by evidence only; purchase bills keep paid in review.
+        $paidEvidence=$kind==='invoice' && $sourceStatus==='paid' && $paidMinor===$totalMinor;
+        if(!$paidEvidence && ($paidMinor<0 || $paidMinor>=$totalMinor
             || !in_array($sourceStatus,['open','partial'],true)
-            || ($sourceStatus==='open')!==($paidMinor===0)){
+            || ($sourceStatus==='open')!==($paidMinor===0))){
             throw new DomainException('import_bill_status_review');
         }
         $this->db->beginTransaction();
         try{
-            $draft=$this->create($spaceId,$number,'bill',$contactId,$issueOn,$dueOn,
+            $draft=$this->create($spaceId,$number,$kind,$contactId,$issueOn,$dueOn,
                 $lines,$country,$region);
             if($draft['totalMinor']!==$totalMinor
                 ||($expected['subtotalMinor']!==null && $draft['subtotalMinor']!==$expected['subtotalMinor'])
@@ -760,9 +793,24 @@ final class InvoiceService {
             }
             $invoiceId=(int)$draft['id'];
             $this->origins->record($spaceId,$invoiceId,$sourceNamespace,$sourceCompany,
-                'bill',$sourceRecordId);
+                $kind,$sourceRecordId);
             $outstanding=$totalMinor-$paidMinor;
             $this->issue($spaceId,$invoiceId,null,$paidMinor>0?$outstanding:null);
+            if($paidEvidence){
+                // Evidence-only paid state: paid_minor stays 0 (no allocation exists);
+                // the historical evidence row below carries the full amount.
+                $current=$this->find($spaceId,$invoiceId);
+                $q=$this->db->getQueryBuilder();
+                $moved=$q->update('lfi_invoices')
+                    ->set('status',$q->createNamedParameter('paid'))
+                    ->set('version',$q->createNamedParameter((int)$current['version']+1,IQueryBuilder::PARAM_INT))
+                    ->where($q->expr()->eq('id',$q->createNamedParameter($invoiceId,IQueryBuilder::PARAM_INT)))
+                    ->andWhere($q->expr()->eq('space_id',$q->createNamedParameter($spaceId,IQueryBuilder::PARAM_INT)))
+                    ->andWhere($q->expr()->eq('status',$q->createNamedParameter('issued')))
+                    ->andWhere($q->expr()->eq('version',$q->createNamedParameter((int)$current['version'],IQueryBuilder::PARAM_INT)))
+                    ->executeStatement();
+                if($moved!==1){throw new DomainException('invoice_concurrent_change');}
+            }
             $obligationId=$this->obligations->linkedObligationId($spaceId,$invoiceId);
             if($obligationId===null){throw new DomainException('invoice_obligation_unlinked');}
             $this->insert('lfi_bill_origins',[
@@ -772,7 +820,8 @@ final class InvoiceService {
                 'outstanding_minor'=>$outstanding,'created_by'=>$this->uid(),
                 'created_at'=>time(),
             ]);
-            $this->audit($spaceId,$invoiceId,'invoice.historical_bill_imported');
+            $this->audit($spaceId,$invoiceId,$kind==='bill'
+                ?'invoice.historical_bill_imported':'invoice.historical_invoice_imported');
             $this->commitTransaction();
             return ['id'=>$invoiceId,'obligationId'=>$obligationId,'totalMinor'=>$totalMinor,
                 'paidEvidenceMinor'=>$paidMinor,'outstandingMinor'=>$outstanding];
