@@ -504,10 +504,23 @@ if (getenv('LF_UPGRADE_PHASE') === 'after') {
 // Verified source-instance bindings (issue #368): additive table, never inferred from
 // legacy lfm_records, and the legacy record identity key is untouched.
 if (getenv('LF_UPGRADE_PHASE') === 'after') {
+    // Rows are printed in a stable order (nothing when empty, as in the ordinary upgrade
+    // fixture), so an upgrade that invents a binding differs from the legacy snapshot and a
+    // restore comparison detects a lost or changed confirmed binding.
     $qb = $db->getQueryBuilder();
-    $count = $qb->selectAlias($qb->func()->count('*'), 'count')->from('lfm_source_bindings')
-        ->executeQuery()->fetchOne();
-    if ((int)$count !== 0) throw new RuntimeException('Upgrade invented source instance bindings');
+    $bindingRows = $qb->select('*')->from('lfm_source_bindings')
+        ->orderBy('space_id', 'ASC')->addOrderBy('source_system', 'ASC')
+        ->addOrderBy('source_company_id', 'ASC')->executeQuery();
+    while (($bindingRow = $bindingRows->fetchAssociative()) !== false) {
+        if ((string)($bindingRow['instance_id'] ?? '') === ''
+            || !preg_match('/^[0-9a-f]{64}$/', (string)($bindingRow['evidence_digest'] ?? ''))
+            || (int)($bindingRow['revision'] ?? 0) < 1) {
+            throw new RuntimeException('Invalid source instance binding row');
+        }
+        ksort($bindingRow, SORT_STRING);
+        echo 'lfm_source_bindings|', json_encode($bindingRow, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES), PHP_EOL;
+    }
+    $bindingRows->closeCursor();
     $prefix = (string)\OC::$server->get(\OCP\IConfig::class)->getSystemValueString('dbtableprefix', 'oc_');
     $bindingSchema = $db->createSchema();
     if (!$bindingSchema->hasTable($prefix . 'lfm_source_bindings')) {

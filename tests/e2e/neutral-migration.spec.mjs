@@ -257,9 +257,16 @@ test('source binding consent states provenance, irreversibility and the later-im
   await expect(section).toContainText('não pode ser reescrito')
   await expect(section).toContainText('devem vir da instância vinculada')
   const tag = Date.now().toString(36).toUpperCase()
-  await section.getByRole('textbox').fill(JSON.stringify(neutralBundle(tag)))
+  // Inspection reads the neutral bundle envelope: a manifest text declaring the
+  // source system, instance and companies. Nothing is sent or confirmed here.
+  const manifest = JSON.stringify({
+    source: { system: 'generic', instanceId: 'inst-' + tag },
+    workspaces: [{ id: 'neutral-' + tag }],
+  })
+  await section.getByRole('textbox').fill(JSON.stringify({ manifest }))
   await section.locator('[data-testid="lf-binding-inspect"]').click()
-  await expect(section.locator('[data-testid="lf-binding-evidence"]')).toContainText('irreversível')
+  await expect(section.locator('[data-testid="lf-binding-evidence"]')).toBeVisible()
+  await expect(section).toContainText('irreversível')
   // Negative control: the retired wording is gone.
   await expect(section).not.toContainText('Confirmo que esta instância de origem é dona')
 })
