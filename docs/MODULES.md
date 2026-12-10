@@ -87,13 +87,49 @@ A future scheduled worker must follow this boundary:
 - The provider transport resolves the credential server-side, from the
   reference, in a vault. The credential is never placed in
   `BankConnectionContext`, an HTTP response, a log or the browser.
-- Provider execution is never reachable from an HTTP route.
+- Provider `fetch()` is never callable with caller-chosen arguments from HTTP. The
+  only route (`POST .../connections/{id}/sync`, `bank.manage`, #361) runs
+  `BankSynchronizationService::run()`, which derives the window itself.
 - Progress is persisted only through `BankSyncCheckpointService` (#352): a worker
   acquires an expiring lease with a fencing token, renews it, completes
   half-open `[start, end)` windows (never incomplete or backwards) and releases
   it. A stale holder is rejected; audit rows use the reserved service actor
   `BankSyncCheckpointService::SERVICE_ACTOR`. History survives revocation. There
   is still no scheduler, transport or payment execution.
+
+### Bounded synchronization lifecycle (#361)
+
+`BankSynchronizationService::run(spaceId, connectionId, holder?, historyDays?)`
+composes the existing services and adds no parallel facility:
+
+1. `BankConnectionService::requireExecutionContext` (active, read-only, enabled
+   app, authorized account and workspace). Nothing is written before it passes.
+2. `BankSyncCheckpointService::acquire` (fenced lease, TTL 300 s).
+3. The window is derived from the durable checkpoint: incremental from the
+   stored `window_end`, initial from `historyDays` (default 90, max 366) back.
+   Windows are whole UTC days, at most 31 days, ending at the last completed UTC
+   day. `hasMore` tells the caller to run again to catch up.
+4. The registered provider returns at most 100 entries (`MAX_ENTRIES`); more,
+   an entry outside the half-open window, a non-entry value or any exception
+   is a failure.
+5. `ProviderStatementIngestionService::accept` stages PENDING evidence under the
+   stable batch key `sync-c{connection}-{start}-{end}`; stable entry identities
+   make a replay idempotent.
+6. `BankSyncCheckpointService::complete` advances the checkpoint and writes the
+   safe status only after staging was verified. The lease is renewed before each
+   step and released in `finally`.
+
+Restart, interruption and an expired lease need no recovery step: the next run
+resumes from the durable checkpoint and replays the same window idempotently.
+Pending evidence staged by a run that failed before `complete` is kept. Revoked,
+paused, disabled or expired connections are rejected before any write and their
+records are preserved.
+
+Operational limits: one window per call; one run per connection at a time
+(`sync_lease_held`); 100 entries and 31 days per window; an empty result is
+treated as a complete empty window; no scheduler (a periodic job would need
+`appinfo/info.xml`, out of scope); no live bank request, payment, Pix, posting
+or reconciliation. Tests use a synthetic injected provider only.
 
 ### Provider statement staging
 

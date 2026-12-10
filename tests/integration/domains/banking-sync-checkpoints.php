@@ -37,13 +37,20 @@ $provider = 'lfsyncbank';
 $stubApp = 'librefinance_syncbank';
 $ref = static fn(int $space, int $account): string => $provider . '/space-' . $space . '/account-' . $account;
 $stub = new class($provider, $stubApp) implements \OCA\LibreFinance\Domain\Banking\Providers\BankProviderInterface {
+    /** Deterministic synthetic result source; null keeps the original "no bank request" guard. */
+    public ?\Closure $handler = null;
+    public int $calls = 0;
     public function __construct(private string $id, public string $app) {}
     public function appId(): string { return $this->app; }
     public function id(): string { return $this->id; }
     public function name(): string { return 'Synthetic sync bank'; }
     public function fetch(\OCA\LibreFinance\Domain\Banking\Providers\BankConnectionContext $context,
         \DateTimeImmutable $from, \DateTimeImmutable $through): iterable {
-        throw new \LogicException('no remote bank request is allowed');
+        if ($this->handler === null) {
+            throw new \LogicException('no remote bank request is allowed');
+        }
+        ++$this->calls;
+        return ($this->handler)($context, $from, $through);
     }
 };
 \OC::$server->get(\OCP\EventDispatcher\IEventDispatcher::class)->addListener(
@@ -105,7 +112,9 @@ $t->record('one checkpoint row per connection is unique on (space_id, connection
 $before = $conns->get($spId, $cid)['connection'];
 $t->record('a status read before any lease reports revision 0 and no lease',
     $svc->status($spId, $cid) === ['connectionId' => $cid, 'windowStart' => null, 'windowEnd' => null,
-        'revision' => 0, 'fence' => 0, 'leased' => false, 'leaseExpiresAt' => null], 'empty');
+        'revision' => 0, 'fence' => 0, 'leased' => false, 'leaseExpiresAt' => null,
+        'lastStatus' => null, 'lastFailureCode' => null, 'lastAttemptAt' => null,
+        'lastSuccessAt' => null, 'stagedCount' => null], 'empty');
 
 // Concurrent acquisition: exactly one winner, the loser is rejected.
 $lease1 = $svc->acquire($spId, $cid, 'worker-1', 60);
@@ -229,4 +238,222 @@ $t->record('the connection row is only changed by its own lifecycle (no credenti
     $kept['credentialReference'] === $before['credentialReference'] && $kept['status'] === 'revoked'
         && !str_contains(json_encode($history, JSON_THROW_ON_ERROR) . json_encode($after, JSON_THROW_ON_ERROR),
             $ref($spId, $bank)), 'connection');
+
+// ---- Bounded synchronization lifecycle (#361): deterministic synthetic provider only ----
+use OCA\LibreFinance\Domain\Banking\BankSynchronizationService;
+use OCA\LibreFinance\Domain\Banking\ProviderStatementIngestionService;
+use OCA\LibreFinance\Domain\Banking\Providers\BankStatementEntry;
+
+$ingest = new ProviderStatementIngestionService($db, $conns,
+    \OC::$server->get(\OCA\LibreFinance\Service\SaasPolicyRuntimeGate::class),
+    \OC::$server->get(\OCA\LibreFinance\Domain\Banking\StatementIdentifierEquivalence::class),
+    \OC::$server->get(\OCA\LibreFinance\Service\AccountReferenceGuard::class));
+$sync = new BankSynchronizationService($conns, $svc, $registry->withEnabledApps([$stubApp]), $ingest, $clock);
+$day = BankSynchronizationService::DAY;
+$limitNow = static fn(): int => intdiv($clock->getTime(), $day) * $day;
+$w1s = $limitNow() - BankSynchronizationService::DEFAULT_HISTORY_DAYS * $day;
+$w1e = $w1s + BankSynchronizationService::MAX_WINDOW_DAYS * $day;
+$w2e = $w1e + BankSynchronizationService::MAX_WINDOW_DAYS * $day;
+$dateAt = static fn(int $ts): string => gmdate('Y-m-d', $ts);
+$txCount = static function (int $space) use ($db, $ids): int {
+    $q = $db->getQueryBuilder();
+    $q->select($q->func()->count('*', 'n'))->from('lfb_transactions')
+        ->where($q->expr()->eq('space_id', $q->createNamedParameter($space, $ids)));
+    return (int)$q->executeQuery()->fetchOne();
+};
+$histCount = static function (int $connection) use ($db, $ids): int {
+    $q = $db->getQueryBuilder();
+    $q->select($q->func()->count('*', 'n'))->from('lfb_sync_history')
+        ->where($q->expr()->eq('connection_id', $q->createNamedParameter($connection, $ids)));
+    return (int)$q->executeQuery()->fetchOne();
+};
+$entry = static fn(string $id, int $ts, int $amount, string $desc): BankStatementEntry =>
+    new BankStatementEntry($id . '-' . $tag, $dateAt($ts), $amount, $desc);
+$feed = [];
+$stub->handler = static function ($context, $from, $through) use (&$feed): iterable {
+    $result = $feed;
+    return is_callable($result) ? $result($from, $through) : $result;
+};
+
+$conn2 = $conns->create($spId, $bank, $provider, 'BRL', $ref($spId, $bank));
+$cid2 = (int)$conn2['id'];
+$txBase = $txCount($spId);
+
+// Initial historical window: bounded start, exact amounts, pending evidence only.
+$feed = [$entry('s1', $w1s + 2 * $day, 12345, 'Synthetic credit'), $entry('s2', $w1s + 3 * $day, -987, 'Synthetic debit')];
+$run1 = $sync->run($spId, $cid2, 'sync-worker-1');
+$st1 = $svc->status($spId, $cid2);
+$t->record('initial sync stages a bounded historical window and advances the checkpoint',
+    $run1['status'] === 'completed' && $run1['windowStart'] === $w1s && $run1['windowEnd'] === $w1e
+    && $run1['created'] === 2 && $run1['hasMore'] === true && $st1['windowEnd'] === $w1e
+    && $txCount($spId) === $txBase + 2, 'initial', $run1);
+$staged = $db->getQueryBuilder();
+$staged->select('amount_minor', 'status', 'matched_journal_id')->from('lfb_transactions')
+    ->where($staged->expr()->eq('space_id', $staged->createNamedParameter($spId, $ids)))
+    ->andWhere($staged->expr()->eq('created_by', $staged->createNamedParameter(ProviderStatementIngestionService::SERVICE_ACTOR)))
+    ->orderBy('id', 'DESC')->setMaxResults(2);
+$stagedRows = array_reverse($staged->executeQuery()->fetchAllAssociative());
+$t->record('synced rows are pending with exact amounts and nothing is posted or matched',
+    array_column($stagedRows, 'status') === ['pending', 'pending']
+    && array_map('intval', array_column($stagedRows, 'amount_minor')) === [12345, -987]
+    && array_filter(array_column($stagedRows, 'matched_journal_id'), static fn($v) => $v !== null) === [], 'pending');
+$t->record('status exposes only safe counters and no failure after success',
+    $st1['lastStatus'] === 'ok' && $st1['lastFailureCode'] === null && $st1['stagedCount'] === 2
+    && $st1['lastSuccessAt'] !== null && $st1['leased'] === false
+    && !array_key_exists('leaseHolder', $st1) && !str_contains(json_encode($st1, JSON_THROW_ON_ERROR), 'sync-worker-1'), 'status', $st1);
+
+// Incremental window: starts at the stored checkpoint end.
+$feed = [$entry('s3', $w1e + $day, 500, 'Synthetic incremental')];
+$run2 = $sync->run($spId, $cid2);
+$t->record('incremental sync starts at the stored checkpoint end',
+    $run2['windowStart'] === $w1e && $run2['windowEnd'] === $w2e && $run2['created'] === 1
+    && $txCount($spId) === $txBase + 3, 'incremental', $run2);
+
+// Restart / duplicate replay: a lost checkpoint write resumes the same window without duplicates.
+$rewind = $db->getQueryBuilder();
+$rewind->update('lfb_sync_checkpoints')->set('window_end', $rewind->createNamedParameter($w1e, $ids))
+    ->where($rewind->expr()->eq('connection_id', $rewind->createNamedParameter($cid2, $ids)))->executeStatement();
+$run3 = $sync->run($spId, $cid2);
+$t->record('restart replays the window idempotently: no duplicate evidence, checkpoint advances again',
+    $run3['windowStart'] === $w1e && $run3['created'] === 0 && $run3['skipped'] === 1
+    && $txCount($spId) === $txBase + 3 && $svc->status($spId, $cid2)['windowEnd'] === $w2e, 'replay', $run3);
+
+// Incomplete, over-limit, out-of-window and conflicting results never advance the checkpoint.
+$limit = $limitNow();
+$expectUnchanged = static function (string $name, string $code) use ($sync, $svc, $spId, $cid2, $txCount, $expect, $t): void {
+    $end = $svc->status($spId, $cid2)['windowEnd'];
+    $tx = $txCount($spId);
+    $expect($name, static fn() => $sync->run($spId, $cid2), $code);
+    $after = $svc->status($spId, $cid2);
+    $t->record($name . ': checkpoint and evidence unchanged, failure code recorded',
+        $after['windowEnd'] === $end && $txCount($spId) === $tx && $after['lastStatus'] === 'failed'
+        && $after['lastFailureCode'] === $code && $after['leased'] === false, 'unchanged', $after);
+};
+$feed = static function () use ($entry, $w2e, $day): iterable {
+    yield $entry('i1', $w2e + $day, 100, 'Incomplete first');
+    throw new \DomainException('sync_window_incomplete');
+};
+$expectUnchanged('an incomplete provider result is rejected', 'sync_window_incomplete');
+$feed = static function () use ($entry, $w2e, $day): iterable {
+    for ($i = 0; $i <= BankSynchronizationService::MAX_ENTRIES; ++$i) {
+        yield $entry('big' . $i, $w2e + $day, 100 + $i, 'Over limit');
+    }
+};
+$expectUnchanged('an over-limit provider result is rejected', 'sync_result_too_large');
+$feed = [$entry('far', $w2e + 40 * $day, 100, 'Outside window')];
+$expectUnchanged('an entry outside the window is rejected', 'sync_result_out_of_window');
+$feed = [$entry('s3', $w2e + $day, 999, 'Synthetic incremental')];
+$expectUnchanged('an entry that conflicts with stored evidence is rejected', 'sync_evidence_conflict');
+$feed = static function (): iterable {
+    throw new \RuntimeException('secret provider text must never be stored');
+};
+$expectUnchanged('an unexpected provider failure is a generic code', 'sync_provider_failed');
+$t->record('the failure status keeps no provider text',
+    !str_contains(json_encode($svc->status($spId, $cid2), JSON_THROW_ON_ERROR), 'secret provider text'), 'safe');
+$feed = [];
+$stubAfterFailures = $svc->status($spId, $cid2)['revision'];
+
+// Lease contention, expiry and a stale fence.
+$held = $svc->acquire($spId, $cid2, 'other-worker', 60);
+$callsBefore = $stub->calls;
+$expect('an overlapping worker gets sync_lease_held and fetches nothing', static fn() => $sync->run($spId, $cid2), 'sync_lease_held');
+$t->record('the contended run did not call the provider or move the checkpoint',
+    $stub->calls === $callsBefore && $svc->status($spId, $cid2)['revision'] === $stubAfterFailures, 'contention');
+$clock->offset += 61;
+$feed = [];
+$run4 = $sync->run($spId, $cid2);
+$t->record('an expired lease is recovered and the run resumes from the durable checkpoint',
+    $run4['status'] === 'completed' && $run4['windowStart'] === $w2e, 'recovered', $run4);
+$expect('the previous holder has a stale fence', static fn() => $svc->complete($spId, $cid2, 'other-worker',
+    (int)$held['fence'], $w2e, $w2e + $day), 'sync_lease_stale');
+
+// Up to date: nothing to fetch once the checkpoint reaches the last completed day.
+$catchUp = 0;
+while ($catchUp++ < 5 && ($sync->run($spId, $cid2)['status'] === 'completed')) {
+}
+$callsDone = $stub->calls;
+$upToDate = $sync->run($spId, $cid2);
+$t->record('a caught-up checkpoint reports up_to_date without calling the provider',
+    $upToDate['status'] === 'up_to_date' && $stub->calls === $callsDone, 'up to date', $upToDate);
+
+// Cross-workspace and cross-account denial.
+$expect('a connection id from another workspace is not found', static fn() => $sync->run($otherId, $cid2), 'connection_not_found');
+$otherConn = $conns->create($otherId, $otherCodes['1000'], $provider, 'BRL', $ref($otherId, $otherCodes['1000']));
+$otherTx = $txCount($otherId);
+$expect('a foreign connection cannot be synchronized through this workspace', static fn() => $sync->run($spId, (int)$otherConn['id']),
+    'connection_not_found');
+$t->record('denied runs wrote nothing for the other workspace', $txCount($otherId) === $otherTx
+    && $histCount((int)$otherConn['id']) === 0, 'isolation');
+$denied = false;
+try {
+    $actAs($b);
+    $conns->requireSyncTrigger($spId, $cid2);
+} catch (\Throwable $e) {
+    $denied = true;
+} finally {
+    $actAs($a);
+}
+$t->record('a non-member cannot trigger a synchronization', $denied, 'trigger denied');
+
+// Retry after a committed batch whose checkpoint write was lost: provider order is irrelevant.
+$rewindTo = static function (int $to) use ($db, $ids, $cid2): void {
+    $r = $db->getQueryBuilder();
+    $r->update('lfb_sync_checkpoints')->set('window_end', $r->createNamedParameter($to, $ids))
+        ->where($r->expr()->eq('connection_id', $r->createNamedParameter($cid2, $ids)))->executeStatement();
+};
+$ordStart = $limitNow() - $day;
+$rewindTo($ordStart);
+$entA = $entry('ordA', $ordStart, 1111, 'Order A');
+$entB = $entry('ordB', $ordStart, -2222, 'Order B');
+$feed = [$entA, $entB];
+$ordFirst = $sync->run($spId, $cid2);
+$t->record('control: a committed batch [A,B] completes with two created rows',
+    $ordFirst['status'] === 'completed' && $ordFirst['created'] === 2, 'order first', $ordFirst);
+$rewindTo($ordStart);
+$feed = [$entB, $entA];
+$ordTx = $txCount($spId);
+$ordReplay = $sync->run($spId, $cid2);
+$t->record('the same entries in another order are an idempotent replay and the checkpoint advances',
+    $ordReplay['status'] === 'completed' && $ordReplay['created'] === 0 && $ordReplay['skipped'] === 2
+    && $txCount($spId) === $ordTx && $svc->status($spId, $cid2)['windowEnd'] === $limitNow(), 'order replay', $ordReplay);
+$rewindTo($ordStart);
+$feed = [$entA, $entry('ordB', $ordStart, -2223, 'Order B')];
+$expect('altered content of a known entry still conflicts', static fn() => $sync->run($spId, $cid2), 'sync_evidence_conflict');
+$t->record('the conflicting retry kept the checkpoint and evidence',
+    $svc->status($spId, $cid2)['windowEnd'] === $ordStart && $txCount($spId) === $ordTx, 'order conflict');
+$rewindTo($limitNow());
+$feed = [];
+
+// Disabled and revoked connections are rejected before any write; records are preserved.
+$feed = [$entry('late', $limitNow() - $day, 100, 'Late entry')];
+$txKept = $txCount($spId);
+$histKept = $histCount($cid2);
+$statusKept = $svc->status($spId, $cid2);
+$callsPaused = $stub->calls;
+$pausedConn = $conns->pause($spId, $cid2, (int)$conn2['version']);
+$expect('a paused connection cannot synchronize', static fn() => $sync->run($spId, $cid2), 'sync_connection_inactive');
+$t->record('a paused connection wrote nothing and called no provider', $txCount($spId) === $txKept
+    && $histCount($cid2) === $histKept && $stub->calls === $callsPaused
+    && $svc->status($spId, $cid2) === $statusKept, 'paused');
+$conns->revoke($spId, $cid2, (int)$pausedConn['version']);
+$expect('a revoked connection cannot synchronize', static fn() => $sync->run($spId, $cid2), 'sync_connection_inactive');
+$t->record('revocation preserves staged evidence and the checkpoint',
+    $txCount($spId) === $txKept && $svc->status($spId, $cid2) === $statusKept, 'revoked');
+
+// An unfinished initial window is fixed once: a retry after UTC midnight covers the same range.
+$conn3 = $conns->create($spId, $bank, $provider, 'BRL', $ref($spId, $bank));
+$cid3 = (int)$conn3['id'];
+$firstStart = $limitNow() - BankSynchronizationService::DEFAULT_HISTORY_DAYS * $day;
+$feed = static function (): iterable {
+    throw new \DomainException('sync_provider_unavailable');
+};
+$expect('the first initial fetch fails', static fn() => $sync->run($spId, $cid3), 'sync_provider_unavailable');
+$t->record('a failed initial window leaves no completed checkpoint',
+    $svc->status($spId, $cid3)['windowEnd'] === null, 'initial failed');
+$clock->offset += $day;
+$feed = [];
+$initRetry = $sync->run($spId, $cid3);
+$t->record('the retry after midnight reuses the original initial window start',
+    $initRetry['status'] === 'completed' && $initRetry['windowStart'] === $firstStart
+    && $firstStart !== $limitNow() - BankSynchronizationService::DEFAULT_HISTORY_DAYS * $day, 'initial retry', $initRetry);
 $t->finish();

@@ -239,6 +239,16 @@ final class BankConnectionService {
     }
 
     /**
+     * Gate for an explicit, user-triggered synchronization (bank.manage): the
+     * connection must exist in the workspace. Whether it may run is decided
+     * afterwards by requireExecutionContext(), before any write.
+     */
+    public function requireSyncTrigger(int $spaceId, int $connectionId): void {
+        $this->finance->requireModuleCapability($spaceId, self::MODULE, 'bank.manage');
+        $this->find($spaceId, $connectionId);
+    }
+
+    /**
      * @param list<string> $from
      * @return array<string,mixed>
      */

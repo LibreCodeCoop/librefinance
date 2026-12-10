@@ -154,7 +154,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       [method.toUpperCase() + ' ' + path.replace(/^\/index\.php/, ''), item[method]]))
     .filter(([key]) => bankKeys.has(key)))
   const keyOf = route => route.request + ' ' + route.path
-  assert.equal(routes.length, 36) // includes bank connections (#332) and import-sources list and preview (#331)
+  assert.equal(routes.length, 38) // includes bank connections (#332), sync status and trigger (#361) and import-sources list and preview (#331)
   assert.deepEqual([...operations.keys()].sort(), routes.map(keyOf).sort())
   {
     const key = exportRoute.request + ' ' + exportRoute.path
@@ -193,6 +193,14 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       [['spaceId', true], ['connectionId', true]], [['expectedVersion', true]]],
     'librefinance.banking.revokeconnection': ['200', ['401', '403', '404', '409', '422'], ['id', 'status', 'version'],
       [['spaceId', true], ['connectionId', true]], [['expectedVersion', true]]],
+    // Bounded synchronization (#361): safe status and an explicit read-only trigger.
+    'librefinance.banking.syncstatus': ['200', ['401', '403', '404', '422'],
+      ['connectionId', 'windowStart', 'windowEnd', 'revision', 'fence', 'leased', 'leaseExpiresAt', 'lastStatus',
+        'lastFailureCode', 'lastAttemptAt', 'lastSuccessAt', 'stagedCount'],
+      [['spaceId', true], ['connectionId', true]], null],
+    'librefinance.banking.runsync': ['200', ['401', '403', '404', '409', '422'],
+      ['status', 'windowStart', 'windowEnd', 'entries', 'created', 'skipped', 'hasMore'],
+      [['spaceId', true], ['connectionId', true]], null],
     'librefinance.banking.index': ['200', ['401', '403', '404', '422'], ['transactions', 'sources', 'nextAfterId'],
       [['spaceId', true], ['bankAccountId', false], ['status', false], ['afterId', false], ['from', false], ['through', false]], null],
     'librefinance.banking.transfers': ['200', ['401', '403', '404', '422'], ['transfers', 'nextAfterId', 'allTransfersReconciled'],

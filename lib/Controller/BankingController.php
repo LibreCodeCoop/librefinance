@@ -11,6 +11,8 @@ use OCP\AppFramework\Http\Attribute\FrontpageRoute;
 use DomainException;
 use OCA\LibreFinance\Domain\Banking\BankConnectionService;
 use OCA\LibreFinance\Domain\Banking\BankingService;
+use OCA\LibreFinance\Domain\Banking\BankSyncCheckpointService;
+use OCA\LibreFinance\Domain\Banking\BankSynchronizationService;
 use OCA\LibreFinance\PublicAPI\BankTransferApi;
 use OCA\LibreFinance\Domain\Banking\Providers\BankProviderRegistry;
 use OCA\LibreFinance\ResponseDefinitions;
@@ -28,6 +30,8 @@ use OCP\IRequest;
  * @psalm-import-type LibreFinanceBankConnection from ResponseDefinitions
  * @psalm-import-type LibreFinanceBankConnectionList from ResponseDefinitions
  * @psalm-import-type LibreFinanceBankConnectionDetail from ResponseDefinitions
+ * @psalm-import-type LibreFinanceBankSyncStatus from ResponseDefinitions
+ * @psalm-import-type LibreFinanceBankSyncRun from ResponseDefinitions
  * @psalm-import-type LibreFinanceBankTransactionList from ResponseDefinitions
  * @psalm-import-type LibreFinanceBankTransferList from ResponseDefinitions
  * @psalm-import-type LibreFinanceBankImportPreview from ResponseDefinitions
@@ -39,7 +43,9 @@ final class BankingController extends Controller {
     public function __construct(string $appName, IRequest $request, private BankingService $service,
         private BankConnectionService $connections,
         private BankProviderRegistry $providers,
-        private BankTransferApi $transfers) {
+        private BankTransferApi $transfers,
+        private BankSyncCheckpointService $checkpoints,
+        private BankSynchronizationService $synchronization) {
         parent::__construct($appName, $request);
     }
 
@@ -412,6 +418,50 @@ final class BankingController extends Controller {
         return $this->respond(fn() => $this->connections->revoke($spaceId, $connectionId, $expectedVersion));
     }
 
+    /**
+     * Safe synchronization status of one bank connection (no lease holder, payload or credential)
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $connectionId Connection identifier
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceBankSyncStatus, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Checkpoint window, lease flag, last status, actionable failure code and counters
+     * 401: Authentication required
+     * 403: Capability bank.read denied or module disabled
+     * 404: Workspace, module or connection not found
+     * 422: Invalid request
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/connections/{connectionId}/sync')]
+    public function syncStatus(int $spaceId, int $connectionId): JSONResponse {
+        return $this->respond(fn() => $this->checkpoints->status($spaceId, $connectionId));
+    }
+
+    /**
+     * Run one bounded, read-only synchronization window of an active connection (stages pending evidence only)
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $connectionId Connection identifier
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceBankSyncRun, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Window completed or already up to date
+     * 401: Authentication required
+     * 403: Capability bank.manage denied or module disabled
+     * 404: Workspace, module or connection not found
+     * 409: Lease held or stale, connection not active, or conflicting evidence (checkpoint not advanced)
+     * 422: Incomplete, over-limit or invalid provider result (checkpoint not advanced)
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/connections/{connectionId}/sync')]
+    public function runSync(int $spaceId, int $connectionId): JSONResponse {
+        return $this->respond(function () use ($spaceId, $connectionId) {
+            $this->connections->requireSyncTrigger($spaceId, $connectionId);
+            return $this->synchronization->run($spaceId, $connectionId);
+        });
+    }
+
     private function respond(callable $operation, int $status = 200): JSONResponse {
         try {
             return new JSONResponse($operation(), $status);
@@ -427,7 +477,8 @@ final class BankingController extends Controller {
                 'journal_already_claimed', 'journal_not_available',
                 'account_reference_busy', 'fiscal_period_closed',
                 'connection_duplicate_active', 'connection_version_conflict',
-                'connection_state_conflict' => 409,
+                'connection_state_conflict', 'sync_lease_held', 'sync_lease_stale',
+                'sync_connection_inactive', 'sync_evidence_conflict' => 409,
                 'authentication_required' => 401,
                 default => 422,
             });
