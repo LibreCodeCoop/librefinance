@@ -97,6 +97,14 @@ A future scheduled worker must follow this boundary:
 - The provider transport resolves the credential server-side, from the
   reference, in a vault. The credential is never placed in
   `BankConnectionContext`, an HTTP response, a log or the browser.
+- `BankConnectionContext::$providerAccountRef` (#387) is an optional, non-secret
+  provider account identifier (1-20 digits) that a `bank.manage` operator
+  authorized when creating the connection. It is an authorization, NOT proof of
+  account ownership, and is immutable (revoke and create a new connection). It is
+  `null` for legacy connections; a provider that needs a confirmed account must
+  compare it with the account it is provisioned to read and fail closed when it
+  is `null` or different. Providers that do not need it are unaffected. Only a
+  masked form is ever exposed; audit events, errors and logs never carry it.
 - Provider `fetch()` is never callable with caller-chosen arguments from HTTP. The
   only route (`POST .../connections/{id}/sync`, `bank.manage`, #361) runs
   `BankSynchronizationService::run()`, which derives the window itself.

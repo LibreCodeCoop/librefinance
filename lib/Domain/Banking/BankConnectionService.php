@@ -98,7 +98,7 @@ final class BankConnectionService {
 
     /** @return array<string,mixed> */
     public function create(int $spaceId, int $bankAccountId, string $providerId, string $currency,
-        string $credentialReference): array {
+        string $credentialReference, ?string $providerAccountRef = null): array {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'bank.manage');
         $uid = $this->uid();
         $provider = $this->providers->provider($providerId);
@@ -115,6 +115,11 @@ final class BankConnectionService {
             new BankConnectionContext($spaceId, $bankAccountId, $providerId, $currency, $credentialReference);
         } catch (InvalidArgumentException) {
             throw new DomainException('invalid_credential_reference');
+        }
+        if ($providerAccountRef !== null
+            && !preg_match(BankConnectionContext::PROVIDER_ACCOUNT_REF_PATTERN, $providerAccountRef)) {
+            // The rejected value is deliberately not echoed.
+            throw new DomainException('invalid_provider_account_ref');
         }
         $now = time();
         $key = self::activeKey($spaceId, $bankAccountId, $providerId);
@@ -138,6 +143,9 @@ final class BankConnectionService {
                 'app_id' => $q->createNamedParameter($provider->appId()),
                 'currency' => $q->createNamedParameter($currency),
                 'credential_reference' => $q->createNamedParameter($credentialReference),
+                'provider_account_ref' => $providerAccountRef === null
+                    ? $q->createNamedParameter(null, IQueryBuilder::PARAM_NULL)
+                    : $q->createNamedParameter($providerAccountRef),
                 'status' => $q->createNamedParameter('active'),
                 'active_key' => $q->createNamedParameter($key),
                 'version' => $q->createNamedParameter(1, IQueryBuilder::PARAM_INT),
@@ -207,7 +215,8 @@ final class BankConnectionService {
                 return null;
             }
             return new BankConnectionContext($spaceId, (int)$row['bank_account_id'],
-                (string)$row['provider_id'], (string)$row['currency'], (string)$row['credential_reference']);
+                (string)$row['provider_id'], (string)$row['currency'], (string)$row['credential_reference'],
+                ($row['provider_account_ref'] ?? null) === null ? null : (string)$row['provider_account_ref']);
         } catch (DomainException|InvalidArgumentException) {
             return null;
         }
@@ -322,6 +331,16 @@ final class BankConnectionService {
         };
     }
 
+    /** Last up-to-4 characters only, never more than half of the value. */
+    private static function maskAccountRef(mixed $ref): ?string {
+        if ($ref === null || $ref === '') {
+            return null;
+        }
+        $ref = (string)$ref;
+        $visible = min(4, intdiv(strlen($ref), 2));
+        return str_repeat('*', max(4, strlen($ref) - $visible)) . ($visible > 0 ? substr($ref, -$visible) : '');
+    }
+
     private static function activeKey(int $spaceId, int $bankAccountId, string $providerId): string {
         return $spaceId . ':' . $bankAccountId . ':' . $providerId;
     }
@@ -380,6 +399,8 @@ final class BankConnectionService {
             'bankAccountId' => (int)$row['bank_account_id'], 'providerId' => (string)$row['provider_id'],
             'appId' => (string)$row['app_id'], 'currency' => (string)$row['currency'],
             'credentialReference' => (string)$row['credential_reference'],
+            'providerAccountBound' => ($row['provider_account_ref'] ?? null) !== null,
+            'providerAccountMask' => self::maskAccountRef($row['provider_account_ref'] ?? null),
             'status' => (string)$row['status'], 'version' => (int)$row['version'],
             'createdBy' => (string)$row['created_by'], 'updatedBy' => (string)$row['updated_by'],
             'createdAt' => (int)$row['created_at'], 'updatedAt' => (int)$row['updated_at']];
