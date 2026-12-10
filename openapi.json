@@ -9561,6 +9561,130 @@
                     }
                 }
             },
+            "ReconciliationBatchPair": {
+                "type": "object",
+                "required": [
+                    "transactionId",
+                    "journalId"
+                ],
+                "properties": {
+                    "transactionId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "minimum": 1
+                    },
+                    "journalId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "minimum": 1
+                    }
+                }
+            },
+            "ReconciliationBatchResult": {
+                "type": "object",
+                "required": [
+                    "contractVersion",
+                    "windowDays",
+                    "results",
+                    "summary"
+                ],
+                "properties": {
+                    "contractVersion": {
+                        "type": "integer",
+                        "format": "int64",
+                        "enum": [
+                            1
+                        ]
+                    },
+                    "windowDays": {
+                        "type": "integer",
+                        "format": "int64",
+                        "minimum": 0,
+                        "maximum": 30
+                    },
+                    "results": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/ReconciliationBatchRow"
+                        }
+                    },
+                    "summary": {
+                        "$ref": "#/components/schemas/ReconciliationBatchSummary"
+                    }
+                }
+            },
+            "ReconciliationBatchRow": {
+                "type": "object",
+                "required": [
+                    "transactionId",
+                    "journalId",
+                    "outcome"
+                ],
+                "properties": {
+                    "transactionId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "minimum": 1
+                    },
+                    "journalId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "minimum": 1
+                    },
+                    "outcome": {
+                        "type": "string",
+                        "enum": [
+                            "matched",
+                            "already_matched_by_this_request",
+                            "stale",
+                            "ambiguous",
+                            "no_candidate",
+                            "wrong_account",
+                            "wrong_currency",
+                            "wrong_amount",
+                            "foreign_workspace",
+                            "reversed",
+                            "closed_period",
+                            "denied",
+                            "competing_claim",
+                            "unknown_commit",
+                            "not_attempted"
+                        ]
+                    }
+                }
+            },
+            "ReconciliationBatchSummary": {
+                "type": "object",
+                "required": [
+                    "requested",
+                    "matched",
+                    "alreadyMatched",
+                    "failed",
+                    "unverified"
+                ],
+                "properties": {
+                    "requested": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "matched": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "alreadyMatched": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "failed": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "unverified": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                }
+            },
             "ReconciliationCandidate": {
                 "type": "object",
                 "required": [
@@ -33526,6 +33650,139 @@
                     },
                     "422": {
                         "description": "Invalid window, cursor or stored date",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/reconciliation-matches/batch": {
+            "post": {
+                "operationId": "reconciliation-confirm-batch",
+                "summary": "Confirm reviewed transaction/journal pairs in a bounded batch with per-pair outcomes",
+                "description": "Requires bank.reconcile and ledger.post. At most 25 pairs; duplicate transactions or journals are rejected. Pairs are processed in ascending transaction order, each in its own transaction through the single-match path: a failed pair stays unchanged while the others complete. An exact retry reports already_matched_by_this_request without a new claim or audit. Nothing is posted or paid, and no claim is ever released.",
+                "tags": [
+                    "reconciliation"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": false,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "pairs": {
+                                        "type": "array",
+                                        "default": [],
+                                        "description": "Explicit reviewed pairs (1 to 25)",
+                                        "items": {
+                                            "$ref": "#/components/schemas/ReconciliationBatchPair"
+                                        }
+                                    },
+                                    "windowDays": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "default": 3,
+                                        "description": "Date window in days used to revalidate the unique candidate, 0 to 30"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Per-pair outcomes in deterministic order",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ReconciliationBatchResult"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Permission denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace or module not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Empty, oversized, malformed or duplicate batch, or invalid window",
                         "content": {
                             "application/json": {
                                 "schema": {
