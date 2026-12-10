@@ -426,6 +426,16 @@
       "route": "librefinance.banking.revokeconnection"
     },
     {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/connections/{connectionId}/sync",
+      "request": "GET",
+      "route": "librefinance.banking.syncstatus"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/connections/{connectionId}/sync",
+      "request": "POST",
+      "route": "librefinance.banking.runsync"
+    },
+    {
       "path": "/apps/librefinance/api/spaces/{spaceId}/transactions/{transactionId}/reconciliation-candidates",
       "request": "GET",
       "route": "librefinance.reconciliation.candidates"

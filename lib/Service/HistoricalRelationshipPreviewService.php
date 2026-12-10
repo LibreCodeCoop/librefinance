@@ -85,6 +85,10 @@ final class HistoricalRelationshipPreviewService {
                 $status = $declared[$resource] ?? 'not_declared';
                 $known = in_array($status, ['complete', 'empty'], true)
                     && !isset($unknownChunkScopes[$workspace['id'] . '/' . $resource]);
+                if ($resource === 'payments' && $status === 'not_declared'
+                    && (string)$manifest['source']['system'] === 'akaunting') {
+                    continue; // The Akaunting producer emits transactions as settlements only.
+                }
                 $collections[] = ['workspaceId' => (string)$workspace['id'],
                     'resource' => $resource, 'status' => (string)$status, 'known' => $known];
             }
@@ -222,7 +226,8 @@ final class HistoricalRelationshipPreviewService {
             $details[$key] = [
                 'type' => $type,
                 'reference' => self::text($obs, 'reference') ?? self::text($obs, 'transaction_reference'),
-                'split' => self::text($obs, 'split_id'),
+                'split' => self::text($obs, 'split_id')
+                    ?? (isset($obs['split_id']) && is_int($obs['split_id']) ? (string)$obs['split_id'] : null),
                 'amount' => $amount,
                 'refs' => $r['references'],
             ];
@@ -278,12 +283,15 @@ final class HistoricalRelationshipPreviewService {
                 }
             }
         }
-        // Each leg has one owner: the first active claimant in key order (else the first claimant).
+        // Each leg has one owner: the first active claimant in key order. Deleted claimants
+        // are evidence only and never remove an active movement from counting or pairing.
         $activeClaims = [];
         foreach ($claimants as $legKey => $byTransfer) {
             $active = array_keys(array_filter($byTransfer));
             $activeClaims[$legKey] = $active;
-            $legOf[$legKey] = $active[0] ?? array_key_first($byTransfer);
+            if ($active !== []) {
+                $legOf[$legKey] = $active[0];
+            }
         }
         $pairGroups = [];
         foreach ($rows as $key => &$row) {
@@ -353,8 +361,10 @@ final class HistoricalRelationshipPreviewService {
                     $rows[$second]['relatedIds'] = [$rows[$first]['id']];
                     $rows[$second]['counted'] = false;
                     $rows[$first]['direction'] = $rows[$second]['direction'] = 'transfer';
-                    $rows[$first]['accountSourceId'] = $rows[$out]['accountSourceId'];
-                    $rows[$first]['counterAccountSourceId'] = $rows[$in]['accountSourceId'];
+                    $outAccount = $rows[$out]['accountSourceId'];
+                    $inAccount = $rows[$in]['accountSourceId'];
+                    $rows[$first]['accountSourceId'] = $outAccount;
+                    $rows[$first]['counterAccountSourceId'] = $inAccount;
                     $add($first, 'paired_transfer');
                     $add($second, 'paired_transfer');
                 }
@@ -399,7 +409,7 @@ final class HistoricalRelationshipPreviewService {
                 } elseif ($ref['role'] === 'to_account') {
                     $to = (string)$ref['id'];
                 } elseif (in_array($ref['role'], ['from_transaction', 'to_transaction'], true)) {
-                    $legs[] = $target;
+                    $legs[$target][$ref['role']] = true;
                 }
             }
             $row['accountSourceId'] = $from;
@@ -417,14 +427,22 @@ final class HistoricalRelationshipPreviewService {
             }
             $row['destinationAccountId'] = $from !== null
                 ? ($mappings['account'][$row['workspaceId']][$from]['targetId'] ?? null) : null;
-            sort($legs, SORT_STRING);
-            $present = 0;
-            foreach ($legs as $legKey) {
-                if (!isset($rows[$legKey], $legOf[$legKey])) {
+            ksort($legs, SORT_STRING);
+            $presentLegs = [];
+            $presentRoles = [];
+            foreach ($legs as $legKey => $roles) {
+                $legKey = (string)$legKey;
+                if (!isset($rows[$legKey])) {
                     continue;
                 }
-                ++$present;
+                $presentLegs[$legKey] = true;
+                foreach ($roles as $role => $_) {
+                    $presentRoles[$role] = true;
+                }
                 $row['relatedIds'][] = $rows[$legKey]['id'];
+                if (!isset($legOf[$legKey])) {
+                    continue;
+                }
                 if (count($activeClaims[$legKey] ?? []) > 1) {
                     // Two active transfers claim one leg: only the owner is a counted event.
                     $add($legKey, 'transfer_leg_multiple_owners');
@@ -448,7 +466,7 @@ final class HistoricalRelationshipPreviewService {
                     $add($legKey, 'transfer_leg_conflict');
                 }
             }
-            if ($present < 2) {
+            if (count($presentLegs) < 2 || !isset($presentRoles['from_transaction'], $presentRoles['to_transaction'])) {
                 $unknown = !$movementsKnown($row['workspaceId']);
                 $add($key, $unknown ? 'transfer_leg_collection_unknown' : 'transfer_leg_missing');
             }
@@ -617,7 +635,8 @@ final class HistoricalRelationshipPreviewService {
                     $add($sKey, 'ambiguous_allocation');
                     continue;
                 }
-                $bad = $s['direction'] !== null && $s['direction'] !== $expected;
+                // An unestablished direction (null) never satisfies a document balance.
+                $bad = $s['direction'] !== $expected;
                 if ($total !== null && ($s['currency'] !== $total['currency'] || $s['scale'] !== $total['scale'])) {
                     $bad = true;
                 }

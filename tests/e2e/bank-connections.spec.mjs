@@ -19,6 +19,10 @@ test('bank connection panel creates, pauses, resumes and revokes by reference on
 
   const connections = []
   const posts = []
+  const syncRuns = []
+  let syncStatus = { connectionId: 1, windowStart: null, windowEnd: null, revision: 0, fence: 0, leased: false,
+    leaseExpiresAt: null, lastStatus: null, lastFailureCode: null, lastAttemptAt: null, lastSuccessAt: null,
+    stagedCount: null }
   const present = row => ({ ...row })
   await page.route('**/api/spaces/' + spaceId + '/providers', async route => {
     const real = await route.fetch()
@@ -31,6 +35,17 @@ test('bank connection panel creates, pauses, resumes and revokes by reference on
     const request = route.request()
     const url = new URL(request.url())
     const action = url.pathname.match(/\/connections\/(\d+)\/(pause|resume|revoke)$/)
+    if (/\/connections\/\d+\/sync$/.test(url.pathname)) {
+      if (request.method() === 'GET') return route.fulfill({ json: syncStatus })
+      syncRuns.push(request.postDataJSON())
+      if (syncRuns.length === 1) {
+        syncStatus = { ...syncStatus, lastStatus: 'failed', lastFailureCode: 'sync_window_incomplete' }
+        return route.fulfill({ status: 422, json: { error: 'sync_window_incomplete' } })
+      }
+      syncStatus = { ...syncStatus, lastStatus: 'ok', lastFailureCode: null, stagedCount: 2 }
+      return route.fulfill({ json: { status: 'completed', windowStart: 1, windowEnd: 2, entries: 2,
+        created: 2, skipped: 0, hasMore: false } })
+    }
     if (request.method() === 'GET') {
       return route.fulfill({ json: { connections: connections.map(present), nextAfterId: null } })
     }
@@ -79,6 +94,13 @@ test('bank connection panel creates, pauses, resumes and revokes by reference on
   await row.getByRole('button', { name: 'Retomar', exact: true }).click()
   await expect(row).toContainText('Ativo')
   expect(posts[2].data).toEqual({ expectedVersion: 2 })
+  // Explicit synchronization: a failed window shows its actionable message, a retry shows the counters.
+  await expect(row).toContainText('Nunca sincronizada')
+  await row.getByRole('button', { name: 'Sincronizar', exact: true }).click()
+  await expect(row.locator('[data-sync-status="1"]')).toContainText('Nada foi marcado como sincronizado')
+  await row.getByRole('button', { name: 'Sincronizar', exact: true }).click()
+  await expect(row.locator('[data-sync-status="1"]')).toContainText('2 lançamentos pendentes')
+  expect(syncRuns).toEqual([{}, {}])
   await row.getByRole('button', { name: 'Revogar', exact: true }).click()
   await expect(row).toContainText('Revogado')
   expect(posts[3].data).toEqual({ expectedVersion: 3 })

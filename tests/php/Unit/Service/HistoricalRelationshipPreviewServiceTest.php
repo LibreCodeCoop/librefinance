@@ -463,6 +463,70 @@ final class HistoricalRelationshipPreviewServiceTest extends TestCase {
         self::assertNotContains('transfer_leg_multiple_owners', $deleted['settlements/m1']['evidence']);
     }
 
+    public function testTransferWithBothRolesOnOneMovementIsMissingALeg(): void {
+        $transfer = static fn(string $to): array => self::rec('transfers', 'tr1', [
+            'money' => self::money('700'), 'references' => [
+                self::ref('accounts', 'a1', 'from_account'), self::ref('accounts', 'a2', 'to_account'),
+                self::ref('settlements', 'm1', 'from_transaction'), self::ref('settlements', $to, 'to_transaction')],
+            'fields' => ['observed' => ['paid_at' => '2024-02-02']]]);
+        $same = self::byId($this->plan([...self::accounts(),
+            self::movement('m1', 'expense-transfer', '700', 'a1'), $transfer('m1')]));
+        self::assertContains('transfer_leg_missing', $same['transfers/tr1']['evidence']);
+        $two = self::byId($this->plan([...self::accounts(),
+            self::movement('m1', 'expense-transfer', '700', 'a1'),
+            self::movement('m2', 'income-transfer', '700', 'a2'), $transfer('m2')]));
+        self::assertNotContains('transfer_leg_missing', $two['transfers/tr1']['evidence']);
+    }
+
+    public function testSettlementWithUnknownDirectionNeverSatisfiesADocument(): void {
+        $plan = $this->plan([...self::accounts(), self::bill('b1', '100'),
+            self::movement('s1', 'adjustment', '100', 'a1', [], [self::ref('bills', 'b1', 'bill', 'parent')])]);
+        $items = self::byId($plan);
+        self::assertSame('conflict', $items['bills/b1']['allocation']['state']);
+        self::assertNull($items['bills/b1']['allocation']['remainingMinor']);
+        self::assertContains('conflicting_allocation', $items['settlements/s1']['evidence']);
+        $ok = self::byId($this->plan([...self::accounts(), self::bill('b1', '100'),
+            self::movement('s1', 'expense', '100', 'a1', [], [self::ref('bills', 'b1', 'bill', 'parent')])]));
+        self::assertSame('settled', $ok['bills/b1']['allocation']['state']);
+    }
+
+    public function testPairedTransferKeepsBothAccountsWhateverTheKeyOrder(): void {
+        $items = self::byId($this->plan([...self::accounts(),
+            self::movement('a_in', 'income-transfer', '700', 'a2', ['reference' => 'R']),
+            self::movement('z_out', 'expense-transfer', '700', 'a1', ['reference' => 'R'])]));
+        self::assertSame('a1', $items['settlements/a_in']['accountSourceId']);
+        self::assertSame('a2', $items['settlements/a_in']['counterAccountSourceId']);
+        $items = self::byId($this->plan([...self::accounts(),
+            self::movement('a_out', 'expense-transfer', '700', 'a1', ['reference' => 'R']),
+            self::movement('z_in', 'income-transfer', '700', 'a2', ['reference' => 'R'])]));
+        self::assertSame('a1', $items['settlements/a_out']['accountSourceId']);
+        self::assertSame('a2', $items['settlements/a_out']['counterAccountSourceId']);
+    }
+
+    public function testDeletedTransferNeverRemovesActiveLegsFromCounting(): void {
+        $plan = $this->plan([...self::accounts(),
+            self::movement('m1', 'expense-transfer', '700', 'a1', ['reference' => 'R']),
+            self::movement('m2', 'income-transfer', '700', 'a2', ['reference' => 'R']),
+            self::rec('transfers', 'tr1', ['state' => 'deleted', 'money' => self::money('700'), 'references' => [
+                self::ref('accounts', 'a1', 'from_account'), self::ref('accounts', 'a2', 'to_account'),
+                self::ref('settlements', 'm1', 'from_transaction'), self::ref('settlements', 'm2', 'to_transaction')],
+                'fields' => ['observed' => ['paid_at' => '2024-02-02']]])]);
+        $items = self::byId($plan);
+        self::assertContains('paired_transfer', $items['settlements/m1']['evidence']);
+        self::assertContains('source_deleted', $items['transfers/tr1']['evidence']);
+        self::assertSame(1, $plan['counts']['economicEvents']);
+    }
+
+    public function testIntegerSplitIdPairsLikeTheStringForm(): void {
+        foreach ([7, '7'] as $split) {
+            $items = self::byId($this->plan([...self::accounts(),
+                self::movement('t1', 'expense-transfer', '700', 'a1', ['split_id' => $split]),
+                self::movement('t2', 'income-transfer', '700', 'a2', ['split_id' => $split])]));
+            self::assertContains('paired_transfer', $items['settlements/t1']['evidence']);
+            self::assertFalse($items['settlements/t2']['counted']);
+        }
+    }
+
     public function testTotalsBeyondComparatorRangeAreComparedExactly(): void {
         $nines = '9' . str_repeat('0', 37);
         $plan = $this->plan([...self::accounts(), self::movement('s1', 'income', $nines, 'a1'),
