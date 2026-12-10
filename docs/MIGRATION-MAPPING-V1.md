@@ -647,6 +647,8 @@ no source attestation: `sourceAttested` and `applyAuthorized` stay false).
 `diagnostics` lists `unavailableCollections` (declared status or `chunks_missing`),
 `unresolvedRelations` (`target_unavailable` or `target_absent`) and
 `unsupportedLayouts`. Reason codes: `layout_missing`, `layout_version_unsupported`,
+`kind_mismatch` (the envelope `kind` differs from the layout's `kind`; the
+envelope stays valid transport evidence but no values are exposed),
 `layout_unsupported_resource`, `state_unsupported`, `field_missing:<f>`,
 `field_invalid:<f>`, `money_missing:<r>`, `money_invalid:<r>`,
 `money_role_unsupported`, `currency_inconsistent`, `currency_scale_unverified`,

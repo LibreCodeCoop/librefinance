@@ -145,6 +145,9 @@ final class NeutralRecordLayoutValidator {
         if ($fields[NeutralRecordLayout::FIELD_LAYOUT] !== $layout['id']) {
             return ['reasons' => ['layout_version_unsupported'], 'values' => []];
         }
+        if (($record['kind'] ?? null) !== $layout['kind']) {
+            return ['reasons' => ['kind_mismatch'], 'values' => []];
+        }
         $reasons = [];
         $values = ['state' => $record['state']];
         if (!in_array($record['state'], $layout['states'], true)) $reasons[] = 'state_unsupported';

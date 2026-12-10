@@ -235,6 +235,19 @@ final class NeutralRecordLayoutValidatorTest extends TestCase {
         self::assertNull(self::item($result, 'B/invoices/inv-1')['layout']);
     }
 
+    public function testEnvelopeKindMustMatchTheLayoutKind(): void {
+        $r = self::resources();
+        $r['B']['contacts'][0]['kind'] = 'accounting_entry';
+        $result = self::go($r);
+        self::assertSame('complete', $result['status']);
+        $wrong = self::item($result, 'B/contacts/sup-1');
+        self::assertFalse($wrong['qualified']);
+        self::assertSame(['kind_mismatch'], $wrong['reasons']);
+        self::assertNull($wrong['values']);
+        self::assertTrue(self::item($result, 'A/contacts/sup-1')['qualified']);
+        self::assertTrue(self::item($result, 'A/bills/bill-1')['qualified']);
+    }
+
     public function testMissingChunksAndUnavailableCollectionsAreReportedDeterministically(): void {
         $result = self::go(self::resources(), 1, ['A', 'contacts']);
         self::assertSame('incomplete', $result['status']);
