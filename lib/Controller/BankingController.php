@@ -443,14 +443,16 @@ final class BankingController extends Controller {
      *
      * @param int $spaceId Workspace identifier
      * @param int $connectionId Connection identifier
-     * @return JSONResponse<Http::STATUS_OK, LibreFinanceBankSyncRun, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceBankSyncRun, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY|Http::STATUS_TOO_MANY_REQUESTS|Http::STATUS_SERVICE_UNAVAILABLE, LibreFinanceError, array{}>
      *
      * 200: Window completed or already up to date
      * 401: Authentication required
      * 403: Capability bank.manage denied or module disabled
      * 404: Workspace, module or connection not found
      * 409: Lease held or stale, connection not active, or conflicting evidence (checkpoint not advanced)
-     * 422: Incomplete, over-limit or invalid provider result (checkpoint not advanced)
+     * 422: Incomplete, over-limit or invalid provider result, rejected access, binding mismatch or review required (checkpoint not advanced)
+     * 429: Provider rate limited (checkpoint not advanced; the window is not empty)
+     * 503: Provider or statement reader temporarily unavailable (checkpoint not advanced)
      */
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[NoAdminRequired]
@@ -480,6 +482,8 @@ final class BankingController extends Controller {
                 'connection_state_conflict', 'sync_lease_held', 'sync_lease_stale',
                 'sync_connection_inactive', 'sync_evidence_conflict' => 409,
                 'authentication_required' => 401,
+                'sync_rate_limited' => 429,
+                'sync_provider_unavailable', 'sync_reader_unavailable' => 503,
                 default => 422,
             });
         }

@@ -110,6 +110,47 @@ final class BankSynchronizationServiceTest extends TestCase {
         $this->assertSame('sync_provider_failed', BankSynchronizationService::failureCode(new \RuntimeException('secret')));
     }
 
+    public function testEveryAllowlistedCodeIsSurfaced(): void {
+        foreach (array_merge(BankSynchronizationService::PROVIDER_CODES, BankSynchronizationService::CORE_CODES) as $code) {
+            $this->assertSame($code, BankSynchronizationService::providerFailureCode(new DomainException($code)));
+            $this->assertSame($code, BankSynchronizationService::failureCode(new DomainException($code)));
+        }
+        $this->assertSame(['sync_rate_limited', 'sync_access_rejected', 'sync_provider_unavailable',
+            'sync_binding_mismatch', 'sync_review_required', 'sync_reader_unavailable'],
+            BankSynchronizationService::PROVIDER_CODES);
+    }
+
+    public function testUnknownMalformedOverlongAndFreeTextCodesAreGeneric(): void {
+        foreach (['sync_unknown_code', 'sync_', 'SYNC_RATE_LIMITED', 'sync_rate_limited ', "sync_rate_limited\n",
+            'https://bank.example/x?token=abc', 'Rate limited by provider', '', str_repeat('sync_a', 30),
+            'permission_denied', 'sync_checkpoint_backwards'] as $text) {
+            $this->assertSame('sync_provider_failed',
+                BankSynchronizationService::providerFailureCode(new DomainException($text)), $text);
+        }
+        $this->assertSame('sync_provider_failed',
+            BankSynchronizationService::providerFailureCode(new \RuntimeException('sync_rate_limited')));
+        $this->assertSame('sync_provider_failed',
+            BankSynchronizationService::providerFailureCode(new \InvalidArgumentException('sync_access_rejected')));
+        // A provider cannot smuggle a staging or conflict code through the boundary.
+        foreach (['bank_import_conflict', 'import_currency_mismatch', 'space_not_found'] as $code) {
+            $this->assertSame('sync_provider_failed',
+                BankSynchronizationService::providerFailureCode(new DomainException($code)), $code);
+        }
+    }
+
+    public function testCoreAndStagingCodesKeepTheirPreExistingIdentifier(): void {
+        foreach (['import_currency_mismatch', 'connection_unavailable', 'space_not_found',
+            'sync_window_invalid', 'sync_checkpoint_backwards', 'permission_denied'] as $code) {
+            $this->assertSame($code, BankSynchronizationService::failureCode(new DomainException($code)), $code);
+        }
+        $this->assertSame('sync_evidence_conflict',
+            BankSynchronizationService::failureCode(new DomainException('invalid_import_batch')));
+        foreach (['Free text', 'https://bank.example/x', str_repeat('a', 65), ''] as $text) {
+            $this->assertSame('sync_provider_failed',
+                BankSynchronizationService::failureCode(new DomainException($text)), $text);
+        }
+    }
+
     public function testFailureCodeValidation(): void {
         BankSyncCheckpointService::validateFailureCode('sync_window_incomplete');
         foreach (['', 'Upper', 'with space', '1abc', str_repeat('a', 65)] as $code) {
