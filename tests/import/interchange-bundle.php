@@ -296,5 +296,20 @@ reject('corrupt chunk keeps the existing integrity error with the option', 'inte
     fn() => $validator->inspect($cm, $cc, [], null, null, $layoutOption));
 reject('record option is bounded', 'invalid_interchange_records_option',
     fn() => $validator->inspect($lm1, $lc1, [], null, null, ['limit' => 101]));
+
+// Verified record index (#369): full fields and money only for hash-verified chunks.
+check('verified index carries every verified record with money, references and fields',
+    count($full['verifiedRecords']) === 7
+    && array_keys($full['verifiedRecords']) === array_keys($full['recordIndex'])
+    && isset($full['verifiedRecords']['company-a/accounts/cash']['fields'], $full['verifiedRecords']['company-a/accounts/cash']['money'],
+        $full['verifiedRecords']['company-a/accounts/cash']['references'])
+    && $full['verifiedRecords']['company-a/accounts/cash']['sha256'] === $full['recordIndex']['company-a/accounts/cash']['sha256']);
+check('verified index withholds records of an unverified chunk',
+    !isset($incomplete['verifiedRecords']['company-a/accounts/cash'])
+    && count($incomplete['verifiedRecords']) < count($full['verifiedRecords'])
+    && $incomplete['recordIndex'] === []);
+check('verified index is empty when no chunk bytes were supplied', $empty['verifiedRecords'] === []);
+check('verified index is independent of delivery order',
+    $again['verifiedRecords'] === $full['verifiedRecords']);
 // Vendor-specific conversion coverage lives in the optional adapter app's own tests.
 echo "ALL CHECKS PASSED: $checks\n";

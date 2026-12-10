@@ -28,6 +28,16 @@ erros 401, 403, 404, 409 e 422 declarados no PHPDoc. Os três arquivos oficiais
 são regenerados apenas pelo nextcloud/openapi-extractor; `tests/openapi/native-pilot.mjs`
 valida o contrato.
 
+A importação de pacote neutro (#369) são as operações tipadas
+`ImportController::neutralReview`, `neutralPlan` e `neutralApply`
+(`POST /api/spaces/{spaceId}/neutral-import/{review,plan,apply}`), com os tipos
+`LibreFinanceNeutralImportReview` e `LibreFinanceNeutralImportPlan` em
+`lib/ResponseDefinitions.php` (a aplicação reutiliza `LibreFinanceImportApplied`) e
+os erros 401, 403, 404, 409 e 422 no PHPDoc. As rotas constam em
+`tests/ci/routes-expected.json`; `tests/openapi/native-pilot.mjs` valida o contrato e
+inclui a verificação negativa deliberada de uma especificação desatualizada. Os
+três arquivos oficiais são regenerados apenas pelo nextcloud/openapi-extractor.
+
 O cancelamento comercial de um documento emitido e não pago (#374) é a operação
 tipada `InvoiceController::cancel` (`POST /api/spaces/{spaceId}/invoices/{invoiceId}/cancel`),
 com o tipo `LibreFinanceInvoiceCancelled` (resposta 200) e o campo `cancellation`

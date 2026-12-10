@@ -167,6 +167,7 @@ final class BundleValidator {
         $verifiedChunks = [];
         $verifiedArtifacts = [];
         $index = [];
+        $verifiedFull = [];
         $relations = [];
         $usedArtifacts = [];
         $order = 0;
@@ -223,6 +224,14 @@ final class BundleValidator {
                         'sha256' => $index[$key]['sha256'],
                         'record' => json_decode($this->encode($record), true, 32, JSON_THROW_ON_ERROR)];
                 }
+                // Full content only for records of hash-verified chunks: records of
+                // missing chunks are never present here, so they cannot be trusted by accident.
+                $verifiedFull[$key] = [
+                    'createdAt' => $record->createdAt, 'updatedAt' => $record->updatedAt,
+                    'money' => json_decode($this->encode($record->money), true, 32, JSON_THROW_ON_ERROR | JSON_BIGINT_AS_STRING),
+                    'references' => json_decode($this->encode($record->references), true, 32, JSON_THROW_ON_ERROR | JSON_BIGINT_AS_STRING),
+                    'fields' => json_decode($this->encode($record->fields), true, 32, JSON_THROW_ON_ERROR | JSON_BIGINT_AS_STRING),
+                ];
                 if (count($relations) > 40000) $this->fail('interchange_bundle_limit');
             }
             $verifiedChunks[] = ['id' => $desc->id, 'sha256' => $desc->sha256];
@@ -261,6 +270,11 @@ final class BundleValidator {
         foreach ($index as &$item) unset($item['order']);
         unset($item);
         ksort($index, SORT_STRING);
+        $verifiedRecords = [];
+        foreach ($verifiedFull as $key => $full) {
+            $verifiedRecords[$key] = $index[$key] + $full;
+        }
+        ksort($verifiedRecords, SORT_STRING);
         $sourceIdentity = ['system' => $source->system, 'instanceId' => $source->instanceId];
         $conflicts = 0;
         $unchanged = 0;
@@ -305,6 +319,8 @@ final class BundleValidator {
             'unverifiedReferences' => $unverifiedReferences, 'conflicts' => $conflicts,
             'unchanged' => $unchanged, 'absentFromSnapshot' => $absentFromSnapshot, 'mappingRequired' => true,
             'recordIndex' => $complete ? $index : [],
+            // Verified record index: full fields and money of hash-verified chunks only.
+            'verifiedRecords' => $verifiedRecords,
             'checkpoint' => ['manifestSha256' => $manifestHash, 'verifiedChunks' => $verifiedChunks,
                 'verifiedArtifacts' => $verifiedArtifacts, 'missingChunks' => $missingChunks,
                 'missingArtifacts' => $missingArtifacts],

@@ -675,6 +675,38 @@ transport evidence and are unqualified; the bridge or a converter update must
 supply those facts from the source, never derive them. Sales invoices have no
 layout.
 
+## Neutral bundle to normalized batches (#369)
+
+`NeutralBundleImportService` maps only the layouts below from `fields.observed`
+(plus money rows and references) of verified, `active` records of the selected
+source workspace. Nothing else is inferred: a missing required field, absent money
+row, unknown status, unresolved reference or incompatible layout withholds that
+record and is returned as its own diagnostic. Absent money is never zero.
+
+| Resource | Required `fields.observed` | Money roles | References |
+| --- | --- | --- | --- |
+| contacts | `name`, `kind` (customer, vendor, both); optional `email`, `tax_id` | none | none |
+| categories | `code`, `name`, `kind` (income, expense); optional `account_code` | none | optional `reference` role `parent_category` (resource categories) |
+| accounts | `code`, `name`, `kind` (bank, cash), `enabled` (bool), `balance_as_of` (YYYY-MM-DD); optional `bank_name`, `number` | `opening_balance`, `current_balance` (signed), scale must equal the currency scale | none |
+| items | `sku`, `name`, `kind` (product, service), `enabled` (bool); optional `description`, `unit_code`, `unit_label` | `unit_price`; optional `sale_price`, `purchase_price` | none |
+| bills | `number`, `issue_on`, `due_on` (YYYY-MM-DD), `status`, `country`; optional `region`, `reference` | `total`; optional `subtotal`, `tax`, `paid` | `reference` role `contact` (resource contacts) = supplier |
+| bill_lines | `description`, `quantity`; at most 20 per bill | `unit_price`; optional `discount` (same currency and scale as the bill) | `parent` role `bill` (resource bills) |
+
+Unmapped observed or `unmapped` fields, unmapped money roles and references the
+destination cannot carry are returned as `unmapped_field`, `unmapped_money` and
+`reference_not_carried`. `settlements`, `invoices`, `payments` and every other
+resource are `unsupported`; declared-unavailable or not-declared collections are
+`unavailable_collection`; both are never counted as zero. Bills need a verified
+`bill_lines` collection (`incompatible_bill_layout` otherwise) and their supplier
+must be mapped by an earlier batch, so bills always start a new batch. Records are
+ordered by dependency (accounts, contacts, categories with parents first, items,
+bills) and origin ID, so batches (at most 100 records and 128 KiB) and the
+`mappingHash` do not depend on the chunk partition. Each confirmation is bound to
+the manifest hash, the explicit source workspace (the source company ID), the
+mapping hash, the destination space and the batch, through the plan hash. Replay
+is idempotent through the existing `lfm_records` source identities. No migration,
+no new apply service and no journal, payment, settlement or fiscal action.
+
 ## The Akaunting adapter lives outside core
 
 The core has no vendor provider, discovery source or converter. The Akaunting

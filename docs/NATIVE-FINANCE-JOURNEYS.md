@@ -211,6 +211,23 @@ with existing records, the destination coverage report and navigation to the
 native Companies, Accounts, Contacts and Categories views. This verifies the
 catalog scope only and does not claim complete parity.
 
+#### B.1 Neutral bundle import (#369)
+
+The migration view keeps the normalized-file path and adds a "Neutral bundle
+import" section after the source-instance binding. Journey: paste the neutral
+bundle, select it (the declared source instance and workspaces are listed), pick
+the source workspace explicitly and, optionally, the destination company of the
+active workspace, then review coverage. The review lists every collection with
+its state (`mapped`, `verified_empty`, `unavailable`, `unsupported`) and each
+unavailable, unsupported, unqualified or unresolved item individually; an unknown
+count is never shown as zero. Batches are shown in dependency order. After one
+explicit confirmation the batches are planned and applied one by one through the
+existing plan, confirm and apply flow. An interrupted run is resumed by running
+again: each batch is re-planned from the recomputed source, already mapped batches
+are shown as applied and replays are idempotent by source identity. A changed
+bundle, mapping, source workspace or destination clears the confirmation. A missing
+source-instance binding blocks the review. Nothing is posted, paid or settled.
+
 ### C. Commercial documents, payments and reporting
 
 ```text

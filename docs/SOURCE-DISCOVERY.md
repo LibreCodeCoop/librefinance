@@ -83,6 +83,17 @@ Upgrade and activation requirements:
 4. A new contract version is published only with a core release that supports it;
    an app declaring a newer version is listed as `incompatible`.
 
+## From a verified bundle to the normalized import (#369)
+
+A bundle that passes `BundleValidator` can be mapped, without vendor code in core, by
+`NeutralBundleImportService` (`POST /spaces/{spaceId}/neutral-import/{review,plan,apply}`,
+see `API.md`). `BundleValidator::inspect` exposes `verifiedRecords`: the full fields,
+money and references of records of hash-verified chunks only; records of missing
+chunks are withheld, and a resource with any missing chunk is wholly `unavailable`.
+The selected source workspace ID and the verified source-instance binding
+(`lfm_source_bindings`) identify the source company; a display label is never parsed.
+Discovery stays read-only; mapping and apply authority remain with `ImportService`.
+
 ## Adapter contract
 
 An authorized integration supplies a `DiscoverySource` implementation to

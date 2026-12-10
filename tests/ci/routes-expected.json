@@ -661,6 +661,21 @@
       "route": "librefinance.import.confirmsourcebinding"
     },
     {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/neutral-import/review",
+      "request": "POST",
+      "route": "librefinance.import.neutralreview"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/neutral-import/plan",
+      "request": "POST",
+      "route": "librefinance.import.neutralplan"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/neutral-import/apply",
+      "request": "POST",
+      "route": "librefinance.import.neutralapply"
+    },
+    {
       "path": "/apps/librefinance/api/spaces/{spaceId}/movement-preview",
       "request": "POST",
       "route": "librefinance.movement.preview"
