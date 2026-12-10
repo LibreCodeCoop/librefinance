@@ -26,7 +26,7 @@ import StatementImportPreview from '../components/StatementImportPreview.vue'
 import { useStatementImportPreview } from '../composables/useStatementImportPreview.js'
 import ReconciliationSuggestions from '../components/ReconciliationSuggestions.vue'
 import LfDateField from '../components/LfDateField.vue'
-import { setBankConnectionAutoSync, bankSyncStatus, changeBankConnection, createBankConnection, downloadDerivedOfx, financeApi, financeError,
+import { bankSyncFailureMessage, setBankConnectionAutoSync, bankSyncStatus, changeBankConnection, createBankConnection, downloadDerivedOfx, financeApi, financeError,
   listBankConnections, loadStatementBalance, runBankSync } from '../services/api.js'
 import { formatGeneralLedgerAmount } from '../generalLedger.js'
 import { formatLedgerDate } from '../date.js'
@@ -619,7 +619,7 @@ const syncFailureLabel=code=>({
   sync_staging_unverified:t('librefinance', 'The staged evidence could not be verified. Nothing was marked as synchronized.'),
   sync_provider_failed:t('librefinance', 'The provider failed. Nothing was marked as synchronized.'),
   sync_history_invalid:t('librefinance', 'The requested history is out of range.'),
-}[code] ?? t('librefinance', 'The synchronization failed. Nothing was marked as synchronized.'))
+}[code] || bankSyncFailureMessage(code) || t('librefinance', 'The synchronization failed. Nothing was marked as synchronized.'))
 function syncSummary(connectionId) {
   const s=syncStatuses.value[connectionId]
   if (!s || !s.lastStatus) return t('librefinance', 'Never synchronized')

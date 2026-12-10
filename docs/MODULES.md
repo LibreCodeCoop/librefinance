@@ -111,7 +111,7 @@ A future scheduled worker must follow this boundary:
 ### Scheduled catch-up (#372)
 
 `BankSynchronizationJob` is a native `TimedJob` (900 s, time insensitive, no
-parallel runs), registered by migration `Version003900Date20261210181737` in `postSchemaChange()`
+parallel runs), registered by migration `Version003900Date20261210193713` in `postSchemaChange()`
 (Nextcloud runs it for every migration step, on install and upgrade, as the
 recurring-obligation job already relies on; the installed integration suite asserts
 `IJobList::has(BankSynchronizationJob::class, null)`). It is
@@ -134,6 +134,22 @@ skips that connection only and never advances its checkpoint; only codes and
 counters are logged. Nothing is posted, matched or paid. Remaining provider
 prerequisite: an installed provider app that registers a transport and resolves
 credentials server-side; without one the job finds no eligible connection.
+
+### Provider failure-code contract (#373)
+
+`BankSynchronizationService::providerFailureCode()` is a closed allowlist applied
+at the provider boundary (`fetch()` and result collection); core and staging
+failures keep their previous identifiers through `failureCode()`. Provider
+codes (documented in `BankProviderInterface`): `sync_rate_limited` (HTTP 429),
+`sync_access_rejected` (422), `sync_provider_unavailable` (503),
+`sync_binding_mismatch` (422), `sync_review_required` (422) and
+`sync_reader_unavailable` (503). Core codes keep their behavior. Any unknown,
+malformed, overlong or free-text code and any non-`DomainException` becomes
+`sync_provider_failed`; the provider exception is never chained, stored, logged
+or returned. Failure audit, pending evidence, checkpoint and lease semantics are
+unchanged: a failed or rate-limited window never advances the checkpoint, is
+never an empty window, and a retry of the same window can succeed. The Sicoob
+provider does not adopt the codes yet (separate follow-up).
 
 ### Bounded synchronization lifecycle (#361)
 
