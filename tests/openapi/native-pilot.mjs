@@ -154,7 +154,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       [method.toUpperCase() + ' ' + path.replace(/^\/index\.php/, ''), item[method]]))
     .filter(([key]) => bankKeys.has(key)))
   const keyOf = route => route.request + ' ' + route.path
-  assert.equal(routes.length, 41) // includes bank connections (#332), sync status and trigger (#361), import-sources list and preview (#331), historical relationships (#360), source bindings (#368) and ledger controls (#377)
+  assert.equal(routes.length, 42) // includes migration control totals (#371), bank connections (#332), sync status and trigger (#361), import-sources list and preview (#331), historical relationships (#360), source bindings (#368) and ledger controls (#377)
   assert.deepEqual([...operations.keys()].sort(), routes.map(keyOf).sort())
   {
     const key = exportRoute.request + ' ' + exportRoute.path
@@ -247,6 +247,9 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       ['asOf', 'direction', 'partyId', 'currencyFilter', 'items', 'nextAfterId'],
       [['spaceId', true], ['asOf', true], ['direction', true], ['partyId', false], ['currency', false],
         ['afterId', false], ['limit', false]], null],
+    'librefinance.report.migrationcontroltotals': ['200', ['403', '404', '422', '429'],
+      ['cutoff', 'scopes', 'diagnostics', 'diagnosticsTruncated'],
+      [['spaceId', true], ['cutoff', true]], null],
     'librefinance.savedreport.index': ['200', ['401', '403', '404', '422'], ['reports', 'nextAfterId', 'supportedKinds'],
       [['spaceId', true], ['afterId', false]], null],
     'librefinance.savedreport.create': ['201', ['401', '403', '404', '422'],
@@ -592,6 +595,38 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   const staleExport = new Map(operations)
   staleExport.delete('GET ' + base + 'ageing-report/export')
   assert.throws(() => assertAgeing(staleExport), /ageing export route/)
+  // Migration control totals (#371): comparator-shaped exact string minors and
+  // explicit unverified diagnostics. A stale spec must be rejected.
+  const controlsName = 'GET ' + base + 'migration-control-totals'
+  const assertControlTotals = specOperations => {
+    const op = specOperations.get(controlsName)
+    assert(op, 'migration control totals route')
+    const totals = op.responses['200'].content['application/json'].schema
+    const scope = totals.properties.scopes.items
+    for (const field of ['workspaceId', 'currency', 'scale', 'controls']) {
+      assert(scope.properties[field], 'control scope lacks ' + field)
+    }
+    assert.equal(scope.properties.scale.type, 'integer')
+    const control = scope.properties.controls.items
+    assert.equal(control.properties.minor.type, 'string', 'control minor is an exact string')
+    assert(control.properties.name, 'control lacks name')
+    const diagnostic = totals.properties.diagnostics.items
+    for (const field of ['code', 'control', 'currency', 'reason', 'count', 'obligationIds']) {
+      assert(diagnostic.properties[field], 'control diagnostic lacks ' + field)
+    }
+    assert(totals.properties.diagnosticsTruncated, 'control diagnostics lack truncation flag')
+    assert.equal(op.responses['429'].headers['Retry-After'].schema.type, 'string')
+  }
+  assertControlTotals(operations)
+  const staleControls = new Map(operations)
+  const staleControlOp = structuredClone(operations.get(controlsName))
+  staleControlOp.responses['200'].content['application/json'].schema
+    .properties.scopes.items.properties.controls.items.properties.minor.type = 'integer'
+  staleControls.set(controlsName, staleControlOp)
+  assert.throws(() => assertControlTotals(staleControls), /control minor is an exact string/)
+  const missingControls = new Map(operations)
+  missingControls.delete(controlsName)
+  assert.throws(() => assertControlTotals(missingControls), /migration control totals route/)
   // Destination ledger controls (#377): additive, exact string totals in the
   // comparator shape, unknown precision nullable. A stale spec must be rejected.
   const assertLedgerControls = specOperations => {
@@ -616,19 +651,19 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     assert(operation.responses['409'] && operation.responses['429'], 'ledger-controls stale and budget responses')
   }
   assertLedgerControls(operations)
-  const staleControls = new Map(operations)
-  staleControls.delete('GET ' + base + 'ledger-controls')
-  assert.throws(() => assertLedgerControls(staleControls), /ledger-controls route/)
-  const staleControlsShape = new Map(operations)
-  const staleControlsOperation = structuredClone(operations.get('GET ' + base + 'ledger-controls'))
-  delete staleControlsOperation.responses['200'].content['application/json'].schema.properties.fingerprint
-  staleControlsShape.set('GET ' + base + 'ledger-controls', staleControlsOperation)
-  assert.throws(() => assertLedgerControls(staleControlsShape), /ledger-controls lacks fingerprint/)
+  const missingLedgerControls = new Map(operations)
+  missingLedgerControls.delete('GET ' + base + 'ledger-controls')
+  assert.throws(() => assertLedgerControls(missingLedgerControls), /ledger-controls route/)
+  const staleLedgerControlsShape = new Map(operations)
+  const staleLedgerControlsOperation = structuredClone(operations.get('GET ' + base + 'ledger-controls'))
+  delete staleLedgerControlsOperation.responses['200'].content['application/json'].schema.properties.fingerprint
+  staleLedgerControlsShape.set('GET ' + base + 'ledger-controls', staleLedgerControlsOperation)
+  assert.throws(() => assertLedgerControls(staleLedgerControlsShape), /ledger-controls lacks fingerprint/)
   assert(operations.get('POST ' + base + 'imports').responses['201'])
   assert(!operations.get('POST ' + base + 'imports').responses['200'])
   assert(operations.get('POST ' + base + 'saved-reports').responses['201'])
   assert(operations.get('DELETE ' + base + 'saved-reports/{reportId}/permanent').responses['200'])
-  console.log('Strict native OpenAPI group: 22 bank, report, saved-report, import and inventory operations verified')
+  console.log('Strict native OpenAPI group: 23 bank, report, saved-report, import and inventory operations verified')
 }
 
 // Ledger, account and organizational dimension contract checks (#184, #167).

@@ -434,6 +434,147 @@ $t->checkModule('viewer cannot export the ageing report', $b, $app, 'GET',
 $t->check('revoke B on ageing space', $a, 'DELETE', $ageBase . '/members/' . $b, null, 200);
 $t->checkModule('revoked member cannot read the ageing drill-down', $b, $app, 'GET', $detail, null, 404);
 
+// Migration control totals (#371). Every expected value is hand calculated
+// from the synthetic titles below; the comparator receives independently typed
+// source totals, never the values read back from the destination.
+$reportApp = 'librefinance_reports';
+// The cutoff is the comparator's UTC timestamp, restricted to midnight (day inclusive).
+$ctlPath = static fn(string $spaceBase, string $cutoff): string => $spaceBase . '/migration-control-totals?cutoff=' . $cutoff . 'T00:00:00Z';
+$ts331 = '2026-03-31T00:00:00Z';
+$brlScope = static fn(array $v): array => array_values(array_filter($v['scopes'],
+    static fn(array $s): bool => $s['currency'] === 'BRL'))[0] ?? [];
+$t->checkModule('control totals expose the unverified BRL receivable of the ageing space as a diagnostic, never zero',
+    $a, $reportApp, 'GET', $ctlPath($ageBase, '2026-03-31'), null, 200,
+    static function (array $v) use ($r10, $r11, $ageBase): bool {
+        $byCurrency = [];
+        foreach ($v['scopes'] as $s) {
+            $byCurrency[$s['currency']] = $s;
+        }
+        return $v['cutoff'] === '2026-03-31T00:00:00Z' && array_keys($byCurrency) === ['BRL', 'USD']
+            && $byCurrency['BRL']['scale'] === 2 && $byCurrency['USD']['scale'] === 2
+            && $byCurrency['BRL']['workspaceId'] === basename($ageBase)
+            // BRL receivable has a cancelled title and a title without dated
+            // payment evidence: omitted. The BRL payable (555) is verified.
+            && $byCurrency['BRL']['controls'] === [['name' => 'payable_outstanding', 'minor' => '555']]
+            && $byCurrency['USD']['controls'] === [
+                ['name' => 'receivable_outstanding', 'minor' => '1234'],
+                ['name' => 'payable_outstanding', 'minor' => '0']]
+            && $v['diagnosticsTruncated'] === false
+            && $v['diagnostics'] === [
+                ['code' => 'unverified_control', 'control' => 'receivable_outstanding', 'currency' => 'BRL',
+                    'scale' => 2, 'reason' => 'cancelled_without_effective_date', 'count' => 1,
+                    'obligationIds' => [$r10, $r11]],
+                ['code' => 'unverified_control', 'control' => 'receivable_outstanding', 'currency' => 'BRL',
+                    'scale' => 2, 'reason' => 'settlement_history_incomplete', 'count' => 1,
+                    'obligationIds' => [$r10, $r11]]];
+    });
+
+$ctlSpace = $t->check('create isolated control totals space', $a, 'POST', '/spaces',
+    ['name' => 'Synthetic controls ' . $token, 'kind' => 'organization', 'currency' => 'BRL'], 201);
+$ctlBase = '/spaces/' . (int)$ctlSpace['id'];
+$ctlTitle = static function (string $label, string $kind, int $amount, string $issuedOn, string $unit = 'BRL')
+    use ($t, $a, $app, $ctlBase, $token, $setObligationCurrency): int {
+    $row = $t->checkModule('control title ' . $label, $a, $app, 'POST', $ctlBase . '/obligations', [
+        'kind' => $kind, 'description' => 'Synthetic control ' . $label, 'amountMinor' => $amount,
+        'issuedOn' => $issuedOn, 'dueOn' => '2026-12-31', 'reference' => 'CTL-' . $label . '-' . $token], 201);
+    if ($unit !== 'BRL') {
+        $setObligationCurrency((int)$row['id'], $unit);
+    }
+    return (int)$row['id'];
+};
+$ctlPay = static function (string $label, int $id, int $amount, string $paidOn)
+    use ($t, $a, $app, $ctlBase, $token): void {
+    $t->checkModule('control settlement ' . $label, $a, $app, 'POST',
+        $ctlBase . '/obligations/' . $id . '/settlements',
+        ['amountMinor' => $amount, 'paidOn' => $paidOn, 'operationKey' => 'ctl:' . $label . ':' . $token], 201);
+};
+$ctlTitle('open', 'receivable', 10000, '2026-01-01');
+$partial = $ctlTitle('partial', 'receivable', 20000, '2026-01-01');
+$ctlPay('partial', $partial, 5000, '2026-02-15');
+$paid = $ctlTitle('paid', 'receivable', 30000, '2026-01-01');
+$ctlPay('paid', $paid, 30000, '2026-03-01');
+$ctlTitle('late', 'receivable', 999, '2026-04-01');
+$ctlTitle('payable', 'payable', 7000, '2026-01-01');
+$ctlTitle('usd', 'receivable', 1234, '2026-01-01', 'USD');
+$ctlTitle('jpy', 'receivable', 500, '2026-01-01', 'JPY');
+$ctlTitle('kwd', 'payable', 1500, '2026-01-01', 'KWD');
+
+$ctlSource = static fn(string $cutoff, array $scopes): array => ['cutoff' => $cutoff, 'scopes' => $scopes];
+$ctlWorkspace = (string)(int)$ctlSpace['id'];
+$ctlPlan = [];
+foreach ([['BRL', 2, ['receivable_outstanding', 'payable_outstanding']],
+    ['USD', 2, ['receivable_outstanding', 'payable_outstanding']],
+    ['JPY', 0, ['receivable_outstanding', 'payable_outstanding']],
+    ['KWD', 3, ['receivable_outstanding', 'payable_outstanding']]] as [$unit, $scale, $names]) {
+    $ctlPlan[] = ['sourceWorkspaceId' => 'src', 'destinationWorkspaceId' => $ctlWorkspace,
+        'currency' => $unit, 'scale' => $scale, 'requiredControls' => $names];
+}
+$ctlRow = static fn(string $unit, int $scale, string $receivable, string $payable, string $ws): array => [
+    'workspaceId' => $ws, 'currency' => $unit, 'scale' => $scale, 'controls' => [
+        ['name' => 'payable_outstanding', 'minor' => $payable],
+        ['name' => 'receivable_outstanding', 'minor' => $receivable]]];
+// Cutoff 2026-03-31: BRL receivable 10000 + (20000-5000) + (30000-30000) = 25000;
+// the title issued 2026-04-01 is excluded. Payables are never netted against it.
+$expected331 = [$ctlRow('BRL', 2, '25000', '7000', 'src'), $ctlRow('USD', 2, '1234', '0', 'src'),
+    $ctlRow('JPY', 0, '500', '0', 'src'), $ctlRow('KWD', 3, '0', '1500', 'src')];
+$comparator = new \OCA\LibreFinance\Import\Interchange\ControlTotalComparator();
+$ctl331 = $t->checkModule('control totals at 2026-03-31 are exact per currency and scale, never netted',
+    $a, $reportApp, 'GET', $ctlPath($ctlBase, '2026-03-31'), null, 200,
+    static function (array $v) use ($ctlWorkspace): bool {
+        $rows = [];
+        foreach ($v['scopes'] as $s) {
+            $rows[$s['currency'] . '/' . $s['scale']] = $s;
+        }
+        ksort($rows);
+        return $v['diagnostics'] === [] && count($rows) === 4
+            && $rows['BRL/2']['controls'] === [['name' => 'receivable_outstanding', 'minor' => '25000'],
+                ['name' => 'payable_outstanding', 'minor' => '7000']]
+            && $rows['JPY/0']['workspaceId'] === $ctlWorkspace
+            && $rows['KWD/3']['controls'][1] === ['name' => 'payable_outstanding', 'minor' => '1500'];
+    });
+$t->record('comparator matches independently calculated source totals',
+    $comparator->compare($ts331, $ctlPlan, $ctlSource($ts331, $expected331), $ctlSource($ts331, $ctl331['scopes']))
+        === ['status' => 'matched', 'diagnostics' => []], 'destination controls equal the hand-calculated source');
+$off = $expected331;
+$off[0]['controls'][1]['minor'] = '25001';
+$different = $comparator->compare($ts331, $ctlPlan, $ctlSource($ts331, $off), $ctlSource($ts331, $ctl331['scopes']));
+$t->record('a one-minor-unit source discrepancy is different',
+    $different['status'] === 'different' && count($different['diagnostics']) === 1
+        && $different['diagnostics'][0]['code'] === 'changed_control'
+        && $different['diagnostics'][0]['control'] === 'receivable_outstanding',
+    'only the changed receivable control is reported');
+$ctl201 = $t->checkModule('earlier cutoff counts only settlements on or before it',
+    $a, $reportApp, 'GET', $ctlPath($ctlBase, '2026-02-01'), null, 200,
+    static fn(array $v): bool => $brlScope($v)['controls'] === [
+        ['name' => 'receivable_outstanding', 'minor' => '60000'],
+        ['name' => 'payable_outstanding', 'minor' => '7000']]);
+$t->record('later cutoff includes the title issued after 2026-03-31',
+    $brlScope($t->checkModule('later cutoff', $a, $reportApp, 'GET', $ctlPath($ctlBase, '2026-04-30'), null, 200))
+        ['controls'][0] === ['name' => 'receivable_outstanding', 'minor' => '25999'],
+    '25000 plus the 999 title issued on 2026-04-01');
+$ageingDestination = $t->checkModule('ageing space totals for the missing-evidence comparison',
+    $a, $reportApp, 'GET', $ctlPath($ageBase, '2026-03-31'), null, 200);
+$ageingDestination['scopes'] = array_values(array_filter($ageingDestination['scopes'],
+    static fn(array $s): bool => $s['currency'] === 'BRL'));
+$ageingDestination['scopes'][0]['workspaceId'] = $ctlWorkspace;
+$missingEvidence = $comparator->compare($ts331, [$ctlPlan[0]],
+    $ctlSource($ts331, [$expected331[0]]), $ctlSource($ts331, $ageingDestination['scopes']));
+$t->record('unverified evidence makes the comparison unverified, not different or matched',
+    $missingEvidence['status'] === 'unverified'
+        && $missingEvidence['diagnostics'][0]['code'] === 'missing_control'
+        && $missingEvidence['diagnostics'][0]['control'] === 'receivable_outstanding',
+    'the omitted destination control is a missing_control diagnostic');
+$t->checkModule('control totals reject an invalid cutoff', $a, $reportApp, 'GET',
+    $ctlPath($ctlBase, '2026-02-30'), null, 422);
+$t->checkModule('control totals denied to a non-member', $b, $reportApp, 'GET',
+    $ctlPath($ctlBase, '2026-03-31'), null, 404);
+$t->check('grant B viewer on control totals space', $a, 'POST', $ctlBase . '/members', ['uid' => $b, 'role' => 'viewer'], 200);
+$t->checkModule('viewer with read capabilities reads control totals', $b, $reportApp, 'GET',
+    $ctlPath($ctlBase, '2026-03-31'), null, 200);
+$t->check('revoke B on control totals space', $a, 'DELETE', $ctlBase . '/members/' . $b, null, 200);
+$t->checkModule('revoked member is denied control totals', $b, $reportApp, 'GET',
+    $ctlPath($ctlBase, '2026-03-31'), null, 404);
+
 // Recurrence generation lifecycle (#176). Synthetic far-future dates keep every occurrence
 // "future" for the real clock; the job entry point receives an explicit date so a missed run
 // and catch-up can be driven deterministically. Nothing here settles, posts or touches a bank.

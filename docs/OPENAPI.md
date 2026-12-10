@@ -295,6 +295,14 @@ quando a evidência histórica está indisponível. As três rotas respondem 403
 verifica o contrato e inclui uma verificação negativa de especificação
 desatualizada. A rota de inventário está em tests/ci/routes-expected.json.
 
+A operação migrationControlTotals de ReportController
+(`GET /spaces/{spaceId}/migration-control-totals?cutoff=`) usa o tipo
+LibreFinanceMigrationControlTotals de lib/ResponseDefinitions.php; o extrator
+oficial gera o JSON. `minor` é string decimal inteira, `scale` é inteiro e as
+respostas são 200, 403, 404, 422 e 429 (com `Retry-After`). O teste
+tests/openapi/native-pilot.mjs verifica o contrato e uma especificação
+desatualizada.
+
 As seis rotas de conexão bancária (#332: `connections`, `connection`,
 `createConnection`, `pauseConnection`, `resumeConnection`, `revokeConnection`
 em `BankingController`) são descritas apenas por atributos e tipos de

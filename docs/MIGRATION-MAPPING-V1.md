@@ -434,6 +434,22 @@ only for the exact declared controls, different for unequal complete
 evidence, or unverified for missing, duplicate, unexpected, unsupported or
 cutoff-mismatched evidence. No amount is summed across books or currencies.
 
+The destination side of `receivable_outstanding` and `payable_outstanding` is
+produced by `GET /spaces/{spaceId}/migration-control-totals?cutoff=YYYY-MM-DDT00:00:00Z`
+(MigrationControlTotalsService; only UTC midnight is accepted because the
+evidence is day-granular, the comparator cutoff is echoed unchanged). Cutoff
+semantics: obligations issued on or
+before the cutoff, original amount minus only settlements with `paid_on` on or
+before it (the Ageing classification), each obligation once. Sign convention:
+both controls are non-negative minor-unit strings; directions are never netted.
+Evidence limitations: imported balances without dated settlements, incomplete
+or contradictory settlement history and cancellations (the schema has no
+cancellation effective date, so none is inferred) leave the affected control
+omitted with a bounded `unverified_control` diagnostic, so the comparison is
+unverified, never a silent zero. A currency without a known scale is likewise
+unverified. The endpoint requires `reports.read` and `obligations.read`, is
+read-only and subject to the report budget and scan limit.
+
 The destination side can be produced read-only by
 `GET /spaces/{spaceId}/ledger-controls?effectiveOn=YYYY-MM-DD` (see API.md):
 `ledger_debit_total` is the sum of positive posted amounts and

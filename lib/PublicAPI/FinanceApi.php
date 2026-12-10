@@ -806,6 +806,16 @@ final class FinanceApi {
         return $this->dimensions->allocationsForValue($spaceId, $definitionId, $valueId, $afterId);
     }
 
+    /**
+     * Authorize read-only migration control totals: both the report and the
+     * obligation read capabilities of this very workspace are required, so a
+     * caller without either one never learns any total.
+     */
+    public function requireMigrationControlRead(int $spaceId): void {
+        $this->requireModuleCapability($spaceId, 'librefinance_reports', 'reports.read');
+        $this->requireModuleCapability($spaceId, 'librefinance_obligations', 'obligations.read');
+    }
+
     /** Returns net revenue and expenses for a period. Amounts use integer minor units. */
     public function profitLoss(int $spaceId, string $moduleId, string $from, string $through): array {
         $this->requireModuleCapability($spaceId, $moduleId, 'reports.read');
