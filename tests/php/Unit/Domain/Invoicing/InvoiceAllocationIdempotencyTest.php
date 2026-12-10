@@ -81,6 +81,19 @@ final class InvoiceAllocationIdempotencyTest extends TestCase {
         self::assertStringContainsString('throw $e;', $tail);
     }
 
+    public function testKeyedBusyRetryUsesTransientClassificationOnly(): void {
+        $source = self::source('lib/Domain/Invoicing/InvoiceService.php');
+        $start = strpos($source, 'private function allocateAttempt(');
+        self::assertNotFalse($start);
+        $body = substr($source, $start);
+        // Lock-wait timeouts must fail at once; only deadlock/SQLite contention retries.
+        self::assertStringContainsString('FiscalPeriodService::isRetryableBusy($e)', $body);
+        self::assertStringNotContainsString("&&\$e->getMessage()==='account_reference_busy'){", $body);
+        $fiscal = self::source('lib/Service/FiscalPeriodService.php');
+        self::assertStringContainsString('REASON_DEADLOCK', $fiscal);
+        self::assertStringContainsString("'database is locked'", $fiscal);
+    }
+
     public function testControllerMapsConflictAndReplayStatuses(): void {
         $source = self::source('lib/Controller/InvoiceController.php');
         self::assertStringContainsString("'idempotency_conflict',", $source);
@@ -91,7 +104,7 @@ final class InvoiceAllocationIdempotencyTest extends TestCase {
     }
 
     public function testMigrationIsAdditiveAndWorkspaceScoped(): void {
-        $source = self::source('lib/Migration/Version003900Date20261210203048.php');
+        $source = self::source('lib/Migration/Version004000Date20261210214628.php');
         self::assertStringContainsString("'operation_key', 'string', ['notnull' => false", $source);
         self::assertStringContainsString("'request_hash', 'string', ['notnull' => false", $source);
         self::assertStringContainsString("addUniqueIndex(['space_id', 'operation_key']", $source);

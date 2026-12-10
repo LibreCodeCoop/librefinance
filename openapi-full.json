@@ -1112,6 +1112,8 @@
                     "appId",
                     "currency",
                     "credentialReference",
+                    "providerAccountBound",
+                    "providerAccountMask",
                     "status",
                     "version",
                     "createdBy",
@@ -1143,6 +1145,13 @@
                     },
                     "credentialReference": {
                         "type": "string"
+                    },
+                    "providerAccountBound": {
+                        "type": "boolean"
+                    },
+                    "providerAccountMask": {
+                        "type": "string",
+                        "nullable": true
                     },
                     "status": {
                         "type": "string"
@@ -15469,6 +15478,12 @@
                                     "credentialReference": {
                                         "type": "string",
                                         "description": "Validated secret reference, never a credential"
+                                    },
+                                    "providerAccountRef": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "Optional non-secret provider account identifier (1-20 digits) the operator authorizes; immutable, an authorization and not proof of ownership"
                                     }
                                 }
                             }
@@ -15564,7 +15579,7 @@
                         }
                     },
                     "422": {
-                        "description": "Provider unavailable, currency mismatch or invalid reference",
+                        "description": "Provider unavailable, currency mismatch, invalid reference or invalid provider account reference",
                         "content": {
                             "application/json": {
                                 "schema": {

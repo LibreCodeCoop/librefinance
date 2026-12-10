@@ -138,12 +138,15 @@ export function inspectBankConnection(spaceId, connectionId) {
   return financeApi(bankModule, spaceId, '/connections/' + Number(connectionId))
 }
 
-/** The reference is derived from ids, so the browser never handles a credential. */
-export function createBankConnection(spaceId, { bankAccountId, providerId, currency }) {
-  return financeApi(bankModule, spaceId, '/connections', 'POST', {
+/** The reference is derived from ids, so the browser never handles a credential.
+ * providerAccountRef is an optional non-secret account identifier, sent only when entered. */
+export function createBankConnection(spaceId, { bankAccountId, providerId, currency, providerAccountRef }) {
+  const body = {
     bankAccountId: Number(bankAccountId), providerId, currency,
     credentialReference: providerId + '/space-' + Number(spaceId) + '/account-' + Number(bankAccountId),
-  })
+  }
+  if (providerAccountRef) body.providerAccountRef = providerAccountRef
+  return financeApi(bankModule, spaceId, '/connections', 'POST', body)
 }
 
 /** Lifecycle action pause, resume or revoke guarded by the version last read. */

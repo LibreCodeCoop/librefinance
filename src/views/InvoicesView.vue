@@ -409,11 +409,22 @@ async function allocate() {
   }
   const id=chosen.value.id
   // One key per immutable attempt: kept after an ambiguous failure, renewed on any edit.
-  const done=await perform(async()=>allocationAttempts.submit(current,activeId.value,id,{
-    bankAccountId:Number(allocation.value.bankAccountId),
-    journalId:Number(allocation.value.journalId),
-    amountMinor:w.parseMoney(allocation.value.amount, chosen.value, w.accountById(allocation.value.bankAccountId)),
-  }),t('librefinance', 'Existing journal entry associated; no transfer created.'))
+  const notice=t('librefinance', 'Existing journal entry associated; no transfer created.')
+  let submitted=false
+  let done=await perform(async()=>{
+    await allocationAttempts.submit(current,activeId.value,id,{
+      bankAccountId:Number(allocation.value.bankAccountId),
+      journalId:Number(allocation.value.journalId),
+      amountMinor:w.parseMoney(allocation.value.amount, chosen.value, w.accountById(allocation.value.bankAccountId)),
+    })
+    submitted=true
+  },notice)
+  // The server committed even if a reload superseded this request: still report it.
+  if(!done&&submitted){
+    error.value='';success.value=notice
+    await load()
+    done=true
+  }
   if(done && chosen.value?.id===id){allocated.value=false;await showInvoice(id, true)}
 }
 const allocationAttempts=createAllocationAttempts()

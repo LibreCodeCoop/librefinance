@@ -1089,7 +1089,7 @@ final class InvoiceService {
             // transient busy denial: re-resolve the key a bounded number of
             // times so the loser replays the winner instead of failing.
             if($operationKey!==null&&$attempt<8&&$e instanceof DomainException
-                &&$e->getMessage()==='account_reference_busy'){
+                &&\OCA\LibreFinance\Service\FiscalPeriodService::isRetryableBusy($e)){
                 usleep(50000*($attempt+1));
                 return $this->allocateAttempt($spaceId,$invoiceId,$bankAccountId,$journalId,
                     $amountMinor,$operationKey,$attempt+1);
