@@ -85,6 +85,18 @@ foreach ($tables as $table) {
                 unset($row[$column]);
             }
         }
+        if ($table === 'lfi_audit') {
+            // Additive nullable cancellation reason: historical audit rows keep
+            // NULL and no reason is ever backfilled or invented.
+            if (getenv('LF_UPGRADE_PHASE') === 'after'
+                && (!array_key_exists('reason', $row) || $row['reason'] !== null)) {
+                throw new RuntimeException('Missing or invented historical invoice audit reason');
+            }
+            if (array_key_exists('reason', $row) && $row['reason'] !== null) {
+                throw new RuntimeException('Unexpected populated invoice audit reason in legacy fixture');
+            }
+            unset($row['reason']);
+        }
         if ($table === 'lf_accounts') {
             // Additive hierarchy columns. The restore rehearsal also snapshots with
             // phase "after", so the check must accept any valid hierarchy state: the

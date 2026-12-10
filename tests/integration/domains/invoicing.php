@@ -1140,4 +1140,239 @@ foreach (['JPY', 'KWD'] as $unit) {
         $sb.'/invoices/'.(int)$outsiderDraft['id'], null, 200,
         static fn(array $v):bool=>($v['invoice']['status']??null)==='draft');
 }
+
+// Commercial cancellation of an issued unpaid document (issue #374). It is an
+// audited status change of the document and its linked obligation only: lines,
+// totals, snapshots, issue date and origin identity stay, and no journal,
+// posting or claim is created or changed.
+$qInt = \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT;
+$ledgerState = static function () use ($dbi, $id, $qInt): array {
+    $state = [];
+    foreach (['lf_journals', 'lf_postings', 'lf_journal_claims'] as $table) {
+        $q = $dbi->getQueryBuilder();
+        $q->select($q->func()->count('*'))->from($table)
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($id, $qInt)));
+        $state[$table] = (int)$q->executeQuery()->fetchOne();
+    }
+    return $state;
+};
+$cxSeq = 0;
+$issueDocument = static function (string $label, string $kind, int $minor) use ($t, $a, $app, $base, $cId, $tag, $date, &$cxSeq): array {
+    $number = 'CX-' . strtoupper(substr($kind, 0, 1)) . (++$cxSeq) . '-' . $tag;
+    $draft = $t->checkModule($label . ' draft', $a, $app, 'POST', $base . '/invoices', [
+        'number' => $number, 'kind' => $kind, 'contactId' => $cId, 'issueOn' => $date,
+        'dueOn' => '2026-12-20', 'country' => 'GB',
+        'lines' => [['description' => 'Synthetic cancellable line', 'quantity' => 1,
+            'unitPriceMinor' => $minor, 'taxRuleId' => null]]], 201);
+    $docId = (int)$draft['id'];
+    $t->checkModule($label . ' issues', $a, $app, 'POST', $base . '/invoices/' . $docId . '/issue',
+        ['expectedVersion' => 0], 200, static fn(array $v): bool => ($v['status'] ?? null) === 'issued');
+    return [$docId, $t->checkModule($label . ' readable', $a, $app, 'GET', $base . '/invoices/' . $docId, null, 200)];
+};
+$obligationOf = static function (int $docId) use ($t, $a, $base): ?array {
+    $r = $t->requestModule($a, 'librefinance_obligations', 'GET', $base . '/obligations', null);
+    foreach (($r['body']['obligations'] ?? []) as $row) {
+        if (($row['linkedInvoiceId'] ?? null) === $docId) {
+            return $row;
+        }
+    }
+    return null;
+};
+$auditReasons = static function (int $docId) use ($dbi, $id, $qInt): array {
+    $q = $dbi->getQueryBuilder();
+    $q->select('reason')->from('lfi_audit')
+        ->where($q->expr()->eq('space_id', $q->createNamedParameter($id, $qInt)))
+        ->andWhere($q->expr()->eq('invoice_id', $q->createNamedParameter($docId, $qInt)))
+        ->andWhere($q->expr()->eq('action', $q->createNamedParameter('invoice.cancelled')));
+    return $q->executeQuery()->fetchFirstColumn();
+};
+$postDeposit = static function (string $key, int $minor) use ($t, $a, $base, $chart, $date, $tag): int {
+    $journal = $t->check('post synthetic cancellation-case deposit ' . $key, $a, 'POST', $base . '/journals', [
+        'debitId' => $chart['1000'], 'creditId' => $chart['4000'], 'amountMinor' => $minor,
+        'date' => $date, 'memo' => 'Synthetic cancellation case', 'externalKey' => 'cx:' . $key . ':' . $tag], 201);
+    return (int)$journal['id'];
+};
+
+// Successful unpaid invoice cancellation.
+[$cxInvoice, $cxBefore] = $issueDocument('cancellable invoice', 'invoice', 7000);
+$cxObligationBefore = $obligationOf($cxInvoice);
+$t->record('issued invoice has an open linked obligation before cancellation',
+    $cxObligationBefore !== null && $cxObligationBefore['status'] === 'open' && $cxObligationBefore['paid_minor'] === 0,
+    'obligation', $cxObligationBefore ?? []);
+$ledgerBefore = $ledgerState();
+$cancelPath = $base . '/invoices/' . $cxInvoice . '/cancel';
+$t->checkModule('cancel without a reason is rejected', $a, $app, 'POST', $cancelPath,
+    ['expectedVersion' => 1], 422, static fn(array $v): bool => ($v['error'] ?? null) === 'invalid_cancellation_reason');
+$t->checkModule('cancel with a blank reason is rejected', $a, $app, 'POST', $cancelPath,
+    ['expectedVersion' => 1, 'reason' => "   "], 422, static fn(array $v): bool => ($v['error'] ?? null) === 'invalid_cancellation_reason');
+$t->checkModule('cancel with an oversized reason is rejected', $a, $app, 'POST', $cancelPath,
+    ['expectedVersion' => 1, 'reason' => str_repeat('x', 501)], 422,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'invalid_cancellation_reason');
+$t->checkModule('cancel with a control character in the reason is rejected', $a, $app, 'POST', $cancelPath,
+    ['expectedVersion' => 1, 'reason' => "bad\x07reason"], 422,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'invalid_cancellation_reason');
+$t->checkModule('cancel without an expected revision is rejected', $a, $app, 'POST', $cancelPath,
+    ['reason' => 'Customer withdrew'], 422, static fn(array $v): bool => ($v['error'] ?? null) === 'invalid_expected_version');
+$t->checkModule('cancel with a stale revision conflicts', $a, $app, 'POST', $cancelPath,
+    ['expectedVersion' => 0, 'reason' => 'Customer withdrew'], 409,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'invoice_concurrent_change');
+$t->checkModule('cross-workspace user cannot cancel the invoice', $b, $app, 'POST', $cancelPath,
+    ['expectedVersion' => 1, 'reason' => 'Customer withdrew'], 404);
+$t->checkModule('denied cancellations left the invoice issued and its obligation open', $a, $app, 'GET',
+    $base . '/invoices/' . $cxInvoice, null, 200, static fn(array $v): bool =>
+        $v['invoice']['status'] === 'issued' && $v['invoice']['version'] === 1 && $v['cancellation'] === null
+        && ($obligationOf($cxInvoice)['status'] ?? null) === 'open');
+$cxResult = $t->checkModule('authorized operator cancels the unpaid invoice with a reason', $a, $app, 'POST', $cancelPath,
+    ['expectedVersion' => 1, 'reason' => '  Customer withdrew the order  '], 200,
+    static fn(array $v): bool => ($v['status'] ?? null) === 'cancelled' && $v['version'] === 2
+        && $v['obligationStatus'] === 'cancelled' && $v['obligationVersion'] === $cxObligationBefore['version'] + 1
+        && $v['reason'] === 'Customer withdrew the order' && $v['fiscalCancellation'] === false
+        && $v['kind'] === 'invoice');
+$cxAfter = $t->checkModule('cancelled invoice keeps its content and shows the cancellation', $a, $app, 'GET',
+    $base . '/invoices/' . $cxInvoice, null, 200, static fn(array $v): bool =>
+        $v['invoice']['status'] === 'cancelled' && $v['invoice']['version'] === 2
+        && $v['invoice']['remaining_minor'] === 0
+        && $v['invoice']['subtotal_minor'] === $cxBefore['invoice']['subtotal_minor']
+        && $v['invoice']['tax_minor'] === $cxBefore['invoice']['tax_minor']
+        && $v['invoice']['withheld_minor'] === $cxBefore['invoice']['withheld_minor']
+        && $v['invoice']['total_minor'] === $cxBefore['invoice']['total_minor']
+        && $v['invoice']['issue_on'] === $cxBefore['invoice']['issue_on']
+        && $v['invoice']['due_on'] === $cxBefore['invoice']['due_on']
+        && (string)$v['invoice']['issued_at'] === (string)$cxBefore['invoice']['issued_at']
+        && $v['invoice']['origin'] === $cxBefore['invoice']['origin']
+        && $v['lines'] === $cxBefore['lines'] && $v['allocations'] === []
+        && $v['obligationId'] === $cxBefore['obligationId']
+        && ($v['cancellation']['reason'] ?? null) === 'Customer withdrew the order'
+        && ($v['cancellation']['fiscalCancellation'] ?? null) === false);
+$cxObligationAfter = $obligationOf($cxInvoice);
+$t->record('linked obligation is cancelled, unpaid and keeps its amount',
+    $cxObligationAfter !== null && $cxObligationAfter['status'] === 'cancelled'
+    && $cxObligationAfter['paid_minor'] === 0 && $cxObligationAfter['amount_minor'] === $cxObligationBefore['amount_minor'],
+    'obligation', $cxObligationAfter ?? []);
+$t->record('cancellation changed no journal, posting or journal claim', $ledgerState() === $ledgerBefore,
+    'ledger', ['before' => $ledgerBefore, 'after' => $ledgerState()]);
+$t->record('the audit row stores the trimmed reason', $auditReasons($cxInvoice) === ['Customer withdrew the order'], 'audit');
+$t->checkModule('cancelled invoice is listed under the cancelled status', $a, $app, 'GET',
+    $base . '/invoices?status=cancelled', null, 200, static fn(array $v): bool =>
+        count(array_filter($v['invoices'], static fn(array $row): bool => (int)$row['id'] === $cxInvoice
+            && $row['status'] === 'cancelled')) === 1);
+$t->checkModule('cancelling a cancelled document again conflicts', $a, $app, 'POST', $cancelPath,
+    ['expectedVersion' => 2, 'reason' => 'Again'], 409,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'invoice_not_cancellable');
+$cxJournal = $postDeposit('after-cancel', 7000);
+$t->checkModule('allocation against a cancelled invoice is rejected', $a, $app, 'POST',
+    $base . '/invoices/' . $cxInvoice . '/allocations',
+    ['journalId' => $cxJournal, 'bankAccountId' => $chart['1000'], 'amountMinor' => 7000], 409,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'invoice_not_issued');
+$t->checkModule('the linked obligation of a cancelled invoice still refuses a direct settlement', $a,
+    'librefinance_obligations', 'POST', $base . '/obligations/' . $cxObligationBefore['id'] . '/settlements',
+    ['amountMinor' => 7000, 'paidOn' => $date, 'operationKey' => 'cx-direct-' . $tag . '-01'], 409);
+$t->checkModule('the standalone obligation cancel route still refuses a linked obligation', $a,
+    'librefinance_obligations', 'POST', $base . '/obligations/' . $cxObligationBefore['id'] . '/cancel', [], 409,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'invoice_payment_via_allocation');
+
+// Successful unpaid bill cancellation.
+[$cxBill, $cxBillBefore] = $issueDocument('cancellable bill', 'bill', 3000);
+$ledgerBeforeBill = $ledgerState();
+$t->checkModule('authorized operator cancels the unpaid bill', $a, $app, 'POST',
+    $base . '/invoices/' . $cxBill . '/cancel', ['expectedVersion' => 1, 'reason' => 'Supplier order withdrawn'], 200,
+    static fn(array $v): bool => ($v['status'] ?? null) === 'cancelled' && ($v['kind'] ?? null) === 'bill'
+        && $v['obligationStatus'] === 'cancelled');
+$cxBillObligation = $obligationOf($cxBill);
+$t->record('cancelled bill obligation is a cancelled payable and the ledger is untouched',
+    $cxBillObligation !== null && $cxBillObligation['kind'] === 'payable'
+    && $cxBillObligation['status'] === 'cancelled' && $cxBillObligation['paid_minor'] === 0
+    && $ledgerState() === $ledgerBeforeBill, 'obligation', $cxBillObligation ?? []);
+
+// Denied: partial receipt.
+[$cxPartial] = $issueDocument('partially paid invoice', 'invoice', 5000);
+$partialJournal = $postDeposit('partial', 2000);
+$t->checkModule('partial allocation is recorded', $a, $app, 'POST', $base . '/invoices/' . $cxPartial . '/allocations',
+    ['journalId' => $partialJournal, 'bankAccountId' => $chart['1000'], 'amountMinor' => 2000], 201,
+    static fn(array $v): bool => ($v['status'] ?? null) === 'partially_paid');
+$ledgerBeforeDenied = $ledgerState();
+$t->checkModule('a partially paid invoice cannot be cancelled', $a, $app, 'POST',
+    $base . '/invoices/' . $cxPartial . '/cancel', ['expectedVersion' => 2, 'reason' => 'Too late'], 409,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'invoice_not_cancellable');
+$t->checkModule('the denied partial cancellation changed nothing', $a, $app, 'GET', $base . '/invoices/' . $cxPartial,
+    null, 200, static fn(array $v): bool => $v['invoice']['status'] === 'partially_paid'
+        && $v['invoice']['paid_minor'] === 2000 && $v['cancellation'] === null
+        && ($obligationOf($cxPartial)['status'] ?? null) === 'partial' && $ledgerState() === $ledgerBeforeDenied);
+
+// Denied: fully paid.
+[$cxPaid] = $issueDocument('paid invoice', 'invoice', 4000);
+$paidJournal = $postDeposit('paid', 4000);
+$t->checkModule('full allocation is recorded', $a, $app, 'POST', $base . '/invoices/' . $cxPaid . '/allocations',
+    ['journalId' => $paidJournal, 'bankAccountId' => $chart['1000'], 'amountMinor' => 4000], 201,
+    static fn(array $v): bool => ($v['status'] ?? null) === 'paid');
+$t->checkModule('a paid invoice cannot be cancelled', $a, $app, 'POST', $base . '/invoices/' . $cxPaid . '/cancel',
+    ['expectedVersion' => 2, 'reason' => 'Too late'], 409,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'invoice_not_cancellable');
+$t->checkModule('the denied paid cancellation left the settled obligation', $a, $app, 'GET',
+    $base . '/invoices/' . $cxPaid, null, 200, static fn(array $v): bool => $v['invoice']['status'] === 'paid'
+        && ($obligationOf($cxPaid)['status'] ?? null) === 'settled' && count($v['allocations']) === 1);
+
+// Denied: historical paid evidence on an otherwise issued, unallocated bill.
+[$cxHistorical, $cxHistoricalDoc] = $issueDocument('bill with historical evidence', 'bill', 6000);
+$evidence = $dbi->getQueryBuilder();
+$evidence->insert('lfi_bill_origins')->values([
+    'space_id' => $evidence->createNamedParameter($id, $qInt),
+    'invoice_id' => $evidence->createNamedParameter($cxHistorical, $qInt),
+    'obligation_id' => $evidence->createNamedParameter((int)$cxHistoricalDoc['obligationId'], $qInt),
+    'source_status' => $evidence->createNamedParameter('partially_paid'),
+    'source_reference' => $evidence->createNamedParameter('synthetic:historical:' . $tag),
+    'source_total_minor' => $evidence->createNamedParameter(6000, $qInt),
+    'source_paid_minor' => $evidence->createNamedParameter(1000, $qInt),
+    'outstanding_minor' => $evidence->createNamedParameter(5000, $qInt),
+    'created_by' => $evidence->createNamedParameter('lfmaintestA'),
+    'created_at' => $evidence->createNamedParameter(time(), $qInt),
+])->executeStatement();
+$t->checkModule('a bill with historical paid evidence cannot be cancelled', $a, $app, 'POST',
+    $base . '/invoices/' . $cxHistorical . '/cancel', ['expectedVersion' => 1, 'reason' => 'Imported history'], 409,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'invoice_has_dependents');
+$t->checkModule('the denied historical cancellation left the bill issued', $a, $app, 'GET',
+    $base . '/invoices/' . $cxHistorical, null, 200, static fn(array $v): bool =>
+        $v['invoice']['status'] === 'issued' && ($obligationOf($cxHistorical)['status'] ?? null) === 'open');
+
+// Concurrent allocation against the same revision: exactly one writer wins.
+[$cxRace] = $issueDocument('cancel versus allocate race', 'invoice', 4500);
+$raceJournal = $postDeposit('race', 4500);
+$raceLedgerBefore = $ledgerState();
+[$raceCancel, $raceAllocate] = $t->parallel(
+    ['user' => $a, 'method' => 'POST', 'path' => $base . '/invoices/' . $cxRace . '/cancel',
+        'data' => ['expectedVersion' => 1, 'reason' => 'Race cancellation'], 'module' => $app],
+    ['user' => $a, 'method' => 'POST', 'path' => $base . '/invoices/' . $cxRace . '/allocations',
+        'data' => ['journalId' => $raceJournal, 'bankAccountId' => $chart['1000'], 'amountMinor' => 4500], 'module' => $app],
+);
+$raceFinal = $t->checkModule('race document readable', $a, $app, 'GET', $base . '/invoices/' . $cxRace, null, 200);
+$raceObligation = $obligationOf($cxRace);
+$cancelWon = $raceCancel['code'] === 200;
+$t->record('cancel versus allocation has exactly one winner and consistent projections',
+    ($cancelWon xor $raceAllocate['code'] === 201)
+    && ($cancelWon
+        ? $raceAllocate['code'] === 409 && $raceFinal['invoice']['status'] === 'cancelled'
+            && $raceFinal['allocations'] === [] && ($raceObligation['status'] ?? null) === 'cancelled'
+            && ($raceObligation['paid_minor'] ?? null) === 0 && $ledgerState() === $raceLedgerBefore
+        : in_array($raceCancel['code'], [409], true) && $raceFinal['invoice']['status'] === 'paid'
+            && count($raceFinal['allocations']) === 1 && ($raceObligation['status'] ?? null) === 'settled'
+            && $auditReasons($cxRace) === []),
+    'cancel ' . $raceCancel['code'] . ' allocate ' . $raceAllocate['code'], $raceFinal);
+
+// Draft removal and existing workflows are unchanged.
+$cxDraft = $t->checkModule('draft for the unchanged removal workflow', $a, $app, 'POST', $base . '/invoices',
+    array_replace($invoicePayload, ['number' => 'CX-DRAFT-' . $tag]), 201);
+$t->checkModule('a draft cannot be cancelled commercially', $a, $app, 'POST',
+    $base . '/invoices/' . (int)$cxDraft['id'] . '/cancel', ['expectedVersion' => 0, 'reason' => 'Not issued'], 409,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'invoice_not_cancellable');
+$t->checkModule('draft removal still produces an audited tombstone', $a, $app, 'DELETE',
+    $base . '/invoices/' . (int)$cxDraft['id'] . '?expectedVersion=0', null, 200,
+    static fn(array $v): bool => ($v['status'] ?? null) === 'removed');
+$standalone = $t->checkModule('standalone obligation for the unchanged cancel workflow', $a,
+    'librefinance_obligations', 'POST', $base . '/obligations', [
+        'kind' => 'payable', 'description' => 'Synthetic standalone ' . $tag, 'reference' => 'CX-STANDALONE-' . $tag,
+        'amountMinor' => 1500,
+        'issuedOn' => $date, 'dueOn' => '2026-12-20'], 201);
+$t->checkModule('standalone obligation cancellation is unchanged', $a, 'librefinance_obligations', 'POST',
+    $base . '/obligations/' . (int)$standalone['id'] . '/cancel', [], 200,
+    static fn(array $v): bool => ($v['status'] ?? null) === 'cancelled');
 $t->finish();

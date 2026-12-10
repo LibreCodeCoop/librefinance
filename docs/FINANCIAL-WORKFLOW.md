@@ -207,6 +207,23 @@ rules)`, funcao pura, com inteiros em unidades menores:
 8. Erros: `invalid_line_amount`, `invalid_discount`, `invalid_tax_rule`,
    `unsupported_tax_combination`, `invalid_invoice_total`.
 
+Cancelamento comercial (#374): uma fatura de venda ou de compra emitida, nao paga
+e com obrigacao vinculada aberta pode ser cancelada com `invoice.manage`,
+`expectedVersion` e um motivo de 1 a 500 caracteres
+(`POST /spaces/{spaceId}/invoices/{invoiceId}/cancel`). Em uma unica transacao o
+documento e a obrigacao passam a `cancelled` (versao +1) e a auditoria
+`invoice.cancelled` guarda o motivo. Linhas, totais, snapshots de tributo, data de
+emissao e identidade de origem sao mantidos. Nenhum lancamento, estorno,
+reembolso, exclusao fisica ou transmissao fiscal ocorre, e as tabelas de diario
+nao sao alteradas. Parcial, paga, com alocacao, baixa, reivindicacao de diario ou
+evidencia historica de pagamento e recusada (`invoice_not_cancellable`,
+`invoice_has_dependents`); revisao antiga ou concorrente retorna
+`invoice_concurrent_change`. Uma alocacao posterior contra o documento
+cancelado e recusada. Obrigacoes canceladas deixam de compor saldos em aberto e o
+relatorio de aging omite a obrigacao cancelada verificada. A remocao de rascunho
+e o cancelamento de obrigacao avulsa permanecem inalterados. Cancelamento
+comercial nao e cancelamento fiscal.
+
 Compatibilidade: `calculate()` (regra unica opcional) permanece inalterada e
 e usada por linhas com `taxRuleId`. Linhas com `taxRuleIds` ou `discountMinor`
 usam o contrato v1; combinar com `taxRuleId` e rejeitado. O snapshot da linha

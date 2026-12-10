@@ -163,6 +163,23 @@ export function runBankSync(spaceId, connectionId) {
   return financeApi(bankModule, spaceId, '/connections/' + Number(connectionId) + '/sync', 'POST', {})
 }
 
+/**
+ * Commercial cancellation of an issued, unpaid invoice or bill and its linked
+ * obligation. The server validates the revision and reason; nothing is posted,
+ * refunded, reversed, deleted or sent to a fiscal authority.
+ */
+export function cancelInvoice(spaceId, invoiceId, expectedVersion, reason) {
+  const id = Number(invoiceId)
+  const version = Number(expectedVersion)
+  const text = typeof reason === 'string' ? reason.trim() : ''
+  if (!Number.isSafeInteger(id) || id < 1 || !Number.isSafeInteger(version) || version < 0
+    || text === '' || text.length > 500) {
+    throw new Error(invalidRequestMessage())
+  }
+  return financeApi('librefinance_invoicing', spaceId, '/invoices/' + id + '/cancel', 'POST',
+    { expectedVersion: version, reason: text })
+}
+
 /** Registered migration source providers with status and reason (read-only). */
 export function importSources(spaceId) {
   return financeApi('librefinance', spaceId, '/import-sources')

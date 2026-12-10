@@ -18,6 +18,9 @@ final class InvoiceService {
     private const MODULE='librefinance_invoicing';
     /** Audited draft tombstone; excluded from the default worklist. */
     private const REMOVED='removed';
+    /** Commercial cancellation of an issued unpaid document; never a fiscal cancellation. */
+    private const CANCELLED='cancelled';
+    public const REASON_MAX_LENGTH=500;
 
     public function __construct(
         private FinanceApi $finance,
@@ -35,7 +38,7 @@ final class InvoiceService {
         if($kind!=='' && !in_array($kind,['invoice','bill'],true)){
             throw new DomainException('invalid_invoice_kind');
         }
-        if($status!=='' && !in_array($status,['draft','issued','partially_paid','paid','attention'],true)){
+        if($status!=='' && !in_array($status,['draft','issued','partially_paid','paid','cancelled','attention'],true)){
             throw new DomainException('invalid_invoice_status');
         }
         $validateDate = static function (string $date): void {
@@ -350,9 +353,11 @@ final class InvoiceService {
         // remaining payable balance is total - evidence - allocations.
         $historical=$this->historicalPaid($spaceId,$invoiceId);
         $cast['historical_paid_minor']=$historical;
-        $cast['remaining_minor']=max(0,(int)$cast['total_minor']-$historical-(int)$cast['paid_minor']);
+        $cast['remaining_minor']=$cast['status']===self::CANCELLED?0
+            :max(0,(int)$cast['total_minor']-$historical-(int)$cast['paid_minor']);
         return ['invoice'=>$cast,'lines'=>$lines,'allocations'=>$allocations,
-            'obligationId'=>$this->obligations->linkedObligationId($spaceId,$invoiceId)];
+            'obligationId'=>$this->obligations->linkedObligationId($spaceId,$invoiceId),
+            'cancellation'=>$cast['status']===self::CANCELLED?$this->cancellationEvidence($spaceId,$invoiceId):null];
     }
 
     /**
@@ -503,6 +508,116 @@ final class InvoiceService {
         }catch(\Throwable $e){
             throw $this->abortTransaction($e);
         }
+    }
+
+    /**
+     * Commercial cancellation of an issued, unpaid document and its linked
+     * obligation, with an audited reason. One transaction updates the document
+     * (status, version), the obligation (status, version) and the audit row.
+     * Lines, totals, tax snapshots, issue date and origin identity are never
+     * touched, and no ledger/journal table is read for write or changed. It is
+     * not a fiscal cancellation: nothing is transmitted, refunded or reversed.
+     */
+    public function cancel(int $spaceId,int $invoiceId,int $expectedVersion,string $reason):array {
+        $this->finance->requireModuleCapability($spaceId, self::MODULE, 'invoice.manage');
+        $this->uid();
+        $reason=self::normalizeReason($reason);
+        $this->db->beginTransaction();
+        try{
+            $locked=$this->find($spaceId,$invoiceId);
+            if(!$locked){throw new DomainException('invoice_not_found');}
+            $evidence=$this->dependencyEvidence($spaceId,$invoiceId)
+                +['historical_paid'=>$this->historicalPaid($spaceId,$invoiceId)];
+            $plan=self::assertCancellable($locked,$expectedVersion,$reason,$evidence);
+            // Same compare-and-swap as allocate(): a competing allocation or
+            // edit bumps the version, so exactly one writer leaves 'issued'.
+            $q=$this->db->getQueryBuilder();
+            $affected=$q->update('lfi_invoices')
+                ->set('status',$q->createNamedParameter(self::CANCELLED))
+                ->set('version',$q->createNamedParameter($plan['nextVersion'],IQueryBuilder::PARAM_INT))
+                ->where($q->expr()->eq('space_id',$q->createNamedParameter($spaceId,IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('id',$q->createNamedParameter($invoiceId,IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('status',$q->createNamedParameter('issued')))
+                ->andWhere($q->expr()->eq('version',$q->createNamedParameter($expectedVersion,IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('paid_minor',$q->createNamedParameter(0,IQueryBuilder::PARAM_INT)))
+                ->executeStatement();
+            if($affected!==1){throw new DomainException('invoice_concurrent_change');}
+            $obligation=$this->obligations->cancelForInvoice($spaceId,$invoiceId,(int)$locked['total_minor']);
+            $this->audit($spaceId,$invoiceId,'invoice.cancelled',$reason);
+            $this->commitTransaction();
+            return ['id'=>$invoiceId,'number'=>(string)$locked['number'],'kind'=>(string)$locked['kind'],
+                'status'=>self::CANCELLED,'version'=>$plan['nextVersion'],
+                'obligationId'=>$obligation['obligationId'],'obligationStatus'=>'cancelled',
+                'obligationVersion'=>$obligation['version'],'reason'=>$reason,
+                'fiscalCancellation'=>false];
+        }catch(\Throwable $e){
+            throw $this->abortTransaction($e);
+        }
+    }
+
+    /** Trimmed, single-purpose reason: 1..REASON_MAX_LENGTH valid UTF-8 characters, no control characters. */
+    public static function normalizeReason(string $reason):string {
+        $reason=trim($reason);
+        if($reason===''||preg_match('//u',$reason)!==1||preg_match('/\p{Cc}/u',$reason)===1
+            ||mb_strlen($reason)>self::REASON_MAX_LENGTH){
+            throw new DomainException('invalid_cancellation_reason');
+        }
+        return $reason;
+    }
+
+    /**
+     * Pure precondition contract for cancelling an issued unpaid document. It
+     * evaluates a row snapshot and caller-supplied evidence counts only; the
+     * caller must still re-read inside a transaction and apply the returned
+     * version through a compare-and-swap UPDATE.
+     *
+     * @param array<string,mixed> $invoice row with status, version, paid_minor, issued_at
+     * @param array<string,mixed> $evidence counts: obligations (exactly 1), allocations,
+     *        journals, settlements, historical_paid (all 0)
+     * @return array{nextVersion:int,reason:string}
+     */
+    public static function assertCancellable(array $invoice,int $expectedVersion,string $reason,array $evidence):array {
+        if($expectedVersion<0){throw new DomainException('invalid_invoice_version');}
+        $reason=self::normalizeReason($reason);
+        if(($invoice['status']??null)!=='issued'){throw new DomainException('invoice_not_cancellable');}
+        $paid=$invoice['paid_minor']??0;
+        if(is_string($paid)&&preg_match('/^(0|-?[1-9]\d*)$/',$paid)===1){$paid=(int)$paid;}
+        if(($invoice['issued_at']??null)===null||$paid!==0){
+            throw new DomainException('invoice_not_cancellable');
+        }
+        $version=$invoice['version']??null;
+        if(is_string($version)&&preg_match('/^(0|[1-9]\d*)$/',$version)===1){$version=(int)$version;}
+        if(!is_int($version)||$version<0){throw new DomainException('invalid_invoice_version');}
+        if($version!==$expectedVersion){throw new DomainException('invoice_concurrent_change');}
+        foreach(['obligations','allocations','journals','settlements','historical_paid'] as $key){
+            if(!array_key_exists($key,$evidence)){
+                // Missing evidence is unknown, never treated as absent.
+                throw new DomainException('invoice_dependency_unknown');
+            }
+            if(!is_int($evidence[$key])||$evidence[$key]<0){
+                throw new DomainException('invalid_invoice_dependency');
+            }
+        }
+        if($evidence['obligations']===0){throw new DomainException('invoice_obligation_unlinked');}
+        if($evidence['obligations']!==1){throw new DomainException('invoice_obligation_mismatch');}
+        foreach(['allocations','journals','settlements','historical_paid'] as $key){
+            if($evidence[$key]>0){throw new DomainException('invoice_has_dependents');}
+        }
+        return ['nextVersion'=>$version+1,'reason'=>$reason];
+    }
+
+    /** @return array{reason:string,cancelledBy:string,cancelledAt:int,fiscalCancellation:bool}|null */
+    private function cancellationEvidence(int $spaceId,int $invoiceId):?array {
+        $q=$this->db->getQueryBuilder();
+        $q->select('actor_uid','occurred_at','reason')->from('lfi_audit')
+            ->where($q->expr()->eq('space_id',$q->createNamedParameter($spaceId,IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('invoice_id',$q->createNamedParameter($invoiceId,IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('action',$q->createNamedParameter('invoice.cancelled')))
+            ->orderBy('id','DESC')->setMaxResults(1);
+        $row=$q->executeQuery()->fetchAssociative();
+        if(!$row){return null;}
+        return ['reason'=>(string)($row['reason']??''),'cancelledBy'=>(string)$row['actor_uid'],
+            'cancelledAt'=>(int)$row['occurred_at'],'fiscalCancellation'=>false];
     }
 
     /**
@@ -1036,9 +1151,11 @@ final class InvoiceService {
         }
         $q->insert($table)->values($params)->executeStatement();
     }
-    private function audit(int $spaceId,int $invoiceId,string $action):void {
-        $this->insert('lfi_audit',['space_id'=>$spaceId,'invoice_id'=>$invoiceId,'action'=>$action,
-            'actor_uid'=>$this->uid(),'occurred_at'=>time()]);
+    private function audit(int $spaceId,int $invoiceId,string $action,?string $reason=null):void {
+        $values=['space_id'=>$spaceId,'invoice_id'=>$invoiceId,'action'=>$action,
+            'actor_uid'=>$this->uid(),'occurred_at'=>time()];
+        if($reason!==null){$values['reason']=$reason;}
+        $this->insert('lfi_audit',$values);
     }
     private function uid():string {
         $uid=$this->session->getUser()?->getUID();
