@@ -51,6 +51,16 @@ The bounded, read-only source discovery contract is described in
 [SOURCE-DISCOVERY.md](SOURCE-DISCOVERY.md). It is not a live source connector
 or a replacement for the destination inventory comparison.
 
+The core contains no vendor-specific provider, discovery source or converter.
+Vendor adapters are optional apps that register through `RegisterImportSourcesEvent`.
+To keep the Akaunting source (ID `akaunting`, format
+`akaunting-3.3.2-public-rest-json`) after upgrading, install and enable the
+optional `librefinance_akaunting` app; without it the registry lists no Akaunting
+provider (other installed providers may still register), and neutral and manual
+imports keep working. Existing source IDs and
+`source_system` values are unchanged: there is no data migration and no
+production activation.
+
 ## Server-side module contract
 
 Only NFS-e registers an independent `ModuleDescriptor` instance

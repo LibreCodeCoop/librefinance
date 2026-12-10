@@ -404,6 +404,8 @@ control totals and their sign conventions.
 
 ## Akaunting REST export conversion
 
+This conversion is implemented and tested by the optional `librefinance_akaunting`
+app, not by core; the rules below are retained as the neutral-format contract.
 `AkauntingRestBundleConverter` turns the verified `akaunting-3.3.2-public-rest-json`
 export into this neutral format, offline and in memory. It reuses
 `AkauntingRestExportSource` for the structural checks of the decoded bundle (the
@@ -531,21 +533,22 @@ destination planner promotes it. Blockers: nonempty invoice/tax/transfer/
 reconciliation layouts, manual CSV/XLSX export, attachment and fiscal artifact
 profiles, and exact REST amount and date field names beyond the observed rows.
 
-## Moving the Akaunting adapter out of core
+## The Akaunting adapter lives outside core
 
-`AkauntingRestExportSource` is a legacy adapter that already implements the
-public import source contract (`ImportSourceInterface`, see
-`docs/SOURCE-DISCOVERY.md`). The conversion rules of this document do not change
-when it moves to a separate app:
+The core has no vendor provider, discovery source or converter. The Akaunting
+adapter is the optional `librefinance_akaunting` app, which implements the public
+import source contract (`ImportSourceInterface`, see `docs/SOURCE-DISCOVERY.md`).
+The conversion rules of this document do not change:
 
-- the source ID stays `akaunting` and the profile `akaunting-3.3.2-public-rest-json`,
-  so historical `source_system` values, source IDs, mappings and audit remain valid
-  and no migration or re-keying is needed;
-- the new app declares contract version 1 and the module `librefinance_import`;
+- the source ID stays `akaunting` and the format `akaunting-3.3.2-public-rest-json`,
+  so historical `source_system` values, source IDs, mappings and audit remain valid;
+  there is no data migration, re-keying or production activation;
+- the app declares contract version 1 and the module `librefinance_import`;
   newer versions are listed as incompatible and never selected;
 - core keeps all destination permissions, previews and writes (`imports.read`,
   `imports.apply`); the app only supplies a `DiscoverySource` for an exported bundle;
-- manual neutral import keeps working with no optional app installed.
+- to keep using it after upgrading core, install and enable the app; manual and
+  neutral imports keep working with no optional app installed.
 
 ## Handoff to historical migration (#66)
 

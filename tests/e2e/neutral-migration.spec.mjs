@@ -309,7 +309,12 @@ test('source providers list unavailable ones as not selectable and run a bounded
   const spaceId = new URL(page.url()).searchParams.get('spaceId')
   await goToView(page, 'Migração de dados')
 
-  // Reshape the real provider list to reach every refusal state a healthy workspace cannot produce.
+  // Core-only: an absent adapter cannot be selected. The real installed
+  // module preview is exercised by the combined HTTP integration suite.
+  const realSelect = page.getByTestId('lf-source-provider')
+  await expect(realSelect.locator('option[value="akaunting"]')).toHaveCount(0)
+  await expect(page.getByTestId('lf-source-preview')).toBeDisabled()
+  // Inject an explicit synthetic optional-provider contract for the UI states.
   const refused = [
     ['disabled-app', 'disabled', 'app_disabled'],
     ['future-source', 'incompatible', 'contract_version_unsupported'],
@@ -317,19 +322,38 @@ test('source providers list unavailable ones as not selectable and run a bounded
   ].map(([id, status, reason]) => ({ id, appId: 'librefinance_synthetic', contractVersion: 1,
     formats: [{ id: 'synthetic-v1' }], capabilities: ['librefinance_import'], legacy: false,
     status, reason, selectable: false }))
+  const available = { id: 'akaunting', appId: 'librefinance_akaunting', contractVersion: 1,
+    formats: [{ id: 'akaunting-3.3.2-public-rest-json' }, { id: 'akaunting-alt-v2' }],
+    capabilities: ['librefinance_import'], legacy: false, status: 'available', reason: 'ready', selectable: true }
   let previewRequests = 0
+  let postedBundle
   await page.route('**/import-sources', async route => {
     const response = await route.fetch()
     const data = await response.json()
-    // Synthetic second format (display only; never previewed) to prove a format change clears the preview.
-    data.providers = data.providers.map(row => row.id === 'akaunting'
-      ? { ...row, formats: [...row.formats, { id: 'akaunting-alt-v2' }] } : row)
-    data.providers = [...data.providers, ...refused]
+    expect(data.providers.some(row => row.id === 'akaunting')).toBe(false)
+    data.providers = [...data.providers, available, ...refused]
     await route.fulfill({ response, json: data })
   })
   await page.route('**/import-sources/*/preview', async route => {
     ++previewRequests
-    await route.continue()
+    expect(route.request().method()).toBe('POST')
+    expect(new URL(route.request().url()).pathname).toContain('/import-sources/akaunting/preview')
+    const payload = route.request().postDataJSON()
+    expect(payload.format).toBe('akaunting-3.3.2-public-rest-json')
+    expect(payload.pageSize).toBe(50)
+    expect(payload.maxPages).toBe(20)
+    postedBundle = JSON.parse(payload.bundleJson)
+    await route.fulfill({ json: {
+      format: 'librefinance.discovery.v1', providerId: 'akaunting',
+      sourceSystem: 'akaunting', sourceVersion: '3.3.2', cutoff: '2026-12-02T23:23:01Z',
+      scope: 'accessible_workspaces_only', sourceAttested: false, complete: false, readOnly: true,
+      limits: { pageSize: 50, maxPages: 20, maxRecords: 1000, timeoutSeconds: 10 },
+      workspacesStatus: 'complete', workspacesObserved: 1, capabilities: { accounts: 'supported' },
+      inventory: [{ workspaceId: 'synthetic-alpha:1', resources: { accounts: {
+        status: 'complete', count: 1, observed: 1, reportedTotal: 1,
+        unresolvedReferences: 0, unverifiedReferences: 0
+      } } }]
+    } })
   })
   await page.reload()
   await goToView(page, 'Migração de dados')
@@ -360,6 +384,7 @@ test('source providers list unavailable ones as not selectable and run a bounded
   await expect(result).toContainText('akaunting 3.3.2')
   await expect(result).toContainText('synthetic-alpha:1')
   await expect(result).toContainText('Observado: 1')
+  expect(postedBundle).toEqual(bundle)
   expect(previewRequests).toBe(1)
   // Read-only: no import, no journal posting is offered by this section.
   await expect(section.getByRole('button', { name: /Importar/ })).toHaveCount(0)
