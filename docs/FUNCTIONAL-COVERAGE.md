@@ -5,6 +5,12 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 
 # Functional capability and qualification matrix
 
+Invoice and bill payment allocation is retry-safe: an optional operation key makes
+an exact retry return the original allocation (HTTP 200, `replayed: true`), a
+changed payload is `idempotency_conflict`, and keyless legacy clients are
+unchanged. It records payments only; there is no bank instruction, refund,
+reversal or multi-document settlement.
+
 LibreFinance is an international, Nextcloud-native finance platform. The core
 owns the authoritative books and shared financial records; separately installed
 apps are reserved for justified provider, jurisdiction or specialized-domain

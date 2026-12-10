@@ -21,7 +21,7 @@ import CustomFieldsPanel from '../components/CustomFieldsPanel.vue'
 import LfDateField from '../components/LfDateField.vue'
 import CashPaymentDialog from '../components/CashPaymentDialog.vue'
 import InvoiceDuplicateCandidates from '../components/InvoiceDuplicateCandidates.vue'
-import { financeApi, financeError } from '../services/api.js'
+import { createAllocationAttempts, financeApi, financeError } from '../services/api.js'
 import { ledgerLocale } from '../money.js'
 import { formatLedgerDate } from '../date.js'
 const taxRatePlaceholder = new Intl.NumberFormat(ledgerLocale(), { minimumFractionDigits: 2 }).format(0)
@@ -403,14 +403,15 @@ async function allocate() {
     return
   }
   const id=chosen.value.id
-  const done=await perform(async()=>financeApi(current,activeId.value,
-    '/invoices/'+id+'/allocations','POST',{
-      bankAccountId:Number(allocation.value.bankAccountId),
-      journalId:Number(allocation.value.journalId),
-      amountMinor:w.parseMoney(allocation.value.amount, chosen.value, w.accountById(allocation.value.bankAccountId)),
-    }),t('librefinance', 'Existing journal entry associated; no transfer created.'))
+  // One key per immutable attempt: kept after an ambiguous failure, renewed on any edit.
+  const done=await perform(async()=>allocationAttempts.submit(current,activeId.value,id,{
+    bankAccountId:Number(allocation.value.bankAccountId),
+    journalId:Number(allocation.value.journalId),
+    amountMinor:w.parseMoney(allocation.value.amount, chosen.value, w.accountById(allocation.value.bankAccountId)),
+  }),t('librefinance', 'Existing journal entry associated; no transfer created.'))
   if(done && chosen.value?.id===id){allocated.value=false;await showInvoice(id, true)}
 }
+const allocationAttempts=createAllocationAttempts()
 // Draft correction and removal. The server remains authoritative for status,
 // revision and permissions; the client only carries the revision it displayed.
 const draftErrorMessages = () => ({

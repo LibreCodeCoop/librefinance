@@ -220,3 +220,40 @@ test('encoded query spaces do not broaden the permitted financial route path', a
   }
   assert.equal(requests.length, 1)
 })
+
+test('invoice allocation keeps its key after an ambiguous failure and renews it on any edit', async (t) => {
+  const { createAllocationAttempts } = await import('../../src/services/api.js')
+  const selection = { spaceId: 10, context: 'legacy' }
+  t.after(bindFinanceSelection(() => selection))
+  t.after(() => { delete globalThis.financeRequestStub })
+  const bodies = []
+  let outcome = () => Promise.reject(new Error('Network Error'))
+  globalThis.financeRequestStub = config => {
+    bodies.push(config)
+    return outcome()
+  }
+  let n = 0
+  const attempts = createAllocationAttempts(() => 'alloc:test-key-' + (++n))
+  const payload = { bankAccountId: 3, journalId: 9, amountMinor: 1500 }
+
+  await assert.rejects(attempts.submit('librefinance', 10, 7, payload), /Network Error/)
+  await assert.rejects(attempts.submit('librefinance', 10, 7, { ...payload }), /Network Error/)
+  assert.equal(bodies[0].url, '/index.php/apps/librefinance/api/spaces/10/invoices/7/allocations')
+  assert.equal(bodies[0].data.operationKey, 'alloc:test-key-1')
+  assert.equal(bodies[1].data.operationKey, 'alloc:test-key-1', 'unchanged retry reuses the key')
+
+  await assert.rejects(attempts.submit('librefinance', 10, 7, { ...payload, amountMinor: 1600 }), /Network Error/)
+  assert.equal(bodies[2].data.operationKey, 'alloc:test-key-2', 'an edited amount starts a new attempt')
+  await assert.rejects(attempts.submit('librefinance', 10, 8, { ...payload, amountMinor: 1600 }), /Network Error/)
+  assert.equal(bodies[3].data.operationKey, 'alloc:test-key-3', 'another document starts a new attempt')
+
+  outcome = () => Promise.resolve({ data: { id: 1, replayed: true } })
+  assert.deepEqual(await attempts.submit('librefinance', 10, 8, { ...payload, amountMinor: 1600 }),
+    { id: 1, replayed: true })
+  assert.equal(bodies[4].data.operationKey, 'alloc:test-key-3')
+  outcome = () => Promise.reject(Object.assign(new Error('conflict'), { response: { status: 409 } }))
+  await assert.rejects(attempts.submit('librefinance', 10, 8, { ...payload, amountMinor: 1600 }), /conflict/)
+  assert.equal(bodies[5].data.operationKey, 'alloc:test-key-4', 'a confirmed success renews the key')
+  await assert.rejects(attempts.submit('librefinance', 10, 8, { ...payload, amountMinor: 1600 }), /conflict/)
+  assert.equal(bodies[6].data.operationKey, 'alloc:test-key-5', 'a definitive rejection renews the key')
+})

@@ -141,6 +141,20 @@ foreach ($tables as $table) {
                 unset($row[$column]);
             }
         }
+        if ($table === 'lfi_allocations') {
+            // Additive nullable idempotency columns (issue #378): historical
+            // allocations keep NULL; no key or hash is ever backfilled.
+            foreach (['operation_key', 'request_hash'] as $column) {
+                if (getenv('LF_UPGRADE_PHASE') === 'after'
+                    && (!array_key_exists($column, $row) || $row[$column] !== null)) {
+                    throw new RuntimeException('Missing or invented historical allocation field: ' . $column);
+                }
+                if (array_key_exists($column, $row) && $row[$column] !== null) {
+                    throw new RuntimeException('Unexpected populated allocation field in legacy fixture');
+                }
+                unset($row[$column]);
+            }
+        }
         ksort($row,SORT_STRING);
         echo $table, '|', json_encode($row,JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES), PHP_EOL;
     }

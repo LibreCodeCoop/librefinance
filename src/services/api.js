@@ -68,6 +68,36 @@ export async function financeApi(app, spaceId, route, method = 'GET', data) {
   return requestFinancialWorkspace(spaceId, generateUrl(base), method, data)
 }
 
+/**
+ * Manual invoice/bill payment allocation with one idempotency key per immutable
+ * attempt. The key stays pending when the outcome is unknown (no response or a
+ * server error) so an unchanged retry replays instead of duplicating; any edited
+ * field (document, account, journal or amount) or a definitive answer renews it.
+ * Records a payment that already happened; it never instructs a bank.
+ */
+export function createAllocationAttempts(newKey = () => 'alloc:' + globalThis.crypto.randomUUID()) {
+  let pending = null
+  return {
+    async submit(app, spaceId, invoiceId, { bankAccountId, journalId, amountMinor }) {
+      const fingerprint = JSON.stringify([Number(spaceId), Number(invoiceId), bankAccountId, journalId, amountMinor])
+      if (!pending || pending.fingerprint !== fingerprint) {
+        pending = { fingerprint, key: newKey() }
+      }
+      const attempt = pending
+      try {
+        const result = await financeApi(app, spaceId, '/invoices/' + Number(invoiceId) + '/allocations', 'POST',
+          { bankAccountId, journalId, amountMinor, operationKey: attempt.key })
+        if (pending === attempt) pending = null
+        return result
+      } catch (error) {
+        const status = error?.response?.status
+        if (status !== undefined && status < 500 && pending === attempt) pending = null
+        throw error
+      }
+    },
+  }
+}
+
 function nfseProfileRoute(path, companyId, cnpj) {
   const company = Number(companyId)
   if (!Number.isSafeInteger(company) || company < 1 || !/^[0-9]{14}$/.test(String(cnpj))) {

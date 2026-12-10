@@ -249,27 +249,38 @@ final class InvoiceController extends Controller {
     /**
      * Link an existing bank journal to an issued document as a payment allocation
      *
+     * Records that a payment already happened; it never instructs a bank. The
+     * optional operationKey makes an interrupted request safe to retry: an exact
+     * replay returns the original allocation with replayed=true and no new effect.
+     *
      * @param int $spaceId Workspace identifier
      * @param int $invoiceId Document identifier
      * @param int $bankAccountId Bank account identifier
      * @param int $journalId Posted journal identifier
      * @param int $amountMinor Allocated amount in minor units
-     * @return JSONResponse<Http::STATUS_CREATED, LibreFinanceInvoiceAllocated, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     * @param ?string $operationKey Optional idempotency key (12 to 64 characters of letters, digits, underscore, dot, colon or hyphen)
+     * @return JSONResponse<Http::STATUS_OK|Http::STATUS_CREATED, LibreFinanceInvoiceAllocated, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
+     * 200: Identical allocation already recorded (replay)
      * 201: Allocation recorded
      * 401: Authentication required
      * 403: Capability invoice.manage denied or module disabled
      * 404: Workspace, module, document, bank account or journal posting not found
-     * 409: Not issued, overpayment, journal already allocated or claimed, or concurrent change
-     * 422: Invalid allocation
+     * 409: Not issued, overpayment, journal already allocated or claimed, concurrent change, or idempotency_conflict for a changed payload under the same key
+     * 422: Invalid allocation or invalid idempotency key
      */
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/invoices/{invoiceId}/allocations')]
     public function allocate(int $spaceId,int $invoiceId,int $bankAccountId,
-        int $journalId,int $amountMinor):JSONResponse {
-        return $this->respond(fn()=>$this->service->allocate($spaceId,$invoiceId,
-            $bankAccountId,$journalId,$amountMinor),201);
+        int $journalId,int $amountMinor,?string $operationKey=null):JSONResponse {
+        $response=$this->respond(fn()=>$this->service->allocate($spaceId,$invoiceId,
+            $bankAccountId,$journalId,$amountMinor,$operationKey),201);
+        $data=$response->getData();
+        if($response->getStatus()===201 && is_array($data) && ($data['replayed']??false)===true){
+            $response->setStatus(200);
+        }
+        return $response;
     }
     /**
      * Record a verified origin identity for a native document (idempotent replay)
@@ -343,7 +354,7 @@ final class InvoiceController extends Controller {
                 'journal_already_claimed','journal_not_available',
                 'invoice_obligation_unlinked', 'invoice_obligation_mismatch',
                 'invoice_already_linked','origin_identity_conflict',
-                'invoice_has_dependents','invoice_dependency_unknown',
+                'invoice_has_dependents','invoice_dependency_unknown','idempotency_conflict',
                 'fiscal_period_closed' => 409,
                 'authentication_required'=>401,
                 default=>422,

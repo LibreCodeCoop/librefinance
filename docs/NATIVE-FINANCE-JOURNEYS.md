@@ -5,6 +5,17 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 
 # Native financial journeys: audit and proposed wireframes
 
+### Retrying an interrupted payment allocation
+
+In Invoices, "Link previously recorded movement" generates one operation key per
+immutable attempt. If the response is lost (network failure or server error) the
+key stays pending and the unchanged form, submitted again, replays the original
+allocation (HTTP 200) with no second allocation, claim, audit entry or balance
+change. Editing the account, amount or journal, or opening another document,
+starts a new attempt with a new key. A definitive rejection also renews the key.
+Recording or linking a payment is bookkeeping only: it never instructs a bank,
+refunds, reverses or settles several documents.
+
 ### Currency precision in native amount fields
 
 The authorized workspace read contract determines the functional currency and

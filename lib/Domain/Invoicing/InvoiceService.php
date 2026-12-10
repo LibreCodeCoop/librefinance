@@ -862,13 +862,31 @@ final class InvoiceService {
         }
     }
 
+    /**
+     * Record a manual payment allocation. The operation key is optional (legacy
+     * keyless callers keep the previous behavior); when present, an exact retry
+     * returns the original allocation with replayed=true and no new effect.
+     */
     public function allocate(int $spaceId,int $invoiceId,int $bankAccountId,
-        int $journalId,int $amountMinor):array {
+        int $journalId,int $amountMinor,?string $operationKey=null):array {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'invoice.manage');
+        if($operationKey!==null&&preg_match('/^[A-Za-z0-9_.:-]{12,64}$/',$operationKey)!==1){
+            throw new DomainException('invalid_idempotency_key');
+        }
         if($bankAccountId<=0||$journalId<=0||$amountMinor<=0
             ||$amountMinor>TaxCalculator::MAX_MINOR){throw new DomainException('invalid_allocation');}
+        $hash=$operationKey===null?null:hash('sha256',
+            json_encode([$invoiceId,$bankAccountId,$journalId,$amountMinor],JSON_THROW_ON_ERROR));
         $this->db->beginTransaction();
         try{
+            if($operationKey!==null){
+                $prior=$this->findAllocationByKey($spaceId,$operationKey);
+                if($prior!==null){
+                    $result=$this->replayAllocation($spaceId,$prior,(string)$hash);
+                    $this->db->commit();
+                    return $result;
+                }
+            }
             $inv=$this->find($spaceId,$invoiceId);
             if(!$inv){throw new DomainException('invoice_not_found');}
             if(!in_array($inv['status'],['issued','partially_paid'],true)){
@@ -900,11 +918,13 @@ final class InvoiceService {
                 $bankAccountId,$journalId,$signed);
             $this->finance->claimJournal($spaceId, self::MODULE, $journalId,
                 'invoice:' . $invoiceId);
-            $this->insert('lfi_allocations',[
+            $row=[
                 'space_id'=>$spaceId,'invoice_id'=>$invoiceId,
                 'bank_account_id'=>$bankAccountId,'journal_id'=>$journalId,
                 'amount_minor'=>$amountMinor,'created_by'=>$this->uid(),'created_at'=>time(),
-            ]);
+            ];
+            if($operationKey!==null){$row['operation_key']=$operationKey;$row['request_hash']=$hash;}
+            $this->insert('lfi_allocations',$row);
             // Capture the allocation ID immediately after its INSERT: a later
             // UPDATE resets the connection's last insert ID on MySQL/MariaDB.
             $allocationId=(int)$this->db->lastInsertId('*PREFIX*lfi_allocations');
@@ -928,15 +948,51 @@ final class InvoiceService {
             $this->audit($spaceId,$invoiceId,'invoice.allocation_linked');
             $this->db->commit();
             return ['id'=>$allocationId,'invoiceId'=>$invoiceId,'status'=>$newStatus,
-                'paidMinor'=>$amount,'ledgerJournalId'=>$journalId];
+                'paidMinor'=>$amount,'ledgerJournalId'=>$journalId,'replayed'=>false];
         }catch(\Throwable $e){
             $this->db->rollBack();
-            if($e instanceof \OCP\DB\Exception &&
-                $e->getReason()===\OCP\DB\Exception::REASON_UNIQUE_CONSTRAINT_VIOLATION){
+            $unique=$e instanceof \OCP\DB\Exception &&
+                $e->getReason()===\OCP\DB\Exception::REASON_UNIQUE_CONSTRAINT_VIOLATION;
+            // A concurrent identical submission may have committed first:
+            // resolve it by key; only an exact match is a replay.
+            if($operationKey!==null&&($unique||($e instanceof DomainException
+                &&in_array($e->getMessage(),['invoice_concurrent_change','journal_already_claimed'],true)))){
+                $prior=$this->findAllocationByKey($spaceId,$operationKey);
+                if($prior!==null){
+                    return $this->replayAllocation($spaceId,$prior,(string)$hash);
+                }
+            }
+            if($unique){
                 throw new DomainException('journal_already_allocated',previous:$e);
             }
             throw $e;
         }
+    }
+
+    /** @return array<string,mixed>|null */
+    private function findAllocationByKey(int $spaceId,string $key):?array {
+        $q=$this->db->getQueryBuilder();
+        $q->select('id','invoice_id','journal_id','request_hash')->from('lfi_allocations')
+            ->where($q->expr()->eq('space_id',$q->createNamedParameter($spaceId,IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('operation_key',$q->createNamedParameter($key)));
+        return $q->executeQuery()->fetchAssociative()?:null;
+    }
+
+    /**
+     * Original allocation of an exact retry; a different payload under the
+     * same key is a conflict. Never writes, claims, audits or changes balances.
+     * @param array<string,mixed> $prior
+     * @return array<string,mixed>
+     */
+    private function replayAllocation(int $spaceId,array $prior,string $hash):array {
+        if(!hash_equals((string)$prior['request_hash'],$hash)){
+            throw new DomainException('idempotency_conflict');
+        }
+        $inv=$this->find($spaceId,(int)$prior['invoice_id']);
+        if(!$inv){throw new DomainException('invoice_not_found');}
+        return ['id'=>(int)$prior['id'],'invoiceId'=>(int)$prior['invoice_id'],
+            'status'=>(string)$inv['status'],'paidMinor'=>(int)$inv['paid_minor'],
+            'ledgerJournalId'=>(int)$prior['journal_id'],'replayed'=>true];
     }
 
     /** Historical paid evidence of an imported bill (0 when none); never a settlement. */

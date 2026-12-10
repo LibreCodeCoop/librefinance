@@ -5,6 +5,12 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 
 # Como usar o Financeiro
 
+> **Registrar x instruir o banco.** Vincular um lancamento ja registrado a uma
+> fatura ou conta apenas registra um pagamento que aconteceu; nenhuma instrucao e
+> enviada ao banco. Se a resposta se perder, repita o mesmo formulario: a chave de
+> operacao pendente faz o sistema devolver a alocacao original sem duplicar o
+> efeito financeiro. Alterar o valor, a conta ou o lancamento inicia nova tentativa.
+
 O LibreFinance abre com uma unica **Visao geral**. A operacao diaria acontece
 em **Financeiro > Movimentacoes**. Quando o recurso opcional esta habilitado,
 **Financeiro > Faturas** apresenta vendas e compras na mesma pagina.
