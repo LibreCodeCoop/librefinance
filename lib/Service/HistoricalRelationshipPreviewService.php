@@ -195,8 +195,9 @@ final class HistoricalRelationshipPreviewService {
             $kind = match (true) {
                 $r['resource'] === 'transfers' => 'transfer',
                 in_array($r['resource'], self::MOVEMENTS, true) => 'transaction',
-                // lfm_records persists imported bills under record_kind 'bill'; no invoice kind exists.
+                // lfm_records persists imported bills as 'bill' and invoices as 'salesInvoice'.
                 $r['resource'] === 'bills' => 'bill',
+                $r['resource'] === 'invoices' => 'salesInvoice',
                 default => null,
             };
             if ($kind !== null) {
@@ -215,7 +216,8 @@ final class HistoricalRelationshipPreviewService {
                 }
                 $found = $lookup((string)$workspaceId, $kind, array_map('strval', array_keys($set)));
                 // The planner classifies bills as 'document'; the persisted lookup kind is 'bill'.
-                $mappings[$kind === 'bill' ? 'document' : $kind][(string)$workspaceId] = $found;
+                $planKind = $kind === 'bill' ? 'document' : ($kind === 'salesInvoice' ? 'invoice' : $kind);
+                $mappings[$planKind][(string)$workspaceId] = $found;
                 if (isset($targets[$kind])) {
                     foreach ($found as $m) {
                         $targets[$kind][] = $m['targetId'];
@@ -332,8 +334,31 @@ final class HistoricalRelationshipPreviewService {
         $claimants = [];
         $ineligibleClaims = [];
         $ineligibleTransfers = [];
+        $ambiguousTransfers = [];
         foreach ($rows as $key => $row) {
             if ($row['classification'] !== 'transfer') {
+                continue;
+            }
+            // A role must map to exactly one present leg, and one leg to one role; otherwise the
+            // transfer cannot own its legs and every referenced leg stays a counted movement.
+            $roleLegs = ['from_transaction' => [], 'to_transaction' => []];
+            $legRoles = [];
+            foreach ($details[$key]['refs'] as $ref) {
+                $legKey = $ref['workspaceId'] . '/' . $ref['resource'] . '/' . $ref['id'];
+                if (isset($roleLegs[$ref['role']]) && isset($rows[$legKey])
+                    && in_array($ref['resource'], self::MOVEMENTS, true)) {
+                    $roleLegs[$ref['role']][$legKey] = true;
+                    $legRoles[$legKey][$ref['role']] = true;
+                }
+            }
+            $legAmbiguous = count($roleLegs['from_transaction']) > 1 || count($roleLegs['to_transaction']) > 1;
+            foreach ($legRoles as $roles) {
+                if (count($roles) > 1) {
+                    $legAmbiguous = true;
+                }
+            }
+            if ($legAmbiguous) {
+                $ambiguousTransfers[$key] = true;
                 continue;
             }
             foreach ($details[$key]['refs'] as $ref) {
@@ -461,7 +486,10 @@ final class HistoricalRelationshipPreviewService {
             }
             // A transfer that cannot represent its claimed legs (no usable amount or currency)
             // is relationship evidence only: its legs stay the counted cash events.
-            $representsNothing = isset($ineligibleTransfers[$key]);
+            $representsNothing = isset($ineligibleTransfers[$key]) || isset($ambiguousTransfers[$key]);
+            if (isset($ambiguousTransfers[$key])) {
+                $add($key, 'transfer_leg_ambiguous');
+            }
             $row['counted'] = $row['sourceState'] !== 'deleted' && !$representsNothing;
             $row['direction'] = 'transfer';
             if ($row['sourceState'] === 'deleted') {
@@ -487,11 +515,30 @@ final class HistoricalRelationshipPreviewService {
                     $legs[$target][$ref['role']] = true;
                 }
             }
-            $row['accountSourceId'] = $from;
-            $row['counterAccountSourceId'] = $to;
             if ($from === null || $to === null) {
                 $add($key, 'transfer_account_missing');
+                // Preserve per-account attribution from the single, unambiguous leg of each role.
+                foreach (['from_transaction' => 'from', 'to_transaction' => 'to'] as $role => $side) {
+                    if (($side === 'from' ? $from : $to) !== null || isset($ambiguousTransfers[$key])) {
+                        continue;
+                    }
+                    $account = null;
+                    foreach ($legs as $legKey => $roles) {
+                        $legKey = (string)$legKey;
+                        if (isset($roles[$role]) && isset($rows[$legKey])
+                            && in_array($rows[$legKey]['resource'], self::MOVEMENTS, true)) {
+                            $account = $rows[$legKey]['accountSourceId'];
+                        }
+                    }
+                    if ($side === 'from') {
+                        $from = $account;
+                    } else {
+                        $to = $account;
+                    }
+                }
             }
+            $row['accountSourceId'] = $from;
+            $row['counterAccountSourceId'] = $to;
             foreach ([$from, $to] as $accountId) {
                 if ($accountId !== null) {
                     $code = self::accountMappingCode($mappings, $unverified, $row['workspaceId'], $accountId);
@@ -638,9 +685,12 @@ final class HistoricalRelationshipPreviewService {
                 'transfer' => TransferImportService::externalId($companyKey, $row['id']),
                 default => null,
             };
-            // Only bills have a persisted mapping kind; invoices (and other documents) stay unmapped.
-            $hasMappingKind = $kind !== 'document' || $row['resource'] === 'bills';
-            $map = $hasMappingKind ? ($mappings[$kind][$row['workspaceId']][$row['id']] ?? null) : null;
+            // Bills persist as 'bill' and invoices as 'salesInvoice'; other documents stay unmapped.
+            $mapKind = $kind === 'document'
+                ? ($row['resource'] === 'invoices' ? 'invoice' : ($row['resource'] === 'bills' ? 'document' : null))
+                : $kind;
+            $hasMappingKind = $mapKind !== null;
+            $map = $hasMappingKind ? ($mappings[$mapKind][$row['workspaceId']][$row['id']] ?? null) : null;
             if ($map !== null && $kind === 'transaction'
                 && isset($index[$row['workspaceId'] . '/settlements/' . $row['id']],
                     $index[$row['workspaceId'] . '/payments/' . $row['id']])) {
@@ -650,7 +700,7 @@ final class HistoricalRelationshipPreviewService {
                 $add($key, 'destination_ambiguous');
                 continue;
             }
-            if ($map === null && $hasMappingKind && isset($unverified[$kind][$row['workspaceId']][$row['id']])) {
+            if ($map === null && $hasMappingKind && isset($unverified[$mapKind][$row['workspaceId']][$row['id']])) {
                 $row['destination'] = ['state' => 'mapped_instance_unverified', 'targetId' => null,
                     'targetStatus' => null, 'stagingExternalId' => $external];
                 $add($key, 'destination_instance_unverified');
@@ -774,7 +824,7 @@ final class HistoricalRelationshipPreviewService {
                 $state = $ids === [] ? 'unallocated' : ($remaining === '0' ? 'settled' : 'partial');
             }
             sort($ids, SORT_STRING);
-            if ($total === null && (count($units) > 1 || in_array(false, $units, true))) {
+            if ($total === null) {
                 // Without a document total no unit is established: a mixed sum is not a monetary figure.
                 $allocated = null;
             }
@@ -909,7 +959,7 @@ final class HistoricalRelationshipPreviewService {
                 $b['workspaceId'] . "\x1f" . ($b['accountSourceId'] ?? '') . "\x1f" . $b['currency'] . "\x1f" . $b['scale']));
         $check = $this->compareTotals($bundle['cutoff'], $scopes, $controlTotals);
         foreach ($ev as $codes) {
-            if (isset($codes['transfer_leg_multiple_owners'])) {
+            if (isset($codes['transfer_leg_multiple_owners']) || isset($codes['transfer_leg_ambiguous'])) {
                 // Ambiguous leg ownership: the totals cannot be called matched.
                 $check['status'] = 'unverified';
                 break;

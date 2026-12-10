@@ -370,8 +370,11 @@ reutiliza esses totais.
 `POST /spaces/{spaceId}/historical-relationships` (capacidade `imports.read`)
 recebe `bundleJson`, uma string com o pacote serializado em JSON (o objeto
 serializado contém `manifest`, `chunks` por identificador e `artifacts`
-opcional; até 8 MiB). Exemplo: `{"bundleJson":"{\"manifest\":{...},\"chunks\":{...}}"}`;
-enviar um objeto JSON nativo em vez da string é rejeitado. Cada artefato é uma string JSON (texto, bytes
+opcional; até 8 MiB). No pacote serializado, `manifest` e cada valor de
+`chunks[id]` são, eles próprios, textos JSON (codificação dupla), nunca objetos.
+Exemplo: `{"bundleJson":"{\"manifest\":\"{...}\",\"chunks\":{\"c1\":\"{...}\"}}"}`;
+enviar um objeto JSON nativo em vez da string, ou um `manifest` objeto, é rejeitado
+com 422 `invalid_import_bundle`. Cada artefato é uma string JSON (texto, bytes
 verbatim) ou, para conteúdo binário, o objeto
 `{"encoding":"base64","data":"<base64>"}`, decodificado antes da validação
 (limite de 4 MiB decodificados; excedê-lo ou base64 inválido retorna 422).
