@@ -18,7 +18,7 @@ use OCP\Migration\SimpleMigrationStep;
  * Existing audit rows keep NULL; no row is read, rewritten or deleted.
  * Idempotent: a repeated run finds the column and changes nothing.
  */
-final class Version003800Date20261210144820 extends SimpleMigrationStep {
+final class Version003800Date20261210154154 extends SimpleMigrationStep {
     public function changeSchema(IOutput $output, Closure $schemaClosure, array $options): ?ISchemaWrapper {
         $schema = $schemaClosure();
         if (!$schema->hasTable('lfi_audit')) {

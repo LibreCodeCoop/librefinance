@@ -461,6 +461,35 @@ namespace OCA\LibreFinance;
  *     nextAfterId: ?int,
  * }
  *
+ * @psalm-type LibreFinanceMigrationControl = array{
+ *     name: string,
+ *     minor: string,
+ * }
+ *
+ * @psalm-type LibreFinanceMigrationControlScope = array{
+ *     workspaceId: string,
+ *     currency: string,
+ *     scale: int,
+ *     controls: list<LibreFinanceMigrationControl>,
+ * }
+ *
+ * @psalm-type LibreFinanceMigrationControlDiagnostic = array{
+ *     code: string,
+ *     control: string,
+ *     currency: string,
+ *     scale: ?int,
+ *     reason: string,
+ *     count: int,
+ *     obligationIds: list<int>,
+ * }
+ *
+ * @psalm-type LibreFinanceMigrationControlTotals = array{
+ *     cutoff: string,
+ *     scopes: list<LibreFinanceMigrationControlScope>,
+ *     diagnostics: list<LibreFinanceMigrationControlDiagnostic>,
+ *     diagnosticsTruncated: bool,
+ * }
+ *
  * @psalm-type LibreFinanceSavedReport = array{
  *     id: int,
  *     name: string,

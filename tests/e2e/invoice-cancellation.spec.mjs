@@ -118,7 +118,10 @@ test('native commercial cancellation of an unpaid invoice and bill, denials and 
   for (const item of obligations.obligations) {
     expect(item.paid_minor).toBe(0)
   }
-  await goToView(page, 'Movimentações')
+  // The obligations worklist (not the open-only movements feed) renders cancelled obligations.
+  await goToView(page, 'A pagar e receber')
+  await page.getByRole('button', { name: /^Status:/ }).click()
+  await page.getByRole('button', { name: 'Canceladas', exact: true }).click()
   await expect(page.getByRole('row').filter({ hasText: 'Cancelado com o documento (comercial)' }).first()).toBeVisible()
 
   // No ledger entry was created, reversed or changed by any cancellation.

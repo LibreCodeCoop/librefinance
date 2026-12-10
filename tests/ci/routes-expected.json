@@ -576,6 +576,11 @@
       "route": "librefinance.report.ageingexport"
     },
     {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/migration-control-totals",
+      "request": "GET",
+      "route": "librefinance.report.migrationcontroltotals"
+    },
+    {
       "path": "/apps/librefinance/api/spaces/{spaceId}/saved-reports",
       "request": "GET",
       "route": "librefinance.savedreport.index"

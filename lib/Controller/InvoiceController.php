@@ -249,9 +249,9 @@ final class InvoiceController extends Controller {
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/invoices/{invoiceId}/cancel')]
-    public function cancel(int $spaceId,int $invoiceId,?int $expectedVersion=null,string $reason=''):JSONResponse {
+    public function cancel(int $spaceId,int $invoiceId,?int $expectedVersion,?string $reason):JSONResponse {
         return $this->respond(fn()=>$this->service->cancel($spaceId,$invoiceId,
-            (int)$this->rawExpectedVersion(false),$reason));
+            (int)$this->rawExpectedVersion(false),(string)($reason ?? '')));
     }
     /**
      * Nextcloud casts scalar int parameters with settype(), turning malformed
