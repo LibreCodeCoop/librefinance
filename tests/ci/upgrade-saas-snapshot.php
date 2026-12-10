@@ -216,6 +216,23 @@ if (getenv('LF_UPGRADE_PHASE') === 'after') {
         $count = $qb->selectAlias($qb->func()->count('*'), 'count')->from($table)->executeQuery()->fetchOne();
         if ((int)$count !== 0) throw new RuntimeException('Upgrade invented sync progress in ' . $table);
     }
+    // Safe synchronization status (#361) is additive: the five nullable columns exist and the
+    // upgrade never infers a status, failure code, attempt time or staged count for any row.
+    $syncTable = (string)\OC::$server->get(\OCP\IConfig::class)->getSystemValueString('dbtableprefix', 'oc_')
+        . 'lfb_sync_checkpoints';
+    $syncSchema = $db->createSchema();
+    foreach (['last_status', 'last_failure_code', 'last_attempt_at', 'last_success_at', 'staged_count'] as $column) {
+        if (!$syncSchema->getTable($syncTable)->hasColumn($column)) {
+            throw new RuntimeException('Missing sync status column: ' . $column);
+        }
+        if ($syncSchema->getTable($syncTable)->getColumn($column)->getNotnull()) {
+            throw new RuntimeException('Sync status column must be nullable: ' . $column);
+        }
+        $qb = $db->getQueryBuilder();
+        $count = $qb->selectAlias($qb->func()->count('*'), 'count')->from('lfb_sync_checkpoints')
+            ->where($qb->expr()->isNotNull($column))->executeQuery()->fetchOne();
+        if ((int)$count !== 0) throw new RuntimeException('Upgrade invented sync status in ' . $column);
+    }
     // Provider statement batches (#351) are additive: the replay ledger exists, is empty (no
     // historical bank row is attributed to a provider batch) and keeps its unique replay key.
     $qb = $db->getQueryBuilder();

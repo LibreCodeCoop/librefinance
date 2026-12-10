@@ -168,7 +168,7 @@ final class BankSyncCheckpointService {
      * @return array<string,mixed>
      */
     public function complete(int $spaceId, int $connectionId, string $holder, int $fence,
-        int $windowStart, int $windowEnd, bool $complete = true): array {
+        int $windowStart, int $windowEnd, bool $complete = true, ?int $stagedCount = null): array {
         $this->connections->requireExecutionContext($spaceId, $connectionId);
         self::validateHolder($holder);
         $now = $this->clock->getTime();
@@ -189,6 +189,12 @@ final class BankSyncCheckpointService {
                 ->set('window_end', $q->createNamedParameter($windowEnd, IQueryBuilder::PARAM_INT))
                 ->set('revision', $q->createNamedParameter($revision + 1, IQueryBuilder::PARAM_INT))
                 ->set('updated_at', $q->createNamedParameter($now, IQueryBuilder::PARAM_INT))
+                ->set('last_status', $q->createNamedParameter('ok'))
+                ->set('last_failure_code', $q->createNamedParameter(null, IQueryBuilder::PARAM_NULL))
+                ->set('last_attempt_at', $q->createNamedParameter($now, IQueryBuilder::PARAM_INT))
+                ->set('last_success_at', $q->createNamedParameter($now, IQueryBuilder::PARAM_INT))
+                ->set('staged_count', $q->createNamedParameter($stagedCount ?? 0, IQueryBuilder::PARAM_INT))
+                ->set('pending_start', $q->createNamedParameter(null, IQueryBuilder::PARAM_NULL))
                 ->where($this->key($q, $spaceId, $connectionId))
                 ->andWhere($q->expr()->eq('revision', $q->createNamedParameter($revision, IQueryBuilder::PARAM_INT)))
                 ->andWhere($q->expr()->eq('lease_holder', $q->createNamedParameter($holder)))
@@ -208,6 +214,71 @@ final class BankSyncCheckpointService {
     }
 
     /**
+     * Durable resume point (end of the last completed window) for a worker,
+     * after requireExecutionContext(); null before the first completed window.
+     */
+    public function resumePoint(int $spaceId, int $connectionId): ?int {
+        $this->connections->requireExecutionContext($spaceId, $connectionId);
+        $row = $this->row($spaceId, $connectionId);
+        return $row['window_end'] === null ? null : (int)$row['window_end'];
+    }
+
+    /**
+     * Fix the start of the initial window once (first writer wins, under the
+     * current lease) and return the stored value, so a retry after an
+     * interrupted or failed first run covers the same range. Completed
+     * checkpoint progress is never touched.
+     */
+    public function claimInitialStart(int $spaceId, int $connectionId, string $holder, int $fence,
+        int $candidate): int {
+        self::validateHolder($holder);
+        $now = $this->clock->getTime();
+        $q = $this->db->getQueryBuilder();
+        $q->update('lfb_sync_checkpoints')
+            ->set('pending_start', $q->createNamedParameter($candidate, IQueryBuilder::PARAM_INT))
+            ->where($this->key($q, $spaceId, $connectionId))
+            ->andWhere($q->expr()->isNull('pending_start'))
+            ->andWhere($q->expr()->isNull('window_end'))
+            ->andWhere($q->expr()->eq('lease_holder', $q->createNamedParameter($holder)))
+            ->andWhere($q->expr()->eq('fence', $q->createNamedParameter($fence, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->gt('lease_expires_at', $q->createNamedParameter($now, IQueryBuilder::PARAM_INT)));
+        $q->executeStatement();
+        $row = $this->row($spaceId, $connectionId);
+        if ($row['lease_holder'] !== $holder || (int)$row['fence'] !== $fence) {
+            throw new DomainException('sync_lease_stale');
+        }
+        return ($row['pending_start'] ?? null) === null ? $candidate : (int)$row['pending_start'];
+    }
+
+    /** Pure rule: a failure code is a short lowercase identifier, never free text. */
+    public static function validateFailureCode(string $code): void {
+        if (preg_match('/\A[a-z][a-z0-9_]{1,63}\z/D', $code) !== 1) {
+            throw new DomainException('sync_failure_code_invalid');
+        }
+    }
+
+    /**
+     * Record a failed attempt for the CURRENT lease only. The checkpoint window
+     * and revision are never touched; a stale holder or fence records nothing.
+     * Only the actionable code is stored (no message, payload or credential).
+     */
+    public function recordFailure(int $spaceId, int $connectionId, string $holder, int $fence,
+        string $failureCode): void {
+        self::validateHolder($holder);
+        self::validateFailureCode($failureCode);
+        $now = $this->clock->getTime();
+        $q = $this->db->getQueryBuilder();
+        $q->update('lfb_sync_checkpoints')
+            ->set('last_status', $q->createNamedParameter('failed'))
+            ->set('last_failure_code', $q->createNamedParameter($failureCode))
+            ->set('last_attempt_at', $q->createNamedParameter($now, IQueryBuilder::PARAM_INT))
+            ->where($this->key($q, $spaceId, $connectionId))
+            ->andWhere($q->expr()->eq('lease_holder', $q->createNamedParameter($holder)))
+            ->andWhere($q->expr()->eq('fence', $q->createNamedParameter($fence, IQueryBuilder::PARAM_INT)));
+        $q->executeStatement();
+    }
+
+    /**
      * Checkpoint, revision and lease status for a reader with bank.read. The
      * lease holder is never returned.
      *
@@ -221,7 +292,9 @@ final class BankSyncCheckpointService {
         $row = $q->executeQuery()->fetchAssociative();
         if ($row === false) {
             return ['connectionId' => $connectionId, 'windowStart' => null, 'windowEnd' => null,
-                'revision' => 0, 'fence' => 0, 'leased' => false, 'leaseExpiresAt' => null];
+                'revision' => 0, 'fence' => 0, 'leased' => false, 'leaseExpiresAt' => null,
+                'lastStatus' => null, 'lastFailureCode' => null, 'lastAttemptAt' => null,
+                'lastSuccessAt' => null, 'stagedCount' => null];
         }
         return $this->present($row, $now);
     }
@@ -319,6 +392,11 @@ final class BankSyncCheckpointService {
             'windowEnd' => $row['window_end'] === null ? null : (int)$row['window_end'],
             'revision' => (int)$row['revision'], 'fence' => (int)$row['fence'],
             'leased' => $row['lease_holder'] !== null && $expires !== null && $expires > $now,
-            'leaseExpiresAt' => $row['lease_holder'] === null ? null : $expires];
+            'leaseExpiresAt' => $row['lease_holder'] === null ? null : $expires,
+            'lastStatus' => ($row['last_status'] ?? null) === null ? null : (string)$row['last_status'],
+            'lastFailureCode' => ($row['last_failure_code'] ?? null) === null ? null : (string)$row['last_failure_code'],
+            'lastAttemptAt' => ($row['last_attempt_at'] ?? null) === null ? null : (int)$row['last_attempt_at'],
+            'lastSuccessAt' => ($row['last_success_at'] ?? null) === null ? null : (int)$row['last_success_at'],
+            'stagedCount' => ($row['staged_count'] ?? null) === null ? null : (int)$row['staged_count']];
     }
 }
