@@ -28,7 +28,9 @@ message for each closed provider code (rate limited, access rejected, provider
 unavailable, account mismatch, review required, reader unavailable) and always
 states that nothing was marked as synchronized. Unknown provider failures show
 the generic provider-failed message; no provider text, URL or payload is shown.
-Trying again re-runs the same window.
+Trying again resumes from the same unadvanced start, so the failed window is
+never skipped or treated as empty. The end is recalculated on each run and may
+be later if the UTC day changed.
 
 ### NFS-e: issuer profile and offline readiness
 
