@@ -1846,6 +1846,18 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   assert.deepEqual(page.properties.candidateStatus.enum, ['unique', 'ambiguous', 'no_candidate', 'unconfirmed'])
   assert.equal(page.properties.evidence.properties.windowDays.minimum, 0)
   assert.equal(page.properties.evidence.properties.windowDays.maximum, 30)
+  const batch = native.paths[base + 'reconciliation-matches/batch'].post
+  assert(batch, 'batch reconciliation confirmation is extracted from controller metadata')
+  for (const status of ['200', '401', '403', '404', '422']) assert(batch.responses[status], 'batch ' + status)
+  const batchRequest = batch.requestBody.content['application/json'].schema
+  assert.equal(batchRequest.properties.pairs.type, 'array')
+  assert.deepEqual(batchRequest.properties.pairs.items.required.sort(), ['journalId', 'transactionId'])
+  const batchResult = jsonSchema(base + 'reconciliation-matches/batch', 'post', '200')
+  assert.deepEqual(batchResult.properties.contractVersion.enum, [1])
+  const batchOutcomes = batchResult.properties.results.items.properties.outcome.enum
+  for (const outcome of ['matched', 'already_matched_by_this_request', 'stale', 'ambiguous', 'no_candidate',
+    'wrong_account', 'wrong_currency', 'wrong_amount', 'foreign_workspace', 'reversed', 'closed_period',
+    'denied', 'competing_claim']) assert(batchOutcomes.includes(outcome), 'batch outcome ' + outcome)
   const mcp = native.paths['/index.php/apps/librefinance/api/mcp'].post
   assert(mcp.parameters.some(p => p.name === 'mcp-protocol-version' && p.description.includes('2025-06-18')))
   assert(mcp.parameters.some(p => p.name === 'origin'))

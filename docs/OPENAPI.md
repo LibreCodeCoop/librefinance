@@ -28,6 +28,11 @@ erros 401, 403, 404, 409 e 422 declarados no PHPDoc. Os três arquivos oficiais
 são regenerados apenas pelo nextcloud/openapi-extractor; `tests/openapi/native-pilot.mjs`
 valida o contrato.
 
+A confirmação em lote de conciliação (#375) é a operação tipada
+`ReconciliationController::confirmBatch` (`POST .../reconciliation-matches/batch`),
+com os tipos `LibreFinanceReconciliationBatch*` em `lib/ResponseDefinitions.php`;
+`tests/openapi/native-pilot.mjs` valida o corpo e os resultados por par.
+
 ## Gerar e validar
 
     composer install --working-dir=vendor-bin/openapi-extractor

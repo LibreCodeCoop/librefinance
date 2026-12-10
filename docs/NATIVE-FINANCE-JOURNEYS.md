@@ -220,6 +220,16 @@ date window. The reviewer explicitly selects a candidate and then confirms
 using the existing matching action. Manual selection stays available;
 suggestions do not claim a journal or change balances, and uncomparable
 source references are not treated as proof.
+When a suggestion is unique, the reviewer can add the pair to a batch review
+(up to 25 pairs). The review dialog lists each movement and journal; confirming
+sends only those explicit pairs, each is revalidated and confirmed
+independently, and the dialog shows a row-level result (reconciled, already
+reconciled by this request, out of date, ambiguous, different account or
+amount, closed period, already linked by another reconciliation and so on).
+Failed rows stay unchanged and pending. A response for another workspace or
+an abandoned review is ignored as stale. Nothing is posted or paid, nothing is
+matched automatically and no existing link is released; the single-match
+action remains available.
 
 Reports distinguish posted results from projections. Mixed currencies
 and unavailable dimensions cannot be silently aggregated.
