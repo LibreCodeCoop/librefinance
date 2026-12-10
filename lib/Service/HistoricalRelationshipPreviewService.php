@@ -39,6 +39,7 @@ final class HistoricalRelationshipPreviewService {
 
     public function __construct(
         private FinanceApi $finance,
+        private SourceInstanceBindingService $bindings,
         private BundleValidator $validator = new BundleValidator(),
     ) {}
 
@@ -167,9 +168,13 @@ final class HistoricalRelationshipPreviewService {
             // An empty probe still verifies bank.read: null keeps the collection unknown.
             $staged[$kind] = $this->finance->historicalStagedStatuses($spaceId, $kind, $targetIds);
         }
-        // lfm_records persists no source instance, so no live mapping can be bound to
-        // this bundle's instance: they are reported as unresolved provenance.
-        return $this->plan($bundle, $mappings, $staged, $limit, $offset, []);
+        // lfm_records persists no source instance. Only a company namespace with an
+        // explicitly confirmed binding (lfm_source_bindings) can be tied to this
+        // bundle's instance; plan() resolves a mapping only on an exact match and
+        // keeps legacy or unbound namespaces as unresolved provenance.
+        $verified = $this->bindings->verifiedInstances($spaceId, $bundle['source']['system'],
+            array_map(static fn ($w): string => (string)$w['id'], $manifest['workspaces']));
+        return $this->plan($bundle, $mappings, $staged, $limit, $offset, $verified);
     }
 
     /**

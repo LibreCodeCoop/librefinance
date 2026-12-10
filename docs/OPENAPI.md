@@ -21,6 +21,13 @@ obrigatórios; as ocorrências não têm membros de pagamento, lançamento ou
 autorização fiscal. `tests/openapi/native-pilot.mjs` valida o contrato e inclui a
 verificação negativa deliberada de uma especificação desatualizada.
 
+A confirmação do vínculo da instância de origem (#368) é a operação tipada
+`ImportController::confirmSourceBinding` (`POST /api/spaces/{spaceId}/source-bindings`),
+com o tipo `LibreFinanceSourceBinding` em `lib/ResponseDefinitions.php` e os
+erros 401, 403, 404, 409 e 422 declarados no PHPDoc. Os três arquivos oficiais
+são regenerados apenas pelo nextcloud/openapi-extractor; `tests/openapi/native-pilot.mjs`
+valida o contrato.
+
 ## Gerar e validar
 
     composer install --working-dir=vendor-bin/openapi-extractor

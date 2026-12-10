@@ -212,7 +212,7 @@ relationships of a neutral bundle. Source company identity is the bundle
 workspace id; destinations are resolved only through the existing
 `lfm_records` kinds `account`, `transaction`, `transfer` and `document` and the
 `lfm:`/`lfmt:` staging external identities of `MovementImportService` and
-`TransferImportService`; no new column or migration exists. A settlement with
+`TransferImportService`; `lfm_records` itself gains no column. A settlement with
 an explicit parent bill or invoice is a `document_settlement`; paired
 `*-transfer` legs (explicit `from_transaction`/`to_transaction` references of a
 `transfers` record, or exactly two active opposite legs, equal in amount,
@@ -226,12 +226,13 @@ Reconciliations and bank statement lines are relationships and never events. An
 identical origin (same reference, type, account, date, amount and parent
 documents) repeated under one reference is counted once (`duplicate_origin`); a
 shared reference is evidence only. `lfm_records` stores no source instance, so
-the HTTP endpoint reports every existing mapping as `mapped_instance_unverified`
-(`destination_instance_unverified`) and exposes no target; bills are looked up
-under the persisted kind `bill`. A `settlements` and a `payments` record with
-the same id share the legacy `transaction` mapping; their destination is
-`ambiguous` (`destination_ambiguous`) only where the mapping is bound to the
-bundle's instance, which is reachable through the planner, not the endpoint. An
+a mapping is `mapped_instance_unverified` (`destination_instance_unverified`,
+no target exposed) unless its (workspace, source system, source company)
+namespace has a verified source-instance binding (see below) naming exactly the
+bundle's `source.instanceId`; bills are looked up under the persisted kind
+`bill`. A `settlements` and a `payments` record with the same id share the
+legacy `transaction` mapping; their destination is `ambiguous`
+(`destination_ambiguous`) where the mapping is bound to the bundle's instance. An
 undeclared `payments` collection is `unknown`, never empty, whatever
 `source.system` claims; a producer must declare it (`empty` or `complete`). A settlement with several parent
 documents has an `ambiguous_allocation` and is not split. A linked settlement
@@ -241,6 +242,31 @@ and inaccessible collections (`unknown`) are per-record evidence. Totals are
 exact minor-unit strings by account, currency and scale, compared exactly even
 beyond the 38-digit comparator range. Apply, posting, payment, reconciliation
 and source activation stay separate.
+Source-instance binding (issue #368). The separate table `lfm_source_bindings`
+(migration `Version003700Date20261210121647`) holds at most one row per
+(destination workspace, source system, source company) with the verified
+instance id, the evidence digest (SHA-256 of the inspected manifest text), a
+revision, the confirming actor and timestamps. `lfm_records`, its keys and its
+identifiers are untouched. `POST /spaces/{spaceId}/source-bindings` (capability
+`imports.apply`, manager or owner) confirms a binding from the inspected
+bundle (`bundleJson`, validated like the preview), the selected
+`sourceCompanyId` (which the manifest must declare), the `evidenceDigest` shown
+by the inspection and `expectedRevision` (0 for an unbound namespace). The
+instance is always taken from the validated manifest, never from a free label.
+A matching repeat is idempotent (200, `created: false`); another instance on a
+bound namespace is 409 `source_binding_conflict`; a stale expected revision or
+a lost concurrent confirmation is 409 `source_binding_stale` or the conflict,
+decided atomically by the unique key. A digest or company that does not match
+the evidence is 422. Bindings are never rewritten, so other workspaces and
+namespaces are unaffected. The operation writes no journal, payment,
+reconciliation, settlement, mapping or production record and activates no
+source. Legacy compatibility: existing rows and namespaces without a
+confirmed binding stay unknown and `mapped_instance_unverified`; nothing is
+auto-bound from a matching id or an instance label. The historical preview
+(`imports.read`) reads the bindings and resolves a destination only on an
+exact verified instance; its `historicalMappings` response and the strict
+normalized v1 bundle format are unchanged. Backup and restore carry the table
+like every other app table.
 Readiness also reflects native create rules before the first write: an active
 required contact custom field (not suppliable by the export) marks every new
 contact `required_contact_custom_field`, and a proposed company create (no

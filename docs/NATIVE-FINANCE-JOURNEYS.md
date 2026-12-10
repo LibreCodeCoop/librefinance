@@ -131,6 +131,15 @@ endpoint. Do not show evidence amounts as posted cash.
 
 ### B. Statement import and historical migration
 
+Source instance binding (#368): the migration screen has a "Source instance
+binding" section. The user pastes the inspected bundle, inspects the evidence
+(source system, instance and manifest digest are shown), selects the declared
+source company, ticks the explicit confirmation and confirms. Only an
+`imports.apply` actor can confirm; a conflicting instance or stale binding shows
+a localized refusal and changes nothing. The confirmation writes only the
+binding: no record, journal entry, payment or reconciliation. Legacy mappings
+stay unverified until confirmed.
+
 ```text
 NcDialog: Import account statement
   Account [selected / required]   Format [CSV / OFX, allowed only]

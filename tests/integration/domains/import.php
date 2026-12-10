@@ -3734,6 +3734,142 @@ $t->checkModule('the relationship preview created no transfer mapping', $a, $app
     $hrBase . '/transfer-coverage?sourceCompanyId=' . $hrWs, null, 200,
     static fn(array $v): bool => ($v['mapped'] ?? null) === 0 && ($v['targetPresent'] ?? null) === 0);
 
+// Source-instance binding (#368): explicit, evidence-tied, conflict-safe, workspace scoped.
+$sbPath = $hrBase . '/source-bindings';
+$sbDigest = hash('sha256', $hrManifest);
+$sbBody = $hrBody + ['sourceCompanyId' => $hrWs, 'evidenceDigest' => $sbDigest, 'expectedRevision' => 0];
+$sbOtherManifest = str_replace('"hr-inst"', '"hr-other"', $hrManifest);
+$sbOtherBody = ['bundleJson' => $hrEncode(['manifest' => $sbOtherManifest, 'chunks' => $hrChunkTexts]),
+    'sourceCompanyId' => $hrWs, 'evidenceDigest' => hash('sha256', $sbOtherManifest), 'expectedRevision' => 0];
+$sbBalancesBefore = $hrSnapshot('before the source binding');
+$t->checkModule('a digest that does not match the inspected evidence is refused', $a, $app, 'POST',
+    $sbPath, ['evidenceDigest' => str_repeat('0', 64)] + $sbBody, 422);
+$t->checkModule('a company absent from the inspected evidence is refused', $a, $app, 'POST',
+    $sbPath, ['sourceCompanyId' => 'not-in-evidence'] + $sbBody, 422);
+$t->check('viewer B added for the source binding', $a, 'POST', $hrBase . '/members',
+    ['uid' => $b, 'role' => 'viewer'], 200);
+$t->checkModule('a viewer without imports.apply cannot confirm a binding', $b, $app, 'POST',
+    $sbPath, $sbBody, 403);
+$t->check('viewer B removed after the source binding', $a, 'DELETE', $hrBase . '/members/' . $b, null, 200);
+$t->checkModule('an outside user cannot confirm a binding in a foreign workspace', $b, $app, 'POST',
+    $sbPath, $sbBody, 404);
+$sbOther = $t->check('create a second workspace for binding isolation', $a, 'POST', '/spaces',
+    ['name' => 'Synthetic binding isolation', 'kind' => 'organization', 'currency' => 'BRL'], 201);
+// A legacy lfm_records mapping (no instance) for the bound namespace, seeded directly as a
+// pre-upgrade row would be. It must stay instance-unverified until an explicit confirmation.
+$sbSeed = [
+    'space_id' => (int)$hrSpace['id'], 'source_system' => 'generic', 'source_company_id' => $hrWs,
+    'record_kind' => 'bill', 'source_record_id' => 'bill-1', 'target_id' => 424242,
+    'payload_hash' => str_repeat('b', 64), 'created_by' => 'legacy-synth', 'created_at' => 1,
+];
+$sbInsert = static function (string $table, array $row) use ($scaleDb): void {
+    $q = $scaleDb->getQueryBuilder();
+    $values = [];
+    foreach ($row as $name => $value) {
+        $values[$name] = $q->createNamedParameter($value,
+            is_int($value) ? \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT : \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_STR);
+    }
+    $q->insert($table)->values($values)->executeStatement();
+};
+$sbInsert('lfm_records', $sbSeed);
+$sbBill = static function (array $v): ?array {
+    foreach ($v['items'] as $item) {
+        if ($item['resource'] === 'bills' && $item['id'] === 'bill-1') {
+            return $item;
+        }
+    }
+    return null;
+};
+$sbUnverified = $t->checkModule('the legacy namespace stays unverified before any confirmation', $a, $app,
+    'POST', $hrPath, $hrBody, 200,
+    static fn(array $v): bool => $v['complete'] === true && $sbBill($v) !== null
+        && $sbBill($v)['destination']['state'] === 'mapped_instance_unverified'
+        && $sbBill($v)['destination']['targetId'] === null
+        && in_array('destination_instance_unverified', $sbBill($v)['evidence'], true));
+$t->checkModule('an authorized explicit confirmation binds the instance', $a, $app, 'POST',
+    $sbPath, $sbBody, 200,
+    static fn(array $v): bool => $v['status'] === 'verified' && $v['revision'] === 1
+        && $v['instanceId'] === 'hr-inst' && $v['created'] === true
+        && $v['journalCreated'] === false && $v['paymentCreated'] === false
+        && $v['reconciliationCreated'] === false && $v['settlementCreated'] === false
+        && $v['recordsRewritten'] === false);
+$t->checkModule('a matching repeat is idempotent', $a, $app, 'POST', $sbPath, $sbBody, 200,
+    static fn(array $v): bool => $v['revision'] === 1 && $v['created'] === false);
+$t->checkModule('a stale expected revision is refused', $a, $app, 'POST', $sbPath,
+    ['expectedRevision' => 7] + $sbBody, 409);
+$t->checkModule('a second instance claiming the bound namespace is a conflict', $a, $app, 'POST',
+    $sbPath, $sbOtherBody, 409);
+$t->checkModule('the binding of another workspace is isolated', $a, $app, 'POST',
+    '/spaces/' . (int)$sbOther['id'] . '/source-bindings', $sbOtherBody, 200,
+    static fn(array $v): bool => $v['instanceId'] === 'hr-other' && $v['revision'] === 1);
+$sbVerified = $t->checkModule('the verified binding resolves the matching historical preview', $a, $app,
+    'POST', $hrPath, $hrBody, 200,
+    static fn(array $v): bool => $v['readOnly'] === true && $v['postingCreated'] === false
+        && $sbBill($v) !== null && $sbBill($v)['destination']['state'] !== 'mapped_instance_unverified'
+        && $sbBill($v)['destination']['targetId'] === 424242
+        && !in_array('destination_instance_unverified', $sbBill($v)['evidence'], true)
+        && $v['planHash'] !== $sbUnverified['planHash']);
+$t->checkModule('the verified preview is deterministic on replay', $a, $app, 'POST', $hrPath, $hrBody, 200,
+    static fn(array $v): bool => $v === $sbVerified);
+$t->checkModule('a second instance reusing the same source ids does not falsely match', $a, $app,
+    'POST', $hrPath, ['bundleJson' => $sbOtherBody['bundleJson']], 200,
+    static fn(array $v): bool => $sbBill($v) !== null
+        && $sbBill($v)['destination']['state'] === 'mapped_instance_unverified'
+        && $sbBill($v)['destination']['targetId'] === null);
+$t->checkModule('the verified binding of one workspace does not resolve another workspace mapping', $a,
+    $app, 'POST', '/spaces/' . (int)$sbOther['id'] . '/historical-relationships', $hrBody, 200,
+    static fn(array $v): bool => $sbBill($v) !== null
+        && $sbBill($v)['destination']['state'] === 'unmapped'
+        && $sbBill($v)['destination']['targetId'] === null);
+// Concurrent competing confirmations are decided by the unique (space, system, company) key:
+// a second row for the bound namespace cannot be inserted, whichever database is in use.
+$sbDuplicateRefused = false;
+try {
+    $sbInsert('lfm_source_bindings', ['space_id' => (int)$hrSpace['id'], 'source_system' => 'generic',
+        'source_company_id' => $hrWs, 'instance_id' => 'hr-race', 'evidence_digest' => str_repeat('c', 64),
+        'revision' => 1, 'confirmed_by' => 'race-synth', 'confirmed_at' => 1, 'updated_at' => 1]);
+} catch (\Throwable) {
+    $sbDuplicateRefused = true;
+}
+if (!$sbDuplicateRefused) {
+    throw new \RuntimeException('A competing binding for a bound namespace was not refused by the unique key.');
+}
+// Backup and restore: the binding is an ordinary app table row. Dumping it, losing it and
+// restoring the identical row brings back the same verified resolution and revision.
+$sbQuery = $scaleDb->getQueryBuilder();
+$sbDump = $sbQuery->select('*')->from('lfm_source_bindings')
+    ->where($sbQuery->expr()->eq('space_id', $sbQuery->createNamedParameter((int)$hrSpace['id'],
+        \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))->executeQuery()->fetchAllAssociative();
+if (count($sbDump) !== 1) {
+    throw new \RuntimeException('Expected exactly one binding row to back up.');
+}
+$sbDelete = $scaleDb->getQueryBuilder();
+$sbDelete->delete('lfm_source_bindings')->where($sbDelete->expr()->eq('space_id',
+    $sbDelete->createNamedParameter((int)$hrSpace['id'], \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+    ->executeStatement();
+$t->checkModule('without the binding the namespace falls back to unknown', $a, $app, 'POST', $hrPath,
+    $hrBody, 200, static fn(array $v): bool => $sbBill($v)['destination']['state'] === 'mapped_instance_unverified');
+$sbRestore = $sbDump[0];
+unset($sbRestore['id']);
+foreach (['space_id', 'revision', 'confirmed_at', 'updated_at'] as $sbInt) {
+    $sbRestore[$sbInt] = (int)$sbRestore[$sbInt];
+}
+$sbInsert('lfm_source_bindings', $sbRestore);
+$t->checkModule('a restored binding resolves the preview again', $a, $app, 'POST', $hrPath, $hrBody, 200,
+    static fn(array $v): bool => $v === $sbVerified);
+$t->checkModule('a restored binding keeps its revision on replay', $a, $app, 'POST', $sbPath, $sbBody, 200,
+    static fn(array $v): bool => $v['revision'] === 1 && $v['created'] === false);
+// The synthetic legacy mapping is removed so later checks of this workspace are unaffected.
+$sbCleanup = $scaleDb->getQueryBuilder();
+$sbCleanup->delete('lfm_records')->where($sbCleanup->expr()->eq('created_by',
+    $sbCleanup->createNamedParameter('legacy-synth')))->andWhere($sbCleanup->expr()->eq('space_id',
+    $sbCleanup->createNamedParameter((int)$hrSpace['id'], \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+    ->executeStatement();
+$sbBalancesAfter = $hrSnapshot('after the source binding');
+if ($sbBalancesAfter !== $sbBalancesBefore) {
+    throw new \RuntimeException('The source binding changed ledger, document or banking state.');
+}
+
 // Paired transfer, unpaired leg, conflicting allocation and missing document target.
 $hrLeg = static fn(string $id, string $type, string $minor, string $account, array $refs, string $reference): array =>
     $hrRecord($id, 'settlement', $hrMoney($minor),

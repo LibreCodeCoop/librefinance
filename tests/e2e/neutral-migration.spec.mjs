@@ -61,7 +61,7 @@ test('neutral migration plan shows destination, cutoff, count states, preserve-o
     await route.fulfill({ response, json: data })
   })
   await box.fill(JSON.stringify(bundle))
-  const destination = page.locator('section:not([data-testid="lf-source-providers"]) select.lf-select')
+  const destination = page.locator('section:not([data-testid="lf-source-providers"]):not([data-testid="lf-source-binding"]) select.lf-select')
   const options = destination.locator('option')
   let destinationLabel = ''
   if (await options.count() > 1) {
@@ -211,7 +211,7 @@ test('neutral migration invalidates stale confirmation on file, destination and 
   await box.fill(JSON.stringify(bundle))
   await validate.click()
   await expect(plan).toBeVisible()
-  const destination = page.locator('section:not([data-testid="lf-source-providers"]) select.lf-select')
+  const destination = page.locator('section:not([data-testid="lf-source-providers"]):not([data-testid="lf-source-binding"]) select.lf-select')
   if (await destination.locator('option').count() > 1) {
     await confirm()
     await destination.selectOption({ index: 1 })

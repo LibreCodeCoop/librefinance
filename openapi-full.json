@@ -10351,6 +10351,76 @@
                     }
                 }
             },
+            "SourceBinding": {
+                "type": "object",
+                "required": [
+                    "spaceId",
+                    "system",
+                    "sourceCompanyId",
+                    "instanceId",
+                    "evidenceDigest",
+                    "revision",
+                    "confirmedBy",
+                    "confirmedAt",
+                    "status",
+                    "created",
+                    "journalCreated",
+                    "paymentCreated",
+                    "reconciliationCreated",
+                    "settlementCreated",
+                    "recordsRewritten"
+                ],
+                "properties": {
+                    "spaceId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "system": {
+                        "type": "string"
+                    },
+                    "sourceCompanyId": {
+                        "type": "string"
+                    },
+                    "instanceId": {
+                        "type": "string"
+                    },
+                    "evidenceDigest": {
+                        "type": "string"
+                    },
+                    "revision": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "confirmedBy": {
+                        "type": "string"
+                    },
+                    "confirmedAt": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "status": {
+                        "type": "string"
+                    },
+                    "created": {
+                        "type": "boolean"
+                    },
+                    "journalCreated": {
+                        "type": "boolean"
+                    },
+                    "paymentCreated": {
+                        "type": "boolean"
+                    },
+                    "reconciliationCreated": {
+                        "type": "boolean"
+                    },
+                    "settlementCreated": {
+                        "type": "boolean"
+                    },
+                    "recordsRewritten": {
+                        "type": "boolean"
+                    }
+                }
+            },
             "Space": {
                 "type": "object",
                 "required": [
@@ -25209,6 +25279,157 @@
                     },
                     "422": {
                         "description": "Invalid bundle, limits or interchange content",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/source-bindings": {
+            "post": {
+                "operationId": "import-confirm-source-binding",
+                "summary": "Confirm the verified source instance of one source-company namespace (writes only the binding, never records, journals or payments)",
+                "tags": [
+                    "import"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "bundleJson",
+                                    "sourceCompanyId",
+                                    "evidenceDigest"
+                                ],
+                                "properties": {
+                                    "bundleJson": {
+                                        "type": "string",
+                                        "description": "JSON object with the inspected manifest text, the chunk texts by identifier and optional artifacts"
+                                    },
+                                    "sourceCompanyId": {
+                                        "type": "string",
+                                        "description": "Selected source company, which must be declared by the inspected manifest"
+                                    },
+                                    "evidenceDigest": {
+                                        "type": "string",
+                                        "description": "SHA-256 of the inspected manifest text, as shown by the inspection"
+                                    },
+                                    "expectedRevision": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "default": 0,
+                                        "description": "Expected binding revision (0 when the namespace is unbound)"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Binding confirmed or already confirmed for the same instance",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/SourceBinding"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability imports.apply denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace or module not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Another instance holds the namespace or the expected revision is stale",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid bundle, digest or company selection",
                         "content": {
                             "application/json": {
                                 "schema": {

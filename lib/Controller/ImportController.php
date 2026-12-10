@@ -12,6 +12,7 @@ use DomainException;
 use OCA\LibreFinance\PublicAPI\FinanceApi;
 use OCA\LibreFinance\Service\HistoricalRelationshipPreviewService;
 use OCA\LibreFinance\Service\ImportService;
+use OCA\LibreFinance\Service\SourceInstanceBindingService;
 use OCA\LibreFinance\ResponseDefinitions;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http;
@@ -31,11 +32,13 @@ use OCP\IRequest;
  * @psalm-import-type LibreFinanceImportSourceAccountList from ResponseDefinitions
  * @psalm-import-type LibreFinanceImportSourceList from ResponseDefinitions
  * @psalm-import-type LibreFinanceImportSourcePreview from ResponseDefinitions
+ * @psalm-import-type LibreFinanceSourceBinding from ResponseDefinitions
  */
 final class ImportController extends Controller {
     public function __construct(string $appName, IRequest $request,
         private ImportService $service, private FinanceApi $finance,
-        private HistoricalRelationshipPreviewService $relationships) {
+        private HistoricalRelationshipPreviewService $relationships,
+        private SourceInstanceBindingService $bindings) {
         parent::__construct($appName, $request);
     }
 
@@ -266,6 +269,32 @@ final class ImportController extends Controller {
             $this->relationships->preview($spaceId, $bundleJson, $limit, $offset));
     }
 
+    /**
+     * Confirm the verified source instance of one source-company namespace (writes only the binding, never records, journals or payments)
+     *
+     * @param int $spaceId Workspace identifier
+     * @param string $bundleJson JSON object with the inspected manifest text, the chunk texts by identifier and optional artifacts
+     * @param string $sourceCompanyId Selected source company, which must be declared by the inspected manifest
+     * @param string $evidenceDigest SHA-256 of the inspected manifest text, as shown by the inspection
+     * @param int $expectedRevision Expected binding revision (0 when the namespace is unbound)
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceSourceBinding, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Binding confirmed or already confirmed for the same instance
+     * 401: Authentication required
+     * 403: Capability imports.apply denied or module disabled
+     * 404: Workspace or module not found
+     * 409: Another instance holds the namespace or the expected revision is stale
+     * 422: Invalid bundle, digest or company selection
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/source-bindings')]
+    public function confirmSourceBinding(int $spaceId, string $bundleJson, string $sourceCompanyId,
+        string $evidenceDigest, int $expectedRevision = 0): JSONResponse {
+        return $this->respond(fn(): array => $this->bindings->confirm($spaceId, $bundleJson,
+            $sourceCompanyId, $evidenceDigest, $expectedRevision));
+    }
+
     private function respond(callable $work): JSONResponse {
         try {
             return new JSONResponse($work(), 200);
@@ -280,7 +309,8 @@ final class ImportController extends Controller {
                     'account_reference_busy', 'import_concurrent_change', 'category_code_conflict',
                     'company_tax_id_conflict', 'import_mapping_stale',
                     'import_bill_total_mismatch', 'import_bill_status_review',
-                    'import_source_unavailable' => 409,
+                    'import_source_unavailable', 'source_binding_conflict',
+                    'source_binding_stale' => 409,
                 default => 422,
             });
         }

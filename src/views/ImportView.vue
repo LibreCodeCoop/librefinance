@@ -14,7 +14,7 @@ import NcEmptyContent from '@nextcloud/vue/components/NcEmptyContent'
 import NcIconSvgWrapper from '@nextcloud/vue/components/NcIconSvgWrapper'
 import { mdiFileUploadOutline, mdiCheckCircleOutline, mdiAlertCircleOutline } from '@mdi/js'
 import LfPageHeader from '../components/LfPageHeader.vue'
-import { financeApi, financeError, previewImportSource } from '../services/api.js'
+import { confirmSourceBinding, financeApi, financeError, inspectBindingEvidence, previewImportSource } from '../services/api.js'
 
 const workspace = inject('lfWorkspace')
 const { activeId, manager, companies } = workspace
@@ -401,6 +401,78 @@ async function loadProviders() {
   }
 }
 watch(activeId, loadProviders, { immediate: true })
+// Source-instance binding: an explicit confirmation tied to inspected bundle
+// evidence. It writes only the binding; legacy records are never re-attributed.
+const bindingBundle = ref('')
+const bindingEvidence = ref(null)
+const bindingCompany = ref('')
+const bindingConfirmed = ref(false)
+const bindingResult = ref(null)
+const bindingError = ref('')
+const bindingBusy = ref(false)
+let bindingGeneration = 0
+function resetBinding() {
+  ++bindingGeneration
+  bindingEvidence.value = null
+  bindingCompany.value = ''
+  bindingConfirmed.value = false
+  bindingResult.value = null
+  bindingError.value = ''
+  bindingBusy.value = false
+}
+watch(activeId, resetBinding)
+async function inspectBinding() {
+  if (!bindingBundle.value.trim() || bindingBusy.value) return
+  const token = ++bindingGeneration
+  bindingEvidence.value = null
+  bindingResult.value = null
+  bindingConfirmed.value = false
+  bindingError.value = ''
+  try {
+    const evidence = await inspectBindingEvidence(bindingBundle.value)
+    if (token !== bindingGeneration) return
+    bindingEvidence.value = evidence
+    bindingCompany.value = evidence.companies.length === 1 ? evidence.companies[0] : ''
+  } catch (cause) {
+    if (token === bindingGeneration) bindingError.value = financeError(cause)
+  }
+}
+function bindingInputChanged() {
+  if (bindingBusy.value) return
+  resetBinding()
+}
+function bindingErrorMessage(cause) {
+  const code = cause?.response?.data?.error
+  if (code === 'source_binding_conflict') {
+    return t('librefinance', 'Another source instance is already confirmed for this company. The binding was not changed.')
+  }
+  if (code === 'source_binding_stale') {
+    return t('librefinance', 'The binding changed since it was inspected. Inspect it again before confirming.')
+  }
+  if (code === 'source_binding_evidence_mismatch' || code === 'source_binding_company_not_in_evidence') {
+    return t('librefinance', 'The confirmation does not match the inspected bundle evidence.')
+  }
+  return financeError(cause)
+}
+async function confirmBinding() {
+  if (!bindingEvidence.value || !bindingCompany.value || !bindingConfirmed.value || bindingBusy.value) return
+  const token = ++bindingGeneration
+  bindingBusy.value = true
+  bindingError.value = ''
+  try {
+    const data = await confirmSourceBinding(activeId.value, {
+      bundleJson: bindingBundle.value,
+      sourceCompanyId: bindingCompany.value,
+      evidenceDigest: bindingEvidence.value.evidenceDigest,
+      expectedRevision: 0,
+    })
+    if (token === bindingGeneration) bindingResult.value = data
+  } catch (cause) {
+    if (token === bindingGeneration) bindingError.value = bindingErrorMessage(cause)
+  } finally {
+    if (token === bindingGeneration) bindingBusy.value = false
+  }
+}
 async function previewProvider() {
   const provider = selectedProvider.value
   if (!provider || !providerFormat.value || !providerBundle.value.trim() || providerBusy.value) return
@@ -496,6 +568,47 @@ async function previewProvider() {
           </table>
         </div>
       </div>
+    </section>
+    <section class="lf-surface" data-testid="lf-source-binding" aria-labelledby="lf-source-binding-title">
+      <div class="lf-section-heading">
+        <div><h2 id="lf-source-binding-title">{{ t('librefinance', 'Source instance binding') }}</h2>
+          <p>{{ t('librefinance', 'Historical mappings record the source system and company but not the instance. Confirm which inspected source instance owns a company so the historical preview can resolve its mappings. Legacy records are never re-attributed and nothing is posted.') }}</p></div>
+      </div>
+      <NcNoteCard v-if="bindingError" type="error" role="alert">{{bindingError}}</NcNoteCard>
+      <NcTextArea v-model="bindingBundle" :label="t('librefinance', 'Inspected source bundle (JSON)')"
+        :disabled="bindingBusy" @update:model-value="bindingInputChanged" />
+      <div class="lf-form-actions">
+        <NcButton variant="secondary" data-testid="lf-binding-inspect"
+          :disabled="bindingBusy || !bindingBundle.trim()" @click="inspectBinding">
+          {{ t('librefinance', 'Inspect source evidence') }}
+        </NcButton>
+      </div>
+      <div v-if="bindingEvidence" data-testid="lf-binding-evidence">
+        <ul class="lf-muted">
+          <li>{{ t('librefinance', 'Source system: {system}', { system: bindingEvidence.system }, { escape: false, sanitize: false }) }}</li>
+          <li>{{ t('librefinance', 'Source instance: {instance}', { instance: bindingEvidence.instanceId }, { escape: false, sanitize: false }) }}</li>
+          <li>{{ t('librefinance', 'Evidence digest: {digest}', { digest: bindingEvidence.evidenceDigest }, { escape: false, sanitize: false }) }}</li>
+        </ul>
+        <label class="lf-field">
+          <span>{{ t('librefinance', 'Source company') }}</span>
+          <select v-model="bindingCompany" class="lf-select" :disabled="bindingBusy" data-testid="lf-binding-company">
+            <option value="">{{ t('librefinance', 'Select a source company') }}</option>
+            <option v-for="company in bindingEvidence.companies" :key="company" :value="company">{{company}}</option>
+          </select>
+        </label>
+        <NcCheckboxRadioSwitch v-model="bindingConfirmed" type="checkbox" :disabled="bindingBusy">
+          {{ t('librefinance', 'I confirm that this source instance owns the selected company in this workspace.') }}
+        </NcCheckboxRadioSwitch>
+        <div class="lf-form-actions">
+          <NcButton variant="primary" data-testid="lf-binding-confirm"
+            :disabled="bindingBusy || !bindingCompany || !bindingConfirmed" @click="confirmBinding">
+            {{ t('librefinance', 'Confirm source instance') }}
+          </NcButton>
+        </div>
+      </div>
+      <NcNoteCard v-if="bindingResult" type="success" role="status" data-testid="lf-binding-result">
+        {{ t('librefinance', 'Source instance confirmed (revision {revision}). No record, journal entry or payment was created.', { revision: bindingResult.revision }, { escape: false, sanitize: false }) }}
+      </NcNoteCard>
     </section>
     <section class="lf-surface">
       <div class="lf-section-heading">

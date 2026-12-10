@@ -154,7 +154,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       [method.toUpperCase() + ' ' + path.replace(/^\/index\.php/, ''), item[method]]))
     .filter(([key]) => bankKeys.has(key)))
   const keyOf = route => route.request + ' ' + route.path
-  assert.equal(routes.length, 39) // includes bank connections (#332), sync status and trigger (#361), import-sources list and preview (#331) and historical relationships (#360)
+  assert.equal(routes.length, 40) // includes bank connections (#332), sync status and trigger (#361), import-sources list and preview (#331), historical relationships (#360) and source bindings (#368)
   assert.deepEqual([...operations.keys()].sort(), routes.map(keyOf).sort())
   {
     const key = exportRoute.request + ' ' + exportRoute.path
@@ -295,6 +295,13 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
         'controlTotals', 'controlTotalCheck', 'evidenceSummary', 'items', 'total', 'offset', 'nextOffset',
         'readOnly', 'postingCreated', 'paymentCreated', 'reconciliationCreated', 'sourceActivated'],
       [['spaceId', true]], [['bundleJson', true], ['limit', false], ['offset', false]]],
+    // Source-instance binding (#368): explicit confirmation, writes only the binding.
+    'librefinance.import.confirmsourcebinding': ['200', ['401', '403', '404', '409', '422'],
+      ['spaceId', 'system', 'sourceCompanyId', 'instanceId', 'evidenceDigest', 'revision', 'confirmedBy',
+        'confirmedAt', 'status', 'created', 'journalCreated', 'paymentCreated', 'reconciliationCreated',
+        'settlementCreated', 'recordsRewritten'],
+      [['spaceId', true]], [['bundleJson', true], ['sourceCompanyId', true], ['evidenceDigest', true],
+        ['expectedRevision', false]]],
     'librefinance.inventory.preview': ['200', ['401', '403', '404', '422'],
       ['format', 'source', 'manifestHash', 'resources', 'summary', 'readOnly', 'notes'],
       [['spaceId', true]], [['inventoryJson', true]]],
@@ -1920,4 +1927,27 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   delete stale[path]
   assert.throws(() => assertRelationshipPreview(stale), /historical relationship operation is extracted/)
   console.log('Strict native historical relationship preview contract verified')
+}
+{
+  // Source-instance binding (#368): typed confirmation that writes only the binding.
+  const native = native30.standard
+  const path = '/index.php/apps/librefinance/api/spaces/{spaceId}/source-bindings'
+  const assertBinding = paths => {
+    const operation = paths[path]?.post
+    assert(operation, 'source binding operation is extracted from the controller metadata')
+    assert(!paths[path].get && !paths[path].put && !paths[path].delete, 'binding confirmation is POST only')
+    for (const status of ['200', '401', '403', '404', '409', '422']) assert(operation.responses[status], 'binding ' + status)
+    const resolved = schema => schema.$ref ? native.components.schemas[schema.$ref.split('/').pop()] : schema
+    const binding = resolved(operation.responses['200'].content['application/json'].schema)
+    for (const field of ['journalCreated', 'paymentCreated', 'reconciliationCreated', 'settlementCreated', 'recordsRewritten', 'created']) {
+      assert.equal(binding.properties[field].type, 'boolean', field)
+    }
+    assert.equal(binding.properties.revision.type, 'integer')
+    assert.equal(binding.properties.instanceId.type, 'string')
+  }
+  assertBinding(native.paths)
+  const stale = structuredClone(native.paths)
+  delete stale[path]
+  assert.throws(() => assertBinding(stale), /source binding operation is extracted/)
+  console.log('Strict native source binding contract verified')
 }

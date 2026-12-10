@@ -816,6 +816,24 @@ namespace OCA\LibreFinance;
  *     sourceActivated: bool,
  * }
  *
+ * @psalm-type LibreFinanceSourceBinding = array{
+ *     spaceId: int,
+ *     system: string,
+ *     sourceCompanyId: string,
+ *     instanceId: string,
+ *     evidenceDigest: string,
+ *     revision: int,
+ *     confirmedBy: string,
+ *     confirmedAt: int,
+ *     status: string,
+ *     created: bool,
+ *     journalCreated: bool,
+ *     paymentCreated: bool,
+ *     reconciliationCreated: bool,
+ *     settlementCreated: bool,
+ *     recordsRewritten: bool,
+ * }
+ *
  * @psalm-type LibreFinanceInventoryResource = array{
  *     resource: string,
  *     sourceCount: int,
