@@ -587,6 +587,12 @@ continuação obsoleta após mudança relevante do razão é recusada com 409
 (`ledger_report_changed`); uma continuação malformada ou de outro workspace
 ou corte é recusada com 422.
 
+Paginação: quando `nextContinuation` não é nulo, o cliente repete a mesma
+requisição, com o mesmo `effectiveOn`, enviando
+`continuation=<nextContinuation>`. O cliente para quando
+`nextContinuation` é nulo. Omitir `continuation` retorna novamente a
+primeira página.
+
 Limitação: totais de destino iguais, mesmo conferidos pelo
 `ControlTotalComparator`, não provam cobertura da origem nem equivalência
 contábil. Nenhuma escrita financeira é feita.
