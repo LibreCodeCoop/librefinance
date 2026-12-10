@@ -47,6 +47,40 @@ final class InvoiceAllocationIdempotencyTest extends TestCase {
         self::assertStringContainsString('[$invoiceId,$bankAccountId,$journalId,$amountMinor]', $body);
     }
 
+    public function testClosedPeriodRaceReconcilesByKeyAndMissRethrows(): void {
+        $source = self::source('lib/Domain/Invoicing/InvoiceService.php');
+        $start = strpos($source, 'public function allocate(');
+        $body = substr($source, $start, strpos($source, 'private function historicalPaid') - $start);
+        $catch = strpos($body, 'catch(\Throwable $e)');
+        self::assertNotFalse($catch);
+        $tail = substr($body, $catch);
+        $list = strpos($tail, "'fiscal_period_closed'");
+        $lookup = strpos($tail, 'findAllocationByKey($spaceId,$operationKey)');
+        $replay = strpos($tail, 'replayAllocation(');
+        $rethrow = strrpos($tail, 'throw $e;');
+        self::assertNotFalse($list);
+        // Key hit (post-rollback lookup) replays; a miss falls through to the original error.
+        self::assertLessThan($lookup, $list);
+        self::assertLessThan($replay, $lookup);
+        self::assertLessThan($rethrow, $replay);
+        // A mismatching payload on a found key is resolved by replayAllocation as idempotency_conflict.
+        self::assertStringContainsString("'idempotency_conflict'", $body);
+    }
+
+    public function testDeactivatedBankAccountRaceReconcilesByKeyAndKeylessKeepsError(): void {
+        $source = self::source('lib/Domain/Invoicing/InvoiceService.php');
+        $start = strpos($source, 'public function allocate(');
+        $body = substr($source, $start, strpos($source, 'private function historicalPaid') - $start);
+        $tail = substr($body, strpos($body, 'catch(\Throwable $e)'));
+        $list = strpos($tail, "'bank_account_not_found'");
+        $lookup = strpos($tail, 'findAllocationByKey($spaceId,$operationKey)');
+        self::assertNotFalse($list);
+        self::assertLessThan($lookup, $list);
+        // Reconciliation only runs for keyed requests; keyless ones rethrow the original error.
+        self::assertStringContainsString('$operationKey!==null&&', $tail);
+        self::assertStringContainsString('throw $e;', $tail);
+    }
+
     public function testControllerMapsConflictAndReplayStatuses(): void {
         $source = self::source('lib/Controller/InvoiceController.php');
         self::assertStringContainsString("'idempotency_conflict',", $source);
@@ -57,7 +91,7 @@ final class InvoiceAllocationIdempotencyTest extends TestCase {
     }
 
     public function testMigrationIsAdditiveAndWorkspaceScoped(): void {
-        $source = self::source('lib/Migration/Version003900Date20261210193743.php');
+        $source = self::source('lib/Migration/Version003900Date20261210203048.php');
         self::assertStringContainsString("'operation_key', 'string', ['notnull' => false", $source);
         self::assertStringContainsString("'request_hash', 'string', ['notnull' => false", $source);
         self::assertStringContainsString("addUniqueIndex(['space_id', 'operation_key']", $source);

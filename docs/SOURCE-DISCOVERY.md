@@ -445,6 +445,14 @@ unreferenced target and a cross-workspace reference are rejected. No attachment
 export profile has been observed; only this generic caller-authorized path
 exists.
 
+**Neutral layout gap.** The converter output is valid transport but carries no
+`fields.layout` and, in the documented rows, lacks the layout facts core requires
+for bills (`subtotal`, `tax` and `paid` roles, per-line quantity, discount and tax
+evidence) and any tax-rule rows. `BundleValidator::inspect` with the opt-in
+`records` option therefore reports those records `layout_missing` (unqualified),
+not converted; see `MIGRATION-MAPPING-V1.md`. The converter is outside core and
+was not changed here.
+
 The converter then runs `BundleValidator::inspect`, requires `complete` with
 `applyAuthorized` false, and fails closed otherwise. `repartition()` reuses
 `BundleRepacker` unchanged; chunks are split by record count (250) and by encoded

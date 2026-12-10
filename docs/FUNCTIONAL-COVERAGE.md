@@ -104,6 +104,10 @@ fiscal document or sent as a collection
 [upgrade](../tests/ci/upgrade-saas-snapshot.php),
 [browser](../tests/e2e/finance.spec.mjs), [OpenAPI](../tests/openapi/native-pilot.mjs)).
 The Akaunting REST converter does not yet carry sales invoices.
+Core owns the versioned neutral record layouts for catalog kinds and purchase
+bills with lines ([validator test](../tests/php/Unit/Import/Interchange/NeutralRecordLayoutValidatorTest.php)):
+records lacking layout-required facts are unqualified, never converted; no
+apply, bridge or REST route exists yet.
 A catalog migration does not prove financial-history equivalence, and
 matching counts do not demonstrate full parity. The browser journey is covered
 by `tests/e2e/neutral-migration.spec.mjs` with synthetic bundles; it verifies

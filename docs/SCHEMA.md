@@ -7,7 +7,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 
 ## Idempotência da alocação de pagamento (`lfi_allocations`)
 
-`Version003900Date20261210193743` é aditiva: adiciona `operation_key` e
+`Version003900Date20261210203048` é aditiva: adiciona `operation_key` e
 `request_hash` (strings anuláveis, 64) e o índice único `lfi_alloc_opkey` em
 `(space_id, operation_key)`. Alocações históricas permanecem intactas com os dois
 campos nulos (nulos não colidem no índice único); nada é preenchido

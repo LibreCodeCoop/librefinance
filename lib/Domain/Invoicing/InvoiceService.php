@@ -984,6 +984,12 @@ final class InvoiceService {
      */
     public function allocate(int $spaceId,int $invoiceId,int $bankAccountId,
         int $journalId,int $amountMinor,?string $operationKey=null):array {
+        return $this->allocateAttempt($spaceId,$invoiceId,$bankAccountId,$journalId,
+            $amountMinor,$operationKey,0);
+    }
+
+    private function allocateAttempt(int $spaceId,int $invoiceId,int $bankAccountId,
+        int $journalId,int $amountMinor,?string $operationKey,int $attempt):array {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'invoice.manage');
         if($operationKey!==null&&preg_match('/^[A-Za-z0-9_.:-]{12,64}$/D',$operationKey)!==1){
             throw new DomainException('invalid_idempotency_key');
@@ -1072,11 +1078,21 @@ final class InvoiceService {
             // resolve it by key; only an exact match is a replay.
             if($operationKey!==null&&($unique||($e instanceof DomainException
                 &&in_array($e->getMessage(),['invoice_concurrent_change','journal_already_claimed',
-                    'invoice_not_issued','invoice_overpayment'],true)))){
+                    'invoice_not_issued','invoice_overpayment','fiscal_period_closed',
+                    'bank_account_not_found'],true)))){
                 $prior=$this->findAllocationByKey($spaceId,$operationKey);
                 if($prior!==null){
                     return $this->replayAllocation($spaceId,$prior,(string)$hash);
                 }
+            }
+            // A concurrent identical submission holding the locks surfaces as a
+            // transient busy denial: re-resolve the key a bounded number of
+            // times so the loser replays the winner instead of failing.
+            if($operationKey!==null&&$attempt<8&&$e instanceof DomainException
+                &&$e->getMessage()==='account_reference_busy'){
+                usleep(50000*($attempt+1));
+                return $this->allocateAttempt($spaceId,$invoiceId,$bankAccountId,$journalId,
+                    $amountMinor,$operationKey,$attempt+1);
             }
             if($unique){
                 throw new DomainException('journal_already_allocated',previous:$e);

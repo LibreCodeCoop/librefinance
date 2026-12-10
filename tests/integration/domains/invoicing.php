@@ -294,7 +294,9 @@ $allocB=['journalId'=>(int)$depB['id'],'bankAccountId'=>$chart['1000'],'amountMi
 );
 $pc=[$pa['code'],$pb['code']];sort($pc);
 $t->record('concurrent identical keyed allocations create exactly one allocation',
-    $pc===[200,201]||$pc===[201,409],'codes '.implode(',',$pc),['one'=>$pa,'two'=>$pb]);
+    $pc===[200,201]
+        &&((($pa['code']===200?$pa:$pb)['body']['replayed']??null)===true)
+        &&((($pa['code']===201?$pa:$pb)['body']['replayed']??null)===false),'codes '.implode(',',$pc),['one'=>$pa,'two'=>$pb]);
 $t->checkModule('replay after full payment is still a replay',$a,$app,'POST',
     $base.'/invoices/'.$rkId.'/allocations',$allocB+['operationKey'=>$keyB],200,
     static fn(array $v):bool=>($v['replayed']??null)===true&&($v['status']??null)==='paid');
