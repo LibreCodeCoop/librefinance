@@ -6342,30 +6342,6 @@
                     }
                 }
             },
-            "InvoiceCancellation": {
-                "type": "object",
-                "required": [
-                    "reason",
-                    "cancelledBy",
-                    "cancelledAt",
-                    "fiscalCancellation"
-                ],
-                "properties": {
-                    "reason": {
-                        "type": "string"
-                    },
-                    "cancelledBy": {
-                        "type": "string"
-                    },
-                    "cancelledAt": {
-                        "type": "integer",
-                        "format": "int64"
-                    },
-                    "fiscalCancellation": {
-                        "type": "boolean"
-                    }
-                }
-            },
             "InvoiceCancelled": {
                 "type": "object",
                 "required": [
@@ -6507,12 +6483,29 @@
                         "nullable": true
                     },
                     "cancellation": {
+                        "type": "object",
                         "nullable": true,
-                        "allOf": [
-                            {
-                                "$ref": "#/components/schemas/InvoiceCancellation"
+                        "required": [
+                            "reason",
+                            "cancelledBy",
+                            "cancelledAt",
+                            "fiscalCancellation"
+                        ],
+                        "properties": {
+                            "reason": {
+                                "type": "string"
+                            },
+                            "cancelledBy": {
+                                "type": "string"
+                            },
+                            "cancelledAt": {
+                                "type": "integer",
+                                "format": "int64"
+                            },
+                            "fiscalCancellation": {
+                                "type": "boolean"
                             }
-                        ]
+                        }
                     }
                 }
             },

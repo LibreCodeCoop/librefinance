@@ -1686,6 +1686,19 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     const { $ref, ...siblings } = schema
     return resolve({ ...target, ...siblings })
   }
+  // InvoiceDetail.cancellation is null for draft and issued documents: it must be a
+  // directly typed nullable object, not a nullable allOf wrapper.
+  {
+    const showRoute = routes.find(route => route.route === 'librefinance.invoice.show')
+    const detail = resolve(operations.get(keyOf(showRoute)).responses['200'].content['application/json'].schema)
+    const cancellation = resolve(detail.properties.cancellation)
+    assert.equal(cancellation.type, 'object', 'invoice detail cancellation is a typed object')
+    assert.equal(cancellation.nullable, true, 'invoice detail cancellation accepts null')
+    assert(!cancellation.allOf, 'invoice detail cancellation is not a nullable allOf wrapper')
+    for (const field of ['reason', 'cancelledBy', 'cancelledAt', 'fiscalCancellation']) {
+      assert(cancellation.properties[field], 'invoice detail cancellation ' + field)
+    }
+  }
   const accepts = (raw, value) => {
     const schema = resolve(raw)
     // OpenAPI 3.0.3 semantics: null is accepted only when `nullable: true` is set

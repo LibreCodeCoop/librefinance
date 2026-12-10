@@ -31,7 +31,7 @@ valida o contrato.
 O cancelamento comercial de um documento emitido e não pago (#374) é a operação
 tipada `InvoiceController::cancel` (`POST /api/spaces/{spaceId}/invoices/{invoiceId}/cancel`),
 com o tipo `LibreFinanceInvoiceCancelled` (resposta 200) e o campo `cancellation`
-do tipo `LibreFinanceInvoiceCancellation` em `LibreFinanceInvoiceDetail`, ambos em
+de `LibreFinanceInvoiceDetail` (objeto tipado anulável, sem envoltório `allOf`), ambos em
 `lib/ResponseDefinitions.php`. `expectedVersion` e `reason` são obrigatórios; os erros
 401, 403, 404, 409 e 422 estão no PHPDoc. A rota consta em `tests/ci/routes-expected.json`.
 Os três arquivos oficiais são regenerados apenas pelo nextcloud/openapi-extractor;

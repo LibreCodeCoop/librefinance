@@ -634,8 +634,9 @@ async function confirmCancel() {
     if(cancelTarget.value===target)closeCancel()
     success.value=t('librefinance', 'Document cancelled commercially. The linked obligation was cancelled; no refund, reversal or fiscal cancellation was created.')
     release()
+    const detailMark=detailVersion
     await load()
-    if(inSpace()&&!cancelTarget.value&&!chosen.value)await showInvoice(target.id)
+    if(inSpace()&&detailMark===detailVersion&&!cancelTarget.value&&!chosen.value)await showInvoice(target.id)
   }catch(e){
     if(inSpace()&&cancelTarget.value===target){
       const code=cancelCode(e)

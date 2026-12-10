@@ -888,7 +888,10 @@ $cxIssue = static function (string $suffix, string $kind, int $minor) use ($t, $
 $cxKeep = $cxIssue('KEEP', 'invoice', 2500);
 $cxDrop = $cxIssue('DROP', 'invoice', 9000);
 $cxBill = $cxIssue('BILL', 'bill', 1100);
-$cxAgeing = $cxBase . '/ageing-report/detail?direction=receivable&asOf=2026-12-31&currency=BRL&limit=50';
+// Cancellations are audited at the real current time, so the exclusion checks use a cutoff
+// that is never before that moment (the fixed 2026-11-25 cutoff below stays historical).
+$cxCutoff = max('2026-12-31', gmdate('Y-m-d'));
+$cxAgeing = $cxBase . '/ageing-report/detail?direction=receivable&asOf=' . $cxCutoff . '&currency=BRL&limit=50';
 $t->checkModule('ageing lists both open receivables before cancellation', $a, $app, 'GET', $cxAgeing, null, 200,
     static fn(array $v): bool => count($v['items']) === 2
         && array_sum(array_column($v['items'], 'outstandingMinor')) === 11500);
@@ -899,7 +902,7 @@ $t->checkModule('ageing detail excludes the verified cancelled receivable', $a, 
     static fn(array $v): bool => count($v['items']) === 1 && $v['items'][0]['linkedInvoiceId'] === $cxKeep
         && $v['items'][0]['outstandingMinor'] === 2500);
 $t->checkModule('ageing summary excludes it from open balances and counts', $a, $app, 'GET',
-    $cxBase . '/ageing-report?direction=receivable&asOf=2026-12-31&currency=BRL', null, 200,
+    $cxBase . '/ageing-report?direction=receivable&asOf=' . $cxCutoff . '&currency=BRL', null, 200,
     static fn(array $v): bool => count($v['currencies']) === 1 && $v['currencies'][0]['obligationCount'] === 1
         && $v['currencies'][0]['outstandingMinor'] === '2500'
         && $v['currencies'][0]['evidenceUnavailable']['count'] === 0);
@@ -917,7 +920,7 @@ $t->checkModule('ageing summary before the cancellation date keeps the cancelled
 $t->checkModule('operator cancels the unpaid payable document', $a, 'librefinance_invoicing', 'POST',
     $cxBase . '/invoices/' . $cxBill . '/cancel', ['expectedVersion' => 1, 'reason' => 'Supplier error'], 200);
 $t->checkModule('ageing payables exclude the cancelled bill obligation', $a, $app, 'GET',
-    $cxBase . '/ageing-report?direction=payable&asOf=2026-12-31&currency=BRL', null, 200,
+    $cxBase . '/ageing-report?direction=payable&asOf=' . $cxCutoff . '&currency=BRL', null, 200,
     static fn(array $v): bool => ($v['currencies'] ?? []) === []
         || ($v['currencies'][0]['obligationCount'] === 0 && $v['currencies'][0]['outstandingMinor'] === '0'));
 $t->checkModule('cancelled obligations remain visible in the cancelled worklist with their document', $a, $app,

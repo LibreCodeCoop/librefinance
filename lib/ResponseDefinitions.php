@@ -2152,14 +2152,7 @@ namespace OCA\LibreFinance;
  *     lines: list<LibreFinanceInvoiceLine>,
  *     allocations: list<LibreFinanceInvoiceAllocation>,
  *     obligationId: ?int,
- *     cancellation: ?LibreFinanceInvoiceCancellation,
- * }
- *
- * @psalm-type LibreFinanceInvoiceCancellation = array{
- *     reason: string,
- *     cancelledBy: string,
- *     cancelledAt: int,
- *     fiscalCancellation: bool,
+ *     cancellation: ?array{reason: string, cancelledBy: string, cancelledAt: int, fiscalCancellation: bool},
  * }
  *
  * @psalm-type LibreFinanceInvoiceCancelled = array{
