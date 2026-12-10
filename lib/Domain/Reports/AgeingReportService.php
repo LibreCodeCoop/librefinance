@@ -138,6 +138,7 @@ final class AgeingReportService {
         $sums = $this->settled($scope['spaceId'], $ids, $scope['asOf']);
         $current = $this->currentPaid($scope['spaceId'], $ids);
         $links = $this->links($scope['spaceId'], $ids);
+        $verifiedCancelled = $this->verifiedCancelledInvoices($scope['spaceId'], array_values($links));
         $out = [];
         foreach ($rows as $row) {
             $id = (int)$row['id'];
@@ -149,6 +150,15 @@ final class AgeingReportService {
             // The immutable settlement rows must add up to the stored paid
             // amount, both as first read and when re-read after the sums;
             // otherwise some payment has no dated evidence or changed meanwhile.
+            // A commercially cancelled document (issue #374) is verified by
+            // three independent facts: the obligation is cancelled and unpaid
+            // with no settlement, its linked document is cancelled, and that
+            // cancellation has its audit row. Such an obligation is not a
+            // receivable/payable and is excluded rather than reported.
+            if ($row['status'] === 'cancelled' && $totalSettled === 0 && (int)$row['paid_minor'] === 0
+                && ($current[$id] ?? null) === 0 && isset($links[$id], $verifiedCancelled[$links[$id]])) {
+                continue;
+            }
             if ($row['status'] === 'cancelled') {
                 $evidence = 'evidence_unavailable';
                 $reason = 'cancelled_without_effective_date';
@@ -258,6 +268,38 @@ final class AgeingReportService {
             $links[(int)$link['obligation_id']] = (int)$link['invoice_id'];
         }
         return $links;
+    }
+
+    /**
+     * Documents whose status is cancelled AND that carry an invoice.cancelled
+     * audit row. Returns the verified document ids as keys.
+     *
+     * @param list<int> $invoiceIds
+     * @return array<int,true>
+     */
+    private function verifiedCancelledInvoices(int $spaceId, array $invoiceIds): array {
+        if ($invoiceIds === []) {
+            return [];
+        }
+        $q = $this->db->getQueryBuilder();
+        $q->select('i.id')->from('lfi_invoices', 'i')
+            ->where($q->expr()->eq('i.space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->in('i.id', $q->createNamedParameter($invoiceIds, IQueryBuilder::PARAM_INT_ARRAY)))
+            ->andWhere($q->expr()->eq('i.status', $q->createNamedParameter('cancelled')));
+        $cancelled = array_map('intval', $q->executeQuery()->fetchFirstColumn());
+        if ($cancelled === []) {
+            return [];
+        }
+        $a = $this->db->getQueryBuilder();
+        $a->select('invoice_id')->from('lfi_audit')
+            ->where($a->expr()->eq('space_id', $a->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($a->expr()->in('invoice_id', $a->createNamedParameter($cancelled, IQueryBuilder::PARAM_INT_ARRAY)))
+            ->andWhere($a->expr()->eq('action', $a->createNamedParameter('invoice.cancelled')));
+        $verified = [];
+        foreach ($a->executeQuery()->fetchFirstColumn() as $invoiceId) {
+            $verified[(int)$invoiceId] = true;
+        }
+        return $verified;
     }
 
     /**

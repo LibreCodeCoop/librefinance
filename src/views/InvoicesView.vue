@@ -21,7 +21,7 @@ import CustomFieldsPanel from '../components/CustomFieldsPanel.vue'
 import LfDateField from '../components/LfDateField.vue'
 import CashPaymentDialog from '../components/CashPaymentDialog.vue'
 import InvoiceDuplicateCandidates from '../components/InvoiceDuplicateCandidates.vue'
-import { financeApi, financeError } from '../services/api.js'
+import { cancelInvoice, financeApi, financeError } from '../services/api.js'
 import { ledgerLocale } from '../money.js'
 import { formatLedgerDate } from '../date.js'
 const taxRatePlaceholder = new Intl.NumberFormat(ledgerLocale(), { minimumFractionDigits: 2 }).format(0)
@@ -51,6 +51,7 @@ function commercialStatus(status, kind = chosen.value?.kind || creationKind.valu
     partially_paid: purchase?t('librefinance', 'Partial payment'):t('librefinance', 'Partial receipt'),
     paid: t('librefinance', 'Paid'),
     removed: t('librefinance', 'Removed'),
+    cancelled: t('librefinance', 'Cancelled (commercial)'),
   })[status] || status
 }
 const canReadObligations=computed(()=>w.modulesLoadedFor.value===Number(w.activeId.value)
@@ -67,6 +68,7 @@ const invoiceStatuses=[
   {value:'issued',label:t('librefinance', 'Confirmed sale')+' / '+t('librefinance', 'Confirmed purchase')},
   {value:'partially_paid',label:t('librefinance', 'Partial')},
   {value:'paid',label:t('librefinance', 'Paid')},
+  {value:'cancelled',label:t('librefinance', 'Cancelled (commercial)')},
 ]
 const issueFromDraft=ref('')
 const issueThroughDraft=ref('')
@@ -134,6 +136,7 @@ async function onCashPaid(result) {
   if(target)await showInvoice(target.id)
 }
 const chosenObligationId=ref(null)
+const chosenCancellation=ref(null)
 const chosenLines=ref([])
 const allocated=ref(false)
 const form=ref({
@@ -204,6 +207,7 @@ function closeDetails(open) {
   detailLoading.value=false
   chosen.value=null
   chosenObligationId.value=null
+  chosenCancellation.value=null
   chosenLines.value=[]
   allocated.value=false
 }
@@ -352,6 +356,7 @@ async function showInvoice(id, refresh=false) {
       chosen.value=response.invoice
       chosenObligationId.value=response.obligationId
       chosenLines.value=response.lines||[]
+      chosenCancellation.value=response.cancellation||null
       allocation.value={bankAccountId:0,journalId:0,
         amount:w.amountInput(Number(response.invoice.remaining_minor
           ??(Number(response.invoice.total_minor)-Number(response.invoice.paid_minor))), response.invoice)}
@@ -581,6 +586,75 @@ async function confirmRemove() {
     }
   }
   finally{release()}
+}
+// Commercial cancellation of an issued unpaid document. The server decides
+// eligibility; the client carries only the revision it displayed and the reason.
+const CANCEL_CODES = ['invoice_concurrent_change', 'invoice_not_cancellable', 'invoice_has_dependents',
+  'invoice_obligation_unlinked', 'invoice_obligation_mismatch', 'invalid_cancellation_reason',
+  'invalid_expected_version', 'permission_denied']
+const cancelErrorMessages = () => ({
+  invoice_concurrent_change: t('librefinance', 'This document changed since you opened it. Reload the latest version before cancelling.'),
+  invoice_not_cancellable: t('librefinance', 'Only confirmed documents without payments can be cancelled.'),
+  invoice_has_dependents: t('librefinance', 'This document has payments, allocations or historical paid evidence and cannot be cancelled.'),
+  invoice_obligation_unlinked: t('librefinance', 'The linked obligation is missing, so this document cannot be cancelled.'),
+  invoice_obligation_mismatch: t('librefinance', 'The linked obligation is no longer open and unpaid, so this document cannot be cancelled.'),
+  invalid_cancellation_reason: t('librefinance', 'Enter a cancellation reason of up to 500 characters.'),
+  invalid_expected_version: t('librefinance', 'Reload the document before cancelling it.'),
+  permission_denied: t('librefinance', 'You are not allowed to cancel documents in this workspace.'),
+})
+function cancelCode(e) {
+  const code = e?.response?.data?.error
+  return CANCEL_CODES.includes(code) ? code : financeError(e)
+}
+const cancelTarget=ref(null)
+const cancelReason=ref('')
+const cancelError=ref('')
+const cancelStale=ref(false)
+function beginCancel() {
+  if(busy.value||detailLoading.value||!chosen.value||chosen.value.status!=='issued'||!chosenObligationId.value)return
+  cancelTarget.value={id:chosen.value.id,kind:chosen.value.kind,number:chosen.value.number,
+    version:Number(chosen.value.version)}
+  cancelReason.value='';cancelError.value='';cancelStale.value=false
+  closeDetails(false)
+}
+function closeCancel() {
+  cancelTarget.value=null;cancelReason.value='';cancelError.value='';cancelStale.value=false
+}
+async function confirmCancel() {
+  if(busy.value||!cancelTarget.value)return
+  const reason=cancelReason.value.trim()
+  if(!reason||reason.length>500){cancelError.value=cancelErrorMessages().invalid_cancellation_reason;return}
+  const target=cancelTarget.value
+  const requestSpace=activeId.value
+  const inSpace=()=>String(requestSpace)===String(activeId.value)
+  const release=acquireBusy();cancelError.value='';cancelStale.value=false;success.value='';error.value=''
+  try{
+    await cancelInvoice(requestSpace,target.id,target.version,reason)
+    if(!inSpace())return
+    if(cancelTarget.value===target)closeCancel()
+    success.value=t('librefinance', 'Document cancelled commercially. The linked obligation was cancelled; no refund, reversal or fiscal cancellation was created.')
+    release()
+    await load()
+    if(inSpace()&&!cancelTarget.value&&!chosen.value)await showInvoice(target.id)
+  }catch(e){
+    if(inSpace()&&cancelTarget.value===target){
+      const code=cancelCode(e)
+      cancelError.value=cancelErrorMessages()[code]||code
+      cancelStale.value=['invoice_concurrent_change','invoice_not_cancellable'].includes(code)
+    }
+  }
+  finally{release()}
+}
+// Stale cancellation: drop the confirmation and show the latest details; a new confirmation is required.
+async function reloadCancelled() {
+  if(!cancelTarget.value||busy.value)return
+  const id=cancelTarget.value.id
+  const requestSpace=activeId.value
+  closeCancel()
+  const detailMark=detailVersion
+  await load()
+  if(String(requestSpace)!==String(activeId.value)||detailMark!==detailVersion)return
+  await showInvoice(id)
 }
 // Stale removal: drop the stale confirmation and show the latest details; removal needs a fresh confirmation.
 async function reloadRemoved() {
@@ -931,6 +1005,12 @@ function openLinkedObligation() {
         <NcNoteCard v-else-if="!['draft','removed'].includes(chosen.status)" type="warning">
           {{ t('librefinance', 'Historical invoice without a reconciled obligation. Payment associations require explicit reconciliation before continuing.') }}
         </NcNoteCard>
+        <NcNoteCard v-if="chosen.status==='cancelled'" type="info" data-testid="invoice-cancelled-note">
+          {{ t('librefinance', 'Commercially cancelled. This is not a fiscal cancellation: nothing was refunded, reversed, posted or transmitted.') }}
+          <template v-if="chosenCancellation?.reason">
+            {{ t('librefinance', 'Reason: {reason}', { reason: chosenCancellation.reason }, { escape: false, sanitize: false }) }}
+          </template>
+        </NcNoteCard>
         <dl class="lf-muted" data-testid="invoice-detail-draft">
           <dt>{{ t('librefinance', 'Contact') }}</dt>
           <dd>{{chosenContactLabel}}</dd>
@@ -1004,10 +1084,31 @@ function openLinkedObligation() {
             </div>
           </form>
         </template>
+        <NcButton v-if="manager&&chosenObligationId&&chosen.status==='issued'" variant="error"
+          data-testid="invoice-cancel-open" :disabled="busy || detailLoading" @click="beginCancel">
+          {{ isPurchase ? t('librefinance', 'Cancel purchase') : t('librefinance', 'Cancel sale') }}
+        </NcButton>
         <NcButton variant="tertiary" @click="closeDetails(false)">
           {{ t('librefinance', 'Close details') }}
         </NcButton>
       </div>
+    </NcDialog>
+    <NcDialog v-if="cancelTarget" size="normal" content-classes="lf-finance-dialog-content"
+      :open="true" :name="cancelTarget.kind==='bill'?t('librefinance', 'Cancel purchase'):t('librefinance', 'Cancel sale')"
+      @update:open="!$event&&closeCancel()">
+      <form class="lf-dialog-form" data-testid="invoice-cancel-dialog" @submit.prevent="confirmCancel">
+        <NcNoteCard v-if="cancelError" type="error" role="alert">{{cancelError}}</NcNoteCard>
+        <p>{{ t('librefinance', 'Cancel document {number} and its linked obligation? This is a commercial cancellation only: no refund, reversal, journal entry or fiscal cancellation is created, and the document stays on record. It cannot be undone.', { number: cancelTarget.number }, { escape: false, sanitize: false }) }}</p>
+        <NcTextField v-model="cancelReason" :label="t('librefinance', 'Cancellation reason')" required maxlength="500" />
+        <div class="lf-form-actions">
+          <NcButton variant="tertiary" @click="closeCancel">{{ t('librefinance', 'Keep document') }}</NcButton>
+          <NcButton v-if="cancelStale" variant="secondary" :disabled="busy" @click="reloadCancelled">
+            {{ t('librefinance', 'Reload latest version') }}
+          </NcButton>
+          <NcButton variant="error" type="submit" data-testid="invoice-cancel-confirm"
+            :disabled="busy||cancelStale||!cancelReason.trim()">{{ t('librefinance', 'Confirm cancellation') }}</NcButton>
+        </div>
+      </form>
     </NcDialog>
   </div>
 </template>

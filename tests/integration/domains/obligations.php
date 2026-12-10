@@ -726,4 +726,78 @@ $t->checkModule('generated titles have no settlement', $a, $app, 'GET',
     $recBase . '/obligations/' . (int)$recTitles($leapId)[0]['id'] . '/settlements', null, 200,
     static fn(array $v): bool => ($v['settlements'] ?? null) === []);
 
+// Commercial cancellation (issue #374): the linked obligation is excluded from open
+// balances and ageing only when the cancellation is verified; no allocation or
+// settlement can reach it; a standalone cancellation keeps its existing behavior.
+$cxSpace = $t->check('create commercial cancellation space', $a, 'POST', '/spaces',
+    ['name' => 'Synthetic commercial cancellation', 'kind' => 'organization', 'currency' => 'BRL'], 201);
+$cxBase = '/spaces/' . (int)$cxSpace['id'];
+$cxContact = $t->check('create commercial cancellation contact', $a, 'POST', $cxBase . '/contacts',
+    ['name' => 'Synthetic cancellation client', 'kind' => 'both'], 201);
+$cxIssue = static function (string $suffix, string $kind, int $minor) use ($t, $a, $cxBase, $cxContact, $token): int {
+    $draft = $t->checkModule('create cancellable ' . $suffix, $a, 'librefinance_invoicing', 'POST',
+        $cxBase . '/invoices', ['number' => 'OB-CX-' . $suffix . '-' . $token, 'kind' => $kind,
+            'contactId' => (int)$cxContact['id'], 'issueOn' => '2026-11-20', 'dueOn' => '2026-12-20',
+            'country' => 'GB', 'lines' => [['description' => 'Synthetic line', 'quantity' => 1,
+                'unitPriceMinor' => $minor, 'taxRuleId' => null]]], 201);
+    $t->checkModule('issue cancellable ' . $suffix, $a, 'librefinance_invoicing', 'POST',
+        $cxBase . '/invoices/' . (int)$draft['id'] . '/issue', ['expectedVersion' => 0], 200);
+    return (int)$draft['id'];
+};
+$cxKeep = $cxIssue('KEEP', 'invoice', 2500);
+$cxDrop = $cxIssue('DROP', 'invoice', 9000);
+$cxBill = $cxIssue('BILL', 'bill', 1100);
+$cxAgeing = $cxBase . '/ageing-report/detail?direction=receivable&asOf=2026-12-31&currency=BRL&limit=50';
+$t->checkModule('ageing lists both open receivables before cancellation', $a, $app, 'GET', $cxAgeing, null, 200,
+    static fn(array $v): bool => count($v['items']) === 2
+        && array_sum(array_column($v['items'], 'outstandingMinor')) === 11500);
+$t->checkModule('operator cancels the unpaid receivable document', $a, 'librefinance_invoicing', 'POST',
+    $cxBase . '/invoices/' . $cxDrop . '/cancel', ['expectedVersion' => 1, 'reason' => 'Duplicate order'], 200,
+    static fn(array $v): bool => ($v['status'] ?? null) === 'cancelled' && ($v['obligationStatus'] ?? null) === 'cancelled');
+$t->checkModule('ageing detail excludes the verified cancelled receivable', $a, $app, 'GET', $cxAgeing, null, 200,
+    static fn(array $v): bool => count($v['items']) === 1 && $v['items'][0]['linkedInvoiceId'] === $cxKeep
+        && $v['items'][0]['outstandingMinor'] === 2500);
+$t->checkModule('ageing summary excludes it from open balances and counts', $a, $app, 'GET',
+    $cxBase . '/ageing-report?direction=receivable&asOf=2026-12-31&currency=BRL', null, 200,
+    static fn(array $v): bool => count($v['currencies']) === 1 && $v['currencies'][0]['obligationCount'] === 1
+        && $v['currencies'][0]['outstandingMinor'] === '2500'
+        && $v['currencies'][0]['evidenceUnavailable']['count'] === 0);
+$t->checkModule('operator cancels the unpaid payable document', $a, 'librefinance_invoicing', 'POST',
+    $cxBase . '/invoices/' . $cxBill . '/cancel', ['expectedVersion' => 1, 'reason' => 'Supplier error'], 200);
+$t->checkModule('ageing payables exclude the cancelled bill obligation', $a, $app, 'GET',
+    $cxBase . '/ageing-report?direction=payable&asOf=2026-12-31&currency=BRL', null, 200,
+    static fn(array $v): bool => ($v['currencies'] ?? []) === []
+        || ($v['currencies'][0]['obligationCount'] === 0 && $v['currencies'][0]['outstandingMinor'] === '0'));
+$t->checkModule('cancelled obligations remain visible in the cancelled worklist with their document', $a, $app,
+    'GET', $cxBase . '/obligations?status=cancelled', null, 200,
+    static fn(array $v): bool => count($v['obligations']) === 2
+        && count(array_filter($v['obligations'], static fn(array $row): bool =>
+            $row['status'] === 'cancelled' && $row['paid_minor'] === 0 && is_int($row['linkedInvoiceId']))) === 2);
+$t->checkModule('open worklist keeps only the uncancelled receivable', $a, $app, 'GET',
+    $cxBase . '/obligations?status=open', null, 200,
+    static fn(array $v): bool => count($v['obligations']) === 1
+        && $v['obligations'][0]['linkedInvoiceId'] === $cxKeep);
+$cxDropObligation = 0;
+foreach ($t->requestModule($a, $app, 'GET', $cxBase . '/obligations?status=cancelled', null)['body']['obligations'] as $row) {
+    if ($row['linkedInvoiceId'] === $cxDrop) {
+        $cxDropObligation = (int)$row['id'];
+    }
+}
+$t->checkModule('a cancelled document obligation cannot be settled administratively', $a, $app, 'POST',
+    $cxBase . '/obligations/' . $cxDropObligation . '/settlements',
+    ['amountMinor' => 9000, 'paidOn' => '2026-11-21', 'operationKey' => 'cx-ob-' . $token . '-01'], 409);
+$t->checkModule('a cancelled document obligation cannot be cancelled again through the standalone route', $a, $app,
+    'POST', $cxBase . '/obligations/' . $cxDropObligation . '/cancel', [], 409);
+$cxStandalone = $t->checkModule('standalone obligation is still cancellable', $a, $app, 'POST', $cxBase . '/obligations',
+    ['kind' => 'receivable', 'description' => 'Synthetic standalone', 'reference' => 'CX-SA-' . $token,
+        'amountMinor' => 700, 'issuedOn' => '2026-11-20', 'dueOn' => '2026-12-20'], 201);
+$t->checkModule('standalone cancellation keeps its unchanged behavior', $a, $app, 'POST',
+    $cxBase . '/obligations/' . (int)$cxStandalone['id'] . '/cancel', [], 200,
+    static fn(array $v): bool => ($v['status'] ?? null) === 'cancelled');
+$t->checkModule('a standalone cancelled title is still reported as unavailable evidence, not verified', $a, $app,
+    'GET', $cxAgeing, null, 200,
+    static fn(array $v): bool => count(array_filter($v['items'], static fn(array $i): bool =>
+        $i['id'] === (int)$cxStandalone['id'] && $i['state'] === 'evidence_unavailable'
+        && $i['unavailableReason'] === 'cancelled_without_effective_date')) === 1);
+
 $t->finish();

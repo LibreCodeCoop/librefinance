@@ -20,6 +20,7 @@ use OCP\IRequest;
  *
  * @psalm-import-type LibreFinanceInvoiceDraftUpdated from ResponseDefinitions
  * @psalm-import-type LibreFinanceInvoiceDraftRemoved from ResponseDefinitions
+ * @psalm-import-type LibreFinanceInvoiceCancelled from ResponseDefinitions
  * @psalm-import-type LibreFinanceCustomFieldValues from ResponseDefinitions
  * @psalm-import-type LibreFinanceInvoiceLineInput from ResponseDefinitions
  * @psalm-import-type LibreFinanceInvoiceList from ResponseDefinitions
@@ -42,7 +43,7 @@ final class InvoiceController extends Controller {
      * @param int $spaceId Workspace identifier
      * @param int $afterId Cursor: only documents with a greater identifier
      * @param string $kind Optional kind filter: invoice or bill; empty for all
-     * @param string $status Optional status filter: draft, issued, partially_paid, paid or attention; empty for all
+     * @param string $status Optional status filter: draft, issued, partially_paid, paid, cancelled or attention; empty for all
      * @param string $issueFrom Optional inclusive first issue date (YYYY-MM-DD)
      * @param string $issueThrough Optional inclusive last issue date (YYYY-MM-DD)
      * @return JSONResponse<Http::STATUS_OK, LibreFinanceInvoiceList, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
@@ -230,6 +231,29 @@ final class InvoiceController extends Controller {
         return $this->respond(fn()=>$this->service->issue($spaceId,$invoiceId,$this->rawExpectedVersion(true)));
     }
     /**
+     * Cancel an issued, unpaid document and its linked obligation with an audited reason (commercial cancellation only; no ledger posting, refund, reversal, deletion or fiscal transmission)
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $invoiceId Issued document identifier
+     * @param int $expectedVersion Document revision the operator reviewed (required; validated from the raw request)
+     * @param string $reason Cancellation reason, 1 to 500 characters without control characters
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceInvoiceCancelled, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Document and obligation cancelled
+     * 401: Authentication required
+     * 403: Capability invoice.manage denied or module disabled
+     * 404: Workspace or document not found
+     * 409: invoice_concurrent_change for a stale revision; invoice_not_cancellable when the document is not an issued unpaid document; invoice_has_dependents when an allocation, settlement, journal claim or historical paid evidence exists; invoice_obligation_unlinked or invoice_obligation_mismatch when the linked obligation is not open and unpaid
+     * 422: Invalid expectedVersion or cancellation reason
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/invoices/{invoiceId}/cancel')]
+    public function cancel(int $spaceId,int $invoiceId,?int $expectedVersion=null,string $reason=''):JSONResponse {
+        return $this->respond(fn()=>$this->service->cancel($spaceId,$invoiceId,
+            (int)$this->rawExpectedVersion(false),$reason));
+    }
+    /**
      * Nextcloud casts scalar int parameters with settype(), turning malformed
      * input into 0. Validate the raw request value so only a decimal integer
      * (0 included) is ever treated as a revision.
@@ -344,6 +368,7 @@ final class InvoiceController extends Controller {
                 'invoice_obligation_unlinked', 'invoice_obligation_mismatch',
                 'invoice_already_linked','origin_identity_conflict',
                 'invoice_has_dependents','invoice_dependency_unknown',
+                'invoice_not_cancellable',
                 'fiscal_period_closed' => 409,
                 'authentication_required'=>401,
                 default=>422,
