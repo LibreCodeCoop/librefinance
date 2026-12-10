@@ -560,8 +560,9 @@ namespace OCA\LibreFinance;
  *         account: LibreFinanceImportCoverageKind,
  *         item: LibreFinanceImportCoverageKind,
  *         taxRule: LibreFinanceImportCoverageKind,
+ *         bill: LibreFinanceImportCoverageKind,
  *     },
- *     unsupportedSourceFields: array{item: list<string>, taxRule: list<string>},
+ *     unsupportedSourceFields: array{item: list<string>, taxRule: list<string>, bill: list<string>},
  *     sourceInventoryVerified: bool,
  *     completeSourceMigration: bool,
  *     note: string,
@@ -631,6 +632,7 @@ namespace OCA\LibreFinance;
  *     disposition: string|null,
  *     reasons: list<string>,
  *     preserveOnly: list<string>,
+ *     unmappedFields?: list<string>,
  * }
  *
  * @psalm-type LibreFinanceImportMappingPlan = array{
@@ -693,6 +695,7 @@ namespace OCA\LibreFinance;
  *         account: LibreFinanceImportCoverageKind,
  *         item: LibreFinanceImportCoverageKind,
  *         taxRule: LibreFinanceImportCoverageKind,
+ *         bill: LibreFinanceImportCoverageKind,
  *     },
  *     items: list<LibreFinanceImportReportItem>,
  *     nextAfterId: int|null,
@@ -1960,6 +1963,8 @@ namespace OCA\LibreFinance;
  *     issued_at: LibreFinanceNullableInvoiceTimestamp|string,
  *     custom_fields: LibreFinanceCustomFieldValues,
  *     origin: array{status: string, identities: list<LibreFinanceOriginIdentity>},
+ *     historical_paid_minor?: int,
+ *     remaining_minor?: int,
  * }
  *
  * @psalm-type LibreFinanceInvoiceLine = array{

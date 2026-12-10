@@ -46,6 +46,7 @@ const kindLabels = {
   account: t('librefinance', 'Account'),
   contact: t('librefinance', 'Contact'),
   category: t('librefinance', 'Category'),
+  bill: t('librefinance', 'Purchase bill'),
 }
 const step = ref('catalog')
 const selected = computed(() => kinds.find(item => item.id === step.value))
@@ -312,7 +313,10 @@ function countLabel(value) {
   return t('librefinance', 'Observed: {count}', { count: value }, { escape: false, sanitize: false })
 }
 const planConflicts = computed(() => (plan.value?.records || [])
-  .filter(row => row.state === 'conflict' || row.state === 'missing_relation'))
+  .filter(row => row.state === 'conflict' || row.state === 'missing_relation'
+    // A bill with missing, unknown, paid or contradictory status evidence is reviewed, never settled.
+    || (row.kind === 'bill' && row.state === 'unavailable')))
+const planHasBills = computed(() => (plan.value?.records || []).some(row => row.kind === 'bill'))
 const isInventory = computed(() => step.value === 'inventory')
 const rows = computed(() => isInventory.value
   ? preview.value?.resources || []
@@ -610,6 +614,7 @@ async function previewProvider() {
             <span class="lf-code"> {{row.sourceId}}</span> — <span>{{row.state}}</span>
             <span v-if="row.reasons?.length"> ({{ row.reasons.join(', ') }})</span>
             <span v-if="row.preserveOnly?.length"> {{ t('librefinance', 'Preserved only, not applied: {fields}', { fields: row.preserveOnly.join(', ') }, { escape: false, sanitize: false }) }}</span>
+            <span v-if="row.unmappedFields?.length"> {{ t('librefinance', 'Unmapped source fields, not imported: {fields}', { fields: row.unmappedFields.join(', ') }, { escape: false, sanitize: false }) }}</span>
           </li>
         </ul>
         <NcNoteCard v-if="plan.unavailableResources?.length" type="info">
@@ -624,6 +629,9 @@ async function previewProvider() {
         {{ t('librefinance', 'Matching counts do not demonstrate equality of amounts, accounting links, fiscal issuance or complete historical coverage.') }}
       </NcNoteCard>
       <template v-else-if="readyForStep">
+        <NcNoteCard v-if="planHasBills" type="info">
+          {{ t('librefinance', 'Purchase bills are created as commercial documents with a payable only for the evidenced outstanding amount. No payment, settlement, journal entry or fiscal document is created, and paid or unknown statuses stay in review.') }}
+        </NcNoteCard>
         <NcCheckboxRadioSwitch v-model="confirmed" type="checkbox" :disabled="busy">
           {{ t('librefinance', 'I confirm the destination company and authorize only the records validated in this preview, leaving journal entries and reconciliations pending.') }}
         </NcCheckboxRadioSwitch>

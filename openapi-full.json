@@ -4429,7 +4429,8 @@
                             "category",
                             "account",
                             "item",
-                            "taxRule"
+                            "taxRule",
+                            "bill"
                         ],
                         "properties": {
                             "company": {
@@ -4449,6 +4450,9 @@
                             },
                             "taxRule": {
                                 "$ref": "#/components/schemas/ImportCoverageKind"
+                            },
+                            "bill": {
+                                "$ref": "#/components/schemas/ImportCoverageKind"
                             }
                         }
                     },
@@ -4456,7 +4460,8 @@
                         "type": "object",
                         "required": [
                             "item",
-                            "taxRule"
+                            "taxRule",
+                            "bill"
                         ],
                         "properties": {
                             "item": {
@@ -4466,6 +4471,12 @@
                                 }
                             },
                             "taxRule": {
+                                "type": "array",
+                                "items": {
+                                    "type": "string"
+                                }
+                            },
+                            "bill": {
                                 "type": "array",
                                 "items": {
                                     "type": "string"
@@ -4724,6 +4735,12 @@
                         "items": {
                             "type": "string"
                         }
+                    },
+                    "unmappedFields": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
                     }
                 }
             },
@@ -4859,7 +4876,8 @@
                             "category",
                             "account",
                             "item",
-                            "taxRule"
+                            "taxRule",
+                            "bill"
                         ],
                         "properties": {
                             "company": {
@@ -4878,6 +4896,9 @@
                                 "$ref": "#/components/schemas/ImportCoverageKind"
                             },
                             "taxRule": {
+                                "$ref": "#/components/schemas/ImportCoverageKind"
+                            },
+                            "bill": {
                                 "$ref": "#/components/schemas/ImportCoverageKind"
                             }
                         }
@@ -6278,6 +6299,14 @@
                                 }
                             }
                         }
+                    },
+                    "historical_paid_minor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "remaining_minor": {
+                        "type": "integer",
+                        "format": "int64"
                     }
                 }
             },

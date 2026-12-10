@@ -133,4 +133,77 @@ final class ImportServiceTest extends TestCase {
         self::assertCount(2, $rows);
         self::assertNull($rows[1]['validThrough']);
     }
+
+    /** @return array<string,mixed> */
+    private static function bill(array $over = []): array {
+        return [...[
+            'sourceId' => 'bill-1', 'number' => ' hb-1 ', 'supplierSourceId' => 'supplier-1',
+            'issueOn' => '2024-03-10', 'dueOn' => '2024-04-10', 'reference' => ' PO-1 ',
+            'currency' => 'brl', 'currencyScale' => 2, 'status' => ' Partial ',
+            'totalMinor' => 11000, 'subtotalMinor' => 10000, 'taxMinor' => 1000,
+            'paidMinor' => 4000, 'country' => 'br', 'region' => null,
+            'unmappedFields' => ['notes', 'attachments', 'notes'],
+            'lines' => [['sourceId' => 'l1', 'description' => ' Synthetic goods ',
+                'quantity' => 2, 'unitPriceMinor' => 5000, 'discountMinor' => 0,
+                'taxRuleSourceIds' => ['vat-1', 'vat-1']]],
+        ], ...$over];
+    }
+
+    public function testBillKeepsExactAmountsStatusEvidenceAndUnmappedFields(): void {
+        $rows = $this->call('normalizeBills', [self::bill()]);
+        self::assertSame('HB-1', $rows[0]['number']);
+        self::assertSame('partial', $rows[0]['status']);
+        self::assertSame(11000, $rows[0]['totalMinor']);
+        self::assertSame(4000, $rows[0]['paidMinor']);
+        self::assertSame(['attachments', 'notes'], $rows[0]['unmappedFields']);
+        self::assertSame(['vat-1'], $rows[0]['lines'][0]['taxRuleSourceIds']);
+        self::assertSame(2, $rows[0]['lines'][0]['quantity']);
+    }
+
+    public function testMissingPaymentEvidenceStaysNullAndIsNeverInferred(): void {
+        $rows = $this->call('normalizeBills', [self::bill(['paidMinor' => null])]);
+        self::assertNull($rows[0]['paidMinor']);
+    }
+
+    public function testFractionalQuantityIsKeptAsTextNeverRounded(): void {
+        $rows = $this->call('normalizeBills', [self::bill(['lines' => [[
+            'description' => 'Fractional', 'quantity' => '1.5', 'unitPriceMinor' => 100]]])]);
+        self::assertSame('1.5', $rows[0]['lines'][0]['quantity']);
+    }
+
+    public function testBillRejectsFloatsUnknownKeysBadDatesAndDuplicates(): void {
+        foreach ([['totalMinor' => 110.5], ['unexpected' => true], ['issueOn' => '2024-02-30'],
+            ['dueOn' => "2024-04-10\0"], ['lines' => []], ['paidMinor' => -1],
+            ['currencyScale' => 9], ['number' => 'a'], ['sourceId' => "b1\n"]] as $bad) {
+            try {
+                $this->call('normalizeBills', [self::bill($bad)]);
+                self::fail('Expected rejection');
+            } catch (DomainException $e) {
+                self::assertSame('invalid_import_bill', $e->getMessage());
+            }
+        }
+        $this->expectExceptionMessage('duplicate_import_bill');
+        $this->call('normalizeBills', [self::bill(), self::bill(['sourceId' => 'bill-2'])]);
+    }
+
+    public function testDistinctCanonicalSourceIdsStillNormalize(): void {
+        $rows = $this->call('normalizeBills', [self::bill(['sourceId' => 'b1']),
+            self::bill(['sourceId' => 'b2', 'number' => 'HB-2'])]);
+        self::assertCount(2, $rows);
+    }
+
+    public function testStatusEvidenceNeverInfersSettlement(): void {
+        $reasons = fn(string $status, ?int $paid, int $total = 1000): array =>
+            $this->call('billStatusReasons', ['status' => $status, 'paidMinor' => $paid,
+                'totalMinor' => $total]);
+        self::assertSame([], $reasons('open', 0));
+        self::assertSame(['bill_payment_evidence_missing'], $reasons('open', null));
+        self::assertSame(['bill_payment_inconsistent'], $reasons('open', 1));
+        self::assertSame([], $reasons('partial', 400));
+        self::assertSame(['bill_payment_inconsistent'], $reasons('partial', 0));
+        self::assertSame(['bill_payment_inconsistent'], $reasons('partial', 1000));
+        self::assertSame(['bill_payment_evidence_missing'], $reasons('partial', null));
+        self::assertSame(['bill_paid_requires_review'], $reasons('paid', 1000));
+        self::assertSame(['bill_status_unknown'], $reasons('cancelled', null));
+    }
 }

@@ -232,6 +232,11 @@ if (getenv('LF_UPGRADE_PHASE') === 'after') {
     if (!in_array(['space_id', 'connection_id', 'batch_key'], $batchUnique, true)) {
         throw new RuntimeException('Missing provider batch replay unique key');
     }
+    // Historical purchase-bill status evidence (#355) is additive: the table exists and the
+    // upgrade never infers a bill origin, paid amount or status from historical documents.
+    $qb = $db->getQueryBuilder();
+    $count = $qb->selectAlias($qb->func()->count('*'), 'count')->from('lfi_bill_origins')->executeQuery()->fetchOne();
+    if ((int)$count !== 0) throw new RuntimeException('Upgrade invented historical bill evidence');
     // Evidence references are additive: the table exists, is empty (no historical
     // evidence or provenance is fabricated) and has its unique and subject indexes.
     $qb = $db->getQueryBuilder();

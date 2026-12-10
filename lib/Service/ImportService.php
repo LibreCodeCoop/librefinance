@@ -34,6 +34,10 @@ final class ImportService {
             'customFields', 'attachments'],
         'taxRule' => ['compoundOrder', 'fiscalRegime', 'accountMappings',
             'statutoryCalculationCertification'],
+        // Never carried by the bill apply path; also listed per record when the
+        // export names them in unmappedFields. Payments are never executed.
+        'bill' => ['attachments', 'customFields', 'recurrence', 'notes', 'history',
+            'paymentTransactions', 'fiscalDocument', 'fractionalQuantity'],
     ];
     private const UNRESOLVED_RESOURCES = ['journal_entries', 'documents', 'settlements',
         'workforce', 'fiscal_artifacts'];
@@ -61,7 +65,8 @@ final class ImportService {
         $totals = [];
         foreach (['company' => 'lf_companies', 'contact' => 'lf_contacts',
             'category' => 'lf_categories', 'account' => 'lf_accounts',
-            'item' => 'lf_items', 'taxRule' => 'lfi_tax_rules'] as $kind => $table) {
+            'item' => 'lf_items', 'taxRule' => 'lfi_tax_rules',
+            'bill' => 'lfi_invoices'] as $kind => $table) {
             if ($kinds !== null && !in_array($kind, $kinds, true)) {
                 // Callers needing only some kinds skip the other aggregates.
                 continue;
@@ -318,19 +323,26 @@ final class ImportService {
         }
         foreach (['account' => 'accounts', 'contact' => 'contacts',
             'category' => 'categories', 'item' => 'items',
-            'taxRule' => 'taxRules'] as $kind => $field) {
+            'taxRule' => 'taxRules', 'bill' => 'bills'] as $kind => $field) {
             foreach (($batch[$field] ?? []) as $row) {
                 $rows[] = [$kind, $row];
             }
         }
         $missingRelation = ['parent_not_imported', 'account_not_found_or_incompatible',
-            'parent_target_missing'];
+            'parent_target_missing', 'bill_supplier_not_imported',
+            'bill_tax_rule_not_imported'];
         // Unknown validity, classification or precision needs an explicit
         // operator mapping (a completed export row); it is never inferred.
+        // The same holds for a bill whose status or payment evidence is
+        // missing, unknown, inconsistent or already paid: it is reviewed,
+        // never settled by inference.
         $unavailable = ['currency_mismatch', 'unsupported_currency',
             'currency_scale_mismatch', 'tax_validity_unknown',
             'tax_classification_unknown', 'tax_precision_unknown',
-            'tax_capability_unavailable'];
+            'tax_capability_unavailable', 'bill_status_unknown',
+            'bill_paid_requires_review', 'bill_payment_evidence_missing',
+            'bill_payment_inconsistent', 'bill_quantity_unsupported',
+            'bill_capability_unavailable'];
         $records = [];
         $counts = ['mapped' => 0, 'create_candidate' => 0, 'conflict' => 0,
             'missing_relation' => 0, 'unavailable' => 0];
@@ -380,6 +392,10 @@ final class ImportService {
                 'reasons' => $reasons,
                 'preserveOnly' => $kind === 'account' ? ['balance_snapshot'] : [],
             ];
+            if ($kind === 'bill') {
+                // Source fields the export could not map stay visible per record.
+                $records[array_key_last($records)]['unmappedFields'] = $row['unmappedFields'];
+            }
             // The resolved ledger account is part of the confirmed revision: a
             // deleted-and-recreated account with the same code needs a new plan.
             $resolvedAccount = $kind === 'category' && $row['accountCode'] !== null
@@ -438,7 +454,8 @@ final class ImportService {
         $out = [];
         foreach (['company' => 'lf_companies', 'contact' => 'lf_contacts',
             'category' => 'lf_categories', 'account' => 'lf_accounts',
-            'item' => 'lf_items', 'taxRule' => 'lfi_tax_rules'] as $kind => $table) {
+            'item' => 'lf_items', 'taxRule' => 'lfi_tax_rules',
+            'bill' => 'lfi_invoices'] as $kind => $table) {
             $out[$kind] = [];
             $ids = array_values(array_unique(array_map(static fn(array $r): int =>
                 (int)$r['target_id'], $existing[$kind] ?? [])));
@@ -480,6 +497,11 @@ final class ImportService {
             return $this->applyPlanned($spaceId, $exportJson, $batch, $planHash,
                 $destinationCompanyId, $cutoff, $limit === 0 ? self::DEFAULT_BATCH : $limit,
                 $offset);
+        }
+        if (($batch['bills'] ?? []) !== []) {
+            // Commercial evidence is applied only in confirmed, bounded,
+            // plan-bound batches, never as one unbound whole-batch write.
+            throw new DomainException('invalid_import_plan_binding');
         }
 
         $this->db->beginTransaction();
@@ -770,6 +792,8 @@ final class ImportService {
                     $id = $this->createItemRow($spaceId, $row);
                 } elseif ($kind === 'taxRule') {
                     $id = $this->createTaxRuleRow($spaceId, $row);
+                } elseif ($kind === 'bill') {
+                    $id = $this->createBillRow($spaceId, $batch, $row, $existing);
                 } else {
                     $parentSourceId = $row['parentSourceId'];
                     $parentId = null;
@@ -894,7 +918,87 @@ final class ImportService {
         foreach (($batch['taxRules'] ?? []) as $row) {
             $order[] = ['taxRule', $row];
         }
+        foreach (($batch['bills'] ?? []) as $row) {
+            $order[] = ['bill', $row];
+        }
         return $order;
+    }
+
+    /**
+     * Historical purchase bill through the native invoicing and obligation
+     * services. Supplier and tax rules resolve ONLY through durable source
+     * mappings; the bill, its payable, origin identity and status evidence are
+     * written in the batch transaction. No payment, journal or fiscal document.
+     *
+     * @param array<string,mixed> $batch
+     * @param array<string,mixed> $row
+     * @param array<string,array<string,array<string,mixed>>> $existing
+     */
+    private function createBillRow(int $spaceId, array $batch, array $row, array $existing): int {
+        $supplier = $existing['contact'][$row['supplierSourceId']] ?? null;
+        $lines = self::nativeBillLines($row, $existing);
+        if ($supplier === null || $lines === null) {
+            throw new DomainException('import_conflict');
+        }
+        $target = $this->finance->importBill($spaceId, self::MODULE, $row['number'],
+            (int)$supplier['target_id'], $row['issueOn'], $row['dueOn'], $lines,
+            $row['country'], $row['region'], $batch['source']['system'],
+            $batch['source']['companyId'], $row['sourceId'], $row['status'],
+            $row['reference'], ['subtotalMinor' => $row['subtotalMinor'],
+                'taxMinor' => $row['taxMinor'], 'totalMinor' => $row['totalMinor']],
+            (int)$row['paidMinor']);
+        return (int)$target['id'];
+    }
+
+    /**
+     * Native line contract from mapped tax rules, or null when a relation or an
+     * integer quantity is missing (the preview reports it; nothing is guessed).
+     *
+     * @param array<string,mixed> $row
+     * @param array<string,array<string,array<string,mixed>>> $existing
+     * @return list<array<string,mixed>>|null
+     */
+    private static function nativeBillLines(array $row, array $existing): ?array {
+        $lines = [];
+        foreach ($row['lines'] as $line) {
+            if (!is_int($line['quantity'])) {
+                return null;
+            }
+            $taxIds = [];
+            foreach ($line['taxRuleSourceIds'] as $taxSourceId) {
+                $tax = $existing['taxRule'][$taxSourceId] ?? null;
+                if ($tax === null) {
+                    return null;
+                }
+                $taxIds[] = (int)$tax['target_id'];
+            }
+            $lines[] = ['description' => $line['description'],
+                'quantity' => $line['quantity'],
+                'unitPriceMinor' => $line['unitPriceMinor'],
+                'discountMinor' => $line['discountMinor'], 'taxRuleIds' => $taxIds];
+        }
+        return $lines;
+    }
+
+    /**
+     * Evidence rules for the source status. Only an outstanding bill with
+     * consistent payment evidence can be applied; paid, unknown, missing or
+     * contradictory evidence is returned for review and is never settled.
+     *
+     * @param array<string,mixed> $row
+     * @return list<string>
+     */
+    private static function billStatusReasons(array $row): array {
+        $paid = $row['paidMinor'];
+        $total = $row['totalMinor'];
+        return match ($row['status']) {
+            'open' => $paid === null ? ['bill_payment_evidence_missing']
+                : ($paid === 0 ? [] : ['bill_payment_inconsistent']),
+            'partial' => $paid === null ? ['bill_payment_evidence_missing']
+                : ($paid > 0 && $paid < $total ? [] : ['bill_payment_inconsistent']),
+            'paid' => ['bill_paid_requires_review'],
+            default => ['bill_status_unknown'],
+        };
     }
 
     /** Item through the canonical catalog rules; exact minor-unit prices, no inference. */
@@ -1036,7 +1140,7 @@ final class ImportService {
             ->andWhere($q->expr()->eq('source_company_id',
                 $q->createNamedParameter($sourceCompanyId)))
             ->andWhere($q->expr()->in('record_kind', $q->createNamedParameter(
-                ['company', 'account', 'contact', 'category', 'item', 'taxRule'],
+                ['company', 'account', 'contact', 'category', 'item', 'taxRule', 'bill'],
                 IQueryBuilder::PARAM_STR_ARRAY)))
             ->andWhere($q->expr()->gt('id',
                 $q->createNamedParameter($afterId, IQueryBuilder::PARAM_INT)))
@@ -1046,7 +1150,7 @@ final class ImportService {
         $found = array_slice($found, 0, $pageSize);
 
         $ids = ['company' => [], 'account' => [], 'contact' => [], 'category' => [],
-            'item' => [], 'taxRule' => []];
+            'item' => [], 'taxRule' => [], 'bill' => []];
         foreach ($found as $r) {
             $ids[$r['record_kind']][] = (int)$r['target_id'];
         }
@@ -1057,6 +1161,7 @@ final class ImportService {
             ['category', 'lf_categories', ['id', 'active', 'parent_id', 'account_id']],
             ['item', 'lf_items', ['id', 'active']],
             ['taxRule', 'lfi_tax_rules', ['id', 'valid_from']],
+            ['bill', 'lfi_invoices', ['id']],
         ] as [$kind, $table, $columns]) {
             $live[$kind] = $this->liveRows($spaceId, $table, $columns, $ids[$kind]);
         }
@@ -1201,7 +1306,7 @@ final class ImportService {
         if (!is_array($data) || array_is_list($data)
             || ($data['format'] ?? null) !== self::FORMAT
             || !self::onlyKeys($data, ['format', 'source', 'company', 'contacts', 'categories', 'accounts',
-                'items', 'taxRules'])
+                'items', 'taxRules', 'bills'])
             || !is_array($data['source'] ?? null)
             || !self::onlyKeys($data['source'], ['system', 'companyId'])) {
             throw new DomainException('invalid_import_format');
@@ -1255,21 +1360,24 @@ final class ImportService {
         $liquidAccounts = $data['accounts'] ?? [];
         $catalogItems = $data['items'] ?? [];
         $taxRules = $data['taxRules'] ?? [];
+        $bills = $data['bills'] ?? [];
         if (!is_array($contacts) || !array_is_list($contacts)
             || !is_array($categories) || !array_is_list($categories)
             || !is_array($liquidAccounts) || !array_is_list($liquidAccounts)
             || !is_array($catalogItems) || !array_is_list($catalogItems)
             || !is_array($taxRules) || !array_is_list($taxRules)
+            || !is_array($bills) || !array_is_list($bills)
             || count($contacts) + count($categories) + count($liquidAccounts)
-                + count($catalogItems) + count($taxRules)
+                + count($catalogItems) + count($taxRules) + count($bills)
                 + ($company === null ? 0 : 1) < 1
             || count($contacts) + count($categories) + count($liquidAccounts)
-                + count($catalogItems) + count($taxRules)
+                + count($catalogItems) + count($taxRules) + count($bills)
                 + ($company === null ? 0 : 1) > self::MAX_RECORDS) {
             throw new DomainException('invalid_import_batch');
         }
         $normalizedItems = $this->normalizeItems($catalogItems);
         $normalizedTaxRules = $this->normalizeTaxRules($taxRules);
+        $normalizedBills = $this->normalizeBills($bills);
 
         $normalizedContacts = [];
         $normalizedCategories = [];
@@ -1408,9 +1516,153 @@ final class ImportService {
         if (array_key_exists('taxRules', $data)) {
             $batch['taxRules'] = $normalizedTaxRules;
         }
+        if (array_key_exists('bills', $data)) {
+            $batch['bills'] = $normalizedBills;
+        }
         $batch['digest'] = hash('sha256', json_encode($batch,
             JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
         return $batch;
+    }
+
+    /**
+     * Strict historical purchase-bill rows. Amounts are exact integer minor
+     * units of the stated currency scale; the source status and payment
+     * evidence are kept verbatim (never inferred) and judged by inspection.
+     * Source fields the exporter could not map are listed in unmappedFields and
+     * stay visible in the plan.
+     *
+     * @param list<mixed> $rows
+     * @return list<array<string,mixed>>
+     */
+    private function normalizeBills(array $rows): array {
+        $out = [];
+        $seen = [];
+        $numbers = [];
+        $day = static function (mixed $value): bool {
+            $date = is_string($value) && preg_match('/^\d{4}-\d{2}-\d{2}$/D', $value) === 1
+                ? \DateTimeImmutable::createFromFormat('!Y-m-d', $value) : false;
+            return $date !== false && $date->format('Y-m-d') === $value;
+        };
+        $amount = static fn(mixed $v): bool => is_int($v) && $v >= 0 && $v <= 9000000000000;
+        foreach ($rows as $row) {
+            if (!is_array($row) || array_is_list($row)
+                || !self::onlyKeys($row, ['sourceId', 'number', 'supplierSourceId', 'issueOn',
+                    'dueOn', 'reference', 'currency', 'currencyScale', 'status', 'totalMinor',
+                    'subtotalMinor', 'taxMinor', 'paidMinor', 'country', 'region',
+                    'unmappedFields', 'lines'])
+                || !self::identifier($row['sourceId'] ?? null, 80)
+                || !self::identifier($row['supplierSourceId'] ?? null, 80)
+                || !is_string($row['number'] ?? null)
+                || !is_string($row['currency'] ?? null)
+                || !is_int($row['currencyScale'] ?? null)
+                || $row['currencyScale'] < 0 || $row['currencyScale'] > 8
+                || !is_string($row['status'] ?? null)
+                || !is_string($row['country'] ?? null)
+                || !$day($row['issueOn'] ?? null) || !$day($row['dueOn'] ?? null)
+                || !$amount($row['totalMinor'] ?? null)
+                || !is_array($row['lines'] ?? null) || !array_is_list($row['lines'])
+                || $row['lines'] === [] || count($row['lines']) > 20) {
+                throw new DomainException('invalid_import_bill');
+            }
+            $number = strtoupper(trim($row['number']));
+            $currency = strtoupper(trim($row['currency']));
+            $status = strtolower(trim($row['status']));
+            $country = strtoupper(trim($row['country']));
+            if (!preg_match('~^[A-Z0-9_./:-]{2,80}$~D', $number)
+                || !preg_match('/^[A-Z]{3}$/D', $currency)
+                || !preg_match('/^[a-z0-9_ -]{1,32}$/D', $status)
+                || !preg_match('/^[A-Z]{2}$/D', $country)) {
+                throw new DomainException('invalid_import_bill');
+            }
+            foreach (['subtotalMinor', 'taxMinor', 'paidMinor'] as $field) {
+                if (($row[$field] ?? null) !== null && !$amount($row[$field])) {
+                    throw new DomainException('invalid_import_bill');
+                }
+            }
+            $region = $row['region'] ?? null;
+            if ($region !== null) {
+                $region = is_string($region) ? strtoupper(trim($region)) : '';
+                if (!preg_match('/^[A-Z0-9-]{1,32}$/D', $region)) {
+                    throw new DomainException('invalid_import_bill');
+                }
+            }
+            $reference = $row['reference'] ?? null;
+            if ($reference !== null) {
+                if (!is_string($reference) || mb_strlen(trim($reference)) > 80) {
+                    throw new DomainException('invalid_import_bill');
+                }
+                $reference = trim($reference) === '' ? null : trim($reference);
+            }
+            $unmapped = $row['unmappedFields'] ?? [];
+            if (!is_array($unmapped) || !array_is_list($unmapped) || count($unmapped) > 50) {
+                throw new DomainException('invalid_import_bill');
+            }
+            foreach ($unmapped as $name) {
+                if (!is_string($name) || preg_match('/^[A-Za-z0-9_.:\[\]-]{1,64}$/D', $name) !== 1) {
+                    throw new DomainException('invalid_import_bill');
+                }
+            }
+            $unmapped = array_values(array_unique($unmapped));
+            sort($unmapped);
+            $lines = [];
+            foreach ($row['lines'] as $line) {
+                if (!is_array($line) || array_is_list($line)
+                    || !self::onlyKeys($line, ['sourceId', 'description', 'quantity',
+                        'unitPriceMinor', 'discountMinor', 'taxRuleSourceIds'])
+                    || !is_string($line['description'] ?? null)
+                    || trim($line['description']) === '' || mb_strlen(trim($line['description'])) > 255
+                    || !$amount($line['unitPriceMinor'] ?? null)
+                    || !$amount($line['discountMinor'] ?? 0)) {
+                    throw new DomainException('invalid_import_bill');
+                }
+                $quantity = $line['quantity'] ?? null;
+                // A non-integer quantity is kept verbatim as text and reported
+                // as unsupported by inspection; it is never rounded.
+                if (is_int($quantity) && $quantity > 0 && $quantity <= 1000000000) {
+                    $quantity = (int)$quantity;
+                } elseif (!is_string($quantity)
+                    || preg_match('/^\d{1,12}(?:\.\d{1,8})?$/D', $quantity) !== 1) {
+                    throw new DomainException('invalid_import_bill');
+                }
+                $taxRefs = $line['taxRuleSourceIds'] ?? [];
+                if (!is_array($taxRefs) || !array_is_list($taxRefs) || count($taxRefs) > 10) {
+                    throw new DomainException('invalid_import_bill');
+                }
+                foreach ($taxRefs as $ref) {
+                    if (!self::identifier($ref, 80)) {
+                        throw new DomainException('invalid_import_bill');
+                    }
+                }
+                if (($line['sourceId'] ?? null) !== null
+                    && !self::identifier($line['sourceId'], 80)) {
+                    throw new DomainException('invalid_import_bill');
+                }
+                $lines[] = ['sourceId' => $line['sourceId'] ?? null,
+                    'description' => trim($line['description']),
+                    'quantity' => $quantity, 'unitPriceMinor' => $line['unitPriceMinor'],
+                    'discountMinor' => $line['discountMinor'] ?? 0,
+                    'taxRuleSourceIds' => array_values(array_unique($taxRefs))];
+            }
+            if (isset($seen[$row['sourceId']]) || isset($numbers[$number])) {
+                throw new DomainException('duplicate_import_bill');
+            }
+            $seen[$row['sourceId']] = true;
+            $numbers[$number] = true;
+            $out[] = [
+                'sourceId' => $row['sourceId'], 'number' => $number,
+                'supplierSourceId' => $row['supplierSourceId'],
+                'issueOn' => $row['issueOn'], 'dueOn' => $row['dueOn'],
+                'reference' => $reference, 'currency' => $currency,
+                'currencyScale' => $row['currencyScale'], 'status' => $status,
+                'totalMinor' => $row['totalMinor'],
+                'subtotalMinor' => $row['subtotalMinor'] ?? null,
+                'taxMinor' => $row['taxMinor'] ?? null,
+                'paidMinor' => $row['paidMinor'] ?? null,
+                'country' => $country, 'region' => $region,
+                'unmappedFields' => $unmapped, 'lines' => $lines,
+            ];
+        }
+        return $out;
     }
 
     /**
@@ -1635,7 +1887,7 @@ final class ImportService {
     /** @return array<string,array<string,array<string,mixed>>> */
     private function existing(int $spaceId, array $batch): array {
         $result = ['contact' => [], 'category' => [], 'company' => [], 'account' => [],
-            'item' => [], 'taxRule' => []];
+            'item' => [], 'taxRule' => [], 'bill' => []];
         if (($batch['company'] ?? null) !== null) {
             $q = $this->db->getQueryBuilder();
             $q->select('source_record_id', 'target_id', 'payload_hash')->from('lfm_records')
@@ -1650,8 +1902,18 @@ final class ImportService {
         }
         foreach (['contact' => 'contacts', 'category' => 'categories',
             'account' => 'accounts', 'item' => 'items',
-            'taxRule' => 'taxRules'] as $kind => $field) {
+            'taxRule' => 'taxRules', 'bill' => 'bills'] as $kind => $field) {
             $ids = array_column($batch[$field] ?? [], 'sourceId');
+            // Bills resolve their supplier and tax rules only through mappings.
+            foreach (($batch['bills'] ?? []) as $bill) {
+                if ($kind === 'contact') {
+                    $ids[] = $bill['supplierSourceId'];
+                } elseif ($kind === 'taxRule') {
+                    foreach ($bill['lines'] as $line) {
+                        array_push($ids, ...$line['taxRuleSourceIds']);
+                    }
+                }
+            }
             if ($kind === 'category') {
                 $ids = array_merge($ids, array_filter(array_column(
                     $batch['categories'], 'parentSourceId'), static fn($v) => $v !== null));
@@ -1859,6 +2121,105 @@ final class ImportService {
             }
             ++$counts[$status];
             $records[] = ['kind' => 'taxRule', 'sourceId' => $sourceId, 'status' => $status];
+        }
+
+        $incomingBills = $batch['bills'] ?? [];
+        if ($incomingBills !== []) {
+            $billCurrency = $this->finance->currency($spaceId, self::MODULE);
+            $billScale = CurrencyMetadata::readMetadata($billCurrency)['currencyPrecision'];
+            $supplierTargets = array_values(array_unique(array_map(
+                static fn(array $b): int => (int)($existing['contact'][$b['supplierSourceId']]['target_id'] ?? 0),
+                $incomingBills)));
+            $liveSuppliers = [];
+            $supplierQ = $this->db->getQueryBuilder();
+            $supplierQ->select('id')->from('lf_contacts')
+                ->where($supplierQ->expr()->eq('space_id',
+                    $supplierQ->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($supplierQ->expr()->in('id', $supplierQ->createNamedParameter(
+                    $supplierTargets, IQueryBuilder::PARAM_INT_ARRAY)))
+                ->andWhere($supplierQ->expr()->eq('active',
+                    $supplierQ->createNamedParameter(true, IQueryBuilder::PARAM_BOOL)));
+            foreach ($supplierQ->executeQuery()->fetchAllAssociative() as $live) {
+                $liveSuppliers[(int)$live['id']] = true;
+            }
+            $seenNumbers = [];
+            foreach ($incomingBills as $row) {
+                $sourceId = $row['sourceId'];
+                $prior = $existing['bill'][$sourceId] ?? null;
+                $status = $prior === null ? 'new'
+                    : ($prior['payload_hash'] === self::rowHash($row) ? 'unchanged' : 'conflict');
+                $reasons = self::billStatusReasons($row);
+                if ($status === 'conflict') {
+                    $reasons[] = 'source_record_changed';
+                }
+                if ($row['currency'] !== $billCurrency) {
+                    $reasons[] = 'currency_mismatch';
+                } elseif ($billScale === null) {
+                    $reasons[] = 'unsupported_currency';
+                } elseif ($row['currencyScale'] !== $billScale) {
+                    $reasons[] = 'currency_scale_mismatch';
+                }
+                if ($row['dueOn'] < $row['issueOn']) {
+                    $reasons[] = 'bill_period_invalid';
+                }
+                if (isset($seenNumbers[$row['number']])) {
+                    $reasons[] = 'bill_number_in_use';
+                }
+                $seenNumbers[$row['number']] = true;
+                if ($prior === null) {
+                    $supplier = $existing['contact'][$row['supplierSourceId']] ?? null;
+                    if ($supplier === null || !isset($liveSuppliers[(int)$supplier['target_id']])) {
+                        $reasons[] = 'bill_supplier_not_imported';
+                    }
+                    $relationsMissing = false;
+                    foreach ($row['lines'] as $line) {
+                        foreach ($line['taxRuleSourceIds'] as $taxSourceId) {
+                            if (!isset($existing['taxRule'][$taxSourceId])) {
+                                $reasons[] = 'bill_tax_rule_not_imported';
+                                $relationsMissing = true;
+                            }
+                        }
+                        if (!is_int($line['quantity'])) {
+                            $reasons[] = 'bill_quantity_unsupported';
+                            $relationsMissing = true;
+                        }
+                    }
+                    $block = $this->finance->importBillBlock($spaceId, self::MODULE,
+                        $row['number'], $batch['source']['system'],
+                        $batch['source']['companyId'], $sourceId);
+                    if ($this->finance->importBillRequiresCustomField($spaceId, self::MODULE)) {
+                        $reasons[] = 'required_custom_field';
+                    }
+                    if ($block !== null) {
+                        $reasons[] = $block;
+                    } elseif (!$relationsMissing && !in_array('bill_supplier_not_imported', $reasons, true)) {
+                        // Exact amounts: the source totals must equal what the
+                        // native calculator will store; nothing is rounded.
+                        $lines = self::nativeBillLines($row, $existing);
+                        $calculated = $lines === null ? ['totals' => null,
+                            'reason' => 'bill_calculation_rejected']
+                            : $this->finance->importBillTotals($spaceId, self::MODULE,
+                                $row['issueOn'], $lines, $row['country'], $row['region']);
+                        if ($calculated['totals'] === null) {
+                            $reasons[] = $calculated['reason'];
+                        } elseif ($calculated['totals']['totalMinor'] !== $row['totalMinor']
+                            || ($row['subtotalMinor'] !== null
+                                && $calculated['totals']['baseMinor'] !== $row['subtotalMinor'])
+                            || ($row['taxMinor'] !== null
+                                && $calculated['totals']['taxMinor'] !== $row['taxMinor'])) {
+                            $reasons[] = 'bill_total_mismatch';
+                        }
+                    }
+                }
+                foreach (array_unique($reasons) as $reason) {
+                    $issues[] = ['kind' => 'bill', 'sourceId' => $sourceId, 'reason' => $reason];
+                }
+                if ($reasons !== []) {
+                    $status = 'conflict';
+                }
+                ++$counts[$status];
+                $records[] = ['kind' => 'bill', 'sourceId' => $sourceId, 'status' => $status];
+            }
         }
 
         $codeMap = [];
@@ -2088,7 +2449,7 @@ final class ImportService {
 
     private static function identifier(mixed $value, int $limit): bool {
         return is_string($value) && strlen($value) <= $limit
-            && preg_match('/^[A-Za-z0-9_.:-]+$/', $value) === 1;
+            && preg_match('/^[A-Za-z0-9_.:-]+$/D', $value) === 1;
     }
 
     private static function nullableIdentifier(mixed $value, int $limit): ?string {
