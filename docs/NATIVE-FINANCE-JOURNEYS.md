@@ -417,6 +417,18 @@ This closes the audit/prototype deliverable only when reviewed and
 integrated. It does not close the broader UX epic or claim completed
 implementation of any proposed financial capability.
 
+Bank connection account binding (#387): in Banking, a manager creating a
+connection may fill the labeled optional field "Provider account binding"
+(digits only). The text states that it is an operator authorization, not a
+verification of ownership, and that it cannot be changed: revoke and create a
+new connection instead. After saving, the review row shows only a masked form
+(for example `********9012`) or "No provider account binding" for legacy
+connections; the full value is never shown, audited or logged. A downstream
+provider that needs a confirmed account must compare it with the account it is
+provisioned to read and fail closed when it is absent or different. Verified by
+`tests/e2e/bank-connections.spec.mjs` with synthetic, redacted data; no bank is
+contacted.
+
 Contact records keep optional contact information, billing address and shipping
 address in separate expandable native sections. A manager can create, edit or
 archive a record; authorized readers can inspect its details without writing.

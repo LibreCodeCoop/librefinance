@@ -333,23 +333,24 @@ final class BankingController extends Controller {
      * @param int $bankAccountId Bank account of this workspace
      * @param string $providerId Registered provider whose owning app is enabled
      * @param string $currency Currency; must equal the account currency
-     * @param string $credentialReference Validated secret reference, never a credential
-     * @return JSONResponse<Http::STATUS_CREATED, LibreFinanceBankConnection, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
-     *
-     * 201: Connection created
-     * 401: Authentication required
-     * 403: Capability bank.manage denied or module disabled
-     * 404: Workspace, module or bank account not found
-     * 409: An active or paused connection already exists for this account and provider
-     * 422: Provider unavailable, currency mismatch or invalid reference
-     */
-    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
-    #[NoAdminRequired]
-    #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/connections')]
-    public function createConnection(int $spaceId, int $bankAccountId, string $providerId,
-        string $currency, string $credentialReference): JSONResponse {
-        return $this->respond(fn() => $this->connections->create($spaceId, $bankAccountId,
-            $providerId, $currency, $credentialReference), 201);
+      * @param string $credentialReference Validated secret reference, never a credential
+      * @param ?string $providerAccountRef Optional non-secret provider account identifier (1-20 digits) the operator authorizes; immutable, an authorization and not proof of ownership
+      * @return JSONResponse<Http::STATUS_CREATED, LibreFinanceBankConnection, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+      *
+      * 201: Connection created
+      * 401: Authentication required
+      * 403: Capability bank.manage denied or module disabled
+      * 404: Workspace, module or bank account not found
+      * 409: An active or paused connection already exists for this account and provider
+      * 422: Provider unavailable, currency mismatch, invalid reference or invalid provider account reference
+      */
+     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+     #[NoAdminRequired]
+     #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/connections')]
+     public function createConnection(int $spaceId, int $bankAccountId, string $providerId,
+         string $currency, string $credentialReference, ?string $providerAccountRef = null): JSONResponse {
+         return $this->respond(fn() => $this->connections->create($spaceId, $bankAccountId,
+             $providerId, $currency, $credentialReference, $providerAccountRef), 201);
     }
 
     /**

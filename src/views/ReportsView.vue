@@ -96,7 +96,9 @@ async function applyAgeing() {
   const scope = ageingScope()
   ageingBusy.value = true
   try {
-    const [summary, page] = await Promise.all([ageingSummary(spaceId, scope), ageingDetail(spaceId, scope)])
+    // Sequential: concurrent reads of one workspace compete for the report budget and can be refused as busy.
+    const summary = await ageingSummary(spaceId, scope)
+    const page = await ageingDetail(spaceId, scope)
     if (token !== ageingGeneration) return
     ageingApplied = { spaceId, scope }
     ageingSummaryData.value = summary
@@ -513,8 +515,8 @@ onBeforeUnmount(() => { ++generation; resetAgeing() })
                   </tr>
                 </tbody>
               </table>
-              <p class="lf-muted" data-verified-zero :data-count="entry.verifiedZeroCount">{{ t('librefinance', 'Verified zero balance: {count} titles', { count: entry.verifiedZeroCount }, { escape: false, sanitize: false }) }}</p>
-              <p class="lf-muted" data-verified-cancelled :data-count="entry.verifiedCancelledCount">{{ t('librefinance', 'Verified cancellation: {count} titles', { count: entry.verifiedCancelledCount }, { escape: false, sanitize: false }) }}</p>
+              <p class="lf-muted" data-verified-zero :data-count="entry.verifiedZeroCount">{{ t('librefinance', 'Verified zero balance: {count} titles', { count: String(entry.verifiedZeroCount) }, { escape: false, sanitize: false }) }}</p>
+              <p class="lf-muted" data-verified-cancelled :data-count="entry.verifiedCancelledCount">{{ t('librefinance', 'Verified cancellation: {count} titles', { count: String(entry.verifiedCancelledCount) }, { escape: false, sanitize: false }) }}</p>
               <p v-if="entry.evidenceUnavailable.count" class="lf-muted" data-unavailable>{{ t('librefinance', 'Evidence unavailable: {count} titles, original amount {amount}. Their balance at the cutoff is not included above.', { count: entry.evidenceUnavailable.count, amount: ageingAmount(entry.evidenceUnavailable.originalAmountMinor, entry.currency) }, { escape: false, sanitize: false }) }}</p>
             </div>
             <div class="lf-report-actions">
