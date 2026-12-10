@@ -380,7 +380,12 @@ ou espaço; 409 `source_binding_conflict` (outra instância já vinculada) ou
 `source_binding_stale` (revisão desatualizada ou confirmação concorrente
 perdida); 422 para pacote, resumo ou empresa que não correspondem à evidência.
 Nenhum registro, lançamento, pagamento, conciliação ou liquidação é criado, e
-registros legados nunca são vinculados automaticamente. A prévia abaixo só
+registros legados nunca são vinculados automaticamente. Passo do operador:
+antes de confirmar, verifique que todos os mapeamentos já existentes no
+namespace vieram da instância do pacote. O resumo prova apenas qual manifesto
+foi inspecionado, não a origem dos mapeamentos existentes, e a confirmação não
+verifica procedência: ela atribui todos os mapeamentos existentes do namespace
+a essa instância e não pode ser reescrita. A prévia abaixo só
 resolve um destino quando a instância do pacote é exatamente a verificada.
 
 ### Prévia de relações históricas (somente leitura)

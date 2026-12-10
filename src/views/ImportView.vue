@@ -421,6 +421,12 @@ function resetBinding() {
   bindingBusy.value = false
 }
 watch(activeId, resetBinding)
+// The acknowledgement is tied to the selected company: switching clears it.
+watch(bindingCompany, () => {
+  bindingConfirmed.value = false
+  bindingResult.value = null
+  bindingError.value = ''
+})
 async function inspectBinding() {
   if (!bindingBundle.value.trim() || bindingBusy.value) return
   const token = ++bindingGeneration

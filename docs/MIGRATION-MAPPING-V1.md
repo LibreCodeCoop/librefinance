@@ -258,7 +258,12 @@ bound namespace is 409 `source_binding_conflict`; a stale expected revision or
 a lost concurrent confirmation is 409 `source_binding_stale` or the conflict,
 decided atomically by the unique key. A digest or company that does not match
 the evidence is 422. Bindings are never rewritten, so other workspaces and
-namespaces are unaffected. The operation writes no journal, payment,
+namespaces are unaffected. The digest proves only which manifest was
+inspected, not where existing mappings came from, and the confirmation does not
+check provenance: because `lfm_records` stores no instance, confirming
+attributes every existing mapping in the (workspace, system, company) namespace
+to that instance. The operator must verify that all of them came from the
+bundle's instance before confirming; a confirmation cannot be rewritten. The operation writes no journal, payment,
 reconciliation, settlement, mapping or production record and activates no
 source. Legacy compatibility: existing rows and namespaces without a
 confirmed binding stay unknown and `mapped_instance_unverified`; nothing is

@@ -138,7 +138,12 @@ source company, ticks the explicit confirmation and confirms. Only an
 `imports.apply` actor can confirm; a conflicting instance or stale binding shows
 a localized refusal and changes nothing. The confirmation writes only the
 binding: no record, journal entry, payment or reconciliation. Legacy mappings
-stay unverified until confirmed.
+stay unverified until confirmed. Before confirming, the operator must establish
+that every existing mapping in that (workspace, system, company) namespace came
+from the bundle's instance: the digest proves only which manifest was inspected,
+not where existing mappings came from, and the confirmation does not check
+provenance. Confirming attributes all existing mappings in the namespace to that
+instance, and a confirmation cannot be rewritten.
 
 ```text
 NcDialog: Import account statement
