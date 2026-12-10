@@ -57,7 +57,7 @@ final class InvoiceAllocationIdempotencyTest extends TestCase {
     }
 
     public function testMigrationIsAdditiveAndWorkspaceScoped(): void {
-        $source = self::source('lib/Migration/Version003900Date20261210181041.php');
+        $source = self::source('lib/Migration/Version003900Date20261210193743.php');
         self::assertStringContainsString("'operation_key', 'string', ['notnull' => false", $source);
         self::assertStringContainsString("'request_hash', 'string', ['notnull' => false", $source);
         self::assertStringContainsString("addUniqueIndex(['space_id', 'operation_key']", $source);
