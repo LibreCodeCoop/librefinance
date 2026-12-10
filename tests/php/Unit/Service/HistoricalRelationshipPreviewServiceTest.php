@@ -569,6 +569,27 @@ final class HistoricalRelationshipPreviewServiceTest extends TestCase {
         self::assertSame('matched', $equal['controlTotalCheck']['status']);
     }
 
+    public function testTransferLegDirectionAndAccountConflictsDowngradeControlTotalCheck(): void {
+        $refs = fn(): array => [self::ref('accounts', 'a1', 'from_account'), self::ref('accounts', 'a2', 'to_account'),
+            self::ref('settlements', 'l1', 'from_transaction'), self::ref('settlements', 'l2', 'to_transaction')];
+        $run = function (string $fromType, string $fromAccount, string $toType, string $toAccount) use ($refs): array {
+            return $this->plan([...self::accounts(), self::rec('accounts', 'c1', ['kind' => 'master_data']),
+                self::movement('l1', $fromType, '100', $fromAccount),
+                self::movement('l2', $toType, '100', $toAccount),
+                self::rec('transfers', 'tr1', ['money' => self::money('100'), 'references' => $refs(),
+                    'fields' => ['observed' => ['paid_at' => '2024-02-02', 'status' => 'done']]])]);
+        };
+        $wrongAccount = $run('expense-transfer', 'c1', 'income-transfer', 'a2');
+        self::assertContains('transfer_leg_conflict', self::byId($wrongAccount)['transfers/tr1']['evidence']);
+        self::assertNotSame('matched', $wrongAccount['controlTotalCheck']['status']);
+        $swapped = $run('income-transfer', 'a1', 'income-transfer', 'a2');
+        self::assertContains('transfer_leg_conflict', self::byId($swapped)['transfers/tr1']['evidence']);
+        self::assertNotSame('matched', $swapped['controlTotalCheck']['status']);
+        $ok = $run('expense-transfer', 'a1', 'income-transfer', 'a2');
+        self::assertNotContains('transfer_leg_conflict', self::byId($ok)['transfers/tr1']['evidence']);
+        self::assertSame('matched', $ok['controlTotalCheck']['status']);
+    }
+
     public function testArtifactsAcceptTextVerbatimAndBase64Binary(): void {
         $out = HistoricalRelationshipPreviewService::decodeArtifacts([
             'a1' => 'plain text',

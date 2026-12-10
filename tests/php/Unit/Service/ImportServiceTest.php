@@ -206,4 +206,44 @@ final class ImportServiceTest extends TestCase {
         self::assertSame(['bill_paid_requires_review'], $reasons('paid', 1000));
         self::assertSame(['bill_status_unknown'], $reasons('cancelled', null));
     }
+
+    /** @return array<string,mixed> */
+    private static function sale(array $over = []): array {
+        $row = self::bill();
+        $row['customerSourceId'] = $row['supplierSourceId'];
+        unset($row['supplierSourceId']);
+        return [...$row, ...['sourceId' => 'sale-1', 'number' => 'inv-1'], ...$over];
+    }
+
+    public function testSalesInvoiceKeepsExactAmountsStatusAndCustomerMapping(): void {
+        $rows = $this->call('normalizeSalesInvoices', [self::sale()]);
+        self::assertSame('INV-1', $rows[0]['number']);
+        self::assertSame('supplier-1', $rows[0]['customerSourceId']);
+        self::assertArrayNotHasKey('supplierSourceId', $rows[0]);
+        self::assertSame(11000, $rows[0]['totalMinor']);
+        self::assertSame(4000, $rows[0]['paidMinor']);
+        self::assertSame('partial', $rows[0]['status']);
+        self::assertSame(['attachments', 'notes'], $rows[0]['unmappedFields']);
+    }
+
+    public function testSalesInvoiceRejectsPurchaseShapeFloatsAndDuplicates(): void {
+        foreach ([['totalMinor' => 110.5], ['unexpected' => true], ['issueOn' => '2024-02-30'],
+            ['lines' => []], ['paidMinor' => -1], ['customerSourceId' => "c\n"]] as $bad) {
+            try {
+                $this->call('normalizeSalesInvoices', [self::sale($bad)]);
+                self::fail('Expected rejection');
+            } catch (DomainException $e) {
+                self::assertSame('invalid_import_sales_invoice', $e->getMessage());
+            }
+        }
+        try {
+            $this->call('normalizeSalesInvoices', [self::bill()]);
+            self::fail('A purchase-shaped row must never be accepted as a sale');
+        } catch (DomainException $e) {
+            self::assertSame('invalid_import_sales_invoice', $e->getMessage());
+        }
+        $this->expectExceptionMessage('duplicate_import_sales_invoice');
+        $this->call('normalizeSalesInvoices', [self::sale(),
+            self::sale(['sourceId' => 'sale-2'])]);
+    }
 }

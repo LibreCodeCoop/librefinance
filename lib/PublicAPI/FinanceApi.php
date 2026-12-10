@@ -177,13 +177,15 @@ final class FinanceApi {
      * Read-only preflight of the native bill create rule: true when an active
      * required bill custom field exists, which an import cannot supply.
      */
-    public function importBillRequiresCustomField(int $spaceId, string $moduleId): bool {
+    public function importBillRequiresCustomField(int $spaceId, string $moduleId,
+        string $kind = 'bill'): bool {
         $this->requireModuleCapability($spaceId, $moduleId, 'imports.read');
         $q = $this->db->getQueryBuilder();
         $q->select('id')->from('lf_custom_fields')
             ->where($q->expr()->eq('space_id',
                 $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
-            ->andWhere($q->expr()->eq('entity_kind', $q->createNamedParameter('bill')))
+            ->andWhere($q->expr()->eq('entity_kind',
+                $q->createNamedParameter($kind === 'invoice' ? 'invoice' : 'bill')))
             ->andWhere($q->expr()->eq('required',
                 $q->createNamedParameter(true, IQueryBuilder::PARAM_BOOL)))
             ->andWhere($q->expr()->eq('active',
@@ -376,8 +378,10 @@ final class FinanceApi {
      * used bill number and an origin identity that already points elsewhere.
      */
     public function importBillBlock(int $spaceId, string $moduleId, string $number,
-        string $sourceNamespace, string $sourceCompany, string $sourceRecordId): ?string {
+        string $sourceNamespace, string $sourceCompany, string $sourceRecordId,
+        string $kind = 'bill'): ?string {
         $this->requireModuleCapability($spaceId, $moduleId, 'imports.read');
+        $kind = $kind === 'invoice' ? 'invoice' : 'bill';
         try {
             $this->modules->requireEnabledForCapability($spaceId,
                 'librefinance_invoicing', 'invoice.manage');
@@ -392,14 +396,14 @@ final class FinanceApi {
         $q->select('id')->from('lfi_invoices')
             ->where($q->expr()->eq('space_id',
                 $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
-            ->andWhere($q->expr()->eq('kind', $q->createNamedParameter('bill')))
+            ->andWhere($q->expr()->eq('kind', $q->createNamedParameter($kind)))
             ->andWhere($q->expr()->eq('number', $q->createNamedParameter($number)));
         if ($q->executeQuery()->fetchOne() !== false) {
             return 'bill_number_in_use';
         }
         try {
             \OCP\Server::get(\OCA\LibreFinance\Domain\Invoicing\OriginIdentityService::class)
-                ->lookup($spaceId, $sourceNamespace, $sourceCompany, 'bill', $sourceRecordId);
+                ->lookup($spaceId, $sourceNamespace, $sourceCompany, $kind, $sourceRecordId);
             return 'origin_identity_conflict';
         } catch (DomainException $e) {
             return $e->getMessage() === 'origin_identity_not_found' ? null : 'bill_origin_invalid';
@@ -442,6 +446,35 @@ final class FinanceApi {
         try {
             return \OCP\Server::get(\OCA\LibreFinance\Domain\Invoicing\InvoiceService::class)
                 ->importHistoricalBill($spaceId, $number, $contactId, $issueOn, $dueOn,
+                    $lines, $country, $region, $sourceNamespace, $sourceCompany,
+                    $sourceRecordId, $sourceStatus, $sourceReference, $expected, $paidMinor);
+        } catch (DomainException $e) {
+            if (in_array($e->getMessage(), ['invoice_number_conflict',
+                'origin_identity_conflict', 'invoice_concurrent_change'], true)) {
+                throw new DomainException('import_conflict', previous: $e);
+            }
+            throw $e;
+        }
+    }
+
+    /**
+     * Apply one historical sales invoice through the native invoicing and
+     * obligation services, with its origin identity and original-status
+     * evidence, in the caller's transaction. Creates no payment, allocation,
+     * journal, fiscal document or outbound collection.
+     *
+     * @param list<array<string,mixed>> $lines
+     * @param array{subtotalMinor:?int,taxMinor:?int,totalMinor:int} $expected
+     * @return array<string,mixed>
+     */
+    public function importSalesInvoice(int $spaceId, string $moduleId, string $number, int $contactId,
+        string $issueOn, string $dueOn, array $lines, string $country, ?string $region,
+        string $sourceNamespace, string $sourceCompany, string $sourceRecordId,
+        string $sourceStatus, ?string $sourceReference, array $expected, int $paidMinor): array {
+        $this->requireModuleCapability($spaceId, $moduleId, 'imports.apply');
+        try {
+            return \OCP\Server::get(\OCA\LibreFinance\Domain\Invoicing\InvoiceService::class)
+                ->importHistoricalInvoice($spaceId, $number, $contactId, $issueOn, $dueOn,
                     $lines, $country, $region, $sourceNamespace, $sourceCompany,
                     $sourceRecordId, $sourceStatus, $sourceReference, $expected, $paidMinor);
         } catch (DomainException $e) {

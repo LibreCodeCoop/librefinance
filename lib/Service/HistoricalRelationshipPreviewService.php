@@ -544,6 +544,17 @@ final class HistoricalRelationshipPreviewService {
                     || $rows[$legKey]['scale'] !== $row['scale']) {
                     $add($key, 'transfer_leg_conflict');
                     $add($legKey, 'transfer_leg_conflict');
+                } elseif (isset($roles['from_transaction']) !== isset($roles['to_transaction'])) {
+                    $isFrom = isset($roles['from_transaction']);
+                    $expectedDirection = $isFrom ? 'outflow' : 'inflow';
+                    $expectedAccount = $isFrom ? $from : $to;
+                    $legDirection = $rows[$legKey]['direction'];
+                    $legAccount = $rows[$legKey]['accountSourceId'];
+                    if (($legDirection !== null && $legDirection !== $expectedDirection)
+                        || ($legAccount !== null && $expectedAccount !== null && $legAccount !== $expectedAccount)) {
+                        $add($key, 'transfer_leg_conflict');
+                        $add($legKey, 'transfer_leg_conflict');
+                    }
                 }
             }
             if (count($presentLegs) < 2 || !isset($presentRoles['from_transaction'], $presentRoles['to_transaction'])) {

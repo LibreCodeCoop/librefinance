@@ -276,6 +276,24 @@ final class ControlTotalComparatorTest extends TestCase {
         ];
     }
 
+    public function testReceivableAndPayableOutstandingAreSeparateExactControls(): void {
+        $plan = [$this->cash + ['requiredControls' => ['receivable_outstanding', 'payable_outstanding']]];
+        $source = ['cutoff' => $this->cutoff, 'scopes' => [$this->scope('book-a', 'BRL', 2, [
+            $this->control('receivable_outstanding', '15000'),
+            $this->control('payable_outstanding', '11000')])]];
+        $same = ['cutoff' => $this->cutoff, 'scopes' => [$this->scope('ledger-a', 'BRL', 2, [
+            $this->control('payable_outstanding', '11000'),
+            $this->control('receivable_outstanding', '15000')])]];
+        self::assertSame(['status' => 'matched', 'diagnostics' => []],
+            $this->comparator->compare($this->cutoff, $plan, $source, $same));
+        // Swapped amounts cancel in a combined total but never between separate controls.
+        $swapped = ['cutoff' => $this->cutoff, 'scopes' => [$this->scope('ledger-a', 'BRL', 2, [
+            $this->control('payable_outstanding', '15000'),
+            $this->control('receivable_outstanding', '11000')])]];
+        self::assertSame('different',
+            $this->comparator->compare($this->cutoff, $plan, $source, $swapped)['status']);
+    }
+
     public function testEmptyPlanFails(): void {
         $this->expectException(DomainException::class);
         $this->expectExceptionMessageMatches('/\Aempty_control_comparison_scope\z/');
