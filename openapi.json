@@ -7284,6 +7284,177 @@
                     }
                 }
             },
+            "LedgerControl": {
+                "type": "object",
+                "required": [
+                    "name",
+                    "minor"
+                ],
+                "properties": {
+                    "name": {
+                        "type": "string"
+                    },
+                    "minor": {
+                        "type": "string"
+                    }
+                }
+            },
+            "LedgerControlAccount": {
+                "type": "object",
+                "required": [
+                    "id",
+                    "code",
+                    "name",
+                    "class",
+                    "currency",
+                    "debitMinor",
+                    "creditMinor",
+                    "balanceMinor"
+                ],
+                "properties": {
+                    "id": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "code": {
+                        "type": "string"
+                    },
+                    "name": {
+                        "type": "string"
+                    },
+                    "class": {
+                        "type": "string"
+                    },
+                    "currency": {
+                        "type": "string"
+                    },
+                    "debitMinor": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "creditMinor": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "balanceMinor": {
+                        "type": "string",
+                        "nullable": true
+                    }
+                }
+            },
+            "LedgerControlScope": {
+                "type": "object",
+                "required": [
+                    "workspaceId",
+                    "currency",
+                    "scale",
+                    "controls"
+                ],
+                "properties": {
+                    "workspaceId": {
+                        "type": "string"
+                    },
+                    "currency": {
+                        "type": "string"
+                    },
+                    "scale": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "controls": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/LedgerControl"
+                        }
+                    }
+                }
+            },
+            "LedgerControlUnavailable": {
+                "type": "object",
+                "required": [
+                    "control",
+                    "reason"
+                ],
+                "properties": {
+                    "control": {
+                        "type": "string"
+                    },
+                    "reason": {
+                        "type": "string"
+                    }
+                }
+            },
+            "LedgerControls": {
+                "type": "object",
+                "required": [
+                    "basis",
+                    "effectiveOn",
+                    "cutoff",
+                    "currency",
+                    "currencyPrecision",
+                    "fingerprint",
+                    "destination",
+                    "unavailable",
+                    "accounts",
+                    "nextContinuation"
+                ],
+                "properties": {
+                    "basis": {
+                        "type": "string"
+                    },
+                    "effectiveOn": {
+                        "type": "string"
+                    },
+                    "cutoff": {
+                        "type": "string"
+                    },
+                    "currency": {
+                        "type": "string"
+                    },
+                    "currencyPrecision": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "fingerprint": {
+                        "type": "string"
+                    },
+                    "destination": {
+                        "type": "object",
+                        "required": [
+                            "cutoff",
+                            "scopes"
+                        ],
+                        "properties": {
+                            "cutoff": {
+                                "type": "string"
+                            },
+                            "scopes": {
+                                "type": "array",
+                                "items": {
+                                    "$ref": "#/components/schemas/LedgerControlScope"
+                                }
+                            }
+                        }
+                    },
+                    "unavailable": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/LedgerControlUnavailable"
+                        }
+                    },
+                    "accounts": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/LedgerControlAccount"
+                        }
+                    },
+                    "nextContinuation": {
+                        "type": "string",
+                        "nullable": true
+                    }
+                }
+            },
             "LedgerJournal": {
                 "type": "object",
                 "required": [
@@ -33313,6 +33484,160 @@
                     },
                     "422": {
                         "description": "Invalid date, cursor or account class",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Current user is not logged in",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": [
+                                        "message"
+                                    ],
+                                    "properties": {
+                                        "message": {
+                                            "type": "string"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/ledger-controls": {
+            "get": {
+                "operationId": "report-ledger-controls",
+                "summary": "Get exact destination ledger controls and one page of account balances",
+                "description": "Read-only. Debit is the sum of positive posted amounts and credit the absolute sum of negative posted amounts, in the functional currency. The cutoff labels the inclusive effective date (its UTC end of day); no transaction timestamp is converted. An unavailable total is omitted, never zero. Matching totals alone do not prove source coverage or accounting equivalence.",
+                "tags": [
+                    "report"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "effectiveOn",
+                        "in": "query",
+                        "description": "Inclusive effective date (YYYY-MM-DD)",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "cutoff",
+                        "in": "query",
+                        "description": "Optional expected cutoff label (YYYY-MM-DDT23:59:59Z); a different one is rejected",
+                        "schema": {
+                            "type": "string",
+                            "default": ""
+                        }
+                    },
+                    {
+                        "name": "continuation",
+                        "in": "query",
+                        "description": "Opaque continuation of a previous page, empty for the first page",
+                        "schema": {
+                            "type": "string",
+                            "default": ""
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Controls and a deterministic page of account balances at the cutoff",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/LedgerControls"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability reports.read denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace or module not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "The ledger changed since the continuation was issued",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid date, incompatible cutoff or invalid continuation",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "Ledger report budget exhausted, retry after the Retry-After seconds",
+                        "headers": {
+                            "Retry-After": {
+                                "schema": {
+                                    "type": "string"
+                                }
+                            }
+                        },
                         "content": {
                             "application/json": {
                                 "schema": {
