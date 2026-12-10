@@ -75,6 +75,13 @@ $two = $newBook('unverified controls');
 $title($two, 'ok', 'receivable', 1000, '2026-01-01');
 $cancelled = $title($two, 'cancelled', 'receivable', 800, '2026-01-01');
 $t->checkModule('cancel unpaid title', $a, $app, 'POST', $two['base'] . '/obligations/' . $cancelled . '/cancel', null, 200);
+// Duplicate of the #371 coverage in domains/obligations.php, which smoke.sh runs.
+// The native audit evidence is removed to simulate an imported/legacy cancellation.
+$dq = $dbo->getQueryBuilder();
+$dq->delete('lfob_audit')
+    ->where($dq->expr()->eq('obligation_id', $dq->createNamedParameter($cancelled, IQueryBuilder::PARAM_INT)))
+    ->andWhere($dq->expr()->eq('action', $dq->createNamedParameter('obligation.cancelled')))
+    ->executeStatement();
 $legacy = $title($two, 'legacy', 'receivable', 3000, '2026-01-01');
 $uq = $dbo->getQueryBuilder();
 // Simulates an imported balance: stored paid amount without dated settlement evidence.

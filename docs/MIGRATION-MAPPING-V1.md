@@ -443,10 +443,15 @@ before the cutoff, original amount minus only settlements with `paid_on` on or
 before it (the Ageing classification), each obligation once. Sign convention:
 both controls are non-negative minor-unit strings; directions are never netted.
 Evidence limitations: imported balances without dated settlements, incomplete
-or contradictory settlement history and cancellations (the schema has no
-cancellation effective date, so none is inferred) leave the affected control
-omitted with a bounded `unverified_control` diagnostic, so the comparison is
-unverified, never a silent zero. A currency without a known scale is likewise
+or contradictory settlement history and cancellations without verified native
+evidence leave the affected control omitted with a bounded `unverified_control` diagnostic, so the comparison is
+unverified, never a silent zero. Cancellation semantics: the only evidence is
+the native `obligation.cancelled` audit row written with the cancellation; with
+exactly one such row and no payment history, its UTC day on or before the cutoff
+makes the obligation a verified zero (not an open balance), and a later day means
+it was still open at the cutoff. Imported or occurrence cancellations (no audit
+row), duplicate audit rows, or cancellations with payment history stay
+unverified; no date is inferred. A currency without a known scale is likewise
 unverified. The endpoint requires `reports.read` and `obligations.read`, is
 read-only and subject to the report budget and scan limit.
 

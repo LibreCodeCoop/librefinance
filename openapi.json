@@ -678,6 +678,7 @@
                     "obligationCount",
                     "outstandingMinor",
                     "verifiedZeroCount",
+                    "verifiedCancelledCount",
                     "evidenceUnavailable",
                     "buckets"
                 ],
@@ -693,6 +694,10 @@
                         "type": "string"
                     },
                     "verifiedZeroCount": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "verifiedCancelledCount": {
                         "type": "integer",
                         "format": "int64"
                     },

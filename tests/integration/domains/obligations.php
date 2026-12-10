@@ -296,6 +296,13 @@ $agePay('R8a', $r8, 800, '2026-02-02');
 $r9 = $ageTitle('R9', 'receivable', 9000, '2026-04-01', '2026-04-30'); // issued after the cutoff
 $r10 = $ageTitle('R10', 'receivable', 1000, '2026-01-01', '2026-03-01');
 $t->checkModule('ageing cancel unpaid title', $a, $app, 'POST', $ageBase . '/obligations/' . $r10 . '/cancel', null, 200);
+// R10 simulates a legacy/imported cancellation: its native audit evidence is
+// removed so it stays unverified (native cancellations are covered further below).
+$dq = $dbo->getQueryBuilder();
+$dq->delete('lfob_audit')
+    ->where($dq->expr()->eq('obligation_id', $dq->createNamedParameter($r10, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+    ->andWhere($dq->expr()->eq('action', $dq->createNamedParameter('obligation.cancelled')))
+    ->executeStatement();
 $r11 = $ageTitle('R11', 'receivable', 3000, '2026-01-01', '2026-03-01');
 $uq = $dbo->getQueryBuilder();
 $uq->update('lfob_obligations')
@@ -574,6 +581,110 @@ $t->checkModule('viewer with read capabilities reads control totals', $b, $repor
 $t->check('revoke B on control totals space', $a, 'DELETE', $ctlBase . '/members/' . $b, null, 200);
 $t->checkModule('revoked member is denied control totals', $b, $reportApp, 'GET',
     $ctlPath($ctlBase, '2026-03-31'), null, 404);
+
+// Native cancellation evidence for the migration controls (#371). A native
+// cancel writes one 'obligation.cancelled' audit row; the fixture then pins its
+// occurred_at (UTC) so the cancellation day is deterministic against the cutoffs.
+$canSpace = $t->check('create isolated cancellation controls space', $a, 'POST', '/spaces',
+    ['name' => 'Synthetic cancellations ' . $token, 'kind' => 'organization', 'currency' => 'BRL'], 201);
+$canBase = '/spaces/' . (int)$canSpace['id'];
+$canWorkspace = (string)(int)$canSpace['id'];
+$canTitle = static function (string $label, string $kind, int $amount)
+    use ($t, $a, $app, $canBase, $token): int {
+    $row = $t->checkModule('cancellation control title ' . $label, $a, $app, 'POST', $canBase . '/obligations', [
+        'kind' => $kind, 'description' => 'Synthetic cancellation ' . $label, 'amountMinor' => $amount,
+        'issuedOn' => '2026-01-01', 'dueOn' => '2026-12-31', 'reference' => 'CAN-' . $label . '-' . $token], 201);
+    return (int)$row['id'];
+};
+$canCancel = static function (string $label, int $id, string $utcAt)
+    use ($t, $a, $app, $canBase, $dbo): void {
+    $t->checkModule('native cancel ' . $label, $a, $app, 'POST', $canBase . '/obligations/' . $id . '/cancel', null, 200);
+    $uq2 = $dbo->getQueryBuilder();
+    $uq2->update('lfob_audit')
+        ->set('occurred_at', $uq2->createNamedParameter(
+            (int)(new \DateTimeImmutable($utcAt, new \DateTimeZone('UTC')))->format('U'),
+            \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT))
+        ->where($uq2->expr()->eq('obligation_id', $uq2->createNamedParameter($id, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+        ->andWhere($uq2->expr()->eq('action', $uq2->createNamedParameter('obligation.cancelled')))
+        ->executeStatement();
+};
+$c1 = $canTitle('C1', 'receivable', 1000);
+$canCancel('C1 before the cutoff', $c1, '2026-02-10 12:00:00');
+$c2 = $canTitle('C2', 'receivable', 2000);
+$canCancel('C2 after the cutoff', $c2, '2026-04-10 09:00:00');
+$c3 = $canTitle('C3', 'receivable', 400);
+$canCancel('C3 on the last second of the cutoff day', $c3, '2026-03-31 23:59:59');
+$c4 = $canTitle('C4', 'payable', 700);
+$canCancel('C4 payable after the cutoff', $c4, '2026-04-10 09:00:00');
+$canTitle('C5', 'receivable', 50);
+$canPlan = [['sourceWorkspaceId' => 'src', 'destinationWorkspaceId' => $canWorkspace, 'currency' => 'BRL',
+    'scale' => 2, 'requiredControls' => ['receivable_outstanding', 'payable_outstanding']]];
+// 2026-03-31: C1 (cancelled 02-10) and C3 (cancelled 03-31, day inclusive) are zero;
+// C2 and C4 were still open (2000 receivable, 700 payable); C5 is open (50).
+$can331 = $t->checkModule('native cancellations are excluded or open exactly by the UTC cancellation day',
+    $a, $reportApp, 'GET', $ctlPath($canBase, '2026-03-31'), null, 200,
+    static fn(array $v): bool => $v['diagnostics'] === [] && count($v['scopes']) === 1
+        && $v['scopes'][0]['controls'] === [['name' => 'receivable_outstanding', 'minor' => '2050'],
+            ['name' => 'payable_outstanding', 'minor' => '700']]);
+$t->record('comparator matches the hand-calculated totals with native cancellations',
+    $comparator->compare($ts331, $canPlan, $ctlSource($ts331, [$ctlRow('BRL', 2, '2050', '700', 'src')]),
+        $ctlSource($ts331, $can331['scopes'])) === ['status' => 'matched', 'diagnostics' => []],
+    'verified cancellations are not open balances');
+$canOff = $comparator->compare($ts331, $canPlan, $ctlSource($ts331, [$ctlRow('BRL', 2, '2051', '700', 'src')]),
+    $ctlSource($ts331, $can331['scopes']));
+$t->record('a one-minor-unit discrepancy against native cancellation totals is different',
+    $canOff['status'] === 'different' && count($canOff['diagnostics']) === 1,
+    'only the receivable control differs');
+$t->checkModule('before every cancellation all titles are open', $a, $reportApp, 'GET',
+    $ctlPath($canBase, '2026-02-01'), null, 200,
+    static fn(array $v): bool => $v['scopes'][0]['controls'] === [
+        ['name' => 'receivable_outstanding', 'minor' => '3450'], ['name' => 'payable_outstanding', 'minor' => '700']]);
+$t->checkModule('after every cancellation only the open title remains', $a, $reportApp, 'GET',
+    $ctlPath($canBase, '2026-04-30'), null, 200,
+    static fn(array $v): bool => $v['diagnostics'] === [] && $v['scopes'][0]['controls'] === [
+        ['name' => 'receivable_outstanding', 'minor' => '50'], ['name' => 'payable_outstanding', 'minor' => '0']]);
+$t->checkModule('ageing summary counts the verified cancellations separately', $a, $app, 'GET',
+    $canBase . '/ageing-report?direction=receivable&asOf=2026-03-31', null, 200,
+    static fn(array $v): bool => $v['currencies'][0]['verifiedCancelledCount'] === 2
+        && $v['currencies'][0]['verifiedZeroCount'] === 0 && $v['currencies'][0]['outstandingMinor'] === '2050'
+        && $v['currencies'][0]['evidenceUnavailable']['count'] === 0);
+
+// Imported / audit-less cancellation: no evidence, so unverified and never zero.
+$c6 = $canTitle('C6', 'receivable', 300);
+$cq = $dbo->getQueryBuilder();
+$cq->update('lfob_obligations')->set('status', $cq->createNamedParameter('cancelled'))
+    ->where($cq->expr()->eq('id', $cq->createNamedParameter($c6, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+    ->executeStatement();
+$can331b = $t->checkModule('audit-less cancelled title makes the receivable control unverified',
+    $a, $reportApp, 'GET', $ctlPath($canBase, '2026-03-31'), null, 200,
+    static fn(array $v): bool => $v['scopes'][0]['controls'] === [['name' => 'payable_outstanding', 'minor' => '700']]
+        && $v['diagnostics'] === [['code' => 'unverified_control', 'control' => 'receivable_outstanding',
+            'currency' => 'BRL', 'scale' => 2, 'reason' => 'cancelled_without_effective_date', 'count' => 1,
+            'obligationIds' => [$c6]]]);
+$canMissing = $comparator->compare($ts331, $canPlan, $ctlSource($ts331, [$ctlRow('BRL', 2, '2050', '700', 'src')]),
+    $ctlSource($ts331, $can331b['scopes']));
+$t->record('missing cancellation evidence makes the comparison unverified',
+    $canMissing['status'] === 'unverified' && $canMissing['diagnostics'][0]['code'] === 'missing_control'
+        && $canMissing['diagnostics'][0]['control'] === 'receivable_outstanding',
+    'the omitted receivable control is reported as missing');
+
+// Duplicate native audit rows are contradictory evidence: unverified.
+$c7 = $canTitle('C7', 'receivable', 100);
+$canCancel('C7 with later duplicate evidence', $c7, '2026-02-10 12:00:00');
+$dupq = $dbo->getQueryBuilder();
+$dupq->insert('lfob_audit')->values([
+    'space_id' => $dupq->createNamedParameter((int)$canSpace['id'], \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT),
+    'obligation_id' => $dupq->createNamedParameter($c7, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT),
+    'actor_uid' => $dupq->createNamedParameter($a), 'action' => $dupq->createNamedParameter('obligation.cancelled'),
+    'occurred_at' => $dupq->createNamedParameter(1770000000, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT),
+])->executeStatement();
+$t->checkModule('duplicate cancellation evidence is unverified', $a, $reportApp, 'GET',
+    $ctlPath($canBase, '2026-03-31'), null, 200,
+    static fn(array $v): bool => $v['diagnostics'] === [
+        ['code' => 'unverified_control', 'control' => 'receivable_outstanding', 'currency' => 'BRL',
+            'scale' => 2, 'reason' => 'cancelled_without_effective_date', 'count' => 1, 'obligationIds' => [$c6, $c7]],
+        ['code' => 'unverified_control', 'control' => 'receivable_outstanding', 'currency' => 'BRL',
+            'scale' => 2, 'reason' => 'cancelled_without_verified_evidence', 'count' => 1, 'obligationIds' => [$c6, $c7]]]);
 
 // Recurrence generation lifecycle (#176). Synthetic far-future dates keep every occurrence
 // "future" for the real clock; the job entry point receives an explicit date so a missed run
