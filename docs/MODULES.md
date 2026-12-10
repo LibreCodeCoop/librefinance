@@ -111,7 +111,7 @@ A future scheduled worker must follow this boundary:
 ### Scheduled catch-up (#372)
 
 `BankSynchronizationJob` is a native `TimedJob` (900 s, time insensitive, no
-parallel runs), registered by migration `Version003900Date20261210193713` in `postSchemaChange()`
+parallel runs), registered by migration `Version003900Date20261210203158` in `postSchemaChange()`
 (Nextcloud runs it for every migration step, on install and upgrade, as the
 recurring-obligation job already relies on; the installed integration suite asserts
 `IJobList::has(BankSynchronizationJob::class, null)`). It is
