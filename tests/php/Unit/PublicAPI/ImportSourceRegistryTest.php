@@ -7,7 +7,6 @@ declare(strict_types=1);
 
 namespace OCA\LibreFinance\Tests\Unit\PublicAPI;
 
-use OCA\LibreFinance\Import\Source\AkauntingRestExportSource;
 use OCA\LibreFinance\Import\Source\DiscoveryPage;
 use OCA\LibreFinance\Import\Source\DiscoverySource;
 use OCA\LibreFinance\PublicAPI\ImportSourceInterface;
@@ -187,16 +186,32 @@ final class ImportSourceRegistryTest extends TestCase {
         self::assertSame('disabled', $result[0]['entry']['status']);
     }
 
-    public function testLegacyAkauntingAdapterUsesTheContract(): void {
-        $legacy = AkauntingRestExportSource::legacyProvider();
-        $result = ImportSourceRegistry::evaluate([$legacy],
-            static fn(string $app): bool => $app === 'librefinance', self::MODULES);
+    public function testExternalHistoricalIdentityUsesTheContract(): void {
+        // The historical identity must stay claimable by the external adapter app through the
+        // generic contract; core no longer ships the provider and never marks one as built-in.
+        $external = self::provider('akaunting', 1, 'librefinance_akaunting', ['akaunting-3.3.2-public-rest-json']);
+        $result = ImportSourceRegistry::evaluate([$external],
+            static fn(string $app): bool => $app === 'librefinance_akaunting', self::MODULES);
         self::assertSame('akaunting', $result[0]['entry']['id']);
-        self::assertTrue($result[0]['entry']['legacy']);
+        self::assertFalse($result[0]['entry']['legacy']);
         self::assertSame('available', $result[0]['entry']['status']);
-        self::assertSame([['id' => AkauntingRestExportSource::PROFILE]], $result[0]['entry']['formats']);
+        self::assertSame([['id' => 'akaunting-3.3.2-public-rest-json']], $result[0]['entry']['formats']);
         // Without optional apps the manual neutral import keeps working: no provider is required.
         self::assertSame([], ImportSourceRegistry::evaluate([], static fn(): bool => true, self::MODULES));
+    }
+
+    public function testNoModuleYieldsNoProviderAndOneEnabledProviderIsTheOnlyOne(): void {
+        // Without optional apps the manual neutral import keeps working: no provider is required.
+        self::assertSame([], ImportSourceRegistry::evaluate([], static fn(): bool => true, self::MODULES));
+        // With one enabled provider exactly one is available; the core adds no built-in provider.
+        $result = ImportSourceRegistry::evaluate([self::provider()],
+            static fn(string $app): bool => $app === 'librefinance_synthetic', self::MODULES);
+        self::assertCount(1, $result);
+        self::assertSame('available', $result[0]['entry']['status']);
+        self::assertFalse($result[0]['entry']['legacy']);
+        // The same provider with its app disabled leaves no available provider.
+        $disabled = ImportSourceRegistry::evaluate([self::provider()], static fn(): bool => false, self::MODULES);
+        self::assertSame([], array_filter($disabled, static fn(array $r): bool => $r['entry']['selectable']));
     }
 
     public function testProvidersAreOrderedAndPageObjectIsReadOnlyContract(): void {

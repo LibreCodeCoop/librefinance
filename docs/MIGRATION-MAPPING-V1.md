@@ -243,7 +243,7 @@ exact minor-unit strings by account, currency and scale, compared exactly even
 beyond the 38-digit comparator range. Apply, posting, payment, reconciliation
 and source activation stay separate.
 Source-instance binding (issue #368). The separate table `lfm_source_bindings`
-(migration `Version003700Date20261210121647`) holds at most one row per
+(migration `Version003700Date20261210132823`) holds at most one row per
 (destination workspace, source system, source company) with the verified
 instance id, the evidence digest (SHA-256 of the inspected manifest text), a
 revision, the confirming actor and timestamps. `lfm_records`, its keys and its
@@ -263,7 +263,13 @@ inspected, not where existing mappings came from, and the confirmation does not
 check provenance: because `lfm_records` stores no instance, confirming
 attributes every existing mapping in the (workspace, system, company) namespace
 to that instance. The operator must verify that all of them came from the
-bundle's instance before confirming; a confirmation cannot be rewritten. The operation writes no journal, payment,
+bundle's instance before confirming; a confirmation cannot be rewritten.
+Operator obligation after binding: the normalized v1 batch carries no instance
+and the batch writer does not compare it with the binding, so every later
+import into a bound (workspace, system, company) namespace must come from the
+bound instance; a batch from another instance would be attributed to the bound
+instance by the preview. Use a distinct source company id or workspace for a
+different instance. The operation writes no journal, payment,
 reconciliation, settlement, mapping or production record and activates no
 source. Legacy compatibility: existing rows and namespaces without a
 confirmed binding stay unknown and `mapped_instance_unverified`; nothing is
@@ -435,6 +441,8 @@ control totals and their sign conventions.
 
 ## Akaunting REST export conversion
 
+This conversion is implemented and tested by the optional `librefinance_akaunting`
+app, not by core; the rules below are retained as the neutral-format contract.
 `AkauntingRestBundleConverter` turns the verified `akaunting-3.3.2-public-rest-json`
 export into this neutral format, offline and in memory. It reuses
 `AkauntingRestExportSource` for the structural checks of the decoded bundle (the
@@ -562,21 +570,22 @@ destination planner promotes it. Blockers: nonempty invoice/tax/transfer/
 reconciliation layouts, manual CSV/XLSX export, attachment and fiscal artifact
 profiles, and exact REST amount and date field names beyond the observed rows.
 
-## Moving the Akaunting adapter out of core
+## The Akaunting adapter lives outside core
 
-`AkauntingRestExportSource` is a legacy adapter that already implements the
-public import source contract (`ImportSourceInterface`, see
-`docs/SOURCE-DISCOVERY.md`). The conversion rules of this document do not change
-when it moves to a separate app:
+The core has no vendor provider, discovery source or converter. The Akaunting
+adapter is the optional `librefinance_akaunting` app, which implements the public
+import source contract (`ImportSourceInterface`, see `docs/SOURCE-DISCOVERY.md`).
+The conversion rules of this document do not change:
 
-- the source ID stays `akaunting` and the profile `akaunting-3.3.2-public-rest-json`,
-  so historical `source_system` values, source IDs, mappings and audit remain valid
-  and no migration or re-keying is needed;
-- the new app declares contract version 1 and the module `librefinance_import`;
+- the source ID stays `akaunting` and the format `akaunting-3.3.2-public-rest-json`,
+  so historical `source_system` values, source IDs, mappings and audit remain valid;
+  there is no data migration, re-keying or production activation;
+- the app declares contract version 1 and the module `librefinance_import`;
   newer versions are listed as incompatible and never selected;
 - core keeps all destination permissions, previews and writes (`imports.read`,
   `imports.apply`); the app only supplies a `DiscoverySource` for an exported bundle;
-- manual neutral import keeps working with no optional app installed.
+- to keep using it after upgrading core, install and enable the app; manual and
+  neutral imports keep working with no optional app installed.
 
 ## Handoff to historical migration (#66)
 

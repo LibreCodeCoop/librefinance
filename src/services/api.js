@@ -157,8 +157,13 @@ export async function inspectBindingEvidence(bundleJson) {
   const instanceId = manifest?.source?.instanceId
   const system = manifest?.source?.system
   if (typeof manifestText !== 'string' || typeof instanceId !== 'string' || typeof system !== 'string'
-    || !Array.isArray(manifest.workspaces) || !globalThis.crypto?.subtle) {
+    || !Array.isArray(manifest.workspaces)) {
     throw new Error(invalidRequestMessage())
+  }
+  if (!globalThis.crypto?.subtle) {
+    const insecure = new Error(t('librefinance', 'A secure (HTTPS) connection is required to inspect source evidence.'))
+    insecure.code = 'secure_context_required'
+    throw insecure
   }
   const bytes = new TextEncoder().encode(manifestText)
   const digest = Array.from(new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256', bytes)))
@@ -427,6 +432,9 @@ export function financeError(error) {
   }
   // Local amount parsing throws an already localized message with a typed code.
   if (!status && error?.code === 'invalid_amount' && typeof error?.message === 'string' && error.message) {
+    return error.message
+  }
+  if (!status && error?.code === 'secure_context_required' && typeof error?.message === 'string' && error.message) {
     return error.message
   }
   // The invalid-request guard is a local, already localized message.

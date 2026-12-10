@@ -20,7 +20,7 @@ use OCP\Migration\SimpleMigrationStep;
  * lfm_records, its keys and its identifiers are untouched, no row is read,
  * backfilled, rewritten or deleted, and no binding is ever inferred.
  */
-final class Version003700Date20261210121647 extends SimpleMigrationStep {
+final class Version003700Date20261210132823 extends SimpleMigrationStep {
     public function changeSchema(IOutput $output, Closure $schemaClosure, array $options): ?ISchemaWrapper {
         $schema = $schemaClosure();
         if ($schema->hasTable('lfm_source_bindings')) {

@@ -143,7 +143,10 @@ that every existing mapping in that (workspace, system, company) namespace came
 from the bundle's instance: the digest proves only which manifest was inspected,
 not where existing mappings came from, and the confirmation does not check
 provenance. Confirming attributes all existing mappings in the namespace to that
-instance, and a confirmation cannot be rewritten.
+instance, and a confirmation cannot be rewritten. The v1 batch carries no
+instance and the writer does not compare it with the binding, so every later
+import into a bound company must come from the bound instance; the screen
+states this and the checkbox requires the operator to confirm the provenance.
 
 ```text
 NcDialog: Import account statement

@@ -385,7 +385,11 @@ antes de confirmar, verifique que todos os mapeamentos já existentes no
 namespace vieram da instância do pacote. O resumo prova apenas qual manifesto
 foi inspecionado, não a origem dos mapeamentos existentes, e a confirmação não
 verifica procedência: ela atribui todos os mapeamentos existentes do namespace
-a essa instância e não pode ser reescrita. A prévia abaixo só
+a essa instância e não pode ser reescrita. Obrigação do operador após o
+vínculo: o lote normalizado v1 não carrega a instância e o gravador não a
+compara com o vínculo; toda importação posterior para um namespace vinculado
+deve vir da instância vinculada, pois um lote de outra instância seria
+atribuído a ela pela prévia. A prévia abaixo só
 resolve um destino quando a instância do pacote é exatamente a verificada.
 
 ### Prévia de relações históricas (somente leitura)

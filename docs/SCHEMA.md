@@ -110,7 +110,7 @@ agora pertencem ao core, preservando nomes e índices físicos.
 importação de catálogo. A migração `Version003100Date20261208154714` apenas
 amplia a coluna para 16 caracteres quando um esquema histórico for mais curto;
 nunca reduz a coluna e não lê, reescreve nem apaga linhas.
-`lfm_source_bindings` (migração `Version003700Date20261210121647`) é uma tabela
+`lfm_source_bindings` (migração `Version003700Date20261210132823`) é uma tabela
 aditiva e separada: uma linha por (`space_id`, `source_system`,
 `source_company_id`), com chave única `lfm_source_binding`, `instance_id`
 verificado, `evidence_digest` (SHA-256 do manifesto inspecionado), `revision`,

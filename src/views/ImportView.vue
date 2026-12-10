@@ -578,7 +578,7 @@ async function previewProvider() {
     <section class="lf-surface" data-testid="lf-source-binding" aria-labelledby="lf-source-binding-title">
       <div class="lf-section-heading">
         <div><h2 id="lf-source-binding-title">{{ t('librefinance', 'Source instance binding') }}</h2>
-          <p>{{ t('librefinance', 'Historical mappings record the source system and company but not the instance. Confirm which inspected source instance owns a company so the historical preview can resolve its mappings. Legacy records are never re-attributed and nothing is posted.') }}</p></div>
+          <p>{{ t('librefinance', 'Historical mappings record the source system and company but not the instance. Confirm which inspected source instance owns a company so the historical preview can resolve its mappings. Confirming attributes every existing mapping of that company in this workspace to the instance, without checking where those mappings came from, and this cannot be rewritten later. All later imports into a bound company must come from the bound instance. Nothing is posted.') }}</p></div>
       </div>
       <NcNoteCard v-if="bindingError" type="error" role="alert">{{bindingError}}</NcNoteCard>
       <NcTextArea v-model="bindingBundle" :label="t('librefinance', 'Inspected source bundle (JSON)')"
@@ -603,7 +603,7 @@ async function previewProvider() {
           </select>
         </label>
         <NcCheckboxRadioSwitch v-model="bindingConfirmed" type="checkbox" :disabled="bindingBusy">
-          {{ t('librefinance', 'I confirm that this source instance owns the selected company in this workspace.') }}
+          {{ t('librefinance', 'I have verified that every existing mapping of the selected company in this workspace came from this source instance, and I understand this attribution is irreversible.') }}
         </NcCheckboxRadioSwitch>
         <div class="lf-form-actions">
           <NcButton variant="primary" data-testid="lf-binding-confirm"

@@ -7,7 +7,6 @@ declare(strict_types=1);
 
 namespace OCA\LibreFinance\PublicAPI;
 
-use OCA\LibreFinance\Import\Source\AkauntingRestExportSource;
 use OCA\LibreFinance\Import\Source\SourceSystem;
 use OCP\App\IAppManager;
 use OCP\EventDispatcher\IEventDispatcher;
@@ -48,7 +47,7 @@ final class ImportSourceRegistry {
         $event = new RegisterImportSourcesEvent();
         $this->events->dispatchTyped($event);
         return self::evaluate(
-            array_merge([AkauntingRestExportSource::legacyProvider()], $event->sources()),
+            $event->sources(),
             fn(string $appId): bool => $this->apps->isEnabledForUser($appId),
             $modules,
             $event->overflowed(),
@@ -193,7 +192,7 @@ final class ImportSourceRegistry {
             return $partial + $bad('invalid_capabilities');
         }
         return ['id' => $id, 'appId' => $app, 'contractVersion' => $version, 'formats' => $formats,
-            'capabilities' => $capabilities, 'legacy' => $source instanceof AkauntingRestExportSource,
+            'capabilities' => $capabilities, 'legacy' => false,
             'error' => null, 'source' => $source];
     }
 }
