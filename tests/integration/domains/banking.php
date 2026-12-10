@@ -2102,6 +2102,100 @@ $t->record('a reactivated account allows create, pause and resume with an execut
 $t->checkModule('event cursor is accepted by the detail route', $a, $app, 'GET',
     $bcBase . '/connections/' . $bcConn['id'] . '?afterEventId=0', null, 200,
     static fn(array $v): bool => count($v['events']) === 6 && $v['nextEventAfterId'] === null);
+// ---- Provider account binding (#387): optional, non-secret, immutable, masked ----
+// Own workspace so the connection state the staging suite relies on is untouched.
+[$pbId, $pbBase, $pbCodes] = $fxSpace('bank account binding');
+$pbBank = $pbCodes['1000'];
+$pbRaw = '123456789012';
+$pbMask = '********9012';
+$t->check('grant B viewer for account binding', $a, 'POST', $pbBase . '/members', ['uid' => $b, 'role' => 'viewer'], 200);
+$bcActAs($a);
+$t->record('a legacy connection has no binding and yields a null provider account',
+    $bcThirdResumed['providerAccountBound'] === false && $bcThirdResumed['providerAccountMask'] === null
+        && $bcService->executionContext($bcId, (int)$bcThirdResumed['id'])->providerAccountRef === null,
+    'legacy', $bcThirdResumed);
+foreach (['malformed letters' => 'ABC123', 'malformed spaces' => '12 34', 'malformed newline' => "1234\n",
+    'malformed empty' => '', 'malformed separators' => '123-45', 'overlong' => str_repeat('7', 21)] as $pbName => $pbBad) {
+    $pbMessage = '';
+    try {
+        $bcService->create($pbId, $pbBank, $bcProvider, 'BRL', $bcRef($pbId, $pbBank), $pbBad);
+    } catch (\DomainException $e) {
+        $pbMessage = $e->getMessage();
+    }
+    $t->record('a ' . $pbName . ' provider account identifier is rejected without echoing it',
+        $pbMessage === 'invalid_provider_account_ref', 'rejected');
+}
+$t->checkModule('over HTTP a malformed provider account identifier is rejected without echoing it', $a, $app, 'POST',
+    $pbBase . '/connections', ['bankAccountId' => $pbBank, 'providerId' => $bcProvider, 'currency' => 'BRL',
+        'credentialReference' => $bcRef($pbId, $pbBank), 'providerAccountRef' => 'secret-ABC'], 422,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'invalid_provider_account_ref'
+        && !str_contains(json_encode($v), 'secret-ABC'));
+// Control: a well-formed identifier passes the binding check (forwarded by the controller)
+// and only then reaches the provider gate, which the in-process fixture provider cannot satisfy over HTTP.
+$t->checkModule('over HTTP a well-formed provider account identifier passes the binding check', $a, $app, 'POST',
+    $pbBase . '/connections', ['bankAccountId' => $pbBank, 'providerId' => $bcProvider, 'currency' => 'BRL',
+        'credentialReference' => $bcRef($pbId, $pbBank), 'providerAccountRef' => $pbRaw], 422,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'bank_provider_unavailable'
+        && !str_contains(json_encode($v), $pbRaw));
+$t->checkModule('over HTTP a viewer cannot create a connection with a binding', $b, $app, 'POST', $pbBase . '/connections',
+    ['bankAccountId' => $pbBank, 'providerId' => $bcProvider, 'currency' => 'BRL',
+        'credentialReference' => $bcRef($pbId, $pbBank), 'providerAccountRef' => $pbRaw], 403,
+    static fn(array $v): bool => !str_contains(json_encode($v), $pbRaw));
+$bcExpect('a viewer identity cannot create a bound connection', static function () use ($bcActAs, $b, $bcService, $pbId, $pbBank, $bcProvider, $bcRef, $pbRaw): void {
+    $bcActAs($b);
+    try {
+        $bcService->create($pbId, $pbBank, $bcProvider, 'BRL', $bcRef($pbId, $pbBank), $pbRaw);
+    } finally {
+        $bcActAs('lfmaintestA');
+    }
+}, 'permission_denied');
+$bcExpect('an account of a foreign workspace cannot be bound', static fn() => $bcService->create($pbId, $bcOtherBank,
+    $bcProvider, 'BRL', $bcRef($pbId, $bcOtherBank), $pbRaw), 'bank_account_not_found');
+$bcExpect('a foreign workspace credential reference is still rejected with a binding', static fn() => $bcService->create($pbId, $pbBank,
+    $bcProvider, 'BRL', $bcRef($bcId, $pbBank), $pbRaw), 'invalid_credential_reference');
+$pbConn = $bcService->create($pbId, $pbBank, $bcProvider, 'BRL', $bcRef($pbId, $pbBank), $pbRaw);
+$t->record('create stores the binding and returns only a masked form',
+    $pbConn['providerAccountBound'] === true && $pbConn['providerAccountMask'] === $pbMask
+        && !str_contains(json_encode($pbConn), $pbRaw) && $pbConn['credentialReference'] === $bcRef($pbId, $pbBank),
+    'bound', $pbConn);
+$pbContext = $bcService->executionContext($pbId, (int)$pbConn['id']);
+$t->record('the execution context carries the scoped binding with the scoped credential reference',
+    $pbContext !== null && $pbContext->providerAccountRef === $pbRaw && $pbContext->spaceId === $pbId
+        && $pbContext->bankAccountId === $pbBank && $pbContext->credentialReference === $bcRef($pbId, $pbBank), 'context');
+$t->record('another workspace cannot obtain the bound context', $bcService->executionContext($bcId, (int)$pbConn['id']) === null, 'null');
+$bcExpect('a duplicate binding is still rejected with a different identifier', static fn() => $bcService->create($pbId, $pbBank,
+    $bcProvider, 'BRL', $bcRef($pbId, $pbBank), '999'), 'connection_duplicate_active');
+$t->checkModule('inspect, events and list never disclose the full identifier', $a, $app, 'GET', $pbBase . '/connections/' . $pbConn['id'],
+    null, 200, static fn(array $v): bool => !str_contains(json_encode($v), $pbRaw)
+        && $v['connection']['providerAccountMask'] === $pbMask && $v['connection']['providerAccountBound'] === true);
+$t->checkModule('the connection list never discloses the full identifier', $b, $app, 'GET', $pbBase . '/connections', null, 200,
+    static fn(array $v): bool => !str_contains(json_encode($v), $pbRaw) && $v['connections'][0]['providerAccountMask'] === $pbMask);
+$pbPaused = $bcService->pause($pbId, (int)$pbConn['id'], 1);
+$t->record('a paused bound connection yields no context and keeps the binding masked',
+    $bcService->executionContext($pbId, (int)$pbConn['id']) === null && $pbPaused['providerAccountMask'] === $pbMask, 'paused');
+$bcExpect('a stale update on a bound connection is rejected', static fn() => $bcService->revoke($pbId, (int)$pbConn['id'], 1),
+    'connection_version_conflict');
+$pbResumed = $bcService->resume($pbId, (int)$pbConn['id'], 2);
+$t->record('resume keeps the same immutable binding',
+    $bcService->executionContext($pbId, (int)$pbConn['id'])?->providerAccountRef === $pbRaw && $pbResumed['version'] === 3, 'resumed');
+$t->record('a disabled owning app yields no bound context', $bcServiceOff->executionContext($pbId, (int)$pbConn['id']) === null, 'null');
+$pbRevoked = $bcService->revoke($pbId, (int)$pbConn['id'], 3);
+$t->record('a revoked bound connection yields no context', $pbRevoked['status'] === 'revoked'
+    && $bcService->executionContext($pbId, (int)$pbConn['id']) === null, 'revoked');
+$pbDetail = $bcService->get($pbId, (int)$pbConn['id']);
+$t->record('no audit event or serialized detail contains the unmasked identifier',
+    !str_contains(json_encode($pbDetail), $pbRaw) && count($pbDetail['events']) === 4, 'events', $pbDetail['events']);
+$pbNext = $bcService->create($pbId, $pbBank, $bcProvider, 'BRL', $bcRef($pbId, $pbBank), '555000');
+$t->record('changing the binding requires a new connection after revocation',
+    $pbNext['id'] !== $pbConn['id'] && $pbNext['providerAccountMask'] !== $pbMask
+        && $bcService->executionContext($pbId, (int)$pbConn['id']) === null
+        && $bcService->executionContext($pbId, (int)$pbNext['id'])?->providerAccountRef === '555000', 'rebound');
+$pbDb = $fxDb->getQueryBuilder();
+$pbDb->update('lfb_connections')->set('status', $pbDb->createNamedParameter('active'))
+    ->set('provider_account_ref', $pbDb->createNamedParameter('bad value'))
+    ->where($pbDb->expr()->eq('id', $pbDb->createNamedParameter((int)$pbNext['id'], $fxIds)))->executeStatement();
+$t->record('a corrupted stored identifier fails closed instead of yielding a context',
+    $bcService->executionContext($pbId, (int)$pbNext['id']) === null, 'null');
 // Provider statement staging (#351) shares this scope and the same installed database.
 require __DIR__ . '/banking-provider-staging.php';
 $t->finish();

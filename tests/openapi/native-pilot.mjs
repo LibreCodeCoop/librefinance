@@ -184,9 +184,11 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     'librefinance.banking.connection': ['200', ['401', '403', '404', '422'], ['connection', 'events', 'nextEventAfterId'],
       [['spaceId', true], ['connectionId', true], ['afterEventId', false]], null],
     'librefinance.banking.createconnection': ['201', ['401', '403', '404', '409', '422'],
-      ['id', 'spaceId', 'bankAccountId', 'providerId', 'appId', 'currency', 'credentialReference', 'status', 'version',
+      ['id', 'spaceId', 'bankAccountId', 'providerId', 'appId', 'currency', 'credentialReference',
+        'providerAccountBound', 'providerAccountMask', 'status', 'version',
         'createdBy', 'updatedBy', 'createdAt', 'updatedAt'],
-      [['spaceId', true]], [['bankAccountId', true], ['providerId', true], ['currency', true], ['credentialReference', true]]],
+      [['spaceId', true]], [['bankAccountId', true], ['providerId', true], ['currency', true], ['credentialReference', true],
+        ['providerAccountRef', false]]],
     'librefinance.banking.pauseconnection': ['200', ['401', '403', '404', '409', '422'], ['id', 'status', 'version'],
       [['spaceId', true], ['connectionId', true]], [['expectedVersion', true]]],
     'librefinance.banking.resumeconnection': ['200', ['401', '403', '404', '409', '422'], ['id', 'status', 'version'],
@@ -537,6 +539,8 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     assert(created, 'connection create route')
     const props = created.requestBody.content['application/json'].schema.properties
     assert(props.credentialReference, 'connection create lacks credentialReference')
+    assert(props.providerAccountRef && !created.requestBody.content['application/json'].schema.required
+      .includes('providerAccountRef'), 'connection create lacks an optional providerAccountRef')
     for (const forbidden of ['password', 'secret', 'token', 'credentials']) {
       assert.equal(props[forbidden], undefined, 'connection create accepts raw ' + forbidden)
     }
