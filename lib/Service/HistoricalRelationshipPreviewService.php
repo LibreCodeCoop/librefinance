@@ -164,8 +164,8 @@ final class HistoricalRelationshipPreviewService {
                     $bundle['source']['system'], $workspaceId, $kind, $sourceIds));
         $staged = [];
         foreach ($targets as $kind => $targetIds) {
-            $staged[$kind] = $targetIds === [] ? []
-                : $this->finance->historicalStagedStatuses($spaceId, $kind, $targetIds);
+            // An empty probe still verifies bank.read: null keeps the collection unknown.
+            $staged[$kind] = $this->finance->historicalStagedStatuses($spaceId, $kind, $targetIds);
         }
         // lfm_records persists no source instance, so no live mapping can be bound to
         // this bundle's instance: they are reported as unresolved provenance.
@@ -706,7 +706,12 @@ final class HistoricalRelationshipPreviewService {
                 $add($key, 'destination_instance_unverified');
                 continue;
             }
-            if ($map === null) {
+            if ($map === null && $kind !== 'document' && array_key_exists($kind, $staged) && $staged[$kind] === null) {
+                // The banking collection is inaccessible: mappings were withheld, so unmapped is unproven.
+                $state = 'mapped_state_unknown';
+                $status = null;
+                $add($key, 'destination_state_unknown');
+            } elseif ($map === null) {
                 $state = 'unmapped';
                 $status = null;
             } elseif ($kind === 'document' || !array_key_exists($kind, $staged) || $staged[$kind] === null) {
@@ -860,7 +865,7 @@ final class HistoricalRelationshipPreviewService {
             }
         }
         foreach ($rows as $key => $row) {
-            if ($row['classification'] !== 'document_settlement' && !isset($parentsOf[$key])) {
+            if ($row['classification'] !== 'document_settlement' && empty($parentsOf[$key])) {
                 continue;
             }
             $linked = false;

@@ -250,8 +250,20 @@ final class HistoricalRelationshipPreviewServiceTest extends TestCase {
         self::assertFalse($items['settlements/l2']['counted']);
         self::assertSame(1, $plan['counts']['economicEvents']);
         self::assertNotContains('transfer_leg_missing', $items['transfers/tr1']['evidence']);
+        self::assertNotContains('document_target_unresolved', $items['settlements/l1']['evidence']);
+        self::assertNotContains('document_target_unresolved', $items['settlements/l2']['evidence']);
         self::assertSame(['900', '0', '900'], [$plan['controlTotals'][1]['inflowMinor'],
             $plan['controlTotals'][1]['outflowMinor'], $plan['controlTotals'][1]['netMinor']]);
+    }
+
+    public function testWithheldBankingMappingsLeaveTheCollectionUnknownNotUnmapped(): void {
+        $records = [...self::accounts(), self::movement('s1', 'income', '10', 'a1')];
+        $denied = self::byId($this->plan($records, [], [], ['transaction' => null]));
+        self::assertSame('mapped_state_unknown', $denied['settlements/s1']['destination']['state']);
+        self::assertNull($denied['settlements/s1']['destination']['targetId']);
+        self::assertContains('destination_state_unknown', $denied['settlements/s1']['evidence']);
+        $allowed = self::byId($this->plan($records, [], [], ['transaction' => []]));
+        self::assertSame('unmapped', $allowed['settlements/s1']['destination']['state']);
     }
 
     public function testInaccessibleCollectionsAreUnknownNotEmpty(): void {

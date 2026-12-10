@@ -3710,4 +3710,28 @@ $t->checkModule('the relationship preview created no transfer mapping', $a, $app
     $hrBase . '/transfer-coverage?sourceCompanyId=' . $hrWs, null, 200,
     static fn(array $v): bool => ($v['mapped'] ?? null) === 0 && ($v['targetPresent'] ?? null) === 0);
 
+// Banking destination ids and fingerprints need banking access, not only imports.read.
+$hrStates = static function (array $plan): array {
+    $out = [];
+    foreach ($plan['items'] as $item) {
+        if ($item['resource'] === 'settlements') {
+            $out[] = $item['destination']['state'] . '|' . var_export($item['destination']['targetId'], true);
+        }
+    }
+    return $out;
+};
+$t->check('banking enabled control: unmapped movements stay unmapped', $a, 'PUT',
+    $hrBase . '/modules/librefinance_banking', ['enabled' => true], 200);
+$t->checkModule('banking available: settlements without mapping report unmapped', $a, $app, 'POST',
+    $hrPath, $hrBody, 200,
+    static fn(array $v): bool => $hrStates($v) === ['unmapped|NULL', 'unmapped|NULL']);
+$t->check('disable banking for the relationship preview', $a, 'PUT',
+    $hrBase . '/modules/librefinance_banking', ['enabled' => false], 200);
+$t->checkModule('banking disabled: the preview reports the banking collection unknown, not unmapped',
+    $a, $app, 'POST', $hrPath, $hrBody, 200,
+    static fn(array $v): bool => $hrStates($v) === ['mapped_state_unknown|NULL', 'mapped_state_unknown|NULL']
+        && !str_contains(json_encode($v), 'payloadHash'));
+$t->check('reactivate banking after the relationship preview denial test', $a, 'PUT',
+    $hrBase . '/modules/librefinance_banking', ['enabled' => true], 200);
+
 $t->finish();

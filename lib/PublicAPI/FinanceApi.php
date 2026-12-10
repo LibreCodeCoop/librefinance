@@ -1112,6 +1112,14 @@ final class FinanceApi {
     public function historicalMappings(int $spaceId, string $moduleId, string $system,
         string $companyId, string $kind, array $sourceIds): array {
         $this->requireModuleCapability($spaceId, $moduleId, 'imports.read');
+        if ($kind === 'transaction' || $kind === 'transfer') {
+            // Banking destination ids and fingerprints need the same banking access as coverage.
+            try {
+                $this->requireModuleCapability($spaceId, 'librefinance_banking', 'bank.manage');
+            } catch (DomainException) {
+                return [];
+            }
+        }
         $found = [];
         foreach (array_chunk(array_values(array_unique($sourceIds)), 500) as $part) {
             $q = $this->db->getQueryBuilder();
@@ -1141,7 +1149,7 @@ final class FinanceApi {
      */
     public function historicalStagedStatuses(int $spaceId, string $kind, array $targetIds): ?array {
         try {
-            $this->requireModuleCapability($spaceId, 'librefinance_banking', 'bank.read');
+            $this->requireModuleCapability($spaceId, 'librefinance_banking', 'bank.manage');
         } catch (DomainException) {
             return null;
         }
