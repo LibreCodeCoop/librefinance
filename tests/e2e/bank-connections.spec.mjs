@@ -42,6 +42,10 @@ test('bank connection panel creates, pauses, resumes and revokes by reference on
         syncStatus = { ...syncStatus, lastStatus: 'failed', lastFailureCode: 'sync_window_incomplete' }
         return route.fulfill({ status: 422, json: { error: 'sync_window_incomplete' } })
       }
+      if (syncRuns.length === 3) {
+        syncStatus = { ...syncStatus, lastStatus: 'failed', lastFailureCode: 'sync_rate_limited' }
+        return route.fulfill({ status: 429, json: { error: 'sync_rate_limited' } })
+      }
       syncStatus = { ...syncStatus, lastStatus: 'ok', lastFailureCode: null, stagedCount: 2 }
       return route.fulfill({ json: { status: 'completed', windowStart: 1, windowEnd: 2, entries: 2,
         created: 2, skipped: 0, hasMore: false } })
@@ -104,6 +108,11 @@ test('bank connection panel creates, pauses, resumes and revokes by reference on
   await row.getByRole('button', { name: 'Sincronizar', exact: true }).click()
   await expect(row.locator('[data-sync-status="1"]')).toContainText('2 lançamentos pendentes')
   expect(syncRuns).toEqual([{}, {}])
+  // A rate-limited window shows a stable translated message and no provider text.
+  await row.getByRole('button', { name: 'Sincronizar', exact: true }).click()
+  await expect(row.locator('[data-sync-status="1"]')).toContainText('O banco limitou as requisições')
+  await expect(page.locator('body')).not.toContainText('sync_rate_limited')
+  expect(syncRuns).toEqual([{}, {}, {}])
   await row.getByRole('button', { name: 'Revogar', exact: true }).click()
   await expect(row).toContainText('Revogado')
   expect(posts[3].data).toEqual({ expectedVersion: 3 })

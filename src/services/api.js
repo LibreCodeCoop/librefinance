@@ -417,6 +417,26 @@ export function evidenceErrorCode(error) {
     'invalid_evidence_reference'].includes(code) ? code : ''
 }
 
+/** Stable translated message of an allowlisted provider failure code, else ''. */
+export function bankSyncFailureMessage(code) {
+  switch (code) {
+  case 'sync_rate_limited':
+    return t('librefinance', 'The bank limited requests. Nothing was marked as synchronized; try again later.')
+  case 'sync_access_rejected':
+    return t('librefinance', 'The bank rejected access. Nothing was marked as synchronized.')
+  case 'sync_provider_unavailable':
+    return t('librefinance', 'The bank is temporarily unavailable. Nothing was marked as synchronized; try again later.')
+  case 'sync_binding_mismatch':
+    return t('librefinance', 'The bank account does not match this connection. Nothing was marked as synchronized.')
+  case 'sync_review_required':
+    return t('librefinance', 'The connection needs review before it can synchronize. Nothing was marked as synchronized.')
+  case 'sync_reader_unavailable':
+    return t('librefinance', 'The statement reader is unavailable. Nothing was marked as synchronized; try again later.')
+  default:
+    return ''
+  }
+}
+
 /**
  * Map a failed request to a localized, safe message. Response bodies, raw
  * server strings and identifiers are never echoed: only the HTTP status and a
@@ -439,6 +459,11 @@ export function financeError(error) {
   // matched constant is returned, never the response body or an identifier.
   if (code === 'permission_denied' || code === 'contact_not_found') {
     return code
+  }
+  // Closed provider-facing synchronization codes: stable messages, never the body.
+  const syncMessage = bankSyncFailureMessage(code)
+  if (syncMessage && [422, 429, 503].includes(status)) {
+    return syncMessage
   }
   if ([401, 403, 404].includes(status)) {
     return t('librefinance', 'This financial data is unavailable or you no longer have access to it.')

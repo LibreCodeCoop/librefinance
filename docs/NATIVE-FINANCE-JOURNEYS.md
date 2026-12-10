@@ -21,6 +21,22 @@ Workspace changes re-resolve the current context. This does not enable a new
 currency, change the server's write restrictions, change tax rates or quantities,
 or change the separate optional NFS-e contract.
 
+### Bank synchronization failures
+
+In the native bank view, a failed synchronization shows a stable translated
+message for each closed provider code (rate limited, access rejected, provider
+unavailable, account mismatch, review required, reader unavailable) and always
+states that nothing was marked as synchronized. Unknown provider failures show
+the generic provider-failed message; no provider text, URL or payload is shown.
+For any failure before the checkpoint commit, trying again resumes from the
+same unadvanced start, so the failed window is never skipped or treated as
+empty. The end is recalculated on each run and may be later if the UTC day
+changed. If a failure happens after the checkpoint commit (for example while
+reading the committed row back), the run is reported as failed and its status
+is recorded as failed, but the window end has already advanced; the staged
+entries were committed beforehand, so a retry resumes from the advanced end and
+no data is lost.
+
 ### NFS-e: issuer profile and offline readiness
 
 In **Brazilian NFS-e**, a panel below the drafts selects an active BR company with a

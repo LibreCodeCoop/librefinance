@@ -101,6 +101,11 @@ final class BankConnectionService {
         string $credentialReference, ?string $providerAccountRef = null): array {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'bank.manage');
         $uid = $this->uid();
+        if ($providerAccountRef !== null
+            && !preg_match(BankConnectionContext::PROVIDER_ACCOUNT_REF_PATTERN, $providerAccountRef)) {
+            // Shape check precedes every lookup; the rejected value is deliberately not echoed.
+            throw new DomainException('invalid_provider_account_ref');
+        }
         $provider = $this->providers->provider($providerId);
         if ($provider === null || !$this->providers->isEnabledForCurrentUser($provider->appId())) {
             throw new DomainException('bank_provider_unavailable');
@@ -115,11 +120,6 @@ final class BankConnectionService {
             new BankConnectionContext($spaceId, $bankAccountId, $providerId, $currency, $credentialReference);
         } catch (InvalidArgumentException) {
             throw new DomainException('invalid_credential_reference');
-        }
-        if ($providerAccountRef !== null
-            && !preg_match(BankConnectionContext::PROVIDER_ACCOUNT_REF_PATTERN, $providerAccountRef)) {
-            // The rejected value is deliberately not echoed.
-            throw new DomainException('invalid_provider_account_ref');
         }
         $now = time();
         $key = self::activeKey($spaceId, $bankAccountId, $providerId);

@@ -2128,7 +2128,15 @@ foreach (['malformed letters' => 'ABC123', 'malformed spaces' => '12 34', 'malfo
 $t->checkModule('over HTTP a malformed provider account identifier is rejected without echoing it', $a, $app, 'POST',
     $pbBase . '/connections', ['bankAccountId' => $pbBank, 'providerId' => $bcProvider, 'currency' => 'BRL',
         'credentialReference' => $bcRef($pbId, $pbBank), 'providerAccountRef' => 'secret-ABC'], 422,
-    static fn(array $v): bool => !str_contains(json_encode($v), 'secret-ABC'));
+    static fn(array $v): bool => ($v['error'] ?? null) === 'invalid_provider_account_ref'
+        && !str_contains(json_encode($v), 'secret-ABC'));
+// Control: a well-formed identifier passes the binding check (forwarded by the controller)
+// and only then reaches the provider gate, which the in-process fixture provider cannot satisfy over HTTP.
+$t->checkModule('over HTTP a well-formed provider account identifier passes the binding check', $a, $app, 'POST',
+    $pbBase . '/connections', ['bankAccountId' => $pbBank, 'providerId' => $bcProvider, 'currency' => 'BRL',
+        'credentialReference' => $bcRef($pbId, $pbBank), 'providerAccountRef' => $pbRaw], 422,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'bank_provider_unavailable'
+        && !str_contains(json_encode($v), $pbRaw));
 $t->checkModule('over HTTP a viewer cannot create a connection with a binding', $b, $app, 'POST', $pbBase . '/connections',
     ['bankAccountId' => $pbBank, 'providerId' => $bcProvider, 'currency' => 'BRL',
         'credentialReference' => $bcRef($pbId, $pbBank), 'providerAccountRef' => $pbRaw], 403,
