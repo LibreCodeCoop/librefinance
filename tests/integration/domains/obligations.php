@@ -955,4 +955,32 @@ $t->checkModule('a standalone cancelled title is still reported as unavailable e
         $i['id'] === (int)$cxStandalone['id'] && $i['state'] === 'evidence_unavailable'
         && $i['unavailableReason'] === 'cancelled_without_effective_date')) === 1);
 
+// Migration controls: a currency whose only titles are verified cancellations keeps its
+// scope with a verifiable zero outstanding (issue #374); other cases are controls.
+$cmSpace = $t->check('create cancelled-only control space', $a, 'POST', '/spaces',
+    ['name' => 'Synthetic cancelled-only controls', 'kind' => 'organization', 'currency' => 'BRL'], 201);
+$cmBase = '/spaces/' . (int)$cmSpace['id'];
+$cmContact = $t->check('create cancelled-only control contact', $a, 'POST', $cmBase . '/contacts',
+    ['name' => 'Synthetic control client', 'kind' => 'both'], 201);
+$cmDraft = $t->checkModule('create control invoice', $a, 'librefinance_invoicing', 'POST', $cmBase . '/invoices',
+    ['number' => 'OB-CM-' . $token, 'kind' => 'invoice', 'contactId' => (int)$cmContact['id'],
+        'issueOn' => '2026-11-20', 'dueOn' => '2026-12-20', 'country' => 'GB',
+        'lines' => [['description' => 'Synthetic line', 'quantity' => 1, 'unitPriceMinor' => 2500, 'taxRuleId' => null]]], 201);
+$t->checkModule('issue control invoice', $a, 'librefinance_invoicing', 'POST',
+    $cmBase . '/invoices/' . (int)$cmDraft['id'] . '/issue', ['expectedVersion' => 0], 200);
+$cmToday = max('2026-12-31', gmdate('Y-m-d'));
+$t->checkModule('control totals keep the uncancelled receivable outstanding', $a, $reportApp, 'GET',
+    $ctlPath($cmBase, $cmToday), null, 200,
+    static fn(array $v): bool => ($brlScope($v)['controls'][0] ?? null) === ['name' => 'receivable_outstanding', 'minor' => '2500']);
+$t->checkModule('cancel the only control invoice', $a, 'librefinance_invoicing', 'POST',
+    $cmBase . '/invoices/' . (int)$cmDraft['id'] . '/cancel', ['expectedVersion' => 1, 'reason' => 'Control case'], 200);
+$t->checkModule('control totals before the cancellation still show the outstanding amount', $a, $reportApp, 'GET',
+    $ctlPath($cmBase, '2026-11-25'), null, 200,
+    static fn(array $v): bool => ($brlScope($v)['controls'][0] ?? null) === ['name' => 'receivable_outstanding', 'minor' => '2500']);
+$t->checkModule('control totals keep a BRL scope with zero after a verified cancellation', $a, $reportApp, 'GET',
+    $ctlPath($cmBase, $cmToday), null, 200,
+    static fn(array $v): bool => $brlScope($v) !== []
+        && ($brlScope($v)['controls'][0] ?? null) === ['name' => 'receivable_outstanding', 'minor' => '0']
+        && $v['diagnostics'] === []);
+
 $t->finish();

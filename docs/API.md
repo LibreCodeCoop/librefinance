@@ -555,6 +555,48 @@ Para continuar, reenvie os mesmos filtros, `snapshot` e `afterDate`/
 histórico retido no servidor. Valores fora da faixa inteira de 64 bits
 são recusados em vez de aproximados.
 
+`GET /spaces/{spaceId}/ledger-controls?effectiveOn=2026-12-31` é um
+controle aditivo, somente leitura, do razão de destino para a
+conciliação independente de migração. O balancete
+(`/trial-balance`) permanece inalterado. Exige `reports.read`, respeita o
+isolamento do workspace e consome o `LedgerQueryBudget` (429 com
+`Retry-After` quando esgotado). Convenção de sinais: somente lançamentos
+efetivados; valor positivo é débito e negativo é crédito. `ledger_debit_total`
+é a soma dos valores positivos e `ledger_credit_total` o valor absoluto da
+soma dos negativos, calculados em consultas independentes, como textos
+canônicos em unidades menores, na moeda funcional e na escala registrada
+(0, 2 ou 3). Um total zero verificado é `"0"`.
+
+Convenção de corte: `effectiveOn` é inclusivo e o `cutoff` é apenas o
+rótulo do fim do dia UTC dessa data (`YYYY-MM-DDT23:59:59Z`); não converte
+carimbos de data e hora de transações. O parâmetro opcional `cutoff` só é
+aceito se for idêntico a esse rótulo; qualquer outro é recusado com 422
+(`incompatible_cutoff`), nunca ajustado. A resposta traz `destination`
+(`cutoff` e `scopes` com `workspaceId`, `currency`, `scale` e `controls`),
+exatamente a forma consumida pelo `ControlTotalComparator`. Total
+indisponível (estouro de 64 bits), moeda incompatível ou precisão
+desconhecida omite o controle (ou o escopo) e aparece em `unavailable`:
+o resultado fica não verificado, nunca zero.
+
+`accounts` lista, ordenadas por identificador, até 50 contas por página
+no mesmo corte, inclusive contas sem lançamentos (`"0"`), com
+`debitMinor`, `creditMinor` e `balanceMinor` (nulos se não comprovados). O
+`fingerprint` vincula a página às linhas efetivadas e contas relevantes;
+`nextContinuation` é um token opaco que carrega esse vínculo. Uma
+continuação obsoleta após mudança relevante do razão é recusada com 409
+(`ledger_report_changed`); uma continuação malformada ou de outro workspace
+ou corte é recusada com 422.
+
+Paginação: quando `nextContinuation` não é nulo, o cliente repete a mesma
+requisição, com o mesmo `effectiveOn`, enviando
+`continuation=<nextContinuation>`. O cliente para quando
+`nextContinuation` é nulo. Omitir `continuation` retorna novamente a
+primeira página.
+
+Limitação: totais de destino iguais, mesmo conferidos pelo
+`ControlTotalComparator`, não provam cobertura da origem nem equivalência
+contábil. Nenhuma escrita financeira é feita.
+
 `GET /spaces/{spaceId}/general-ledger/journals/{journalId}` revalida
 as permissões de leitura e retorna o lançamento efetivado e seus lados
 contábeis na gestão. Estornos permanecem separados do original, com

@@ -85,6 +85,14 @@ final class AgeingReportService {
                 if ($scanned > self::MAX_SCAN) {
                     throw new DomainException('ageing_scope_too_large');
                 }
+                // classify() omits verified-effective cancellations; their
+                // currency still has a verifiable zero outstanding, so the
+                // scope must be present (every row yields an item or is
+                // such a verified omission).
+                foreach ($rows as $row) {
+                    $currencies[(string)$row['currency']] ??= ['outstanding' => '0', 'verified' => 0,
+                        'unverified' => [], 'unverifiedIds' => []];
+                }
                 foreach ($this->classify($scope, $rows) as $item) {
                     $cur = $item['currency'];
                     $currencies[$cur] ??= ['outstanding' => '0', 'verified' => 0,

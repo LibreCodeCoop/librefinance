@@ -118,11 +118,13 @@ test('native commercial cancellation of an unpaid invoice and bill, denials and 
   for (const item of obligations.obligations) {
     expect(item.paid_minor).toBe(0)
   }
-  // The obligations worklist (not the open-only movements feed) renders cancelled obligations.
-  await goToView(page, 'A pagar e receber')
-  await page.getByRole('button', { name: /^Status:/ }).click()
-  await page.getByRole('button', { name: 'Canceladas', exact: true }).click()
-  await expect(page.getByRole('row').filter({ hasText: 'Cancelado com o documento (comercial)' }).first()).toBeVisible()
+  // The routed Movimentações feed is open-only (open and partial obligations): the cancelled
+  // documents must not appear there, while the invoice list shows them as commercially cancelled.
+  await goToView(page, 'Movimentações')
+  await page.waitForLoadState('networkidle')
+  await expect(page.getByText('CANCEL-INV')).toHaveCount(0)
+  await expect(page.getByText('CANCEL-BILL')).toHaveCount(0)
+  await expect(page.getByText('CANCEL-STALE')).toHaveCount(0)
 
   // No ledger entry was created, reversed or changed by any cancellation.
   expect(await request('GET', '/journals', 200)).toEqual(ledgerBefore)
