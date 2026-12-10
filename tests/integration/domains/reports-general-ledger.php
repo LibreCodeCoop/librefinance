@@ -176,10 +176,115 @@ foreach (['JPY' => [0, 5000, 1234], 'KWD' => [3, 12345, 2001]] as $code => [$sca
     $t->checkModule($code . ' trial balance agrees with ledger', $a, $app, 'GET',
         $fBase . '/trial-balance?through=2099-12-31', null, 200,
         static fn(array $v): bool => (int)array_column($v['accounts'], 'balanceMinor', 'id')[$fCash] === $total);
+    // Hand calculation: both journals debit cash and credit revenue, so debit
+    // and absolute credit totals are each $total at the registered scale.
+    $fControls = [['name' => 'ledger_debit_total', 'minor' => (string)$total],
+        ['name' => 'ledger_credit_total', 'minor' => (string)$total]];
+    $t->checkModule($code . ' ledger controls use the registered scale and exact totals on the cutoff date', $a, $app, 'GET',
+        $fBase . '/ledger-controls?effectiveOn=2026-03-01', null, 200,
+        static fn(array $v): bool => $v['cutoff'] === '2026-03-01T23:59:59Z' && $v['currency'] === $code
+            && $v['currencyPrecision'] === $scale && $v['destination']['cutoff'] === $v['cutoff']
+            && $v['destination']['scopes'] === [['workspaceId' => (string)$fb['id'], 'currency' => $code,
+                'scale' => $scale, 'controls' => $fControls]]
+            && $v['unavailable'] === []
+            && array_column($v['accounts'], 'balanceMinor', 'id')[$fCash] === (string)$total);
+    $t->checkModule($code . ' ledger controls before the cutoff are an explicit zero', $a, $app, 'GET',
+        $fBase . '/ledger-controls?effectiveOn=2026-02-28', null, 200,
+        static fn(array $v): bool => array_column($v['destination']['scopes'][0]['controls'], 'minor', 'name')
+            === ['ledger_debit_total' => '0', 'ledger_credit_total' => '0']);
     $t->checkModule($code . ' outside user cannot read the foreign-unit ledger', $b, $app, 'GET',
         $fBase . '/general-ledger?accountId=' . $fCash . '&from=2026-01-01&through=2099-12-31', null, 404);
 }
 $t->checkModule('BRL book is unchanged by foreign-unit books', $a, $app, 'GET', $reportPath, null, 200,
     static fn(array $v): bool => $v['currency'] === 'BRL' && $v['currencyPrecision'] === 2
         && $v['openingMinor'] === '10009' && $v['closingMinor'] === '11507' && $v['rowCount'] === 251);
+
+// Destination ledger controls (#377). Hand calculation: every journal debits one
+// account and credits another by the same amount, so debit and absolute credit
+// totals are each the sum of the journal amounts on or before the cutoff.
+// 2025-12-30: backdated 9. 2025-12-31: + opening 10000 = 10009.
+// 2026-01-01: + 1250 + 350 + 50x1 + 555 = 12214 (the reversal is dated later).
+// 2099-12-31: + reversal 350 + 198x1 = 12762. 2100-01-01 (on the boundary): + 777 = 13539.
+$ctl = static fn(string $date): string => $base . '/ledger-controls?effectiveOn=' . $date;
+$totals = static fn(array $v): array => array_column($v['destination']['scopes'][0]['controls'], 'minor', 'name');
+foreach (['2025-12-30' => '9', '2025-12-31' => '10009', '2026-01-01' => '12214',
+    '2099-12-31' => '12762', '2100-01-01' => '13539'] as $date => $sum) {
+    $t->checkModule('ledger controls at ' . $date . ' are exact and independent of conventions', $a, $app, 'GET',
+        $ctl($date), null, 200, static fn(array $v): bool => $v['cutoff'] === $date . 'T23:59:59Z'
+            && $v['basis'] === 'posted_debit_positive' && $v['currencyPrecision'] === 2
+            && $totals($v) === ['ledger_debit_total' => $sum, 'ledger_credit_total' => $sum]
+            && $v['destination']['scopes'][0]['workspaceId'] === (string)$space['id']
+            && $v['destination']['scopes'][0]['scale'] === 2 && $v['unavailable'] === []);
+}
+$t->checkModule('ledger controls with the matching explicit cutoff label are accepted', $a, $app, 'GET',
+    $ctl('2026-01-01') . '&cutoff=2026-01-01T23%3A59%3A59Z', null, 200);
+$t->checkModule('incompatible cutoff is rejected and never adjusted', $a, $app, 'GET',
+    $ctl('2026-01-01') . '&cutoff=2026-01-01T00%3A00%3A00Z', null, 422);
+$t->checkModule('invalid calendar effective date is rejected', $a, $app, 'GET', $ctl('2026-02-30'), null, 422);
+$t->checkModule('malformed continuation is rejected', $a, $app, 'GET', $ctl('2026-01-01') . '&continuation=not-a-token', null, 422);
+for ($i = 0; $i < 55; ++$i) {
+    $t->check('create zero-posting account ' . $i, $a, 'POST', $base . '/accounts',
+        ['code' => 'CTL' . $i . '-' . strtoupper(substr($tag, 0, 6)), 'name' => 'Synthetic zero ' . $i, 'class' => 'asset'], 201);
+}
+$snapshotBefore = $t->checkModule('general ledger snapshot before controls', $a, $app, 'GET', $reportPath, null, 200)['snapshot'];
+$trialBefore = $t->checkModule('trial balance before controls', $a, $app, 'GET',
+    $base . '/trial-balance?through=2099-12-31', null, 200);
+$first = $t->checkModule('ledger controls first page is bounded to 50 accounts in id order', $a, $app, 'GET',
+    $ctl('2099-12-31'), null, 200, static fn(array $v): bool => count($v['accounts']) === 50
+        && $v['nextContinuation'] !== null && $totals($v) === ['ledger_debit_total' => '12762', 'ledger_credit_total' => '12762']);
+$collected = $first['accounts'];
+$pages = 1;
+$token = $first['nextContinuation'];
+while ($token !== null) {
+    $next = $t->checkModule('ledger controls continuation keeps cutoff, fingerprint and totals', $a, $app, 'GET',
+        $ctl('2099-12-31') . '&continuation=' . $token, null, 200,
+        static fn(array $v): bool => $v['fingerprint'] === $first['fingerprint'] && $v['cutoff'] === $first['cutoff']
+            && $v['destination'] === $first['destination']);
+    $collected = array_merge($collected, $next['accounts']);
+    $token = $next['nextContinuation'];
+    ++$pages;
+}
+$ids = array_column($collected, 'id');
+$sorted = $ids;
+sort($sorted);
+$byId = array_column($collected, null, 'id');
+$t->record('ledger control pages cover every account once in id order, including zero-posting accounts',
+    $pages > 1 && $ids === $sorted && count(array_unique($ids)) === count($ids)
+    && count($ids) >= 55 + count($chart['accounts'])
+    && count(array_filter($collected, static fn(array $r): bool => str_starts_with($r['code'], 'CTL')
+        && $r['balanceMinor'] === '0' && $r['debitMinor'] === '0' && $r['creditMinor'] === '0')) === 55,
+    $pages . ' pages');
+$t->record('ledger control account balances are exact, signed debit-positive and sum to the totals',
+    $byId[$cash]['balanceMinor'] === '11507' && $byId[$cash]['debitMinor'] === '11857'
+    && $byId[$cash]['creditMinor'] === '350' && $byId[$income]['balanceMinor'] === '-12062'
+    && $byId[$income]['creditMinor'] === '12062' && $byId[$income]['debitMinor'] === '0'
+    && $byId[$expense]['balanceMinor'] === '555' && $byId[$expense]['debitMinor'] === '905'
+    && $byId[$expense]['creditMinor'] === '350'
+    && array_sum(array_column($collected, 'debitMinor')) === 12762
+    && array_sum(array_column($collected, 'creditMinor')) === 12762
+    && array_sum(array_column($collected, 'balanceMinor')) === 0,
+    'cash 11507, revenue -12062, expense 555');
+$t->checkModule('repeated controls reads are identical and wrote nothing', $a, $app, 'GET', $ctl('2099-12-31'), null, 200,
+    static fn(array $v): bool => $v === $first);
+$t->checkModule('general ledger snapshot is unchanged by controls', $a, $app, 'GET', $reportPath, null, 200,
+    static fn(array $v): bool => $v['snapshot'] === $snapshotBefore);
+$t->checkModule('trial balance is unchanged by controls', $a, $app, 'GET',
+    $base . '/trial-balance?through=2099-12-31', null, 200, static fn(array $v): bool => $v === $trialBefore);
+$t->checkModule('continuation cannot change the cutoff date', $a, $app, 'GET',
+    $ctl('2099-12-30') . '&continuation=' . $first['nextContinuation'], null, 422);
+$t->checkModule('outside user cannot read ledger controls', $b, $app, 'GET', $ctl('2099-12-31'), null, 404);
+$t->checkModule('foreign workspace cannot use a continuation of another workspace', $b, $app, 'GET',
+    '/spaces/' . $other['id'] . '/ledger-controls?effectiveOn=2099-12-31&continuation=' . $first['nextContinuation'], null, 422);
+$t->checkModule('foreign workspace controls are its own empty ledger', $b, $app, 'GET',
+    '/spaces/' . $other['id'] . '/ledger-controls?effectiveOn=2099-12-31', null, 200,
+    static fn(array $v): bool => $v['destination']['scopes'][0]['workspaceId'] === (string)$other['id']
+        && array_column($v['destination']['scopes'][0]['controls'], 'minor', 'name')
+            === ['ledger_debit_total' => '0', 'ledger_credit_total' => '0']);
+// A concurrent ledger change after the first page makes the continuation stale.
+$make('after-controls-page', '2026-01-02', $cash, $income, 1);
+$t->checkModule('stale continuation is rejected after a relevant ledger change', $a, $app, 'GET',
+    $ctl('2099-12-31') . '&continuation=' . $first['nextContinuation'], null, 409);
+$t->checkModule('fresh controls include the new posting exactly', $a, $app, 'GET', $ctl('2099-12-31'), null, 200,
+    static fn(array $v): bool => $totals($v) === ['ledger_debit_total' => '12763', 'ledger_credit_total' => '12763']
+        && $v['fingerprint'] !== $first['fingerprint']);
 $t->finish();
