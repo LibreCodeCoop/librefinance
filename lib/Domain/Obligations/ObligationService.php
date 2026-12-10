@@ -540,13 +540,21 @@ final class ObligationService {
     /**
      * Construct exactly one payable/receivable for a newly issued commercial
      * document, in the same SQL transaction as the invoice status change.
+     * A historical import may state the evidenced outstanding amount of a
+     * partially paid document: the obligation then carries ONLY that amount,
+     * with no settlement recorded: amount_minor keeps the document total and
+     * paid_minor holds the historical paid portion with no settlement row, so
+     * ageing reports it as evidence_unavailable. Outstanding never exceeds the total.
      * @param array<string,mixed> $invoice
      */
-    public function linkIssuedInvoice(int $spaceId, int $invoiceId, array $invoice): int {
+    public function linkIssuedInvoice(int $spaceId, int $invoiceId, array $invoice,
+        ?int $outstandingMinor = null): int {
         $this->finance->requireModuleCapability($spaceId, 'librefinance_invoicing', 'invoice.issue');
         if ($invoiceId < 1 || (int)($invoice['paid_minor'] ?? -1) !== 0
             || (int)($invoice['total_minor'] ?? 0) <= 0
-            || !in_array($invoice['kind'] ?? null, ['invoice', 'bill'], true)) {
+            || !in_array($invoice['kind'] ?? null, ['invoice', 'bill'], true)
+            || ($outstandingMinor !== null && ($outstandingMinor < 1
+                || $outstandingMinor > (int)$invoice['total_minor']))) {
             throw new DomainException('invoice_link_invalid');
         }
         if ($this->linkedObligationId($spaceId, $invoiceId) !== null) {
@@ -561,11 +569,13 @@ final class ObligationService {
             'reference' => $reference,
             'contact_id' => $invoice['contact_id'] === null ? null : (int)$invoice['contact_id'],
             'amount_minor' => (int)$invoice['total_minor'],
-            'paid_minor' => 0,
+            'paid_minor' => $outstandingMinor === null ? 0
+                : (int)$invoice['total_minor'] - $outstandingMinor,
             'currency' => (string)$invoice['currency'],
             'issued_on' => (string)$invoice['issue_on'],
             'due_on' => (string)$invoice['due_on'],
-            'status' => 'open',
+            'status' => ($outstandingMinor === null || $outstandingMinor === (int)$invoice['total_minor'])
+                ? 'open' : 'partial',
             'version' => 0,
             'created_by' => $this->uid(),
             'created_at' => time(),

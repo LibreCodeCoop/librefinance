@@ -95,6 +95,52 @@ mapping revision (scoped to the workspace and the selected destination
 company) and an optional cutoff; changed source, stale mapping,
 duplicate identities and foreign destination references are rejected.
 
+### Historical purchase bills (`bills`, record kind `bill`)
+
+The neutral `commercial_document` resources `bills` and `bill_lines` map to the
+optional `bills` list of `librefinance.normalized.v1` (one entry per bill, its
+lines nested). Applied only in a confirmed, bounded, plan-bound batch (never as
+an unbound whole batch), after the supplier (`contact`) and every referenced
+tax rule (`taxRule`) are already mapped; a missing relation is
+`missing_relation` (`bill_supplier_not_imported`, `bill_tax_rule_not_imported`).
+
+| Source (neutral) | Destination |
+| --- | --- |
+| `bills.id` (+ source company, system) | durable `lfm_records` mapping and the verified origin identity (`OriginIdentityService`, resource `bill`) |
+| number, issue/due dates, `reference` | `lfi_invoices` (`kind=bill`) through `InvoiceService::create`; reference kept as status evidence |
+| supplier | the mapped contact, only through the durable mapping |
+| lines: description, integer quantity, unit price, `discountMinor`, tax rules | `lfi_invoice_lines` with the native tax snapshot |
+| `totalMinor` / `subtotalMinor` / `taxMinor` | must EQUAL the native calculation, otherwise `bill_total_mismatch`; nothing is rounded |
+| `status` + `paidMinor` | `lfi_bill_origins` (original status and exact amounts, evidence only) |
+
+Status rules (never inferred): `open` with `paidMinor = 0` becomes an issued
+(commercial, never fiscal) bill with an open payable for the full total;
+`partial` with `0 < paidMinor < total` becomes an issued bill whose payable
+keeps the document total as `amount_minor` and records `paid_minor = paidMinor`
+as historical evidence with no settlement row (status `partial`, remaining
+payable `total - paidMinor`); payable ageing therefore reports it as
+`evidence_unavailable` instead of a verified historical balance. `paid`, any unknown status, missing
+`paidMinor` and contradictory evidence are `unavailable` with
+`bill_paid_requires_review`, `bill_status_unknown`,
+`bill_payment_evidence_missing` or `bill_payment_inconsistent` and block the
+plan until the operator corrects the export. No payment, allocation,
+settlement, journal entry or fiscal document is ever created. A non-integer
+quantity is `bill_quantity_unsupported`. Fields the exporter could not map are
+listed per bill in `unmappedFields` and shown in the plan; the unsupported
+source fields (`attachments`, `customFields`, `recurrence`, `notes`,
+`history`, `paymentTransactions`, `fiscalDocument`) are reported by `coverage`.
+
+Later payment: a partial bill is settled only through the native invoice
+allocation, which caps the payable amount at the evidenced outstanding amount
+(`total - paidMinor`); the historical paid evidence is never paid twice
+(`invoice_overpayment`), and the invoice and its payable end `paid`/`settled`
+together.
+
+Replay: an identical bill is `replayed` (no duplicate, no write); a changed
+source row, a number or origin identity already owned by another document is a
+conflict (409). Bill, lines, payable, origin identity, status evidence and the
+`lfm_records` mapping commit in one transaction or not at all.
+
 Handoff: review the plan, then run the confirmed
 `POST /spaces/{spaceId}/import` with the same `previewHash`, the exact
 `planHash`, `destinationCompanyId` and `cutoff`, and a bounded `limit`/`offset`.
