@@ -9532,7 +9532,9 @@
                             "reversed",
                             "closed_period",
                             "denied",
-                            "competing_claim"
+                            "competing_claim",
+                            "unknown_commit",
+                            "not_attempted"
                         ]
                     }
                 }
@@ -9543,7 +9545,8 @@
                     "requested",
                     "matched",
                     "alreadyMatched",
-                    "failed"
+                    "failed",
+                    "unverified"
                 ],
                 "properties": {
                     "requested": {
@@ -9559,6 +9562,10 @@
                         "format": "int64"
                     },
                     "failed": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "unverified": {
                         "type": "integer",
                         "format": "int64"
                     }

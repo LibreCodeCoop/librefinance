@@ -133,6 +133,7 @@ function removeFromBatch(transactionId) {
 function closeBatch() {
   if (batchBusy.value) return
   batchGeneration++
+  dropCompletedPairs()
   batchOpen.value = false
   batchResults.value = null
   batchError.value = ''
@@ -152,6 +153,8 @@ function outcomeLabel(outcome) {
     closed_period: t('librefinance', 'Fiscal period is closed'),
     denied: t('librefinance', 'Not allowed'),
     competing_claim: t('librefinance', 'Already linked by another reconciliation'),
+    unknown_commit: t('librefinance', 'Check state: may already be applied'),
+    not_attempted: t('librefinance', 'Not attempted: check state and retry'),
   })[outcome] ?? outcome
 }
 async function confirmBatch() {
@@ -178,6 +181,9 @@ async function confirmBatch() {
       || r.outcome === 'already_matched_by_this_request').map(r => r.transactionId))
     if (done.size > 0) {
       success.value = t('librefinance', 'Reconciled movements: {count}.', { count: done.size })
+    }
+    // Reload whenever any row is not a confirmed rejection: an unknown commit may already be applied.
+    if (done.size > 0 || out.results.some(r => r.outcome === 'unknown_commit' || r.outcome === 'not_attempted')) {
       await load()
     }
   } catch (e) {
@@ -192,11 +198,14 @@ async function confirmBatch() {
     if (token === batchGeneration) batchBusy.value = false
   }
 }
-function finishBatch() {
-  if (batchBusy.value) return
+function dropCompletedPairs() {
   const done = new Set((batchResults.value ?? []).filter(r => r.outcome === 'matched'
     || r.outcome === 'already_matched_by_this_request').map(r => r.transactionId))
   batch.value = batch.value.filter(item => !done.has(item.transactionId))
+}
+function finishBatch() {
+  if (batchBusy.value) return
+  dropCompletedPairs()
   batchResults.value = null
   batchOpen.value = batch.value.length > 0
 }

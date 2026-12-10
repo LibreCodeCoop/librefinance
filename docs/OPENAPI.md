@@ -31,7 +31,9 @@ valida o contrato.
 A confirmação em lote de conciliação (#375) é a operação tipada
 `ReconciliationController::confirmBatch` (`POST .../reconciliation-matches/batch`),
 com os tipos `LibreFinanceReconciliationBatch*` em `lib/ResponseDefinitions.php`;
-`tests/openapi/native-pilot.mjs` valida o corpo e os resultados por par.
+`tests/openapi/native-pilot.mjs` valida o corpo e os resultados por par, inclusive
+os resultados `unknown_commit` (COMMIT interrompido, estado desconhecido) e
+`not_attempted` (par nunca tentado), contados em `summary.unverified`.
 
 ## Gerar e validar
 

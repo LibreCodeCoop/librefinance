@@ -226,7 +226,12 @@ sends only those explicit pairs, each is revalidated and confirmed
 independently, and the dialog shows a row-level result (reconciled, already
 reconciled by this request, out of date, ambiguous, different account or
 amount, closed period, already linked by another reconciliation and so on).
-Failed rows stay unchanged and pending. A response for another workspace or
+Failed rows stay unchanged and pending. If a commit acknowledgement is lost,
+that row is labelled "Check state: may already be applied", the remaining
+rows are labelled "Not attempted", processing stops, and the screen always
+reloads so a committed match is shown. Closing the dialog with the close
+control drops reconciled rows exactly like **Done**, so reopening the review
+lists only rows that still need attention. A response for another workspace or
 an abandoned review is ignored as stale. Nothing is posted or paid, nothing is
 matched automatically and no existing link is released; the single-match
 action remains available.

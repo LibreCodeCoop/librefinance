@@ -441,6 +441,8 @@
     "Fiscal period is closed" : "O período fiscal está fechado",
     "Not allowed" : "Não permitido",
     "Already linked by another reconciliation" : "Já vinculado por outra conciliação",
+    "Check state: may already be applied" : "Verifique o estado: pode já ter sido aplicado",
+    "Not attempted: check state and retry" : "Não tentado: verifique o estado e repita",
     "Unsupported reconciliation batch response." : "Resposta de lote de conciliação não suportada.",
     "Reconciled movements: {count}." : "Movimentações conciliadas: {count}.",
     "All pairs in a batch must be reviewed with the same date window." : "Todos os pares de um lote devem ser revisados com a mesma janela de datas.",

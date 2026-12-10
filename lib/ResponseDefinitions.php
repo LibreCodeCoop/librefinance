@@ -2488,7 +2488,7 @@ namespace OCA\LibreFinance;
  * @psalm-type LibreFinanceReconciliationBatchRow = array{
  *     transactionId: positive-int,
  *     journalId: positive-int,
- *     outcome: 'matched'|'already_matched_by_this_request'|'stale'|'ambiguous'|'no_candidate'|'wrong_account'|'wrong_currency'|'wrong_amount'|'foreign_workspace'|'reversed'|'closed_period'|'denied'|'competing_claim',
+ *     outcome: 'matched'|'already_matched_by_this_request'|'stale'|'ambiguous'|'no_candidate'|'wrong_account'|'wrong_currency'|'wrong_amount'|'foreign_workspace'|'reversed'|'closed_period'|'denied'|'competing_claim'|'unknown_commit'|'not_attempted',
  * }
  *
  * @psalm-type LibreFinanceReconciliationBatchSummary = array{
@@ -2496,6 +2496,7 @@ namespace OCA\LibreFinance;
  *     matched: int,
  *     alreadyMatched: int,
  *     failed: int,
+ *     unverified: int,
  * }
  *
  * @psalm-type LibreFinanceReconciliationBatchResult = array{

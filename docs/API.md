@@ -912,10 +912,15 @@ windowDays, summary e results, com um resultado estável por par e na ordem
 processada: matched, already_matched_by_this_request, stale, ambiguous,
 no_candidate, wrong_account, wrong_currency, wrong_amount (inclui sinal
 oposto), foreign_workspace, reversed, closed_period, denied e
-competing_claim.
+competing_claim, unknown_commit e not_attempted.
 
-Política de falha: um par com falha permanece inalterado e os demais podem
-ser concluídos. Uma repetição exata (mesma transação conciliada com o mesmo
+Política de falha: um par rejeitado permanece inalterado e os demais podem
+ser concluídos. Se a confirmação (COMMIT) de um par for interrompida, o
+resultado é desconhecido: esse par retorna unknown_commit (pode já ter sido
+aplicado), o processamento para e os pares restantes retornam not_attempted
+(nunca tentados). Ambos são contados em summary.unverified, fora de matched e
+de failed; o cliente deve reconsultar o estado antes de repetir. Uma repetição
+exata (mesma transação conciliada com o mesmo
 lançamento, reivindicação feita pelo mesmo usuário) retorna
 already_matched_by_this_request sem nova reivindicação nem nova auditoria. Uma
 conciliação de outro operador, ou com outro lançamento, é competing_claim e

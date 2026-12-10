@@ -44,29 +44,30 @@ final class ReconciliationCandidateService {
         $ordered = $this->normalizePairs($pairs);
         $results = [];
         $connectionBroken = false;
-        $summary = ['requested' => count($ordered), 'matched' => 0, 'alreadyMatched' => 0, 'failed' => 0];
+        $summary = ['requested' => count($ordered), 'matched' => 0, 'alreadyMatched' => 0, 'failed' => 0, 'unverified' => 0];
         foreach ($ordered as [$transactionId, $journalId]) {
             if ($connectionBroken) {
-                // No clean connection: nothing further is attempted or reported matched.
-                $outcome = 'stale';
+                // Never attempted: no clean connection to run it on.
+                $outcome = 'not_attempted';
             } else {
                 try {
                     $outcome = $this->confirmPair($spaceId, $transactionId, $journalId, $windowDays, $uid);
                 } catch (\Throwable) {
                     // A COMMIT/ROLLBACK failure can leave a driver transaction open
-                    // while DBAL reports nesting level 0, so inTransaction() cannot
-                    // prove the connection is clean. Do not read state (it could show
-                    // uncommitted rows) and do not process further pairs on it: this
-                    // pair and the rest are reported stale and unchanged; a retry
-                    // re-derives the state on a fresh connection.
+                    // while DBAL reports nesting level 0, so the commit result is
+                    // unknown (it may already be applied). Do not read state on this
+                    // connection and stop processing; the remaining pairs are
+                    // reported not_attempted. A retry re-derives state afresh.
                     $connectionBroken = true;
-                    $outcome = 'stale';
+                    $outcome = 'unknown_commit';
                 }
             }
             if ($outcome === 'matched') {
                 $summary['matched']++;
             } elseif ($outcome === 'already_matched_by_this_request') {
                 $summary['alreadyMatched']++;
+            } elseif ($outcome === 'unknown_commit' || $outcome === 'not_attempted') {
+                $summary['unverified']++;
             } else {
                 $summary['failed']++;
             }

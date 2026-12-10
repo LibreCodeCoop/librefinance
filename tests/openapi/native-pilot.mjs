@@ -1892,7 +1892,8 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   const batchOutcomes = batchResult.properties.results.items.properties.outcome.enum
   for (const outcome of ['matched', 'already_matched_by_this_request', 'stale', 'ambiguous', 'no_candidate',
     'wrong_account', 'wrong_currency', 'wrong_amount', 'foreign_workspace', 'reversed', 'closed_period',
-    'denied', 'competing_claim']) assert(batchOutcomes.includes(outcome), 'batch outcome ' + outcome)
+    'denied', 'competing_claim', 'unknown_commit', 'not_attempted']) assert(batchOutcomes.includes(outcome), 'batch outcome ' + outcome)
+  assert(batchResult.properties.summary.properties.unverified, 'batch summary counts unverified rows')
   const mcp = native.paths['/index.php/apps/librefinance/api/mcp'].post
   assert(mcp.parameters.some(p => p.name === 'mcp-protocol-version' && p.description.includes('2025-06-18')))
   assert(mcp.parameters.some(p => p.name === 'origin'))
