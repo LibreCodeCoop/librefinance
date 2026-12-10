@@ -365,6 +365,33 @@ tipo em `kinds`; `journal_entries`, `documents`, `settlements`, `workforce` e
 `fiscal_artifacts` aparecem em `unresolvedResources`. A prévia de inventário
 reutiliza esses totais.
 
+### Vínculo verificado da instância de origem
+
+`POST /spaces/{spaceId}/source-bindings` (capacidade `imports.apply`, gerente ou
+proprietário) confirma que a instância do pacote inspecionado é dona do
+namespace (espaço, sistema, empresa de origem). Recebe `bundleJson` (como na
+prévia histórica), `sourceCompanyId` (declarada no manifesto), `evidenceDigest`
+(SHA-256 do texto do manifesto) e `expectedRevision` (0 quando não há vínculo).
+A instância vem sempre do manifesto validado. Respostas: 200 com
+`status: verified`, `revision`, `created` (falso na repetição idempotente) e os
+indicadores `journalCreated`, `paymentCreated`, `reconciliationCreated`,
+`settlementCreated` e `recordsRewritten`, todos falsos; 403/404 sem autorização
+ou espaço; 409 `source_binding_conflict` (outra instância já vinculada) ou
+`source_binding_stale` (revisão desatualizada ou confirmação concorrente
+perdida); 422 para pacote, resumo ou empresa que não correspondem à evidência.
+Nenhum registro, lançamento, pagamento, conciliação ou liquidação é criado, e
+registros legados nunca são vinculados automaticamente. Passo do operador:
+antes de confirmar, verifique que todos os mapeamentos já existentes no
+namespace vieram da instância do pacote. O resumo prova apenas qual manifesto
+foi inspecionado, não a origem dos mapeamentos existentes, e a confirmação não
+verifica procedência: ela atribui todos os mapeamentos existentes do namespace
+a essa instância e não pode ser reescrita. Obrigação do operador após o
+vínculo: o lote normalizado v1 não carrega a instância e o gravador não a
+compara com o vínculo; toda importação posterior para um namespace vinculado
+deve vir da instância vinculada, pois um lote de outra instância seria
+atribuído a ela pela prévia. A prévia abaixo só
+resolve um destino quando a instância do pacote é exatamente a verificada.
+
 ### Prévia de relações históricas (somente leitura)
 
 `POST /spaces/{spaceId}/historical-relationships` (capacidade `imports.read`)

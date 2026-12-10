@@ -61,7 +61,7 @@ test('neutral migration plan shows destination, cutoff, count states, preserve-o
     await route.fulfill({ response, json: data })
   })
   await box.fill(JSON.stringify(bundle))
-  const destination = page.locator('section:not([data-testid="lf-source-providers"]) select.lf-select')
+  const destination = page.locator('section:not([data-testid="lf-source-providers"]):not([data-testid="lf-source-binding"]) select.lf-select')
   const options = destination.locator('option')
   let destinationLabel = ''
   if (await options.count() > 1) {
@@ -211,7 +211,7 @@ test('neutral migration invalidates stale confirmation on file, destination and 
   await box.fill(JSON.stringify(bundle))
   await validate.click()
   await expect(plan).toBeVisible()
-  const destination = page.locator('section:not([data-testid="lf-source-providers"]) select.lf-select')
+  const destination = page.locator('section:not([data-testid="lf-source-providers"]):not([data-testid="lf-source-binding"]) select.lf-select')
   if (await destination.locator('option').count() > 1) {
     await confirm()
     await destination.selectOption({ index: 1 })
@@ -247,6 +247,28 @@ test('neutral migration invalidates stale confirmation on file, destination and 
   await expect(boxChecked).toHaveCount(0)
   await expect(apply).toHaveCount(0)
   await expect(done).toHaveCount(0)
+})
+test('source binding consent states provenance, irreversibility and the later-import obligation', async ({ page }) => {
+  await login(page)
+  await makeSpace(page, 'organization')
+  await goToView(page, 'Migração de dados')
+  const section = page.locator('[data-testid="lf-source-binding"]')
+  await expect(section).toContainText('sem verificar a procedência')
+  await expect(section).toContainText('não pode ser reescrito')
+  await expect(section).toContainText('devem vir da instância vinculada')
+  const tag = Date.now().toString(36).toUpperCase()
+  // Inspection reads the neutral bundle envelope: a manifest text declaring the
+  // source system, instance and companies. Nothing is sent or confirmed here.
+  const manifest = JSON.stringify({
+    source: { system: 'generic', instanceId: 'inst-' + tag },
+    workspaces: [{ id: 'neutral-' + tag }],
+  })
+  await section.getByRole('textbox').fill(JSON.stringify({ manifest }))
+  await section.locator('[data-testid="lf-binding-inspect"]').click()
+  await expect(section.locator('[data-testid="lf-binding-evidence"]')).toBeVisible()
+  await expect(section).toContainText('irreversível')
+  // Negative control: the retired wording is gone.
+  await expect(section).not.toContainText('Confirmo que esta instância de origem é dona')
 })
 
 test('neutral migration applies, replays without duplicates, shows coverage and opens native catalog views', async ({ page }) => {

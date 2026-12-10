@@ -501,6 +501,52 @@ if (getenv('LF_UPGRADE_PHASE') === 'after') {
             $qb->createNamedParameter($probe)))->executeStatement();
     }
 }
+// Verified source-instance bindings (issue #368): additive table, never inferred from
+// legacy lfm_records, and the legacy record identity key is untouched.
+if (getenv('LF_UPGRADE_PHASE') === 'after') {
+    // Rows are printed in a stable order (nothing when empty, as in the ordinary upgrade
+    // fixture), so an upgrade that invents a binding differs from the legacy snapshot and a
+    // restore comparison detects a lost or changed confirmed binding.
+    $qb = $db->getQueryBuilder();
+    $bindingRows = $qb->select('*')->from('lfm_source_bindings')
+        ->orderBy('space_id', 'ASC')->addOrderBy('source_system', 'ASC')
+        ->addOrderBy('source_company_id', 'ASC')->executeQuery();
+    while (($bindingRow = $bindingRows->fetchAssociative()) !== false) {
+        if ((string)($bindingRow['instance_id'] ?? '') === ''
+            || !preg_match('/^[0-9a-f]{64}$/', (string)($bindingRow['evidence_digest'] ?? ''))
+            || (int)($bindingRow['revision'] ?? 0) < 1) {
+            throw new RuntimeException('Invalid source instance binding row');
+        }
+        ksort($bindingRow, SORT_STRING);
+        echo 'lfm_source_bindings|', json_encode($bindingRow, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES), PHP_EOL;
+    }
+    $bindingRows->closeCursor();
+    $prefix = (string)\OC::$server->get(\OCP\IConfig::class)->getSystemValueString('dbtableprefix', 'oc_');
+    $bindingSchema = $db->createSchema();
+    if (!$bindingSchema->hasTable($prefix . 'lfm_source_bindings')) {
+        throw new RuntimeException('Missing source binding table');
+    }
+    $bindingTable = $bindingSchema->getTable($prefix . 'lfm_source_bindings');
+    foreach (['space_id', 'source_system', 'source_company_id', 'instance_id', 'evidence_digest',
+        'revision', 'confirmed_by', 'confirmed_at', 'updated_at'] as $column) {
+        if (!$bindingTable->hasColumn($column)) throw new RuntimeException('Missing binding column: ' . $column);
+    }
+    $bindingUnique = [];
+    foreach ($bindingTable->getIndexes() as $index) {
+        if ($index->isUnique() && !$index->isPrimary()) $bindingUnique[] = $index->getColumns();
+    }
+    if (!in_array(['space_id', 'source_system', 'source_company_id'], $bindingUnique, true)) {
+        throw new RuntimeException('Missing source binding unique key');
+    }
+    $recordUnique = [];
+    foreach ($bindingSchema->getTable($prefix . 'lfm_records')->getIndexes() as $index) {
+        if ($index->isUnique() && !$index->isPrimary()) $recordUnique[] = $index->getColumns();
+    }
+    if (!in_array(['space_id', 'source_system', 'source_company_id', 'record_kind', 'source_record_id'],
+        $recordUnique, true) || $bindingSchema->getTable($prefix . 'lfm_records')->hasColumn('instance_id')) {
+        throw new RuntimeException('Upgrade changed the lfm_records identity');
+    }
+}
 // stderr: stdout is byte-compared before/after by the caller and must not change.
 fwrite(STDERR, 'RESULT|upgrade-saas-snapshot|database=' . $db->getDatabaseProvider(true)
     . '|phase=' . (string)(getenv('LF_UPGRADE_PHASE') ?: 'unset') . '|status=passed' . PHP_EOL);

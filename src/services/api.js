@@ -140,6 +140,51 @@ export function previewImportSource(spaceId, sourceId, { format, bundleJson, pag
     { format, bundleJson, pageSize, maxPages })
 }
 
+/**
+ * Local inspection of a neutral bundle for the source-binding confirmation: the
+ * declared source instance, the selectable source companies and the SHA-256 digest
+ * of the manifest text, which the server recomputes. Nothing is sent or stored.
+ */
+export async function inspectBindingEvidence(bundleJson) {
+  let manifestText
+  let manifest
+  try {
+    manifestText = JSON.parse(bundleJson)?.manifest
+    manifest = JSON.parse(manifestText)
+  } catch {
+    throw new Error(invalidRequestMessage())
+  }
+  const instanceId = manifest?.source?.instanceId
+  const system = manifest?.source?.system
+  if (typeof manifestText !== 'string' || typeof instanceId !== 'string' || typeof system !== 'string'
+    || !Array.isArray(manifest.workspaces)) {
+    throw new Error(invalidRequestMessage())
+  }
+  if (!globalThis.crypto?.subtle) {
+    const insecure = new Error(t('librefinance', 'A secure (HTTPS) connection is required to inspect source evidence.'))
+    insecure.code = 'secure_context_required'
+    throw insecure
+  }
+  const bytes = new TextEncoder().encode(manifestText)
+  const digest = Array.from(new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256', bytes)))
+    .map(byte => byte.toString(16).padStart(2, '0')).join('')
+  return {
+    system,
+    instanceId,
+    evidenceDigest: digest,
+    companies: manifest.workspaces.map(workspace => String(workspace.id)),
+  }
+}
+
+/**
+ * Explicit confirmation that the inspected instance owns one source-company
+ * namespace. It writes only the binding: no journal, payment or reconciliation.
+ */
+export function confirmSourceBinding(spaceId, { bundleJson, sourceCompanyId, evidenceDigest, expectedRevision = 0 }) {
+  return financeApi('librefinance', spaceId, '/source-bindings', 'POST',
+    { bundleJson, sourceCompanyId, evidenceDigest, expectedRevision })
+}
+
 function ageingQuery(scope, extra = {}) {
   const query = new URLSearchParams({
     asOf: scope.asOf, direction: scope.direction,
@@ -387,6 +432,9 @@ export function financeError(error) {
   }
   // Local amount parsing throws an already localized message with a typed code.
   if (!status && error?.code === 'invalid_amount' && typeof error?.message === 'string' && error.message) {
+    return error.message
+  }
+  if (!status && error?.code === 'secure_context_required' && typeof error?.message === 'string' && error.message) {
     return error.message
   }
   // The invalid-request guard is a local, already localized message.
