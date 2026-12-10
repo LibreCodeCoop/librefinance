@@ -57,4 +57,34 @@ final class BankConnectionContextTest extends TestCase {
         $this->expectExceptionMessageMatches($exceptionMessagePattern);
         new BankConnectionContext($spaceId, $bankAccountId, $providerId, $currency, $credentialReference);
     }
+
+    public function testLegacyContextHasNoProviderAccountRef(): void {
+        $context = new BankConnectionContext(1, 1, 'mock', 'USD', 'mock/space-1/account-1');
+        $this->assertNull($context->providerAccountRef);
+    }
+
+    public static function validAccountRefProvider(): array {
+        return [['1'], ['12345678'], [str_repeat('9', 20)], ['000123']];
+    }
+
+    #[DataProvider('validAccountRefProvider')]
+    public function testValidProviderAccountRef(string $ref): void {
+        $context = new BankConnectionContext(1, 1, 'mock', 'USD', 'mock/space-1/account-1', $ref);
+        $this->assertSame($ref, $context->providerAccountRef);
+    }
+
+    public static function invalidAccountRefProvider(): array {
+        return [
+            'empty' => [''], 'overlong 21' => [str_repeat('1', 21)], 'letters' => ['12ab'],
+            'spaces' => ['12 34'], 'dash' => ['123-4'], 'terminal newline' => ["1234\n"],
+            'unicode digits' => ["١٢٣"], 'secret-looking' => ['super-secret-password'],
+        ];
+    }
+
+    #[DataProvider('invalidAccountRefProvider')]
+    public function testInvalidProviderAccountRef(string $ref): void {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessageMatches('#^invalid_provider_account_ref$#');
+        new BankConnectionContext(1, 1, 'mock', 'USD', 'mock/space-1/account-1', $ref);
+    }
 }

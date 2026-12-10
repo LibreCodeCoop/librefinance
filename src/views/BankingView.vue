@@ -647,6 +647,8 @@ const connectionError=ref('')
 const connectionBusy=ref(false)
 const connectionProvider=ref('')
 const connectionAccount=ref(0)
+const connectionProviderAccount=ref('')
+const providerAccountValid=computed(()=>/^[0-9]{0,20}$/.test(connectionProviderAccount.value.trim()))
 const automaticProviders=computed(()=>providers.value.filter(p=>p.automatic))
 const providerChoices=computed(()=>automaticProviders.value.map(p=>({value:p.id,label:p.name})))
 const connectionStatusLabel=status=>({
@@ -658,7 +660,7 @@ const showConnections=computed(()=>automaticProviders.value.length>0 || connecti
 // Connection changes need bank.manage (manager or owner); reading stays open to operators.
 const canManageConnections=computed(()=>Boolean(w.manager.value))
 const canCreateConnection=computed(()=>canManageConnections.value && !connectionBusy.value
-  && connectionProvider.value!=='' && Number(connectionAccount.value)>0)
+  && connectionProvider.value!=='' && Number(connectionAccount.value)>0 && providerAccountValid.value)
 let connectionGeneration=0
 async function loadConnections(keepError=false) {
   const token=++connectionGeneration
@@ -696,7 +698,9 @@ async function addConnection() {
   connectionError.value=''
   try {
     await createBankConnection(activeId.value,{bankAccountId:account.id,
-      providerId:connectionProvider.value,currency:account.currency})
+      providerId:connectionProvider.value,currency:account.currency,
+      providerAccountRef:connectionProviderAccount.value.trim()})
+    connectionProviderAccount.value=''
     success.value=t('librefinance', 'Bank connection created. No bank has been contacted.')
     await loadConnections()
   }catch(e){connectionError.value=financeError(e)}
@@ -1025,6 +1029,10 @@ onBeforeUnmount(() => { ++generation; ++formatPolicySequence })
           :options="[{value:'',label:t('librefinance', 'Select a provider')},...providerChoices]" :disabled="connectionBusy" />
         <LfSelect id="lf-connection-account" v-model="connectionAccount" :label="t('librefinance', 'Bank account')"
           :options="[{value:0,label:t('librefinance', 'Select an account')},...importChoices]" :disabled="connectionBusy" />
+        <NcTextField id="lf-connection-provider-account" v-model="connectionProviderAccount" inputmode="numeric"
+          maxlength="20" :label="t('librefinance', 'Provider account binding (optional)')"
+          :helper-text="t('librefinance', 'Digits only. This is an operator authorization, not a verification of ownership. It cannot be changed later: revoke and create a new connection instead.')"
+          :error="!providerAccountValid" :disabled="connectionBusy" />
         <NcButton id="lf-connection-create" type="submit" variant="primary" :disabled="!canCreateConnection">
           {{ t('librefinance', 'Create connection') }}
         </NcButton>
@@ -1040,7 +1048,10 @@ onBeforeUnmount(() => { ++generation; ++formatPolicySequence })
           </tr></thead>
           <tbody><tr v-for="connection in connections" :key="connection.id" :data-connection="connection.id">
             <td>{{ connection.providerId }}</td>
-            <td>{{ bankName(connection.bankAccountId) }} · {{ connection.currency }}</td>
+            <td>{{ bankName(connection.bankAccountId) }} · {{ connection.currency }}
+              <div class="lf-muted" :data-provider-account="connection.id">{{ connection.providerAccountBound
+                ? t('librefinance', 'Authorized provider account: {mask}', {mask:connection.providerAccountMask})
+                : t('librefinance', 'No provider account binding') }}</div></td>
             <td><span class="lf-state" :data-status="connection.status">{{ connectionStatusLabel(connection.status) }}</span>
               <div class="lf-muted" :data-sync-status="connection.id">{{ syncSummary(connection.id) }}</div>
               <div v-if="syncHasMore[connection.id]" class="lf-muted" :data-sync-more="connection.id">{{ t('librefinance', 'More history remains to be synchronized.') }}</div></td>

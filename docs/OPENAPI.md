@@ -328,7 +328,11 @@ os três artefatos. `native-pilot.mjs` exige `expectedVersion` nas ações,
 rejeita campos de credencial bruta no corpo de criação e inclui a verificação
 negativa de especificação desatualizada. Handoff público: o corpo aceita
 somente a referência `provedor/space-N/account-N`; a execução por um futuro
-worker usa um ator de serviço próprio (ver [módulos](MODULES.md)).
+worker usa um ator de serviço próprio (ver [módulos](MODULES.md)). Em #387 o corpo
+de `createConnection` ganha `providerAccountRef` **opcional** (1–20 dígitos, não
+secreto, autorização do operador e não verificação de titularidade) e a resposta
+`LibreFinanceBankConnection` ganha `providerAccountBound` e `providerAccountMask`;
+o valor completo nunca é retornado. O extrator oficial regenera os artefatos.
 
 Ver [MCP e IA](MCP-AI.md), [contratos HTTP](API.md) e
 [testes](TESTING.md). Uma especificação válida isoladamente não
