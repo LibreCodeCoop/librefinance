@@ -93,6 +93,130 @@ function chooseSuggestedJournal(selection) {
   journalId.value = selection.option.value
 }
 const reconciliationError=ref('')
+// Batch review of reviewed unique pairs (explicit confirmation, never automatic).
+const BATCH_LIMIT=25
+const batch=ref([])
+const batchOpen=ref(false)
+const batchBusy=ref(false)
+const batchError=ref('')
+const batchResults=ref(null)
+let batchGeneration=0
+function queueBatch(entry) {
+  if (busy.value || batchBusy.value || !writable.value || !reconcile.value
+    || entry.spaceId !== Number(activeId.value) || entry.transactionId !== Number(reconcile.value.id)) return
+  const row = reconcile.value
+  batchResults.value = null
+  batchError.value = ''
+  const remaining = batch.value.filter(item => item.transactionId !== entry.transactionId && item.journalId !== entry.journalId)
+  if (remaining.some(item => item.windowDays !== entry.windowDays)) {
+    reconciliationError.value = t('librefinance', 'All pairs in a batch must be reviewed with the same date window.')
+    return
+  }
+  if (remaining.length >= BATCH_LIMIT) {
+    reconciliationError.value = t('librefinance', 'A batch holds at most {max} pairs.', { max: BATCH_LIMIT })
+    return
+  }
+  batch.value = [...remaining, {
+    transactionId: entry.transactionId, journalId: entry.journalId, windowDays: entry.windowDays,
+    description: String(row.description), amountMinor: row.amount_minor, row,
+    journalLabel: entry.label,
+  }]
+  closeReconciliation()
+  batchOpen.value = true
+}
+function removeFromBatch(transactionId) {
+  if (batchBusy.value) return
+  batch.value = batch.value.filter(item => item.transactionId !== transactionId)
+  batchResults.value = null
+  if (batch.value.length === 0) batchOpen.value = false
+}
+function closeBatch() {
+  if (batchBusy.value) return
+  batchGeneration++
+  dropCompletedPairs()
+  batchOpen.value = false
+  batchResults.value = null
+  batchError.value = ''
+}
+function outcomeLabel(outcome) {
+  return ({
+    matched: t('librefinance', 'Reconciled'),
+    already_matched_by_this_request: t('librefinance', 'Already reconciled by this request'),
+    stale: t('librefinance', 'Out of date: search again'),
+    ambiguous: t('librefinance', 'Several candidates: review individually'),
+    no_candidate: t('librefinance', 'No candidate found'),
+    wrong_account: t('librefinance', 'Different financial account'),
+    wrong_currency: t('librefinance', 'Different currency'),
+    wrong_amount: t('librefinance', 'Different amount or direction'),
+    foreign_workspace: t('librefinance', 'Not in this workspace'),
+    reversed: t('librefinance', 'Journal entry was reversed'),
+    closed_period: t('librefinance', 'Fiscal period is closed'),
+    denied: t('librefinance', 'Not allowed'),
+    competing_claim: t('librefinance', 'Already linked by another reconciliation'),
+    unknown_commit: t('librefinance', 'Check state: may already be applied'),
+    not_attempted: t('librefinance', 'Not attempted: check state and retry'),
+  })[outcome] ?? outcome
+}
+async function confirmBatch() {
+  if (batchBusy.value || busy.value || !writable.value || batch.value.length === 0 || batchResults.value) return
+  const token = ++batchGeneration
+  const space = Number(activeId.value)
+  const sent = batch.value.map(item => ({ transactionId: item.transactionId, journalId: item.journalId }))
+  const windows = [...new Set(batch.value.map(item => item.windowDays))]
+  batchBusy.value = true
+  batchError.value = ''
+  try {
+    const out = await financeApi('librefinance_banking', space, '/reconciliation-matches/batch', 'POST',
+      { pairs: sent, windowDays: windows[0] })
+    // A response for another workspace or an abandoned review is stale.
+    if (token !== batchGeneration || space !== Number(activeId.value)) return
+    if (out.contractVersion !== 1 || !Array.isArray(out.results)
+      || out.results.length !== sent.length
+      || !out.results.every(r => sent.some(s => s.transactionId === r.transactionId && s.journalId === r.journalId))) {
+      throw new Error(t('librefinance', 'Unsupported reconciliation batch response.'))
+    }
+    batchResults.value = out.results
+    // Keep only the rows that still need attention; completed ones leave the batch.
+    const done = new Set(out.results.filter(r => r.outcome === 'matched'
+      || r.outcome === 'already_matched_by_this_request').map(r => r.transactionId))
+    if (done.size > 0) {
+      success.value = t('librefinance', 'Reconciled movements: {count}.', { count: done.size })
+    }
+    // Reload whenever any row is not a confirmed rejection: an unknown commit may already be applied.
+    if (done.size > 0 || out.results.some(r => r.outcome === 'unknown_commit' || r.outcome === 'not_attempted')) {
+      await load()
+    }
+  } catch (e) {
+    if (token === batchGeneration) {
+      batchError.value = financeError(e)
+      // Some pairs may have committed before the failure: reload authoritative state.
+      if (space === Number(activeId.value)) {
+        try { await load() } catch { /* the batch error is already shown */ }
+      }
+    }
+  } finally {
+    if (token === batchGeneration) batchBusy.value = false
+  }
+}
+function dropCompletedPairs() {
+  const done = new Set((batchResults.value ?? []).filter(r => r.outcome === 'matched'
+    || r.outcome === 'already_matched_by_this_request').map(r => r.transactionId))
+  batch.value = batch.value.filter(item => !done.has(item.transactionId))
+}
+function finishBatch() {
+  if (batchBusy.value) return
+  dropCompletedPairs()
+  batchResults.value = null
+  batchOpen.value = batch.value.length > 0
+}
+watch(activeId, () => {
+  batchGeneration++
+  batch.value = []
+  batchOpen.value = false
+  batchBusy.value = false
+  batchResults.value = null
+  batchError.value = ''
+}, { flush: 'sync' })
 let generation=0
 const banks=computed(()=>accounts.value.filter(a=>a.is_bank && a.active))
 const canImport = computed(() => Number(activeId.value) > 0
@@ -1007,8 +1131,8 @@ onBeforeUnmount(() => { ++generation; ++formatPolicySequence })
           <small>{{ t('librefinance', 'In review. The corresponding journal entry must use the same account and amount.') }}</small>
         </div>
         <ReconciliationSuggestions v-if="reconcile" :key="activeId + ':' + reconcile.id"
-          :transaction-id="Number(reconcile.id)" :disabled="busy"
-          @choose="chooseSuggestedJournal" @invalidate="clearSuggestedJournal" />
+          :transaction-id="Number(reconcile.id)" :disabled="busy" batchable
+          @choose="chooseSuggestedJournal" @invalidate="clearSuggestedJournal" @queue="queueBatch" />
         <LfSelect id="lf-bank-journal" v-model="journalId"
           :label="t('librefinance', 'Select a posted journal entry')" :options="journalCandidates"
           :placeholder="t('librefinance', 'Select by date and description')" />
@@ -1026,6 +1150,39 @@ onBeforeUnmount(() => { ++generation; ++formatPolicySequence })
             :disabled="busy||!journalCandidates.some(j=>j.value===Number(journalId))">
             {{ t('librefinance', 'Confirm reconciliation') }}
           </NcButton>
+        </div>
+      </form>
+    </NcDialog>
+    <div v-if="batch.length && !batchOpen" class="lf-batch-pending" data-test="batch-pending">
+      <NcButton variant="secondary" type="button" @click="batchOpen = true">
+        {{ t('librefinance', 'Review batch ({count})', { count: batch.length }) }}
+      </NcButton>
+    </div>
+    <NcDialog size="normal" content-classes="lf-finance-dialog-content" :open="batchOpen"
+      :name="t('librefinance', 'Confirm reconciliation batch')" @update:open="!$event && closeBatch()">
+      <form class="lf-dialog-form" data-test="batch-dialog" @submit.prevent="confirmBatch">
+        <p>{{ t('librefinance', 'Review each pair before confirming. Each pair is confirmed independently; a failed pair stays unchanged. Nothing is posted or paid, and no existing link is released.') }}</p>
+        <NcNoteCard v-if="batchError" type="error" role="alert">{{ batchError }}</NcNoteCard>
+        <ul class="lf-batch-list">
+          <li v-for="item in batch" :key="item.transactionId" :data-transaction-id="item.transactionId">
+            <strong>{{ item.description }}</strong>
+            <span>{{ money(item.amountMinor, item.row) }}</span>
+            <span class="lf-muted">{{ item.journalLabel }}</span>
+            <span v-if="batchResults" class="lf-batch-outcome" role="status"
+              :data-outcome="batchResults.find(r => r.transactionId === item.transactionId)?.outcome">
+              {{ outcomeLabel(batchResults.find(r => r.transactionId === item.transactionId)?.outcome) }}
+            </span>
+            <NcButton v-else variant="tertiary" type="button" :disabled="batchBusy" @click="removeFromBatch(item.transactionId)">
+              {{ t('librefinance', 'Remove') }}
+            </NcButton>
+          </li>
+        </ul>
+        <div class="lf-form-actions">
+          <NcButton v-if="!batchResults" variant="tertiary" type="button" :disabled="batchBusy" @click="closeBatch">{{ t('librefinance', 'Cancel') }}</NcButton>
+          <NcButton v-if="!batchResults" variant="primary" type="submit" :disabled="batchBusy || busy || batch.length === 0">
+            {{ t('librefinance', 'Confirm {count} reconciliations', { count: batch.length }) }}
+          </NcButton>
+          <NcButton v-else variant="primary" type="button" @click="finishBatch">{{ t('librefinance', 'Done') }}</NcButton>
         </div>
       </form>
     </NcDialog>

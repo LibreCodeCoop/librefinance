@@ -956,6 +956,42 @@ POST /transactions/{transactionId}/match, que revalida conta, valor,
 estado, autorização e reivindicação em transação. A revisão manual permanece
 disponível e a ausência de sugestões não autoriza criar um novo lançamento.
 
+### Confirmação em lote de pares revisados
+
+POST /spaces/{spaceId}/reconciliation-matches/batch com
+`{"pairs":[{"transactionId":1,"journalId":2}],"windowDays":3}` confirma pares
+transação/lançamento explicitamente revisados. Exige bank.reconcile e
+ledger.post (sem elas, 403 para todo o pedido). Limites: de 1 a 25 pares
+(reconciliation_batch_too_large e invalid_reconciliation_batch, 422),
+inteiros positivos estritos, sem transação ou lançamento repetidos
+(duplicate_reconciliation_pair, 422) e windowDays de 0 a 30 (padrão 3).
+
+Os pares são ordenados por transactionId e journalId, a ordem de bloqueio
+determinística, e cada um é executado em sua própria transação pelo caminho
+autoritativo BankingService::match, que revalida escopo, conta, valor com
+sinal, moeda, período, estorno e reivindicação. Antes disso, a classificação
+unique é revalidada com a mesma janela. A resposta 200 traz contractVersion,
+windowDays, summary e results, com um resultado estável por par e na ordem
+processada: matched, already_matched_by_this_request, stale, ambiguous,
+no_candidate, wrong_account, wrong_currency, wrong_amount (inclui sinal
+oposto), foreign_workspace, reversed, closed_period, denied e
+competing_claim, unknown_commit e not_attempted.
+
+Política de falha: um par rejeitado permanece inalterado e os demais podem
+ser concluídos. Se a confirmação (COMMIT) de um par for interrompida, o
+resultado é desconhecido: esse par retorna unknown_commit (pode já ter sido
+aplicado), o processamento para e os pares restantes retornam not_attempted
+(nunca tentados). Ambos são contados em summary.unverified, fora de matched e
+de failed; o cliente deve reconsultar o estado antes de repetir. Uma repetição
+exata (mesma transação conciliada com o mesmo
+lançamento, reivindicação feita pelo mesmo usuário) retorna
+already_matched_by_this_request sem nova reivindicação nem nova auditoria. Uma
+conciliação de outro operador, ou com outro lançamento, é competing_claim e
+nunca sucesso. O lote não lança, não paga, não concilia automaticamente e
+nunca libera uma reivindicação existente. O caminho de conciliação individual
+permanece inalterado. Sem migração: a idempotência decorre do estado
+matched e da reivindicação existentes.
+
 
 ## Movimentações financeiras
 `GET /spaces/{spaceId}/activity` aceita `from` e `through` como limites inclusivos opcionais em datas ISO gregorianas. A data filtrada é a data efetiva do lançamento, o vencimento do compromisso ou a data do extrato, conforme a origem de cada movimentação. Os limites são combinados com os filtros existentes antes da paginação; mantenha os mesmos filtros ao utilizar `nextCursor`. O filtro não altera os valores nem transforma compromissos ou evidências em lançamentos realizados.

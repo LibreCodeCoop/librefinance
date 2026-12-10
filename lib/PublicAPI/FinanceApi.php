@@ -29,7 +29,7 @@ use OCP\IDBConnection;
  * Finance API v1 for Nextcloud extension apps.
  * Any request here is authorized against the actual space and installed module.
  */
-final class FinanceApi {
+class FinanceApi {
     public function __construct(private ModuleService $modules, private IDBConnection $db,
         private JournalClaimService $claims, private CatalogService $catalog,
         private CategoryService $categories, private CompanyService $companies,
