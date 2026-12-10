@@ -1,0 +1,167 @@
+<?php
+/**
+ * SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+declare(strict_types=1);
+
+namespace OCA\LibreFinance\Import\Interchange;
+
+/**
+ * Versioned, source-independent record layouts that a neutral interchange record
+ * must satisfy before a later bridge may offer it to the normalized importer
+ * (`librefinance.normalized.v1`, see ImportService). Pure data: no I/O, no
+ * vendor knowledge, no mapping and no apply authority.
+ *
+ * Every layout is derived from the strict row contracts of ImportService
+ * (normalizeItems, normalizeTaxRules, normalizeBills, accounts, contacts and
+ * categories). A record opts in with `fields.layout` equal to the layout ID.
+ * Canonical forms are required as-is (upper-case codes, lower-case status): the
+ * layout never trims, case-folds, converts or infers a value.
+ *
+ * Field spec keys: type (text|enum|bool|int|date|decimal), required, max,
+ * pattern, values, min. Money spec keys: required, signed (non-negative when
+ * false). Money is always a {role, minor, currency, scale} row; all rows of one
+ * record share one currency and scale.
+ */
+final class NeutralRecordLayout {
+    public const VERSION = 'librefinance.neutral.layouts.v1';
+    public const MAX_AMOUNT = 9000000000000;
+    public const MAX_SCALE = 8;
+    public const FIELD_LAYOUT = 'layout';
+    public const MAX_BILL_LINES = 20;
+    public const MAX_SOURCE_ID = 80;
+
+    /**
+     * Resources the normalized importer or the bill workflow cannot accept as a
+     * layout. Records in them (and in any resource without a layout) are never
+     * qualified. Listed explicitly so the gap is visible, not silent.
+     */
+    public const UNSUPPORTED = ['invoices', 'invoice_lines', 'taxes', 'transfers',
+        'reconciliations', 'settlements', 'payments', 'journal_entries', 'journal_lines',
+        'bank_statements', 'bank_statement_lines', 'obligations', 'fiscal_authorizations',
+        'documents', 'workforce', 'companies'];
+
+    /** @return array<string,array<string,mixed>> Layouts keyed by neutral resource name. */
+    public static function all(): array {
+        $text = static fn(bool $required, int $max, ?string $pattern = null): array =>
+            ['type' => 'text', 'required' => $required, 'max' => $max, 'pattern' => $pattern];
+        $date = static fn(bool $required): array => ['type' => 'date', 'required' => $required];
+        $enum = static fn(array $values): array => ['type' => 'enum', 'required' => true, 'values' => $values];
+        $amount = static fn(bool $required, bool $signed = false): array =>
+            ['required' => $required, 'signed' => $signed];
+        $ref = static fn(string $resource, string $type, int $min, int $max): array =>
+            ['resource' => $resource, 'type' => $type, 'min' => $min, 'max' => $max];
+        return [
+            'accounts' => [
+                'id' => 'librefinance.neutral.account.v1', 'kind' => 'master_data',
+                'destination' => 'normalized accounts[]', 'states' => ['active', 'archived'],
+                'fields' => [
+                    'code' => $text(true, 32, '/^[A-Z0-9_-]{1,32}$/D'),
+                    'name' => $text(true, 150),
+                    'account_kind' => $enum(['bank', 'cash']),
+                    'balance_as_of' => $date(true),
+                    'bank_name' => $text(false, 150),
+                    'number' => $text(false, 80, '/^[A-Za-z0-9 ._\/-]{1,80}$/D'),
+                ],
+                'money' => ['opening_balance' => $amount(true, true), 'current_balance' => $amount(true, true)],
+                'references' => [],
+            ],
+            'contacts' => [
+                'id' => 'librefinance.neutral.contact.v1', 'kind' => 'master_data',
+                'destination' => 'normalized contacts[]', 'states' => ['active', 'archived'],
+                'fields' => [
+                    'name' => $text(true, 150),
+                    'contact_kind' => $enum(['customer', 'vendor', 'both']),
+                    'email' => $text(false, 190, 'email'),
+                    'tax_id' => $text(false, 40, '~^[A-Za-z0-9./-]+$~D'),
+                ],
+                'money' => [], 'references' => [],
+            ],
+            'categories' => [
+                'id' => 'librefinance.neutral.category.v1', 'kind' => 'master_data',
+                'destination' => 'normalized categories[]', 'states' => ['active', 'archived'],
+                'fields' => [
+                    'code' => $text(true, 40, '/^[A-Z0-9_-]{2,40}$/D'),
+                    'name' => $text(true, 150),
+                    'category_kind' => $enum(['income', 'expense']),
+                    'account_code' => $text(false, 32, '/^[A-Z0-9._-]{1,32}$/D'),
+                ],
+                'money' => [],
+                'references' => ['parent_category' => $ref('categories', 'reference', 0, 1)],
+            ],
+            'items' => [
+                'id' => 'librefinance.neutral.item.v1', 'kind' => 'master_data',
+                'destination' => 'normalized items[]', 'states' => ['active', 'archived'],
+                'fields' => [
+                    'sku' => $text(true, 48, '/^[A-Z0-9._-]{1,48}$/D'),
+                    'name' => $text(true, 160),
+                    'item_kind' => $enum(['product', 'service']),
+                    'description' => $text(false, 4000),
+                    'unit_code' => $text(false, 16, '/^[A-Z0-9._-]{1,16}$/D'),
+                    'unit_label' => $text(false, 40, 'no_control'),
+                ],
+                'money' => ['unit_price' => $amount(true), 'sale_price' => $amount(false),
+                    'purchase_price' => $amount(false)],
+                'references' => [],
+            ],
+            'tax_rules' => [
+                'id' => 'librefinance.neutral.tax_rule.v1', 'kind' => 'master_data',
+                'destination' => 'normalized taxRules[]', 'states' => ['active', 'archived'],
+                'fields' => [
+                    'code' => $text(true, 40, '/^[A-Z0-9_.-]{2,40}$/D'),
+                    'label' => $text(true, 150),
+                    'country' => $text(true, 2, '/^[A-Z]{2}$/D'),
+                    'region' => $text(false, 32, '/^[A-Z0-9-]{1,32}$/D'),
+                    'tax_kind' => $enum(['vat', 'sales', 'withholding', 'other']),
+                    'rate_bps' => ['type' => 'int', 'required' => true, 'min' => 0, 'max' => 100000],
+                    'inclusive' => ['type' => 'bool', 'required' => true],
+                    'valid_from' => $date(true),
+                    'valid_through' => $date(false),
+                    'source_ref' => $text(true, 255),
+                ],
+                'money' => [], 'references' => [],
+            ],
+            'bills' => [
+                'id' => 'librefinance.neutral.bill.v1', 'kind' => 'commercial_document',
+                'destination' => 'normalized bills[]', 'states' => ['active'],
+                'fields' => [
+                    'number' => $text(true, 80, '~^[A-Z0-9_./:-]{2,80}$~D'),
+                    'issue_on' => $date(true),
+                    'due_on' => $date(true),
+                    'status' => $text(true, 32, '/^[a-z0-9_ -]{1,32}$/D'),
+                    'country' => $text(true, 2, '/^[A-Z]{2}$/D'),
+                    'region' => $text(false, 32, '/^[A-Z0-9-]{1,32}$/D'),
+                    'reference' => $text(false, 80),
+                ],
+                'money' => ['total' => $amount(true), 'subtotal' => $amount(true),
+                    'tax' => $amount(true), 'paid' => $amount(true)],
+                'references' => ['supplier' => $ref('contacts', 'reference', 1, 1)],
+            ],
+            'bill_lines' => [
+                'id' => 'librefinance.neutral.bill_line.v1', 'kind' => 'commercial_document',
+                'destination' => 'normalized bills[].lines[]', 'states' => ['active'],
+                'fields' => [
+                    'description' => $text(true, 255),
+                    'quantity' => ['type' => 'decimal', 'required' => true],
+                    'tax_evidence' => $enum(['none', 'rules']),
+                ],
+                'money' => ['unit_price' => $amount(true), 'discount' => $amount(true)],
+                'references' => [
+                    'bill' => $ref('bills', 'parent', 1, 1),
+                    'tax_rule' => $ref('tax_rules', 'reference', 0, 10),
+                ],
+            ],
+        ];
+    }
+
+    /** @return ?array<string,mixed> */
+    public static function forResource(string $resource): ?array {
+        return self::all()[$resource] ?? null;
+    }
+
+    /** @return list<string> */
+    public static function resources(): array {
+        return array_keys(self::all());
+    }
+}

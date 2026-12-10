@@ -597,6 +597,84 @@ destination planner promotes it. Blockers: nonempty invoice/tax/transfer/
 reconciliation layouts, manual CSV/XLSX export, attachment and fiscal artifact
 profiles, and exact REST amount and date field names beyond the observed rows.
 
+## Neutral record layouts (`librefinance.neutral.layouts.v1`)
+
+A valid envelope proves transport, never a destination layout. The core-owned,
+source-independent `NeutralRecordLayout` defines what a neutral record must state
+before the later bridge may hand it to the existing normalized importer
+(`librefinance.normalized.v1`, `ImportService`). `NeutralRecordLayoutValidator`
+qualifies records against it. A record opts in with `fields.layout` equal to the
+layout ID; a record without it (every legacy bundle, including the current
+converter output) stays valid transport evidence and is reported
+`layout_missing`. Nothing is converted, trimmed, case-folded or inferred: codes are
+required in canonical form (upper-case; the bill `status` lower-case).
+
+| Neutral resource | Layout ID | Destination row | Required facts |
+| --- | --- | --- | --- |
+| accounts | `librefinance.neutral.account.v1` | `accounts[]` | `code`, `name`, `account_kind` bank/cash, `balance_as_of` date; money `opening_balance`, `current_balance` (signed); optional `bank_name`, `number` |
+| contacts | `librefinance.neutral.contact.v1` | `contacts[]` | `name`, `contact_kind` customer/vendor/both; optional `email`, `tax_id` |
+| categories | `librefinance.neutral.category.v1` | `categories[]` | `code`, `name`, `category_kind` income/expense; optional `account_code`, one `parent_category` reference |
+| items | `librefinance.neutral.item.v1` | `items[]` | `sku`, `name`, `item_kind` product/service; money `unit_price`; optional `sale_price`, `purchase_price`, `description`, `unit_code`, `unit_label` |
+| tax_rules | `librefinance.neutral.tax_rule.v1` | `taxRules[]` | `code`, `label`, `country`, `tax_kind`, `rate_bps` 0-100000, `inclusive`, `valid_from`, `source_ref`; optional `region`, `valid_through` |
+| bills | `librefinance.neutral.bill.v1` | `bills[]` | `number`, `issue_on`, `due_on` (calendar dates), `status`, `country`; money `total`, `subtotal`, `tax`, `paid`; exactly one `supplier` reference to contacts; at least one and at most 20 lines |
+| bill_lines | `librefinance.neutral.bill_line.v1` | `bills[].lines[]` | `description`, `quantity` (positive decimal text, never rounded), `tax_evidence` none/rules; money `unit_price`, `discount`; one parent `bill` reference; `tax_rule` references (0-10) that must be present exactly when `tax_evidence` is `rules` |
+
+Money roles are `{role, minor, currency, scale}` with exact decimal-string minor
+units, non-negative and at most 9,000,000,000,000 (signed only for account
+balances). All money rows of one record share one currency and scale; the scale
+must equal the registered `CurrencyMetadata` precision (an unregistered currency is
+`currency_scale_unverified`, a different scale `currency_scale_mismatch`, and a
+line whose currency or scale differs from its bill `currency_mismatch_parent`).
+Record state: `active` (and `archived` for catalog kinds); bills and lines accept
+only `active`; `deleted` is never qualified. Dates are `YYYY-MM-DD`.
+
+Unsupported layouts (explicit, never silently dropped): invoices and invoice lines
+(sales have no neutral layout yet), taxes, transfers, reconciliations, settlements
+and payments, journal entries and lines, bank statements, obligations, fiscal
+authorizations, documents, workforce and companies, plus any resource without a
+layout. A bill's payment is only the stated `paid` amount: no settlement is created
+or inferred.
+
+`BundleValidator::inspect(..., $previous, ['limit' => 1..100, 'offset' => 0..])`
+adds an opt-in `records` page after the unchanged hash, count and checkpoint
+checks. Without the option the response is identical. Corrupt bytes keep failing
+with the existing `interchange_content_integrity` family; an invalid option is
+`invalid_interchange_records_option`. The page carries, per record in
+workspace/resource/id order (independent of chunk repartition): `key`, identity,
+`version`, `sha256`, `layout` (the layout expected for the resource, null when none), `qualified`, sorted `reasons` and, only when
+qualified, the layout-defined `values` (no unlisted field, no artifact bytes,
+no source attestation: `sourceAttested` and `applyAuthorized` stay false).
+`diagnostics` lists `unavailableCollections` (declared status or `chunks_missing`),
+`unresolvedRelations` (`target_unavailable` or `target_absent`) and
+`unsupportedLayouts`. Reason codes: `layout_missing`, `layout_version_unsupported`,
+`kind_mismatch` (the envelope `kind` differs from the layout's `kind`; the
+envelope stays valid transport evidence but no values are exposed),
+`layout_unsupported_resource`, `state_unsupported`, `field_missing:<f>`,
+`field_invalid:<f>`, `money_missing:<r>`, `money_invalid:<r>`,
+`money_role_unsupported`, `currency_inconsistent`, `currency_scale_unverified`,
+`currency_scale_mismatch`, `currency_mismatch_parent`, `reference_missing:<r>`,
+`reference_excess:<r>`, `reference_invalid:<r>`, `reference_unresolved:<r>`,
+`relation_unavailable:<r>`, `reference_role_unsupported`, `tax_evidence_conflict`,
+`lines_unavailable`, `lines_missing`, `lines_exceed_limit`, `line_unqualified`.
+`ImportService::inspectInterchangeRecords` (capability `imports.read`) wires it
+read-only; no REST route exposes it yet.
+
+**Handoff.** The later bridge must consume only `qualified` records of this
+contract and map `values` to the normalized rows; it must not add another mapper,
+and apply still requires its own authorization, destination mapping and the
+existing preview/apply checks.
+
+**Evidence gaps of the current REST profile.** The integrated optional converter is
+outside core and was not edited. Its documented output carries master data and
+bills with bill lines, but states no `fields.layout`, and the documented evidence
+lacks: tax rules (`taxes` is declared empty only), line quantity and discount as
+layout roles, explicit tax evidence per line, the `subtotal`, `tax` and `paid`
+roles, and a verified `status`/payment vocabulary (the status is preserved verbatim
+under `fields.observed`, with no accounting meaning). Such bundles stay valid
+transport evidence and are unqualified; the bridge or a converter update must
+supply those facts from the source, never derive them. Sales invoices have no
+layout.
+
 ## The Akaunting adapter lives outside core
 
 The core has no vendor provider, discovery source or converter. The Akaunting

@@ -8,6 +8,7 @@ declare(strict_types=1);
 namespace OCA\LibreFinance\Service;
 
 use OCA\LibreFinance\Domain\Currency\CurrencyMetadata;
+use OCA\LibreFinance\Import\Interchange\BundleValidator;
 use OCA\LibreFinance\Import\Source\SourceSystem;
 
 use DomainException;
@@ -241,6 +242,47 @@ final class ImportService {
                 . 'null means unknown, not zero. Currency conversion, mixed-currency totals and '
                 . 'non-BRL workspace activation are not qualified by this report.',
         ];
+    }
+
+    /**
+     * Read-only, bounded page of the structurally verified records of a neutral
+     * bundle, qualified against the core-owned NeutralRecordLayout. It is the
+     * contract the later bridge must consume; it writes nothing, maps nothing and
+     * never authorizes an apply. Not exposed by a REST route.
+     *
+     * @return array<string,mixed>
+     */
+    public function inspectInterchangeRecords(int $spaceId, string $bundleJson,
+        int $limit = 50, int $offset = 0): array {
+        $this->finance->requireModuleCapability($spaceId, self::MODULE, 'imports.read');
+        return $this->interchangeRecords($bundleJson, $limit, $offset);
+    }
+
+    /**
+     * @return array<string,mixed>
+     * @throws DomainException
+     */
+    private function interchangeRecords(string $bundleJson, int $limit, int $offset): array {
+        if ($limit < 1 || $limit > 100 || $offset < 0) {
+            throw new DomainException('invalid_import_limits');
+        }
+        if ($bundleJson === '' || strlen($bundleJson) > FinanceApi::IMPORT_PREVIEW_MAX_BUNDLE_BYTES) {
+            throw new DomainException('invalid_import_bundle');
+        }
+        try {
+            $input = json_decode($bundleJson, true, 8, JSON_THROW_ON_ERROR);
+        } catch (\JsonException) {
+            throw new DomainException('invalid_import_bundle');
+        }
+        if (!is_array($input) || array_is_list($input)
+            || array_diff(array_keys($input), ['manifest', 'chunks', 'artifacts']) !== []
+            || !is_string($input['manifest'] ?? null)
+            || !is_array($input['chunks'] ?? []) || !is_array($input['artifacts'] ?? [])) {
+            throw new DomainException('invalid_import_bundle');
+        }
+        return (new BundleValidator())->inspect($input['manifest'], $input['chunks'] ?? [],
+            HistoricalRelationshipPreviewService::decodeArtifacts($input['artifacts'] ?? []),
+            null, null, ['limit' => $limit, 'offset' => $offset]);
     }
 
     /** @return array<string,mixed> */

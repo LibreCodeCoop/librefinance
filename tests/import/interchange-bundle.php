@@ -9,6 +9,9 @@ use OCA\LibreFinance\Import\Interchange\BundleValidator;
 
 require_once dirname(__DIR__, 2) . '/lib/Import/Source/SourceSystem.php';
 require_once dirname(__DIR__, 2) . '/lib/Import/Interchange/BundleValidator.php';
+require_once dirname(__DIR__, 2) . '/lib/Domain/Currency/CurrencyMetadata.php';
+require_once dirname(__DIR__, 2) . '/lib/Import/Interchange/NeutralRecordLayout.php';
+require_once dirname(__DIR__, 2) . '/lib/Import/Interchange/NeutralRecordLayoutValidator.php';
 
 $dir = __DIR__ . '/fixtures/interchange-v1';
 $bytes = file_get_contents($dir . '/manifest.json');
@@ -167,5 +170,131 @@ $m->workspaces[0]->resources[0]->status = 'empty';
 unset($m->chunks[0]);$m->chunks = array_values($m->chunks);
 $changed = $chunks;unset($changed['account-a']);
 reject('empty parent collection cannot hide references','interchange_missing_reference',fn() => $validator->inspect(encode($m),$changed,$artifacts));
+
+// Neutral record layouts: independent synthetic bundles, never produced by a converter.
+// Hand-calculated: bill-1 lines 2x4000-500=7500 and 1x2500=2500, subtotal 10000, tax 1000, total 11000.
+$layoutOption = ['limit' => 100];
+$lrec = function (string $id, string $kind, string $layout, array $fields, array $money = [], array $refs = []): array {
+    return ['id'=>$id,'version'=>'1','kind'=>$kind,'state'=>'active','createdAt'=>null,'updatedAt'=>null,
+        'money'=>$money,'references'=>$refs,'artifacts'=>[],'fields'=>(object)(['layout'=>$layout] + $fields)];
+};
+$lm = fn(string $role, string $minor, string $cur = 'BRL', int $scale = 2): array =>
+    ['role'=>$role,'minor'=>$minor,'currency'=>$cur,'scale'=>$scale];
+$lref = fn(string $w, string $res, string $id, string $role, string $type = 'reference'): array =>
+    ['workspaceId'=>$w,'resource'=>$res,'id'=>$id,'role'=>$role,'type'=>$type];
+$layoutSource = function (?callable $mutate = null) use ($lrec, $lm, $lref): array {
+    $bill = fn(string $w, string $id, string $cur, int $scale, array $amounts): array => $lrec($id, 'commercial_document',
+        'librefinance.neutral.bill.v1', ['number'=>strtoupper($id),'issue_on'=>'2024-03-01','due_on'=>'2024-03-31',
+            'status'=>'partial','country'=>'BR'],
+        array_map(fn($role, $minor) => $lm($role, $minor, $cur, $scale), array_keys($amounts), array_values($amounts)),
+        [$lref($w,'contacts','sup','supplier')]);
+    $line = fn(string $w, string $id, string $billId, string $qty, string $unit, string $discount, string $cur, int $scale, bool $tax): array =>
+        $lrec($id, 'commercial_document', 'librefinance.neutral.bill_line.v1',
+            ['description'=>'Line '.$id,'quantity'=>$qty,'tax_evidence'=>$tax ? 'rules' : 'none'],
+            [$lm('unit_price',$unit,$cur,$scale),$lm('discount',$discount,$cur,$scale)],
+            array_merge([$lref($w,'bills',$billId,'bill','parent')], $tax ? [$lref($w,'tax_rules','iss','tax_rule')] : []));
+    $source = [
+        'A' => [
+            'contacts' => [$lrec('sup','master_data','librefinance.neutral.contact.v1',['name'=>'Supplier A','contact_kind'=>'vendor'])],
+            'tax_rules' => [$lrec('iss','master_data','librefinance.neutral.tax_rule.v1',['code'=>'ISS-SP','label'=>'Synthetic ISS',
+                'country'=>'BR','tax_kind'=>'sales','rate_bps'=>1000,'inclusive'=>false,'valid_from'=>'2020-01-01','source_ref'=>'evidence-1'])],
+            'bills' => [$bill('A','bill-1','BRL',2,['total'=>'11000','subtotal'=>'10000','tax'=>'1000','paid'=>'4000'])],
+            'bill_lines' => [$line('A','line-1','bill-1','2','4000','500','BRL',2,true),
+                $line('A','line-2','bill-1','1','2500','0','BRL',2,true)],
+        ],
+        'B' => [
+            'contacts' => [$lrec('sup','master_data','librefinance.neutral.contact.v1',['name'=>'Supplier B','contact_kind'=>'vendor'])],
+            'bills' => [$bill('B','bill-k','KWD',3,['total'=>'2500','subtotal'=>'2500','tax'=>'0','paid'=>'0'])],
+            'bill_lines' => [$line('B','line-k','bill-k','2','1250','0','KWD',3,false)],
+        ],
+    ];
+    if ($mutate !== null) $mutate($source);
+    return $source;
+};
+$layoutBundle = function (array $source, int $per = 250, ?array $drop = null): array {
+    $man = ['format'=>BundleValidator::FORMAT,'source'=>['system'=>'synthetic','instanceId'=>'layout-example','version'=>'1'],
+        'snapshotId'=>'s1','cutoff'=>'2025-02-01T00:00:00Z','workspaces'=>[],'chunks'=>[],'artifacts'=>[]];
+    $c = [];
+    foreach ($source as $w => $byResource) {
+        $declared = [];
+        foreach ($byResource as $name => $rows) {
+            $declared[] = ['resource'=>$name,'status'=>'complete','count'=>count($rows)];
+            foreach (array_chunk($rows, $per) as $part) {
+                $id = 'k-' . count($c);
+                $bytes = encode(['format'=>BundleValidator::CHUNK_FORMAT,'id'=>$id,'workspaceId'=>$w,'resource'=>$name,'records'=>$part]);
+                $man['chunks'][] = ['id'=>$id,'workspaceId'=>$w,'resource'=>$name,'count'=>count($part),
+                    'bytes'=>strlen($bytes),'sha256'=>hash('sha256',$bytes)];
+                if ($drop === null || $drop !== [$w, $name]) $c[$id] = $bytes;
+                else $c[$id] = null;
+            }
+        }
+        $man['workspaces'][] = ['id'=>$w,'resources'=>$declared];
+    }
+    return [encode($man), array_filter($c, fn($v) => $v !== null)];
+};
+$layoutRun = function (array $source, int $per = 250, ?array $drop = null) use ($layoutBundle, $validator, $layoutOption): array {
+    [$mb, $cb] = $layoutBundle($source, $per, $drop);
+    return $validator->inspect($mb, $cb, [], null, null, $layoutOption);
+};
+$litem = function (array $r, string $key): array {
+    foreach ($r['records']['items'] as $i) if ($i['key'] === $key) return $i;
+    throw new RuntimeException('FAILED: missing ' . $key);
+};
+$good = $layoutRun($layoutSource());
+check('multi-company catalog and bills all qualify, no apply authority', $good['status']==='complete'
+    && $good['records']['total']===8 && $good['records']['qualifiedRecords']===8
+    && !$good['records']['applyAuthorized'] && !$good['records']['sourceAttested']);
+$billMoney = array_column($litem($good,'A/bills/bill-1')['values']['money'], 'minor', 'role');
+check('exact independently calculated bill money', $billMoney === ['paid'=>'4000','subtotal'=>'10000','tax'=>'1000','total'=>'11000']
+    && 7500 + 2500 === 10000 && 10000 + 1000 === 11000);
+check('same company-local IDs and KWD scale 3 stay separate', $litem($good,'B/bills/bill-k')['values']['money'][0]['scale'] === 3
+    && $litem($good,'A/contacts/sup')['values']['name'] === 'Supplier A'
+    && $litem($good,'B/contacts/sup')['values']['name'] === 'Supplier B');
+[$lm1, $lc1] = $layoutBundle($layoutSource());
+$plain = $validator->inspect($lm1, $lc1);
+$optioned = $validator->inspect($lm1, $lc1, [], null, null, $layoutOption);
+unset($optioned['records']);
+check('default inspect response is unchanged by the opt-in option', !isset($plain['records']) && $plain === $optioned);
+$split = $layoutRun($layoutSource(), 1);
+check('equivalent repartition gives identical records and hashes', $split['records'] === $good['records']
+    && $split['recordIndex'] === $good['recordIndex']);
+$gaps = $layoutRun($layoutSource(function (&$s) {
+    unset($s['A']['bill_lines'][0]['fields']->quantity, $s['A']['bill_lines'][1]['fields']->tax_evidence,
+        $s['A']['bills'][0]['fields']->status);
+    $s['A']['bills'][0]['money'] = array_values(array_filter($s['A']['bills'][0]['money'], fn($m) => $m['role'] !== 'paid'));
+}));
+check('missing quantity, tax, status and payment evidence is unqualified, never inferred',
+    $litem($gaps,'A/bill_lines/line-1')['reasons'] === ['field_missing:quantity']
+    && $litem($gaps,'A/bill_lines/line-2')['reasons'] === ['field_missing:tax_evidence']
+    && $litem($gaps,'A/bills/bill-1')['reasons'] === ['field_missing:status','line_unqualified','money_missing:paid']
+    && $gaps['status'] === 'complete');
+$wrong = $layoutRun($layoutSource(function (&$s) use ($lm, $lref) {
+    $s['A']['bill_lines'][0]['money'] = [$lm('unit_price','4000','USD'), $lm('discount','500','USD')];
+    $s['A']['bills'][0]['references'] = [$lref('A','tax_rules','iss','supplier')];
+}));
+check('wrong currency and wrong reference are unqualified',
+    $litem($wrong,'A/bill_lines/line-1')['reasons'] === ['currency_mismatch_parent']
+    && $litem($wrong,'A/bills/bill-1')['reasons'] === ['line_unqualified','reference_invalid:supplier']);
+$missingLines = $layoutRun($layoutSource(), 1, ['A','bill_lines']);
+check('missing chunks are reported by collection, independent of partition',
+    $missingLines['status'] === 'incomplete' && $litem($missingLines,'A/bills/bill-1')['reasons'] === ['lines_unavailable']
+    && $missingLines['records']['diagnostics']['unavailableCollections']
+        === [['workspaceId'=>'A','resource'=>'bill_lines','status'=>'chunks_missing']]
+    && $missingLines['records'] === $layoutRun($layoutSource(), 250, ['A','bill_lines'])['records']);
+$legacy = $layoutRun($layoutSource(function (&$s) {
+    unset($s['A']['contacts'][0]['fields']->layout);
+    $s['B']['invoices'] = [['id'=>'inv','version'=>'1','kind'=>'commercial_document','state'=>'active','createdAt'=>null,
+        'updatedAt'=>null,'money'=>[],'references'=>[],'artifacts'=>[],'fields'=>(object)['note'=>'synthetic']]];
+}));
+check('legacy and unsupported-layout records stay valid transport but unqualified', $legacy['status'] === 'complete'
+    && $litem($legacy,'A/contacts/sup')['reasons'] === ['layout_missing']
+    && $litem($legacy,'B/invoices/inv')['reasons'] === ['layout_unsupported_resource']
+    && $legacy['records']['diagnostics']['unsupportedLayouts'] === [['workspaceId'=>'B','resource'=>'invoices','records'=>1]]);
+[$cm, $cc] = $layoutBundle($layoutSource());
+$cc['k-0'] = str_replace('Supplier A', 'Supplier X', $cc['k-0']);
+reject('corrupt chunk keeps the existing integrity error with the option', 'interchange_content_integrity',
+    fn() => $validator->inspect($cm, $cc, [], null, null, $layoutOption));
+reject('record option is bounded', 'invalid_interchange_records_option',
+    fn() => $validator->inspect($lm1, $lc1, [], null, null, ['limit' => 101]));
 // Vendor-specific conversion coverage lives in the optional adapter app's own tests.
 echo "ALL CHECKS PASSED: $checks\n";
