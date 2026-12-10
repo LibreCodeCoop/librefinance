@@ -230,20 +230,39 @@ for ($i = 0; $i < 55; ++$i) {
 // counts: accounts (count and max id) and the posting count of the three
 // ledger accounts. Journal and posting rows are covered by those counts.
 $probe = static function () use ($t, $a, $app, $base, $cash, $income, $expense): array {
-    $chartNow = $t->request($a, 'GET', $base . '/accounts')['body']['accounts'] ?? [];
+    $failed = [];
+    $accountsRead = $t->request($a, 'GET', $base . '/accounts');
+    $chartNow = $accountsRead['body']['accounts'] ?? null;
+    if ($accountsRead['code'] !== 200 || !is_array($chartNow) || $chartNow === []) {
+        $failed[] = 'accounts';
+        $chartNow = [];
+    }
     $rows = [];
     foreach ([$cash, $income, $expense] as $id) {
-        $rows[$id] = $t->requestModule($a, $app, 'GET', $base . '/general-ledger?accountId=' . $id
-            . '&from=2000-01-01&through=2099-12-31')['body']['rowCount'] ?? null;
+        $read = $t->requestModule($a, $app, 'GET', $base . '/general-ledger?accountId=' . $id
+            . '&from=2000-01-01&through=2099-12-31');
+        $count = $read['body']['rowCount'] ?? null;
+        if ($read['code'] !== 200 || !is_int($count) || $count <= 0) {
+            $failed[] = 'general-ledger ' . $id;
+            $count = null;
+        }
+        $rows[$id] = $count;
     }
     // Journals (and their embedded postings, when listed) are read through the
     // public journal list: row count and max id must also stay unchanged.
-    $journalsNow = $t->request($a, 'GET', $base . '/journals')['body']['journals'] ?? [];
+    $journalsRead = $t->request($a, 'GET', $base . '/journals');
+    $journalsNow = $journalsRead['body']['journals'] ?? null;
+    if ($journalsRead['code'] !== 200 || !is_array($journalsNow) || $journalsNow === []) {
+        $failed[] = 'journals';
+        $journalsNow = [];
+    }
     $journalIds = array_map('intval', array_column($journalsNow, 'id'));
-    return ['accounts' => count($chartNow), 'maxAccountId' => max(array_column($chartNow, 'id')), 'postings' => $rows,
+    return ['failed' => $failed, 'accounts' => count($chartNow),
+        'maxAccountId' => $chartNow === [] ? 0 : max(array_map('intval', array_column($chartNow, 'id'))), 'postings' => $rows,
         'journals' => count($journalsNow), 'maxJournalId' => $journalIds === [] ? 0 : max($journalIds),
         'embeddedPostings' => array_sum(array_map(static fn(array $j): int => count($j['postings'] ?? []), $journalsNow))];
 };
+$writesBefore = $probe();
 $writesBefore = $probe();
 $snapshotBefore = $t->checkModule('general ledger snapshot before controls', $a, $app, 'GET', $reportPath, null, 200)['snapshot'];
 $trialBefore = $t->checkModule('trial balance before controls', $a, $app, 'GET',
@@ -290,7 +309,8 @@ $t->checkModule('general ledger snapshot is unchanged by controls', $a, $app, 'G
 $t->checkModule('trial balance is unchanged by controls', $a, $app, 'GET',
     $base . '/trial-balance?through=2099-12-31', null, 200, static fn(array $v): bool => $v === $trialBefore);
 $t->record('controls reads left account and posting counts and max account id unchanged',
-    $probe() === $writesBefore, json_encode($writesBefore));
+    $writesBefore['failed'] === [] && $writesBefore['accounts'] > 55 && $writesBefore['journals'] > 0
+    && $probe() === $writesBefore, json_encode($writesBefore));
 $t->checkModule('continuation cannot change the cutoff date', $a, $app, 'GET',
     $ctl('2099-12-30') . '&continuation=' . $first['nextContinuation'], null, 422);
 $t->checkModule('outside user cannot read ledger controls', $b, $app, 'GET', $ctl('2099-12-31'), null, 404);
@@ -325,26 +345,11 @@ $t->checkModule('member without reports.read is denied a continuation with 403',
 $t->checkModule('outside user still gets 404 for the foreign workspace controls', $b, $app, 'GET',
     $ctl('2099-12-31'), null, 404);
 
-// LedgerQueryBudget: each workspace has 2 admission slots of 60 starts per minute.
-// A dedicated synthetic workspace is read until the budget is exhausted, so no
-// other workspace in this file is starved. Kept last on purpose.
-$busySpace = $t->check('create dedicated workspace for the ledger budget', $a, 'POST', '/spaces',
-    ['name' => 'Synthetic ledger budget ' . $tag, 'kind' => 'organization', 'currency' => 'BRL'], 201);
-$busyPath = '/spaces/' . $busySpace['id'] . '/ledger-controls?effectiveOn=2026-12-31';
-$admitted = 0;
-$busy = null;
-for ($i = 0; $i < 400; ++$i) {
-    $r = $t->requestModule($a, $app, 'GET', $busyPath);
-    if ($r['code'] === 200) {
-        ++$admitted;
-        continue;
-    }
-    $busy = $r;
-    break;
-}
-$t->record('ledger controls read over the workspace budget is refused with 429 ledger_report_busy',
-    $busy !== null && $busy['code'] === 429 && ($busy['body']['error'] ?? null) === 'ledger_report_busy' && $admitted >= 60,
-    $admitted . ' admitted reads, then HTTP ' . ($busy['code'] ?? 'none'));
-$t->checkModule('another workspace is not starved by the exhausted budget', $a, $app, 'GET',
+// LedgerQueryBudget exhaustion (429 ledger_report_busy) is not asserted over HTTP
+// here: reaching 120 starts in one aligned minute depends on runner speed, so such
+// a check would pass or fail on latency rather than on budget behaviour. The
+// deterministic proof (held admission locks and seeded counters on a real database
+// handle) lives in tests/ci/check-ledger-budget.php. Kept last on purpose.
+$t->checkModule('ledger controls reads of this workspace are still admitted by the budget', $a, $app, 'GET',
     $ctl('2099-12-31'), null, 200);
 $t->finish();
