@@ -350,6 +350,48 @@ $feed = static function (): iterable {
 $expectUnchanged('an unexpected provider failure is a generic code', 'sync_provider_failed');
 $t->record('the failure status keeps no provider text',
     !str_contains(json_encode($svc->status($spId, $cid2), JSON_THROW_ON_ERROR), 'secret provider text'), 'safe');
+
+// Closed provider failure codes: each is surfaced, never advances the checkpoint, releases the lease,
+// maps to a stable HTTP status and the same window then succeeds once the provider recovers.
+$controller = new \OCA\LibreFinance\Controller\BankingController('librefinance',
+    \OC::$server->get(\OCP\IRequest::class), \OC::$server->get(\OCA\LibreFinance\Domain\Banking\BankingService::class),
+    $conns, $registry, \OC::$server->get(\OCA\LibreFinance\PublicAPI\BankTransferApi::class), $svc, $sync);
+$providerStatus = ['sync_rate_limited' => 429, 'sync_access_rejected' => 422, 'sync_provider_unavailable' => 503,
+    'sync_binding_mismatch' => 422, 'sync_review_required' => 422, 'sync_reader_unavailable' => 503];
+$firstRecovery = true;
+foreach ($providerStatus as $providerCode => $httpStatus) {
+    $feed = static function () use ($providerCode): iterable {
+        throw new \DomainException($providerCode);
+    };
+    $windowBefore = $svc->status($spId, $cid2)['windowEnd'];
+    $expectUnchanged('the provider code ' . $providerCode . ' is surfaced', $providerCode);
+    $response = $controller->runSync($spId, $cid2);
+    $t->record($providerCode . ' maps to HTTP ' . $httpStatus . ' with only the stable code',
+        $response->getStatus() === $httpStatus && $response->getData() === ['error' => $providerCode], 'http', $response->getData());
+    // A fixed entry identity: the window (and so the batch key) is the same on every iteration, so
+    // the first recovery stages it and later recoveries are idempotent replays of the same batch.
+    $feed = [$entry('rec-window', $w2e + $day, 100, 'Recovered window')];
+    $recovered = $sync->run($spId, $cid2);
+    $after = $svc->status($spId, $cid2);
+    $t->record($providerCode . ': the same window succeeds after recovery and is not treated as empty',
+        $recovered['status'] === 'completed' && $recovered['windowStart'] === $windowBefore
+        && $recovered['entries'] === 1 && $recovered['created'] === ($firstRecovery ? 1 : 0)
+        && $recovered['skipped'] === ($firstRecovery ? 0 : 1)
+        && $after['lastStatus'] === 'ok' && $after['leased'] === false,
+        'recovery', $recovered);
+    $firstRecovery = false;
+    $rewind = $db->getQueryBuilder();
+    $rewind->update('lfb_sync_checkpoints')->set('window_end', $rewind->createNamedParameter($windowBefore, $ids))
+        ->where($rewind->expr()->eq('connection_id', $rewind->createNamedParameter($cid2, $ids)))->executeStatement();
+}
+foreach (['sync_unknown_code', 'space_not_found', 'bank_import_conflict', 'Rate limited at https://bank.example/x?token=secret', str_repeat('sync_a', 30)] as $bad) {
+    $feed = static function () use ($bad): iterable {
+        throw new \DomainException($bad);
+    };
+    $expectUnchanged('a non-allowlisted provider code collapses to the generic failure', 'sync_provider_failed');
+    $t->record('the unlisted provider text is never stored',
+        !str_contains(json_encode($svc->status($spId, $cid2), JSON_THROW_ON_ERROR), 'bank.example'), 'no text');
+}
 $feed = [];
 $stubAfterFailures = $svc->status($spId, $cid2)['revision'];
 

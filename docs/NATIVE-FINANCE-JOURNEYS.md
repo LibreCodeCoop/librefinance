@@ -21,6 +21,15 @@ Workspace changes re-resolve the current context. This does not enable a new
 currency, change the server's write restrictions, change tax rates or quantities,
 or change the separate optional NFS-e contract.
 
+### Bank synchronization failures
+
+In the native bank view, a failed synchronization shows a stable translated
+message for each closed provider code (rate limited, access rejected, provider
+unavailable, account mismatch, review required, reader unavailable) and always
+states that nothing was marked as synchronized. Unknown provider failures show
+the generic provider-failed message; no provider text, URL or payload is shown.
+Trying again re-runs the same window.
+
 ### NFS-e: issuer profile and offline readiness
 
 In **Brazilian NFS-e**, a panel below the drafts selects an active BR company with a

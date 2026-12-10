@@ -16110,7 +16110,27 @@
                         }
                     },
                     "422": {
-                        "description": "Incomplete, over-limit or invalid provider result (checkpoint not advanced)",
+                        "description": "Incomplete, over-limit or invalid provider result, rejected access, binding mismatch or review required (checkpoint not advanced)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "Provider rate limited (checkpoint not advanced; the window is not empty)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "503": {
+                        "description": "Provider or statement reader temporarily unavailable (checkpoint not advanced)",
                         "content": {
                             "application/json": {
                                 "schema": {
