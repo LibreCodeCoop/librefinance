@@ -68,6 +68,24 @@ export async function financeApi(app, spaceId, route, method = 'GET', data) {
   return requestFinancialWorkspace(spaceId, generateUrl(base), method, data)
 }
 
+function nfseProfileRoute(path, companyId, cnpj) {
+  const company = Number(companyId)
+  if (!Number.isSafeInteger(company) || company < 1 || !/^[0-9]{14}$/.test(String(cnpj))) {
+    throw new Error(invalidRequestMessage())
+  }
+  return '/companies/' + company + path + '?issuerCnpj=' + String(cnpj)
+}
+
+/** Read-only versioned issuer profile of one company (optional NFS-e module). */
+export function nfseIssuerProfile(spaceId, companyId, cnpj) {
+  return financeApi('librefinance_nfse', spaceId, nfseProfileRoute('/issuer-profile', companyId, cnpj))
+}
+
+/** Read-only OFFLINE readiness of one company; no fiscal network call is made. */
+export function nfseIssuerReadiness(spaceId, companyId, cnpj) {
+  return financeApi('librefinance_nfse', spaceId, nfseProfileRoute('/issuer-readiness', companyId, cnpj))
+}
+
 const bankModule = 'librefinance_banking'
 
 /** Bank provider connections of the workspace (secret references only, never credentials). */

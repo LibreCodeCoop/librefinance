@@ -18,7 +18,7 @@ use OCP\Migration\SimpleMigrationStep;
  * credential, no provider payload and no lease holder. Existing checkpoint rows
  * are neither read nor rewritten; their new columns stay NULL.
  */
-final class Version003600Date20261210000907 extends SimpleMigrationStep {
+final class Version003600Date20261210010830 extends SimpleMigrationStep {
     public function changeSchema(IOutput $output, Closure $schemaClosure, array $options): ?ISchemaWrapper {
         $schema = $schemaClosure();
         if (!$schema->hasTable('lfb_sync_checkpoints')) {

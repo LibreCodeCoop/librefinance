@@ -281,6 +281,39 @@ future version without installing an app, so the incompatible case there also
 has an unavailable app; the version-only rule is covered by the unit test and
 by the `isCompatible()` filter in discovery.
 
+### Paired NFS-e issuer-profile contract (read-only consumer)
+
+The Brazilian NFS-e view (`src/views/NfseView.vue`, through `financeApi` in
+`src/services/api.js`) consumes two read-only routes of the optional
+`librefinance_nfse` app. The external module is explanatory evidence only: the
+core does not require it, does not copy its services and never reads its source.
+
+| Item | Contract |
+| --- | --- |
+| Routes | `GET /apps/librefinance_nfse/api/spaces/{spaceId}/companies/{companyId}/issuer-profile?issuerCnpj=` and `.../issuer-readiness?issuerCnpj=` |
+| Query | `issuerCnpj`: exactly 14 digits of the selected active BR company. The helpers `nfseIssuerProfile` and `nfseIssuerReadiness` refuse any other company ID or CNPJ locally. |
+| Profile body | `{profile, emissionAvailable: false}`; `profile` is `null` or an append-only revision with `schemaVersion` (2 in the candidate) and `revision` integers. |
+| Safe-field allowlist | `companyId, revision, schemaVersion, issuerCnpj, municipalityCode, serviceCode, municipalRegistration, simplesOption, simplesApuration, specialRegime, issqnTaxation, credentialRef, createdAt`. Any other key discards the response. |
+| Credential reference | A non-secret label `nc-secret:<spaceId>:<companyId>:<id>`; a value of another shape discards the response. No secret is shown or requested. |
+| Readiness body | `companyId, revision, profileComplete, codes, emissionBlockers, eligibleToEmit: false, officialSchemaVerified: false, authorizationStatus: null, emissionAvailable: false`. |
+| Readiness codes | `issuer_profile_missing`, `invalid_cnpj`, `invalid_municipality_code`, `invalid_service_code`, `invalid_municipal_registration`, `simples_option_missing`, `invalid_simples_option`, `simples_apuration_missing`, `invalid_simples_apuration`, `special_regime_missing`, `invalid_special_regime`, `issqn_taxation_missing`, `invalid_issqn_taxation`, `issqn_details_unsupported`, `special_regime_requires_none`, `credential_reference_missing`, `invalid_credential_reference`, `credential_scope_mismatch`, `company_not_found`, `issuer_company_mismatch`. Blockers: `credential_binding_unresolved`, `official_schema_unverified`, `municipality_catalog_unverified`, `service_catalog_unverified`. Unknown safe codes are shown raw. |
+| Minimum paired module | 0.3.0 (candidate; not yet released or integrated). |
+
+Fail-closed matrix (previously shown data is always cleared): 401 sign-in
+required; 403 denied or module disabled; 404 company or module not found, or an
+older module without these routes; 422 `issuer_company_mismatch` or invalid
+input; 501 unsupported; network error; and any response that is not the exact
+shape above, whose `companyId`/`issuerCnpj` differ from the selection, or whose
+`revision` differs between profile and readiness. A missing special regime is
+shown as "Not informed", never as code 0, and no regime is inferred. A response
+that arrives after the company or workspace changed, or after unmount, is dropped.
+Profile failures never set the draft banner and never block draft listing or creation.
+
+Readiness is offline and local only: it never issues, signs, calls a fiscal
+service or states an authorization. Installed paired qualification against the exact
+final module and core revisions is owned by the coordinator and is not yet claimed
+as passed.
+
 ### Optional-app qualification and handoff
 
 Delivered, as test source (execution is done by CI, not claimed here):

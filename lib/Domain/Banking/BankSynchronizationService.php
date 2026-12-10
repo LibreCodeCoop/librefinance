@@ -118,6 +118,7 @@ final class BankSynchronizationService {
         $holder ??= 'sync:' . bin2hex(random_bytes(8));
         $lease = $this->checkpoints->acquire($spaceId, $connectionId, $holder, self::LEASE_TTL);
         $fence = (int)$lease['fence'];
+        $committed = false;
         try {
             $now = $this->clock->getTime();
             $stored = $this->checkpoints->resumePoint($spaceId, $connectionId);
@@ -163,18 +164,27 @@ final class BankSynchronizationService {
             $this->checkpoints->renew($spaceId, $connectionId, $holder, $fence, self::LEASE_TTL);
             $this->checkpoints->complete($spaceId, $connectionId, $holder, $fence,
                 $plan['start'], $plan['end'], true, $staged['created']);
+            $committed = true;
             return ['status' => 'completed', 'windowStart' => $plan['start'], 'windowEnd' => $plan['end'],
                 'entries' => $staged['entries'], 'created' => $staged['created'],
                 'skipped' => $staged['skipped'], 'hasMore' => $plan['hasMore']];
         } catch (\Throwable $e) {
+            if ($committed) {
+                throw $e;
+            }
             $code = self::failureCode($e);
-            $this->checkpoints->recordFailure($spaceId, $connectionId, $holder, $fence, $code);
+            try {
+                $this->checkpoints->recordFailure($spaceId, $connectionId, $holder, $fence, $code);
+            } catch (\Throwable) {
+                // Status is best effort: the original failure code must surface.
+            }
             throw $e instanceof DomainException && $e->getMessage() === $code ? $e : new DomainException($code, previous: $e);
         } finally {
             try {
                 $this->checkpoints->release($spaceId, $connectionId, $holder, $fence);
-            } catch (DomainException) {
-                // Expired, taken over or deactivated: the lease expires on its own.
+            } catch (\Throwable) {
+                // Expired, taken over, deactivated or a storage error: the lease
+                // expires on its own and must not replace the run outcome.
             }
         }
     }

@@ -621,16 +621,22 @@ async function loadSyncStatuses() {
   }
   if (token===connectionGeneration) syncStatuses.value=next
 }
+const syncHasMore=ref({})
 async function synchronizeConnection(connection) {
   if (connectionBusy.value || !canManageConnections.value) return
   connectionBusy.value=true
   connectionError.value=''
   try {
-    await runBankSync(activeId.value,connection.id)
-    success.value=t('librefinance', 'Synchronization finished. Pending entries still need your review.')
+    const result=await runBankSync(activeId.value,connection.id)
+    const more=Boolean(result?.hasMore ?? result?.data?.hasMore)
+    syncHasMore.value={...syncHasMore.value,[connection.id]:more}
+    success.value=more
+      ? t('librefinance', 'Synchronization window finished. More history remains; continue to fetch it. Pending entries still need your review.')
+      : t('librefinance', 'Synchronization finished. Pending entries still need your review.')
   }catch(e){connectionError.value=financeError(e)}
   finally{connectionBusy.value=false}
   await loadSyncStatuses()
+  await load()
 }
 watch(connections,()=>{loadSyncStatuses()})
 watch(activeId,()=>{connectionProvider.value='';connectionAccount.value=0;loadConnections()})
@@ -912,14 +918,15 @@ onBeforeUnmount(() => { ++generation; ++formatPolicySequence })
             <td>{{ connection.providerId }}</td>
             <td>{{ bankName(connection.bankAccountId) }} · {{ connection.currency }}</td>
             <td><span class="lf-state" :data-status="connection.status">{{ connectionStatusLabel(connection.status) }}</span>
-              <div class="lf-muted" :data-sync-status="connection.id">{{ syncSummary(connection.id) }}</div></td>
+              <div class="lf-muted" :data-sync-status="connection.id">{{ syncSummary(connection.id) }}</div>
+              <div v-if="syncHasMore[connection.id]" class="lf-muted" :data-sync-more="connection.id">{{ t('librefinance', 'More history remains to be synchronized.') }}</div></td>
             <td>{{ connection.updatedBy }}</td>
             <td v-if="canManageConnections">
               <NcButton v-if="connection.status==='active'" variant="tertiary" :disabled="connectionBusy"
                 @click="changeConnection(connection,'pause')">{{ t('librefinance', 'Pause') }}</NcButton>
               <NcButton v-if="connection.status==='active'" variant="tertiary" :disabled="connectionBusy"
                 :data-sync-run="connection.id"
-                @click="synchronizeConnection(connection)">{{ t('librefinance', 'Synchronize') }}</NcButton>
+                @click="synchronizeConnection(connection)">{{ syncHasMore[connection.id] ? t('librefinance', 'Continue synchronization') : t('librefinance', 'Synchronize') }}</NcButton>
               <NcButton v-if="connection.status==='paused'" variant="tertiary" :disabled="connectionBusy"
                 @click="changeConnection(connection,'resume')">{{ t('librefinance', 'Resume') }}</NcButton>
               <NcButton v-if="connection.status!=='revoked'" variant="tertiary" :disabled="connectionBusy"
