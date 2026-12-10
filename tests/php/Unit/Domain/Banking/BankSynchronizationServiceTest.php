@@ -8,6 +8,7 @@ namespace OCA\LibreFinance\Tests\Unit\Domain\Banking;
 use DomainException;
 use OCA\LibreFinance\Domain\Banking\BankSynchronizationService;
 use OCA\LibreFinance\Domain\Banking\BankSyncCheckpointService;
+use OCA\LibreFinance\Domain\Banking\Providers\BankStatementEntry;
 use PHPUnit\Framework\TestCase;
 
 final class BankSynchronizationServiceTest extends TestCase {
@@ -84,6 +85,21 @@ final class BankSynchronizationServiceTest extends TestCase {
     public function testEntryLimitMatchesTheIngestionBatchLimit(): void {
         $this->assertSame(100, BankSynchronizationService::MAX_ENTRIES);
         $this->assertLessThan(BankSyncCheckpointService::MAX_TTL, BankSynchronizationService::LEASE_TTL + 1);
+    }
+
+    public function testPaddedDescriptionIsTrimmedBeforeStaging(): void {
+        $padded = new BankStatementEntry('e1', '2026-12-01', 100, "  Card purchase \n");
+        $clean = BankSynchronizationService::normalize($padded);
+        $this->assertSame('Card purchase', $clean->description);
+        $this->assertSame('e1', $clean->externalId);
+        $this->assertSame('2026-12-01', $clean->date);
+        $this->assertSame(100, $clean->amountMinor);
+        $this->assertEquals($clean, BankSynchronizationService::normalize($padded));
+    }
+
+    public function testTrimmedDescriptionIsLeftUnchanged(): void {
+        $entry = new BankStatementEntry('e2', '2026-12-01', -5, 'Card purchase');
+        $this->assertSame($entry, BankSynchronizationService::normalize($entry));
     }
 
     public function testFailureCodes(): void {

@@ -180,6 +180,18 @@ final class BankSynchronizationService {
     }
 
     /**
+     * Staging requires a trimmed description; identity, date and amount are
+     * kept exactly. Already-trimmed entries are returned unchanged.
+     */
+    public static function normalize(BankStatementEntry $entry): BankStatementEntry {
+        $description = trim($entry->description);
+        if ($description === $entry->description) {
+            return $entry;
+        }
+        return new BankStatementEntry($entry->externalId, $entry->date, $entry->amountMinor, $description);
+    }
+
+    /**
      * Read at most MAX_ENTRIES entries; anything unreadable, foreign to the
      * window or over the limit means the result is not trustworthy.
      *
@@ -198,7 +210,7 @@ final class BankSynchronizationService {
             if (!self::entryInWindow($entry->date, $start, $end)) {
                 throw new DomainException('sync_result_out_of_window');
             }
-            $entries[] = $entry;
+            $entries[] = self::normalize($entry);
         }
         // Canonical order: a retry returning the same entries in another order
         // is an idempotent replay, while changed content still conflicts.
