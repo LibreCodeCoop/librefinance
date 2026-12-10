@@ -198,7 +198,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       ['connectionId', 'windowStart', 'windowEnd', 'revision', 'fence', 'leased', 'leaseExpiresAt', 'lastStatus',
         'lastFailureCode', 'lastAttemptAt', 'lastSuccessAt', 'stagedCount'],
       [['spaceId', true], ['connectionId', true]], null],
-    'librefinance.banking.runsync': ['200', ['401', '403', '404', '409', '422'],
+    'librefinance.banking.runsync': ['200', ['401', '403', '404', '409', '422', '429', '503'],
       ['status', 'windowStart', 'windowEnd', 'entries', 'created', 'skipped', 'hasMore'],
       [['spaceId', true], ['connectionId', true]], null],
     'librefinance.banking.index': ['200', ['401', '403', '404', '422'], ['transactions', 'sources', 'nextAfterId'],
