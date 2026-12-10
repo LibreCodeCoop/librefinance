@@ -7576,6 +7576,119 @@
                     }
                 }
             },
+            "MigrationControl": {
+                "type": "object",
+                "required": [
+                    "name",
+                    "minor"
+                ],
+                "properties": {
+                    "name": {
+                        "type": "string"
+                    },
+                    "minor": {
+                        "type": "string"
+                    }
+                }
+            },
+            "MigrationControlDiagnostic": {
+                "type": "object",
+                "required": [
+                    "code",
+                    "control",
+                    "currency",
+                    "scale",
+                    "reason",
+                    "count",
+                    "obligationIds"
+                ],
+                "properties": {
+                    "code": {
+                        "type": "string"
+                    },
+                    "control": {
+                        "type": "string"
+                    },
+                    "currency": {
+                        "type": "string"
+                    },
+                    "scale": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "reason": {
+                        "type": "string"
+                    },
+                    "count": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "obligationIds": {
+                        "type": "array",
+                        "items": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    }
+                }
+            },
+            "MigrationControlScope": {
+                "type": "object",
+                "required": [
+                    "workspaceId",
+                    "currency",
+                    "scale",
+                    "controls"
+                ],
+                "properties": {
+                    "workspaceId": {
+                        "type": "string"
+                    },
+                    "currency": {
+                        "type": "string"
+                    },
+                    "scale": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "controls": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/MigrationControl"
+                        }
+                    }
+                }
+            },
+            "MigrationControlTotals": {
+                "type": "object",
+                "required": [
+                    "cutoff",
+                    "scopes",
+                    "diagnostics",
+                    "diagnosticsTruncated"
+                ],
+                "properties": {
+                    "cutoff": {
+                        "type": "string"
+                    },
+                    "scopes": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/MigrationControlScope"
+                        }
+                    },
+                    "diagnostics": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/MigrationControlDiagnostic"
+                        }
+                    },
+                    "diagnosticsTruncated": {
+                        "type": "boolean"
+                    }
+                }
+            },
             "Module": {
                 "type": "object",
                 "required": [
@@ -34279,6 +34392,132 @@
                     },
                     "422": {
                         "description": "Invalid date, direction, currency, cursor or limit",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "Report budget exhausted, retry after the Retry-After seconds",
+                        "headers": {
+                            "Retry-After": {
+                                "schema": {
+                                    "type": "string"
+                                }
+                            }
+                        },
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Current user is not logged in",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": [
+                                        "message"
+                                    ],
+                                    "properties": {
+                                        "message": {
+                                            "type": "string"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/migration-control-totals": {
+            "get": {
+                "operationId": "report-migration-control-totals",
+                "summary": "Get read-only migration control totals of a workspace at an explicit cutoff",
+                "description": "Returns exact receivable_outstanding and payable_outstanding minor-unit strings per workspace, currency and scale, in the shape the control total comparator consumes. Directions are never netted and currencies never summed. Only settlements paid on or before the cutoff count. A control with unverified evidence (imported balances without dated settlements, incomplete history, cancellation without an effective date) is omitted and listed in the bounded diagnostics, never reported as zero.",
+                "tags": [
+                    "report"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "cutoff",
+                        "in": "query",
+                        "description": "Comparator cutoff as UTC midnight (YYYY-MM-DDT00:00:00Z); the day is inclusive",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Exact control totals and bounded unverified diagnostics",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/MigrationControlTotals"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability reports.read or obligations.read denied, or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace or module not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid cutoff or oversized scope",
                         "content": {
                             "application/json": {
                                 "schema": {

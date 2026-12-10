@@ -65,6 +65,56 @@ final class AgeingReportService {
     }
 
     /**
+     * Read-only per-currency outstanding for migration controls, built on the
+     * very same classification and settlement-through-cutoff logic as the
+     * ageing totals. Each obligation is classified once; unverified ones are
+     * never folded into a total. Diagnostics ids are the lowest identifiers.
+     *
+     * @return array<string,array{outstanding:string,verified:int,
+     *     unverified:array<string,int>,unverifiedIds:list<int>}> Keyed by currency, sorted.
+     */
+    public function controlScan(int $spaceId, string $cutoff, string $direction, int $idLimit = 20): array {
+        $scope = $this->scope($spaceId, $cutoff, $direction, 0, '', false);
+        return $this->budget->run($spaceId, function () use ($scope, $idLimit): array {
+            $currencies = [];
+            $afterId = 0;
+            $scanned = 0;
+            do {
+                $rows = $this->obligations($scope, $afterId, self::CHUNK)->executeQuery()->fetchAllAssociative();
+                $scanned += count($rows);
+                if ($scanned > self::MAX_SCAN) {
+                    throw new DomainException('ageing_scope_too_large');
+                }
+                foreach ($this->classify($scope, $rows) as $item) {
+                    $cur = $item['currency'];
+                    $currencies[$cur] ??= ['outstanding' => '0', 'verified' => 0,
+                        'unverified' => [], 'unverifiedIds' => []];
+                    if ($item['state'] === 'evidence_unavailable') {
+                        $reason = (string)$item['unavailableReason'];
+                        $currencies[$cur]['unverified'][$reason] = ($currencies[$cur]['unverified'][$reason] ?? 0) + 1;
+                        if (count($currencies[$cur]['unverifiedIds']) < $idLimit) {
+                            $currencies[$cur]['unverifiedIds'][] = (int)$item['id'];
+                        }
+                    } else {
+                        $currencies[$cur]['verified']++;
+                        $currencies[$cur]['outstanding'] = self::add(
+                            $currencies[$cur]['outstanding'], (int)$item['outstandingMinor']);
+                    }
+                }
+                if ($rows !== []) {
+                    $afterId = (int)end($rows)['id'];
+                }
+            } while (count($rows) === self::CHUNK);
+            ksort($currencies);
+            foreach ($currencies as &$entry) {
+                ksort($entry['unverified']);
+            }
+            unset($entry);
+            return $currencies;
+        });
+    }
+
+    /**
      * One scope/cutoff builder shared by totals, detail and export.
      *
      * @return array{spaceId:int,asOf:string,direction:string,partyId:int,currency:string}
