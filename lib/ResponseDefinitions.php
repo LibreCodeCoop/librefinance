@@ -109,6 +109,7 @@ namespace OCA\LibreFinance;
  *     currency: string,
  *     credentialReference: string,
  *     status: string,
+ *     autoSync: bool,
  *     version: int,
  *     createdBy: string,
  *     updatedBy: string,

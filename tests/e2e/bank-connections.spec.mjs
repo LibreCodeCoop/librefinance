@@ -19,6 +19,7 @@ test('bank connection panel creates, pauses, resumes and revokes by reference on
 
   const connections = []
   const posts = []
+  const autoSyncPosts = []
   const syncRuns = []
   let syncStatus = { connectionId: 1, windowStart: null, windowEnd: null, revision: 0, fence: 0, leased: false,
     leaseExpiresAt: null, lastStatus: null, lastFailureCode: null, lastAttemptAt: null, lastSuccessAt: null,
@@ -34,7 +35,7 @@ test('bank connection panel creates, pauses, resumes and revokes by reference on
   await page.route('**/api/spaces/' + spaceId + '/connections**', async route => {
     const request = route.request()
     const url = new URL(request.url())
-    const action = url.pathname.match(/\/connections\/(\d+)\/(pause|resume|revoke)$/)
+    const action = url.pathname.match(/\/connections\/(\d+)\/(pause|resume|revoke|auto-sync)$/)
     if (/\/connections\/\d+\/sync$/.test(url.pathname)) {
       if (request.method() === 'GET') return route.fulfill({ json: syncStatus })
       syncRuns.push(request.postDataJSON())
@@ -50,11 +51,22 @@ test('bank connection panel creates, pauses, resumes and revokes by reference on
       return route.fulfill({ json: { connections: connections.map(present), nextAfterId: null } })
     }
     const data = request.postDataJSON()
+    if (action && action[2] === 'auto-sync') {
+      // Policy opt-in is recorded apart from the lifecycle posts; the contract stand-in
+      // keeps the lifecycle version sequence of the original journey unchanged.
+      autoSyncPosts.push({ path: url.pathname, data })
+      const policyRow = connections.find(item => item.id === Number(action[1]))
+      if (data.expectedVersion !== policyRow.version) {
+        return route.fulfill({ status: 409, json: { error: 'connection_version_conflict' } })
+      }
+      policyRow.autoSync = data.enabled
+      return route.fulfill({ json: policyRow })
+    }
     posts.push({ path: url.pathname, data })
     if (!action) {
       const row = { id: connections.length + 1, spaceId, bankAccountId: data.bankAccountId,
         providerId: data.providerId, appId: 'librefinance_synthbank', currency: data.currency,
-        credentialReference: data.credentialReference, status: 'active', version: 1,
+        credentialReference: data.credentialReference, status: 'active', autoSync: false, version: 1,
         createdBy: 'admin', updatedBy: 'admin', createdAt: 1, updatedAt: 1 }
       connections.push(row)
       return route.fulfill({ status: 201, json: row })
@@ -101,6 +113,11 @@ test('bank connection panel creates, pauses, resumes and revokes by reference on
   await row.getByRole('button', { name: 'Sincronizar', exact: true }).click()
   await expect(row.locator('[data-sync-status="1"]')).toContainText('2 lançamentos pendentes')
   expect(syncRuns).toEqual([{}, {}])
+  // Opt-in of the scheduled catch-up is explicit (default off) and version guarded.
+  await row.getByRole('button', { name: 'Ativar sincronização automática', exact: true }).click()
+  await expect(row.getByRole('button', { name: 'Desativar sincronização automática', exact: true })).toBeVisible()
+  expect(autoSyncPosts).toEqual([{ path: expect.stringMatching(/\/connections\/1\/auto-sync$/),
+    data: { enabled: true, expectedVersion: 3 } }])
   await row.getByRole('button', { name: 'Revogar', exact: true }).click()
   await expect(row).toContainText('Revogado')
   expect(posts[3].data).toEqual({ expectedVersion: 3 })

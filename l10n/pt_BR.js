@@ -103,6 +103,8 @@ OC.L10N.register(
     "Synchronization window finished. More history remains; continue to fetch it. Pending entries still need your review." : "Janela de sincronização concluída. Ainda há histórico a buscar; continue para obtê-lo. Os lançamentos pendentes ainda precisam da sua revisão.",
     "More history remains to be synchronized." : "Ainda há histórico a sincronizar.",
     "Continue synchronization" : "Continuar sincronização",
+    "Enable automatic synchronization" : "Ativar sincronização automática",
+    "Disable automatic synchronization" : "Desativar sincronização automática",
     "Synchronization finished. Pending entries still need your review." : "Sincronização concluída. Os lançamentos pendentes ainda precisam da sua revisão.",
     "Another synchronization is already running. Try again later." : "Outra sincronização já está em andamento. Tente novamente mais tarde.",
     "The synchronization lease expired. Run it again." : "A reserva da sincronização expirou. Execute-a novamente.",

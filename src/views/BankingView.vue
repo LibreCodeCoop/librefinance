@@ -26,7 +26,7 @@ import StatementImportPreview from '../components/StatementImportPreview.vue'
 import { useStatementImportPreview } from '../composables/useStatementImportPreview.js'
 import ReconciliationSuggestions from '../components/ReconciliationSuggestions.vue'
 import LfDateField from '../components/LfDateField.vue'
-import { bankSyncStatus, changeBankConnection, createBankConnection, downloadDerivedOfx, financeApi, financeError,
+import { setBankConnectionAutoSync, bankSyncStatus, changeBankConnection, createBankConnection, downloadDerivedOfx, financeApi, financeError,
   listBankConnections, loadStatementBalance, runBankSync } from '../services/api.js'
 import { formatGeneralLedgerAmount } from '../generalLedger.js'
 import { formatLedgerDate } from '../date.js'
@@ -593,6 +593,19 @@ async function changeConnection(connection,action) {
   }
   finally{connectionBusy.value=false}
 }
+async function toggleAutoSync(connection) {
+  if (connectionBusy.value || !canManageConnections.value) return
+  connectionBusy.value=true
+  connectionError.value=''
+  try {
+    await setBankConnectionAutoSync(activeId.value,connection.id,!connection.autoSync,connection.version)
+    await loadConnections()
+  }catch(e){
+    connectionError.value=financeError(e)
+    await loadConnections(true)
+  }
+  finally{connectionBusy.value=false}
+}
 const syncStatuses=ref({})
 const syncFailureLabel=code=>({
   sync_lease_held:t('librefinance', 'Another synchronization is already running. Try again later.'),
@@ -927,6 +940,9 @@ onBeforeUnmount(() => { ++generation; ++formatPolicySequence })
               <NcButton v-if="connection.status==='active'" variant="tertiary" :disabled="connectionBusy"
                 :data-sync-run="connection.id"
                 @click="synchronizeConnection(connection)">{{ syncHasMore[connection.id] ? t('librefinance', 'Continue synchronization') : t('librefinance', 'Synchronize') }}</NcButton>
+              <NcButton v-if="connection.status!=='revoked'" variant="tertiary" :disabled="connectionBusy"
+                :data-auto-sync="connection.id"
+                @click="toggleAutoSync(connection)">{{ connection.autoSync ? t('librefinance', 'Disable automatic synchronization') : t('librefinance', 'Enable automatic synchronization') }}</NcButton>
               <NcButton v-if="connection.status==='paused'" variant="tertiary" :disabled="connectionBusy"
                 @click="changeConnection(connection,'resume')">{{ t('librefinance', 'Resume') }}</NcButton>
               <NcButton v-if="connection.status!=='revoked'" variant="tertiary" :disabled="connectionBusy"

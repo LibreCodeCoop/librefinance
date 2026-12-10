@@ -154,7 +154,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       [method.toUpperCase() + ' ' + path.replace(/^\/index\.php/, ''), item[method]]))
     .filter(([key]) => bankKeys.has(key)))
   const keyOf = route => route.request + ' ' + route.path
-  assert.equal(routes.length, 40) // includes bank connections (#332), sync status and trigger (#361), import-sources list and preview (#331), historical relationships (#360) and source bindings (#368)
+  assert.equal(routes.length, 41) // includes bank connections (#332), auto-sync opt-in (#372), sync status and trigger (#361), import-sources list and preview (#331), historical relationships (#360) and source bindings (#368)
   assert.deepEqual([...operations.keys()].sort(), routes.map(keyOf).sort())
   {
     const key = exportRoute.request + ' ' + exportRoute.path
@@ -184,7 +184,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     'librefinance.banking.connection': ['200', ['401', '403', '404', '422'], ['connection', 'events', 'nextEventAfterId'],
       [['spaceId', true], ['connectionId', true], ['afterEventId', false]], null],
     'librefinance.banking.createconnection': ['201', ['401', '403', '404', '409', '422'],
-      ['id', 'spaceId', 'bankAccountId', 'providerId', 'appId', 'currency', 'credentialReference', 'status', 'version',
+      ['id', 'spaceId', 'bankAccountId', 'providerId', 'appId', 'currency', 'credentialReference', 'status', 'autoSync', 'version',
         'createdBy', 'updatedBy', 'createdAt', 'updatedAt'],
       [['spaceId', true]], [['bankAccountId', true], ['providerId', true], ['currency', true], ['credentialReference', true]]],
     'librefinance.banking.pauseconnection': ['200', ['401', '403', '404', '409', '422'], ['id', 'status', 'version'],
@@ -193,6 +193,10 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       [['spaceId', true], ['connectionId', true]], [['expectedVersion', true]]],
     'librefinance.banking.revokeconnection': ['200', ['401', '403', '404', '409', '422'], ['id', 'status', 'version'],
       [['spaceId', true], ['connectionId', true]], [['expectedVersion', true]]],
+    // Scheduled catch-up opt-in (#372): version guarded, never changes the lifecycle status.
+    'librefinance.banking.setconnectionautosync': ['200', ['401', '403', '404', '409', '422'],
+      ['id', 'status', 'autoSync', 'version'],
+      [['spaceId', true], ['connectionId', true]], [['enabled', true], ['expectedVersion', true]]],
     // Bounded synchronization (#361): safe status and an explicit read-only trigger.
     'librefinance.banking.syncstatus': ['200', ['401', '403', '404', '422'],
       ['connectionId', 'windowStart', 'windowEnd', 'revision', 'fence', 'leased', 'leaseExpiresAt', 'lastStatus',
@@ -534,6 +538,11 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     for (const forbidden of ['password', 'secret', 'token', 'credentials']) {
       assert.equal(props[forbidden], undefined, 'connection create accepts raw ' + forbidden)
     }
+    const auto = ops.get('POST ' + base + 'connections/{connectionId}/auto-sync')
+    assert(auto, 'connection auto-sync route')
+    const autoBody = auto.requestBody.content['application/json'].schema
+    assert(autoBody.properties.enabled && autoBody.required.includes('enabled')
+      && autoBody.required.includes('expectedVersion'), 'connection auto-sync lacks enabled or expectedVersion')
   }
   assertConnections(operations)
   const staleConnections = new Map(operations)

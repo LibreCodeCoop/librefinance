@@ -303,7 +303,12 @@ os três artefatos. `native-pilot.mjs` exige `expectedVersion` nas ações,
 rejeita campos de credencial bruta no corpo de criação e inclui a verificação
 negativa de especificação desatualizada. Handoff público: o corpo aceita
 somente a referência `provedor/space-N/account-N`; a execução por um futuro
-worker usa um ator de serviço próprio (ver [módulos](MODULES.md)).
+worker usa um ator de serviço próprio (ver [módulos](MODULES.md)). A rota
+`setConnectionAutoSync` (#372, `POST .../connections/{connectionId}/auto-sync`,
+corpo `enabled` e `expectedVersion`) e o campo `autoSync` de
+`LibreFinanceBankConnection` também vêm só dos atributos e tipos do controlador;
+os artefatos são regenerados pelo extrator oficial e `native-pilot.mjs` exige o
+corpo da rota.
 
 Ver [MCP e IA](MCP-AI.md), [contratos HTTP](API.md) e
 [testes](TESTING.md). Uma especificação válida isoladamente não

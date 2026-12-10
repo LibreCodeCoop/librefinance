@@ -31,7 +31,7 @@ use OCP\IUserSession;
  * transport resolves the secret from the reference in a server-side vault; no
  * credential ever reaches an HTTP response or the browser.
  */
-final class BankConnectionService {
+class BankConnectionService {
     private const MODULE = 'librefinance_banking';
     private const PAGE = 50;
     private const EVENT_PAGE = 100;
@@ -178,6 +178,78 @@ final class BankConnectionService {
     /** @return array<string,mixed> */
     public function revoke(int $spaceId, int $connectionId, int $expectedVersion): array {
         return $this->transition($spaceId, $connectionId, $expectedVersion, 'revoked', ['active', 'paused']);
+    }
+
+    /**
+     * Opt-in policy of the scheduled catch-up (default disabled). Reuses the
+     * optimistic version and the audit event trail; the status never changes.
+     *
+     * @return array<string,mixed>
+     */
+    public function setAutoSync(int $spaceId, int $connectionId, bool $enabled, int $expectedVersion): array {
+        $this->finance->requireModuleCapability($spaceId, self::MODULE, 'bank.manage');
+        $uid = $this->uid();
+        if ($expectedVersion < 1) {
+            throw new DomainException('invalid_connection_version');
+        }
+        $row = $this->find($spaceId, $connectionId);
+        if ((int)$row['version'] !== $expectedVersion) {
+            throw new DomainException('connection_version_conflict');
+        }
+        if ($enabled && (string)$row['status'] === 'revoked') {
+            throw new DomainException('connection_state_conflict');
+        }
+        $now = time();
+        $this->db->beginTransaction();
+        try {
+            $q = $this->db->getQueryBuilder();
+            $q->update('lfb_connections')
+                ->set('auto_sync', $q->createNamedParameter($enabled ? 1 : 0, IQueryBuilder::PARAM_INT))
+                ->set('version', $q->createNamedParameter($expectedVersion + 1, IQueryBuilder::PARAM_INT))
+                ->set('updated_by', $q->createNamedParameter($uid))
+                ->set('updated_at', $q->createNamedParameter($now, IQueryBuilder::PARAM_INT))
+                ->where($q->expr()->eq('id', $q->createNamedParameter($connectionId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('version', $q->createNamedParameter($expectedVersion, IQueryBuilder::PARAM_INT)));
+            if ($q->executeStatement() !== 1) {
+                throw new DomainException('connection_version_conflict');
+            }
+            $status = (string)$row['status'];
+            $this->event($spaceId, $connectionId, $enabled ? 'auto_sync_on' : 'auto_sync_off',
+                $status, $status, $expectedVersion + 1, $uid, $now);
+            $this->db->commit();
+        } catch (\Throwable $e) {
+            $this->db->rollBack();
+            throw $e;
+        }
+        return $this->present($this->find($spaceId, $connectionId));
+    }
+
+    /**
+     * Internal, session-free, deterministic cross-workspace keyset scan of
+     * opted-in active connections (id ascending). Returns at most $limit
+     * (spaceId, connectionId) pairs after $afterId plus a cursor, null when the
+     * scan reached the end. Eligibility is still decided by
+     * requireExecutionContext() at run time.
+     *
+     * @return array{items:list<array{spaceId:int,connectionId:int}>,nextAfterId:?int}
+     */
+    public function scanAutoSync(int $afterId, int $limit): array {
+        if ($afterId < 0 || $limit < 1) {
+            throw new DomainException('invalid_cursor');
+        }
+        $q = $this->db->getQueryBuilder();
+        $q->select('id', 'space_id')->from('lfb_connections')
+            ->where($q->expr()->eq('auto_sync', $q->createNamedParameter(1, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('status', $q->createNamedParameter('active')))
+            ->andWhere($q->expr()->gt('id', $q->createNamedParameter($afterId, IQueryBuilder::PARAM_INT)))
+            ->orderBy('id', 'ASC')->setMaxResults($limit + 1);
+        $rows = $q->executeQuery()->fetchAllAssociative();
+        $more = count($rows) > $limit;
+        $rows = array_slice($rows, 0, $limit);
+        $items = array_map(static fn(array $r): array => ['spaceId' => (int)$r['space_id'],
+            'connectionId' => (int)$r['id']], $rows);
+        return ['items' => $items, 'nextAfterId' => $more ? (int)end($rows)['id'] : null];
     }
 
     /**
@@ -380,7 +452,8 @@ final class BankConnectionService {
             'bankAccountId' => (int)$row['bank_account_id'], 'providerId' => (string)$row['provider_id'],
             'appId' => (string)$row['app_id'], 'currency' => (string)$row['currency'],
             'credentialReference' => (string)$row['credential_reference'],
-            'status' => (string)$row['status'], 'version' => (int)$row['version'],
+            'status' => (string)$row['status'], 'autoSync' => (int)($row['auto_sync'] ?? 0) === 1,
+            'version' => (int)$row['version'],
             'createdBy' => (string)$row['created_by'], 'updatedBy' => (string)$row['updated_by'],
             'createdAt' => (int)$row['created_at'], 'updatedAt' => (int)$row['updated_at']];
     }

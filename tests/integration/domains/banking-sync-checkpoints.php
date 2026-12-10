@@ -456,4 +456,95 @@ $initRetry = $sync->run($spId, $cid3);
 $t->record('the retry after midnight reuses the original initial window start',
     $initRetry['status'] === 'completed' && $initRetry['windowStart'] === $firstStart
     && $firstStart !== $limitNow() - BankSynchronizationService::DEFAULT_HISTORY_DAYS * $day, 'initial retry', $initRetry);
+
+// ---- Scheduled catch-up job (#372): opt-in, bounded, deterministic; synthetic provider only ----
+$cfg = \OC::$server->get(\OCP\IConfig::class);
+$job = new \OCA\LibreFinance\BackgroundJob\BankSynchronizationJob($clock, $sync, $cfg,
+    \OC::$server->get(\Psr\Log\LoggerInterface::class));
+$runJob = static function () use ($job, $cfg): void {
+    $cfg->setAppValue('librefinance', \OCA\LibreFinance\BackgroundJob\BankSynchronizationJob::CURSOR_KEY, '0');
+    (new \ReflectionMethod($job, 'run'))->invoke($job, null);
+};
+$nonPending = static function (int $space) use ($db, $ids): int {
+    $q = $db->getQueryBuilder();
+    $q->select($q->func()->count('*', 'n'))->from('lfb_transactions')
+        ->where($q->expr()->eq('space_id', $q->createNamedParameter($space, $ids)))
+        ->andWhere($q->expr()->neq('status', $q->createNamedParameter('pending')));
+    return (int)$q->executeQuery()->fetchOne();
+};
+$feed = static fn($from, $through): iterable => [new BankStatementEntry(
+    'job-' . $from->getTimestamp() . '-' . $tag, $dateAt($from->getTimestamp() + $day), 700, 'Synthetic job')];
+$clock->offset += 2 * $day;
+$jobEnd0 = $svc->status($spId, $cid3)['windowEnd'];
+$jobTx0 = $txCount($spId);
+$jobNonPending0 = $nonPending($spId);
+$jobCalls0 = $stub->calls;
+
+$t->record('auto sync is disabled by default and the scan ignores the connection',
+    $conns->get($spId, $cid3)['connection']['autoSync'] === false
+    && !in_array($cid3, array_column($conns->scanAutoSync(0, 200)['items'], 'connectionId'), true), 'default off');
+$runJob();
+$t->record('a disabled connection is not synchronized by the job',
+    $svc->status($spId, $cid3)['windowEnd'] === $jobEnd0 && $txCount($spId) === $jobTx0
+    && $stub->calls === $jobCalls0, 'job disabled');
+
+$expect('a stale version cannot change the policy',
+    static fn() => $conns->setAutoSync($spId, $cid3, true, 99), 'connection_version_conflict');
+$enabled = $conns->setAutoSync($spId, $cid3, true, (int)$conn3['version']);
+$scan = $conns->scanAutoSync(0, 200);
+$optInEvents = $conns->get($spId, $cid3)['events'];
+$t->record('opt-in is versioned and audited and makes the connection scannable',
+    $enabled['autoSync'] === true && $enabled['version'] === (int)$conn3['version'] + 1
+    && in_array($cid3, array_column($scan['items'], 'connectionId'), true)
+    && $optInEvents[count($optInEvents) - 1]['action'] === 'auto_sync_on', 'opt-in', $enabled);
+$scanOne = $conns->scanAutoSync(0, 1);
+$t->record('the scan is bounded and keyset ordered',
+    count($scanOne['items']) <= 1 && ($scanOne['nextAfterId'] === null || $scanOne['nextAfterId'] > 0), 'scan');
+
+$runJob();
+$jobEnd1 = $svc->status($spId, $cid3)['windowEnd'];
+$jobTx1 = $txCount($spId);
+$t->record('the job catches up through the existing checkpoint without posting or matching',
+    $jobEnd1 > $jobEnd0 && $jobTx1 > $jobTx0 && $nonPending($spId) === $jobNonPending0
+    && $stub->calls > $jobCalls0, 'catch-up', ['end' => $jobEnd1, 'tx' => $jobTx1]);
+$runJob();
+$t->record('a repeated run is idempotent: no duplicate evidence',
+    $svc->status($spId, $cid3)['windowEnd'] === $jobEnd1 && $txCount($spId) === $jobTx1, 'repeat');
+
+// Overlap with a manual run: the held lease is skipped and nothing advances.
+$clock->offset += 2 * $day;
+$manual = $svc->acquire($spId, $cid3, 'manual-holder', 300);
+$runJob();
+$t->record('overlap with a manual run skips the connection and never advances the checkpoint',
+    $svc->status($spId, $cid3)['windowEnd'] === $jobEnd1 && $txCount($spId) === $jobTx1, 'overlap');
+$svc->release($spId, $cid3, 'manual-holder', (int)$manual['fence']);
+$runJob();
+$t->record('after the lease is released the job resumes from the durable checkpoint',
+    $svc->status($spId, $cid3)['windowEnd'] > $jobEnd1 && $txCount($spId) > $jobTx1, 'resume');
+
+// A failing provider is isolated and does not advance the checkpoint.
+$clock->offset += 2 * $day;
+$jobEnd2 = $svc->status($spId, $cid3)['windowEnd'];
+$jobTx2 = $txCount($spId);
+$feed = static function (): iterable {
+    throw new \DomainException('sync_provider_unavailable');
+};
+$runJob();
+$t->record('a failing window is isolated and the checkpoint stays put',
+    $svc->status($spId, $cid3)['windowEnd'] === $jobEnd2 && $txCount($spId) === $jobTx2
+    && $svc->status($spId, $cid3)['lastStatus'] === 'failed', 'job failure');
+
+// Paused, then disabled connections are not executed.
+$feed = static fn($from, $through): iterable => [];
+$jobCalls3 = $stub->calls;
+$pausedAuto = $conns->pause($spId, $cid3, $enabled['version']);
+$runJob();
+$t->record('a paused connection is skipped by the job',
+    $svc->status($spId, $cid3)['windowEnd'] === $jobEnd2 && $stub->calls === $jobCalls3, 'job paused');
+$resumed = $conns->resume($spId, $cid3, $pausedAuto['version']);
+$off = $conns->setAutoSync($spId, $cid3, false, $resumed['version']);
+$runJob();
+$t->record('disabling the policy stops the job and every ledger row stays pending',
+    $off['autoSync'] === false && $svc->status($spId, $cid3)['windowEnd'] === $jobEnd2
+    && $stub->calls === $jobCalls3 && $nonPending($spId) === $jobNonPending0, 'job off');
 $t->finish();

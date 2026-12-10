@@ -107,6 +107,27 @@ A future scheduled worker must follow this boundary:
   `BankSyncCheckpointService::SERVICE_ACTOR`. History survives revocation. There
   is still no scheduler, transport or payment execution.
 
+### Scheduled catch-up (#372)
+
+`BankSynchronizationJob` is a native `TimedJob` (900 s, time insensitive, no
+parallel runs), registered by migration `Version003800Date20261210145748`. It is
+**opt-in per connection**: `lfb_connections.auto_sync` defaults to 0 and is
+changed only by `POST .../connections/{id}/auto-sync` (`bank.manage`, optimistic
+`expectedVersion`, audited as `auto_sync_on`/`auto_sync_off`). The job runs with
+no user session as `BankSyncCheckpointService::SERVICE_ACTOR`, stores no
+credential and only calls `BankSynchronizationService::run()`, so eligibility
+(`requireExecutionContext`: active, enabled app, read-only, matching account and
+currency), the fenced lease, the durable checkpoint and pending-evidence staging
+are unchanged. Per execution it scans at most 10 opted-in active connections by
+ascending id across workspaces (`BankConnectionService::scanAutoSync`), runs at
+most 3 windows each, and stores the keyset cursor in the app value
+`bank_sync_scan_cursor`, wrapping at the end, so connections beyond one page are
+eventually reached. A failure or `sync_lease_held` (overlap with a manual run)
+skips that connection only and never advances its checkpoint; only codes and
+counters are logged. Nothing is posted, matched or paid. Remaining provider
+prerequisite: an installed provider app that registers a transport and resolves
+credentials server-side; without one the job finds no eligible connection.
+
 ### Bounded synchronization lifecycle (#361)
 
 `BankSynchronizationService::run(spaceId, connectionId, holder?, historyDays?)`
