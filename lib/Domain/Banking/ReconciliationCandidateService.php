@@ -43,14 +43,25 @@ final class ReconciliationCandidateService {
         $uid = $this->uid();
         $ordered = $this->normalizePairs($pairs);
         $results = [];
+        $connectionBroken = false;
         $summary = ['requested' => count($ordered), 'matched' => 0, 'alreadyMatched' => 0, 'failed' => 0];
         foreach ($ordered as [$transactionId, $journalId]) {
-            try {
-                $outcome = $this->confirmPair($spaceId, $transactionId, $journalId, $windowDays, $uid);
-            } catch (\Throwable) {
-                // An unexpected error stays isolated to this row; match() has
-                // rolled back its own transaction. A retry re-derives the state.
+            if ($connectionBroken) {
+                // No clean connection: nothing further is attempted or reported matched.
                 $outcome = 'stale';
+            } else {
+                try {
+                    $outcome = $this->confirmPair($spaceId, $transactionId, $journalId, $windowDays, $uid);
+                } catch (\Throwable) {
+                    // A COMMIT/ROLLBACK failure can leave a driver transaction open
+                    // while DBAL reports nesting level 0, so inTransaction() cannot
+                    // prove the connection is clean. Do not read state (it could show
+                    // uncommitted rows) and do not process further pairs on it: this
+                    // pair and the rest are reported stale and unchanged; a retry
+                    // re-derives the state on a fresh connection.
+                    $connectionBroken = true;
+                    $outcome = 'stale';
+                }
             }
             if ($outcome === 'matched') {
                 $summary['matched']++;

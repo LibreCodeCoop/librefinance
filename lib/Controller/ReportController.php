@@ -12,6 +12,7 @@ use DomainException;
 use OCA\LibreFinance\PublicAPI\FinanceApi;
 use OCA\LibreFinance\Domain\Reports\AgeingReportService;
 use OCA\LibreFinance\Domain\Reports\GeneralLedgerService;
+use OCA\LibreFinance\Domain\Reports\MigrationControlTotalsService;
 use OCA\LibreFinance\ResponseDefinitions;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http;
@@ -29,10 +30,12 @@ use OCP\IRequest;
  * @psalm-import-type LibreFinanceLedgerJournal from ResponseDefinitions
  * @psalm-import-type LibreFinanceAgeingSummary from ResponseDefinitions
  * @psalm-import-type LibreFinanceAgeingDetail from ResponseDefinitions
+ * @psalm-import-type LibreFinanceMigrationControlTotals from ResponseDefinitions
  */
 final class ReportController extends Controller {
     public function __construct(string $appName, IRequest $request, private FinanceApi $finance,
-        private GeneralLedgerService $generalLedger, private AgeingReportService $ageing) {
+        private GeneralLedgerService $generalLedger, private AgeingReportService $ageing,
+        private MigrationControlTotalsService $controlTotals) {
         parent::__construct($appName, $request);
     }
 
@@ -264,6 +267,34 @@ final class ReportController extends Controller {
         return $this->respond(fn() => $this->ageing->detail(
             $spaceId, $asOf, $direction, $partyId, $currency,
             $this->boundedInt($afterId, 'invalid_cursor'), $this->boundedInt($limit, 'invalid_limit'), true));
+    }
+
+    /**
+     * Get read-only migration control totals of a workspace at an explicit cutoff
+     *
+     * Returns exact receivable_outstanding and payable_outstanding minor-unit
+     * strings per workspace, currency and scale, in the shape the control total
+     * comparator consumes. Directions are never netted and currencies never
+     * summed. Only settlements paid on or before the cutoff count. A control
+     * with unverified evidence (imported balances without dated settlements,
+     * incomplete history, cancellation without an effective date) is omitted
+     * and listed in the bounded diagnostics, never reported as zero.
+     *
+     * @param int $spaceId Workspace identifier
+     * @param string $cutoff Comparator cutoff as UTC midnight (YYYY-MM-DDT00:00:00Z); the day is inclusive
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceMigrationControlTotals, array{}>|JSONResponse<Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>|JSONResponse<Http::STATUS_TOO_MANY_REQUESTS, LibreFinanceError, array{'Retry-After': string}>
+     *
+     * 200: Exact control totals and bounded unverified diagnostics
+     * 403: Capability reports.read or obligations.read denied, or module disabled
+     * 404: Workspace or module not found
+     * 422: Invalid cutoff or oversized scope
+     * 429: Report budget exhausted, retry after the Retry-After seconds
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/migration-control-totals')]
+    public function migrationControlTotals(int $spaceId, string $cutoff): JSONResponse {
+        return $this->respond(fn() => $this->controlTotals->controls($spaceId, $cutoff));
     }
 
     private function boundedInt(string $value, string $error): int {

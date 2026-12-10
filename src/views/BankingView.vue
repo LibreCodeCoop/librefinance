@@ -107,18 +107,16 @@ function queueBatch(entry) {
   const row = reconcile.value
   batchResults.value = null
   batchError.value = ''
-  if (batch.value.some(item => item.transactionId === entry.transactionId || item.journalId === entry.journalId)) {
-    batch.value = batch.value.filter(item => item.transactionId !== entry.transactionId && item.journalId !== entry.journalId)
-  }
-  if (batch.value.some(item => item.windowDays !== entry.windowDays)) {
+  const remaining = batch.value.filter(item => item.transactionId !== entry.transactionId && item.journalId !== entry.journalId)
+  if (remaining.some(item => item.windowDays !== entry.windowDays)) {
     reconciliationError.value = t('librefinance', 'All pairs in a batch must be reviewed with the same date window.')
     return
   }
-  if (batch.value.length >= BATCH_LIMIT) {
+  if (remaining.length >= BATCH_LIMIT) {
     reconciliationError.value = t('librefinance', 'A batch holds at most {max} pairs.', { max: BATCH_LIMIT })
     return
   }
-  batch.value = [...batch.value, {
+  batch.value = [...remaining, {
     transactionId: entry.transactionId, journalId: entry.journalId, windowDays: entry.windowDays,
     description: String(row.description), amountMinor: row.amount_minor, row,
     journalLabel: entry.label,

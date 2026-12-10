@@ -254,6 +254,15 @@ invoice shown once), paged by stable identifier, and the CSV export uses the
 same applied scope and cutoff. The view is read-only: no collection,
 reminder or posting.
 
+Migration reconciliation reads `GET /spaces/{spaceId}/migration-control-totals`
+at an explicit cutoff. It returns exact `receivable_outstanding` and
+`payable_outstanding` per currency and scale, never netted or summed across
+currencies, using the Ageing classification (only settlements paid on or
+before the cutoff). Titles with unverified evidence (imported balances without
+dated settlements, incomplete history, cancellation without an effective date)
+omit that control and appear in bounded diagnostics, never as zero. The result
+feeds the ControlTotalComparator; it writes nothing.
+
 ### D. Workspace administration and instance policy
 
 ```text
