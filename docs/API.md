@@ -503,6 +503,34 @@ nunca viram saldo zero. `verified_zero` só ocorre quando as baixas provam o
 saldo zero. O relatório compartilha o orçamento de leitura do razão
 (429 com `Retry-After`). Não há cobrança, lembrete nem lançamento.
 
+### Controles de migração (somente leitura)
+
+`GET /spaces/{spaceId}/migration-control-totals?cutoff=2026-03-31T00:00:00Z`
+(o corte é o timestamp UTC do comparador, aceito apenas à meia-noite porque a
+evidência é diária; o dia civil é inclusivo; outro horário retorna 422
+`invalid_date`) retorna os
+controles de destino no formato consumido pelo `ControlTotalComparator`:
+`cutoff`, `scopes` (`workspaceId` como texto, `currency`, `scale` e `controls`
+com `name` e `minor`), `diagnostics` (limitado a 100 itens, ordenado por moeda,
+controle e motivo; `obligationIds` traz no máximo os 20 menores IDs não
+verificados) e `diagnosticsTruncated`. Ao comparar, entregue ao comparador
+apenas `cutoff` e `scopes` (os demais campos são diagnóstico). Exige `reports.read` e
+`obligations.read` da própria gestão (403 sem elas, 404 fora da gestão), usa o
+orçamento de leitura (429 com `Retry-After`) e o limite de varredura (422
+`ageing_scope_too_large`). Não escreve nada.
+
+Convenção: `receivable_outstanding` e `payable_outstanding` são controles
+separados, nunca compensados entre si nem somados entre moedas, ambos como
+strings inteiras **não negativas** (a conta a pagar não é negada). Cada título
+conta uma vez, emitido até o corte inclusive, valor original menos apenas as
+baixas com `paid_on` até o corte, pela mesma classificação do ageing. Uma moeda
+varrida sem títulos de uma direção retorna `"0"` verificado. Evidência não
+verificada (saldo importado sem baixas datadas, histórico incompleto ou
+contraditório, cancelamento sem data de efeito verificada, escala de moeda
+desconhecida) omite o controle e gera um diagnóstico `unverified_control`
+com `reason`; nunca vira zero e nenhuma data é inferida. Um título cancelado
+emitido após o corte não é varrido.
+
 ## Razão contábil por conta
 
 `GET /spaces/{spaceId}/general-ledger?accountId=1&from=2026-01-01&through=2026-12-31`

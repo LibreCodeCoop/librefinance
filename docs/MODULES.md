@@ -110,7 +110,7 @@ A future scheduled worker must follow this boundary:
 ### Scheduled catch-up (#372)
 
 `BankSynchronizationJob` is a native `TimedJob` (900 s, time insensitive, no
-parallel runs), registered by migration `Version003800Date20261210145748`. It is
+parallel runs), registered by migration `Version003800Date20261210154134`. It is
 **opt-in per connection**: `lfb_connections.auto_sync` defaults to 0 and is
 changed only by `POST .../connections/{id}/auto-sync` (`bank.manage`, optimistic
 `expectedVersion`, audited as `auto_sync_on`/`auto_sync_off`). The job runs with
