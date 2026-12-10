@@ -870,7 +870,7 @@ final class InvoiceService {
     public function allocate(int $spaceId,int $invoiceId,int $bankAccountId,
         int $journalId,int $amountMinor,?string $operationKey=null):array {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'invoice.manage');
-        if($operationKey!==null&&preg_match('/^[A-Za-z0-9_.:-]{12,64}$/',$operationKey)!==1){
+        if($operationKey!==null&&preg_match('/^[A-Za-z0-9_.:-]{12,64}$/D',$operationKey)!==1){
             throw new DomainException('invalid_idempotency_key');
         }
         if($bankAccountId<=0||$journalId<=0||$amountMinor<=0
@@ -956,7 +956,8 @@ final class InvoiceService {
             // A concurrent identical submission may have committed first:
             // resolve it by key; only an exact match is a replay.
             if($operationKey!==null&&($unique||($e instanceof DomainException
-                &&in_array($e->getMessage(),['invoice_concurrent_change','journal_already_claimed'],true)))){
+                &&in_array($e->getMessage(),['invoice_concurrent_change','journal_already_claimed',
+                    'invoice_not_issued','invoice_overpayment'],true)))){
                 $prior=$this->findAllocationByKey($spaceId,$operationKey);
                 if($prior!==null){
                     return $this->replayAllocation($spaceId,$prior,(string)$hash);

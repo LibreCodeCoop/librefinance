@@ -50,11 +50,11 @@ test('interrupted invoice allocation response is retried without duplicating the
   const detail = page.getByRole('dialog', { name: 'Detalhes da fatura' })
   await detail.getByRole('button', { name: 'Vincular movimentação já registrada' }).click()
   const pick = async (label) => {
-    await detail.getByLabel(label).click()
+    await detail.getByRole('combobox', { name: label }).click()
     await page.getByRole('option').first().click()
   }
   await pick('Conta financeira')
-  await detail.getByRole('textbox', { name: 'Valor da movimentação' }).fill('100,00')
+  await detail.getByRole('textbox', { name: 'Valor movimentado' }).fill('100,00')
   await pick('Lançamento contabilizado')
 
   const submit = detail.getByRole('button', { name: 'Associar sem duplicar movimento' })
