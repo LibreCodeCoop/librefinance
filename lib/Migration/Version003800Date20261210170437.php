@@ -18,7 +18,7 @@ use OCP\Migration\SimpleMigrationStep;
  * workspace-scoped unique index. Historical allocations keep NULL in both
  * columns (NULLs never collide in a unique index) and are never rewritten.
  */
-final class Version003800Date20261210160102 extends SimpleMigrationStep {
+final class Version003800Date20261210170437 extends SimpleMigrationStep {
     public function changeSchema(IOutput $output, Closure $schemaClosure, array $options): ?ISchemaWrapper {
         $schema = $schemaClosure();
         if (!$schema->hasTable('lfi_allocations')) {

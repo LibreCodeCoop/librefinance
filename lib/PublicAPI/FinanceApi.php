@@ -641,6 +641,19 @@ final class FinanceApi {
     }
 
     /**
+     * Functional currency and registered scale for destination ledger controls.
+     * Unknown precision is null, never assumed; no rate or conversion is implied.
+     *
+     * @return array{currency:string,currencyPrecision:?int}
+     */
+    public function ledgerControlScope(int $spaceId, string $moduleId): array {
+        $this->requireModuleCapability($spaceId, $moduleId, 'reports.read');
+        $currency = $this->currency($spaceId, $moduleId);
+        return ['currency' => $currency,
+            'currencyPrecision' => CurrencyMetadata::readMetadata($currency)['currencyPrecision']];
+    }
+
+    /**
      * Validate the issuer against an active legal company inside the authorized
      * space. A CNPJ typed in a client form is never sufficient authority.
      */
