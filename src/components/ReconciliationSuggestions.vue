@@ -15,8 +15,9 @@ import { formatLedgerDate } from '../date.js'
 const props = defineProps({
   transactionId: { type: Number, required: true },
   disabled: { type: Boolean, default: false },
+  batchable: { type: Boolean, default: false },
 })
-const emit = defineEmits(['choose', 'invalidate'])
+const emit = defineEmits(['choose', 'invalidate', 'queue'])
 const w = inject('lfWorkspace')
 const open = ref(false)
 const windowDays = ref(3)
@@ -108,6 +109,19 @@ function toggle() {
   if (open.value) lookup()
   else invalidate()
 }
+// Only a unique, complete classification can be queued for batch review.
+function queue(candidate) {
+  if (!alive || !props.batchable || !active.value || props.disabled || busy.value || !result.value
+    || result.value.status !== 'unique' || result.value.candidateStatus !== 'unique'
+    || candidates.value.length !== 1 || candidates.value[0].journalId !== candidate.journalId) return
+  emit('queue', {
+    spaceId: spaceId.value,
+    transactionId: props.transactionId,
+    windowDays: windowDays.value,
+    journalId: candidate.journalId,
+    label: formatLedgerDate(candidate.effectiveOn) + ' · ' + candidate.description + ' (#' + candidate.journalId + ')',
+  })
+}
 function choose(candidate) {
   if (!alive || !active.value || props.disabled || busy.value
     || !candidates.value.some(row => row.journalId === candidate.journalId)) return
@@ -152,6 +166,10 @@ function choose(candidate) {
             <p class="lf-muted">{{ candidate.reasons.map(reasonLabel).join(' · ') }}</p>
             <NcButton type="button" variant="secondary" :disabled="disabled || busy" @click="choose(candidate)">
               {{ t('librefinance', 'Select this journal') }}
+            </NcButton>
+            <NcButton v-if="batchable && result.status === 'unique' && result.candidateStatus === 'unique'" type="button"
+              variant="tertiary" data-test="queue-batch" :disabled="disabled || busy" @click="queue(candidate)">
+              {{ t('librefinance', 'Add to batch review') }}
             </NcButton>
           </li>
         </ul>
