@@ -12,6 +12,7 @@ use DomainException;
 use OCA\LibreFinance\PublicAPI\FinanceApi;
 use OCA\LibreFinance\Domain\Reports\AgeingReportService;
 use OCA\LibreFinance\Domain\Reports\GeneralLedgerService;
+use OCA\LibreFinance\Domain\Reports\LedgerControlService;
 use OCA\LibreFinance\ResponseDefinitions;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http;
@@ -27,12 +28,14 @@ use OCP\IRequest;
  * @psalm-import-type LibreFinanceReportCashFlow from ResponseDefinitions
  * @psalm-import-type LibreFinanceLedgerPage from ResponseDefinitions
  * @psalm-import-type LibreFinanceLedgerJournal from ResponseDefinitions
+ * @psalm-import-type LibreFinanceLedgerControls from ResponseDefinitions
  * @psalm-import-type LibreFinanceAgeingSummary from ResponseDefinitions
  * @psalm-import-type LibreFinanceAgeingDetail from ResponseDefinitions
  */
 final class ReportController extends Controller {
     public function __construct(string $appName, IRequest $request, private FinanceApi $finance,
-        private GeneralLedgerService $generalLedger, private AgeingReportService $ageing) {
+        private GeneralLedgerService $generalLedger, private AgeingReportService $ageing,
+        private LedgerControlService $ledgerControls) {
         parent::__construct($appName, $request);
     }
 
@@ -77,6 +80,37 @@ final class ReportController extends Controller {
         ?string $accountClass = null): JSONResponse {
         return $this->respond(fn() => $this->finance->trialBalance(
             $spaceId, 'librefinance_reports', $through, $afterId, $accountClass));
+    }
+
+    /**
+     * Get exact destination ledger controls and one page of account balances
+     *
+     * Read-only. Debit is the sum of positive posted amounts and credit the
+     * absolute sum of negative posted amounts, in the functional currency. The
+     * cutoff labels the inclusive effective date (its UTC end of day); no
+     * transaction timestamp is converted. An unavailable total is omitted, never
+     * zero. Matching totals alone do not prove source coverage or accounting
+     * equivalence.
+     *
+     * @param int $spaceId Workspace identifier
+     * @param string $effectiveOn Inclusive effective date (YYYY-MM-DD)
+     * @param string $cutoff Optional expected cutoff label (YYYY-MM-DDT23:59:59Z); a different one is rejected
+     * @param string $continuation Opaque continuation of a previous page, empty for the first page
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceLedgerControls, array{}>|JSONResponse<Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>|JSONResponse<Http::STATUS_TOO_MANY_REQUESTS, LibreFinanceError, array{'Retry-After': string}>
+     *
+     * 200: Controls and a deterministic page of account balances at the cutoff
+     * 403: Capability reports.read denied or module disabled
+     * 404: Workspace or module not found
+     * 409: The ledger changed since the continuation was issued
+     * 422: Invalid date, incompatible cutoff or invalid continuation
+     * 429: Ledger report budget exhausted, retry after the Retry-After seconds
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/ledger-controls')]
+    public function ledgerControls(int $spaceId, string $effectiveOn, string $cutoff = '',
+        string $continuation = ''): JSONResponse {
+        return $this->respond(fn() => $this->ledgerControls->controls($spaceId, $effectiveOn, $cutoff, $continuation));
     }
 
     /**

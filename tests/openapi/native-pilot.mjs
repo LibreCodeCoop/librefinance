@@ -154,7 +154,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       [method.toUpperCase() + ' ' + path.replace(/^\/index\.php/, ''), item[method]]))
     .filter(([key]) => bankKeys.has(key)))
   const keyOf = route => route.request + ' ' + route.path
-  assert.equal(routes.length, 40) // includes bank connections (#332), sync status and trigger (#361), import-sources list and preview (#331), historical relationships (#360) and source bindings (#368)
+  assert.equal(routes.length, 41) // includes bank connections (#332), sync status and trigger (#361), import-sources list and preview (#331), historical relationships (#360), source bindings (#368) and ledger controls (#377)
   assert.deepEqual([...operations.keys()].sort(), routes.map(keyOf).sort())
   {
     const key = exportRoute.request + ' ' + exportRoute.path
@@ -233,6 +233,9 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       [['spaceId', true], ['accountId', true], ['from', true], ['through', true], ['snapshot', true], ['afterDate', false], ['afterId', false]], null],
     'librefinance.report.generalledgerjournal': ['200', ['403', '404', '422'], ['id', 'date', 'memo', 'reversedJournalId', 'postings'],
       [['spaceId', true], ['journalId', true]], null],
+    'librefinance.report.ledgercontrols': ['200', ['403', '404', '409', '422', '429'],
+      ['cutoff', 'fingerprint', 'destination', 'unavailable', 'accounts', 'nextContinuation'],
+      [['spaceId', true], ['effectiveOn', true], ['cutoff', false], ['continuation', false]], null],
     'librefinance.report.ageing': ['200', ['403', '404', '422', '429'],
       ['asOf', 'direction', 'partyId', 'currencyFilter', 'basis', 'bucketBoundaries', 'currencies'],
       [['spaceId', true], ['asOf', true], ['direction', true], ['partyId', false], ['currency', false]], null],
@@ -589,6 +592,38 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   const staleExport = new Map(operations)
   staleExport.delete('GET ' + base + 'ageing-report/export')
   assert.throws(() => assertAgeing(staleExport), /ageing export route/)
+  // Destination ledger controls (#377): additive, exact string totals in the
+  // comparator shape, unknown precision nullable. A stale spec must be rejected.
+  const assertLedgerControls = specOperations => {
+    const operation = specOperations.get('GET ' + base + 'ledger-controls')
+    assert(operation, 'ledger-controls route')
+    const parameters = operation.parameters.map(parameter => parameter.name)
+    for (const name of ['effectiveOn', 'cutoff', 'continuation']) {
+      assert(parameters.includes(name), 'ledger-controls lacks parameter ' + name)
+    }
+    const result = operation.responses['200'].content['application/json'].schema
+    for (const field of ['cutoff', 'fingerprint', 'destination', 'unavailable', 'accounts', 'nextContinuation']) {
+      assert(result.properties[field] && result.required.includes(field), 'ledger-controls lacks ' + field)
+    }
+    assert.equal(result.properties.currencyPrecision.nullable, true, 'ledger-controls unknown precision is null')
+    const scope = result.properties.destination.properties.scopes.items
+    assert.equal(scope.properties.controls.items.properties.minor.type, 'string', 'ledger control minor is a string')
+    const account = result.properties.accounts.items
+    for (const field of ['debitMinor', 'creditMinor', 'balanceMinor']) {
+      assert.equal(account.properties[field].type, 'string', 'ledger-controls account ' + field)
+      assert.equal(account.properties[field].nullable, true, 'ledger-controls unavailable ' + field + ' is null')
+    }
+    assert(operation.responses['409'] && operation.responses['429'], 'ledger-controls stale and budget responses')
+  }
+  assertLedgerControls(operations)
+  const staleControls = new Map(operations)
+  staleControls.delete('GET ' + base + 'ledger-controls')
+  assert.throws(() => assertLedgerControls(staleControls), /ledger-controls route/)
+  const staleControlsShape = new Map(operations)
+  const staleControlsOperation = structuredClone(operations.get('GET ' + base + 'ledger-controls'))
+  delete staleControlsOperation.responses['200'].content['application/json'].schema.properties.fingerprint
+  staleControlsShape.set('GET ' + base + 'ledger-controls', staleControlsOperation)
+  assert.throws(() => assertLedgerControls(staleControlsShape), /ledger-controls lacks fingerprint/)
   assert(operations.get('POST ' + base + 'imports').responses['201'])
   assert(!operations.get('POST ' + base + 'imports').responses['200'])
   assert(operations.get('POST ' + base + 'saved-reports').responses['201'])
