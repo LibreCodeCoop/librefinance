@@ -136,7 +136,7 @@ a importação manual CSV/OFX é inalterada.
 |---|---|---|
 | `GET /spaces/{spaceId}/connections?afterId=` | `bank.read` | Página de 50 conexões (referências, nunca credenciais). Envie o `nextAfterId` de cada resposta como `afterId` da próxima e pare quando for `null` |
 | `GET /spaces/{spaceId}/connections/{connectionId}?afterEventId=` | `bank.read` | Conexão e uma página de 100 eventos de auditoria (`actorUid`, ação, estados, versão). Envie `nextEventAfterId` como `afterEventId` até ser `null` |
-| `POST /spaces/{spaceId}/connections` | `bank.manage` | Cria conexão ativa: `bankAccountId`, `providerId`, `currency`, `credentialReference` |
+| `POST /spaces/{spaceId}/connections` | `bank.manage` | Cria conexão ativa: `bankAccountId`, `providerId`, `currency`, `credentialReference` e `providerAccountRef` opcional (1–20 dígitos ASCII, não secreto; `422 invalid_provider_account_ref` se malformado ou longo, sem ecoar o valor). Imutável: para alterar, revogue e crie nova conexão. A resposta traz somente `providerAccountBound` e `providerAccountMask` (ex.: `********9012`), nunca o valor completo |
 | `POST .../connections/{connectionId}/pause` | `bank.manage` | `active → paused`; corpo `expectedVersion` (obrigatório) |
 | `POST .../connections/{connectionId}/resume` | `bank.manage` | `paused → active`; corpo `expectedVersion` (obrigatório); revalida o app dono |
 | `GET .../connections/{connectionId}/sync` | `bank.read` | Estado seguro: janela, `leased`, `lastStatus` (`ok`\|`failed`), `lastFailureCode`, `lastAttemptAt`, `lastSuccessAt`, `stagedCount`; nunca titular do lease, payload ou credencial |
@@ -144,6 +144,17 @@ a importação manual CSV/OFX é inalterada.
 | `POST .../connections/{connectionId}/auto-sync` | `bank.manage` | Opt-in (padrão desligado) da sincronização agendada `BankSynchronizationJob` (#372, 900 s, até 10 conexões, com até 3 janelas por conexão (30 janelas por execução), cursor durável); corpo `enabled` e `expectedVersion` (obrigatórios); o status não muda; a conexão traz `autoSync` |
 | `POST .../connections/{connectionId}/revoke` | `bank.manage` | `active\|paused → revoked` (terminal); corpo `expectedVersion` (obrigatório) |
 | PHP `ProviderStatementIngestionService::accept(spaceId, connectionId, batchKey, entries)` | contexto de execução (sem sessão de usuário) | Fronteira interna (sem rota HTTP): lote de 1–100 `BankStatementEntry` vira evidência `pending` com o ator de serviço reservado `librefinance:bank-provider`. Exige conexão ativa, workspace não arquivado (`space_not_found`, como na importação manual), política `imports.enabled` e moeda igual à da conta. Submissões concorrentes do mesmo lote resultam em uma criação e um `replayed=true`. Replay (mesma chave e payload) devolve o resultado original; conflito rejeita o lote inteiro; não cria lançamentos, conciliação nem pagamentos |
+
+Vínculo de conta do provedor (`providerAccountRef`): é uma **autorização do
+operador** com `bank.manage`, não a verificação de titularidade da conta. O núcleo
+apenas o valida (`^[0-9]{1,20}$`, padrão conservador até o contrato do adaptador
+Sicoob), o guarda uma única vez e o entrega em
+`BankConnectionContext::$providerAccountRef` (campo opcional; `null` em conexões
+legadas). Pausada, revogada, app desabilitado ou conta divergente continuam sem
+contexto. Um provedor que exige conta confirmada deve comparar o valor com a conta
+que ele está provisionado para ler e **falhar fechado** quando for `null` ou
+diferente; provedores sem essa exigência seguem compatíveis. O valor completo não
+aparece em respostas, eventos de auditoria, erros nem logs.
 
 Regras: o provedor precisa estar registrado por `RegisterBankProvidersEvent` e o
 app dono habilitado (`422 bank_provider_unavailable`); a conta é uma conta

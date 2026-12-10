@@ -221,6 +221,22 @@ if (getenv('LF_UPGRADE_PHASE') === 'after') {
         $count = $qb->selectAlias($qb->func()->count('*'), 'count')->from($table)->executeQuery()->fetchOne();
         if ((int)$count !== 0) throw new RuntimeException('Upgrade invented bank connection data in ' . $table);
     }
+    // Provider account binding (#387) is additive: the nullable bounded column exists and the
+    // upgrade never infers an account identifier for any legacy connection row.
+    $bindTable = (string)\OC::$server->get(\OCP\IConfig::class)->getSystemValueString('dbtableprefix', 'oc_')
+        . 'lfb_connections';
+    $bindSchema = $db->createSchema();
+    if (!$bindSchema->getTable($bindTable)->hasColumn('provider_account_ref')) {
+        throw new RuntimeException('Missing provider_account_ref column');
+    }
+    $bindColumn = $bindSchema->getTable($bindTable)->getColumn('provider_account_ref');
+    if ($bindColumn->getNotnull() || $bindColumn->getLength() !== 20) {
+        throw new RuntimeException('provider_account_ref must be nullable and bounded to 20 characters');
+    }
+    $qb = $db->getQueryBuilder();
+    $count = $qb->selectAlias($qb->func()->count('*'), 'count')->from('lfb_connections')
+        ->where($qb->expr()->isNotNull('provider_account_ref'))->executeQuery()->fetchOne();
+    if ((int)$count !== 0) throw new RuntimeException('Upgrade invented a provider account binding');
     // Scheduled catch-up (#372): auto_sync exists with its scan index, no connection is opted
     // in by the upgrade, and the timed job is registered.
     $connSchema = $db->createSchema();

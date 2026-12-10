@@ -21,7 +21,7 @@ use OCP\Migration\SimpleMigrationStep;
  * connection stays disabled. The timed job is registered here, so install and
  * upgrade both enable it exactly once (IJobList::add ignores a registered job).
  */
-final class Version003900Date20261210203158 extends SimpleMigrationStep {
+final class Version004000Date20261210214317 extends SimpleMigrationStep {
     public function __construct(private IJobList $jobs) {}
 
     public function changeSchema(IOutput $output, Closure $schemaClosure, array $options): ?ISchemaWrapper {

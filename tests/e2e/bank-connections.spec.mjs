@@ -70,7 +70,10 @@ test('bank connection panel creates, pauses, resumes and revokes by reference on
     if (!action) {
       const row = { id: connections.length + 1, spaceId, bankAccountId: data.bankAccountId,
         providerId: data.providerId, appId: 'librefinance_synthbank', currency: data.currency,
-        credentialReference: data.credentialReference, status: 'active', autoSync: false, version: 1,
+        credentialReference: data.credentialReference,
+        providerAccountBound: Boolean(data.providerAccountRef),
+        providerAccountMask: data.providerAccountRef ? '********' + data.providerAccountRef.slice(-4) : null,
+        status: 'active', autoSync: false, version: 1,
         createdBy: 'admin', updatedBy: 'admin', createdAt: 1, updatedAt: 1 }
       connections.push(row)
       return route.fulfill({ status: 201, json: row })
@@ -132,6 +135,22 @@ test('bank connection panel creates, pauses, resumes and revokes by reference on
   expect(posts[3].data).toEqual({ expectedVersion: 3 })
   // Revocation is terminal: no lifecycle action remains.
   await expect(row.getByRole('button')).toHaveCount(0)
+  await expect(row).toContainText('Sem vínculo com conta do provedor')
+
+  // Optional account binding (synthetic, redacted data): labeled field, malformed input blocked
+  // in the form, and only the masked form is shown after saving.
+  const binding = panel.locator('#lf-connection-provider-account')
+  await expect(panel).toContainText('Vínculo com a conta do provedor (opcional)')
+  await expect(panel).toContainText('não uma verificação de titularidade')
+  await binding.fill('12-ab')
+  await expect(panel.getByRole('button', { name: 'Criar conexão', exact: true })).toBeDisabled()
+  await binding.fill('123456789012')
+  await panel.getByRole('button', { name: 'Criar conexão', exact: true }).click()
+  const bound = panel.locator('tr[data-connection="2"]')
+  await expect(bound).toContainText('Conta do provedor autorizada: ********9012')
+  expect(posts[4].data.providerAccountRef).toBe('123456789012')
+  await expect(binding).toHaveValue('')
+  await expect(page.locator('body')).not.toContainText('123456789012')
 
   // Manual import stays available and nothing in this flow contacted a bank.
   expect(posts.every(post => post.path.includes('/connections'))).toBe(true)

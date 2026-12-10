@@ -108,6 +108,8 @@ namespace OCA\LibreFinance;
  *     appId: string,
  *     currency: string,
  *     credentialReference: string,
+ *     providerAccountBound: bool,
+ *     providerAccountMask: ?string,
  *     status: string,
  *     autoSync: bool,
  *     version: int,
