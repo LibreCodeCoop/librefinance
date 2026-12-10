@@ -764,7 +764,7 @@ namespace OCA\LibreFinance;
  *     destination: LibreFinanceHistoricalDestination,
  *     eventKey: string,
  *     relatedIds: list<string>,
- *     allocation: ?array{state: string, allocatedMinor: string, remainingMinor: string|null, settlementIds: list<string>},
+ *     allocation: ?array{state: string, allocatedMinor: string|null, remainingMinor: string|null, settlementIds: list<string>},
  *     evidence: list<string>,
  * }
  *

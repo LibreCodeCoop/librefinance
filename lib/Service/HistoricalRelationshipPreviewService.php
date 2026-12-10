@@ -32,6 +32,7 @@ final class HistoricalRelationshipPreviewService {
     private const DOCUMENTS = ['bills', 'invoices'];
     private const RELEVANT = ['accounts', 'settlements', 'payments', 'transfers',
         'reconciliations', 'bank_statement_lines', 'bills', 'invoices'];
+    private const REFERENCE_ONLY = ['bank_statements'];
     private const MAX_COMPARED_SCOPES = 256;
 
     public function __construct(
@@ -81,25 +82,34 @@ final class HistoricalRelationshipPreviewService {
             foreach ($workspace['resources'] as $r) {
                 $declared[$r['resource']] = $r['status'];
             }
-            foreach (self::RELEVANT as $resource) {
+            foreach ([...self::RELEVANT, ...self::REFERENCE_ONLY] as $resource) {
                 $status = $declared[$resource] ?? 'not_declared';
+                if (in_array($resource, self::REFERENCE_ONLY, true) && $status === 'not_declared') {
+                    continue; // Undeclared reference scopes stay unknown through their absence.
+                }
                 $known = in_array($status, ['complete', 'empty'], true)
                     && !isset($unknownChunkScopes[$workspace['id'] . '/' . $resource]);
-                if ($resource === 'payments' && $status === 'not_declared'
-                    && (string)$manifest['source']['system'] === 'akaunting') {
-                    continue; // The Akaunting producer emits transactions as settlements only.
-                }
                 $collections[] = ['workspaceId' => (string)$workspace['id'],
                     'resource' => $resource, 'status' => (string)$status, 'known' => $known];
             }
         }
 
         $records = [];
+        $referenceIndex = [];
         foreach ($descriptors as $id => $desc) {
-            if (!in_array($desc['resource'], self::RELEVANT, true) || !array_key_exists($id, $chunks)) {
+            $referenceOnly = in_array($desc['resource'], self::REFERENCE_ONLY, true);
+            if ((!$referenceOnly && !in_array($desc['resource'], self::RELEVANT, true))
+                || !array_key_exists($id, $chunks)) {
                 continue;
             }
             $chunk = json_decode($chunks[$id], true, 32, JSON_THROW_ON_ERROR | JSON_BIGINT_AS_STRING);
+            if ($referenceOnly) {
+                // Verified identities only: parent records never become plan items.
+                foreach ($chunk['records'] as $r) {
+                    $referenceIndex[] = $desc['workspaceId'] . '/' . $desc['resource'] . '/' . $r['id'];
+                }
+                continue;
+            }
             foreach ($chunk['records'] as $r) {
                 $records[] = ['workspaceId' => (string)$desc['workspaceId'],
                     'resource' => (string)$desc['resource'], 'id' => (string)$r['id'],
@@ -112,8 +122,32 @@ final class HistoricalRelationshipPreviewService {
         $bundle = ['source' => ['system' => (string)$manifest['source']['system'],
                 'instanceId' => (string)$manifest['source']['instanceId']],
             'snapshotId' => (string)$manifest['snapshotId'], 'cutoff' => (string)$manifest['cutoff'],
-            'status' => (string)$report['status'], 'collections' => $collections, 'records' => $records];
+            'status' => (string)$report['status'], 'collections' => $collections, 'records' => $records,
+            'referenceIndex' => $referenceIndex];
 
+        [$mappings, $targets] = self::lookupMappings($records,
+            fn (string $workspaceId, string $kind, array $sourceIds): array
+                => $this->finance->historicalMappings($spaceId, self::MODULE,
+                    $bundle['source']['system'], $workspaceId, $kind, $sourceIds));
+        $staged = [];
+        foreach ($targets as $kind => $targetIds) {
+            $staged[$kind] = $targetIds === [] ? []
+                : $this->finance->historicalStagedStatuses($spaceId, $kind, $targetIds);
+        }
+        // lfm_records persists no source instance, so no live mapping can be bound to
+        // this bundle's instance: they are reported as unresolved provenance.
+        return $this->plan($bundle, $mappings, $staged, $limit, $offset, []);
+    }
+
+    /**
+     * Resolves the persisted lfm_records lookups of a record set through a read-only callback.
+     * Bills are queried under the persisted kind 'bill' and stored under the planner's 'document'.
+     *
+     * @param list<array<string,mixed>> $records
+     * @param callable(string,string,list<string>):array<string,array{targetId:int,payloadHash:string}> $lookup
+     * @return array{0:array<string,mixed>,1:array<string,list<int>>}
+     */
+    public static function lookupMappings(array $records, callable $lookup): array {
         $ids = [];
         foreach ($records as $r) {
             $ids[$r['workspaceId']]['account'] ??= [];
@@ -128,7 +162,8 @@ final class HistoricalRelationshipPreviewService {
             $kind = match (true) {
                 $r['resource'] === 'transfers' => 'transfer',
                 in_array($r['resource'], self::MOVEMENTS, true) => 'transaction',
-                in_array($r['resource'], self::DOCUMENTS, true) => 'document',
+                // lfm_records persists imported bills under record_kind 'bill'; no invoice kind exists.
+                $r['resource'] === 'bills' => 'bill',
                 default => null,
             };
             if ($kind !== null) {
@@ -145,10 +180,9 @@ final class HistoricalRelationshipPreviewService {
                 if ($set === []) {
                     continue;
                 }
-                $found = $this->finance->historicalMappings($spaceId, self::MODULE,
-                    $bundle['source']['system'], (string)$workspaceId, $kind,
-                    array_map('strval', array_keys($set)));
-                $mappings[$kind][(string)$workspaceId] = $found;
+                $found = $lookup((string)$workspaceId, $kind, array_map('strval', array_keys($set)));
+                // The planner classifies bills as 'document'; the persisted lookup kind is 'bill'.
+                $mappings[$kind === 'bill' ? 'document' : $kind][(string)$workspaceId] = $found;
                 if (isset($targets[$kind])) {
                     foreach ($found as $m) {
                         $targets[$kind][] = $m['targetId'];
@@ -156,14 +190,7 @@ final class HistoricalRelationshipPreviewService {
                 }
             }
         }
-        $staged = [];
-        foreach ($targets as $kind => $targetIds) {
-            $staged[$kind] = $targetIds === [] ? []
-                : $this->finance->historicalStagedStatuses($spaceId, $kind, $targetIds);
-        }
-        // lfm_records persists no source instance, so no live mapping can be bound to
-        // this bundle's instance: they are reported as unresolved provenance.
-        return $this->plan($bundle, $mappings, $staged, $limit, $offset, []);
+        return [$mappings, $targets];
     }
 
     /**
@@ -191,17 +218,16 @@ final class HistoricalRelationshipPreviewService {
             }
         }
         $sourceKey = ['system' => $bundle['source']['system']];
+        $referenceIndex = array_fill_keys($bundle['referenceIndex'] ?? [], true);
         $known = [];
         foreach ($bundle['collections'] as $c) {
             $known[$c['workspaceId'] . '/' . $c['resource']] = $c['known'];
         }
-        // The Akaunting producer emits every transaction as `settlements` and declares no
-        // `payments` scope, so an undeclared `payments` collection is not unknown for it.
-        // A declared `payments` collection, or any other producer, must be known.
-        $paymentsImplicit = $bundle['source']['system'] === 'akaunting';
+        // An undeclared `payments` collection is never an empty one, whatever source.system
+        // claims: no producer-written marker exists in the manifest, so it stays unknown.
         $movementsKnown = static fn (string $workspaceId): bool
             => ($known[$workspaceId . '/settlements'] ?? false)
-            && ($known[$workspaceId . '/payments'] ?? $paymentsImplicit);
+            && ($known[$workspaceId . '/payments'] ?? false);
         $index = [];
         foreach ($bundle['records'] as $r) {
             $index[$r['workspaceId'] . '/' . $r['resource'] . '/' . $r['id']] = $r;
@@ -271,6 +297,7 @@ final class HistoricalRelationshipPreviewService {
         $postings = [];
         $legOf = [];
         $claimants = [];
+        $ineligibleClaims = [];
         foreach ($rows as $key => $row) {
             if ($row['classification'] !== 'transfer') {
                 continue;
@@ -279,7 +306,16 @@ final class HistoricalRelationshipPreviewService {
                 $legKey = $ref['workspaceId'] . '/' . $ref['resource'] . '/' . $ref['id'];
                 if (in_array($ref['resource'], self::MOVEMENTS, true)
                     && in_array($ref['role'], ['from_transaction', 'to_transaction'], true)) {
-                    $claimants[$legKey][$key] = $row['sourceState'] !== 'deleted';
+                    // A transfer owns its legs only when it can represent the event itself:
+                    // active, with a non-negative amount and a currency.
+                    $eligible = $row['sourceState'] !== 'deleted'
+                        && $row['amountMinor'] !== null
+                        && !str_starts_with($row['amountMinor'], '-')
+                        && $row['currency'] !== null;
+                    $claimants[$legKey][$key] = $eligible;
+                    if (!$eligible && $row['sourceState'] !== 'deleted') {
+                        $ineligibleClaims[$legKey][$key] = true;
+                    }
                 }
             }
         }
@@ -310,7 +346,8 @@ final class HistoricalRelationshipPreviewService {
                 $row['classification'] = 'transfer_leg';
             } elseif ($transferLike) {
                 $row['classification'] = 'transfer_leg';
-                $pairKey = $d['split'] ?? $d['reference'];
+                $pairKey = $d['split'] !== null ? 'split|' . $d['split']
+                    : ($d['reference'] !== null ? 'ref|' . $d['reference'] : null);
                 if ($pairKey !== null) {
                     $pairGroups[$row['workspaceId'] . '|' . $pairKey][] = $key;
                 }
@@ -387,7 +424,16 @@ final class HistoricalRelationshipPreviewService {
             if ($row['classification'] !== 'transfer') {
                 continue;
             }
-            $row['counted'] = $row['sourceState'] !== 'deleted';
+            // A transfer that cannot represent its claimed legs (no usable amount or currency)
+            // is relationship evidence only: its legs stay the counted cash events.
+            $representsNothing = false;
+            foreach ($ineligibleClaims as $byTransfer) {
+                if (isset($byTransfer[$key])) {
+                    $representsNothing = true;
+                    break;
+                }
+            }
+            $row['counted'] = $row['sourceState'] !== 'deleted' && !$representsNothing;
             $row['direction'] = 'transfer';
             if ($row['sourceState'] === 'deleted') {
                 $add($key, 'source_deleted');
@@ -432,7 +478,7 @@ final class HistoricalRelationshipPreviewService {
             $presentRoles = [];
             foreach ($legs as $legKey => $roles) {
                 $legKey = (string)$legKey;
-                if (!isset($rows[$legKey])) {
+                if (!isset($rows[$legKey]) || !in_array($rows[$legKey]['resource'], self::MOVEMENTS, true)) {
                     continue;
                 }
                 $presentLegs[$legKey] = true;
@@ -440,6 +486,11 @@ final class HistoricalRelationshipPreviewService {
                     $presentRoles[$role] = true;
                 }
                 $row['relatedIds'][] = $rows[$legKey]['id'];
+                if (isset($ineligibleClaims[$legKey][$key]) && ($legOf[$legKey] ?? null) !== $key) {
+                    // The transfer cannot represent the cash amount: the leg stays counted.
+                    $add($key, 'transfer_amount_unusable');
+                    $add($legKey, 'transfer_amount_unusable');
+                }
                 if (!isset($legOf[$legKey])) {
                     continue;
                 }
@@ -472,6 +523,17 @@ final class HistoricalRelationshipPreviewService {
             }
         }
         unset($row);
+
+        // A leg whose owning transfer lost its own event (it was demoted by another owner of a
+        // different leg) is represented by nobody: it is evaluated on its own and stays counted.
+        foreach ($legOf as $legKey => $owner) {
+            if (isset($rows[$legKey], $rows[$owner]) && !$rows[$owner]['counted']
+                && $rows[$legKey]['sourceState'] !== 'deleted' && !$rows[$legKey]['counted']) {
+                $rows[$legKey]['counted'] = true;
+                $rows[$legKey]['eventKey'] = $legKey;
+                $add($legKey, 'transfer_leg_owner_lost');
+            }
+        }
 
         // One economic event per origin: identical referenced movements count once.
         $fingerprints = [];
@@ -620,6 +682,7 @@ final class HistoricalRelationshipPreviewService {
             $members = [];
             $conflict = false;
             $ambiguous = false;
+            $units = [];
             $expected = $doc['resource'] === 'bills' ? 'outflow' : 'inflow';
             foreach ($byDocument[$key] ?? [] as $sKey) {
                 $s = $rows[$sKey];
@@ -637,6 +700,7 @@ final class HistoricalRelationshipPreviewService {
                 }
                 // An unestablished direction (null) never satisfies a document balance.
                 $bad = $s['direction'] !== $expected;
+                $units[($s['currency'] ?? '') . '|' . ($s['scale'] ?? '')] = $s['currency'] !== null && $s['scale'] !== null;
                 if ($total !== null && ($s['currency'] !== $total['currency'] || $s['scale'] !== $total['scale'])) {
                     $bad = true;
                 }
@@ -668,6 +732,10 @@ final class HistoricalRelationshipPreviewService {
                 $state = $ids === [] ? 'unallocated' : ($remaining === '0' ? 'settled' : 'partial');
             }
             sort($ids, SORT_STRING);
+            if ($total === null && (count($units) > 1 || in_array(false, $units, true))) {
+                // Without a document total no unit is established: a mixed sum is not a monetary figure.
+                $allocated = null;
+            }
             $rows[$key]['allocation'] = ['state' => $state, 'allocatedMinor' => $allocated,
                 'remainingMinor' => $remaining, 'settlementIds' => $ids];
             $rows[$key]['relatedIds'] = $ids;
@@ -719,6 +787,9 @@ final class HistoricalRelationshipPreviewService {
             foreach ($details[$key]['refs'] as $ref) {
                 $target = $ref['workspaceId'] . '/' . $ref['resource'] . '/' . $ref['id'];
                 $row['relatedIds'][] = (string)$ref['id'];
+                if (isset($referenceIndex[$target])) {
+                    continue; // A verified parent record outside the plan items.
+                }
                 if (!isset($index[$target])) {
                     $add($key, ($known[$ref['workspaceId'] . '/' . $ref['resource']] ?? false)
                         ? 'reconciliation_target_unresolved' : 'reconciliation_target_collection_unknown');

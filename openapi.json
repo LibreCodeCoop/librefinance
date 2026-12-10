@@ -4492,7 +4492,8 @@
                                 "type": "string"
                             },
                             "allocatedMinor": {
-                                "type": "string"
+                                "type": "string",
+                                "nullable": true
                             },
                             "remainingMinor": {
                                 "type": "string",

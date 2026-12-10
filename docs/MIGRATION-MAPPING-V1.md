@@ -181,9 +181,15 @@ key order owns it and the others are uncounted with `transfer_leg_multiple_owner
 Reconciliations and bank statement lines are relationships and never events. An
 identical origin (same reference, type, account, date, amount and parent
 documents) repeated under one reference is counted once (`duplicate_origin`); a
-shared reference is evidence only. A `settlements` and a `payments` record with
-the same id share the legacy `transaction` mapping, so their destination is
-`ambiguous` (`destination_ambiguous`). A settlement with several parent
+shared reference is evidence only. `lfm_records` stores no source instance, so
+the HTTP endpoint reports every existing mapping as `mapped_instance_unverified`
+(`destination_instance_unverified`) and exposes no target; bills are looked up
+under the persisted kind `bill`. A `settlements` and a `payments` record with
+the same id share the legacy `transaction` mapping; their destination is
+`ambiguous` (`destination_ambiguous`) only where the mapping is bound to the
+bundle's instance, which is reachable through the planner, not the endpoint. An
+undeclared `payments` collection is `unknown`, never empty, whatever
+`source.system` claims; a producer must declare it (`empty` or `complete`). A settlement with several parent
 documents has an `ambiguous_allocation` and is not split. A linked settlement
 with a missing or negative amount is a `conflicting_allocation`. Partial
 payments, over-allocation, currency or direction mismatches, unresolved targets
