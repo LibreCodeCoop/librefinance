@@ -743,7 +743,8 @@ final class HistoricalRelationshipPreviewService {
         $byDocument = [];
         $parentsOf = [];
         foreach ($rows as $sKey => $s) {
-            if ($s['classification'] !== 'document_settlement') {
+            $ownedLeg = $s['classification'] === 'transfer_leg' && isset($legOf[$sKey]);
+            if ($s['classification'] !== 'document_settlement' && !$ownedLeg) {
                 continue;
             }
             $parentsOf[$sKey] = [];
@@ -778,6 +779,16 @@ final class HistoricalRelationshipPreviewService {
             $expected = $doc['resource'] === 'bills' ? 'outflow' : 'inflow';
             foreach ($byDocument[$key] ?? [] as $sKey) {
                 $s = $rows[$sKey];
+                if (isset($legOf[$sKey])) {
+                    // A transfer-owned leg with an explicit document parent is a disputed member:
+                    // it never increases the allocation but is not treated as absent.
+                    $members[] = $sKey;
+                    $ids[] = $s['id'];
+                    $rows[$sKey]['relatedIds'][] = $doc['id'];
+                    $conflict = true;
+                    $add($sKey, 'conflicting_allocation');
+                    continue;
+                }
                 if (!$s['counted']) {
                     continue;
                 }
@@ -849,7 +860,7 @@ final class HistoricalRelationshipPreviewService {
             }
         }
         foreach ($rows as $key => $row) {
-            if ($row['classification'] !== 'document_settlement') {
+            if ($row['classification'] !== 'document_settlement' && !isset($parentsOf[$key])) {
                 continue;
             }
             $linked = false;

@@ -373,7 +373,8 @@ serializado contém `manifest`, `chunks` por identificador e `artifacts`
 opcional; até 8 MiB). No pacote serializado, `manifest` e cada valor de
 `chunks[id]` são, eles próprios, textos JSON (codificação dupla), nunca objetos.
 Exemplo: `{"bundleJson":"{\"manifest\":\"{...}\",\"chunks\":{\"c1\":\"{...}\"}}"}`;
-enviar um objeto JSON nativo em vez da string, ou um `manifest` objeto, é rejeitado
+`bundleJson` deve ser uma string. Uma string cujo conteúdo é inválido, por exemplo
+com um `manifest` objeto em vez de texto JSON, é rejeitada
 com 422 `invalid_import_bundle`. Cada artefato é uma string JSON (texto, bytes
 verbatim) ou, para conteúdo binário, o objeto
 `{"encoding":"base64","data":"<base64>"}`, decodificado antes da validação

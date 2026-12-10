@@ -132,6 +132,34 @@ final class HistoricalRelationshipPreviewServiceTest extends TestCase {
         self::assertContains('partial_payment', $items['settlements/s1']['evidence']);
     }
 
+    private function transferWithBillParent(bool $withParent): array {
+        return [...self::accounts(), self::bill('b1', '10000'),
+            self::movement('x', 'expense-transfer', '100', 'a1', [],
+                $withParent ? [self::ref('bills', 'b1', 'bill', 'parent')] : []),
+            self::movement('y', 'income-transfer', '100', 'a2'),
+            self::rec('transfers', 'tr1', ['money' => self::money('100'), 'references' => [
+                self::ref('accounts', 'a1', 'from_account'), self::ref('accounts', 'a2', 'to_account'),
+                self::ref('settlements', 'x', 'from_transaction'), self::ref('settlements', 'y', 'to_transaction')],
+                'fields' => ['observed' => ['paid_at' => '2024-02-02', 'status' => 'done']]])];
+    }
+
+    public function testTransferOwnedLegWithBillParentIsADisputedAllocationMember(): void {
+        $items = self::byId($this->plan($this->transferWithBillParent(true)));
+        $alloc = $items['bills/b1']['allocation'];
+        self::assertSame('conflict', $alloc['state']);
+        self::assertSame(['x'], $alloc['settlementIds']);
+        self::assertSame('0', $alloc['allocatedMinor']);
+        self::assertContains('conflicting_allocation', $items['bills/b1']['evidence']);
+        self::assertContains('conflicting_allocation', $items['settlements/x']['evidence']);
+        self::assertSame('transfer_leg', $items['settlements/x']['classification']);
+        self::assertFalse($items['settlements/x']['counted']);
+
+        $control = self::byId($this->plan($this->transferWithBillParent(false)));
+        self::assertSame('unallocated', $control['bills/b1']['allocation']['state']);
+        self::assertSame([], $control['bills/b1']['allocation']['settlementIds']);
+        self::assertNotContains('conflicting_allocation', $control['settlements/x']['evidence']);
+    }
+
     public function testUndeclaredPaymentsScopeIsUnknownWhateverTheSourceSystemClaims(): void {
         $records = [...self::accounts(), self::bill('b1', '100'),
             self::movement('s1', 'expense', '40', 'a1', [], [self::ref('bills', 'b1', 'bill', 'parent')])];
