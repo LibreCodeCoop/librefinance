@@ -85,6 +85,7 @@ test('ageing report states its cutoff, drills down and exports the same scope', 
   await view.locator('#lf-ageing-currency').fill('BRL')
   await view.getByRole('button', { name: 'Aplicar data de corte' }).click()
   await expect(view.getByText('Saldo zero comprovado: 0 títulos')).toBeVisible()
+  await expect(view.locator('[data-verified-zero]')).toHaveAttribute('data-count', '0')
   await expect(view.locator('[data-total]')).toContainText('317,00')
   await expect(view.locator('[data-bucket="not_due"]')).toContainText('60,00')
   await expect(view.locator('[data-bucket="days_1_30"]')).toContainText('207,00')

@@ -48,6 +48,16 @@ final class BankSynchronizationService {
     private const CONFLICT_CODES = ['bank_import_conflict', 'provider_batch_conflict',
         'invalid_import_transaction', 'invalid_import_batch'];
 
+    /** Provider-facing failure codes (documented in BankProviderInterface). */
+    public const PROVIDER_CODES = ['sync_rate_limited', 'sync_access_rejected', 'sync_provider_unavailable',
+        'sync_binding_mismatch', 'sync_review_required', 'sync_reader_unavailable'];
+
+    /** Core codes kept for compatibility (lease codes are raised by the checkpoint service). */
+    public const CORE_CODES = ['sync_evidence_conflict', 'sync_result_invalid', 'sync_result_too_large',
+        'sync_result_out_of_window', 'sync_staging_unverified', 'sync_connection_inactive',
+        'sync_history_invalid', 'sync_provider_failed', 'sync_window_incomplete',
+        'sync_lease_held', 'sync_lease_stale'];
+
     public function __construct(
         private BankConnectionService $connections,
         private BankSyncCheckpointService $checkpoints,
@@ -89,7 +99,29 @@ final class BankSynchronizationService {
         return $day < $end && $day + self::DAY > $start;
     }
 
-    /** Pure rule: an actionable code is a short identifier; anything else is sync_failed. */
+    /**
+     * Pure rule for a failure raised at the PROVIDER boundary (fetch() and the
+     * result collection): closed allowlist. Only a DomainException whose message
+     * is an exact member of PROVIDER_CODES or CORE_CODES is surfaced; everything
+     * else (unknown, malformed, overlong, free text, any other Throwable) is the
+     * generic sync_provider_failed. Nothing of the input is kept.
+     */
+    public static function providerFailureCode(\Throwable $e): string {
+        if ($e instanceof DomainException
+            && (in_array($e->getMessage(), self::PROVIDER_CODES, true)
+                || in_array($e->getMessage(), self::CORE_CODES, true))) {
+            return $e->getMessage();
+        }
+        return 'sync_provider_failed';
+    }
+
+    /**
+     * Pure rule for the code recorded and surfaced by run(). Core and staging
+     * failures keep their pre-#373 identifier and HTTP mapping (a short
+     * identifier of a DomainException); conflicts collapse to
+     * sync_evidence_conflict; anything else is sync_provider_failed. Provider
+     * failures were already restricted by providerFailureCode().
+     */
     public static function failureCode(\Throwable $e): string {
         $code = $e->getMessage();
         if ($e instanceof DomainException) {
@@ -144,10 +176,9 @@ final class BankSynchronizationService {
                     (new DateTimeImmutable('@' . $plan['end']))->setTimezone(new DateTimeZone('UTC'))),
                     $plan['start'], $plan['end']);
             } catch (\Throwable $e) {
-                // Provider text is never trusted: only a sync_* code passes through.
-                throw new DomainException($e instanceof DomainException
-                    && preg_match('/\Async_[a-z0-9_]{1,59}\z/D', $e->getMessage()) === 1
-                    ? $e->getMessage() : 'sync_provider_failed', previous: $e);
+                // Provider text is never trusted: only an allowlisted code passes
+                // through, and the provider exception is deliberately not chained.
+                throw new DomainException(self::providerFailureCode($e));
             }
             $this->checkpoints->renew($spaceId, $connectionId, $holder, $fence, self::LEASE_TTL);
             $staged = ['entries' => 0, 'created' => 0, 'skipped' => 0];
@@ -178,7 +209,7 @@ final class BankSynchronizationService {
             } catch (\Throwable) {
                 // Status is best effort: the original failure code must surface.
             }
-            throw $e instanceof DomainException && $e->getMessage() === $code ? $e : new DomainException($code, previous: $e);
+            throw $e instanceof DomainException && $e->getMessage() === $code ? $e : new DomainException($code);
         } finally {
             try {
                 $this->checkpoints->release($spaceId, $connectionId, $holder, $fence);
