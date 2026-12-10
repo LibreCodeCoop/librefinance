@@ -257,3 +257,33 @@ test('invoice allocation keeps its key after an ambiguous failure and renews it 
   await assert.rejects(attempts.submit('librefinance', 10, 8, { ...payload, amountMinor: 1600 }), /conflict/)
   assert.equal(bodies[6].data.operationKey, 'alloc:test-key-5', 'a definitive rejection renews the key')
 })
+
+test('invoice allocation keeps its key through a busy 409 but renews it on definitive conflicts', async (t) => {
+  const { createAllocationAttempts } = await import('../../src/services/api.js')
+  const selection = { spaceId: 10, context: 'legacy' }
+  t.after(bindFinanceSelection(() => selection))
+  t.after(() => { delete globalThis.financeRequestStub })
+  const bodies = []
+  const fail = (status, error) => () => Promise.reject(Object.assign(new Error('failed'),
+    status === undefined ? {} : { response: { status, data: { error } } }))
+  let outcome = fail()
+  globalThis.financeRequestStub = config => { bodies.push(config); return outcome() }
+  let n = 0
+  const attempts = createAllocationAttempts(() => 'alloc:busy-' + (++n))
+  const payload = { bankAccountId: 3, journalId: 9, amountMinor: 1500 }
+
+  await assert.rejects(attempts.submit('librefinance', 10, 7, payload), /failed/)
+  outcome = fail(409, 'account_reference_busy')
+  await assert.rejects(attempts.submit('librefinance', 10, 7, payload), /failed/)
+  outcome = fail(429, 'rate_limited')
+  await assert.rejects(attempts.submit('librefinance', 10, 7, payload), /failed/)
+  assert.deepEqual(bodies.map(b => b.data.operationKey), ['alloc:busy-1', 'alloc:busy-1', 'alloc:busy-1'])
+
+  for (const code of ['journal_already_claimed', 'idempotency_conflict']) {
+    outcome = fail(409, code)
+    await assert.rejects(attempts.submit('librefinance', 10, 7, payload), /failed/)
+    await assert.rejects(attempts.submit('librefinance', 10, 7, payload), /failed/)
+  }
+  const keys = bodies.slice(3).map(b => b.data.operationKey)
+  assert.equal(new Set(keys).size, 4, 'definitive conflicts renew the key every time')
+})

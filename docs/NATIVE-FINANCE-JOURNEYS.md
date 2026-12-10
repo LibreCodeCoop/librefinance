@@ -247,6 +247,25 @@ date window. The reviewer explicitly selects a candidate and then confirms
 using the existing matching action. Manual selection stays available;
 suggestions do not claim a journal or change balances, and uncomparable
 source references are not treated as proof.
+When a suggestion is unique, the reviewer can add the pair to a batch review
+(up to 25 pairs). The review dialog lists each movement and journal; confirming
+sends only those explicit pairs, each is revalidated and confirmed
+independently, and the dialog shows a row-level result (reconciled, already
+reconciled by this request, out of date, ambiguous, different account or
+amount, closed period, already linked by another reconciliation and so on).
+This request does not change a rejected pair, but its current state may differ
+from the state the reviewer saw (for example, another operator may already have
+matched it). If a commit acknowledgement is lost,
+that row is labelled "Check state: may already be applied" and the remaining
+rows are labelled "Not attempted" and processing stops. After reconciled or
+unverified rows the screen attempts to reload so a committed match is shown; if
+that reload fails, an error is displayed and the reviewer must resolve it
+before relying on the displayed state. Closing the dialog with the close
+control drops reconciled rows exactly like **Done**, so reopening the review
+lists only rows that still need attention. A response for another workspace or
+an abandoned review is ignored as stale. Nothing is posted or paid, nothing is
+matched automatically and no existing link is released; the single-match
+action remains available.
 
 Reports distinguish posted results from projections. Mixed currencies
 and unavailable dimensions cannot be silently aggregated.

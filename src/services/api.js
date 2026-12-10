@@ -101,7 +101,11 @@ export function createAllocationAttempts(newKey = newAllocationKey) {
         return result
       } catch (error) {
         const status = error?.response?.status
-        if (status !== undefined && status < 500 && pending === attempt) pending = null
+        const code = error?.response?.data?.error
+        // Keep the key when the outcome is unknown: no response, 5xx, 408/429 or a busy lock.
+        const indeterminate = status === undefined || Number.isNaN(status) || status >= 500
+          || status === 408 || status === 429 || code === 'account_reference_busy'
+        if (!indeterminate && pending === attempt) pending = null
         throw error
       }
     },

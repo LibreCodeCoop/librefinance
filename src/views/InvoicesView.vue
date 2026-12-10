@@ -410,6 +410,8 @@ async function allocate() {
   const id=chosen.value.id
   // One key per immutable attempt: kept after an ambiguous failure, renewed on any edit.
   const notice=t('librefinance', 'Existing journal entry associated; no transfer created.')
+  const requestSpace=activeId.value
+  const sameSpace=()=>String(requestSpace)===String(activeId.value)
   let submitted=false
   let done=await perform(async()=>{
     await allocationAttempts.submit(current,activeId.value,id,{
@@ -420,12 +422,12 @@ async function allocate() {
     submitted=true
   },notice)
   // The server committed even if a reload superseded this request: still report it.
-  if(!done&&submitted){
+  if(!done&&submitted&&sameSpace()){
     error.value='';success.value=notice
     await load()
     done=true
   }
-  if(done && chosen.value?.id===id){allocated.value=false;await showInvoice(id, true)}
+  if(done && sameSpace() && chosen.value?.id===id){allocated.value=false;await showInvoice(id, true)}
 }
 const allocationAttempts=createAllocationAttempts()
 // Draft correction and removal. The server remains authoritative for status,
