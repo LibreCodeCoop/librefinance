@@ -28,6 +28,8 @@ use OCA\LibreFinance\PublicAPI\FinanceApi;
 final class HistoricalRelationshipPreviewService {
     private const MODULE = 'librefinance_import';
     public const MAX_LIMIT = 100;
+    /** Upper bound of one decoded artifact; mirrors the validator's per-artifact limit. */
+    private const MAX_ARTIFACT_BYTES = 4194304;
     private const MOVEMENTS = ['settlements', 'payments'];
     private const DOCUMENTS = ['bills', 'invoices'];
     private const RELEVANT = ['accounts', 'settlements', 'payments', 'transfers',
@@ -39,6 +41,36 @@ final class HistoricalRelationshipPreviewService {
         private FinanceApi $finance,
         private BundleValidator $validator = new BundleValidator(),
     ) {}
+
+    /**
+     * Artifacts are opaque bytes. A JSON string is taken verbatim (text); binary content is
+     * sent as {"encoding":"base64","data":"<base64>"} and decoded before validation.
+     *
+     * @param array<array-key,mixed> $artifacts
+     * @return array<array-key,mixed>
+     * @throws DomainException
+     */
+    public static function decodeArtifacts(array $artifacts): array {
+        $out = [];
+        foreach ($artifacts as $artifactId => $artifact) {
+            if (is_array($artifact)) {
+                $keys = array_keys($artifact);
+                sort($keys, SORT_STRING);
+                if ($keys !== ['data', 'encoding'] || $artifact['encoding'] !== 'base64'
+                    || !is_string($artifact['data'])
+                    || strlen($artifact['data']) > intdiv(self::MAX_ARTIFACT_BYTES + 2, 3) * 4) {
+                    throw new DomainException('invalid_import_bundle');
+                }
+                $decoded = base64_decode($artifact['data'], true);
+                if ($decoded === false || strlen($decoded) > self::MAX_ARTIFACT_BYTES) {
+                    throw new DomainException('invalid_import_bundle');
+                }
+                $artifact = $decoded;
+            }
+            $out[$artifactId] = $artifact;
+        }
+        return $out;
+    }
 
     /**
      * @return array<string,mixed>
@@ -64,7 +96,8 @@ final class HistoricalRelationshipPreviewService {
             throw new DomainException('invalid_import_bundle');
         }
         $chunks = $input['chunks'] ?? [];
-        $report = $this->validator->inspect($input['manifest'], $chunks, $input['artifacts'] ?? []);
+        $artifacts = self::decodeArtifacts($input['artifacts'] ?? []);
+        $report = $this->validator->inspect($input['manifest'], $chunks, $artifacts);
         $manifest = json_decode($input['manifest'], true, 32, JSON_THROW_ON_ERROR);
         $missing = array_flip(array_map('strval', $report['checkpoint']['missingChunks']));
 
@@ -298,6 +331,7 @@ final class HistoricalRelationshipPreviewService {
         $legOf = [];
         $claimants = [];
         $ineligibleClaims = [];
+        $ineligibleTransfers = [];
         foreach ($rows as $key => $row) {
             if ($row['classification'] !== 'transfer') {
                 continue;
@@ -315,6 +349,7 @@ final class HistoricalRelationshipPreviewService {
                     $claimants[$legKey][$key] = $eligible;
                     if (!$eligible && $row['sourceState'] !== 'deleted') {
                         $ineligibleClaims[$legKey][$key] = true;
+                        $ineligibleTransfers[$key] = true;
                     }
                 }
             }
@@ -426,13 +461,7 @@ final class HistoricalRelationshipPreviewService {
             }
             // A transfer that cannot represent its claimed legs (no usable amount or currency)
             // is relationship evidence only: its legs stay the counted cash events.
-            $representsNothing = false;
-            foreach ($ineligibleClaims as $byTransfer) {
-                if (isset($byTransfer[$key])) {
-                    $representsNothing = true;
-                    break;
-                }
-            }
+            $representsNothing = isset($ineligibleTransfers[$key]);
             $row['counted'] = $row['sourceState'] !== 'deleted' && !$representsNothing;
             $row['direction'] = 'transfer';
             if ($row['sourceState'] === 'deleted') {
@@ -598,7 +627,9 @@ final class HistoricalRelationshipPreviewService {
                 'transfer' => TransferImportService::externalId($companyKey, $row['id']),
                 default => null,
             };
-            $map = $mappings[$kind][$row['workspaceId']][$row['id']] ?? null;
+            // Only bills have a persisted mapping kind; invoices (and other documents) stay unmapped.
+            $hasMappingKind = $kind !== 'document' || $row['resource'] === 'bills';
+            $map = $hasMappingKind ? ($mappings[$kind][$row['workspaceId']][$row['id']] ?? null) : null;
             if ($map !== null && $kind === 'transaction'
                 && isset($index[$row['workspaceId'] . '/settlements/' . $row['id']],
                     $index[$row['workspaceId'] . '/payments/' . $row['id']])) {
@@ -608,7 +639,7 @@ final class HistoricalRelationshipPreviewService {
                 $add($key, 'destination_ambiguous');
                 continue;
             }
-            if ($map === null && isset($unverified[$kind][$row['workspaceId']][$row['id']])) {
+            if ($map === null && $hasMappingKind && isset($unverified[$kind][$row['workspaceId']][$row['id']])) {
                 $row['destination'] = ['state' => 'mapped_instance_unverified', 'targetId' => null,
                     'targetStatus' => null, 'stagingExternalId' => $external];
                 $add($key, 'destination_instance_unverified');
@@ -871,6 +902,10 @@ final class HistoricalRelationshipPreviewService {
                 // Ambiguous leg ownership: the totals cannot be called matched.
                 $check['status'] = 'unverified';
                 break;
+            }
+            if (isset($codes['transfer_leg_conflict']) && $check['status'] === 'matched') {
+                // The transfer replaced the conflicting leg's contribution: not verifiable.
+                $check['status'] = 'unverified';
             }
         }
 

@@ -364,7 +364,11 @@ reutiliza esses totais.
 
 `POST /spaces/{spaceId}/historical-relationships` (capacidade `imports.read`)
 recebe `bundleJson` (objeto JSON com `manifest`, `chunks` por identificador e
-`artifacts` opcional; até 8 MiB) de um pacote neutro validado por
+`artifacts` opcional; até 8 MiB). Cada artefato é uma string JSON (texto, bytes
+verbatim) ou, para conteúdo binário, o objeto
+`{"encoding":"base64","data":"<base64>"}`, decodificado antes da validação
+(limite de 4 MiB decodificados; excedê-lo ou base64 inválido retorna 422).
+O pacote neutro é validado por
 `BundleValidator`, e `limit` (1 a 100, padrão 50) e `offset`. Responde com um
 plano determinístico e limitado: cada registro recebe uma classificação
 (`standalone_movement`, `document_settlement`, `transfer_leg`, `transfer`,

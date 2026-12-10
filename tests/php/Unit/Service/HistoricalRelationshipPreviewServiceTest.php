@@ -536,6 +536,92 @@ final class HistoricalRelationshipPreviewServiceTest extends TestCase {
         }
     }
 
+    public function testBillMappingIsNeverReadForAnInvoiceWithTheSameSourceId(): void {
+        $invoice = self::rec('invoices', '42', ['kind' => 'commercial_document', 'money' => self::money('500'),
+            'fields' => ['observed' => ['issued_at' => '2024-03-01', 'status' => 'open']]]);
+        $records = [...self::accounts(), self::bill('42', '500'), $invoice];
+        $mappings = ['document' => [self::W => ['42' => ['targetId' => 9, 'payloadHash' => 'h']]]];
+        foreach ([['inst-1'], ['other']] as [$owner]) {
+            $items = self::byId($this->plan($records, [], $mappings, [], 100, 0, 'inst-1', [self::W => $owner]));
+            self::assertSame('unmapped', $items['invoices/42']['destination']['state']);
+            self::assertNotContains('destination_instance_unverified', $items['invoices/42']['evidence']);
+            self::assertNotContains('destination_state_unknown', $items['invoices/42']['evidence']);
+            self::assertNotSame('unmapped', $items['bills/42']['destination']['state']);
+        }
+        $billOnly = self::byId($this->plan([...self::accounts(), self::bill('42', '500')], [], $mappings));
+        self::assertSame('mapped_state_unknown', $billOnly['bills/42']['destination']['state']);
+    }
+
+    public function testTransferLegAmountConflictDowngradesControlTotalCheck(): void {
+        $refs = fn(): array => [self::ref('accounts', 'a1', 'from_account'), self::ref('accounts', 'a2', 'to_account'),
+            self::ref('settlements', 'l1', 'from_transaction'), self::ref('settlements', 'l2', 'to_transaction')];
+        $run = function (string $legMinor) use ($refs): array {
+            return $this->plan([...self::accounts(),
+                self::movement('l1', 'expense-transfer', $legMinor, 'a1'),
+                self::movement('l2', 'income-transfer', '100', 'a2'),
+                self::rec('transfers', 'tr1', ['money' => self::money('100'), 'references' => $refs(),
+                    'fields' => ['observed' => ['paid_at' => '2024-02-02', 'status' => 'done']]])]);
+        };
+        $conflict = $run('90');
+        self::assertContains('transfer_leg_conflict', self::byId($conflict)['transfers/tr1']['evidence']);
+        self::assertSame('unverified', $conflict['controlTotalCheck']['status']);
+        $equal = $run('100');
+        self::assertSame('matched', $equal['controlTotalCheck']['status']);
+    }
+
+    public function testArtifactsAcceptTextVerbatimAndBase64Binary(): void {
+        $out = HistoricalRelationshipPreviewService::decodeArtifacts([
+            'a1' => 'plain text',
+            'a2' => ['encoding' => 'base64', 'data' => base64_encode("\xFF")],
+            'a3' => ['data' => base64_encode("\x00\xFE"), 'encoding' => 'base64']]);
+        self::assertSame(['a1' => 'plain text', 'a2' => "\xFF", 'a3' => "\x00\xFE"], $out);
+    }
+
+    public function testInvalidOrOversizedArtifactEncodingIsRejected(): void {
+        $bad = [
+            ['encoding' => 'hex', 'data' => 'ff'],
+            ['encoding' => 'base64', 'data' => '***'],
+            ['encoding' => 'base64', 'data' => 5],
+            ['encoding' => 'base64', 'data' => 'AA==', 'extra' => 1],
+            ['encoding' => 'base64', 'data' => base64_encode(str_repeat('x', 4194305))],
+        ];
+        foreach ($bad as $artifact) {
+            try {
+                HistoricalRelationshipPreviewService::decodeArtifacts(['a' => $artifact]);
+                self::fail('Expected invalid_import_bundle');
+            } catch (\DomainException $e) {
+                self::assertSame('invalid_import_bundle', $e->getMessage());
+            }
+        }
+        $max = HistoricalRelationshipPreviewService::decodeArtifacts(
+            ['a' => ['encoding' => 'base64', 'data' => base64_encode(str_repeat('x', 4194304))]]);
+        self::assertSame(4194304, strlen($max['a']));
+    }
+
+    public function testManyIneligibleTransfersKeepTheirLegsCountedAndEmitEvidence(): void {
+        $records = [...self::accounts()];
+        for ($i = 1; $i <= 200; $i++) {
+            $records[] = self::movement("m$i", 'expense-transfer', '700', 'a1', ['reference' => "R$i"]);
+            $records[] = self::movement("n$i", 'income-transfer', '700', 'a2', ['reference' => "R$i"]);
+            $records[] = self::rec('transfers', "tr$i", ['references' => [
+                self::ref('accounts', 'a1', 'from_account'), self::ref('accounts', 'a2', 'to_account'),
+                self::ref('settlements', "m$i", 'from_transaction'), self::ref('settlements', "n$i", 'to_transaction')],
+                'fields' => ['observed' => ['paid_at' => '2024-02-02']],
+                'money' => $i % 2 === 0 ? [] : self::money('700')]);
+        }
+        $plan = $this->plan($records, [], [], [], 100);
+        self::assertSame($plan, $this->plan($records, [], [], [], 100));
+        $all = [];
+        for ($offset = 0; $offset < 600; $offset += 100) {
+            $all += self::byId($this->plan($records, [], [], [], 100, $offset));
+        }
+        self::assertTrue($all['transfers/tr1']['counted']);
+        self::assertFalse($all['transfers/tr2']['counted']);
+        self::assertContains('transfer_amount_unusable', $all['transfers/tr2']['evidence']);
+        self::assertTrue($all['settlements/m2']['counted']);
+        self::assertFalse($all['settlements/m1']['counted']);
+    }
+
     private static function transferOf(array $refs, array $over = []): array {
         return self::rec('transfers', 'tr1', [...[
             'references' => $refs, 'fields' => ['observed' => ['paid_at' => '2024-02-02']]], ...$over]);
