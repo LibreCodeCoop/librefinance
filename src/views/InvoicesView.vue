@@ -49,7 +49,7 @@ function commercialStatus(status, kind = chosen.value?.kind || creationKind.valu
     draft: t('librefinance', 'Draft'),
     issued: purchase?t('librefinance', 'Confirmed purchase'):t('librefinance', 'Confirmed sale'),
     partially_paid: purchase?t('librefinance', 'Partial payment'):t('librefinance', 'Partial receipt'),
-    paid: t('librefinance', 'Settled by journal entry'),
+    paid: t('librefinance', 'Paid'),
     removed: t('librefinance', 'Removed'),
   })[status] || status
 }
@@ -66,7 +66,7 @@ const invoiceStatuses=[
   {value:'draft',label:t('librefinance', 'Draft')},
   {value:'issued',label:t('librefinance', 'Confirmed sale')+' / '+t('librefinance', 'Confirmed purchase')},
   {value:'partially_paid',label:t('librefinance', 'Partial')},
-  {value:'paid',label:t('librefinance', 'Settled by journal entry')},
+  {value:'paid',label:t('librefinance', 'Paid')},
 ]
 const issueFromDraft=ref('')
 const issueThroughDraft=ref('')

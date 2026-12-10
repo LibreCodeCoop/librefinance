@@ -1260,6 +1260,7 @@ OC.L10N.register(
     "Partial payment" : "Pagamento parcial",
     "Partial receipt" : "Recebimento parcial",
     "Settled by journal entry" : "Liquidado por lançamento",
+    "Paid" : "Pago",
     "Removed" : "Removido",
     "Partial" : "Parcial",
     "Receipt or payment recorded without duplication. Journal entry #{id}." : "Recebimento ou pagamento registrado sem duplicidade. Lançamento #{id}.",
