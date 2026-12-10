@@ -365,6 +365,36 @@ tipo em `kinds`; `journal_entries`, `documents`, `settlements`, `workforce` e
 `fiscal_artifacts` aparecem em `unresolvedResources`. A prévia de inventário
 reutiliza esses totais.
 
+### Prévia de relações históricas (somente leitura)
+
+`POST /spaces/{spaceId}/historical-relationships` (capacidade `imports.read`)
+recebe `bundleJson`, uma string com o pacote serializado em JSON (o objeto
+serializado contém `manifest`, `chunks` por identificador e `artifacts`
+opcional; até 8 MiB). No pacote serializado, `manifest` e cada valor de
+`chunks[id]` são, eles próprios, textos JSON (codificação dupla), nunca objetos.
+Exemplo: `{"bundleJson":"{\"manifest\":\"{...}\",\"chunks\":{\"c1\":\"{...}\"}}"}`;
+`bundleJson` deve ser uma string. Uma string cujo conteúdo é inválido, por exemplo
+com um `manifest` objeto em vez de texto JSON, é rejeitada
+com 422 `invalid_import_bundle`. Cada artefato é uma string JSON (texto, bytes
+verbatim) ou, para conteúdo binário, o objeto
+`{"encoding":"base64","data":"<base64>"}`, decodificado antes da validação
+(limite de 4 MiB decodificados; excedê-lo ou base64 inválido retorna 422).
+O pacote neutro é validado por
+`BundleValidator`, e `limit` (1 a 100, padrão 50) e `offset`. Responde com um
+plano determinístico e limitado: cada registro recebe uma classificação
+(`standalone_movement`, `document_settlement`, `transfer_leg`, `transfer`,
+`document`, `reconciliation`, `bank_evidence`), `counted` (um evento
+econômico é contado uma única vez), datas, moeda, escala, `amountMinor` exato
+em string, o estado original e `evidence` (por exemplo `partial_payment`,
+`conflicting_allocation`, `shared_transaction_reference`, `duplicate_origin`,
+`paired_transfer`, `transfer_leg_unpaired`, `destination_account_unmapped`,
+`*_unresolved` e `*_collection_unknown`). `destination` traz o mapeamento
+`lfm_records` e a identidade de staging (`stagingExternalId`). `controlTotals`
+somam por conta e moeda em unidades menores exatas e `controlTotalCheck`
+as confere com o `ControlTotalComparator`. Coleções inacessíveis aparecem em
+`collections` com `known: false` e nunca como vazias. `readOnly` é sempre
+`true`; nada é lançado, pago, conciliado ou ativado. Erros: 401, 403, 404, 422.
+
 ### Provedores de origem registrados (somente leitura)
 
 `GET /spaces/{spaceId}/import-sources` (capacidade `imports.read`) lista os

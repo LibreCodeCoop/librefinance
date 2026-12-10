@@ -447,7 +447,8 @@ final class TransferImportService {
         return array_diff(array_keys($row), $fields) === [];
     }
 
-    private static function externalId(array $source, string $sourceId): string {
+    /** Staging identity of a transfer; also reported by the read-only relationship preview. */
+    public static function externalId(array $source, string $sourceId): string {
         return 'lfmt:' . hash('sha256', json_encode([
             $source['system'], $source['companyId'], $sourceId,
         ], JSON_THROW_ON_ERROR));

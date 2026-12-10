@@ -10,6 +10,7 @@ use OCP\AppFramework\Http\Attribute\FrontpageRoute;
 
 use DomainException;
 use OCA\LibreFinance\PublicAPI\FinanceApi;
+use OCA\LibreFinance\Service\HistoricalRelationshipPreviewService;
 use OCA\LibreFinance\Service\ImportService;
 use OCA\LibreFinance\ResponseDefinitions;
 use OCP\AppFramework\Controller;
@@ -21,6 +22,7 @@ use OCP\IRequest;
 
 /**
  * @psalm-import-type LibreFinanceError from ResponseDefinitions
+ * @psalm-import-type LibreFinanceHistoricalRelationshipPreview from ResponseDefinitions
  * @psalm-import-type LibreFinanceImportApplied from ResponseDefinitions
  * @psalm-import-type LibreFinanceImportCoverage from ResponseDefinitions
  * @psalm-import-type LibreFinanceImportMappingPlan from ResponseDefinitions
@@ -32,7 +34,8 @@ use OCP\IRequest;
  */
 final class ImportController extends Controller {
     public function __construct(string $appName, IRequest $request,
-        private ImportService $service, private FinanceApi $finance) {
+        private ImportService $service, private FinanceApi $finance,
+        private HistoricalRelationshipPreviewService $relationships) {
         parent::__construct($appName, $request);
     }
 
@@ -237,6 +240,30 @@ final class ImportController extends Controller {
         string $bundleJson, int $pageSize = 50, int $maxPages = 10): JSONResponse {
         return $this->respond(fn(): array => $this->finance->previewImportSource($spaceId,
             'librefinance_import', $sourceId, $format, $bundleJson, $pageSize, $maxPages));
+    }
+
+    /**
+     * Preview historical payment, allocation, transfer and reconciliation relationships of a neutral bundle (read-only, never posts, pays, reconciles or activates a source)
+     *
+     * @param int $spaceId Workspace identifier
+     * @param string $bundleJson JSON object with the manifest text, the chunk texts by identifier and optional artifacts
+     * @param int $limit Items per page from 1 to 100
+     * @param int $offset Zero-based position in the deterministic item order
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceHistoricalRelationshipPreview, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Bounded deterministic plan with control totals and per-record evidence
+     * 401: Authentication required
+     * 403: Capability imports.read denied or module disabled
+     * 404: Workspace or module not found
+     * 422: Invalid bundle, limits or interchange content
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/historical-relationships')]
+    public function historicalRelationships(int $spaceId, string $bundleJson,
+        int $limit = 50, int $offset = 0): JSONResponse {
+        return $this->respond(fn(): array =>
+            $this->relationships->preview($spaceId, $bundleJson, $limit, $offset));
     }
 
     private function respond(callable $work): JSONResponse {

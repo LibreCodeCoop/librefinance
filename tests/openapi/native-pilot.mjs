@@ -154,7 +154,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       [method.toUpperCase() + ' ' + path.replace(/^\/index\.php/, ''), item[method]]))
     .filter(([key]) => bankKeys.has(key)))
   const keyOf = route => route.request + ' ' + route.path
-  assert.equal(routes.length, 38) // includes bank connections (#332), sync status and trigger (#361) and import-sources list and preview (#331)
+  assert.equal(routes.length, 39) // includes bank connections (#332), sync status and trigger (#361), import-sources list and preview (#331) and historical relationships (#360)
   assert.deepEqual([...operations.keys()].sort(), routes.map(keyOf).sort())
   {
     const key = exportRoute.request + ' ' + exportRoute.path
@@ -289,6 +289,12 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
         'complete', 'readOnly', 'limits', 'inventory'],
       [['spaceId', true], ['sourceId', true]],
       [['format', true], ['bundleJson', true], ['pageSize', false], ['maxPages', false]]],
+    // Historical relationship preview (#360): read-only, bounded, deterministic.
+    'librefinance.import.historicalrelationships': ['200', ['401', '403', '404', '422'],
+      ['format', 'source', 'snapshotId', 'cutoff', 'bundleStatus', 'complete', 'planHash', 'collections', 'counts',
+        'controlTotals', 'controlTotalCheck', 'evidenceSummary', 'items', 'total', 'offset', 'nextOffset',
+        'readOnly', 'postingCreated', 'paymentCreated', 'reconciliationCreated', 'sourceActivated'],
+      [['spaceId', true]], [['bundleJson', true], ['limit', false], ['offset', false]]],
     'librefinance.inventory.preview': ['200', ['401', '403', '404', '422'],
       ['format', 'source', 'manifestHash', 'resources', 'summary', 'readOnly', 'notes'],
       [['spaceId', true]], [['inventoryJson', true]]],
@@ -1878,4 +1884,40 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   assert.equal(preview.properties.readOnly.type, 'boolean')
   assert(preview.required.includes('limits') && preview.required.includes('complete'))
   console.log('Strict native import source registry contract verified')
+}
+{
+  // Historical relationship preview (#360): typed, read-only, no write side effects.
+  const native = native30.standard
+  const path = '/index.php/apps/librefinance/api/spaces/{spaceId}/historical-relationships'
+  const assertRelationshipPreview = paths => {
+    const operation = paths[path]?.post
+    assert(operation, 'historical relationship operation is extracted from the controller metadata')
+    assert(!paths[path].get && !paths[path].put && !paths[path].delete, 'preview is POST only')
+    for (const status of ['200', '401', '403', '404', '422']) assert(operation.responses[status], 'relationships ' + status)
+    const resolved = schema => schema.$ref ? native.components.schemas[schema.$ref.split('/').pop()] : schema
+    const plan = resolved(operation.responses['200'].content['application/json'].schema)
+    for (const field of ['readOnly', 'postingCreated', 'paymentCreated', 'reconciliationCreated', 'sourceActivated']) {
+      assert.equal(plan.properties[field].type, 'boolean', field)
+    }
+    const total = resolved(resolved(plan.properties.controlTotals).items)
+    for (const field of ['inflowMinor', 'outflowMinor', 'netMinor']) {
+      assert.equal(total.properties[field].type, 'string', 'exact minor units: ' + field)
+    }
+    // A settlement row carries allocation null and a document an object: the schema
+    // must be a directly typed nullable object, not a nullable allOf wrapper.
+    const item = resolved(resolved(plan.properties.items).items)
+    const allocation = item.properties.allocation
+    assert.equal(allocation.type, 'object', 'allocation is a typed object')
+    assert.equal(allocation.nullable, true, 'allocation accepts null')
+    assert(!allocation.allOf, 'allocation is not a nullable allOf wrapper')
+    for (const field of ['state', 'allocatedMinor', 'remainingMinor', 'settlementIds']) {
+      assert(allocation.properties[field], 'allocation ' + field)
+    }
+  }
+  assertRelationshipPreview(native.paths)
+  // Deliberate stale-spec negative check: a specification without the operation is rejected.
+  const stale = structuredClone(native.paths)
+  delete stale[path]
+  assert.throws(() => assertRelationshipPreview(stale), /historical relationship operation is extracted/)
+  console.log('Strict native historical relationship preview contract verified')
 }
