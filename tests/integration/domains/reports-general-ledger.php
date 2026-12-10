@@ -226,6 +226,25 @@ for ($i = 0; $i < 55; ++$i) {
     $t->check('create zero-posting account ' . $i, $a, 'POST', $base . '/accounts',
         ['code' => 'CTL' . $i . '-' . strtoupper(substr($tag, 0, 6)), 'name' => 'Synthetic zero ' . $i, 'class' => 'asset'], 201);
 }
+// The harness has no database handle; the public read APIs expose the same
+// counts: accounts (count and max id) and the posting count of the three
+// ledger accounts. Journal and posting rows are covered by those counts.
+$probe = static function () use ($t, $a, $app, $base, $cash, $income, $expense): array {
+    $chartNow = $t->request($a, 'GET', $base . '/accounts')['body']['accounts'] ?? [];
+    $rows = [];
+    foreach ([$cash, $income, $expense] as $id) {
+        $rows[$id] = $t->requestModule($a, $app, 'GET', $base . '/general-ledger?accountId=' . $id
+            . '&from=2000-01-01&through=2099-12-31')['body']['rowCount'] ?? null;
+    }
+    // Journals (and their embedded postings, when listed) are read through the
+    // public journal list: row count and max id must also stay unchanged.
+    $journalsNow = $t->request($a, 'GET', $base . '/journals')['body']['journals'] ?? [];
+    $journalIds = array_map('intval', array_column($journalsNow, 'id'));
+    return ['accounts' => count($chartNow), 'maxAccountId' => max(array_column($chartNow, 'id')), 'postings' => $rows,
+        'journals' => count($journalsNow), 'maxJournalId' => $journalIds === [] ? 0 : max($journalIds),
+        'embeddedPostings' => array_sum(array_map(static fn(array $j): int => count($j['postings'] ?? []), $journalsNow))];
+};
+$writesBefore = $probe();
 $snapshotBefore = $t->checkModule('general ledger snapshot before controls', $a, $app, 'GET', $reportPath, null, 200)['snapshot'];
 $trialBefore = $t->checkModule('trial balance before controls', $a, $app, 'GET',
     $base . '/trial-balance?through=2099-12-31', null, 200);
@@ -270,6 +289,8 @@ $t->checkModule('general ledger snapshot is unchanged by controls', $a, $app, 'G
     static fn(array $v): bool => $v['snapshot'] === $snapshotBefore);
 $t->checkModule('trial balance is unchanged by controls', $a, $app, 'GET',
     $base . '/trial-balance?through=2099-12-31', null, 200, static fn(array $v): bool => $v === $trialBefore);
+$t->record('controls reads left account and posting counts and max account id unchanged',
+    $probe() === $writesBefore, json_encode($writesBefore));
 $t->checkModule('continuation cannot change the cutoff date', $a, $app, 'GET',
     $ctl('2099-12-30') . '&continuation=' . $first['nextContinuation'], null, 422);
 $t->checkModule('outside user cannot read ledger controls', $b, $app, 'GET', $ctl('2099-12-31'), null, 404);
@@ -287,4 +308,43 @@ $t->checkModule('stale continuation is rejected after a relevant ledger change',
 $t->checkModule('fresh controls include the new posting exactly', $a, $app, 'GET', $ctl('2099-12-31'), null, 200,
     static fn(array $v): bool => $totals($v) === ['ledger_debit_total' => '12763', 'ledger_credit_total' => '12763']
         && $v['fingerprint'] !== $first['fingerprint']);
+// No built-in role lacks reports.read, so (as in reports-cash-flow.php) a member
+// without a usable capability is a member of a workspace whose reports module is
+// disabled: the repository contract is 403 for that member (404 is for outsiders).
+$capSpace = $t->check('create workspace for the member without reports.read', $a, 'POST', '/spaces',
+    ['name' => 'Synthetic no-capability ledger ' . $tag, 'kind' => 'organization', 'currency' => 'BRL'], 201);
+$capBase = '/spaces/' . $capSpace['id'];
+$t->check('add a member to the no-capability workspace', $a, 'POST', $capBase . '/members', ['uid' => $b, 'role' => 'viewer'], 200);
+$t->checkModule('member with reports.read can read ledger controls', $b, $app, 'GET',
+    $capBase . '/ledger-controls?effectiveOn=2026-12-31', null, 200);
+$t->check('disable reports for the no-capability workspace', $a, 'PUT', $capBase . '/modules/' . $app, ['enabled' => false], 200);
+$t->checkModule('member without reports.read is denied ledger controls with 403', $b, $app, 'GET',
+    $capBase . '/ledger-controls?effectiveOn=2026-12-31', null, 403);
+$t->checkModule('member without reports.read is denied a continuation with 403', $b, $app, 'GET',
+    $capBase . '/ledger-controls?effectiveOn=2026-12-31&continuation=not-a-token', null, 403);
+$t->checkModule('outside user still gets 404 for the foreign workspace controls', $b, $app, 'GET',
+    $ctl('2099-12-31'), null, 404);
+
+// LedgerQueryBudget: each workspace has 2 admission slots of 60 starts per minute.
+// A dedicated synthetic workspace is read until the budget is exhausted, so no
+// other workspace in this file is starved. Kept last on purpose.
+$busySpace = $t->check('create dedicated workspace for the ledger budget', $a, 'POST', '/spaces',
+    ['name' => 'Synthetic ledger budget ' . $tag, 'kind' => 'organization', 'currency' => 'BRL'], 201);
+$busyPath = '/spaces/' . $busySpace['id'] . '/ledger-controls?effectiveOn=2026-12-31';
+$admitted = 0;
+$busy = null;
+for ($i = 0; $i < 400; ++$i) {
+    $r = $t->requestModule($a, $app, 'GET', $busyPath);
+    if ($r['code'] === 200) {
+        ++$admitted;
+        continue;
+    }
+    $busy = $r;
+    break;
+}
+$t->record('ledger controls read over the workspace budget is refused with 429 ledger_report_busy',
+    $busy !== null && $busy['code'] === 429 && ($busy['body']['error'] ?? null) === 'ledger_report_busy' && $admitted >= 60,
+    $admitted . ' admitted reads, then HTTP ' . ($busy['code'] ?? 'none'));
+$t->checkModule('another workspace is not starved by the exhausted budget', $a, $app, 'GET',
+    $ctl('2099-12-31'), null, 200);
 $t->finish();
