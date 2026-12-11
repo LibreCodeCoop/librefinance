@@ -1841,6 +1841,26 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   }
   assert.equal(schemaOf(base + 'obligations/{obligationId}').properties.obligation.properties.amount_minor.type, 'integer')
   assert.equal(schemaOf(post + 'invoices/{invoiceId}/allocations', '201').properties.paidMinor.type, 'integer')
+  // Idempotent allocation retry (#378). A spec generated before the optional
+  // key and replay flag existed must fail with an explicit stale-spec message.
+  {
+    const allocate = operations.get(post + 'invoices/{invoiceId}/allocations')
+    assert(allocate, 'stale OpenAPI spec: invoices/{invoiceId}/allocations is missing; regenerate it with the official nextcloud/openapi-extractor')
+    const requestBody = allocate.requestBody.content['application/json'].schema
+    assert(requestBody.properties?.operationKey,
+      'stale OpenAPI spec: allocation request lacks operationKey; regenerate it with the official nextcloud/openapi-extractor')
+    assert(!(requestBody.required ?? []).includes('operationKey'), 'allocation operationKey stays optional for existing clients')
+    assert.equal(requestBody.properties.operationKey.type, 'string')
+    for (const code of ['200', '201']) {
+      assert(allocate.responses[code],
+        'stale OpenAPI spec: allocation does not document ' + code + '; regenerate it with the official nextcloud/openapi-extractor')
+      const body = allocate.responses[code].content['application/json'].schema
+      assert(body.properties?.replayed && body.required.includes('replayed'),
+        'stale OpenAPI spec: allocation response ' + code + ' lacks replayed; regenerate it with the official nextcloud/openapi-extractor')
+      assert.equal(body.properties.replayed.type, 'boolean')
+    }
+    assert(allocate.responses['409'], 'allocation documents 409 (idempotency_conflict)')
+  }
   assert.equal(schemaOf(post + 'invoices/{invoiceId}/issue').properties.isFiscalDocument.type, 'boolean')
   // Commercial cancellation contract. A spec generated before the typed route
   // existed must fail here with an explicit stale-spec message, never pass.

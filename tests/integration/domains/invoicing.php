@@ -304,6 +304,54 @@ $t->checkModule('replay changed nothing: two allocations, paid in full',$a,$app,
     $base.'/invoices/'.$rkId,null,200,
     static fn(array $v):bool=>count($v['allocations']??[])===2
         &&($v['invoice']['paid_minor']??null)===10000&&$v['invoice']['status']==='paid');
+// Replay is side-effect free: audit rows, allocations, version, paid amount and status
+// are compared before and after, including a replay inside a closed fiscal period.
+$rdb=\OC::$server->get(\OCP\IDBConnection::class);$rInt=\OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT;
+$rkState=static function() use($rdb,$rInt,$id,$rkId):array{
+    $count=static function(string $table) use($rdb,$rInt,$id,$rkId):int{
+        $q=$rdb->getQueryBuilder();
+        $q->select($q->func()->count('*','n'))->from($table)
+            ->where($q->expr()->eq('space_id',$q->createNamedParameter($id,$rInt)))
+            ->andWhere($q->expr()->eq('invoice_id',$q->createNamedParameter($rkId,$rInt)));
+        return (int)$q->executeQuery()->fetchOne();
+    };
+    $q=$rdb->getQueryBuilder();
+    $q->select('version','paid_minor','status')->from('lfi_invoices')
+        ->where($q->expr()->eq('id',$q->createNamedParameter($rkId,$rInt)))
+        ->andWhere($q->expr()->eq('space_id',$q->createNamedParameter($id,$rInt)));
+    $row=$q->executeQuery()->fetchAssociative()?:[];
+    return ['audit'=>$count('lfi_audit'),'allocations'=>$count('lfi_allocations'),
+        'version'=>(int)($row['version']??-1),'paid'=>(int)($row['paid_minor']??-1),
+        'status'=>(string)($row['status']??'')];
+};
+$rkBefore=$rkState();
+$t->record('replay baseline has two allocations and a paid invoice',
+    $rkBefore['allocations']===2&&$rkBefore['paid']===10000&&$rkBefore['status']==='paid'&&$rkBefore['audit']>=2,
+    'state',$rkBefore);
+$t->checkModule('exact replay of the first key leaves the invoice untouched',$a,$app,'POST',
+    $base.'/invoices/'.$rkId.'/allocations',$allocA+['operationKey'=>$keyA],200,
+    static fn(array $v):bool=>($v['replayed']??null)===true&&($v['id']??null)===$first['id']);
+$t->record('replay changed no audit row, allocation, version, amount or status',
+    $rkState()===$rkBefore,'state',[$rkBefore,$rkState()]);
+// Replay after the covering fiscal period is closed: the stored allocation is
+// returned (200, replayed=true) and nothing is written.
+$t->check('close the covering period again before replaying',$a,'POST',
+    $base.'/fiscal-periods/'.$closePeriod['id'].'/close',
+    ['expectedRevision'=>$closePeriod['revision']+2,'reason'=>'Synthetic replay close'],200);
+$t->checkModule('keyed replay after period closure returns the original allocation',$a,$app,'POST',
+    $base.'/invoices/'.$rkId.'/allocations',$allocA+['operationKey'=>$keyA],200,
+    static fn(array $v):bool=>($v['replayed']??null)===true&&($v['id']??null)===$first['id']);
+$t->checkModule('final-allocation replay after period closure is still a replay',$a,$app,'POST',
+    $base.'/invoices/'.$rkId.'/allocations',$allocB+['operationKey'=>$keyB],200,
+    static fn(array $v):bool=>($v['replayed']??null)===true&&($v['status']??null)==='paid');
+$t->checkModule('changed payload after period closure still conflicts',$a,$app,'POST',
+    $base.'/invoices/'.$rkId.'/allocations',['amountMinor'=>3999]+$allocA+['operationKey'=>$keyA],409,
+    static fn(array $v):bool=>($v['error']??null)==='idempotency_conflict');
+$t->record('replays inside a closed period changed no audit, allocation, version, amount or status',
+    $rkState()===$rkBefore,'state',[$rkBefore,$rkState()]);
+$t->check('reopen the covering period after the replay check',$a,'POST',
+    $base.'/fiscal-periods/'.$closePeriod['id'].'/reopen',
+    ['expectedRevision'=>$closePeriod['revision']+3,'reason'=>'Synthetic replay reopen'],200);
 $t->checkModule('inclusive VAT decomposed without float',$a,$app,'POST',
     $base.'/invoices',array_replace($invoicePayload,[
         'number'=>'INCL-'.$tag,'lines'=>[['description'=>'Inclusive','quantity'=>1,
@@ -334,8 +382,20 @@ $t->checkModule('viewer cannot create tax rules',$b,$app,'POST',
     $base.'/tax-rules',array_replace($baseTax,['code'=>'VIEW_'.$tag]),403);
 $t->checkModule('viewer cannot issue invoice',$b,$app,'POST',
     $base.'/invoices/'.$invoiceId.'/issue',null,403);
+// A viewer holding a valid key is denied before any replay lookup: no allocation is returned.
+$t->checkModule('viewer cannot replay a keyed allocation',$b,$app,'POST',
+    $base.'/invoices/'.$rkId.'/allocations',$allocA+['operationKey'=>$keyA],403,
+    static fn(array $v):bool=>!array_key_exists('id',$v)&&!array_key_exists('replayed',$v));
+$t->checkModule('viewer cannot create a new keyed allocation',$b,$app,'POST',
+    $base.'/invoices/'.$rkId.'/allocations',$allocB+['operationKey'=>'alloc:viewer-'.$tag],403,
+    static fn(array $v):bool=>!array_key_exists('id',$v)&&!array_key_exists('replayed',$v));
 $t->check('revoke invoice viewer',$a,'DELETE',$base.'/members/'.$b,null,200);
 $t->checkModule('revoked viewer cannot see invoices',$b,$app,'GET',$base.'/invoices',null,404);
+$t->checkModule('revoked member cannot replay a keyed allocation',$b,$app,'POST',
+    $base.'/invoices/'.$rkId.'/allocations',$allocA+['operationKey'=>$keyA],404,
+    static fn(array $v):bool=>!array_key_exists('id',$v)&&!array_key_exists('replayed',$v));
+$t->record('denied callers changed no audit, allocation, version, amount or status',
+    $rkState()===$rkBefore,'state',[$rkBefore,$rkState()]);
 
 // A commercial document issued in the historical seven-app layout must
 // NOT be guessed into an unrelated title/settlement. Simulate the exact
