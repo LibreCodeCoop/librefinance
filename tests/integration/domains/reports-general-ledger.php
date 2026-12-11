@@ -226,6 +226,70 @@ for ($i = 0; $i < 55; ++$i) {
     $t->check('create zero-posting account ' . $i, $a, 'POST', $base . '/accounts',
         ['code' => 'CTL' . $i . '-' . strtoupper(substr($tag, 0, 6)), 'name' => 'Synthetic zero ' . $i, 'class' => 'asset'], 201);
 }
+// The harness has no database handle, so zero financial writes is proven through
+// the public read APIs. The probe captures whole-ledger state: every account's
+// id, code, debit, credit and balance walked through all ledger-controls pages
+// (plus totals and fingerprint), the unpaged trial balance, the general-ledger
+// snapshot and the general-ledger rowCount of every account. Deep equality
+// before and after detects in-place updates and rows beyond the first page.
+$probe = static function () use ($t, $a, $app, $base, $ctl, $reportPath): array {
+    $failed = [];
+    $accounts = [];
+    $totalsSeen = null;
+    $fingerprint = null;
+    $url = $ctl('2099-12-31');
+    $pageCount = 0;
+    do {
+        $read = $t->requestModule($a, $app, 'GET', $url);
+        $body = $read['body'] ?? null;
+        if ($read['code'] !== 200 || !is_array($body) || !is_array($body['accounts'] ?? null)) {
+            $failed[] = 'controls page ' . $pageCount;
+            break;
+        }
+        foreach ($body['accounts'] as $row) {
+            $accounts[] = ['id' => $row['id'], 'code' => $row['code'], 'debitMinor' => $row['debitMinor'],
+                'creditMinor' => $row['creditMinor'], 'balanceMinor' => $row['balanceMinor']];
+        }
+        $totalsSeen ??= $body['destination'] ?? null;
+        $fingerprint ??= $body['fingerprint'] ?? null;
+        $next = $body['nextContinuation'] ?? null;
+        $url = $ctl('2099-12-31') . '&continuation=' . $next;
+        ++$pageCount;
+    } while ($next !== null && $pageCount < 20);
+    if ($accounts === [] || $totalsSeen === null || $fingerprint === null) {
+        $failed[] = 'controls empty';
+    }
+    // Only accounts with postings need a general-ledger read: zero-posting accounts
+    // are already covered exactly by the controls pages, and this keeps each probe
+    // far inside the per-workspace LedgerQueryBudget admission limit.
+    $rows = [];
+    foreach ($accounts as $account) {
+        if ($account['debitMinor'] === '0' && $account['creditMinor'] === '0') {
+            continue;
+        }
+        $read = $t->requestModule($a, $app, 'GET', $base . '/general-ledger?accountId=' . $account['id']
+            . '&from=2000-01-01&through=2099-12-31');
+        $count = $read['body']['rowCount'] ?? null;
+        if ($read['code'] !== 200 || !is_int($count)) {
+            $failed[] = 'general-ledger ' . $account['id'];
+            $count = null;
+        }
+        $rows[(string)$account['id']] = $count;
+    }
+    $trial = $t->requestModule($a, $app, 'GET', $base . '/trial-balance?through=2099-12-31');
+    $ledger = $t->requestModule($a, $app, 'GET', $reportPath);
+    if ($trial['code'] !== 200 || !is_array($trial['body'] ?? null) || $trial['body'] === []) {
+        $failed[] = 'trial-balance';
+    }
+    $snapshotValue = $ledger['body']['snapshot'] ?? null;
+    if ($ledger['code'] !== 200 || !is_string($snapshotValue) || !preg_match('/^[0-9a-f]+$/', $snapshotValue)) {
+        $failed[] = 'general-ledger snapshot';
+    }
+    return ['failed' => $failed, 'pages' => $pageCount, 'accounts' => $accounts, 'destination' => $totalsSeen,
+        'fingerprint' => $fingerprint, 'rowCounts' => $rows, 'trial' => $trial['body'] ?? null,
+        'snapshot' => $ledger['body']['snapshot'] ?? null];
+};
+$writesBefore = $probe();
 $snapshotBefore = $t->checkModule('general ledger snapshot before controls', $a, $app, 'GET', $reportPath, null, 200)['snapshot'];
 $trialBefore = $t->checkModule('trial balance before controls', $a, $app, 'GET',
     $base . '/trial-balance?through=2099-12-31', null, 200);
@@ -270,6 +334,13 @@ $t->checkModule('general ledger snapshot is unchanged by controls', $a, $app, 'G
     static fn(array $v): bool => $v['snapshot'] === $snapshotBefore);
 $t->checkModule('trial balance is unchanged by controls', $a, $app, 'GET',
     $base . '/trial-balance?through=2099-12-31', null, 200, static fn(array $v): bool => $v === $trialBefore);
+$writesAfter = $probe();
+$t->record('controls reads left whole-ledger account, balance, report and fingerprint state unchanged',
+    $writesBefore['failed'] === [] && $writesAfter['failed'] === [] && $writesBefore['pages'] > 1
+    && count($writesBefore['accounts']) >= 55 + count($chart['accounts'])
+    && $writesAfter === $writesBefore,
+    'failed before: ' . json_encode($writesBefore['failed']) . ', failed after: ' . json_encode($writesAfter['failed'])
+    . ', accounts: ' . count($writesBefore['accounts']));
 $t->checkModule('continuation cannot change the cutoff date', $a, $app, 'GET',
     $ctl('2099-12-30') . '&continuation=' . $first['nextContinuation'], null, 422);
 $t->checkModule('outside user cannot read ledger controls', $b, $app, 'GET', $ctl('2099-12-31'), null, 404);
@@ -287,4 +358,27 @@ $t->checkModule('stale continuation is rejected after a relevant ledger change',
 $t->checkModule('fresh controls include the new posting exactly', $a, $app, 'GET', $ctl('2099-12-31'), null, 200,
     static fn(array $v): bool => $totals($v) === ['ledger_debit_total' => '12763', 'ledger_credit_total' => '12763']
         && $v['fingerprint'] !== $first['fingerprint']);
+// No built-in role lacks reports.read, so (as in reports-cash-flow.php) a member
+// without a usable capability is a member of a workspace whose reports module is
+// disabled: the repository contract is 403 for that member (404 is for outsiders).
+$capSpace = $t->check('create workspace for the member without reports.read', $a, 'POST', '/spaces',
+    ['name' => 'Synthetic no-capability ledger ' . $tag, 'kind' => 'organization', 'currency' => 'BRL'], 201);
+$capBase = '/spaces/' . $capSpace['id'];
+$t->check('add a member to the no-capability workspace', $a, 'POST', $capBase . '/members', ['uid' => $b, 'role' => 'viewer'], 200);
+$t->checkModule('member with reports.read can read ledger controls', $b, $app, 'GET',
+    $capBase . '/ledger-controls?effectiveOn=2026-12-31', null, 200);
+$t->check('disable reports for the no-capability workspace', $a, 'PUT', $capBase . '/modules/' . $app, ['enabled' => false], 200);
+$t->checkModule('member without reports.read is denied ledger controls with 403', $b, $app, 'GET',
+    $capBase . '/ledger-controls?effectiveOn=2026-12-31', null, 403);
+$t->checkModule('member without reports.read is denied a continuation with 403', $b, $app, 'GET',
+    $capBase . '/ledger-controls?effectiveOn=2026-12-31&continuation=not-a-token', null, 403);
+$t->checkModule('outside user still gets 404 for the foreign workspace controls', $b, $app, 'GET',
+    $ctl('2099-12-31'), null, 404);
+
+// LedgerQueryBudget exhaustion (429 ledger_report_busy) is not asserted with a
+// latency-dependent loop here. The deterministic check, which holds the workspace
+// admission slots and requests /ledger-controls, lives in
+// tests/ci/check-ledger-budget.php. Kept last on purpose.
+$t->checkModule('ledger controls reads of this workspace are still admitted by the budget', $a, $app, 'GET',
+    $ctl('2099-12-31'), null, 200);
 $t->finish();

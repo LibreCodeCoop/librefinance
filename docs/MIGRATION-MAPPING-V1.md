@@ -470,7 +470,9 @@ label of the inclusive `effectiveOn` date (no timestamp conversion); an
 incompatible cutoff is rejected, not adjusted. Unavailable totals, unknown
 precision or incompatible currencies omit the control, so the comparison is
 unverified, never zero. Matching destination totals alone do not prove source
-coverage or accounting equivalence.
+coverage or accounting equivalence. Verified outcomes: 403 (reports module
+disabled for a member), 404 (non-member), 409 (stale continuation), 422
+(invalid date, incompatible cutoff, malformed continuation), 429 (budget).
 
 This helper does not compute the source or destination totals, authenticate
 provenance, map accounts, import records or establish migration readiness.
