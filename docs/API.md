@@ -508,12 +508,24 @@ atraso na data de corte: `not_due` (0 ou menos), `days_1_30`, `days_31_60`,
 (`linkedInvoiceId`). Totais são **strings decimais inteiras** em unidades
 mínimas; valores por título são inteiros.
 
-O esquema não guarda data de efeito de cancelamento ou estorno. Títulos
-cancelados e títulos cujas baixas datadas não somam o valor pago registrado
-retornam `state: evidence_unavailable` (`unavailableReason`), com
-`outstandingMinor: null`, e são contados à parte em `evidenceUnavailable`;
-nunca viram saldo zero. `verified_zero` só ocorre quando as baixas provam o
-saldo zero. O relatório compartilha o orçamento de leitura do razão
+O esquema não guarda data de efeito de cancelamento ou estorno; a evidência é a
+trilha de auditoria nativa (`obligation.cancelled`, gravada na mesma transação
+do cancelamento) ou, no cancelamento comercial, o título cancelado, sem
+pagamento nem baixas, cuja fatura vinculada está cancelada com evento
+`invoice.cancelled` (com `obligation.invoice_cancelled`): é excluído quando a
+data da auditoria é até o corte e continua em aberto para corte anterior, sem
+ser `evidence_unavailable`. Um cancelamento nativo com exatamente um
+evento, sem pagamento nem baixas, é comparado pelo dia UTC de `occurred_at`: dia
+até o corte (inclusive) → `state: verified_cancelled`, saldo 0, sem faixa,
+contado em `verifiedCancelledCount`; dia posterior → o título ainda estava em
+aberto no corte (saldo = valor). Cancelamentos importados ou de ocorrência
+(sem evento: `cancelled_without_effective_date`), com eventos duplicados
+(`cancelled_without_verified_evidence`) ou com histórico de pagamento
+(`settlement_history_incomplete`), e títulos cujas baixas datadas não somam o
+valor pago registrado, retornam `state: evidence_unavailable`
+(`unavailableReason`), com `outstandingMinor: null`, e são contados à parte em
+`evidenceUnavailable`; nunca viram saldo zero. `verified_zero` só ocorre quando
+as baixas provam o saldo zero. O relatório compartilha o orçamento de leitura do razão
 (429 com `Retry-After`). Não há cobrança, lembrete nem lançamento.
 
 ### Controles de migração (somente leitura)
@@ -539,10 +551,12 @@ conta uma vez, emitido até o corte inclusive, valor original menos apenas as
 baixas com `paid_on` até o corte, pela mesma classificação do ageing. Uma moeda
 varrida sem títulos de uma direção retorna `"0"` verificado. Evidência não
 verificada (saldo importado sem baixas datadas, histórico incompleto ou
-contraditório, cancelamento sem data de efeito verificada, escala de moeda
+contraditório, cancelamento sem evidência nativa verificada, escala de moeda
 desconhecida) omite o controle e gera um diagnóstico `unverified_control`
-com `reason`; nunca vira zero e nenhuma data é inferida. Um título cancelado
-emitido após o corte não é varrido.
+com `reason`; nunca vira zero e nenhuma data é inferida. Um cancelamento nativo
+verificado (um único evento de auditoria cujo dia UTC é até o corte) não é saldo
+em aberto; se o dia for posterior ao corte, o título conta como em aberto. Um
+título cancelado emitido após o corte não é varrido.
 
 ## Razão contábil por conta
 

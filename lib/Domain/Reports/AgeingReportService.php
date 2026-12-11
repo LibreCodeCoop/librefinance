@@ -18,9 +18,12 @@ use OCP\IDBConnection;
  * Outstanding = original amount minus only the settlements whose paid_on is on
  * or before the cutoff. The current paid_minor is used solely to PROVE that the
  * settlement history is complete; it is never used as a historical balance.
- * The schema has no cancellation/reversal effective date, so cancelled titles
- * and titles whose settlement history does not add up are reported as
- * evidence_unavailable, never as a verified zero balance. There is no
+ * A cancellation is dated only by its native audit event (exactly one
+ * 'obligation.cancelled' row, no payment history): its UTC day on or before
+ * the cutoff is a verified_cancelled zero; a later day means the title was
+ * still open at the cutoff. Imported or occurrence cancellations without that
+ * evidence, and titles whose settlement history does not add up, are reported
+ * as evidence_unavailable, never as a verified zero balance. There is no
  * conversion, collection, reminder or posting.
  */
 final class AgeingReportService {
@@ -70,7 +73,7 @@ final class AgeingReportService {
      * ageing totals. Each obligation is classified once; unverified ones are
      * never folded into a total. Diagnostics ids are the lowest identifiers.
      *
-     * @return array<string,array{outstanding:string,verified:int,
+     * @return array<string,array{outstanding:string,verified:int,verifiedCancelled:int,
      *     unverified:array<string,int>,unverifiedIds:list<int>}> Keyed by currency, sorted.
      */
     public function controlScan(int $spaceId, string $cutoff, string $direction, int $idLimit = 20): array {
@@ -90,13 +93,11 @@ final class AgeingReportService {
                 // scope must be present (every row yields an item or is
                 // such a verified omission).
                 foreach ($rows as $row) {
-                    $currencies[(string)$row['currency']] ??= ['outstanding' => '0', 'verified' => 0,
-                        'unverified' => [], 'unverifiedIds' => []];
+                    $currencies[(string)$row['currency']] ??= self::controlAccumulator();
                 }
                 foreach ($this->classify($scope, $rows) as $item) {
                     $cur = $item['currency'];
-                    $currencies[$cur] ??= ['outstanding' => '0', 'verified' => 0,
-                        'unverified' => [], 'unverifiedIds' => []];
+                    $currencies[$cur] ??= self::controlAccumulator();
                     if ($item['state'] === 'evidence_unavailable') {
                         $reason = (string)$item['unavailableReason'];
                         $currencies[$cur]['unverified'][$reason] = ($currencies[$cur]['unverified'][$reason] ?? 0) + 1;
@@ -105,6 +106,9 @@ final class AgeingReportService {
                         }
                     } else {
                         $currencies[$cur]['verified']++;
+                        if ($item['state'] === 'verified_cancelled') {
+                            $currencies[$cur]['verifiedCancelled']++;
+                        }
                         $currencies[$cur]['outstanding'] = self::add(
                             $currencies[$cur]['outstanding'], (int)$item['outstandingMinor']);
                     }
@@ -120,6 +124,17 @@ final class AgeingReportService {
             unset($entry);
             return $currencies;
         });
+    }
+
+    /**
+     * Single definition of the per-currency control accumulator.
+     *
+     * @return array{outstanding:string,verified:int,verifiedCancelled:int,
+     *     unverified:array<string,int>,unverifiedIds:list<int>}
+     */
+    private static function controlAccumulator(): array {
+        return ['outstanding' => '0', 'verified' => 0, 'verifiedCancelled' => 0,
+            'unverified' => [], 'unverifiedIds' => []];
     }
 
     /**
@@ -199,6 +214,13 @@ final class AgeingReportService {
         $verifiedCancelled = $this->verifiedCancelledInvoices($scope['spaceId'], array_values($links));
         $cutoffEnd = (new \DateTimeImmutable($scope['asOf'], new \DateTimeZone('UTC')))
             ->modify('+1 day')->getTimestamp() - 1;
+        $cancelledIds = [];
+        foreach ($rows as $row) {
+            if ($row['status'] === 'cancelled') {
+                $cancelledIds[] = (int)$row['id'];
+            }
+        }
+        $cancellations = $cancelledIds === [] ? [] : $this->cancellations($scope['spaceId'], $cancelledIds);
         $out = [];
         foreach ($rows as $row) {
             $id = (int)$row['id'];
@@ -207,6 +229,7 @@ final class AgeingReportService {
             $settledByCutoff = $sums[$id]['upTo'] ?? 0;
             $evidence = 'verified';
             $reason = null;
+            $cancelledByCutoff = false;
             // The immutable settlement rows must add up to the stored paid
             // amount, both as first read and when re-read after the sums;
             // otherwise some payment has no dated evidence or changed meanwhile.
@@ -220,20 +243,40 @@ final class AgeingReportService {
             // and classified by its settlement evidence.
             $cancelledAt = isset($links[$id]) ? ($verifiedCancelled[$links[$id]] ?? null) : null;
             $effective = $cancelledAt !== null && $cancelledAt <= $cutoffEnd;
-            if ($row['status'] === 'cancelled' && $totalSettled === 0 && (int)$row['paid_minor'] === 0
-                && ($current[$id] ?? null) === 0 && $effective) {
-                continue;
-            }
-            if ($row['status'] === 'cancelled' && !($cancelledAt !== null && !$effective
-                && $totalSettled === 0 && (int)$row['paid_minor'] === 0 && ($current[$id] ?? null) === 0)) {
-                $evidence = 'evidence_unavailable';
-                $reason = 'cancelled_without_effective_date';
+            $cleanCancelled = $totalSettled === 0 && (int)$row['paid_minor'] === 0
+                && ($current[$id] ?? null) === 0;
+            if ($row['status'] === 'cancelled' && $cancelledAt !== null && $cleanCancelled) {
+                if ($effective) {
+                    continue;
+                }
+            } elseif ($row['status'] === 'cancelled') {
+                // A native cancellation is evidenced only by exactly one
+                // recorded audit event on an obligation with no payment history.
+                $events = $cancellations[$id] ?? [];
+                if ($events === []) {
+                    $evidence = 'evidence_unavailable';
+                    $reason = 'cancelled_without_effective_date';
+                } elseif (!$cleanCancelled) {
+                    $evidence = 'evidence_unavailable';
+                    $reason = 'settlement_history_incomplete';
+                } elseif (count($events) !== 1) {
+                    $evidence = 'evidence_unavailable';
+                    $reason = 'cancelled_without_verified_evidence';
+                } else {
+                    $cancelledByCutoff = gmdate('Y-m-d', $events[0]) <= $scope['asOf'];
+                }
             } elseif ($totalSettled !== (int)$row['paid_minor'] || $totalSettled > $amount
                 || ($current[$id] ?? null) !== $totalSettled) {
                 $evidence = 'evidence_unavailable';
                 $reason = 'settlement_history_incomplete';
             }
-            $outstanding = $evidence === 'verified' ? $amount - $settledByCutoff : null;
+            if ($evidence !== 'verified') {
+                $outstanding = null;
+            } elseif ($cancelledByCutoff) {
+                $outstanding = 0;
+            } else {
+                $outstanding = $amount - $settledByCutoff;
+            }
             $days = null;
             $bucket = null;
             if ($outstanding !== null && $outstanding > 0) {
@@ -242,8 +285,13 @@ final class AgeingReportService {
                 $days = (int)$due->diff($cut)->format('%r%a');
                 $bucket = self::bucketFor($days);
             }
-            $state = $evidence === 'verified'
-                ? ($outstanding === 0 ? 'verified_zero' : 'outstanding') : 'evidence_unavailable';
+            if ($evidence !== 'verified') {
+                $state = 'evidence_unavailable';
+            } elseif ($cancelledByCutoff) {
+                $state = 'verified_cancelled';
+            } else {
+                $state = $outstanding === 0 ? 'verified_zero' : 'outstanding';
+            }
             $out[] = [
                 'id' => $id, 'reference' => (string)$row['reference'],
                 'description' => (string)$row['description'],
@@ -314,6 +362,28 @@ final class AgeingReportService {
             $paid[(int)$row['id']] = (int)$row['paid_minor'];
         }
         return $paid;
+    }
+
+    /**
+     * Recorded native cancellation events (audit rows written by
+     * ObligationService::cancel in the cancelling transaction), by obligation.
+     *
+     * @param list<int> $ids
+     * @return array<int,list<int>> occurred_at epoch seconds, ascending
+     */
+    private function cancellations(int $spaceId, array $ids): array {
+        $q = $this->db->getQueryBuilder();
+        $q->select('obligation_id', 'occurred_at')->from('lfob_audit')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('action', $q->createNamedParameter('obligation.cancelled')))
+            ->andWhere($q->expr()->in('obligation_id',
+                $q->createNamedParameter($ids, IQueryBuilder::PARAM_INT_ARRAY)))
+            ->orderBy('occurred_at', 'ASC')->addOrderBy('id', 'ASC');
+        $events = [];
+        foreach ($q->executeQuery()->fetchAllAssociative() as $row) {
+            $events[(int)$row['obligation_id']][] = (int)$row['occurred_at'];
+        }
+        return $events;
     }
 
     /**
@@ -395,6 +465,8 @@ final class AgeingReportService {
                     $entry['evidenceUnavailable']['count']++;
                     $entry['evidenceUnavailable']['originalAmountMinor'] = self::add(
                         $entry['evidenceUnavailable']['originalAmountMinor'], $item['amountMinor']);
+                } elseif ($item['state'] === 'verified_cancelled') {
+                    $entry['verifiedCancelledCount']++;
                 } elseif ($item['state'] === 'verified_zero') {
                     $entry['verifiedZeroCount']++;
                 } else {
@@ -428,7 +500,7 @@ final class AgeingReportService {
     private static function emptyCurrency(string $currency): array {
         return [
             'currency' => $currency, 'obligationCount' => 0, 'outstandingMinor' => '0',
-            'verifiedZeroCount' => 0,
+            'verifiedZeroCount' => 0, 'verifiedCancelledCount' => 0,
             'evidenceUnavailable' => ['count' => 0, 'originalAmountMinor' => '0'],
             'buckets' => array_map(static fn(array $b): array => [
                 'key' => $b['key'], 'fromDays' => $b['fromDays'], 'toDays' => $b['toDays'],
