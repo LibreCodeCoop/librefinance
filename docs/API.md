@@ -508,9 +508,13 @@ atraso na data de corte: `not_due` (0 ou menos), `days_1_30`, `days_31_60`,
 (`linkedInvoiceId`). Totais são **strings decimais inteiras** em unidades
 mínimas; valores por título são inteiros.
 
-O esquema não guarda data de efeito de cancelamento ou estorno; a única
-evidência é a trilha de auditoria nativa (`obligation.cancelled`, gravada na
-mesma transação do cancelamento). Um cancelamento nativo com exatamente um
+O esquema não guarda data de efeito de cancelamento ou estorno; a evidência é a
+trilha de auditoria nativa (`obligation.cancelled`, gravada na mesma transação
+do cancelamento) ou, no cancelamento comercial, o título cancelado, sem
+pagamento nem baixas, cuja fatura vinculada está cancelada com evento
+`invoice.cancelled` (com `obligation.invoice_cancelled`): é excluído quando a
+data da auditoria é até o corte e continua em aberto para corte anterior, sem
+ser `evidence_unavailable`. Um cancelamento nativo com exatamente um
 evento, sem pagamento nem baixas, é comparado pelo dia UTC de `occurred_at`: dia
 até o corte (inclusive) → `state: verified_cancelled`, saldo 0, sem faixa,
 contado em `verifiedCancelledCount`; dia posterior → o título ainda estava em
