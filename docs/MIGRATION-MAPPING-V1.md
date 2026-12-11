@@ -453,8 +453,11 @@ a later day means it was still open at the cutoff. (2) Commercial cancellation: 
 cancelled, unpaid, unsettled obligation whose linked invoice is cancelled with an
 `invoice.cancelled` audit row (with `obligation.invoice_cancelled`) is excluded
 when that audit date is on or before the cutoff, is open before it, and is never
-unverified. Imported or occurrence cancellations (no audit row), duplicate audit
-rows, or cancellations with payment history stay unverified; no date is inferred. A currency without a known scale is likewise
+unverified; if the invoice has duplicate `invoice.cancelled` rows, the earliest
+audit row dates the cancellation. Imported or occurrence cancellations (no audit
+row), duplicate native `obligation.cancelled` rows, or cancellations with payment
+history stay unverified (the duplicate-unverified rule applies only to native
+`obligation.cancelled` rows); no date is inferred. A currency without a known scale is likewise
 unverified. The endpoint requires `reports.read` and `obligations.read`, is
 read-only and subject to the report budget and scan limit.
 
