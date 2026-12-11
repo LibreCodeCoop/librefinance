@@ -625,6 +625,13 @@ Limitação: totais de destino iguais, mesmo conferidos pelo
 `ControlTotalComparator`, não provam cobertura da origem nem equivalência
 contábil. Nenhuma escrita financeira é feita.
 
+Resultados verificados de `ledger-controls`: 403 para um membro cujo módulo
+de relatórios está desabilitado (sem `reports.read` utilizável); 404 para
+quem não é membro do workspace; 409 (`ledger_report_changed`) para
+continuação obsoleta; 422 para data inválida, `cutoff` incompatível ou
+continuação malformada/de outro workspace ou corte; 429
+(`ledger_report_busy`) quando o `LedgerQueryBudget` do workspace se esgota.
+
 `GET /spaces/{spaceId}/general-ledger/journals/{journalId}` revalida
 as permissões de leitura e retorna o lançamento efetivado e seus lados
 contábeis na gestão. Estornos permanecem separados do original, com

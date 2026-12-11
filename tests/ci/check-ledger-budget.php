@@ -85,6 +85,7 @@ $empty = $t->checkModule('initial report obtains and releases a lock', $a, $app,
 $export = '/spaces/' . $id . '/general-ledger/export' . $query . '&snapshot=' . $empty['snapshot'];
 $otherReport = '/spaces/' . $otherId . '/general-ledger?accountId=' . (int)$otherChart['accounts'][0]['id']
     . '&from=2026-01-01&through=2026-12-31';
+$controls = '/spaces/' . $id . '/ledger-controls?effectiveOn=2026-12-31';
 $third = $t->check('create third budget workspace', $a, 'POST', '/spaces',
     ['name' => 'Synthetic third budget ' . $tag, 'kind' => 'organization', 'currency' => 'BRL'], 201);
 $thirdId = (int)$third['id'];
@@ -154,6 +155,8 @@ try {
         static fn(array $v): bool => $v['error'] === 'ledger_report_busy');
     $t->checkModule('export shares the browse budget', $a, $app, 'GET', $export, null, 429,
         static fn(array $v): bool => $v['error'] === 'ledger_report_busy');
+    $t->checkModule('ledger controls share the admission budget and are denied while slots are held', $a, $app, 'GET',
+        $controls, null, 429, static fn(array $v): bool => $v['error'] === 'ledger_report_busy');
     $t->checkModule('outsider denied without budget disclosure', $b, $app, 'GET', $report, null, 404);
     $t->checkModule('another workspace retains its own budget', $b, $app, 'GET', $otherReport, null, 200);
     $workers[] = holdBudget($otherId);
@@ -184,6 +187,7 @@ try {
     }
 }
 $t->checkModule('all slots released after test', $a, $app, 'GET', $report, null, 200);
+$t->checkModule('ledger controls are admitted again after release', $a, $app, 'GET', $controls, null, 200);
 // The third workspace has never been admitted: its earlier request was
 // rejected by the full global pool. Observe the durable counter from a
 // different connection BEFORE killing the worker and again after death.

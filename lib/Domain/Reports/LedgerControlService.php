@@ -88,26 +88,7 @@ final class LedgerControlService {
         }
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'reports.read');
 
-        $controls = [];
-        $unavailable = [];
-        foreach (['ledger_debit_total' => 'debit', 'ledger_credit_total' => 'credit'] as $name => $side) {
-            $total = $state['compatible'] ? $state[$side] : null;
-            if ($total === null) {
-                $unavailable[] = ['control' => $name,
-                    'reason' => $state['compatible'] ? ($state[$side . 'Reason'] ?? 'unavailable') : 'ledger_currency_mismatch'];
-            } else {
-                $controls[] = ['name' => $name, 'minor' => $total];
-            }
-        }
-        $scopes = [];
-        if ($precision === null) {
-            // Unknown precision: no comparable scope exists at all.
-            $unavailable = [['control' => 'ledger_debit_total', 'reason' => 'unknown_currency_precision'],
-                ['control' => 'ledger_credit_total', 'reason' => 'unknown_currency_precision']];
-        } else {
-            $scopes[] = ['workspaceId' => (string)$spaceId, 'currency' => $currency,
-                'scale' => $precision, 'controls' => $controls];
-        }
+        ['scopes' => $scopes, 'unavailable' => $unavailable] = self::destinationScopes($spaceId, $currency, $precision, $state);
         return [
             'basis' => 'posted_debit_positive',
             'effectiveOn' => $effectiveOn,
@@ -121,6 +102,52 @@ final class LedgerControlService {
             'nextContinuation' => $page['nextAfterId'] === null ? null
                 : self::encode($spaceId, $effectiveOn, $page['nextAfterId'], $fingerprint),
         ];
+    }
+
+    /**
+     * Comparator scopes and unavailable controls. An unavailable control is
+     * omitted and listed, never reported as zero.
+     *
+     * @param array<string,mixed> $state
+     * @return array{scopes:list<array<string,mixed>>,unavailable:list<array{control:string,reason:string}>}
+     */
+    private static function destinationScopes(int $spaceId, string $currency, ?int $precision, array $state): array {
+        $controls = [];
+        $unavailable = [];
+        foreach (['ledger_debit_total' => 'debit', 'ledger_credit_total' => 'credit'] as $name => $side) {
+            $total = $state['compatible'] ? $state[$side] : null;
+            if ($total === null) {
+                $unavailable[] = ['control' => $name,
+                    'reason' => $state['compatible'] ? ($state[$side . 'Reason'] ?? 'unavailable') : 'ledger_currency_mismatch'];
+            } else {
+                $controls[] = ['name' => $name, 'minor' => $total];
+            }
+        }
+        if ($precision === null) {
+            // Unknown precision: no comparable scope exists at all.
+            return ['scopes' => [], 'unavailable' => [
+                ['control' => 'ledger_debit_total', 'reason' => 'unknown_currency_precision'],
+                ['control' => 'ledger_credit_total', 'reason' => 'unknown_currency_precision']]];
+        }
+        return ['scopes' => [['workspaceId' => (string)$spaceId, 'currency' => $currency,
+            'scale' => $precision, 'controls' => $controls]], 'unavailable' => $unavailable];
+    }
+
+    /** @param array<string,mixed> $row Aggregate row; no posting means nothing is mixed. */
+    private static function compatibleCurrency(array $row, string $currency): bool {
+        return $row['min_currency'] === null
+            || ($row['min_currency'] === $currency && $row['max_currency'] === $currency);
+    }
+
+    /** @param array<string,mixed> $row Aggregate row; PHP_INT_MIN has no exact absolute value. */
+    private static function negatable(array $row): bool {
+        return (string)$row['min_amount'] !== (string)PHP_INT_MIN;
+    }
+
+    /** A SUM with no row is an exact zero; anything non-canonical is not a total. */
+    private static function canonicalTotal(mixed $total): ?string {
+        $text = $total === null ? '0' : (is_int($total) ? (string)$total : $total);
+        return is_string($text) && preg_match(self::CANONICAL, $text) === 1 ? $text : null;
     }
 
     private function posted(IQueryBuilder $q, int $spaceId, string $effectiveOn): IQueryBuilder {
@@ -146,20 +173,18 @@ final class LedgerControlService {
             ->selectAlias($q->createFunction('MAX(p.currency)'), 'max_currency')
             ->selectAlias($q->createFunction('MIN(p.amount_minor)'), 'min_amount');
         $row = $this->one($q);
-        $compatible = $row['min_currency'] === null
-            || ($row['min_currency'] === $currency && $row['max_currency'] === $currency);
+        $compatible = self::compatibleCurrency($row, $currency);
         $state = [
             'count' => (string)$row['row_count'], 'maxId' => (string)($row['max_id'] ?? '0'),
             'compatible' => $compatible, 'debit' => null, 'credit' => null,
         ];
         // PHP_INT_MIN cannot be negated exactly: the credit side is unavailable.
-        $minimum = (string)PHP_INT_MIN;
         foreach (['debit' => 'CASE WHEN p.amount_minor > 0 THEN p.amount_minor ELSE 0 END',
             'credit' => 'CASE WHEN p.amount_minor < 0 THEN 0 - p.amount_minor ELSE 0 END'] as $side => $expression) {
             if (!$compatible) {
                 continue;
             }
-            if ($side === 'credit' && (string)$row['min_amount'] === $minimum) {
+            if ($side === 'credit' && !self::negatable($row)) {
                 $state['creditReason'] = 'money_overflow';
                 continue;
             }
@@ -173,8 +198,8 @@ final class LedgerControlService {
                 $state[$side . 'Reason'] = $e->getMessage();
                 continue;
             }
-            $text = $total === null ? '0' : (is_int($total) ? (string)$total : $total);
-            if (is_string($text) && preg_match(self::CANONICAL, $text) === 1) {
+            $text = self::canonicalTotal($total);
+            if ($text !== null) {
                 $state[$side] = $text;
             } else {
                 $state[$side . 'Reason'] = 'money_overflow';

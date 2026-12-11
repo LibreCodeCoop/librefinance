@@ -117,6 +117,103 @@ final class LedgerControlServiceTest extends TestCase {
             (new ControlTotalComparator())->compare($cutoff, $this->plan(), $source, $none)['status']);
     }
 
+    /**
+     * The unit environment has no OCP classes, so the database-free decisions of
+     * state() are exercised directly through its extracted static helpers.
+     */
+    private function call(string $method, mixed ...$arguments): mixed {
+        return (new \ReflectionMethod(LedgerControlService::class, $method))->invoke(null, ...$arguments);
+    }
+
+    /**
+     * @param array<string,mixed> $state
+     * @return array{scopes:list<array<string,mixed>>,unavailable:list<array<string,string>>}
+     */
+    private function destinationScopes(array $state, ?int $precision = 2): array {
+        return $this->call('destinationScopes', 7, 'BRL', $precision, $state);
+    }
+
+    /** @return array<string,mixed> */
+    private function compareUnavailable(array $built): array {
+        $cutoff = LedgerControlService::cutoffLabel('2026-01-01');
+        $source = $this->side($cutoff, [['name' => 'ledger_debit_total', 'minor' => '0'],
+            ['name' => 'ledger_credit_total', 'minor' => '0']], 'book-a');
+        $scopes = $built['scopes'];
+        if ($scopes !== []) {
+            $scopes[0]['workspaceId'] = 'ledger-a';
+        }
+        return (new ControlTotalComparator())->compare($cutoff, $this->plan(), $source,
+            ['cutoff' => $cutoff, 'scopes' => $scopes]);
+    }
+
+    public function testMixedPostingCurrenciesOmitBothControlsAsMismatch(): void {
+        self::assertTrue($this->call('compatibleCurrency', ['min_currency' => null, 'max_currency' => null], 'BRL'));
+        self::assertTrue($this->call('compatibleCurrency', ['min_currency' => 'BRL', 'max_currency' => 'BRL'], 'BRL'));
+        self::assertFalse($this->call('compatibleCurrency', ['min_currency' => 'BRL', 'max_currency' => 'USD'], 'BRL'));
+        self::assertFalse($this->call('compatibleCurrency', ['min_currency' => 'USD', 'max_currency' => 'USD'], 'BRL'));
+        $built = $this->destinationScopes(['compatible' => false, 'debit' => null, 'credit' => null]);
+        self::assertSame([], $built['scopes'][0]['controls']);
+        self::assertSame([['control' => 'ledger_debit_total', 'reason' => 'ledger_currency_mismatch'],
+            ['control' => 'ledger_credit_total', 'reason' => 'ledger_currency_mismatch']], $built['unavailable']);
+        self::assertSame('unverified', $this->compareUnavailable($built)['status']);
+    }
+
+    public function testUnknownCurrencyPrecisionYieldsNoScopeNeverZero(): void {
+        $built = $this->destinationScopes(['compatible' => true, 'debit' => '100', 'credit' => '40'], null);
+        self::assertSame([], $built['scopes']);
+        self::assertSame([['control' => 'ledger_debit_total', 'reason' => 'unknown_currency_precision'],
+            ['control' => 'ledger_credit_total', 'reason' => 'unknown_currency_precision']], $built['unavailable']);
+        self::assertSame('unverified', $this->compareUnavailable($built)['status']);
+    }
+
+    public function testOnlyThePhpIntMinimumIsNotNegatable(): void {
+        self::assertFalse($this->call('negatable', ['min_amount' => (string)PHP_INT_MIN]));
+        self::assertFalse($this->call('negatable', ['min_amount' => PHP_INT_MIN]));
+        self::assertTrue($this->call('negatable', ['min_amount' => (string)(PHP_INT_MIN + 1)]));
+        self::assertTrue($this->call('negatable', ['min_amount' => null]));
+    }
+
+    public function testMinimumIntegerAmountMakesCreditUnavailableNotZero(): void {
+        // state() records money_overflow for the credit side when MIN(amount) is
+        // PHP_INT_MIN, because that amount cannot be negated exactly.
+        $built = $this->destinationScopes(['compatible' => true, 'debit' => '100', 'credit' => null,
+            'creditReason' => 'money_overflow']);
+        self::assertSame([['name' => 'ledger_debit_total', 'minor' => '100']], $built['scopes'][0]['controls']);
+        self::assertSame([['control' => 'ledger_credit_total', 'reason' => 'money_overflow']], $built['unavailable']);
+        $result = $this->compareUnavailable($built);
+        self::assertSame('unverified', $result['status']);
+        self::assertSame('missing_control', $result['diagnostics'][0]['code']);
+    }
+
+    #[DataProvider('nonCanonicalSums')]
+    public function testNonCanonicalSumIsUnavailableNotZero(mixed $sum): void {
+        self::assertNull($this->call('canonicalTotal', $sum));
+        $built = $this->destinationScopes(['compatible' => true, 'debit' => null, 'credit' => null,
+            'debitReason' => 'money_overflow', 'creditReason' => 'money_overflow']);
+        self::assertSame([], $built['scopes'][0]['controls']);
+        self::assertSame([['control' => 'ledger_debit_total', 'reason' => 'money_overflow'],
+            ['control' => 'ledger_credit_total', 'reason' => 'money_overflow']], $built['unavailable']);
+        self::assertSame('unverified', $this->compareUnavailable($built)['status']);
+    }
+
+    public static function nonCanonicalSums(): array {
+        return [['1.5'], ['-3'], ['007'], ['1e3'], ['9.2233720368548E+18'], [''], [1.5],
+            ['100000000000000000000000000000000000000']];
+    }
+
+    public function testCanonicalTotalsAndAbsentSumAreExactZeroOrDigits(): void {
+        self::assertSame('0', $this->call('canonicalTotal', null));
+        self::assertSame('0', $this->call('canonicalTotal', 0));
+        self::assertSame('1603', $this->call('canonicalTotal', '1603'));
+        self::assertSame('9223372036854775807', $this->call('canonicalTotal', PHP_INT_MAX));
+    }
+
+    // Budget exhaustion (ledger_report_busy, HTTP 429 with Retry-After) cannot be
+    // unit tested here: LedgerQueryBudget needs OCP\IDBConnection, which this
+    // suite does not provide, and FinanceApi is final. It is covered by
+    // tests/ci/check-ledger-budget.php, which requests /ledger-controls while the
+    // workspace admission slots are held (429) and again after release (200).
+
     /** Scales 0 (JPY), 2 (BRL) and 3 (KWD): 5000 + 1234 = 6234 debit, 0 credit, etc. */
     #[DataProvider('scales')]
     public function testSupportedScalesMatchOnlyInTheirOwnScope(string $currency, int $scale, string $debit): void {
