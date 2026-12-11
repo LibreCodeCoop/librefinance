@@ -19,6 +19,18 @@ use PHPUnit\Framework\TestCase;
 final class ReconciliationCandidateServiceTest extends TestCase {
     private const JOURNAL_OFFSET = 100;
     private int $currentTx = 0;
+    /** Currency the finance stub reports for the bank account. */
+    private string $accountCurrency = 'BRL';
+    /** Currency carried by the posting on the bank account. */
+    private string $postingCurrency = 'BRL';
+    /** @var list<int> transactions absent from this workspace */
+    private array $missingTransactions = [];
+    /** @var list<int> transactions whose candidate journal is absent from this workspace */
+    private array $missingJournalsOf = [];
+    private bool $emptyCandidates = false;
+    private bool $candidatesQueried = false;
+    /** A competing claim lands after the candidate lookup has run. */
+    private bool $claimAppearsAfterCandidates = false;
 
     /**
      * The unit environment ships no nextcloud/ocp types. Declare only the minimal
@@ -63,7 +75,7 @@ final class ReconciliationCandidateServiceTest extends TestCase {
         $db->method('getQueryBuilder')->willReturnCallback(fn(): IQueryBuilder => $this->builder($expr));
 
         $finance = $this->createStub(FinanceApi::class);
-        $finance->method('requireBankAccount')->willReturn('BRL');
+        $finance->method('requireBankAccount')->willReturnCallback(fn(): string => $this->accountCurrency);
         $user = $this->createStub(IUser::class);
         $user->method('getUID')->willReturn('operator');
         $session = $this->createStub(IUserSession::class);
@@ -125,15 +137,21 @@ final class ReconciliationCandidateServiceTest extends TestCase {
             $row = ['bank_account_id' => 5, 'external_id' => 'x', 'booking_date' => '2026-01-10',
                 'amount_minor' => 100, 'status' => 'pending'];
         } elseif ($s->table === 'lfb_transactions' && ($s->select[0] ?? '') === 'bank_account_id') {
-            $row = ['bank_account_id' => 5, 'amount_minor' => 100, 'status' => 'pending', 'matched_journal_id' => null];
+            $row = in_array($this->currentTx, $this->missingTransactions, true) ? false
+                : ['bank_account_id' => 5, 'amount_minor' => 100, 'status' => 'pending', 'matched_journal_id' => null];
         } elseif ($s->table === 'lf_journals' && ($s->select[0] ?? '') === 'status') {
-            $row = ['status' => 'posted', 'reversed_journal_id' => null];
+            $row = in_array($this->currentTx, $this->missingJournalsOf, true) ? false
+                : ['status' => 'posted', 'reversed_journal_id' => null];
         } elseif ($s->table === 'lf_postings' && !$s->distinct) {
-            $all = [['amount_minor' => 100, 'currency' => 'BRL']];
+            $all = [['amount_minor' => 100, 'currency' => $this->postingCurrency]];
         } elseif ($s->table === 'lf_postings') {
-            $all = $s->added
+            $this->candidatesQueried = true;
+            $all = $this->emptyCandidates ? [] : ($s->added
                 ? [['id' => $journal, 'effective_on' => '2026-01-10', 'memo' => 'm']]
-                : [['id' => $journal]];
+                : [['id' => $journal]]);
+        } elseif ($s->table === 'lf_journal_claims' && ($s->select[0] ?? '') === 'id'
+            && $this->claimAppearsAfterCandidates && $this->candidatesQueried) {
+            $one = 9;
         }
         $r = $this->createStub(IResult::class);
         $r->method('fetchAssociative')->willReturn($row);
@@ -176,5 +194,61 @@ final class ReconciliationCandidateServiceTest extends TestCase {
         $this->assertSame(['requested' => 3, 'matched' => 1, 'alreadyMatched' => 0, 'failed' => 0, 'unverified' => 2],
             $out['summary']);
         $this->assertSame([1, 2], $calls, 'the third pair must never reach match()');
+    }
+
+    public function testPostingCurrencyDifferingFromAccountCurrencyIsWrongCurrencyAndNeverMatched(): void {
+        $this->accountCurrency = 'BRL';
+        $this->postingCurrency = 'USD';
+        $banking = $this->createMock(BankingService::class);
+        $banking->expects($this->never())->method('match');
+        $out = $this->service($banking)->confirmBatch(1, $this->pairs());
+        $this->assertSame(['wrong_currency', 'wrong_currency', 'wrong_currency'], array_column($out['results'], 'outcome'));
+        $this->assertSame(['requested' => 3, 'matched' => 0, 'alreadyMatched' => 0, 'failed' => 3, 'unverified' => 0],
+            $out['summary']);
+    }
+
+    public function testPermissionDeniedFromMatchIsDeniedAndLaterPairsStillComplete(): void {
+        $calls = [];
+        $banking = $this->createStub(BankingService::class);
+        $banking->method('match')->willReturnCallback(function (int $space, int $tx) use (&$calls): array {
+            $calls[] = $tx;
+            if ($tx === 2) {
+                throw new \DomainException('permission_denied');
+            }
+            return [];
+        });
+        $out = $this->service($banking)->confirmBatch(1, $this->pairs());
+        $this->assertSame(['matched', 'denied', 'matched'], array_column($out['results'], 'outcome'));
+        $this->assertSame(['requested' => 3, 'matched' => 2, 'alreadyMatched' => 0, 'failed' => 1, 'unverified' => 0],
+            $out['summary']);
+        $this->assertSame([1, 2, 3], $calls);
+    }
+
+    public function testClaimLandingAfterEmptyCandidateLookupIsCompetingClaim(): void {
+        $this->emptyCandidates = true;
+        $this->claimAppearsAfterCandidates = true;
+        $banking = $this->createMock(BankingService::class);
+        $banking->expects($this->never())->method('match');
+        $out = $this->service($banking)->confirmBatch(1, $this->pairs());
+        $this->assertSame(['competing_claim', 'competing_claim', 'competing_claim'], array_column($out['results'], 'outcome'));
+    }
+
+    public function testEmptyCandidateLookupWithoutAClaimStaysNoCandidate(): void {
+        $this->emptyCandidates = true;
+        $banking = $this->createMock(BankingService::class);
+        $banking->expects($this->never())->method('match');
+        $out = $this->service($banking)->confirmBatch(1, $this->pairs());
+        $this->assertSame(['no_candidate', 'no_candidate', 'no_candidate'], array_column($out['results'], 'outcome'));
+    }
+
+    public function testMissingTransactionOrJournalIsForeignWorkspaceAndOthersComplete(): void {
+        $this->missingTransactions = [1];
+        $this->missingJournalsOf = [2];
+        $banking = $this->createMock(BankingService::class);
+        $banking->expects($this->once())->method('match')->with(1, 3, 103)->willReturn([]);
+        $out = $this->service($banking)->confirmBatch(1, $this->pairs());
+        $this->assertSame(['foreign_workspace', 'foreign_workspace', 'matched'], array_column($out['results'], 'outcome'));
+        $this->assertSame(['requested' => 3, 'matched' => 1, 'alreadyMatched' => 0, 'failed' => 2, 'unverified' => 0],
+            $out['summary']);
     }
 }
