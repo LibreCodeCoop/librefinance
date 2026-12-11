@@ -463,6 +463,7 @@ namespace OCA\LibreFinance;
  *     obligationCount: int,
  *     outstandingMinor: string,
  *     verifiedZeroCount: int,
+ *     verifiedCancelledCount: int,
  *     evidenceUnavailable: LibreFinanceAgeingUnavailable,
  *     buckets: list<LibreFinanceAgeingBucket>,
  * }
