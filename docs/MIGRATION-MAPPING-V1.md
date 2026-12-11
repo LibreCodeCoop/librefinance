@@ -131,7 +131,15 @@ own per-bill diagnostic, a bill whose `due_on` is before `issue_on`
 sum (`quantity * unit_price - discount`, no rounding) differs from `total`, from an
 explicit `subtotal`, or from an explicit non-zero `tax`
 (`incompatible_bill_layout` `total`, `total_mismatch_lines`), so valid peer
-bills stay ready. The review counts every hash-verified record delivered for a
+bills stay ready. Further per-record withholding mirrors native planner rules so
+one record never blocks its batch: a line discount above `quantity * unit_price`
+(`discount_exceeds_line_gross`), a quantity above 100000, an item or bill amount
+whose scale differs from the currency's registered precision
+(`currency_scale_mismatch`), a category whose bundled parent has a different kind
+(`incompatible_parent_kind`) and a category chain beyond 47 ancestors (48 with an
+account code, `category_depth_exceeded`); descendants are withheld too. The
+canonical `accounts` and `items` layouts require an explicit boolean `enabled`
+(`true` or `false`); it is never derived from `state`. The review counts every hash-verified record delivered for a
 supported resource as `verified`, including those of an unavailable collection
 (mapped 0, withheld equal to verified). Fields the exporter could not map are
 listed per bill in `unmappedFields` and shown in the plan; the unsupported

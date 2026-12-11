@@ -305,8 +305,8 @@ final class ImportController extends Controller {
      *
      * @param int $spaceId Destination workspace identifier
      * @param string $bundleJson JSON object with the manifest text, the chunk texts by identifier and optional artifacts
-     * @param string $sourceWorkspaceId Explicitly selected source workspace (company) identifier declared by the manifest
-     * @param int $diagnosticOffset Offset of the first diagnostic of the page (a page holds at most 2000; repeat with the offset while diagnosticsTruncated is true)
+     * @param string $sourceWorkspaceId Explicitly selected source workspace (company) identifier declared by the manifest: 1 to 64 characters from A-Z a-z 0-9 _ . : - and it must have a verified source binding
+     * @param int $diagnosticOffset Offset of the first diagnostic of the page (a page holds at most 2000; while diagnosticsTruncated is true call again with the previous offset plus diagnostics.length, keeping the same bundle and source workspace)
      * @return JSONResponse<Http::STATUS_OK, LibreFinanceNeutralImportReview, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 200: Coverage review, diagnostics, mapping hash and batch hashes
@@ -330,7 +330,7 @@ final class ImportController extends Controller {
      *
      * @param int $spaceId Destination workspace identifier
      * @param string $bundleJson JSON object with the manifest text, the chunk texts by identifier and optional artifacts
-     * @param string $sourceWorkspaceId Explicitly selected source workspace (company) identifier
+     * @param string $sourceWorkspaceId Explicitly selected source workspace (company) identifier: 1 to 64 characters from A-Z a-z 0-9 _ . : - and it must have a verified source binding
      * @param int $batchIndex Zero-based batch of the reviewed mapping
      * @param string $mappingHash Mapping hash returned by the review (empty to skip the check)
      * @param string $cutoff Optional UTC cutoff date (YYYY-MM-DD)
@@ -357,7 +357,7 @@ final class ImportController extends Controller {
      *
      * @param int $spaceId Destination workspace identifier
      * @param string $bundleJson JSON object with the manifest text, the chunk texts by identifier and optional artifacts
-     * @param string $sourceWorkspaceId Explicitly selected source workspace (company) identifier
+     * @param string $sourceWorkspaceId Explicitly selected source workspace (company) identifier: 1 to 64 characters from A-Z a-z 0-9 _ . : - and it must have a verified source binding
      * @param int $batchIndex Zero-based batch of the reviewed mapping
      * @param string $mappingHash Mapping hash returned by the review
      * @param string $planHash Exact plan hash of the batch plan

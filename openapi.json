@@ -26348,13 +26348,13 @@
                                     },
                                     "sourceWorkspaceId": {
                                         "type": "string",
-                                        "description": "Explicitly selected source workspace (company) identifier declared by the manifest"
+                                        "description": "Explicitly selected source workspace (company) identifier declared by the manifest: 1 to 64 characters from A-Z a-z 0-9 _ . : - and it must have a verified source binding"
                                     },
                                     "diagnosticOffset": {
                                         "type": "integer",
                                         "format": "int64",
                                         "default": 0,
-                                        "description": "Offset of the first diagnostic of the page (a page holds at most 2000; repeat with the offset while diagnosticsTruncated is true)"
+                                        "description": "Offset of the first diagnostic of the page (a page holds at most 2000; while diagnosticsTruncated is true call again with the previous offset plus diagnostics.length, keeping the same bundle and source workspace)"
                                     }
                                 }
                             }
@@ -26495,7 +26495,7 @@
                                     },
                                     "sourceWorkspaceId": {
                                         "type": "string",
-                                        "description": "Explicitly selected source workspace (company) identifier"
+                                        "description": "Explicitly selected source workspace (company) identifier: 1 to 64 characters from A-Z a-z 0-9 _ . : - and it must have a verified source binding"
                                     },
                                     "batchIndex": {
                                         "type": "integer",
@@ -26653,7 +26653,7 @@
                                     },
                                     "sourceWorkspaceId": {
                                         "type": "string",
-                                        "description": "Explicitly selected source workspace (company) identifier"
+                                        "description": "Explicitly selected source workspace (company) identifier: 1 to 64 characters from A-Z a-z 0-9 _ . : - and it must have a verified source binding"
                                     },
                                     "batchIndex": {
                                         "type": "integer",

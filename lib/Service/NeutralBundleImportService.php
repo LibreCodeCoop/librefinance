@@ -533,6 +533,7 @@ final class NeutralBundleImportService {
     private function orderCategories(array $rows, array &$diag): array {
         $children = [];
         $queue = [];
+        $reason = [];
         foreach ($rows as $id => $row) {
             $parent = $row['parentSourceId'];
             if ($parent === null) {
@@ -542,14 +543,22 @@ final class NeutralBundleImportService {
                 $queue[] = $id;
             } else {
                 $children[$parent][] = $id;
+                if ($rows[$parent]['kind'] !== $row['kind']) {
+                    // The native planner would block the whole batch (incompatible_parent_kind).
+                    $queue[] = $id;
+                    $reason[$id] = 'incompatible_parent_kind';
+                }
             }
         }
-        // Withhold rows with a missing parent and cascade to their descendants (linear).
+        // Withhold rows with a missing or kind-incompatible parent and cascade to their descendants (linear).
         for ($i = 0; $i < count($queue); $i++) {
             $id = $queue[$i];
+            if (!isset($rows[$id])) {
+                continue;
+            }
             unset($rows[$id]);
             $diag[] = self::diagnostic('unresolved_reference', 'categories', (string)$id,
-                'parent_category', 'target_unavailable_or_withheld');
+                'parent_category', $reason[$id] ?? 'target_unavailable_or_withheld');
             foreach ($children[$id] ?? [] as $child) {
                 $queue[] = $child;
             }
@@ -562,11 +571,17 @@ final class NeutralBundleImportService {
                 $queue[] = $id;
             }
         }
+        $over = [];
         for ($i = 0; $i < count($queue); $i++) {
             $id = $queue[$i];
             foreach ($children[$id] ?? [] as $child) {
                 if (isset($rows[$child]) && !isset($depth[$child])) {
                     $depth[$child] = $depth[$id] + 1;
+                    // Native chain limit (ImportService): 47 ancestors, 48 with an account code.
+                    $limit = $rows[$child]['accountCode'] !== null ? 48 : 47;
+                    if (isset($over[$id]) || $depth[$child] > $limit) {
+                        $over[$child] = true;
+                    }
                     $queue[] = $child;
                 }
             }
@@ -576,6 +591,10 @@ final class NeutralBundleImportService {
                 unset($rows[$id]);
                 $diag[] = self::diagnostic('unresolved_reference', 'categories', (string)$id,
                     'parent_category', 'reference_cycle');
+            } elseif (isset($over[$id])) {
+                unset($rows[$id]);
+                $diag[] = self::diagnostic('unresolved_reference', 'categories', (string)$id,
+                    'parent_category', 'category_depth_exceeded');
             }
         }
         uksort($rows, static fn($a, $b): int => [$depth[$a], (string)$a] <=> [$depth[$b], (string)$b]);
@@ -752,6 +771,11 @@ final class NeutralBundleImportService {
         if ($money === null) {
             $ok = false;
         }
+        if ($money !== null && isset($money['_currency'])
+            && CurrencyMetadata::readMetadata($money['_currency'])['currencyPrecision'] !== $money['_scale']) {
+            $ok = false;
+            $d('currency_scale_mismatch', 'currency', null);
+        }
         $total = $money['total'] ?? null;
         if ($money !== null && $total === null) {
             $bad('total', 'amount_required');
@@ -852,11 +876,12 @@ final class NeutralBundleImportService {
             $d('unqualified_field', 'description', null);
         }
         $quantity = $o['quantity'] ?? null;
-        if (is_int($quantity) && $quantity > 0 && $quantity <= 1000000000) {
+        // Native TaxCalculator limit: quantities above 100000 are rejected for the whole batch.
+        if (is_int($quantity) && $quantity > 0 && $quantity <= 100000) {
             $quantity = (int)$quantity;
         } elseif (is_string($quantity)
             && preg_match('/^([0-9]{1,12})(?:\.0{1,8})?$/D', $quantity, $qm) === 1
-            && ($qs = ltrim($qm[1], '0')) !== '' && strlen($qs) <= 10 && (int)$qs <= 1000000000) {
+            && ($qs = ltrim($qm[1], '0')) !== '' && strlen($qs) <= 6 && (int)$qs <= 100000) {
             // Whole decimal text (leading zeros allowed): converted without rounding.
             $quantity = (int)$qs;
         } else {
@@ -878,6 +903,11 @@ final class NeutralBundleImportService {
         if ($money !== null && $unit !== null && ($money['discount'] ?? null) === null) {
             $ok = false;
             $d('unqualified_field', 'discount', 'amount_required');
+        } elseif ($money !== null && $unit !== null && is_int($quantity)
+            && $money['discount'] > $quantity * $unit) {
+            // The native calculator rejects a discount above the line gross (invalid_discount).
+            $ok = false;
+            $d('incompatible_bill_layout', 'discount', 'discount_exceeds_line_gross');
         }
         foreach ($line['references'] as $ref) {
             if ($ref['role'] === 'tax_rule' || $ref['resource'] === 'tax_rules') {
@@ -1130,6 +1160,11 @@ final class NeutralBundleImportService {
             $ok = false;
         } elseif (($money['unit_price'] ?? null) === null) {
             $bad('unit_price', 'amount_required');
+        }
+        if ($money !== null && isset($money['_currency'])
+            && CurrencyMetadata::readMetadata($money['_currency'])['currencyPrecision'] !== $money['_scale']) {
+            $ok = false;
+            $d('currency_scale_mismatch', 'currency', null);
         }
         if (!$ok || $money === null || !isset($money['_currency'])) {
             return null;

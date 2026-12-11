@@ -318,10 +318,15 @@ final class NeutralBundleImportServiceTest extends TestCase {
                 }
             }
             $expected = [];
-            for ($k = 0; $k < $depth; $k++) {
+            // Native chain limit: 47 ancestors without an account code, so 48 levels map.
+            for ($k = 0; $k < 48; $k++) {
                 $expected[] = $id($k);
             }
-            self::assertSame($expected, $sourceIds, 'every level follows its parent');
+            self::assertSame($expected, $sourceIds, 'every level follows its parent up to the native limit');
+            $over = self::codes($mapped, 'unresolved_reference');
+            self::assertContains('categories/' . $id(48) . '/parent_category', $over);
+            self::assertContains('categories/' . $id($depth - 1) . '/parent_category', $over);
+            self::assertNotContains('categories/' . $id(47) . '/parent_category', $over);
             $unresolved = self::codes($mapped, 'unresolved_reference');
             self::assertContains('categories/y-1/parent_category', $unresolved);
             self::assertContains('categories/y-2/parent_category', $unresolved);
@@ -396,6 +401,43 @@ final class NeutralBundleImportServiceTest extends TestCase {
         [$manifest, $chunks] = self::bundle(['co-a' => self::company('co-a')]);
         $ok = $this->build($manifest, $chunks, 'co-a');
         self::assertSame(['verified' => 1, 'mapped' => 1, 'withheld' => 0], $ok['records']['contacts']);
+    }
+
+    public function testIncompatibleParentKindIsWithheldWithDescendantsWhileValidCategoriesStay(): void {
+        $cat = static fn(string $id, string $kind, ?string $parent): array => self::rec($id, 'master_data',
+            ['code' => strtoupper($id), 'name' => $id, 'kind' => $kind], [],
+            $parent === null ? [] : [self::ref('co-a', 'categories', $parent, 'parent_category')]);
+        [$manifest, $chunks] = self::bundle(['co-a' => ['categories' => [
+            $cat('inc-root', 'income', null), $cat('exp-child', 'expense', 'inc-root'),
+            $cat('exp-grand', 'expense', 'exp-child'), $cat('other', 'expense', null),
+            $cat('same-parent', 'expense', 'other'),
+        ]]]);
+        $mapped = $this->build($manifest, $chunks, 'co-a');
+        self::assertSame(['inc-root', 'other', 'same-parent'], self::sourceIds($mapped, 'categories'));
+        $unresolved = self::codes($mapped, 'unresolved_reference');
+        self::assertContains('categories/exp-child/parent_category', $unresolved);
+        self::assertContains('categories/exp-grand/parent_category', $unresolved);
+    }
+
+    public function testDiscountAboveLineGrossAndQuantityAboveNativeLimitWithholdOnlyThatBill(): void {
+        $resources = self::company('co-a');
+        $resources['bills'][] = self::bill('co-a', 'b6', 'nb-6', '500', 'vendor-1');
+        $resources['bills'][] = self::bill('co-a', 'b7', 'nb-7', '500', 'vendor-1');
+        $resources['bills'][] = self::bill('co-a', 'b8', 'nb-8', '0', 'vendor-1');
+        $resources['bill_lines'][] = self::line('co-a', 'l7a', 'b6', '1000', ['quantity' => '0001']);
+        $resources['bill_lines'][] = self::line('co-a', 'l7b', 'b6', '500', ['quantity' => '0001']);
+        $resources['bill_lines'][0 + count($resources['bill_lines']) - 1]['money'] = [
+            self::brl('unit_price', '500'), self::brl('discount', '1000')];
+        $resources['bill_lines'][] = self::line('co-a', 'l8', 'b7', '500');
+        $resources['bill_lines'][] = self::line('co-a', 'l9', 'b8', '0');
+        [$manifest, $chunks] = self::bundle(['co-a' => $resources]);
+        $mapped = $this->build($manifest, $chunks, 'co-a');
+        self::assertContains('bill_lines/l7b/discount', self::codes($mapped, 'incompatible_bill_layout'));
+        self::assertNotContains('b6', self::sourceIds($mapped, 'bills'));
+        self::assertContains('b1', self::sourceIds($mapped, 'bills'));
+        self::assertContains('b7', self::sourceIds($mapped, 'bills'));
+        // Control: a full-gross discount (net zero) is valid.
+        self::assertContains('b8', self::sourceIds($mapped, 'bills'));
     }
 
     public function testCorruptChunkFailsClosed(): void {
@@ -542,24 +584,28 @@ final class NeutralBundleImportServiceTest extends TestCase {
         self::assertContains('items/i-bad/unit_price', self::codes($mapped, 'currency_scale_unsupported'));
         self::assertSame(['i-ok'], self::sourceIds($mapped, 'items'));
 
-        $money = static fn(string $role, string $minor, int $scale): array =>
-            ['role' => $role, 'minor' => $minor, 'currency' => 'BRL', 'scale' => $scale];
+        // Scales must equal the registered currency precision (BRL 2, KWD 3); a BRL scale 3
+        // record is withheld individually instead of blocking its batch in the native plan.
+        $money = static fn(string $role, string $minor, int $scale, string $currency): array =>
+            ['role' => $role, 'minor' => $minor, 'currency' => $currency, 'scale' => $scale];
         $resources = ['contacts' => [self::contact('vendor-1')], 'bills' => [], 'bill_lines' => []];
-        foreach ([['s2', 2], ['s3', 3]] as [$id, $scale]) {
+        foreach ([['s2', 2, 'BRL'], ['s3', 3, 'KWD'], ['bad3', 3, 'BRL']] as [$id, $scale, $currency]) {
             $resources['bills'][] = self::rec($id, 'commercial_document', ['number' => 'nb-' . $id,
                 'issue_on' => '2026-01-05', 'due_on' => '2026-02-05', 'status' => 'open', 'country' => 'BR'],
-                [$money('total', '100', $scale), $money('paid', '0', $scale)],
+                [$money('total', '100', $scale, $currency), $money('paid', '0', $scale, $currency)],
                 [self::ref('co-a', 'contacts', 'vendor-1', 'contact')]);
             $resources['bill_lines'][] = self::rec('l-' . $id, 'commercial_document',
                 ['description' => 'Line', 'quantity' => 1, 'tax_evidence' => 'none'],
-                [$money('unit_price', '100', $scale), $money('discount', '0', $scale)],
+                [$money('unit_price', '100', $scale, $currency), $money('discount', '0', $scale, $currency)],
                 [self::ref('co-a', 'bills', $id, 'bill', 'parent')]);
         }
         [$manifest, $chunks] = self::bundle(['co-a' => $resources]);
         $mapped = $this->build($manifest, $chunks, 'co-a');
+        self::assertContains('bills/bad3/currency', self::codes($mapped, 'currency_scale_mismatch'));
+        self::assertSame(['s2', 's3'], self::sourceIds($mapped, 'bills'));
         self::assertSame([
             ['control' => 'bills_total', 'currency' => 'BRL', 'scale' => 2, 'minor' => '100'],
-            ['control' => 'bills_total', 'currency' => 'BRL', 'scale' => 3, 'minor' => '100'],
+            ['control' => 'bills_total', 'currency' => 'KWD', 'scale' => 3, 'minor' => '100'],
         ], $mapped['controls'], 'never 200: different scales are separate controls');
     }
 
@@ -727,8 +773,15 @@ final class NeutralBundleImportServiceTest extends TestCase {
         }
         self::assertSame(['off' => false, 'on' => true, 'ioff' => false, 'ion' => true], $enabled);
         $codes = self::codes($mapped, 'unqualified_field');
-        self::assertContains('accounts/none/enabled', $codes);
-        self::assertContains('items/inone/enabled', $codes);
+        // The canonical layouts now require an explicit enabled boolean: never inferred from state.
+        $unqualified = [];
+        foreach ($mapped['diagnostics'] as $diagnostic) {
+            if ($diagnostic['code'] === 'layout_unqualified') {
+                $unqualified[] = $diagnostic['resource'] . '/' . $diagnostic['recordId'];
+            }
+        }
+        self::assertContains('accounts/none', $unqualified);
+        self::assertContains('items/inone', $unqualified);
     }
 
     public function testMoneyOnContactsAndCategoriesIsReportedNeverDropped(): void {
@@ -776,8 +829,9 @@ final class NeutralBundleImportServiceTest extends TestCase {
     }
 
     public function testQuantityBoundaryIsConsistentAcrossEquivalentForms(): void {
-        $quantities = ['int' => 1000000000, 'text' => '1000000000', 'decimal' => '1000000000.0',
-            'over' => '1000000001', 'overDecimal' => '1000000001.0', 'zero' => '0', 'below' => '999999999'];
+        // Native calculator limit: 100000.
+        $quantities = ['int' => 100000, 'text' => '000100000', 'decimal' => '100000.0',
+            'over' => '000100001', 'overDecimal' => '100001.0', 'overInt' => 100001, 'zero' => '0', 'below' => '99999'];
         $lines = [];
         $bills = [];
         foreach ($quantities as $key => $quantity) {
@@ -788,7 +842,7 @@ final class NeutralBundleImportServiceTest extends TestCase {
             'bills' => $bills, 'bill_lines' => $lines]]);
         $mapped = $this->build($manifest, $chunks, 'co-a');
         $rejected = self::codes($mapped, 'unqualified_field');
-        foreach (['over', 'overDecimal', 'zero'] as $key) {
+        foreach (['over', 'overDecimal', 'overInt', 'zero'] as $key) {
             self::assertContains('bill_lines/l-' . $key . '/quantity', $rejected);
         }
         foreach (['int', 'text', 'decimal', 'below'] as $key) {

@@ -248,7 +248,9 @@ bundle, mapping, source workspace or destination clears the confirmation. A miss
 source-instance binding blocks the review. Nothing is posted, paid or settled.
 A review response holds at most 2000 diagnostics; `diagnosticTotal` is the full
 count and `diagnosticsTruncated` is true while more remain. Repeat the review with
-`diagnosticOffset` set to the number already read to page through all of them.
+`diagnosticOffset` set to the previous offset plus `diagnostics.length` (same bundle
+and source workspace) to page through all of them. The source workspace ID has 1 to
+64 characters from `A-Z a-z 0-9 _ . : -` and needs a verified source binding.
 
 ### C. Commercial documents, payments and reporting
 
