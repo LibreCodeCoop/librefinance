@@ -24,8 +24,11 @@ use OCA\LibreFinance\PublicAPI\FinanceApi;
  * calendar day is inclusive. A control whose
  * underlying evidence is unverified (imported balances without dated
  * settlements, incomplete or contradictory settlement history, cancellations
- * without an effective date) is omitted and described by a bounded,
- * deterministically ordered diagnostic; it is never reported as zero. No
+ * without verified native evidence) is omitted and described by a bounded,
+ * deterministically ordered diagnostic; it is never reported as zero. A native
+ * cancellation (exactly one recorded audit event, no payments) on or before the
+ * cutoff day (UTC) is a verified_cancelled zero, counted separately from
+ * verified_zero and unverified; a later one is still open at the cutoff. No
  * evidence date is inferred and nothing is written.
  */
 final class MigrationControlTotalsService {
@@ -65,7 +68,7 @@ final class MigrationControlTotalsService {
      * deterministic diagnostics. No I/O and no arithmetic besides what the
      * scan already produced.
      *
-     * @param array<string,array<string,array{outstanding:string,verified:int,
+     * @param array<string,array<string,array{outstanding:string,verified:int,verifiedCancelled?:int,
      *     unverified:array<string,int>,unverifiedIds:list<int>}>> $scans Keyed by control name.
      * @return array<string,mixed>
      */

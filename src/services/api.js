@@ -68,6 +68,50 @@ export async function financeApi(app, spaceId, route, method = 'GET', data) {
   return requestFinancialWorkspace(spaceId, generateUrl(base), method, data)
 }
 
+/**
+ * Manual invoice/bill payment allocation with one idempotency key per immutable
+ * attempt. The key stays pending when the outcome is unknown (no response or a
+ * server error) so an unchanged retry replays instead of duplicating; any edited
+ * field (document, account, journal or amount) or a definitive answer renews it.
+ * Records a payment that already happened; it never instructs a bank.
+ */
+// Version 4 UUID from getRandomValues(), which also works on non-secure origins.
+function newAllocationKey() {
+  const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16))
+  bytes[6] = (bytes[6] & 0x0f) | 0x40
+  bytes[8] = (bytes[8] & 0x3f) | 0x80
+  const hex = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
+  return 'alloc:' + hex.slice(0, 8) + '-' + hex.slice(8, 12) + '-' + hex.slice(12, 16)
+    + '-' + hex.slice(16, 20) + '-' + hex.slice(20)
+}
+
+export function createAllocationAttempts(newKey = newAllocationKey) {
+  let pending = null
+  return {
+    async submit(app, spaceId, invoiceId, { bankAccountId, journalId, amountMinor }) {
+      const fingerprint = JSON.stringify([Number(spaceId), Number(invoiceId), bankAccountId, journalId, amountMinor])
+      if (!pending || pending.fingerprint !== fingerprint) {
+        pending = { fingerprint, key: newKey() }
+      }
+      const attempt = pending
+      try {
+        const result = await financeApi(app, spaceId, '/invoices/' + Number(invoiceId) + '/allocations', 'POST',
+          { bankAccountId, journalId, amountMinor, operationKey: attempt.key })
+        if (pending === attempt) pending = null
+        return result
+      } catch (error) {
+        const status = error?.response?.status
+        const code = error?.response?.data?.error
+        // Keep the key when the outcome is unknown: no response, 5xx, 408/429 or a busy lock.
+        const indeterminate = status === undefined || Number.isNaN(status) || status >= 500
+          || status === 408 || status === 429 || code === 'account_reference_busy'
+        if (!indeterminate && pending === attempt) pending = null
+        throw error
+      }
+    },
+  }
+}
+
 function nfseProfileRoute(path, companyId, cnpj) {
   const company = Number(companyId)
   if (!Number.isSafeInteger(company) || company < 1 || !/^[0-9]{14}$/.test(String(cnpj))) {
@@ -216,18 +260,16 @@ export function neutralImportReview(spaceId, { bundleJson, sourceWorkspaceId }) 
 }
 
 /** Read-only plan of one batch, bound to the bundle, source workspace and mapping. */
-export function neutralImportPlan(spaceId, { bundleJson, sourceWorkspaceId, batchIndex, mappingHash = '', destinationCompanyId = 0, cutoff = '' }) {
+export function neutralImportPlan(spaceId, { bundleJson, sourceWorkspaceId, batchIndex, mappingHash = '', cutoff = '' }) {
   return financeApi('librefinance', spaceId, '/neutral-import/plan', 'POST',
-    { bundleJson, sourceWorkspaceId, batchIndex: Number(batchIndex), mappingHash,
-      destinationCompanyId: Number(destinationCompanyId) || 0, cutoff })
+    { bundleJson, sourceWorkspaceId, batchIndex: Number(batchIndex), mappingHash, cutoff })
 }
 
 /** Confirmed apply of one batch step; resumable through offset/nextOffset. */
-export function neutralImportApply(spaceId, { bundleJson, sourceWorkspaceId, batchIndex, mappingHash, planHash, destinationCompanyId = 0, cutoff = '', limit = 0, offset = 0 }) {
+export function neutralImportApply(spaceId, { bundleJson, sourceWorkspaceId, batchIndex, mappingHash, planHash, cutoff = '', limit = 0, offset = 0 }) {
   return financeApi('librefinance', spaceId, '/neutral-import/apply', 'POST',
     { bundleJson, sourceWorkspaceId, batchIndex: Number(batchIndex), mappingHash, planHash,
-      confirmed: true, destinationCompanyId: Number(destinationCompanyId) || 0, cutoff,
-      limit: Number(limit), offset: Number(offset) })
+      confirmed: true, cutoff, limit: Number(limit), offset: Number(offset) })
 }
 
 function ageingQuery(scope, extra = {}) {

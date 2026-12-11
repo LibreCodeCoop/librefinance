@@ -144,3 +144,79 @@ test('reconciliation suggestions find unloaded journals, ignore stale results an
   expect(await request('GET', '/journals', 200)).toEqual(loaded)
   expect(writes.map(r => r.method())).toEqual(['POST'])
 })
+
+test('batch review confirms unique pairs and reports row-level outcomes without posting', async ({ page }) => {
+  test.setTimeout(120_000)
+  await login(page)
+  await makeSpace(page, 'personal')
+  const id = new URL(page.url()).searchParams.get('spaceId')
+  const api = '/index.php/apps/librefinance/api/spaces/' + id
+  const headers = { requesttoken: await page.evaluate(() => OC.requestToken) }
+  async function request(method, path, status, data) {
+    const response = await page.request.fetch(api + path, {
+      method, headers, ...(data === undefined ? {} : { data }),
+    })
+    expect(response.status(), method + ' ' + path).toBe(status)
+    return response.json()
+  }
+  const chart = (await request('GET', '/accounts', 200)).accounts
+  const bank = chart.find(a => a.code === '1000')
+  const income = chart.find(a => a.code === '4000')
+  const tag = Date.now().toString(36)
+  const date = '2026-11-20'
+  const post = (key, amountMinor) => request('POST', '/journals', 201, {
+    debitId: bank.id, creditId: income.id, amountMinor, memo: 'Synthetic batch journal ' + key,
+    date, externalKey: 'batch-' + tag + '-' + key,
+  })
+  const one = await post('one', 4410)
+  const two = await post('two', 4420)
+  await request('POST', '/imports', 201, {
+    bankAccountId: bank.id,
+    csv: 'id,date,amount,description\n'
+      + 'b-one-' + tag + ',' + date + ',44.10,Synthetic batch one\n'
+      + 'b-two-' + tag + ',' + date + ',44.20,Synthetic batch two\n',
+  })
+  const statement = await request('GET', '/transactions', 200)
+  const rowOne = statement.transactions.find(row => row.external_id === 'b-one-' + tag)
+  const rowTwo = statement.transactions.find(row => row.external_id === 'b-two-' + tag)
+  await page.goto('/index.php/apps/librefinance/?spaceId=' + id + '&forceLanguage=pt_BR&view=banking')
+  const dialog = page.getByRole('dialog', { name: 'Conciliar movimentação', exact: true })
+  const batch = page.getByRole('dialog', { name: 'Confirmar lote de conciliação', exact: true })
+  async function queue(name, row) {
+    await page.getByRole('row').filter({ hasText: name })
+      .getByRole('button', { name: 'Conciliar movimento ' + row.id, exact: true }).click()
+    await expect(dialog).toBeVisible()
+    const suggestions = dialog.getByRole('region', { name: 'Sugestões de conciliação', exact: true })
+    await suggestions.getByRole('button', { name: 'Buscar sugestões de conciliação', exact: true }).click()
+    await expect(suggestions.getByText(/Um candidato encontrado/)).toBeVisible()
+    await suggestions.getByRole('button', { name: 'Adicionar à revisão em lote' }).click()
+    await expect(dialog).toHaveCount(0)
+    await expect(batch).toBeVisible()
+  }
+  await queue('Synthetic batch one', rowOne)
+  // Closing the review keeps the queued pair available for later confirmation.
+  await batch.getByRole('button', { name: 'Cancelar', exact: true }).click()
+  await page.getByRole('button', { name: 'Revisar lote (1)' }).click()
+  await batch.getByRole('button', { name: 'Cancelar', exact: true }).click()
+  await queue('Synthetic batch two', rowTwo)
+  await expect(batch.locator('[data-transaction-id]')).toHaveCount(2)
+  // A competing claim lands after review: that pair must fail while the first completes.
+  const rival = await post('rival', 4420)
+  await request('POST', '/transactions/' + rowTwo.id + '/match', 200, { journalId: rival.id })
+  const journalsBefore = await request('GET', '/journals', 200)
+  const accountsBefore = await request('GET', '/accounts', 200)
+  if (process.env.LF_RECONCILIATION_CAPTURE === '1') await page.screenshot({ path: 'test-results/reconciliation-batch-review.png', animations: 'disabled' })
+  const posted = page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith('/reconciliation-matches/batch'))
+  await batch.getByRole('button', { name: 'Confirmar 2 conciliações', exact: true }).click()
+  expect((await posted).status()).toBe(200)
+  await expect(batch.locator('[data-transaction-id="' + rowOne.id + '"] [data-outcome="matched"]')).toContainText(/Conciliad[ao]/)
+  await expect(batch.locator('[data-transaction-id="' + rowTwo.id + '"] [data-outcome="competing_claim"]')).toBeVisible()
+  if (process.env.LF_RECONCILIATION_CAPTURE === '1') await page.screenshot({ path: 'test-results/reconciliation-batch-results.png', animations: 'disabled' })
+  await batch.getByRole('button', { name: 'Concluir', exact: true }).click()
+  const after = await request('GET', '/transactions', 200)
+  expect(after.transactions.find(row => row.id === rowOne.id)).toMatchObject({ status: 'matched', matched_journal_id: one.id })
+  expect(after.transactions.find(row => row.id === rowTwo.id)).toMatchObject({ status: 'matched', matched_journal_id: rival.id })
+  expect(two.id).not.toBe(rival.id)
+  expect(await request('GET', '/journals', 200)).toEqual(journalsBefore)
+  expect(await request('GET', '/accounts', 200)).toEqual(accountsBefore)
+})

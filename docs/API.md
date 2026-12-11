@@ -391,9 +391,11 @@ nunca é interpretado. O espaço de destino é o `{spaceId}` da rota.
   devolve cobertura por recurso (`mapped`, `verified_empty`, `unavailable`,
   `unsupported`), `diagnostics` individuais (`unavailable_collection`,
   `unsupported_resource`, `unqualified_field`, `unmapped_field`,
-  `unresolved_reference`, `incompatible_bill_layout`, `currency_mismatch`,
-  `duplicate_destination_key`, `record_state_unsupported` e outros), controles
-  exatos em unidades menores, `manifestSha256`, `mappingHash` e os lotes
+  `unresolved_reference`, `ambiguous_reference`, `layout_unqualified`,
+  `tax_rule_not_carried`, `currency_scale_unsupported`, `incompatible_bill_layout`,
+  `currency_mismatch`, `duplicate_destination_key`, `record_state_unsupported` e
+  outros), controles exatos em unidades menores (por moeda e escala, nunca somados
+  entre escalas), `manifestSha256`, `mappingHash` e os lotes
   (`index`, `sha256`, `records`, `bytes`). Não grava nada.
 - `POST /spaces/{spaceId}/neutral-import/plan` (`imports.read`): recalcula os lotes e
   devolve o plano do lote `batchIndex` pelo `ImportService`, com `binding`. O
@@ -401,8 +403,11 @@ nunca é interpretado. O espaço de destino é o `{spaceId}` da rota.
   destino e lote).
 - `POST /spaces/{spaceId}/neutral-import/apply` (`imports.apply`): exige
   `confirmed`, `mappingHash` e `planHash`; reaplica o lote pelo fluxo
-  existente, retomável por `limit` e `offset`. Pacote, mapeamento, espaço de
-  origem ou destino alterado resulta em 409 `import_mapping_stale` sem escrita.
+  existente, retomável por `limit` e `offset`; a resposta (`planHash`, `offset`,
+  `replayed`, `items`) traz `nextOffset` enquanto `complete` for falso. Pacote,
+  mapeamento, espaço de origem ou destino alterado resulta em 409
+  `import_mapping_stale` sem escrita. Não há empresa de destino: o destino é o
+  espaço da rota.
 
 Os lotes têm no máximo 100 registros e 128 KiB, em ordem de dependência
 (contas, contatos, categorias com pais primeiro, itens e, por último, faturas de
@@ -542,12 +547,24 @@ atraso na data de corte: `not_due` (0 ou menos), `days_1_30`, `days_31_60`,
 (`linkedInvoiceId`). Totais são **strings decimais inteiras** em unidades
 mínimas; valores por título são inteiros.
 
-O esquema não guarda data de efeito de cancelamento ou estorno. Títulos
-cancelados e títulos cujas baixas datadas não somam o valor pago registrado
-retornam `state: evidence_unavailable` (`unavailableReason`), com
-`outstandingMinor: null`, e são contados à parte em `evidenceUnavailable`;
-nunca viram saldo zero. `verified_zero` só ocorre quando as baixas provam o
-saldo zero. O relatório compartilha o orçamento de leitura do razão
+O esquema não guarda data de efeito de cancelamento ou estorno; a evidência é a
+trilha de auditoria nativa (`obligation.cancelled`, gravada na mesma transação
+do cancelamento) ou, no cancelamento comercial, o título cancelado, sem
+pagamento nem baixas, cuja fatura vinculada está cancelada com evento
+`invoice.cancelled` (com `obligation.invoice_cancelled`): é excluído quando a
+data da auditoria é até o corte e continua em aberto para corte anterior, sem
+ser `evidence_unavailable`. Um cancelamento nativo com exatamente um
+evento, sem pagamento nem baixas, é comparado pelo dia UTC de `occurred_at`: dia
+até o corte (inclusive) → `state: verified_cancelled`, saldo 0, sem faixa,
+contado em `verifiedCancelledCount`; dia posterior → o título ainda estava em
+aberto no corte (saldo = valor). Cancelamentos importados ou de ocorrência
+(sem evento: `cancelled_without_effective_date`), com eventos duplicados
+(`cancelled_without_verified_evidence`) ou com histórico de pagamento
+(`settlement_history_incomplete`), e títulos cujas baixas datadas não somam o
+valor pago registrado, retornam `state: evidence_unavailable`
+(`unavailableReason`), com `outstandingMinor: null`, e são contados à parte em
+`evidenceUnavailable`; nunca viram saldo zero. `verified_zero` só ocorre quando
+as baixas provam o saldo zero. O relatório compartilha o orçamento de leitura do razão
 (429 com `Retry-After`). Não há cobrança, lembrete nem lançamento.
 
 ### Controles de migração (somente leitura)
@@ -573,10 +590,12 @@ conta uma vez, emitido até o corte inclusive, valor original menos apenas as
 baixas com `paid_on` até o corte, pela mesma classificação do ageing. Uma moeda
 varrida sem títulos de uma direção retorna `"0"` verificado. Evidência não
 verificada (saldo importado sem baixas datadas, histórico incompleto ou
-contraditório, cancelamento sem data de efeito verificada, escala de moeda
+contraditório, cancelamento sem evidência nativa verificada, escala de moeda
 desconhecida) omite o controle e gera um diagnóstico `unverified_control`
-com `reason`; nunca vira zero e nenhuma data é inferida. Um título cancelado
-emitido após o corte não é varrido.
+com `reason`; nunca vira zero e nenhuma data é inferida. Um cancelamento nativo
+verificado (um único evento de auditoria cujo dia UTC é até o corte) não é saldo
+em aberto; se o dia for posterior ao corte, o título conta como em aberto. Um
+título cancelado emitido após o corte não é varrido.
 
 ## Razão contábil por conta
 
@@ -983,6 +1002,55 @@ POST /transactions/{transactionId}/match, que revalida conta, valor,
 estado, autorização e reivindicação em transação. A revisão manual permanece
 disponível e a ausência de sugestões não autoriza criar um novo lançamento.
 
+### Confirmação em lote de pares revisados
+
+POST /spaces/{spaceId}/reconciliation-matches/batch com
+`{"pairs":[{"transactionId":1,"journalId":2}],"windowDays":3}` confirma pares
+transação/lançamento explicitamente revisados. Exige bank.reconcile e
+ledger.post (sem elas, 403 para todo o pedido). Limites: de 1 a 25 pares
+(reconciliation_batch_too_large e invalid_reconciliation_batch, 422),
+inteiros positivos estritos, sem transação ou lançamento repetidos
+(duplicate_reconciliation_pair, 422) e windowDays de 0 a 30 (padrão 3).
+
+Os pares são ordenados por transactionId e journalId, a ordem de bloqueio
+determinística, e cada um é executado em sua própria transação pelo caminho
+autoritativo BankingService::match, que revalida escopo, conta, valor com
+sinal, moeda, período, estorno e reivindicação. Antes disso, a classificação
+unique é revalidada com a mesma janela. A resposta 200 traz contractVersion,
+windowDays, summary e results, com um resultado estável por par e na ordem
+processada: matched, already_matched_by_this_request, stale, ambiguous,
+no_candidate, wrong_account, wrong_currency, wrong_amount (inclui sinal
+oposto), foreign_workspace, reversed, closed_period, denied e
+competing_claim, unknown_commit e not_attempted.
+
+Política de falha: um par rejeitado permanece inalterado e os demais podem
+ser concluídos. Se a confirmação (COMMIT) de um par for interrompida, o
+resultado é desconhecido: esse par retorna unknown_commit (pode já ter sido
+aplicado), o processamento para e os pares restantes retornam not_attempted
+(nunca tentados). Ambos são contados em summary.unverified, fora de matched e
+de failed; o cliente deve reconsultar o estado antes de repetir. Uma repetição
+exata (mesma transação conciliada com o mesmo
+lançamento, reivindicação feita pelo mesmo usuário) retorna
+already_matched_by_this_request sem nova reivindicação nem nova auditoria. Uma
+conciliação de outro operador, ou com outro lançamento, é competing_claim e
+nunca sucesso. O lote não lança, não paga, não concilia automaticamente e
+nunca libera uma reivindicação existente. O caminho de conciliação individual
+permanece inalterado. Sem migração: a idempotência decorre do estado
+matched e da reivindicação existentes.
+
+Mapeamento de denied: perda de permissão antes do pedido recusa o lote inteiro
+(403/404) sem alterar linhas; permission_denied, module_disabled e
+authentication_required lançados por par viram o resultado denied desse par e
+os demais pares seguem (coberto por teste unitário, pois não é reproduzível
+por HTTP no meio de um lote). Evidência de concorrência: cada par roda em
+transação própria e a restrição única de reivindicação do razão garante que
+só um lote vence; o outro recebe competing_claim (ou stale, se o commit do
+vencedor ocorrer antes da revalidação do perdedor). Os testes instalados
+enviam dois lotes simultâneos de operadores distintos para o mesmo lançamento
+(TestHarness::parallel) e afirmam exatamente um matched, o outro como
+competing_claim ou stale (nunca sucesso) e uma única reivindicação; também cobrem a intercalação sequencial (outro
+operador reivindica primeiro, e a repetição de outro operador).
+
 
 ## Movimentações financeiras
 `GET /spaces/{spaceId}/activity` aceita `from` e `through` como limites inclusivos opcionais em datas ISO gregorianas. A data filtrada é a data efetiva do lançamento, o vencimento do compromisso ou a data do extrato, conforme a origem de cada movimentação. Os limites são combinados com os filtros existentes antes da paginação; mantenha os mesmos filtros ao utilizar `nextCursor`. O filtro não altera os valores nem transforma compromissos ou evidências em lançamentos realizados.
@@ -1138,6 +1206,12 @@ Both list routes (definitions and values) return up to 50 records plus an intege
 | `GET /spaces/{spaceId}/dimensions/{definitionId}/values/{valueId}?forNewFact=&onDate=` | Typed validation contract for postings, reports and migration |
 
 Without `forNewFact`, any existing value in the workspace and definition resolves (historical meaning preserved). With `forNewFact=1`, an archived value, a value under an archived ancestor (`dimension_value_archived`) or, only when `onDate` is supplied, a value outside its effective range on that date (`dimension_value_not_effective`) is rejected. Without `onDate` effectiveness is not checked, so callers needing that guarantee must pass the fact date. A valid request to an inaccessible workspace returns HTTP 404 `space_not_found`. Malformed parameters (for example, an invalid cursor) can return 422 before the workspace check; validation of stored dimension data requires access to the workspace. Foreign definitions, values and parents are reported as `dimension_value_not_found`, `dimension_definition_not_found` (404) or `dimension_foreign_parent` (422).
+
+### Idempotent invoice and bill payment allocation
+
+`POST /spaces/{spaceId}/invoices/{invoiceId}/allocations` (capability `invoice.manage`) links an already posted bank journal to an issued document. It records a payment that already happened; it never instructs a bank, refunds, reverses or settles several documents. The body gains an optional `operationKey` (12 to 64 characters of `A-Z a-z 0-9 _ . : -`, the same rule as obligation settlement). Existing keyless clients are unchanged and still receive HTTP 201.
+
+With a key, the capability and workspace scope are validated first. Inside the transaction the key is resolved in the workspace before the status, period and overpayment checks: an exact match of document, bank account, journal and amount returns the original allocation with `replayed: true` and HTTP 200 (also after full payment or period closure) without a new claim, audit entry or change to balance, status or version. A different payload under the same key returns HTTP 409 `idempotency_conflict`; a malformed key returns HTTP 422 `invalid_idempotency_key`. A new allocation returns `replayed: false` and HTTP 201 and keeps its existing errors (journal claim, overpayment, closed period). A replay reports the current status and `paidMinor` of the document.
 
 ### Posting dimension allocations
 

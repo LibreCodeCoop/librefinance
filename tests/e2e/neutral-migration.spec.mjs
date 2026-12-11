@@ -520,7 +520,7 @@ function interchangeBundle(tag) {
     [brl('total', '12345'), brl('paid', '0')],
     [{ workspaceId: workspace, resource: 'contacts', id: 'vendor-1', role: 'contact', type: 'reference' }])])
   const lines = chunk('c-lines', 'bill_lines', [record('line-1', 'commercial_document',
-    { description: 'Synthetic service', quantity: 1 }, [brl('unit_price', '12345')],
+    { description: 'Synthetic service', quantity: 1 }, [brl('unit_price', '12345'), brl('discount', '0')],
     [{ workspaceId: workspace, resource: 'bills', id: 'bill-1', role: 'bill', type: 'parent' }])])
   const manifest = encode({
     format: 'librefinance.interchange.v1',
@@ -565,7 +565,9 @@ test('neutral bundle journey: verified binding, coverage review, confirmed batch
   await binding.getByRole('textbox').fill(bundle.json)
   await binding.locator('[data-testid="lf-binding-inspect"]').click()
   await binding.locator('[data-testid="lf-binding-company"]').selectOption(bundle.workspace)
-  await binding.getByRole('checkbox').check()
+  // Activate the checkbox through its visible associated label, as a user would.
+  await binding.getByText('Verifiquei que todo mapeamento existente', { exact: false }).click()
+  await expect(binding.getByRole('checkbox')).toBeChecked()
   await binding.locator('[data-testid="lf-binding-confirm"]').click()
   await expect(binding.locator('[data-testid="lf-binding-result"]')).toBeVisible()
 
@@ -580,14 +582,17 @@ test('neutral bundle journey: verified binding, coverage review, confirmed batch
   // The batches apply only after the explicit confirmation.
   const applyButton = neutral.locator('[data-testid="lf-neutral-apply"]')
   await expect(applyButton).toBeDisabled()
-  await review.getByRole('checkbox').check()
+  const confirmLabel = neutral.getByText('Confirmo o espaço de origem, o destino', { exact: false })
+  await confirmLabel.click()
+  await expect(review.getByRole('checkbox')).toBeChecked()
   await applyButton.click()
   await expect(neutral.locator('[data-testid="lf-neutral-done"]')).toBeVisible()
   await expect(review.locator('[data-testid="lf-neutral-batches"] li[data-state="applied"]')).toHaveCount(2)
 
   // Replay: the same bundle is recognised as already mapped and creates nothing new.
   await neutral.locator('[data-testid="lf-neutral-review"]').click()
-  await review.getByRole('checkbox').check()
+  await confirmLabel.click()
+  await expect(review.getByRole('checkbox')).toBeChecked()
   await applyButton.click()
   await expect(neutral.locator('[data-testid="lf-neutral-done"]')).toBeVisible()
   await expect(review.locator('[data-testid="lf-neutral-batches"] li[data-state="applied"]')).toHaveCount(2)

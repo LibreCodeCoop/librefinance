@@ -53,6 +53,41 @@ final class MigrationControlTotalsServiceTest extends TestCase {
         self::assertFalse($shape['diagnosticsTruncated']);
     }
 
+    public function testVerifiedCancellationIsAZeroControlNotUnverified(): void {
+        $cutoff = '2026-03-31T00:00:00Z';
+        $plan = [['sourceWorkspaceId' => 'src', 'destinationWorkspaceId' => '7', 'currency' => 'BRL', 'scale' => 2,
+            'requiredControls' => ['receivable_outstanding', 'payable_outstanding']]];
+        $source = ['cutoff' => $cutoff, 'scopes' => [
+            ['workspaceId' => 'src', 'currency' => 'BRL', 'scale' => 2, 'controls' => [
+                ['name' => 'receivable_outstanding', 'minor' => '0'],
+                ['name' => 'payable_outstanding', 'minor' => '700']]]]];
+        // Two verified cancelled titles contribute exactly zero and no diagnostic.
+        $verified = ['outstanding' => '0', 'verified' => 2, 'verifiedCancelled' => 2,
+            'unverified' => [], 'unverifiedIds' => []];
+        $shape = MigrationControlTotalsService::shape('7', $cutoff, [
+            'receivable_outstanding' => ['BRL' => $verified],
+            'payable_outstanding' => ['BRL' => $this->scan('700')],
+        ]);
+        self::assertSame([], $shape['diagnostics']);
+        self::assertSame([['name' => 'receivable_outstanding', 'minor' => '0'],
+            ['name' => 'payable_outstanding', 'minor' => '700']], $shape['scopes'][0]['controls']);
+        $comparator = new ControlTotalComparator();
+        self::assertSame('matched', $comparator->compare($cutoff, $plan, $source,
+            ['cutoff' => $cutoff, 'scopes' => $shape['scopes']])['status']);
+    }
+
+    public function testUnverifiedCancellationReasonsOmitTheControl(): void {
+        $shape = MigrationControlTotalsService::shape('7', '2026-03-31', [
+            'receivable_outstanding' => ['BRL' => $this->scan('0', 1, [
+                'cancelled_without_effective_date' => 1, 'cancelled_without_verified_evidence' => 1], [5, 6])],
+            'payable_outstanding' => ['BRL' => $this->scan('0')],
+        ]);
+        self::assertSame([['name' => 'payable_outstanding', 'minor' => '0']], $shape['scopes'][0]['controls']);
+        self::assertSame(['cancelled_without_effective_date', 'cancelled_without_verified_evidence'],
+            array_column($shape['diagnostics'], 'reason'));
+        self::assertSame([5, 6], $shape['diagnostics'][1]['obligationIds']);
+    }
+
     public function testUnknownScaleIsUnverifiedAndOmittedFromScopes(): void {
         $shape = MigrationControlTotalsService::shape('7', '2026-03-31', [
             'receivable_outstanding' => ['XXX' => $this->scan('5')],

@@ -32,7 +32,9 @@ A importação de pacote neutro (#369) são as operações tipadas
 `ImportController::neutralReview`, `neutralPlan` e `neutralApply`
 (`POST /api/spaces/{spaceId}/neutral-import/{review,plan,apply}`), com os tipos
 `LibreFinanceNeutralImportReview` e `LibreFinanceNeutralImportPlan` em
-`lib/ResponseDefinitions.php` (a aplicação reutiliza `LibreFinanceImportApplied`) e
+`lib/ResponseDefinitions.php` (a aplicação usa `LibreFinanceImportPlannedApplied`, em que `replayed`,
+`planHash`, `offset` e `items` são obrigatórios e `nextOffset` está presente
+enquanto a aplicação está incompleta) e
 os erros 401, 403, 404, 409 e 422 no PHPDoc. As rotas constam em
 `tests/ci/routes-expected.json`; `tests/openapi/native-pilot.mjs` valida o contrato e
 inclui a verificação negativa deliberada de uma especificação desatualizada. Os
@@ -47,6 +49,13 @@ de `LibreFinanceInvoiceDetail` (objeto tipado anulável, sem envoltório `allOf`
 Os três arquivos oficiais são regenerados apenas pelo nextcloud/openapi-extractor;
 `tests/openapi/native-pilot.mjs` valida o contrato e falha com uma mensagem explícita
 de especificação desatualizada quando a operação não existe.
+
+A confirmação em lote de conciliação (#375) é a operação tipada
+`ReconciliationController::confirmBatch` (`POST .../reconciliation-matches/batch`),
+com os tipos `LibreFinanceReconciliationBatch*` em `lib/ResponseDefinitions.php`;
+`tests/openapi/native-pilot.mjs` valida o corpo e os resultados por par, inclusive
+os resultados `unknown_commit` (COMMIT interrompido, estado desconhecido) e
+`not_attempted` (par nunca tentado), contados em `summary.unverified`.
 
 ## Gerar e validar
 
@@ -363,6 +372,12 @@ lançamento, repetir a mesma requisição com o mesmo `externalKey` e conteúdo
 idêntico devolve o lançamento anterior (`replayed: true`) sem novo lançamento.
 O estorno não tem chave do cliente: repetir o pedido autorizado de estorno do
 mesmo lançamento original devolve o estorno existente, sem novo lançamento.
+A alocação manual de pagamento de fatura (`POST .../invoices/{invoiceId}/allocations`)
+ganha o campo opcional `operationKey` e o campo de resposta `replayed`, de forma
+aditiva: o replay exato responde 200 (novo registro 201), uma carga diferente com a
+mesma chave responde 409 `idempotency_conflict` e uma chave inválida 422
+`invalid_idempotency_key`. Os artefatos OpenAPI são regenerados apenas pelo
+extrator oficial a partir dos metadados do controlador.
 um fechamento ou uma reabertura já confirmada com o mesmo
 `expectedRevision` responde 409 `revision_conflict`; recarregue o período
 antes de agir de novo. Os tipos de resposta ficam em

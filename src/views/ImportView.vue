@@ -504,7 +504,6 @@ async function previewProvider() {
 const neutralBundle = ref('')
 const neutralEvidence = ref(null)
 const neutralWorkspace = ref('')
-const neutralCompanyId = ref(0)
 const neutralReview = ref(null)
 const neutralConfirmed = ref(false)
 const neutralProgress = ref([])
@@ -512,6 +511,8 @@ const neutralDone = ref(false)
 const neutralError = ref('')
 const neutralBusy = ref(false)
 let neutralGeneration = 0
+// Leaving the view stops later neutral requests; a request already sent is not cancelled.
+onBeforeUnmount(() => { ++neutralGeneration })
 function resetNeutral(keepBundle = true) {
   ++neutralGeneration
   neutralEvidence.value = null
@@ -523,8 +524,8 @@ function resetNeutral(keepBundle = true) {
   neutralBusy.value = false
   if (!keepBundle) neutralBundle.value = ''
 }
-watch(activeId, () => { resetNeutral(); neutralWorkspace.value = ''; neutralCompanyId.value = 0 })
-watch([neutralWorkspace, neutralCompanyId], () => {
+watch(activeId, () => { resetNeutral(); neutralWorkspace.value = '' })
+watch(neutralWorkspace, () => {
   if (neutralBusy.value) return
   ++neutralGeneration
   neutralReview.value = null
@@ -597,8 +598,9 @@ async function neutralApplyAll() {
   neutralError.value = ''
   const common = () => ({
     bundleJson: neutralBundle.value, sourceWorkspaceId: neutralWorkspace.value,
-    mappingHash: review.mappingHash, destinationCompanyId: neutralCompanyId.value,
+    mappingHash: review.mappingHash,
   })
+  let committed = false
   try {
     for (const batch of review.batches) {
       const row = neutralProgress.value.find(item => item.index === batch.index)
@@ -622,6 +624,7 @@ async function neutralApplyAll() {
         const applied = await neutralImportApply(activeId.value, {
           ...common(), batchIndex: batch.index, planHash: planned.plan.planHash, limit: 25, offset,
         })
+        if (applied.created > 0) committed = true
         if (token !== neutralGeneration) return
         offset = applied.complete ? applied.total : applied.nextOffset
         row.offset = offset
@@ -643,6 +646,16 @@ async function neutralApplyAll() {
       }
     }
   } finally {
+    // Accounts, contacts and other shared records may have been committed, even when a
+    // later step failed: refresh the workspace lists and keep the result visible.
+    if (committed) {
+      try {
+        await workspace.refreshCurrent({ preserveView: true })
+      } catch (refreshFailure) {
+        if (token === neutralGeneration) neutralError.value =
+          t('librefinance', 'Batch imported; failed to refresh the interface records: {error}', { error: financeError(refreshFailure) }, { escape: false, sanitize: false })
+      }
+    }
     if (token === neutralGeneration) neutralBusy.value = false
   }
 }
@@ -795,13 +808,6 @@ function neutralStateLabel(state) {
             <select v-model="neutralWorkspace" class="lf-select" :disabled="neutralBusy" data-testid="lf-neutral-workspace">
               <option value="">{{ t('librefinance', 'Select a source workspace') }}</option>
               <option v-for="company in neutralEvidence.companies" :key="company" :value="company">{{company}}</option>
-            </select>
-          </label>
-          <label class="lf-field">
-            <span>{{ t('librefinance', 'Destination company (optional)') }}</span>
-            <select v-model.number="neutralCompanyId" class="lf-select" :disabled="neutralBusy" data-testid="lf-neutral-destination">
-              <option :value="0">{{ t('librefinance', 'None') }}</option>
-              <option v-for="company in destinationOptions" :key="company.id" :value="Number(company.id)">{{ company.legal_name }}</option>
             </select>
           </label>
         </div>

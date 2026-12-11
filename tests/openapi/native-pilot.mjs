@@ -318,11 +318,12 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     'librefinance.import.neutralplan': ['200', ['401', '403', '404', '409', '422'],
       ['batchIndex', 'batchCount', 'batchSha256', 'mappingHash', 'binding', 'plan'],
       [['spaceId', true]], [['bundleJson', true], ['sourceWorkspaceId', true], ['batchIndex', true],
-        ['mappingHash', false], ['destinationCompanyId', false], ['cutoff', false]]],
+        ['mappingHash', false], ['cutoff', false]]],
     'librefinance.import.neutralapply': ['200', ['401', '403', '404', '409', '422'],
-      ['created', 'skipped', 'total', 'sourceSystem', 'previewHash', 'complete'],
+      ['created', 'skipped', 'replayed', 'total', 'sourceSystem', 'previewHash', 'complete', 'planHash',
+        'offset', 'items'],
       [['spaceId', true]], [['bundleJson', true], ['sourceWorkspaceId', true], ['batchIndex', true],
-        ['mappingHash', true], ['planHash', true], ['confirmed', false], ['destinationCompanyId', false],
+        ['mappingHash', true], ['planHash', true], ['confirmed', false],
         ['cutoff', false], ['limit', false], ['offset', false]]],
     'librefinance.inventory.preview': ['200', ['401', '403', '404', '422'],
       ['format', 'source', 'manifestHash', 'resources', 'summary', 'readOnly', 'notes'],
@@ -468,6 +469,13 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     }
     assert(reviewed.properties.diagnostics.items.properties.code, 'neutral diagnostic code')
     assert(specOperations.get('POST ' + base + 'neutral-import/plan'), 'neutral plan route')
+    // The apply response is the planned-apply schema, not the legacy six-field one.
+    const applied = apply.responses['200'].content['application/json'].schema
+    for (const field of ['replayed', 'planHash', 'offset', 'items']) {
+      assert(applied.properties[field], 'neutral apply response lacks ' + field)
+      assert((applied.required ?? []).includes(field), 'neutral apply response requires ' + field)
+    }
+    assert(applied.properties.nextOffset, 'neutral apply response lacks nextOffset')
   }
   assertNeutralImport(operations)
   // Deliberate stale-spec negative check: a specification generated before the neutral
@@ -480,6 +488,12 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   const staleNeutralReview = new Map(operations)
   staleNeutralReview.delete('POST ' + base + 'neutral-import/review')
   assert.throws(() => assertNeutralImport(staleNeutralReview), /neutral review route/)
+  // Negative control: a neutral apply response without nextOffset is rejected.
+  const staleNeutralNext = new Map(operations)
+  const staleNeutralNextApply = structuredClone(operations.get('POST ' + base + 'neutral-import/apply'))
+  delete staleNeutralNextApply.responses['200'].content['application/json'].schema.properties.nextOffset
+  staleNeutralNext.set('POST ' + base + 'neutral-import/apply', staleNeutralNextApply)
+  assert.throws(() => assertNeutralImport(staleNeutralNext), /neutral apply response lacks nextOffset/)
 
   // Historical sales invoices (#359) reuse the purchase-bill contract: coverage and the
   // identity report must expose the salesInvoice kind and its unsupported source fields.
@@ -1660,8 +1674,8 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       [['spaceId', true], ['invoiceId', true], ['expectedVersion', true]], null],
     'librefinance.invoice.issue': ['200', write, ['id', 'status', 'isFiscalDocument'],
       [['spaceId', true], ['invoiceId', true]], [['expectedVersion', false]]],
-    'librefinance.invoice.allocate': ['201', write, ['id', 'invoiceId', 'status', 'paidMinor', 'ledgerJournalId'],
-      [['spaceId', true], ['invoiceId', true]], [['bankAccountId', true], ['journalId', true], ['amountMinor', true]]],
+    'librefinance.invoice.allocate': ['201', write, ['id', 'invoiceId', 'status', 'paidMinor', 'ledgerJournalId', 'replayed'],
+      [['spaceId', true], ['invoiceId', true]], [['bankAccountId', true], ['journalId', true], ['amountMinor', true], ['operationKey', false]]],
     'librefinance.obligation.index': ['200', read, ['obligations', 'nextAfterId'],
       [['spaceId', true], ['afterId', false], ['status', false], ['kind', false], ['dueRange', false],
         ['search', false], ['sortBy', false], ['sortDirection', false], ['referenceDate', false]], null],
@@ -1735,7 +1749,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     // Declared statuses only; the extractor may add 401 for authenticated routes.
     const expected = new Set([success, ...errors])
     // Exact replays answer 200.
-    if (['librefinance.obligation.settle', 'librefinance.invoice.recordoriginidentity'].includes(route.route)) expected.add('200')
+    if (['librefinance.obligation.settle', 'librefinance.invoice.recordoriginidentity', 'librefinance.invoice.allocate'].includes(route.route)) expected.add('200')
     const actual = new Set(Object.keys(op.responses))
     for (const status of expected) assert(actual.has(status), key + ': missing ' + status)
     for (const status of actual) assert(expected.has(status), key + ': undeclared ' + status)
@@ -1995,6 +2009,19 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   assert.deepEqual(page.properties.candidateStatus.enum, ['unique', 'ambiguous', 'no_candidate', 'unconfirmed'])
   assert.equal(page.properties.evidence.properties.windowDays.minimum, 0)
   assert.equal(page.properties.evidence.properties.windowDays.maximum, 30)
+  const batch = native.paths[base + 'reconciliation-matches/batch'].post
+  assert(batch, 'batch reconciliation confirmation is extracted from controller metadata')
+  for (const status of ['200', '401', '403', '404', '422']) assert(batch.responses[status], 'batch ' + status)
+  const batchRequest = batch.requestBody.content['application/json'].schema
+  assert.equal(batchRequest.properties.pairs.type, 'array')
+  assert.deepEqual(batchRequest.properties.pairs.items.required.sort(), ['journalId', 'transactionId'])
+  const batchResult = jsonSchema(base + 'reconciliation-matches/batch', 'post', '200')
+  assert.deepEqual(batchResult.properties.contractVersion.enum, [1])
+  const batchOutcomes = batchResult.properties.results.items.properties.outcome.enum
+  for (const outcome of ['matched', 'already_matched_by_this_request', 'stale', 'ambiguous', 'no_candidate',
+    'wrong_account', 'wrong_currency', 'wrong_amount', 'foreign_workspace', 'reversed', 'closed_period',
+    'denied', 'competing_claim', 'unknown_commit', 'not_attempted']) assert(batchOutcomes.includes(outcome), 'batch outcome ' + outcome)
+  assert(batchResult.properties.summary.properties.unverified, 'batch summary counts unverified rows')
   const mcp = native.paths['/index.php/apps/librefinance/api/mcp'].post
   assert(mcp.parameters.some(p => p.name === 'mcp-protocol-version' && p.description.includes('2025-06-18')))
   assert(mcp.parameters.some(p => p.name === 'origin'))

@@ -443,10 +443,21 @@ before the cutoff, original amount minus only settlements with `paid_on` on or
 before it (the Ageing classification), each obligation once. Sign convention:
 both controls are non-negative minor-unit strings; directions are never netted.
 Evidence limitations: imported balances without dated settlements, incomplete
-or contradictory settlement history and cancellations (the schema has no
-cancellation effective date, so none is inferred) leave the affected control
-omitted with a bounded `unverified_control` diagnostic, so the comparison is
-unverified, never a silent zero. A currency without a known scale is likewise
+or contradictory settlement history and cancellations without verified native
+evidence leave the affected control omitted with a bounded `unverified_control` diagnostic, so the comparison is
+unverified, never a silent zero. Cancellation semantics: there are two
+evidence paths. (1) The native `obligation.cancelled` audit row written with the
+cancellation; with exactly one such row and no payment history, its UTC day on or
+before the cutoff makes the obligation a verified zero (not an open balance), and
+a later day means it was still open at the cutoff. (2) Commercial cancellation: a
+cancelled, unpaid, unsettled obligation whose linked invoice is cancelled with an
+`invoice.cancelled` audit row (with `obligation.invoice_cancelled`) is excluded
+when that audit date is on or before the cutoff, is open before it, and is never
+unverified; if the invoice has duplicate `invoice.cancelled` rows, the earliest
+audit row dates the cancellation. Imported or occurrence cancellations (no audit
+row), duplicate native `obligation.cancelled` rows, or cancellations with payment
+history stay unverified (the duplicate-unverified rule applies only to native
+`obligation.cancelled` rows); no date is inferred. A currency without a known scale is likewise
 unverified. The endpoint requires `reports.read` and `obligations.read`, is
 read-only and subject to the report budget and scan limit.
 
@@ -690,7 +701,21 @@ record and is returned as its own diagnostic. Absent money is never zero.
 | accounts | `code`, `name`, `kind` (bank, cash), `enabled` (bool), `balance_as_of` (YYYY-MM-DD); optional `bank_name`, `number` | `opening_balance`, `current_balance` (signed), scale must equal the currency scale | none |
 | items | `sku`, `name`, `kind` (product, service), `enabled` (bool); optional `description`, `unit_code`, `unit_label` | `unit_price`; optional `sale_price`, `purchase_price` | none |
 | bills | `number`, `issue_on`, `due_on` (YYYY-MM-DD), `status`, `country`; optional `region`, `reference` | `total`; optional `subtotal`, `tax`, `paid` | `reference` role `contact` (resource contacts) = supplier |
-| bill_lines | `description`, `quantity`; at most 20 per bill | `unit_price`; optional `discount` (same currency and scale as the bill) | `parent` role `bill` (resource bills) |
+| bill_lines | `description`, `quantity`; at most 20 per bill | `unit_price`, `discount` (an explicit zero is valid, an absent discount withholds the line; same currency and scale as the bill) | exactly one `parent` role `bill` (resource bills); a `tax_rule` reference or `tax_evidence` `rules` withholds the line and its bill (tax cannot be carried) |
+
+Records that declare `fields.layout` are consumed only through the qualified output of
+`NeutralRecordLayoutValidator` (an unqualified record is withheld with one
+`layout_unqualified` diagnostic per reason; `contact_kind`, `account_kind`,
+`category_kind` and `item_kind` map to `kind`; the layout `supplier` reference maps to
+`contact`). Records without `fields.layout` use the `fields.observed` compatibility path
+above, validated by the field rules of this table. The verified record index is returned
+only by `BundleValidator::inspectVerified()`; `inspect()` (default and paged) never
+carries full record content. A bill with several supplier references, a category with
+several `parent_category` references and a line with several bill parents are withheld
+as `ambiguous_reference`. Bill statuses other than `open`, `partial` and `paid` are
+withheld. Money scales above 8 are withheld (`currency_scale_unsupported`). Review
+controls carry the scale and are never added across scales. The neutral import has no
+destination company: the destination is the workspace.
 
 Unmapped observed or `unmapped` fields, unmapped money roles and references the
 destination cannot carry are returned as `unmapped_field`, `unmapped_money` and

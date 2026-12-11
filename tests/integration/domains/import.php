@@ -3904,9 +3904,9 @@ $nbBundle = static function (int $per, string $vendorName = 'Synthetic vendor') 
             ['number' => 'NB-' . strtoupper(substr(md5($nbWs), 0, 6)), 'issue_on' => '2026-01-05',
                 'due_on' => '2026-02-05', 'status' => 'open', 'country' => 'BR'])],
         'bill_lines' => [
-            $hrRecord('line-1', 'commercial_document', [$money('unit_price', '10000')],
+            $hrRecord('line-1', 'commercial_document', [$money('unit_price', '10000'), $money('discount', '0')],
                 [$ref('bills', 'bill-1', 'bill', 'parent')], ['description' => 'Synthetic line 1', 'quantity' => 1]),
-            $hrRecord('line-2', 'commercial_document', [$money('unit_price', '20000')],
+            $hrRecord('line-2', 'commercial_document', [$money('unit_price', '20000'), $money('discount', '0')],
                 [$ref('bills', 'bill-1', 'bill', 'parent')], ['description' => 'Synthetic line 2', 'quantity' => 1]),
         ],
     ];
@@ -3961,7 +3961,7 @@ $nbReview = $t->checkModule('the neutral review lists coverage, controls and ord
     $nbBase . '/neutral-import/review', $nbRequest($nbA), 200,
     static fn(array $v): bool => $v['writes'] === false && count($v['batches']) === 2
         && $v['source']['bindingVerified'] === true && $v['source']['instanceId'] === 'nb-inst'
-        && $v['controls'] === [['control' => 'bills_total', 'currency' => 'BRL', 'minor' => '30000']]
+        && $v['controls'] === [['control' => 'bills_total', 'currency' => 'BRL', 'scale' => 2, 'minor' => '30000']]
         && $v['records']['bill_lines'] === ['verified' => 2, 'mapped' => 2, 'withheld' => 0]
         && count(array_filter($v['diagnostics'], static fn(array $d): bool =>
             $d['code'] === 'unavailable_collection' && $d['resource'] === 'settlements')) === 1);
@@ -3990,6 +3990,10 @@ $t->checkModule('a confirmation of another batch is stale for this batch', $a, $
     $nbBase . '/neutral-import/apply', $nbApply(1, $nbPlan0['plan']['planHash']), 409);
 $t->checkModule('a changed source invalidates the confirmation', $a, $app, 'POST',
     $nbBase . '/neutral-import/apply', ['bundleJson' => $nbChanged['bundleJson']]
+        + $nbApply(0, $nbPlan0['plan']['planHash']), 409);
+// Same mappingHash and batches, different manifest hash: only the manifest binding can refuse it.
+$t->checkModule('a repartitioned bundle with another manifest hash invalidates the confirmation', $a, $app,
+    'POST', $nbBase . '/neutral-import/apply', ['bundleJson' => $nbRepartitioned['bundleJson']]
         + $nbApply(0, $nbPlan0['plan']['planHash']), 409);
 $t->checkModule('a confirmation cannot be reused with another source workspace', $a, $app, 'POST',
     $nbBase . '/neutral-import/apply', ['sourceWorkspaceId' => 'nb-unknown']

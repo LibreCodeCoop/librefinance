@@ -11,6 +11,7 @@ use DomainException;
 use JsonException;
 use OCA\LibreFinance\Domain\Currency\CurrencyMetadata;
 use OCA\LibreFinance\Import\Interchange\BundleValidator;
+use OCA\LibreFinance\Import\Interchange\NeutralRecordLayoutValidator;
 use OCA\LibreFinance\PublicAPI\FinanceApi;
 
 /**
@@ -32,6 +33,9 @@ final class NeutralBundleImportService {
     private const NORMALIZED = 'librefinance.normalized.v1';
     private const MAX_RECORDS = 100;
     private const MAX_BYTES = 131072;
+    private const MAX_SCALE = 8;
+    /** Statuses the destination plan recognizes; any other value is withheld, never mapped. */
+    private const BILL_STATUSES = ['open', 'partial', 'paid'];
     private const MAX_DIAGNOSTICS = 2000;
     private const SUPPORTED = ['accounts', 'contacts', 'categories', 'items', 'bills', 'bill_lines'];
     /** Dependency order of the normalized sections. */
@@ -42,7 +46,7 @@ final class NeutralBundleImportService {
         'categories' => ['code', 'name', 'kind', 'account_code'],
         'items' => ['sku', 'name', 'kind', 'enabled', 'description', 'unit_code', 'unit_label'],
         'bills' => ['number', 'issue_on', 'due_on', 'status', 'country', 'region', 'reference'],
-        'bill_lines' => ['description', 'quantity'],
+        'bill_lines' => ['description', 'quantity', 'tax_evidence'],
     ];
     private const ROLES = [
         'accounts' => ['opening_balance', 'current_balance'],
@@ -98,15 +102,14 @@ final class NeutralBundleImportService {
      * @return array<string,mixed>
      */
     public function plan(int $spaceId, string $bundleJson, string $sourceWorkspaceId,
-        int $batchIndex, string $mappingHash = '', int $destinationCompanyId = 0,
-        string $cutoff = ''): array {
+        int $batchIndex, string $mappingHash = '', string $cutoff = ''): array {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'imports.read');
         $m = $this->mapping($spaceId, $bundleJson, $sourceWorkspaceId);
         $this->assertMapping($m, $mappingHash, false);
         $batch = $this->batch($m, $batchIndex);
         $binding = $this->binding($spaceId, $m, $batchIndex);
-        $plan = $this->import->mappingPlan($spaceId, $batch['json'], $cutoff,
-            $destinationCompanyId, '', '', $binding);
+        // The destination is the workspace only: neutral batches carry no company placement.
+        $plan = $this->import->mappingPlan($spaceId, $batch['json'], $cutoff, 0, '', '', $binding);
         return [
             'batchIndex' => $batchIndex, 'batchCount' => count($m['batches']),
             'batchSha256' => $batch['sha256'], 'mappingHash' => $m['mappingHash'],
@@ -123,8 +126,7 @@ final class NeutralBundleImportService {
      */
     public function apply(int $spaceId, string $bundleJson, string $sourceWorkspaceId,
         int $batchIndex, string $mappingHash, string $planHash, bool $confirmed,
-        int $destinationCompanyId = 0, string $cutoff = '', int $limit = 0,
-        int $offset = 0): array {
+        string $cutoff = '', int $limit = 0, int $offset = 0): array {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'imports.apply');
         if (!$confirmed) {
             throw new DomainException('import_confirmation_required');
@@ -140,7 +142,7 @@ final class NeutralBundleImportService {
         // The normalized digest is recomputed from the recomputed batch, never trusted.
         $previewHash = (string)$this->import->preview($spaceId, $batch['json'])['previewHash'];
         return $this->import->apply($spaceId, $batch['json'], $previewHash, true, $planHash,
-            $destinationCompanyId, $cutoff, $limit, $offset, $binding);
+            0, $cutoff, $limit, $offset, $binding);
     }
 
     /** @param array<string,mixed> $m */
@@ -181,7 +183,7 @@ final class NeutralBundleImportService {
     private function mapping(int $spaceId, string $bundleJson, string $workspaceId): array {
         [$manifestText, $chunks, $artifacts] = self::decodeBundle($bundleJson);
         // Manifest, chunk hashes, counts, references and coverage; fails closed.
-        $report = $this->validator->inspect($manifestText, $chunks, $artifacts);
+        $report = $this->validator->inspectVerified($manifestText, $chunks, $artifacts);
         try {
             $manifest = json_decode($manifestText, true, 32, JSON_THROW_ON_ERROR);
         } catch (JsonException) {
@@ -246,6 +248,7 @@ final class NeutralBundleImportService {
             ksort($list, SORT_STRING);
         }
         unset($list);
+        $byResource = $this->applyLayouts($byResource, $coverage, $workspaceId, $diag);
 
         $rows = $this->mapRecords($byResource, $usable, $diag);
         $batches = $this->batches($rows, $system, $workspaceId, $diag);
@@ -263,19 +266,23 @@ final class NeutralBundleImportService {
                 'withheld' => $verified - $mapped];
         }
         $sums = ['bills_total' => [], 'accounts_current_balance' => []];
+        // A control is never added across different scales of the same currency.
         foreach ($rows['bills'] as $bill) {
-            $sums['bills_total'][$bill['currency']] = ($sums['bills_total'][$bill['currency']] ?? 0)
-                + $bill['totalMinor'];
+            $k = $bill['currency'] . "\0" . $bill['currencyScale'];
+            $sums['bills_total'][$k] = ($sums['bills_total'][$k] ?? 0) + $bill['totalMinor'];
         }
         foreach ($rows['accounts'] as $account) {
-            $sums['accounts_current_balance'][$account['currency']] =
-                ($sums['accounts_current_balance'][$account['currency']] ?? 0) + $account['currentBalanceMinor'];
+            $k = $account['currency'] . "\0" . CurrencyMetadata::readMetadata($account['currency'])['currencyPrecision'];
+            $sums['accounts_current_balance'][$k] =
+                ($sums['accounts_current_balance'][$k] ?? 0) + $account['currentBalanceMinor'];
         }
         $controls = [];
         foreach ($sums as $name => $byCurrency) {
             ksort($byCurrency, SORT_STRING);
-            foreach ($byCurrency as $currency => $sum) {
-                $controls[] = ['control' => $name, 'currency' => (string)$currency, 'minor' => (string)$sum];
+            foreach ($byCurrency as $key => $sum) {
+                [$currency, $scale] = explode("\0", (string)$key, 2);
+                $controls[] = ['control' => $name, 'currency' => $currency, 'scale' => (int)$scale,
+                    'minor' => (string)$sum];
             }
         }
         $mappingHash = hash('sha256', self::encode(['librefinance.neutral-mapping.v1',
@@ -289,6 +296,88 @@ final class NeutralBundleImportService {
             'coverage' => $coverage, 'records' => $totals, 'controls' => $controls,
             'diagnostics' => $diag, 'batches' => $batches, 'mappingHash' => $mappingHash,
         ];
+    }
+
+    /**
+     * Records that declare `fields.layout` are consumed only through the core
+     * NeutralRecordLayoutValidator output (qualified values); an unqualified one is
+     * withheld with one diagnostic per reason. Records without `fields.layout` keep the
+     * documented `fields.observed` compatibility path, validated by the field rules below.
+     *
+     * @param array<string,array<string,array<string,mixed>>> $byResource
+     * @param list<array<string,mixed>> $coverage
+     * @param list<array<string,mixed>> $diag
+     * @return array<string,array<string,array<string,mixed>>>
+     */
+    private function applyLayouts(array $byResource, array $coverage, string $workspaceId, array &$diag): array {
+        $entries = [];
+        foreach ($byResource as $resource => $records) {
+            foreach ($records as $id => $record) {
+                $entries[$workspaceId . '/' . $resource . '/' . $id] = [
+                    'workspaceId' => $workspaceId, 'resource' => $resource, 'id' => (string)$id,
+                    'version' => $record['version'], 'sha256' => $record['sha256'], 'state' => $record['state'],
+                    'record' => ['id' => $record['id'], 'version' => $record['version'], 'kind' => $record['kind'],
+                        'state' => $record['state'], 'createdAt' => $record['createdAt'],
+                        'updatedAt' => $record['updatedAt'], 'money' => $record['money'],
+                        'references' => $record['references'], 'artifacts' => [], 'fields' => $record['fields']],
+                ];
+            }
+        }
+        $any = false;
+        foreach ($entries as $e) {
+            $any = $any || (is_array($e['record']['fields']) && array_key_exists('layout', $e['record']['fields']));
+        }
+        if (!$any) {
+            return $byResource;
+        }
+        $states = [];
+        $incomplete = [];
+        foreach ($coverage as $row) {
+            $scope = $workspaceId . '/' . $row['resource'];
+            $states[$scope] = (string)$row['status'];
+            if ($row['state'] === 'unavailable') {
+                $incomplete[$scope] = true;
+            }
+        }
+        $qualified = (new NeutralRecordLayoutValidator())->qualify($entries, $states, $incomplete);
+        $kinds = ['contact_kind' => 'kind', 'account_kind' => 'kind', 'category_kind' => 'kind', 'item_kind' => 'kind'];
+        foreach ($qualified['items'] as $item) {
+            $resource = (string)$item['resource'];
+            $id = (string)$item['id'];
+            $record = $byResource[$resource][$id] ?? null;
+            if ($record === null || !is_array($record['fields']) || !array_key_exists('layout', $record['fields'])) {
+                continue;
+            }
+            if (!$item['qualified']) {
+                foreach ($item['reasons'] as $reason) {
+                    $diag[] = self::diagnostic('layout_unqualified', $resource, $id, (string)$reason, null);
+                }
+                $byResource[$resource][$id]['layoutRejected'] = true;
+                continue;
+            }
+            $values = $item['values'];
+            $observed = [];
+            foreach ($values as $name => $value) {
+                if (!in_array($name, ['state', 'money', 'references', 'lineCount'], true)) {
+                    $observed[$kinds[$name] ?? $name] = $value;
+                }
+            }
+            foreach ($record['fields'] as $name => $value) {
+                if ($value !== null && !in_array($name, ['layout', 'observed', 'unmapped'], true)
+                    && !array_key_exists($kinds[$name] ?? $name, $observed) && !array_key_exists($name, $values)) {
+                    $observed[$name] = $value;
+                }
+            }
+            $record['fields']['observed'] = $observed;
+            $record['money'] = $values['money'] ?? [];
+            foreach ($record['references'] as $i => $ref) {
+                if ($ref['role'] === 'supplier' && $ref['resource'] === 'contacts') {
+                    $record['references'][$i]['role'] = 'contact';
+                }
+            }
+            $byResource[$resource][$id] = $record;
+        }
+        return $byResource;
     }
 
     /**
@@ -484,19 +573,28 @@ final class NeutralBundleImportService {
             $known[$contact['sourceId']] = true;
         }
         $linesOf = [];
+        $ambiguous = [];
         foreach ($byResource['bill_lines'] ?? [] as $id => $record) {
             $d = self::reporter($diag, 'bill_lines', (string)$id);
-            $parent = null;
+            $parents = [];
             foreach ($record['references'] as $ref) {
                 if ($ref['type'] === 'parent' && $ref['role'] === 'bill' && $ref['resource'] === 'bills') {
-                    $parent = (string)$ref['id'];
+                    $parents[] = (string)$ref['id'];
                 }
             }
-            if ($parent === null) {
+            if ($parents === []) {
                 $d('incompatible_bill_layout', 'bill', 'line_without_bill');
                 continue;
             }
-            $linesOf[$parent][(string)$id] = $record;
+            if (count(array_unique($parents)) > 1 || count($parents) > 1) {
+                // The owning bill is unknowable: the line and every candidate bill are withheld.
+                $d('ambiguous_reference', 'bill', 'several_bill_parents');
+                foreach ($parents as $candidate) {
+                    $ambiguous[$candidate] = true;
+                }
+                continue;
+            }
+            $linesOf[$parents[0]][(string)$id] = $record;
         }
         $bills = [];
         $numbers = [];
@@ -508,6 +606,10 @@ final class NeutralBundleImportService {
             }
             if (!($usable['bill_lines'] ?? false)) {
                 $d('incompatible_bill_layout', 'bill_lines', 'bill_lines_unavailable');
+                continue;
+            }
+            if (isset($ambiguous[$id])) {
+                $d('incompatible_bill_layout', 'bill_lines', 'ambiguous_line_parent');
                 continue;
             }
             $row = self::bill($record, $linesOf[$id] ?? [], $known, $diag);
@@ -572,6 +674,9 @@ final class NeutralBundleImportService {
         if ($status === null || preg_match('/^[a-z0-9_ -]{1,32}$/D', $status) !== 1) {
             $bad('status', 'explicit_status_required');
             $status = null;
+        } elseif (!in_array($status, self::BILL_STATUSES, true)) {
+            $bad('status', 'status_unrecognized');
+            $status = null;
         }
         $country = self::text($o['country'] ?? null, 2);
         $country = $country === null ? null : strtoupper($country);
@@ -596,14 +701,25 @@ final class NeutralBundleImportService {
             }
         }
         $supplier = null;
+        $suppliers = [];
         foreach ($record['references'] as $ref) {
             if ($ref['type'] === 'reference' && $ref['role'] === 'contact' && $ref['resource'] === 'contacts') {
-                $supplier = (string)$ref['id'];
+                $suppliers[] = (string)$ref['id'];
             } else {
                 $d('reference_not_carried', (string)$ref['role'], null);
             }
         }
-        if ($supplier === null) {
+        if (count($suppliers) > 1) {
+            // Never pick one of several suppliers.
+            $ok = false;
+            $d('ambiguous_reference', 'contact', 'several_supplier_references');
+            $supplier = null;
+        } elseif ($suppliers !== []) {
+            $supplier = $suppliers[0];
+        }
+        if (count($suppliers) > 1) {
+            // Reported above; no extra supplier diagnostic.
+        } elseif ($supplier === null) {
             $bad('contact', 'supplier_reference_required');
         } elseif (!isset($contacts[$supplier])) {
             $ok = false;
@@ -685,9 +801,10 @@ final class NeutralBundleImportService {
             $quantity = (int)$quantity;
         } elseif (is_string($quantity) && preg_match('/^[1-9][0-9]{0,8}$/D', $quantity) === 1) {
             $quantity = (int)$quantity;
-        } elseif (is_string($quantity) && preg_match('/^\d{1,12}(?:\.\d{1,8})?$/D', $quantity) === 1) {
-            // Kept verbatim: the destination plan reports it as unsupported, never rounds it.
-            $quantity = $quantity;
+        } elseif (is_string($quantity) && preg_match('/^([1-9][0-9]{0,9})\.0{1,8}$/D', $quantity, $qm) === 1
+            && (int)$qm[1] <= 1000000000) {
+            // Exactly whole decimal text: converted without rounding.
+            $quantity = (int)$qm[1];
         } else {
             $ok = false;
             $d('unqualified_field', 'quantity', 'explicit_quantity_required');
@@ -703,22 +820,31 @@ final class NeutralBundleImportService {
             $ok = false;
             $d('currency_mismatch', 'unit_price', 'line_currency_differs_from_bill');
         }
+        // An absent discount is never an inferred zero; an explicit zero is valid.
+        if ($money !== null && $unit !== null && ($money['discount'] ?? null) === null) {
+            $ok = false;
+            $d('unqualified_field', 'discount', 'amount_required');
+        }
         foreach ($line['references'] as $ref) {
-            if (!($ref['type'] === 'parent' && $ref['role'] === 'bill')) {
+            if ($ref['role'] === 'tax_rule' || $ref['resource'] === 'tax_rules') {
+                // The destination row cannot carry tax evidence: withheld, never dropped.
+                $ok = false;
+                $d('tax_rule_not_carried', 'tax_rule', null);
+            } elseif (!($ref['type'] === 'parent' && $ref['role'] === 'bill')) {
                 $d('reference_not_carried', (string)$ref['role'], null);
             }
+        }
+        if (($o['tax_evidence'] ?? null) === 'rules') {
+            $ok = false;
+            $d('tax_rule_not_carried', 'tax_evidence', null);
         }
         self::leftovers($line, 'bill_lines', $d);
         if (!$ok || $money === null || $description === null || $unit === null) {
             return null;
         }
-        $row = ['sourceId' => (string)$line['id'], 'description' => $description,
-            'quantity' => $quantity, 'unitPriceMinor' => $unit];
-        if (($money['discount'] ?? null) !== null) {
-            $row['discountMinor'] = $money['discount'];
-        }
-        $row['taxRuleSourceIds'] = [];
-        return $row;
+        return ['sourceId' => (string)$line['id'], 'description' => $description,
+            'quantity' => $quantity, 'unitPriceMinor' => $unit,
+            'discountMinor' => $money['discount'], 'taxRuleSourceIds' => []];
     }
 
     /**
@@ -865,13 +991,21 @@ final class NeutralBundleImportService {
             }
         }
         $parent = null;
+        $parents = [];
         foreach ($r['references'] as $ref) {
-            if ($ref['type'] === 'reference' && $ref['role'] === 'parent_category'
+            if (in_array($ref['type'], ['reference', 'parent'], true) && $ref['role'] === 'parent_category'
                 && $ref['resource'] === 'categories') {
-                $parent = (string)$ref['id'];
+                $parents[] = (string)$ref['id'];
             } else {
                 $d('reference_not_carried', (string)$ref['role'], null);
             }
+        }
+        if (count($parents) > 1) {
+            // Never pick one of several parents.
+            $ok = false;
+            $d('ambiguous_reference', 'parent_category', 'several_parent_references');
+        } elseif ($parents !== []) {
+            $parent = $parents[0];
         }
         if ($parent !== null && (strlen($parent) > 80 || $parent === (string)$r['id'])) {
             $ok = false;
@@ -975,6 +1109,12 @@ final class NeutralBundleImportService {
                 $d('amount_out_of_range', $role, null);
                 continue;
             }
+            if (!is_int($m['scale']) || $m['scale'] < 0 || $m['scale'] > self::MAX_SCALE) {
+                // The normalized parsers reject larger scales for the whole batch.
+                $ok = false;
+                $d('currency_scale_unsupported', $role, null);
+                continue;
+            }
             if (($currency !== null && $currency !== $m['currency']) || ($scale !== null && $scale !== $m['scale'])) {
                 $ok = false;
                 $d('currency_mismatch', $role, null);
@@ -1008,6 +1148,10 @@ final class NeutralBundleImportService {
      * @param array<string,mixed> $record
      */
     private static function eligible(array $record, callable $d): bool {
+        if (isset($record['layoutRejected'])) {
+            // Already reported once per reason by the layout qualification.
+            return false;
+        }
         if ($record['state'] !== 'active') {
             $d('record_state_unsupported', 'state', (string)$record['state']);
             return false;

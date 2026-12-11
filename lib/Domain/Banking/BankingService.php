@@ -18,7 +18,7 @@ use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\IDBConnection;
 use OCP\IUserSession;
 
-final class BankingService {
+class BankingService {
     private const MODULE = 'librefinance_banking';
     private const MAX_MINOR = 9000000000000;
     /** Evidence subject type binding preserved statement bytes to their source. */

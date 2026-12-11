@@ -463,6 +463,7 @@ namespace OCA\LibreFinance;
  *     obligationCount: int,
  *     outstandingMinor: string,
  *     verifiedZeroCount: int,
+ *     verifiedCancelledCount: int,
  *     evidenceUnavailable: LibreFinanceAgeingUnavailable,
  *     buckets: list<LibreFinanceAgeingBucket>,
  * }
@@ -772,6 +773,20 @@ namespace OCA\LibreFinance;
  *     items?: list<LibreFinanceImportAppliedItem>,
  * }
  *
+ * @psalm-type LibreFinanceImportPlannedApplied = array{
+ *     created: int,
+ *     skipped: int,
+ *     replayed: int,
+ *     total: int,
+ *     sourceSystem: string,
+ *     previewHash: string,
+ *     complete: bool,
+ *     planHash: string,
+ *     offset: int,
+ *     nextOffset?: int,
+ *     items: list<LibreFinanceImportAppliedItem>,
+ * }
+ *
  * @psalm-type LibreFinanceImportReportItem = array{
  *     kind: string,
  *     sourceId: string,
@@ -939,7 +954,7 @@ namespace OCA\LibreFinance;
  *     mappingHash: string,
  *     coverage: list<LibreFinanceNeutralImportCoverage>,
  *     records: array<string, array{verified: int, mapped: int, withheld: int}>,
- *     controls: list<array{control: string, currency: string, minor: string}>,
+ *     controls: list<array{control: string, currency: string, scale: int, minor: string}>,
  *     diagnosticTotal: int,
  *     diagnosticsTruncated: bool,
  *     diagnostics: list<LibreFinanceNeutralImportDiagnostic>,
@@ -2349,6 +2364,7 @@ namespace OCA\LibreFinance;
  *     status: string,
  *     paidMinor: int,
  *     ledgerJournalId: int,
+ *     replayed: bool,
  * }
  *
  * @psalm-type LibreFinanceObligation = array{
@@ -2585,6 +2601,32 @@ namespace OCA\LibreFinance;
  *     candidateStatus: 'unique'|'ambiguous'|'no_candidate'|'unconfirmed',
  *     candidates: list<LibreFinanceReconciliationCandidate>,
  *     nextAfterId: ?positive-int,
+ * }
+ *
+ * @psalm-type LibreFinanceReconciliationBatchPair = array{
+ *     transactionId: positive-int,
+ *     journalId: positive-int,
+ * }
+ *
+ * @psalm-type LibreFinanceReconciliationBatchRow = array{
+ *     transactionId: positive-int,
+ *     journalId: positive-int,
+ *     outcome: 'matched'|'already_matched_by_this_request'|'stale'|'ambiguous'|'no_candidate'|'wrong_account'|'wrong_currency'|'wrong_amount'|'foreign_workspace'|'reversed'|'closed_period'|'denied'|'competing_claim'|'unknown_commit'|'not_attempted',
+ * }
+ *
+ * @psalm-type LibreFinanceReconciliationBatchSummary = array{
+ *     requested: int,
+ *     matched: int,
+ *     alreadyMatched: int,
+ *     failed: int,
+ *     unverified: int,
+ * }
+ *
+ * @psalm-type LibreFinanceReconciliationBatchResult = array{
+ *     contractVersion: 1,
+ *     windowDays: int<0, 30>,
+ *     results: list<LibreFinanceReconciliationBatchRow>,
+ *     summary: LibreFinanceReconciliationBatchSummary,
  * }
  *
  * @psalm-type LibreFinanceMcpErrorObject = array{

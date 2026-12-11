@@ -5,6 +5,17 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 
 # Native financial journeys: audit and proposed wireframes
 
+### Retrying an interrupted payment allocation
+
+In Invoices, "Link previously recorded movement" generates one operation key per
+immutable attempt. If the response is lost (network failure or server error) the
+key stays pending and the unchanged form, submitted again, replays the original
+allocation (HTTP 200) with no second allocation, claim, audit entry or balance
+change. Editing the account, amount or journal, or opening another document,
+starts a new attempt with a new key. A definitive rejection also renews the key.
+Recording or linking a payment is bookkeeping only: it never instructs a bank,
+refunds, reverses or settles several documents.
+
 ### Currency precision in native amount fields
 
 The authorized workspace read contract determines the functional currency and
@@ -216,8 +227,9 @@ catalog scope only and does not claim complete parity.
 The migration view keeps the normalized-file path and adds a "Neutral bundle
 import" section after the source-instance binding. Journey: paste the neutral
 bundle, select it (the declared source instance and workspaces are listed), pick
-the source workspace explicitly and, optionally, the destination company of the
-active workspace, then review coverage. The review lists every collection with
+the source workspace explicitly (the destination is the active workspace; neutral
+batches carry no company placement, so no destination company is offered), then
+review coverage. The review lists every collection with
 its state (`mapped`, `verified_empty`, `unavailable`, `unsupported`) and each
 unavailable, unsupported, unqualified or unresolved item individually; an unknown
 count is never shown as zero. Batches are shown in dependency order. After one
@@ -253,6 +265,32 @@ date window. The reviewer explicitly selects a candidate and then confirms
 using the existing matching action. Manual selection stays available;
 suggestions do not claim a journal or change balances, and uncomparable
 source references are not treated as proof.
+When a suggestion is unique, the reviewer can add the pair to a batch review
+(up to 25 pairs). The review dialog lists each movement and journal; confirming
+sends only those explicit pairs, each is revalidated and confirmed
+independently, and the dialog shows a row-level result (reconciled, already
+reconciled by this request, out of date, ambiguous, different account or
+amount, closed period, already linked by another reconciliation and so on).
+This request does not change a rejected pair, but its current state may differ
+from the state the reviewer saw (for example, another operator may already have
+matched it). If a commit acknowledgement is lost,
+that row is labelled "Check state: may already be applied" and the remaining
+rows are labelled "Not attempted" and processing stops. After reconciled or
+unverified rows the screen attempts to reload so a committed match is shown; if
+that reload fails, an error is displayed and the reviewer must resolve it
+before relying on the displayed state. Closing the dialog with the close
+control drops reconciled rows exactly like **Done**, so reopening the review
+lists only rows that still need attention. A response for another workspace or
+an abandoned review is ignored as stale. Nothing is posted or paid, nothing is
+matched automatically and no existing link is released; the single-match
+action remains available.
+Limits: 25 pairs per batch and a date window of 0 to 30 days, shared by all
+pairs. An exact retry reports "already reconciled by this request" without a
+new claim or audit; a competing claim by another operator is never success.
+If permission is lost before the request the whole batch is refused and no row
+changes; a per-pair denial leaves that row unchanged and the others continue.
+Concurrent claims are resolved by the unique journal claim: one batch wins and
+the other row reports a competing claim.
 
 Reports distinguish posted results from projections. Mixed currencies
 and unavailable dimensions cannot be silently aggregated.
@@ -270,8 +308,8 @@ date, direction and optional party and currency. A native note explains the
 inclusive buckets (not due, 1-30, 31-60, 61-90, over 90 days past due), that
 only obligations issued by the cutoff are included, that the balance is the
 original amount minus settlements paid on or before the cutoff, and that
-cancelled titles or titles whose dated settlements cannot be proven are
-shown as "Evidence unavailable", never as a verified zero balance. Totals are
+cancelled titles without verified native cancellation evidence, or titles
+whose dated settlements cannot be proven, are shown as "Evidence unavailable", never as a verified zero balance. Totals are
 per currency, never converted. Each title is a drill-down row (linked
 invoice shown once), paged by stable identifier, and the CSV export uses the
 same applied scope and cutoff. The view is read-only: no collection,
@@ -282,8 +320,12 @@ at an explicit cutoff. It returns exact `receivable_outstanding` and
 `payable_outstanding` per currency and scale, never netted or summed across
 currencies, using the Ageing classification (only settlements paid on or
 before the cutoff). Titles with unverified evidence (imported balances without
-dated settlements, incomplete history, cancellation without an effective date)
-omit that control and appear in bounded diagnostics, never as zero. The result
+dated settlements, incomplete history, imported or occurrence cancellation
+without verified native evidence) omit that control and appear in bounded
+diagnostics, never as zero. A native cancellation is evidenced by its single
+audit timestamp: its UTC day on or before the cutoff is a verified zero (not an
+open balance), a later day means the title was still open at the cutoff, and no
+date is inferred. The result
 feeds the ControlTotalComparator; it writes nothing.
 
 ### D. Workspace administration and instance policy

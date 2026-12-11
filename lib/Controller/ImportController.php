@@ -26,6 +26,7 @@ use OCP\IRequest;
  * @psalm-import-type LibreFinanceError from ResponseDefinitions
  * @psalm-import-type LibreFinanceHistoricalRelationshipPreview from ResponseDefinitions
  * @psalm-import-type LibreFinanceImportApplied from ResponseDefinitions
+ * @psalm-import-type LibreFinanceImportPlannedApplied from ResponseDefinitions
  * @psalm-import-type LibreFinanceImportCoverage from ResponseDefinitions
  * @psalm-import-type LibreFinanceImportMappingPlan from ResponseDefinitions
  * @psalm-import-type LibreFinanceImportPreview from ResponseDefinitions
@@ -330,14 +331,13 @@ final class ImportController extends Controller {
      * @param string $sourceWorkspaceId Explicitly selected source workspace (company) identifier
      * @param int $batchIndex Zero-based batch of the reviewed mapping
      * @param string $mappingHash Mapping hash returned by the review (empty to skip the check)
-     * @param int $destinationCompanyId Optional destination company in the workspace (0 for none)
      * @param string $cutoff Optional UTC cutoff date (YYYY-MM-DD)
      * @return JSONResponse<Http::STATUS_OK, LibreFinanceNeutralImportPlan, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 200: Plan of the batch bound to the bundle, source workspace, mapping and destination
      * 401: Authentication required
      * 403: Capability imports.read denied or module disabled
-     * 404: Workspace, module or destination company not found
+     * 404: Workspace or module not found
      * 409: The mapping changed since the review or the source binding conflicts
      * 422: Invalid bundle, batch, cutoff or source workspace
      */
@@ -345,10 +345,9 @@ final class ImportController extends Controller {
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/neutral-import/plan')]
     public function neutralPlan(int $spaceId, string $bundleJson, string $sourceWorkspaceId,
-        int $batchIndex, string $mappingHash = '', int $destinationCompanyId = 0,
-        string $cutoff = ''): JSONResponse {
+        int $batchIndex, string $mappingHash = '', string $cutoff = ''): JSONResponse {
         return $this->respond(fn(): array => $this->neutral->plan($spaceId, $bundleJson,
-            $sourceWorkspaceId, $batchIndex, $mappingHash, $destinationCompanyId, $cutoff));
+            $sourceWorkspaceId, $batchIndex, $mappingHash, $cutoff));
     }
 
     /**
@@ -361,16 +360,15 @@ final class ImportController extends Controller {
      * @param string $mappingHash Mapping hash returned by the review
      * @param string $planHash Exact plan hash of the batch plan
      * @param bool $confirmed Deliberate confirmation, must be true
-     * @param int $destinationCompanyId Optional destination company bound by the plan (0 for none)
      * @param string $cutoff Optional UTC cutoff date bound by the plan (YYYY-MM-DD)
      * @param int $limit Optional step size from 1 to 100 (0 selects the default of 25)
      * @param int $offset Zero-based position in the batch to resume from
-     * @return JSONResponse<Http::STATUS_OK, LibreFinanceImportApplied, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceImportPlannedApplied, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
-     * 200: Counts, per-item results and the next offset
+     * 200: Counts, per-item results, plan hash, offset and the next offset while incomplete
      * 401: Authentication required
      * 403: Capability imports.apply denied or module disabled
-     * 404: Workspace, module or destination company not found
+     * 404: Workspace or module not found
      * 409: Stale mapping or confirmation, conflict or concurrent change
      * 422: Missing confirmation, invalid bundle, batch or plan binding
      */
@@ -379,11 +377,10 @@ final class ImportController extends Controller {
     #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/neutral-import/apply')]
     public function neutralApply(int $spaceId, string $bundleJson, string $sourceWorkspaceId,
         int $batchIndex, string $mappingHash, string $planHash, bool $confirmed = false,
-        int $destinationCompanyId = 0, string $cutoff = '', int $limit = 0,
-        int $offset = 0): JSONResponse {
+        string $cutoff = '', int $limit = 0, int $offset = 0): JSONResponse {
         return $this->respond(fn(): array => $this->neutral->apply($spaceId, $bundleJson,
             $sourceWorkspaceId, $batchIndex, $mappingHash, $planHash, $confirmed,
-            $destinationCompanyId, $cutoff, $limit, $offset));
+            $cutoff, $limit, $offset));
     }
 
     private function respond(callable $work): JSONResponse {
