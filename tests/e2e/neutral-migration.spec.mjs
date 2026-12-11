@@ -598,6 +598,139 @@ test('neutral bundle journey: verified binding, coverage review, confirmed batch
   await expect(review.locator('[data-testid="lf-neutral-batches"] li[data-state="applied"]')).toHaveCount(2)
 })
 
+// Binds the synthetic instance, selects the source workspace and reviews the bundle.
+async function bindAndReview(page, bundle) {
+  const binding = page.locator('[data-testid="lf-source-binding"]')
+  await binding.getByRole('textbox').fill(bundle.json)
+  await binding.locator('[data-testid="lf-binding-inspect"]').click()
+  await binding.locator('[data-testid="lf-binding-company"]').selectOption(bundle.workspace)
+  await binding.getByText('Verifiquei que todo mapeamento existente', { exact: false }).click()
+  await binding.locator('[data-testid="lf-binding-confirm"]').click()
+  await expect(binding.locator('[data-testid="lf-binding-result"]')).toBeVisible()
+  const neutral = page.locator('[data-testid="lf-neutral-import"]')
+  await neutral.getByRole('textbox').fill(bundle.json)
+  await neutral.locator('[data-testid="lf-neutral-inspect"]').click()
+  await neutral.locator('[data-testid="lf-neutral-workspace"]').selectOption(bundle.workspace)
+  await neutral.locator('[data-testid="lf-neutral-review"]').click()
+  const review = neutral.locator('[data-testid="lf-neutral-review-result"]')
+  await expect(review).toBeVisible()
+  return { neutral, review, applyButton: neutral.locator('[data-testid="lf-neutral-apply"]') }
+}
+
+test('neutral bundle journey: stale confirmation is cleared on bundle, source workspace, destination and server change', async ({ page }) => {
+  test.setTimeout(300_000)
+  await login(page)
+  const firstSpace = await makeSpace(page, 'organization')
+  await makeSpace(page, 'organization')
+  const tag = Date.now().toString(36).toUpperCase()
+  const bundle = interchangeBundle(tag)
+  await goToView(page, 'Migração de dados')
+  const { neutral, review, applyButton } = await bindAndReview(page, bundle)
+  const confirmLabel = neutral.getByText('Confirmo o espaço de origem, o destino', { exact: false })
+  const workspaceSelect = neutral.locator('[data-testid="lf-neutral-workspace"]')
+  const checkbox = review.getByRole('checkbox')
+  const armed = async () => {
+    await confirmLabel.click()
+    await expect(checkbox).toBeChecked()
+    await expect(applyButton).toBeEnabled()
+  }
+  const cleared = async () => {
+    await expect(review).toHaveCount(0)
+    await expect(checkbox).toHaveCount(0)
+    await expect(applyButton).toHaveCount(0)
+  }
+
+  // Bundle text change.
+  await armed()
+  await neutral.getByRole('textbox').fill(bundle.json + ' ')
+  await cleared()
+
+  // Source workspace change (back to the empty option).
+  await neutral.locator('[data-testid="lf-neutral-inspect"]').click()
+  await workspaceSelect.selectOption(bundle.workspace)
+  await neutral.locator('[data-testid="lf-neutral-review"]').click()
+  await expect(review).toBeVisible()
+  await armed()
+  await workspaceSelect.selectOption('')
+  await cleared()
+
+  // Destination activity-space change.
+  await workspaceSelect.selectOption(bundle.workspace)
+  await neutral.locator('[data-testid="lf-neutral-review"]').click()
+  await expect(review).toBeVisible()
+  await armed()
+  await selectFinanceSpace(page, firstSpace)
+  await cleared()
+  await goToView(page, 'Migração de dados')
+  await expect(neutral.locator('[data-testid="lf-neutral-done"]')).toHaveCount(0)
+})
+
+test('neutral bundle journey: a server-stale apply clears the review until a new review', async ({ page }) => {
+  test.setTimeout(300_000)
+  await login(page)
+  await makeSpace(page, 'organization')
+  const tag = Date.now().toString(36).toUpperCase()
+  const bundle = interchangeBundle(tag)
+  await goToView(page, 'Migração de dados')
+  const { neutral, review, applyButton } = await bindAndReview(page, bundle)
+  await page.route('**/neutral-import/apply', route => route.fulfill({ status: 409, json: { error: 'import_mapping_stale' } }))
+  await neutral.getByText('Confirmo o espaço de origem, o destino', { exact: false }).click()
+  await expect(applyButton).toBeEnabled()
+  await applyButton.click()
+  await expect(neutral.getByRole('alert').filter({ hasText: 'O pacote, o mapeamento, o espaço de origem ou o destino mudou' })).toBeVisible()
+  await expect(review).toHaveCount(0)
+  await expect(applyButton).toHaveCount(0)
+  await expect(neutral.locator('[data-testid="lf-neutral-done"]')).toHaveCount(0)
+  await page.unroute('**/neutral-import/apply')
+  await neutral.locator('[data-testid="lf-neutral-review"]').click()
+  await expect(review).toBeVisible()
+  await expect(applyButton).toBeDisabled()
+})
+
+test('neutral bundle journey: an interrupted run is resumed and replay creates no duplicates', async ({ page }) => {
+  test.setTimeout(300_000)
+  await login(page)
+  await makeSpace(page, 'organization')
+  const tag = Date.now().toString(36).toUpperCase()
+  const bundle = interchangeBundle(tag)
+  await goToView(page, 'Migração de dados')
+  const { neutral, review, applyButton } = await bindAndReview(page, bundle)
+  const confirmLabel = neutral.getByText('Confirmo o espaço de origem, o destino', { exact: false })
+  const batches = review.locator('[data-testid="lf-neutral-batches"]')
+  const done = neutral.locator('[data-testid="lf-neutral-done"]')
+
+  let aborted = 0
+  await page.route('**/neutral-import/apply', route => {
+    aborted += 1
+    return route.abort('failed')
+  })
+  await confirmLabel.click()
+  await expect(applyButton).toBeEnabled()
+  await applyButton.click()
+  await expect(neutral.getByRole('alert')).toBeVisible()
+  await expect(batches.locator('li[data-state="interrupted"]')).toHaveCount(1)
+  await expect(batches.locator('li[data-state="applied"]')).toHaveCount(0)
+  await expect(done).toHaveCount(0)
+  expect(aborted).toBe(1)
+  await page.unroute('**/neutral-import/apply')
+
+  // Resume: the confirmation is kept after an interruption; make sure it is ticked.
+  const checkbox = review.getByRole('checkbox')
+  if (!(await checkbox.isChecked())) await confirmLabel.click()
+  await expect(checkbox).toBeChecked()
+  await applyButton.click()
+  await expect(done).toBeVisible()
+  await expect(batches.locator('li[data-state="applied"]')).toHaveCount(2)
+
+  // Replay: recognised as already mapped, nothing new is created.
+  await neutral.locator('[data-testid="lf-neutral-review"]').click()
+  await confirmLabel.click()
+  await expect(checkbox).toBeChecked()
+  await applyButton.click()
+  await expect(done).toBeVisible()
+  await expect(batches.locator('li[data-state="applied"]')).toHaveCount(2)
+})
+
 test('neutral bundle journey: a blocked batch lists each record with its plan reason and applies nothing', async ({ page }) => {
   test.setTimeout(300_000)
   await login(page)
