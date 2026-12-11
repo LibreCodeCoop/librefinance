@@ -120,7 +120,7 @@ A future scheduled worker must follow this boundary:
 
 `BankSynchronizationJob` is a native `TimedJob` (900 s, time insensitive, no
 parallel runs). Upgrades register it through migration
-`Version004100Date20261211044831` in `postSchemaChange()` (proved by
+`Version004100Date20261211052325` in `postSchemaChange()` (proved by
 `tests/ci/upgrade-saas-snapshot.php`, which asserts `IJobList::has` after upgrade).
 Clean installs skip `postSchemaChange()`, so there `BankConnectionService::setAutoSync`
 registers the job when a connection is first enabled. The installed integration

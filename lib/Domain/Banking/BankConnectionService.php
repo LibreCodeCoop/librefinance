@@ -79,7 +79,7 @@ class BankConnectionService {
             return false;
         }
         $q = $this->db->getQueryBuilder();
-        $q->select('es.review_state', 'e.status AS environment_status', 'g.state AS group_state')
+        $q->select('es.review_state', 'e.status AS environment_status', 'g.state AS group_state', 'g.group_gid')
             ->from('lf_environment_spaces', 'es')
             ->leftJoin('es', 'lf_environments', 'e', 'e.id = es.environment_id')
             ->leftJoin('es', 'lf_environment_groups', 'g', 'g.environment_id = es.environment_id')
@@ -107,7 +107,12 @@ class BankConnectionService {
             && ($scope['review_state'] ?? null) === 'confirmed'
             && $this->governance->enabled()
             && (string)($scope['environment_status'] ?? '') === 'active'
-            && (string)($scope['group_state'] ?? '') === 'active';
+            && (string)($scope['group_state'] ?? '') === 'active'
+            // A group deleted while the app was disabled keeps group_state
+            // 'active'; the manual gate refuses it, so fail closed here too.
+            && (string)($scope['group_gid'] ?? '') !== ''
+            && $this->groups !== null
+            && $this->groups->groupExists((string)$scope['group_gid']);
     }
 
     /** @return array<string,mixed> */
