@@ -5,6 +5,14 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 
 # Modelo de dados e nomes de tabelas — LibreFinance
 
+## Idempotência da alocação de pagamento (`lfi_allocations`)
+
+`Version004000Date20261211015322` é aditiva: adiciona `operation_key` e
+`request_hash` (strings anuláveis, 64) e o índice único `lfi_alloc_opkey` em
+`(space_id, operation_key)`. Alocações históricas permanecem intactas com os dois
+campos nulos (nulos não colidem no índice único); nada é preenchido
+retroativamente. O hash cobre documento, conta bancária, lançamento e valor.
+
 ## Esquema físico consolidado do núcleo
 
 `Version000100Date20261121190000` permanece intacta, criando as 16

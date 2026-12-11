@@ -21,7 +21,7 @@ import CustomFieldsPanel from '../components/CustomFieldsPanel.vue'
 import LfDateField from '../components/LfDateField.vue'
 import CashPaymentDialog from '../components/CashPaymentDialog.vue'
 import InvoiceDuplicateCandidates from '../components/InvoiceDuplicateCandidates.vue'
-import { cancelInvoice, financeApi, financeError } from '../services/api.js'
+import { cancelInvoice, createAllocationAttempts, financeApi, financeError } from '../services/api.js'
 import { ledgerLocale } from '../money.js'
 import { formatLedgerDate } from '../date.js'
 const taxRatePlaceholder = new Intl.NumberFormat(ledgerLocale(), { minimumFractionDigits: 2 }).format(0)
@@ -408,14 +408,28 @@ async function allocate() {
     return
   }
   const id=chosen.value.id
-  const done=await perform(async()=>financeApi(current,activeId.value,
-    '/invoices/'+id+'/allocations','POST',{
+  // One key per immutable attempt: kept after an ambiguous failure, renewed on any edit.
+  const notice=t('librefinance', 'Existing journal entry associated; no transfer created.')
+  const requestSpace=activeId.value
+  const sameSpace=()=>String(requestSpace)===String(activeId.value)
+  let submitted=false
+  let done=await perform(async()=>{
+    await allocationAttempts.submit(current,activeId.value,id,{
       bankAccountId:Number(allocation.value.bankAccountId),
       journalId:Number(allocation.value.journalId),
       amountMinor:w.parseMoney(allocation.value.amount, chosen.value, w.accountById(allocation.value.bankAccountId)),
-    }),t('librefinance', 'Existing journal entry associated; no transfer created.'))
-  if(done && chosen.value?.id===id){allocated.value=false;await showInvoice(id, true)}
+    })
+    submitted=true
+  },notice)
+  // The server committed even if a reload superseded this request: still report it.
+  if(!done&&submitted&&sameSpace()){
+    error.value='';success.value=notice
+    await load()
+    done=true
+  }
+  if(done && sameSpace() && chosen.value?.id===id){allocated.value=false;await showInvoice(id, true)}
 }
+const allocationAttempts=createAllocationAttempts()
 // Draft correction and removal. The server remains authoritative for status,
 // revision and permissions; the client only carries the revision it displayed.
 const draftErrorMessages = () => ({

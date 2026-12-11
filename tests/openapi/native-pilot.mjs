@@ -1615,8 +1615,8 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       [['spaceId', true], ['invoiceId', true], ['expectedVersion', true]], null],
     'librefinance.invoice.issue': ['200', write, ['id', 'status', 'isFiscalDocument'],
       [['spaceId', true], ['invoiceId', true]], [['expectedVersion', false]]],
-    'librefinance.invoice.allocate': ['201', write, ['id', 'invoiceId', 'status', 'paidMinor', 'ledgerJournalId'],
-      [['spaceId', true], ['invoiceId', true]], [['bankAccountId', true], ['journalId', true], ['amountMinor', true]]],
+    'librefinance.invoice.allocate': ['201', write, ['id', 'invoiceId', 'status', 'paidMinor', 'ledgerJournalId', 'replayed'],
+      [['spaceId', true], ['invoiceId', true]], [['bankAccountId', true], ['journalId', true], ['amountMinor', true], ['operationKey', false]]],
     'librefinance.obligation.index': ['200', read, ['obligations', 'nextAfterId'],
       [['spaceId', true], ['afterId', false], ['status', false], ['kind', false], ['dueRange', false],
         ['search', false], ['sortBy', false], ['sortDirection', false], ['referenceDate', false]], null],
@@ -1690,7 +1690,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     // Declared statuses only; the extractor may add 401 for authenticated routes.
     const expected = new Set([success, ...errors])
     // Exact replays answer 200.
-    if (['librefinance.obligation.settle', 'librefinance.invoice.recordoriginidentity'].includes(route.route)) expected.add('200')
+    if (['librefinance.obligation.settle', 'librefinance.invoice.recordoriginidentity', 'librefinance.invoice.allocate'].includes(route.route)) expected.add('200')
     const actual = new Set(Object.keys(op.responses))
     for (const status of expected) assert(actual.has(status), key + ': missing ' + status)
     for (const status of actual) assert(expected.has(status), key + ': undeclared ' + status)
