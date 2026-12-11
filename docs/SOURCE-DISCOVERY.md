@@ -87,7 +87,7 @@ Upgrade and activation requirements:
 
 A bundle that passes `BundleValidator` can be mapped, without vendor code in core, by
 `NeutralBundleImportService` (`POST /spaces/{spaceId}/neutral-import/{review,plan,apply}`,
-see `API.md`). `BundleValidator::inspect` exposes `verifiedRecords`: the full fields,
+see `API.md`). `BundleValidator::inspectVerified` (never `inspect()`, which omits full record content) exposes `verifiedRecords`: the full fields,
 money and references of records of hash-verified chunks only; records of missing
 chunks are withheld, and a resource with any missing chunk is wholly `unavailable`.
 The selected source workspace ID and the verified source-instance binding

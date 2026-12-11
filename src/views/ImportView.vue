@@ -639,8 +639,13 @@ async function neutralApplyAll() {
         row.offset = planned.plan.total
         continue
       }
+      row.conflicts = []
       if (!planned.plan.ready) {
         row.state = 'blocked'
+        // Each blocked record stays individually visible with its plan reason.
+        row.conflicts = (planned.plan.records || [])
+          .filter(item => item.reasons?.length)
+          .map(item => ({ kind: item.kind, sourceId: item.sourceId, reasons: item.reasons }))
         neutralError.value = t('librefinance', 'Batch {number} has conflicts or missing relations and was not applied. Resolve them and run again.', { number: batch.index + 1 })
         return
       }
@@ -884,6 +889,11 @@ function neutralStateLabel(state) {
           <li v-for="row in neutralProgress" :key="row.index" :data-state="row.state">
             {{ t('librefinance', 'Batch {number}: {records} records', { number: row.index + 1, records: row.total }, { escape: false, sanitize: false }) }}
             — {{neutralStateLabel(row.state)}}
+            <ul v-if="row.conflicts?.length" class="lf-muted" data-testid="lf-neutral-conflicts">
+              <li v-for="item in row.conflicts" :key="item.kind + ':' + item.sourceId">
+                <span class="lf-code">{{item.sourceId}}</span> — {{item.reasons.join(', ')}}
+              </li>
+            </ul>
           </li>
         </ol>
         <NcCheckboxRadioSwitch v-if="neutralReview.batches.length && !neutralDone" v-model="neutralConfirmed" type="checkbox" :disabled="neutralBusy">

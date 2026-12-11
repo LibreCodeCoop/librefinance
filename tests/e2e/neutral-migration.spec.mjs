@@ -520,7 +520,7 @@ function interchangeBundle(tag) {
     [brl('total', '12345'), brl('paid', '0')],
     [{ workspaceId: workspace, resource: 'contacts', id: 'vendor-1', role: 'contact', type: 'reference' }])])
   const lines = chunk('c-lines', 'bill_lines', [record('line-1', 'commercial_document',
-    { description: 'Synthetic service', quantity: 1 }, [brl('unit_price', '12345'), brl('discount', '0')],
+    { description: 'Synthetic service', quantity: 1, tax_evidence: 'none' }, [brl('unit_price', '12345'), brl('discount', '0')],
     [{ workspaceId: workspace, resource: 'bills', id: 'bill-1', role: 'bill', type: 'parent' }])])
   const manifest = encode({
     format: 'librefinance.interchange.v1',
@@ -596,4 +596,51 @@ test('neutral bundle journey: verified binding, coverage review, confirmed batch
   await applyButton.click()
   await expect(neutral.locator('[data-testid="lf-neutral-done"]')).toBeVisible()
   await expect(review.locator('[data-testid="lf-neutral-batches"] li[data-state="applied"]')).toHaveCount(2)
+})
+
+test('neutral bundle journey: a blocked batch lists each record with its plan reason and applies nothing', async ({ page }) => {
+  test.setTimeout(300_000)
+  await login(page)
+  await makeSpace(page, 'organization')
+  const tag = Date.now().toString(36).toUpperCase()
+  const bundle = interchangeBundle(tag)
+  await goToView(page, 'Migração de dados')
+  const binding = page.locator('[data-testid="lf-source-binding"]')
+  await binding.getByRole('textbox').fill(bundle.json)
+  await binding.locator('[data-testid="lf-binding-inspect"]').click()
+  await binding.locator('[data-testid="lf-binding-company"]').selectOption(bundle.workspace)
+  await binding.getByText('Verifiquei que todo mapeamento existente', { exact: false }).click()
+  await binding.locator('[data-testid="lf-binding-confirm"]').click()
+  await expect(binding.locator('[data-testid="lf-binding-result"]')).toBeVisible()
+
+  const neutral = page.locator('[data-testid="lf-neutral-import"]')
+  await neutral.getByRole('textbox').fill(bundle.json)
+  await neutral.locator('[data-testid="lf-neutral-inspect"]').click()
+  await neutral.locator('[data-testid="lf-neutral-workspace"]').selectOption(bundle.workspace)
+  await neutral.locator('[data-testid="lf-neutral-review"]').click()
+  const review = neutral.locator('[data-testid="lf-neutral-review-result"]')
+  await expect(review).toBeVisible()
+
+  // Synthetic server conflict that the bundle alone cannot show.
+  let applyRequests = 0
+  await page.route('**/neutral-import/apply', async route => {
+    applyRequests += 1
+    await route.continue()
+  })
+  await page.route('**/neutral-import/plan', async route => {
+    const response = await route.fetch()
+    const data = await response.json()
+    const plan = data.ocs?.data?.plan ?? data.plan
+    plan.ready = false
+    plan.counts = { ...plan.counts, mapped: 0 }
+    plan.records = [{ kind: 'category', sourceId: 'cat-1', state: 'conflict', reasons: ['category_code_in_use'] }]
+    await route.fulfill({ response, json: data })
+  })
+  await neutral.getByText('Confirmo o espaço de origem, o destino', { exact: false }).click()
+  await neutral.locator('[data-testid="lf-neutral-apply"]').click()
+  const conflicts = review.locator('[data-testid="lf-neutral-conflicts"]')
+  await expect(conflicts).toContainText('cat-1')
+  await expect(conflicts).toContainText('category_code_in_use')
+  await expect(review.locator('[data-testid="lf-neutral-batches"] li[data-state="blocked"]')).toHaveCount(1)
+  expect(applyRequests).toBe(0)
 })

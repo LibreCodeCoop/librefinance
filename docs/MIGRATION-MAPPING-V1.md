@@ -125,7 +125,15 @@ payable `total - paidMinor`); payable ageing therefore reports it as
 `bill_payment_evidence_missing` or `bill_payment_inconsistent` and block the
 plan until the operator corrects the export. No payment, allocation,
 settlement, journal entry or fiscal document is ever created. A non-integer
-quantity is `bill_quantity_unsupported`. Fields the exporter could not map are
+quantity is `bill_quantity_unsupported`. The neutral bridge withholds, with its
+own per-bill diagnostic, a bill whose `due_on` is before `issue_on`
+(`unqualified_field` `due_on`, `due_before_issue`) and a bill whose exact line
+sum (`quantity * unit_price - discount`, no rounding) differs from `total`, from an
+explicit `subtotal`, or from an explicit non-zero `tax`
+(`incompatible_bill_layout` `total`, `total_mismatch_lines`), so valid peer
+bills stay ready. The review counts every hash-verified record delivered for a
+supported resource as `verified`, including those of an unavailable collection
+(mapped 0, withheld equal to verified). Fields the exporter could not map are
 listed per bill in `unmappedFields` and shown in the plan; the unsupported
 source fields (`attachments`, `customFields`, `recurrence`, `notes`,
 `history`, `paymentTransactions`, `fiscalDocument`) are reported by `coverage`.

@@ -240,7 +240,11 @@ final class NeutralBundleImportService {
             $usable[$row['resource']] = in_array($row['state'], ['mapped', 'verified_empty'], true);
         }
         $byResource = [];
+        $deliveredCount = [];
         foreach ($report['verifiedRecords'] as $record) {
+            if ($record['workspaceId'] === $workspaceId && in_array($record['resource'], self::SUPPORTED, true)) {
+                $deliveredCount[$record['resource']] = ($deliveredCount[$record['resource']] ?? 0) + 1;
+            }
             if ($record['workspaceId'] === $workspaceId && ($usable[$record['resource']] ?? false)
                 && in_array($record['resource'], self::SUPPORTED, true)) {
                 $byResource[$record['resource']][$record['id']] = $record;
@@ -260,7 +264,7 @@ final class NeutralBundleImportService {
 
         $totals = [];
         foreach (self::SUPPORTED as $resource) {
-            $verified = count($byResource[$resource] ?? []);
+            $verified = $deliveredCount[$resource] ?? 0;
             $mapped = $resource === 'bill_lines'
                 ? array_sum(array_map(static fn(array $b): int => count($b['lines']), $rows['bills']))
                 : count($rows[$resource]);
@@ -365,6 +369,15 @@ final class NeutralBundleImportService {
                 }
             }
             // Only qualified layout values are mapped: raw top-level fields are never copied.
+            // Raw observed names that the qualified projection discards stay visible (names only).
+            $rawObserved = $record['fields']['observed'] ?? null;
+            if (is_array($rawObserved)) {
+                foreach (array_keys($rawObserved) as $name) {
+                    if (!array_key_exists((string)$name, $observed)) {
+                        $diag[] = self::diagnostic('unmapped_field', $resource, $id, (string)$name, 'observed');
+                    }
+                }
+            }
             $record['fields']['observed'] = $observed;
             $record['money'] = $values['money'] ?? [];
             foreach ($record['references'] as $i => $ref) {
@@ -763,6 +776,39 @@ final class NeutralBundleImportService {
                 $lineRows[] = $row;
             }
         }
+        if ($issue !== null && $due !== null && $due < $issue) {
+            $bad('due_on', 'due_before_issue');
+        }
+        if ($ok && $total !== null && $lineRows !== []) {
+            // Lines carry tax_evidence none, so the exact line sum must equal the total
+            // (and any explicit subtotal; an explicit tax must be zero). No rounding.
+            $sum = 0;
+            foreach ($lineRows as $lr) {
+                $sum += $lr['quantity'] * $lr['unitPriceMinor'] - $lr['discountMinor'];
+            }
+            if (!is_int($sum) || $sum !== $total
+                || (($money['subtotal'] ?? null) !== null && $money['subtotal'] !== $sum)
+                || (($money['tax'] ?? null) !== null && $money['tax'] !== 0)) {
+                $ok = false;
+                $d('incompatible_bill_layout', 'total', 'total_mismatch_lines');
+            }
+        }
+        if ($ok && $status !== null && $total !== null) {
+            // Native payment-evidence rules (ImportService::billStatusReasons): a bill whose
+            // evidence needs review would make its whole batch not ready, so it is withheld
+            // individually here. Absent evidence stays absent; explicit paid zero stays eligible.
+            $paid = $money['paid'] ?? null;
+            $consistent = match ($status) {
+                'open' => $paid === 0,
+                'partial' => $paid !== null && $paid > 0 && $paid < $total,
+                default => false,
+            };
+            if (!$consistent) {
+                $ok = false;
+                $d('bill_payment_review_required', 'status',
+                    $paid === null && $status !== 'paid' ? 'payment_evidence_missing' : $status);
+            }
+        }
         if (!$ok || $number === null || $issue === null || $due === null || $status === null
             || $country === null || $supplier === null || $currency === null || $scale === null
             || $total === null) {
@@ -808,13 +854,11 @@ final class NeutralBundleImportService {
         $quantity = $o['quantity'] ?? null;
         if (is_int($quantity) && $quantity > 0 && $quantity <= 1000000000) {
             $quantity = (int)$quantity;
-        } elseif (is_string($quantity) && preg_match('/^[1-9][0-9]{0,9}$/D', $quantity) === 1
-            && (int)$quantity <= 1000000000) {
-            $quantity = (int)$quantity;
-        } elseif (is_string($quantity) && preg_match('/^([1-9][0-9]{0,9})\.0{1,8}$/D', $quantity, $qm) === 1
-            && (int)$qm[1] <= 1000000000) {
-            // Exactly whole decimal text: converted without rounding.
-            $quantity = (int)$qm[1];
+        } elseif (is_string($quantity)
+            && preg_match('/^([0-9]{1,12})(?:\.0{1,8})?$/D', $quantity, $qm) === 1
+            && ($qs = ltrim($qm[1], '0')) !== '' && strlen($qs) <= 10 && (int)$qs <= 1000000000) {
+            // Whole decimal text (leading zeros allowed): converted without rounding.
+            $quantity = (int)$qs;
         } else {
             $ok = false;
             $d('unqualified_field', 'quantity', 'explicit_quantity_required');
