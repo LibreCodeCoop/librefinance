@@ -1000,6 +1000,19 @@ nunca libera uma reivindicação existente. O caminho de conciliação individua
 permanece inalterado. Sem migração: a idempotência decorre do estado
 matched e da reivindicação existentes.
 
+Mapeamento de denied: perda de permissão antes do pedido recusa o lote inteiro
+(403/404) sem alterar linhas; permission_denied, module_disabled e
+authentication_required lançados por par viram o resultado denied desse par e
+os demais pares seguem (coberto por teste unitário, pois não é reproduzível
+por HTTP no meio de um lote). Evidência de concorrência: cada par roda em
+transação própria e a restrição única de reivindicação do razão garante que
+só um lote vence; o outro recebe competing_claim (ou stale, se o commit do
+vencedor ocorrer antes da revalidação do perdedor). Os testes instalados
+enviam dois lotes simultâneos de operadores distintos para o mesmo lançamento
+(TestHarness::parallel) e afirmam exatamente um matched, o outro como
+competing_claim ou stale (nunca sucesso) e uma única reivindicação; também cobrem a intercalação sequencial (outro
+operador reivindica primeiro, e a repetição de outro operador).
+
 
 ## Movimentações financeiras
 `GET /spaces/{spaceId}/activity` aceita `from` e `through` como limites inclusivos opcionais em datas ISO gregorianas. A data filtrada é a data efetiva do lançamento, o vencimento do compromisso ou a data do extrato, conforme a origem de cada movimentação. Os limites são combinados com os filtros existentes antes da paginação; mantenha os mesmos filtros ao utilizar `nextCursor`. O filtro não altera os valores nem transforma compromissos ou evidências em lançamentos realizados.

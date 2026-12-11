@@ -119,10 +119,14 @@ A future scheduled worker must follow this boundary:
 ### Scheduled catch-up (#372)
 
 `BankSynchronizationJob` is a native `TimedJob` (900 s, time insensitive, no
-parallel runs), registered by migration `Version004100Date20261211031546` in `postSchemaChange()`
-(Nextcloud runs it for every migration step, on install and upgrade, as the
-recurring-obligation job already relies on; the installed integration suite asserts
-`IJobList::has(BankSynchronizationJob::class, null)`). It is
+parallel runs). Upgrades register it through migration
+`Version004100Date20261211034309` in `postSchemaChange()` (proved by
+`tests/ci/upgrade-saas-snapshot.php`, which asserts `IJobList::has` after upgrade).
+Clean installs skip `postSchemaChange()`, so there `BankConnectionService::setAutoSync`
+registers the job when a connection is first enabled. The installed integration
+assertion on `IJobList::has(BankSynchronizationJob::class, null)` runs after
+`setAutoSync`, so it proves that fallback and does not establish migration
+registration on a clean install. The job is
 **opt-in per connection**: `lfb_connections.auto_sync` defaults to 0 and is
 changed only by `POST .../connections/{id}/auto-sync` (`bank.manage`, optimistic
 `expectedVersion`, audited as `auto_sync_on`/`auto_sync_off`). The job runs with
