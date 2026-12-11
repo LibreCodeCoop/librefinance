@@ -909,6 +909,12 @@ final class NeutralBundleImportService {
             $ok = false;
             $d('incompatible_bill_layout', 'discount', 'discount_exceeds_line_gross');
         }
+        // The native calculator rejects a line whose gross exceeds its limit for the whole batch.
+        if ($money !== null && $unit !== null && is_int($quantity) && $quantity > 0
+            && $unit > intdiv(\OCA\LibreFinance\Domain\Invoicing\TaxCalculator::MAX_MINOR, $quantity)) {
+            $ok = false;
+            $d('incompatible_bill_layout', 'unit_price', 'line_gross_exceeds_native_limit');
+        }
         foreach ($line['references'] as $ref) {
             if ($ref['role'] === 'tax_rule' || $ref['resource'] === 'tax_rules') {
                 // The destination row cannot carry tax evidence: withheld, never dropped.

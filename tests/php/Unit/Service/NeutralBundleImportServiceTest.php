@@ -440,6 +440,25 @@ final class NeutralBundleImportServiceTest extends TestCase {
         self::assertContains('b8', self::sourceIds($mapped, 'bills'));
     }
 
+    public function testLineGrossAboveNativeLimitWithholdsOnlyThatBill(): void {
+        $resources = self::company('co-a');
+        $resources['bills'][] = self::bill('co-a', 'b6', 'nb-6', '9000000000000', 'vendor-1');
+        $resources['bills'][] = self::bill('co-a', 'b7', 'nb-7', '500', 'vendor-1');
+        $resources['bills'][] = self::bill('co-a', 'b8', 'nb-8', '9000000000000', 'vendor-1');
+        $resources['bill_lines'][] = self::line('co-a', 'l6', 'b6', '9000000000000', ['quantity' => '2']);
+        $resources['bill_lines'][count($resources['bill_lines']) - 1]['money'] = [
+            self::brl('unit_price', '9000000000000'), self::brl('discount', '9000000000000')];
+        $resources['bill_lines'][] = self::line('co-a', 'l7', 'b7', '500');
+        // Control: quantity 1, unit 9e12, discount 0 still maps.
+        $resources['bill_lines'][] = self::line('co-a', 'l8', 'b8', '9000000000000');
+        [$manifest, $chunks] = self::bundle(['co-a' => $resources]);
+        $mapped = $this->build($manifest, $chunks, 'co-a');
+        self::assertContains('bill_lines/l6/unit_price', self::codes($mapped, 'incompatible_bill_layout'));
+        self::assertNotContains('b6', self::sourceIds($mapped, 'bills'));
+        self::assertContains('b7', self::sourceIds($mapped, 'bills'));
+        self::assertContains('b8', self::sourceIds($mapped, 'bills'));
+    }
+
     public function testCorruptChunkFailsClosed(): void {
         [$manifest, $chunks] = self::bundle(['co-a' => self::company('co-a')]);
         $id = array_key_first($chunks);
