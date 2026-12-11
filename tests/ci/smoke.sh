@@ -359,7 +359,7 @@ for script in basic personal-finance agenda-search-sort spaces advanced governan
   assert_integration_complete "/var/www/html/custom_apps/librefinance/tests/integration/$script.php"
 done
 echo "PASS: Native PHP authorization, ledger, group access and concurrency tests on Nextcloud Server master."
-for domain_test in banking banking-candidates banking-provider-staging banking-sync-checkpoints obligations invoicing payments reports-cash-flow reports-general-ledger reports-saved import; do
+for domain_test in banking banking-candidates banking-provider-staging banking-sync-checkpoints obligations invoicing payments reports-ageing reports-cash-flow reports-general-ledger reports-saved import; do
   assert_integration_complete "/var/www/html/custom_apps/librefinance/tests/integration/domains/$domain_test.php"
 done
 assert_integration_complete "/var/www/html/custom_apps/librefinance/tests/ci/check-statement-id-equivalence.php" -e LF_SYNTHETIC_STATEMENT_IDS=yes
