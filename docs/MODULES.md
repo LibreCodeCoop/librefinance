@@ -138,7 +138,13 @@ most 3 windows per connection (so at most 30 windows per execution), skips
 archived or suspended scopes without consuming the page, and stores the keyset cursor in the app value
 `bank_sync_scan_cursor`, wrapping at the end, so connections beyond one page are
 eventually reached. A failure or `sync_lease_held` (overlap with a manual run)
-skips that connection only and never advances its checkpoint; only codes and
+skips that connection only; a failed or contended window never advances its
+checkpoint, but windows that already completed earlier in the same execution
+keep their advance, and a failure after `complete()` has committed (for example
+the final checkpoint read) leaves the checkpoint advanced. The scan also bounds
+rows examined (not only returned) and resumes after the last examined row. The
+opt-in is rechecked before each scheduled window, so disabling stops further
+scheduled fetches (manual runs are unaffected). Only codes and
 counters are logged. Nothing is posted, matched or paid. Remaining provider
 prerequisite: an installed provider app that registers a transport and resolves
 credentials server-side; without one the job finds no eligible connection.

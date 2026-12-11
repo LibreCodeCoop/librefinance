@@ -1036,6 +1036,7 @@ onBeforeUnmount(() => { ++generation; ++formatPolicySequence })
     <section v-if="showConnections" id="lf-bank-connections" class="lf-surface">
       <h2>{{ t('librefinance', 'Bank connections') }}</h2>
       <p class="lf-muted">{{ t('librefinance', 'A connection links one bank account to a provider app through a secret reference. Credentials are never entered or shown here, and without an explicit per-connection opt-in no bank is synchronized automatically. With the opt-in, scheduled synchronization only prepares pending evidence for review. Manual CSV and OFX import stays available.') }}</p>
+      <p class="lf-muted">{{ t('librefinance', 'Creating, pausing, resuming or revoking a connection never calls the bank: no bank is contacted.') }}</p>
       <NcNoteCard v-if="connectionError" type="error" role="alert">{{ connectionError }}</NcNoteCard>
       <form v-if="canManageConnections && providerChoices.length" class="lf-dialog-form" @submit.prevent="addConnection">
         <LfSelect id="lf-connection-provider" v-model="connectionProvider" :label="t('librefinance', 'Provider')"

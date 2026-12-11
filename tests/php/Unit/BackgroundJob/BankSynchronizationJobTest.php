@@ -23,6 +23,10 @@ final class BankSynchronizationJobTest extends TestCase {
             /** @param list<int> $ids */
             public function __construct(private array $ids) {}
 
+            public function isAutoSyncEnabled(int $spaceId, int $connectionId): bool {
+                return in_array($connectionId, $this->ids, true);
+            }
+
             public function scanAutoSync(int $afterId, int $limit): array {
                 $ids = array_values(array_filter($this->ids, static fn(int $id): bool => $id > $afterId));
                 sort($ids);

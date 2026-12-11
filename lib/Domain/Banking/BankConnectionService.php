@@ -65,6 +65,17 @@ class BankConnectionService {
         if ($space === false || (bool)$space['archived']) {
             return false;
         }
+        // Same flag the manual gate reads (ModuleService::enabledInSpace): a
+        // workspace that turned the banking module off stops scheduled work
+        // too; no row means enabled. Re-enabling resumes from the checkpoint.
+        $q = $this->db->getQueryBuilder();
+        $q->select('enabled')->from('lf_module_flags')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('module_id', $q->createNamedParameter(self::MODULE)));
+        $flag = $q->executeQuery()->fetchAssociative();
+        if ($flag !== false && !(bool)$flag['enabled']) {
+            return false;
+        }
         $q = $this->db->getQueryBuilder();
         $q->select('es.review_state', 'e.status AS environment_status', 'g.state AS group_state')
             ->from('lf_environment_spaces', 'es')
@@ -263,15 +274,17 @@ class BankConnectionService {
             $status = (string)$row['status'];
             $this->event($spaceId, $connectionId, $enabled ? 'auto_sync_on' : 'auto_sync_off',
                 $status, $status, $expectedVersion + 1, $uid, $now);
+            if ($enabled && $this->jobs !== null
+                && !$this->jobs->has(\OCA\LibreFinance\BackgroundJob\BankSynchronizationJob::class, null)) {
+                // Safety net for clean installs (schema-only migrations skip
+                // postSchemaChange): registered inside the transaction so a
+                // failure rolls the enrollment back. An existing job is kept.
+                $this->jobs->add(\OCA\LibreFinance\BackgroundJob\BankSynchronizationJob::class);
+            }
             $this->db->commit();
         } catch (\Throwable $e) {
             $this->db->rollBack();
             throw $e;
-        }
-        if ($enabled && $this->jobs !== null) {
-            // Idempotent safety net (same pattern as recurring obligations): the
-            // migration registers the job; opting in guarantees it exists.
-            $this->jobs->add(\OCA\LibreFinance\BackgroundJob\BankSynchronizationJob::class);
         }
         return $this->present($this->find($spaceId, $connectionId));
     }
@@ -293,6 +306,11 @@ class BankConnectionService {
         $lifecycle = [];
         $cursor = $afterId;
         $more = false;
+        $examined = 0;
+        // Rows examined (not only returned) are bounded, so filtered scopes
+        // cannot turn one execution into an unbounded scan.
+        $budget = max(100, $limit * 10);
+        $exhausted = false;
         while (true) {
             $q = $this->db->getQueryBuilder();
             $q->select('id', 'space_id')->from('lfb_connections')
@@ -302,27 +320,44 @@ class BankConnectionService {
                 ->orderBy('id', 'ASC')->setMaxResults($limit + 1);
             $rows = $q->executeQuery()->fetchAllAssociative();
             foreach ($rows as $r) {
-                $cursor = (int)$r['id'];
+                if ($examined >= $budget) {
+                    $exhausted = true;
+                    break 2;
+                }
+                $examined++;
+                $rowId = (int)$r['id'];
                 $sid = (int)$r['space_id'];
                 // Archived or suspended scopes must not consume the page.
                 $lifecycle[$sid] ??= $this->spaceLifecycleActive($sid);
                 if (!$lifecycle[$sid]) {
+                    $cursor = $rowId;
                     continue;
                 }
                 if (count($items) >= $limit) {
                     $more = true;
                     break 2;
                 }
-                $items[] = ['spaceId' => $sid, 'connectionId' => $cursor];
+                $cursor = $rowId;
+                $items[] = ['spaceId' => $sid, 'connectionId' => $rowId];
             }
             if (count($rows) <= $limit) {
                 break;
             }
         }
-        $next = $more && $items !== [] ? $items[count($items) - 1]['connectionId'] : null;
+        // Continue after the last examined row when the budget ended the scan.
+        $next = $exhausted ? $cursor : ($more && $items !== [] ? $items[count($items) - 1]['connectionId'] : null);
         return ['items' => $items, 'nextAfterId' => $next];
     }
 
+    /** Current opt-in flag, rechecked by the scheduled catch-up before each window. */
+    public function isAutoSyncEnabled(int $spaceId, int $connectionId): bool {
+        $q = $this->db->getQueryBuilder();
+        $q->select('auto_sync')->from('lfb_connections')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('id', $q->createNamedParameter($connectionId, IQueryBuilder::PARAM_INT)));
+        $value = $q->executeQuery()->fetchOne();
+        return $value !== false && (int)$value === 1;
+    }
     /**
      * The only way a future worker may obtain a BankConnectionContext. Needs no
      * user session: the worker's own service actor is authorized by the job

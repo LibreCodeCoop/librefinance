@@ -238,7 +238,8 @@ class BankSynchronizationService {
     public function catchUp(int $afterId, int $maxConnections = self::CATCHUP_CONNECTIONS,
         int $maxWindows = self::CATCHUP_WINDOWS, string $holder = BankSyncCheckpointService::SERVICE_ACTOR): array {
         $page = $this->connections->scanAutoSync(max(0, $afterId), $maxConnections);
-        if ($page['items'] === [] && $afterId > 0) {
+        // Wrap only when the scan truly reached the end; a budget continuation is honored.
+        if ($page['items'] === [] && $page['nextAfterId'] === null && $afterId > 0) {
             $page = $this->connections->scanAutoSync(0, $maxConnections);
         }
         $out = ['nextAfterId' => (int)($page['nextAfterId'] ?? 0), 'connections' => 0, 'windows' => 0,
@@ -246,6 +247,12 @@ class BankSynchronizationService {
         foreach ($page['items'] as $item) {
             $out['connections']++;
             for ($window = 0; $window < $maxWindows; $window++) {
+                // Opt-in may be withdrawn after the scan: no new scheduled window then.
+                if (!$this->connections->isAutoSyncEnabled($item['spaceId'], $item['connectionId'])) {
+                    $out['skipped']++;
+                    $out['codes'][] = 'sync_auto_disabled';
+                    break;
+                }
                 try {
                     $result = $this->run($item['spaceId'], $item['connectionId'], $holder);
                 } catch (\Throwable $e) {

@@ -64,6 +64,7 @@ test('bank connection panel creates, pauses, resumes and revokes by reference on
         return route.fulfill({ status: 409, json: { error: 'connection_version_conflict' } })
       }
       policyRow.autoSync = data.enabled
+      policyRow.version += 1
       return route.fulfill({ json: policyRow })
     }
     posts.push({ path: url.pathname, data })
@@ -94,6 +95,7 @@ test('bank connection panel creates, pauses, resumes and revokes by reference on
   await expect(panel).toBeVisible()
   await expect(panel).toContainText('Conexões bancárias')
   await expect(panel).toContainText('nenhum banco é contatado')
+  await expect(panel).toContainText('nenhum banco é sincronizado automaticamente')
   // No field accepts a password, token or any raw credential.
   await expect(panel.locator('input[type=password], input[name*=secret i], input[name*=token i]')).toHaveCount(0)
 
@@ -125,11 +127,6 @@ test('bank connection panel creates, pauses, resumes and revokes by reference on
   await expect(row.locator('[data-sync-status="1"]')).toContainText('O banco limitou as requisições')
   await expect(page.locator('body')).not.toContainText('sync_rate_limited')
   expect(syncRuns).toEqual([{}, {}, {}])
-  // Opt-in of the scheduled catch-up is explicit (default off) and version guarded.
-  await row.getByRole('button', { name: 'Ativar sincronização automática', exact: true }).click()
-  await expect(row.getByRole('button', { name: 'Desativar sincronização automática', exact: true })).toBeVisible()
-  expect(autoSyncPosts).toEqual([{ path: expect.stringMatching(/\/connections\/1\/auto-sync$/),
-    data: { enabled: true, expectedVersion: 3 } }])
   await row.getByRole('button', { name: 'Revogar', exact: true }).click()
   await expect(row).toContainText('Revogado')
   expect(posts[3].data).toEqual({ expectedVersion: 3 })
@@ -151,6 +148,19 @@ test('bank connection panel creates, pauses, resumes and revokes by reference on
   expect(posts[4].data.providerAccountRef).toBe('123456789012')
   await expect(binding).toHaveValue('')
   await expect(page.locator('body')).not.toContainText('123456789012')
+
+  // Opt-in of the scheduled catch-up is explicit (default off) and version guarded; it is
+  // exercised on the second connection so the first journey's lifecycle versions stay intact.
+  await expect(bound.getByRole('button', { name: 'Desativar sincronização automática', exact: true })).toHaveCount(0)
+  await bound.getByRole('button', { name: 'Ativar sincronização automática', exact: true }).click()
+  await expect(bound.getByRole('button', { name: 'Desativar sincronização automática', exact: true })).toBeVisible()
+  // Disabling uses the advanced version (the opt-in bumped 1 to 2), never a stale one.
+  await bound.getByRole('button', { name: 'Desativar sincronização automática', exact: true }).click()
+  await expect(bound.getByRole('button', { name: 'Ativar sincronização automática', exact: true })).toBeVisible()
+  expect(autoSyncPosts).toEqual([
+    { path: expect.stringMatching(/\/connections\/2\/auto-sync$/), data: { enabled: true, expectedVersion: 1 } },
+    { path: expect.stringMatching(/\/connections\/2\/auto-sync$/), data: { enabled: false, expectedVersion: 2 } }
+  ])
 
   // Manual import stays available and nothing in this flow contacted a bank.
   expect(posts.every(post => post.path.includes('/connections'))).toBe(true)

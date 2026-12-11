@@ -617,6 +617,28 @@ $setArchived(false);
 $runJob();
 $t->record('a restored workspace resumes from the old checkpoint',
     $stub->calls > $archCalls && $svc->status($spId, $cid3)['windowEnd'] > $jobEnd2, 'job restored');
+// Module policy: a workspace that turned the banking module off stops scheduled work too.
+$modules = \OC::$server->get(\OCA\LibreFinance\Service\ModuleService::class);
+$modCalls = $stub->calls;
+$modEnd = $svc->status($spId, $cid3)['windowEnd'];
+$modTx = $txCount($spId);
+$modules->toggle($spId, 'librefinance_banking', false);
+$clock->offset += 2 * $day;
+$runJob();
+$qm = $db->getQueryBuilder();
+$qm->select('window_end')->from('lfb_sync_checkpoints')
+    ->where($qm->expr()->eq('space_id', $qm->createNamedParameter($spId, $ids)))
+    ->andWhere($qm->expr()->eq('connection_id', $qm->createNamedParameter($cid3, $ids)));
+$t->record('a disabled banking module is skipped: no provider call, checkpoint and transactions unchanged',
+    $stub->calls === $modCalls && (int)$qm->executeQuery()->fetchOne() === $modEnd && $txCount($spId) === $modTx
+    && !in_array($cid3, array_column($conns->scanAutoSync(0, 200)['items'], 'connectionId'), true),
+    'job module off');
+$expect('the manual trigger is still refused while the module is disabled (control)',
+    static fn() => $conns->requireSyncTrigger($spId, $cid3), 'module_disabled');
+$modules->toggle($spId, 'librefinance_banking', true);
+$runJob();
+$t->record('re-enabling the module resumes from the old checkpoint',
+    $stub->calls > $modCalls && $svc->status($spId, $cid3)['windowEnd'] > $modEnd, 'job module on');
 $stubCallsBeforeOff = $stub->calls;
 $offEnd = $svc->status($spId, $cid3)['windowEnd'];
 $off = $conns->setAutoSync($spId, $cid3, false, $resumed['version']);

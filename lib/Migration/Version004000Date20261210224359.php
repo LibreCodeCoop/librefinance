@@ -18,8 +18,9 @@ use OCP\Migration\SimpleMigrationStep;
  * Opt-in scheduled bank statement catch-up (issue #372). Adds only the
  * auto_sync flag (default 0 = disabled) and a scan index to lfb_connections;
  * no existing row is read, rewritten or backfilled, so every existing
- * connection stays disabled. The timed job is registered here, so install and
- * upgrade both enable it exactly once (IJobList::add ignores a registered job).
+ * connection stays disabled. The timed job is registered here on upgrade
+ * (IJobList::add ignores a registered job). Clean installs skip
+ * postSchemaChange(), so opting a connection in registers it as well.
  */
 final class Version004000Date20261210224359 extends SimpleMigrationStep {
     public function __construct(private IJobList $jobs) {}
