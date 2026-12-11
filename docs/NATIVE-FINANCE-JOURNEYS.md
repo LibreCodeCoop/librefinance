@@ -266,6 +266,13 @@ lists only rows that still need attention. A response for another workspace or
 an abandoned review is ignored as stale. Nothing is posted or paid, nothing is
 matched automatically and no existing link is released; the single-match
 action remains available.
+Limits: 25 pairs per batch and a date window of 0 to 30 days, shared by all
+pairs. An exact retry reports "already reconciled by this request" without a
+new claim or audit; a competing claim by another operator is never success.
+If permission is lost before the request the whole batch is refused and no row
+changes; a per-pair denial leaves that row unchanged and the others continue.
+Concurrent claims are resolved by the unique journal claim: one batch wins and
+the other row reports a competing claim.
 
 Reports distinguish posted results from projections. Mixed currencies
 and unavailable dimensions cannot be silently aggregated.
