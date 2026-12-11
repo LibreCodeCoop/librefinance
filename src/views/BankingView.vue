@@ -26,7 +26,7 @@ import StatementImportPreview from '../components/StatementImportPreview.vue'
 import { useStatementImportPreview } from '../composables/useStatementImportPreview.js'
 import ReconciliationSuggestions from '../components/ReconciliationSuggestions.vue'
 import LfDateField from '../components/LfDateField.vue'
-import { bankSyncFailureMessage, bankSyncStatus, changeBankConnection, createBankConnection, downloadDerivedOfx, financeApi, financeError,
+import { bankSyncFailureMessage, setBankConnectionAutoSync, bankSyncStatus, changeBankConnection, createBankConnection, downloadDerivedOfx, financeApi, financeError,
   listBankConnections, loadStatementBalance, runBankSync } from '../services/api.js'
 import { formatGeneralLedgerAmount } from '../generalLedger.js'
 import { formatLedgerDate } from '../date.js'
@@ -721,6 +721,19 @@ async function changeConnection(connection,action) {
   }
   finally{connectionBusy.value=false}
 }
+async function toggleAutoSync(connection) {
+  if (connectionBusy.value || !canManageConnections.value) return
+  connectionBusy.value=true
+  connectionError.value=''
+  try {
+    await setBankConnectionAutoSync(activeId.value,connection.id,!connection.autoSync,connection.version)
+    await loadConnections()
+  }catch(e){
+    connectionError.value=financeError(e)
+    await loadConnections(true)
+  }
+  finally{connectionBusy.value=false}
+}
 const syncStatuses=ref({})
 const syncFailureLabel=code=>({
   sync_lease_held:t('librefinance', 'Another synchronization is already running. Try again later.'),
@@ -1022,7 +1035,8 @@ onBeforeUnmount(() => { ++generation; ++formatPolicySequence })
     </section>
     <section v-if="showConnections" id="lf-bank-connections" class="lf-surface">
       <h2>{{ t('librefinance', 'Bank connections') }}</h2>
-      <p class="lf-muted">{{ t('librefinance', 'A connection links one bank account to a provider app through a secret reference. Credentials are never entered or shown here, and no bank is contacted or synchronized automatically. Manual CSV and OFX import stays available.') }}</p>
+      <p class="lf-muted">{{ t('librefinance', 'A connection links one bank account to a provider app through a secret reference. Credentials are never entered or shown here, and without an explicit per-connection opt-in no bank is synchronized automatically. With the opt-in, scheduled synchronization only prepares pending evidence for review. Manual CSV and OFX import stays available.') }}</p>
+      <p class="lf-muted">{{ t('librefinance', 'Creating, pausing, resuming or revoking a connection never calls the bank: no bank is contacted.') }}</p>
       <NcNoteCard v-if="connectionError" type="error" role="alert">{{ connectionError }}</NcNoteCard>
       <form v-if="canManageConnections && providerChoices.length" class="lf-dialog-form" @submit.prevent="addConnection">
         <LfSelect id="lf-connection-provider" v-model="connectionProvider" :label="t('librefinance', 'Provider')"
@@ -1062,6 +1076,9 @@ onBeforeUnmount(() => { ++generation; ++formatPolicySequence })
               <NcButton v-if="connection.status==='active'" variant="tertiary" :disabled="connectionBusy"
                 :data-sync-run="connection.id"
                 @click="synchronizeConnection(connection)">{{ syncHasMore[connection.id] ? t('librefinance', 'Continue synchronization') : t('librefinance', 'Synchronize') }}</NcButton>
+              <NcButton v-if="connection.status!=='revoked'" variant="tertiary" :disabled="connectionBusy"
+                :data-auto-sync="connection.id"
+                @click="toggleAutoSync(connection)">{{ connection.autoSync ? t('librefinance', 'Disable automatic synchronization') : t('librefinance', 'Enable automatic synchronization') }}</NcButton>
               <NcButton v-if="connection.status==='paused'" variant="tertiary" :disabled="connectionBusy"
                 @click="changeConnection(connection,'resume')">{{ t('librefinance', 'Resume') }}</NcButton>
               <NcButton v-if="connection.status!=='revoked'" variant="tertiary" :disabled="connectionBusy"

@@ -306,6 +306,7 @@ final class ImportController extends Controller {
      * @param int $spaceId Destination workspace identifier
      * @param string $bundleJson JSON object with the manifest text, the chunk texts by identifier and optional artifacts
      * @param string $sourceWorkspaceId Explicitly selected source workspace (company) identifier declared by the manifest
+     * @param int $diagnosticOffset Offset of the first diagnostic of the page (a page holds at most 2000; repeat with the offset while diagnosticsTruncated is true)
      * @return JSONResponse<Http::STATUS_OK, LibreFinanceNeutralImportReview, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 200: Coverage review, diagnostics, mapping hash and batch hashes
@@ -318,9 +319,10 @@ final class ImportController extends Controller {
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/neutral-import/review')]
-    public function neutralReview(int $spaceId, string $bundleJson, string $sourceWorkspaceId): JSONResponse {
+    public function neutralReview(int $spaceId, string $bundleJson, string $sourceWorkspaceId,
+        int $diagnosticOffset = 0): JSONResponse {
         return $this->respond(fn(): array =>
-            $this->neutral->review($spaceId, $bundleJson, $sourceWorkspaceId));
+            $this->neutral->review($spaceId, $bundleJson, $sourceWorkspaceId, $diagnosticOffset));
     }
 
     /**

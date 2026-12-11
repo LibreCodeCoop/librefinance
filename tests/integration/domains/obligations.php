@@ -450,6 +450,10 @@ $ctlPath = static fn(string $spaceBase, string $cutoff): string => $spaceBase . 
 $ts331 = '2026-03-31T00:00:00Z';
 $brlScope = static fn(array $v): array => array_values(array_filter($v['scopes'],
     static fn(array $s): bool => $s['currency'] === 'BRL'))[0] ?? [];
+$t->checkModule('control totals reject a non-midnight cutoff', $a, $reportApp, 'GET',
+    $ageBase . '/migration-control-totals?cutoff=2026-03-31T12:00:00Z', null, 422);
+$t->checkModule('control totals reject a date-only cutoff', $a, $reportApp, 'GET',
+    $ageBase . '/migration-control-totals?cutoff=2026-03-31', null, 422);
 $t->checkModule('control totals expose the unverified BRL receivable of the ageing space as a diagnostic, never zero',
     $a, $reportApp, 'GET', $ctlPath($ageBase, '2026-03-31'), null, 200,
     static function (array $v) use ($r10, $r11, $ageBase): bool {
@@ -578,6 +582,8 @@ $t->checkModule('control totals denied to a non-member', $b, $reportApp, 'GET',
 $t->check('grant B viewer on control totals space', $a, 'POST', $ctlBase . '/members', ['uid' => $b, 'role' => 'viewer'], 200);
 $t->checkModule('viewer with read capabilities reads control totals', $b, $reportApp, 'GET',
     $ctlPath($ctlBase, '2026-03-31'), null, 200);
+$t->checkModule('viewer cannot read the unshared ageing space control totals', $b, $reportApp, 'GET',
+    $ctlPath($ageBase, '2026-03-31'), null, 404);
 $t->check('revoke B on control totals space', $a, 'DELETE', $ctlBase . '/members/' . $b, null, 200);
 $t->checkModule('revoked member is denied control totals', $b, $reportApp, 'GET',
     $ctlPath($ctlBase, '2026-03-31'), null, 404);

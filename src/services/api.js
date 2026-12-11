@@ -160,6 +160,12 @@ export function changeBankConnection(spaceId, connectionId, action, expectedVers
     'POST', { expectedVersion: Number(expectedVersion) })
 }
 
+/** Opt-in (default off) of the scheduled read-only catch-up, guarded by the version last read. */
+export function setBankConnectionAutoSync(spaceId, connectionId, enabled, expectedVersion) {
+  return financeApi(bankModule, spaceId, '/connections/' + Number(connectionId) + '/auto-sync',
+    'POST', { enabled: Boolean(enabled), expectedVersion: Number(expectedVersion) })
+}
+
 /** Safe synchronization status (window, last status, failure code, counters). */
 export function bankSyncStatus(spaceId, connectionId) {
   return financeApi(bankModule, spaceId, '/connections/' + Number(connectionId) + '/sync')
@@ -254,9 +260,9 @@ export function confirmSourceBinding(spaceId, { bundleJson, sourceCompanyId, evi
  * manifest; the server validates the bundle, requires the verified source-instance
  * binding and recomputes the deterministic batches on every call. Nothing is posted.
  */
-export function neutralImportReview(spaceId, { bundleJson, sourceWorkspaceId }) {
+export function neutralImportReview(spaceId, { bundleJson, sourceWorkspaceId, diagnosticOffset = 0 }) {
   return financeApi('librefinance', spaceId, '/neutral-import/review', 'POST',
-    { bundleJson, sourceWorkspaceId })
+    { bundleJson, sourceWorkspaceId, diagnosticOffset })
 }
 
 /** Read-only plan of one batch, bound to the bundle, source workspace and mapping. */

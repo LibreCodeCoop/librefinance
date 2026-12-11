@@ -344,7 +344,11 @@ worker usa um ator de serviço próprio (ver [módulos](MODULES.md)). Em #387 o 
 de `createConnection` ganha `providerAccountRef` **opcional** (1–20 dígitos, não
 secreto, autorização do operador e não verificação de titularidade) e a resposta
 `LibreFinanceBankConnection` ganha `providerAccountBound` e `providerAccountMask`;
-o valor completo nunca é retornado. O extrator oficial regenera os artefatos.
+o valor completo nunca é retornado. A rota
+`setConnectionAutoSync` (#372, `POST .../connections/{connectionId}/auto-sync`,
+corpo `enabled` e `expectedVersion`) e o campo `autoSync` de
+`LibreFinanceBankConnection` também vêm só dos atributos e tipos do controlador;
+`native-pilot.mjs` exige o corpo da rota. O extrator oficial regenera os artefatos.
 
 Ver [MCP e IA](MCP-AI.md), [contratos HTTP](API.md) e
 [testes](TESTING.md). Uma especificação válida isoladamente não

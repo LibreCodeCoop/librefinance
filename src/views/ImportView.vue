@@ -569,6 +569,7 @@ async function neutralRun() {
   if (!neutralBundle.value.trim() || !neutralWorkspace.value || neutralBusy.value) return
   const token = ++neutralGeneration
   neutralReview.value = null
+  neutralDiagnosticOffset.value = 0
   neutralConfirmed.value = false
   neutralProgress.value = []
   neutralDone.value = false
@@ -581,6 +582,31 @@ async function neutralRun() {
     if (token !== neutralGeneration) return
     neutralReview.value = data
     neutralProgress.value = data.batches.map(batch => ({ index: batch.index, state: 'pending', offset: 0, total: batch.records }))
+  } catch (cause) {
+    if (token === neutralGeneration) neutralError.value = neutralMessage(cause)
+  } finally {
+    if (token === neutralGeneration) neutralBusy.value = false
+  }
+}
+const NEUTRAL_DIAGNOSTIC_PAGE = 2000
+const neutralDiagnosticOffset = ref(0)
+async function neutralDiagnosticsPage(offset) {
+  if (!neutralReview.value || neutralBusy.value || offset < 0) return
+  const token = neutralGeneration
+  neutralBusy.value = true
+  try {
+    const data = await neutralImportReview(activeId.value, {
+      bundleJson: neutralBundle.value, sourceWorkspaceId: neutralWorkspace.value, diagnosticOffset: offset,
+    })
+    if (token !== neutralGeneration || !neutralReview.value) return
+    // Only the diagnostics page changes; confirmation, batches and progress stay.
+    neutralReview.value = {
+      ...neutralReview.value,
+      diagnostics: data.diagnostics,
+      diagnosticTotal: data.diagnosticTotal,
+      diagnosticsTruncated: data.diagnosticsTruncated,
+    }
+    neutralDiagnosticOffset.value = offset
   } catch (cause) {
     if (token === neutralGeneration) neutralError.value = neutralMessage(cause)
   } finally {
@@ -838,9 +864,21 @@ function neutralStateLabel(state) {
             {{item.code}} · {{item.resource}}<span v-if="item.recordId"> · {{item.recordId}}</span><span v-if="item.field"> · {{item.field}}</span><span v-if="item.detail"> — {{item.detail}}</span>
           </li>
         </ul>
-        <p v-if="neutralReview.diagnosticsTruncated" class="lf-muted">
-          {{ t('librefinance', '{total} items in total; the list shows the first ones only.', { total: neutralReview.diagnosticTotal }, { escape: false, sanitize: false }) }}
+        <p v-if="neutralReview.diagnosticsTruncated || neutralDiagnosticOffset > 0" class="lf-muted" data-testid="lf-neutral-diagnostics-range">
+          {{ t('librefinance', 'Showing items {from} to {to} of {total}.', { from: neutralDiagnosticOffset + 1, to: neutralDiagnosticOffset + neutralReview.diagnostics.length, total: neutralReview.diagnosticTotal }, { escape: false, sanitize: false }) }}
         </p>
+        <div v-if="neutralReview.diagnosticsTruncated || neutralDiagnosticOffset > 0" class="lf-form-actions">
+          <NcButton data-testid="lf-neutral-diagnostics-prev"
+            :disabled="neutralBusy || neutralDiagnosticOffset === 0"
+            @click="neutralDiagnosticsPage(Math.max(0, neutralDiagnosticOffset - NEUTRAL_DIAGNOSTIC_PAGE))">
+            {{ t('librefinance', 'Previous items') }}
+          </NcButton>
+          <NcButton data-testid="lf-neutral-diagnostics-next"
+            :disabled="neutralBusy || !neutralReview.diagnosticsTruncated"
+            @click="neutralDiagnosticsPage(neutralDiagnosticOffset + NEUTRAL_DIAGNOSTIC_PAGE)">
+            {{ t('librefinance', 'Next items') }}
+          </NcButton>
+        </div>
         <h3>{{ t('librefinance', 'Batches') }}</h3>
         <ol data-testid="lf-neutral-batches">
           <li v-for="row in neutralProgress" :key="row.index" :data-state="row.state">

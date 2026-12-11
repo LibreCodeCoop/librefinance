@@ -251,6 +251,21 @@ if (getenv('LF_UPGRADE_PHASE') === 'after') {
     $count = $qb->selectAlias($qb->func()->count('*'), 'count')->from('lfb_connections')
         ->where($qb->expr()->isNotNull('provider_account_ref'))->executeQuery()->fetchOne();
     if ((int)$count !== 0) throw new RuntimeException('Upgrade invented a provider account binding');
+    // Scheduled catch-up (#372): auto_sync exists with its scan index, no connection is opted
+    // in by the upgrade, and the timed job is registered.
+    $connSchema = $db->createSchema();
+    $connTable = $connSchema->getTable((string)\OC::$server->get(\OCP\IConfig::class)->getSystemValueString('dbtableprefix', 'oc_') . 'lfb_connections');
+    if (!$connTable->hasColumn('auto_sync') || !$connTable->hasIndex('lfbc_auto_scan')) {
+        throw new RuntimeException('Missing bank auto_sync column or scan index');
+    }
+    $qb = $db->getQueryBuilder();
+    $count = $qb->selectAlias($qb->func()->count('*'), 'count')->from('lfb_connections')
+        ->where($qb->expr()->neq('auto_sync', $qb->createNamedParameter(0, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+        ->executeQuery()->fetchOne();
+    if ((int)$count !== 0) throw new RuntimeException('Upgrade opted a connection into automatic sync');
+    if (!\OC::$server->get(\OCP\BackgroundJob\IJobList::class)->has(\OCA\LibreFinance\BackgroundJob\BankSynchronizationJob::class, null)) {
+        throw new RuntimeException('BankSynchronizationJob is not registered');
+    }
     // Synchronization checkpoints (#352) are additive: both tables exist and the upgrade never
     // infers a checkpoint, lease or sync history from historical bank rows or connections.
     foreach (['lfb_sync_checkpoints', 'lfb_sync_history'] as $table) {
@@ -329,6 +344,33 @@ if (getenv('LF_UPGRADE_PHASE') === 'after') {
     if (!in_array(['posting_id', 'value_id'], $uniqueColumns, true)) {
         throw new RuntimeException('Missing unique allocation key per posting and value');
     }
+    // Idempotent invoice allocation (#378): nullable key/hash columns and the workspace-scoped
+    // unique index exist on every supported database; no historical allocation was backfilled.
+    $invoiceAllocationTable = (string)\OC::$server->get(\OCP\IConfig::class)
+        ->getSystemValueString('dbtableprefix', 'oc_') . 'lfi_allocations';
+    if (!$allocationSchema->hasTable($invoiceAllocationTable)) throw new RuntimeException('Missing invoice allocation table');
+    $invoiceAllocations = $allocationSchema->getTable($invoiceAllocationTable);
+    foreach (['operation_key', 'request_hash'] as $column) {
+        if (!$invoiceAllocations->hasColumn($column)) throw new RuntimeException('Missing invoice allocation column: ' . $column);
+        if ($invoiceAllocations->getColumn($column)->getNotnull()) {
+            throw new RuntimeException('Invoice allocation column must be nullable: ' . $column);
+        }
+    }
+    $invoiceUnique = [];
+    foreach ($invoiceAllocations->getIndexes() as $index) {
+        if ($index->isUnique() && !$index->isPrimary()) $invoiceUnique[] = $index->getColumns();
+    }
+    if (!in_array(['space_id', 'operation_key'], $invoiceUnique, true)) {
+        throw new RuntimeException('Missing workspace-scoped unique invoice allocation operation key');
+    }
+    $qb = $db->getQueryBuilder();
+    $backfilled = (int)$qb->selectAlias($qb->func()->count('*'), 'count')->from('lfi_allocations')
+        ->where($qb->expr()->orX($qb->expr()->isNotNull('operation_key'), $qb->expr()->isNotNull('request_hash')))
+        ->executeQuery()->fetchOne();
+    if ($backfilled !== 0) throw new RuntimeException('Upgrade backfilled historical allocation keys or hashes');
+    $qb = $db->getQueryBuilder();
+    $historicalAllocations = (int)$qb->selectAlias($qb->func()->count('*'), 'count')->from('lfi_allocations')->executeQuery()->fetchOne();
+    if ($historicalAllocations < 1) throw new RuntimeException('Historical invoice allocations were not preserved');
     // Existing categorized and unallocated postings keep their journals and amounts (compared above
     // against the legacy snapshot); the upgrade must not have touched the journal category column.
     $qb = $db->getQueryBuilder();

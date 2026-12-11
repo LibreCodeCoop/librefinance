@@ -30,8 +30,20 @@ test('interrupted invoice allocation response is retried without duplicating the
   await request('POST', '/journals', 201, { debitId: chart['1000'], creditId: chart['4000'],
     amountMinor: 10000, date: '2026-11-20', memo: 'Synthetic retry deposit', externalKey: 'retry:deposit' })
 
+  // Second synthetic document to prove that editing the request starts a new attempt.
+  const second = await request('POST', '/invoices', 201, { number: 'RETRY-B', kind: 'invoice',
+    contactId: contact.id, issueOn: '2026-11-20', dueOn: '2026-12-20', country: 'BR',
+    lines: [{ description: 'Synthetic service', quantity: 1, unitPriceMinor: 10000 }] })
+  await request('POST', '/invoices/' + second.id + '/issue', 200, {})
+  await request('POST', '/journals', 201, { debitId: chart['1000'], creditId: chart['4000'],
+    amountMinor: 10000, date: '2026-11-20', memo: 'Synthetic edit deposit', externalKey: 'retry:deposit-b' })
+  await request('POST', '/journals', 201, { debitId: chart['1000'], creditId: chart['4000'],
+    amountMinor: 6000, date: '2026-11-20', memo: 'Synthetic edited deposit', externalKey: 'retry:deposit-c' })
+
   const keys = []
+  const keysB = []
   let interrupted = false
+  let interruptedB = false
   await page.route('**/invoices/' + invoice.id + '/allocations', async route => {
     keys.push(route.request().postDataJSON().operationKey)
     if (!interrupted) {
@@ -43,24 +55,40 @@ test('interrupted invoice allocation response is retried without duplicating the
     }
     await route.continue()
   })
+  await page.route('**/invoices/' + second.id + '/allocations', async route => {
+    keysB.push(route.request().postDataJSON().operationKey)
+    if (!interruptedB) {
+      interruptedB = true
+      await route.fetch()
+      await route.abort('connectionreset')
+      return
+    }
+    await route.continue()
+  })
 
-  await page.reload()
-  await goToView(page, 'Faturas')
-  await page.getByRole('row').filter({ hasText: 'RETRY-A' }).getByRole('button', { name: 'Detalhes' }).click()
-  const detail = page.getByRole('dialog', { name: 'Detalhes da fatura' })
-  await detail.getByRole('button', { name: 'Vincular movimentação já registrada' }).click()
-  const pick = async (label) => {
-    await detail.getByRole('combobox', { name: label }).click()
-    await page.getByRole('option').first().click()
+  const openAllocation = async (number) => {
+    await page.reload()
+    await goToView(page, 'Faturas')
+    await page.getByRole('row').filter({ hasText: number }).getByRole('button', { name: 'Detalhes' }).click()
+    const dialog = page.getByRole('dialog', { name: 'Detalhes da fatura' })
+    await dialog.getByRole('button', { name: 'Vincular movimentação já registrada' }).click()
+    return dialog
   }
-  await pick('Conta financeira')
+  const pick = async (dialog, label, index = 0) => {
+    await dialog.getByRole('combobox', { name: label }).click()
+    await page.getByRole('option').nth(index).click()
+  }
+
+  const detail = await openAllocation('RETRY-A')
+  await pick(detail, 'Conta financeira')
   await detail.getByRole('textbox', { name: 'Valor movimentado' }).fill('100,00')
-  await pick('Lançamento contabilizado')
+  await pick(detail, 'Lançamento contabilizado')
 
   const submit = detail.getByRole('button', { name: 'Associar sem duplicar movimento' })
   await submit.click()
   await expect(detail.getByRole('alert').or(page.getByRole('alert')).first()).toBeVisible()
   await expect.poll(() => keys.length).toBe(1)
+  // The pending key survives the network failure: the unchanged retry reuses it.
   await submit.click()
   await expect.poll(() => keys.length).toBe(2)
   expect(keys[1]).toBe(keys[0])
@@ -70,8 +98,24 @@ test('interrupted invoice allocation response is retried without duplicating the
   expect(saved.allocations).toHaveLength(1)
   expect(saved.invoice.paid_minor).toBe(10000)
   expect(saved.invoice.status).toBe('paid')
+
+  // Editing the request after an ambiguous failure starts a new attempt (new key).
+  const edited = await openAllocation('RETRY-B')
+  await pick(edited, 'Conta financeira')
+  await edited.getByRole('textbox', { name: 'Valor movimentado' }).fill('100,00')
+  await pick(edited, 'Lançamento contabilizado')
+  const submitB = edited.getByRole('button', { name: 'Associar sem duplicar movimento' })
+  await submitB.click()
+  await expect.poll(() => keysB.length).toBe(1)
+  await edited.getByRole('textbox', { name: 'Valor movimentado' }).fill('60,00')
+  await pick(edited, 'Lançamento contabilizado')
+  await submitB.click()
+  await expect.poll(() => keysB.length).toBe(2)
+  expect(keysB[1]).not.toBe(keysB[0])
+  expect(keysB[1]).toMatch(/^alloc:[A-Za-z0-9-]{12,}$/)
+
   // Evidence is redacted: only the shape of the key is recorded, never its value.
   console.log('allocation retry evidence', JSON.stringify({ attempts: keys.length,
-    sameKey: keys[0] === keys[1], key: '[redacted]', allocations: saved.allocations.length,
-    status: saved.invoice.status }))
+    sameKey: keys[0] === keys[1], editedStartsNewKey: keysB[0] !== keysB[1], key: '[redacted]',
+    allocations: saved.allocations.length, status: saved.invoice.status }))
 })

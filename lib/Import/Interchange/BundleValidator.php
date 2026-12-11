@@ -252,12 +252,15 @@ final class BundleValidator {
                 }
                 // Full content only for records of hash-verified chunks: records of
                 // missing chunks are never present here, so they cannot be trusted by accident.
-                $verifiedFull[$key] = [
-                    'createdAt' => $record->createdAt, 'updatedAt' => $record->updatedAt,
-                    'money' => json_decode($this->encode($record->money), true, 32, JSON_THROW_ON_ERROR | JSON_BIGINT_AS_STRING),
-                    'references' => json_decode($this->encode($record->references), true, 32, JSON_THROW_ON_ERROR | JSON_BIGINT_AS_STRING),
-                    'fields' => json_decode($this->encode($record->fields), true, 32, JSON_THROW_ON_ERROR | JSON_BIGINT_AS_STRING),
-                ];
+                if ($withVerified) {
+                    $verifiedFull[$key] = [
+                        'createdAt' => $record->createdAt, 'updatedAt' => $record->updatedAt,
+                        'artifactIds' => array_map(static fn($artifact): string => (string)$artifact->id, $record->artifacts),
+                        'money' => json_decode($this->encode($record->money), true, 32, JSON_THROW_ON_ERROR | JSON_BIGINT_AS_STRING),
+                        'references' => json_decode($this->encode($record->references), true, 32, JSON_THROW_ON_ERROR | JSON_BIGINT_AS_STRING),
+                        'fields' => json_decode($this->encode($record->fields), true, 32, JSON_THROW_ON_ERROR | JSON_BIGINT_AS_STRING),
+                    ];
+                }
                 if (count($relations) > 40000) $this->fail('interchange_bundle_limit');
             }
             $verifiedChunks[] = ['id' => $desc->id, 'sha256' => $desc->sha256];
@@ -297,10 +300,12 @@ final class BundleValidator {
         unset($item);
         ksort($index, SORT_STRING);
         $verifiedRecords = [];
-        foreach ($verifiedFull as $key => $full) {
-            $verifiedRecords[$key] = $index[$key] + $full;
+        if ($withVerified) {
+            foreach ($verifiedFull as $key => $full) {
+                $verifiedRecords[$key] = $index[$key] + $full;
+            }
+            ksort($verifiedRecords, SORT_STRING);
         }
-        ksort($verifiedRecords, SORT_STRING);
         $sourceIdentity = ['system' => $source->system, 'instanceId' => $source->instanceId];
         $conflicts = 0;
         $unchanged = 0;

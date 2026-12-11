@@ -3905,9 +3905,9 @@ $nbBundle = static function (int $per, string $vendorName = 'Synthetic vendor') 
                 'due_on' => '2026-02-05', 'status' => 'open', 'country' => 'BR'])],
         'bill_lines' => [
             $hrRecord('line-1', 'commercial_document', [$money('unit_price', '10000'), $money('discount', '0')],
-                [$ref('bills', 'bill-1', 'bill', 'parent')], ['description' => 'Synthetic line 1', 'quantity' => 1]),
+                [$ref('bills', 'bill-1', 'bill', 'parent')], ['description' => 'Synthetic line 1', 'quantity' => 1, 'tax_evidence' => 'none']),
             $hrRecord('line-2', 'commercial_document', [$money('unit_price', '20000'), $money('discount', '0')],
-                [$ref('bills', 'bill-1', 'bill', 'parent')], ['description' => 'Synthetic line 2', 'quantity' => 1]),
+                [$ref('bills', 'bill-1', 'bill', 'parent')], ['description' => 'Synthetic line 2', 'quantity' => 1, 'tax_evidence' => 'none']),
         ],
     ];
     $resources = [];

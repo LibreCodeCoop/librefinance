@@ -470,7 +470,9 @@ label of the inclusive `effectiveOn` date (no timestamp conversion); an
 incompatible cutoff is rejected, not adjusted. Unavailable totals, unknown
 precision or incompatible currencies omit the control, so the comparison is
 unverified, never zero. Matching destination totals alone do not prove source
-coverage or accounting equivalence.
+coverage or accounting equivalence. Verified outcomes: 403 (reports module
+disabled for a member), 404 (non-member), 409 (stale continuation), 422
+(invalid date, incompatible cutoff, malformed continuation), 429 (budget).
 
 This helper does not compute the source or destination totals, authenticate
 provenance, map accounts, import records or establish migration readiness.
@@ -698,10 +700,12 @@ record and is returned as its own diagnostic. Absent money is never zero.
 | --- | --- | --- | --- |
 | contacts | `name`, `kind` (customer, vendor, both); optional `email`, `tax_id` | none | none |
 | categories | `code`, `name`, `kind` (income, expense); optional `account_code` | none | optional `reference` role `parent_category` (resource categories) |
-| accounts | `code`, `name`, `kind` (bank, cash), `enabled` (bool), `balance_as_of` (YYYY-MM-DD); optional `bank_name`, `number` | `opening_balance`, `current_balance` (signed), scale must equal the currency scale | none |
-| items | `sku`, `name`, `kind` (product, service), `enabled` (bool); optional `description`, `unit_code`, `unit_label` | `unit_price`; optional `sale_price`, `purchase_price` | none |
+| accounts (layout records carry `enabled` as an optional explicit boolean `fields.enabled`; an explicit `false` is preserved and an absent value is withheld as `unqualified_field` `enabled`, never derived from the lifecycle state) | `code`, `name`, `kind` (bank, cash), `enabled` (bool), `balance_as_of` (YYYY-MM-DD); optional `bank_name`, `number` | `opening_balance`, `current_balance` (signed), scale must equal the currency scale | none |
+| items (layout records carry `enabled` the same way: optional explicit `fields.enabled`, `false` preserved, absence withheld) | `sku`, `name`, `kind` (product, service), `enabled` (bool); optional `description`, `unit_code`, `unit_label` | `unit_price`; optional `sale_price`, `purchase_price` | none |
 | bills | `number`, `issue_on`, `due_on` (YYYY-MM-DD), `status`, `country`; optional `region`, `reference` | `total`; optional `subtotal`, `tax`, `paid` | `reference` role `contact` (resource contacts) = supplier |
-| bill_lines | `description`, `quantity`; at most 20 per bill | `unit_price`, `discount` (an explicit zero is valid, an absent discount withholds the line; same currency and scale as the bill) | exactly one `parent` role `bill` (resource bills); a `tax_rule` reference or `tax_evidence` `rules` withholds the line and its bill (tax cannot be carried) |
+| bill_lines | `description`, `quantity`, `tax_evidence` explicitly `none`; at most 20 per bill | `unit_price`, `discount` (an explicit zero is valid, an absent discount withholds the line; same currency and scale as the bill) | exactly one `parent` role `bill` (resource bills); a `tax_rule` reference or `tax_evidence` `rules` withholds the line and its bill (tax cannot be carried); an absent or unrecognized `tax_evidence` withholds it too (tax is never inferred as zero) |
+
+A record of kind `source_only` is preserved in the bundle but never mapped: it is reported as `record_kind_unsupported` and absent from every batch.
 
 Records that declare `fields.layout` are consumed only through the qualified output of
 `NeutralRecordLayoutValidator` (an unqualified record is withheld with one

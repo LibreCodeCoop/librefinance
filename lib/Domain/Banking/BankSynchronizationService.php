@@ -34,15 +34,18 @@ use OCP\AppFramework\Utility\ITimeFactory;
  * checkpoint, staged pending evidence is kept, and the next run resumes from
  * the durable checkpoint (an expired lease or restart needs no recovery step).
  * Only a failure code and counters are stored, never a provider message,
- * payload or credential. Scheduling is out of scope: a run is explicit.
+ * payload or credential. A run is explicit (manual) or triggered by the opt-in
+ * BankSynchronizationJob (#372), which only calls run() as the service actor.
  */
-final class BankSynchronizationService {
+class BankSynchronizationService {
     public const DAY = 86400;
     public const MAX_WINDOW_DAYS = 31;
     public const DEFAULT_HISTORY_DAYS = 90;
     public const MAX_HISTORY_DAYS = 366;
     public const MAX_ENTRIES = ProviderStatementIngestionService::MAX_ENTRIES;
     public const LEASE_TTL = 300;
+    public const CATCHUP_CONNECTIONS = 10;
+    public const CATCHUP_WINDOWS = 3;
 
     /** Failures of the ingestion that mean the evidence conflicts with stored evidence. */
     private const CONFLICT_CODES = ['bank_import_conflict', 'provider_batch_conflict',
@@ -218,6 +221,59 @@ final class BankSynchronizationService {
                 // expires on its own and must not replace the run outcome.
             }
         }
+    }
+
+    /**
+     * One bounded scheduled catch-up pass (#372), session-free. Scans at most
+     * $maxConnections opted-in active connections after the keyset cursor
+     * (wrapping to the start once the end is reached, so every eligible
+     * connection is eventually reached) and runs at most $maxWindows windows
+     * each through run(), so eligibility, lease, fence, checkpoint and pending
+     * staging are unchanged. A failure or lease contention is isolated to its
+     * connection and never advances its checkpoint. Only codes and counters are
+     * returned.
+     *
+     * @return array{nextAfterId:int,connections:int,windows:int,created:int,failed:int,skipped:int,codes:list<string>}
+     */
+    public function catchUp(int $afterId, int $maxConnections = self::CATCHUP_CONNECTIONS,
+        int $maxWindows = self::CATCHUP_WINDOWS, string $holder = BankSyncCheckpointService::SERVICE_ACTOR): array {
+        $page = $this->connections->scanAutoSync(max(0, $afterId), $maxConnections);
+        // Wrap only when the scan truly reached the end; a budget continuation is honored.
+        if ($page['items'] === [] && $page['nextAfterId'] === null && $afterId > 0) {
+            $page = $this->connections->scanAutoSync(0, $maxConnections);
+        }
+        $out = ['nextAfterId' => (int)($page['nextAfterId'] ?? 0), 'connections' => 0, 'windows' => 0,
+            'created' => 0, 'failed' => 0, 'skipped' => 0, 'codes' => []];
+        foreach ($page['items'] as $item) {
+            $out['connections']++;
+            for ($window = 0; $window < $maxWindows; $window++) {
+                // Opt-in may be withdrawn after the scan: no new scheduled window then.
+                if (!$this->connections->isAutoSyncEnabled($item['spaceId'], $item['connectionId'])) {
+                    $out['skipped']++;
+                    $out['codes'][] = 'sync_auto_disabled';
+                    break;
+                }
+                try {
+                    // Unattended-only lifecycle gate; manual run() is unaffected.
+                    $this->connections->requireScheduledExecutionContext($item['spaceId'], $item['connectionId']);
+                    $result = $this->run($item['spaceId'], $item['connectionId'], $holder);
+                } catch (\Throwable $e) {
+                    $code = $e instanceof DomainException ? self::failureCode($e) : 'sync_failed';
+                    $out['codes'][] = $code;
+                    $out[$code === 'sync_lease_held' || $code === 'sync_connection_inactive'
+                        ? 'skipped' : 'failed']++;
+                    break;
+                }
+                if ($result['status'] === 'completed') {
+                    $out['windows']++;
+                    $out['created'] += $result['created'];
+                }
+                if ($result['status'] !== 'completed' || !$result['hasMore']) {
+                    break;
+                }
+            }
+        }
+        return $out;
     }
 
     /**

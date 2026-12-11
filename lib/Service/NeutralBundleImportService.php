@@ -69,7 +69,9 @@ final class NeutralBundleImportService {
      *
      * @return array<string,mixed>
      */
-    public function review(int $spaceId, string $bundleJson, string $sourceWorkspaceId): array {
+    public function review(int $spaceId, string $bundleJson, string $sourceWorkspaceId,
+        int $diagnosticOffset = 0): array {
+        $diagnosticOffset = max(0, $diagnosticOffset);
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'imports.read');
         $m = $this->mapping($spaceId, $bundleJson, $sourceWorkspaceId);
         $diagnostics = $m['diagnostics'];
@@ -85,8 +87,8 @@ final class NeutralBundleImportService {
             'records' => $m['records'],
             'controls' => $m['controls'],
             'diagnosticTotal' => count($diagnostics),
-            'diagnosticsTruncated' => count($diagnostics) > self::MAX_DIAGNOSTICS,
-            'diagnostics' => array_slice($diagnostics, 0, self::MAX_DIAGNOSTICS),
+            'diagnosticsTruncated' => count($diagnostics) > $diagnosticOffset + self::MAX_DIAGNOSTICS,
+            'diagnostics' => array_slice($diagnostics, $diagnosticOffset, self::MAX_DIAGNOSTICS),
             'batches' => array_map(static fn(array $b, int $i): array => [
                 'index' => $i, 'sha256' => $b['sha256'], 'records' => $b['records'],
                 'bytes' => $b['bytes'], 'counts' => $b['counts'],
@@ -362,12 +364,7 @@ final class NeutralBundleImportService {
                     $observed[$kinds[$name] ?? $name] = $value;
                 }
             }
-            foreach ($record['fields'] as $name => $value) {
-                if ($value !== null && !in_array($name, ['layout', 'observed', 'unmapped'], true)
-                    && !array_key_exists($kinds[$name] ?? $name, $observed) && !array_key_exists($name, $values)) {
-                    $observed[$name] = $value;
-                }
-            }
+            // Only qualified layout values are mapped: raw top-level fields are never copied.
             $record['fields']['observed'] = $observed;
             $record['money'] = $values['money'] ?? [];
             foreach ($record['references'] as $i => $ref) {
@@ -521,34 +518,46 @@ final class NeutralBundleImportService {
      * @return list<array<string,mixed>>
      */
     private function orderCategories(array $rows, array &$diag): array {
-        do {
-            $changed = false;
-            foreach ($rows as $id => $row) {
-                if ($row['parentSourceId'] !== null && !isset($rows[$row['parentSourceId']])) {
-                    unset($rows[$id]);
-                    $diag[] = self::diagnostic('unresolved_reference', 'categories', (string)$id,
-                        'parent_category', 'target_unavailable_or_withheld');
-                    $changed = true;
-                }
+        $children = [];
+        $queue = [];
+        foreach ($rows as $id => $row) {
+            $parent = $row['parentSourceId'];
+            if ($parent === null) {
+                continue;
             }
-        } while ($changed);
+            if (!isset($rows[$parent])) {
+                $queue[] = $id;
+            } else {
+                $children[$parent][] = $id;
+            }
+        }
+        // Withhold rows with a missing parent and cascade to their descendants (linear).
+        for ($i = 0; $i < count($queue); $i++) {
+            $id = $queue[$i];
+            unset($rows[$id]);
+            $diag[] = self::diagnostic('unresolved_reference', 'categories', (string)$id,
+                'parent_category', 'target_unavailable_or_withheld');
+            foreach ($children[$id] ?? [] as $child) {
+                $queue[] = $child;
+            }
+        }
         $depth = [];
-        do {
-            $progress = false;
-            foreach ($rows as $id => $row) {
-                if (isset($depth[$id])) {
-                    continue;
-                }
-                if ($row['parentSourceId'] === null) {
-                    $depth[$id] = 0;
-                } elseif (isset($depth[$row['parentSourceId']])) {
-                    $depth[$id] = $depth[$row['parentSourceId']] + 1;
-                } else {
-                    continue;
-                }
-                $progress = true;
+        $queue = [];
+        foreach ($rows as $id => $row) {
+            if ($row['parentSourceId'] === null) {
+                $depth[$id] = 0;
+                $queue[] = $id;
             }
-        } while ($progress);
+        }
+        for ($i = 0; $i < count($queue); $i++) {
+            $id = $queue[$i];
+            foreach ($children[$id] ?? [] as $child) {
+                if (isset($rows[$child]) && !isset($depth[$child])) {
+                    $depth[$child] = $depth[$id] + 1;
+                    $queue[] = $child;
+                }
+            }
+        }
         foreach ($rows as $id => $row) {
             if (!isset($depth[$id])) {
                 unset($rows[$id]);
@@ -799,7 +808,8 @@ final class NeutralBundleImportService {
         $quantity = $o['quantity'] ?? null;
         if (is_int($quantity) && $quantity > 0 && $quantity <= 1000000000) {
             $quantity = (int)$quantity;
-        } elseif (is_string($quantity) && preg_match('/^[1-9][0-9]{0,8}$/D', $quantity) === 1) {
+        } elseif (is_string($quantity) && preg_match('/^[1-9][0-9]{0,9}$/D', $quantity) === 1
+            && (int)$quantity <= 1000000000) {
             $quantity = (int)$quantity;
         } elseif (is_string($quantity) && preg_match('/^([1-9][0-9]{0,9})\.0{1,8}$/D', $quantity, $qm) === 1
             && (int)$qm[1] <= 1000000000) {
@@ -837,6 +847,10 @@ final class NeutralBundleImportService {
         if (($o['tax_evidence'] ?? null) === 'rules') {
             $ok = false;
             $d('tax_rule_not_carried', 'tax_evidence', null);
+        } elseif (($o['tax_evidence'] ?? null) !== 'none') {
+            // Absent or unrecognized tax evidence is never an inferred zero tax.
+            $ok = false;
+            $d('unqualified_field', 'tax_evidence', 'explicit_tax_evidence_required');
         }
         self::leftovers($line, 'bill_lines', $d);
         if (!$ok || $money === null || $description === null || $unit === null) {
@@ -1152,6 +1166,10 @@ final class NeutralBundleImportService {
             // Already reported once per reason by the layout qualification.
             return false;
         }
+        if (($record['kind'] ?? null) === 'source_only') {
+            $d('record_kind_unsupported', 'kind', 'source_only');
+            return false;
+        }
         if ($record['state'] !== 'active') {
             $d('record_state_unsupported', 'state', (string)$record['state']);
             return false;
@@ -1166,6 +1184,10 @@ final class NeutralBundleImportService {
 
     /** @param array<string,mixed> $record */
     private static function leftovers(array $record, string $resource, callable $d): void {
+        // Attachments are verified by the bundle but never migrated: one diagnostic each, ID only.
+        foreach ($record['artifactIds'] ?? [] as $artifactId) {
+            $d('artifact_not_carried', 'artifacts', (string)$artifactId);
+        }
         foreach (array_keys(self::observed($record)) as $name) {
             if (!in_array((string)$name, self::KNOWN[$resource], true)) {
                 $d('unmapped_field', (string)$name, 'observed');
@@ -1175,6 +1197,12 @@ final class NeutralBundleImportService {
         if (is_array($unmapped)) {
             foreach (array_keys($unmapped) as $name) {
                 $d('unmapped_field', (string)$name, 'unmapped');
+            }
+        }
+        if (in_array($resource, ['contacts', 'categories'], true)) {
+            // No money role is mapped for these resources; money() is not called.
+            foreach ($record['money'] ?? [] as $m) {
+                $d('unmapped_money', (string)($m['role'] ?? ''), null);
             }
         }
         if (in_array($resource, ['accounts', 'contacts', 'items'], true)) {

@@ -154,7 +154,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       [method.toUpperCase() + ' ' + path.replace(/^\/index\.php/, ''), item[method]]))
     .filter(([key]) => bankKeys.has(key)))
   const keyOf = route => route.request + ' ' + route.path
-  assert.equal(routes.length, 45) // includes migration control totals (#371), bank connections (#332), sync status and trigger (#361), import-sources list and preview (#331), historical relationships (#360), source bindings (#368), ledger controls (#377) and neutral-bundle import review, plan and apply (#369)
+  assert.equal(routes.length, 46) // includes migration control totals (#371), bank connections (#332), auto-sync opt-in (#372), sync status and trigger (#361), import-sources list and preview (#331), historical relationships (#360), source bindings (#368), ledger controls (#377) and neutral-bundle import review, plan and apply (#369)
   assert.deepEqual([...operations.keys()].sort(), routes.map(keyOf).sort())
   {
     const key = exportRoute.request + ' ' + exportRoute.path
@@ -185,7 +185,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       [['spaceId', true], ['connectionId', true], ['afterEventId', false]], null],
     'librefinance.banking.createconnection': ['201', ['401', '403', '404', '409', '422'],
       ['id', 'spaceId', 'bankAccountId', 'providerId', 'appId', 'currency', 'credentialReference',
-        'providerAccountBound', 'providerAccountMask', 'status', 'version',
+        'providerAccountBound', 'providerAccountMask', 'status', 'autoSync', 'version',
         'createdBy', 'updatedBy', 'createdAt', 'updatedAt'],
       [['spaceId', true]], [['bankAccountId', true], ['providerId', true], ['currency', true], ['credentialReference', true],
         ['providerAccountRef', false]]],
@@ -195,6 +195,10 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       [['spaceId', true], ['connectionId', true]], [['expectedVersion', true]]],
     'librefinance.banking.revokeconnection': ['200', ['401', '403', '404', '409', '422'], ['id', 'status', 'version'],
       [['spaceId', true], ['connectionId', true]], [['expectedVersion', true]]],
+    // Scheduled catch-up opt-in (#372): version guarded, never changes the lifecycle status.
+    'librefinance.banking.setconnectionautosync': ['200', ['401', '403', '404', '409', '422'],
+      ['id', 'status', 'autoSync', 'version'],
+      [['spaceId', true], ['connectionId', true]], [['enabled', true], ['expectedVersion', true]]],
     // Bounded synchronization (#361): safe status and an explicit read-only trigger.
     'librefinance.banking.syncstatus': ['200', ['401', '403', '404', '422'],
       ['connectionId', 'windowStart', 'windowEnd', 'revision', 'fence', 'leased', 'leaseExpiresAt', 'lastStatus',
@@ -314,7 +318,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     'librefinance.import.neutralreview': ['200', ['401', '403', '404', '409', '422'],
       ['format', 'source', 'destination', 'manifestSha256', 'bundleStatus', 'mappingHash', 'coverage',
         'records', 'controls', 'diagnosticTotal', 'diagnosticsTruncated', 'diagnostics', 'batches', 'writes'],
-      [['spaceId', true]], [['bundleJson', true], ['sourceWorkspaceId', true]]],
+      [['spaceId', true]], [['bundleJson', true], ['sourceWorkspaceId', true], ['diagnosticOffset', false]]],
     'librefinance.import.neutralplan': ['200', ['401', '403', '404', '409', '422'],
       ['batchIndex', 'batchCount', 'batchSha256', 'mappingHash', 'binding', 'plan'],
       [['spaceId', true]], [['bundleJson', true], ['sourceWorkspaceId', true], ['batchIndex', true],
@@ -603,6 +607,11 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     for (const forbidden of ['password', 'secret', 'token', 'credentials']) {
       assert.equal(props[forbidden], undefined, 'connection create accepts raw ' + forbidden)
     }
+    const auto = ops.get('POST ' + base + 'connections/{connectionId}/auto-sync')
+    assert(auto, 'connection auto-sync route')
+    const autoBody = auto.requestBody.content['application/json'].schema
+    assert(autoBody.properties.enabled && autoBody.required.includes('enabled')
+      && autoBody.required.includes('expectedVersion'), 'connection auto-sync lacks enabled or expectedVersion')
   }
   assertConnections(operations)
   const staleConnections = new Map(operations)
@@ -1900,6 +1909,26 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   }
   assert.equal(schemaOf(base + 'obligations/{obligationId}').properties.obligation.properties.amount_minor.type, 'integer')
   assert.equal(schemaOf(post + 'invoices/{invoiceId}/allocations', '201').properties.paidMinor.type, 'integer')
+  // Idempotent allocation retry (#378). A spec generated before the optional
+  // key and replay flag existed must fail with an explicit stale-spec message.
+  {
+    const allocate = operations.get(post + 'invoices/{invoiceId}/allocations')
+    assert(allocate, 'stale OpenAPI spec: invoices/{invoiceId}/allocations is missing; regenerate it with the official nextcloud/openapi-extractor')
+    const requestBody = allocate.requestBody.content['application/json'].schema
+    assert(requestBody.properties?.operationKey,
+      'stale OpenAPI spec: allocation request lacks operationKey; regenerate it with the official nextcloud/openapi-extractor')
+    assert(!(requestBody.required ?? []).includes('operationKey'), 'allocation operationKey stays optional for existing clients')
+    assert.equal(requestBody.properties.operationKey.type, 'string')
+    for (const code of ['200', '201']) {
+      assert(allocate.responses[code],
+        'stale OpenAPI spec: allocation does not document ' + code + '; regenerate it with the official nextcloud/openapi-extractor')
+      const body = allocate.responses[code].content['application/json'].schema
+      assert(body.properties?.replayed && body.required.includes('replayed'),
+        'stale OpenAPI spec: allocation response ' + code + ' lacks replayed; regenerate it with the official nextcloud/openapi-extractor')
+      assert.equal(body.properties.replayed.type, 'boolean')
+    }
+    assert(allocate.responses['409'], 'allocation documents 409 (idempotency_conflict)')
+  }
   assert.equal(schemaOf(post + 'invoices/{invoiceId}/issue').properties.isFiscalDocument.type, 'boolean')
   // Commercial cancellation contract. A spec generated before the typed route
   // existed must fail here with an explicit stale-spec message, never pass.
