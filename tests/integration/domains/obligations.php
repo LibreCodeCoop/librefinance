@@ -582,6 +582,8 @@ $t->checkModule('control totals denied to a non-member', $b, $reportApp, 'GET',
 $t->check('grant B viewer on control totals space', $a, 'POST', $ctlBase . '/members', ['uid' => $b, 'role' => 'viewer'], 200);
 $t->checkModule('viewer with read capabilities reads control totals', $b, $reportApp, 'GET',
     $ctlPath($ctlBase, '2026-03-31'), null, 200);
+$t->checkModule('viewer cannot read the unshared ageing space control totals', $b, $reportApp, 'GET',
+    $ctlPath($ageBase, '2026-03-31'), null, 404);
 $t->check('revoke B on control totals space', $a, 'DELETE', $ctlBase . '/members/' . $b, null, 200);
 $t->checkModule('revoked member is denied control totals', $b, $reportApp, 'GET',
     $ctlPath($ctlBase, '2026-03-31'), null, 404);
