@@ -817,6 +817,12 @@ final class NeutralBundleImportService {
                 $d('incompatible_bill_layout', 'total', 'total_mismatch_lines');
             }
         }
+        if ($ok && $total !== null && $total <= 0) {
+            // Native historical bill import rejects paid >= total, so a non-positive total
+            // would fail at apply (import_bill_status_review) and block its batch peers.
+            $ok = false;
+            $d('bill_payment_review_required', 'status', 'total_not_positive');
+        }
         if ($ok && $status !== null && $total !== null) {
             // Native payment-evidence rules (ImportService::billStatusReasons): a bill whose
             // evidence needs review would make its whole batch not ready, so it is withheld

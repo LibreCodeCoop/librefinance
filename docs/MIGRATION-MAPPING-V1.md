@@ -706,6 +706,12 @@ layout.
 
 ## Neutral bundle to normalized batches (#369)
 
+A bill whose total is not positive (for example a full-gross discount, net zero) is
+withheld individually with `bill_payment_review_required` (detail
+`total_not_positive`), because the native historical bill import rejects
+`paid >= total` at apply time and would block the other bills in the batch. A
+positive-total open bill with explicit paid 0 still maps.
+
 `NeutralBundleImportService` maps only the layouts below from `fields.observed`
 (plus money rows and references) of verified, `active` records of the selected
 source workspace. Nothing else is inferred: a missing required field, absent money

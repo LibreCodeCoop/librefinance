@@ -436,8 +436,9 @@ final class NeutralBundleImportServiceTest extends TestCase {
         self::assertNotContains('b6', self::sourceIds($mapped, 'bills'));
         self::assertContains('b1', self::sourceIds($mapped, 'bills'));
         self::assertContains('b7', self::sourceIds($mapped, 'bills'));
-        // Control: a full-gross discount (net zero) is valid.
-        self::assertContains('b8', self::sourceIds($mapped, 'bills'));
+        // A full-gross discount (net zero) would fail native apply (paid >= total): withheld alone.
+        self::assertNotContains('b8', self::sourceIds($mapped, 'bills'));
+        self::assertContains('bills/b8/status', self::codes($mapped, 'bill_payment_review_required'));
     }
 
     public function testLineGrossAboveNativeLimitWithholdsOnlyThatBill(): void {
