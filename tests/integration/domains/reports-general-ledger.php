@@ -226,43 +226,62 @@ for ($i = 0; $i < 55; ++$i) {
     $t->check('create zero-posting account ' . $i, $a, 'POST', $base . '/accounts',
         ['code' => 'CTL' . $i . '-' . strtoupper(substr($tag, 0, 6)), 'name' => 'Synthetic zero ' . $i, 'class' => 'asset'], 201);
 }
-// The harness has no database handle; the public read APIs expose the same
-// counts: accounts (count and max id) and the posting count of the three
-// ledger accounts. Journal and posting rows are covered by those counts.
-$probe = static function () use ($t, $a, $app, $base, $cash, $income, $expense): array {
+// The harness has no database handle, so zero financial writes is proven through
+// the public read APIs. The probe captures whole-ledger state: every account's
+// id, code, debit, credit and balance walked through all ledger-controls pages
+// (plus totals and fingerprint), the unpaged trial balance, the general-ledger
+// snapshot and the general-ledger rowCount of every account. Deep equality
+// before and after detects in-place updates and rows beyond the first page.
+$probe = static function () use ($t, $a, $app, $base, $ctl, $reportPath): array {
     $failed = [];
-    $accountsRead = $t->request($a, 'GET', $base . '/accounts');
-    $chartNow = $accountsRead['body']['accounts'] ?? null;
-    if ($accountsRead['code'] !== 200 || !is_array($chartNow) || $chartNow === []) {
-        $failed[] = 'accounts';
-        $chartNow = [];
+    $accounts = [];
+    $totalsSeen = null;
+    $fingerprint = null;
+    $url = $ctl('2099-12-31');
+    $pageCount = 0;
+    do {
+        $read = $t->requestModule($a, $app, 'GET', $url);
+        $body = $read['body'] ?? null;
+        if ($read['code'] !== 200 || !is_array($body) || !is_array($body['accounts'] ?? null)) {
+            $failed[] = 'controls page ' . $pageCount;
+            break;
+        }
+        foreach ($body['accounts'] as $row) {
+            $accounts[] = ['id' => $row['id'], 'code' => $row['code'], 'debitMinor' => $row['debitMinor'],
+                'creditMinor' => $row['creditMinor'], 'balanceMinor' => $row['balanceMinor']];
+        }
+        $totalsSeen ??= $body['destination'] ?? null;
+        $fingerprint ??= $body['fingerprint'] ?? null;
+        $next = $body['nextContinuation'] ?? null;
+        $url = $ctl('2099-12-31') . '&continuation=' . $next;
+        ++$pageCount;
+    } while ($next !== null && $pageCount < 20);
+    if ($accounts === [] || $totalsSeen === null || $fingerprint === null) {
+        $failed[] = 'controls empty';
     }
     $rows = [];
-    foreach ([$cash, $income, $expense] as $id) {
-        $read = $t->requestModule($a, $app, 'GET', $base . '/general-ledger?accountId=' . $id
+    foreach ($accounts as $account) {
+        $read = $t->requestModule($a, $app, 'GET', $base . '/general-ledger?accountId=' . $account['id']
             . '&from=2000-01-01&through=2099-12-31');
         $count = $read['body']['rowCount'] ?? null;
-        if ($read['code'] !== 200 || !is_int($count) || $count <= 0) {
-            $failed[] = 'general-ledger ' . $id;
+        if ($read['code'] !== 200 || !is_int($count)) {
+            $failed[] = 'general-ledger ' . $account['id'];
             $count = null;
         }
-        $rows[$id] = $count;
+        $rows[(string)$account['id']] = $count;
     }
-    // Journals (and their embedded postings, when listed) are read through the
-    // public journal list: row count and max id must also stay unchanged.
-    $journalsRead = $t->request($a, 'GET', $base . '/journals');
-    $journalsNow = $journalsRead['body']['journals'] ?? null;
-    if ($journalsRead['code'] !== 200 || !is_array($journalsNow) || $journalsNow === []) {
-        $failed[] = 'journals';
-        $journalsNow = [];
+    $trial = $t->requestModule($a, $app, 'GET', $base . '/trial-balance?through=2099-12-31');
+    $ledger = $t->requestModule($a, $app, 'GET', $reportPath);
+    if ($trial['code'] !== 200 || !is_array($trial['body'] ?? null) || $trial['body'] === []) {
+        $failed[] = 'trial-balance';
     }
-    $journalIds = array_map('intval', array_column($journalsNow, 'id'));
-    return ['failed' => $failed, 'accounts' => count($chartNow),
-        'maxAccountId' => $chartNow === [] ? 0 : max(array_map('intval', array_column($chartNow, 'id'))), 'postings' => $rows,
-        'journals' => count($journalsNow), 'maxJournalId' => $journalIds === [] ? 0 : max($journalIds),
-        'embeddedPostings' => array_sum(array_map(static fn(array $j): int => count($j['postings'] ?? []), $journalsNow))];
+    if ($ledger['code'] !== 200 || !is_array($ledger['body']['snapshot'] ?? null)) {
+        $failed[] = 'general-ledger snapshot';
+    }
+    return ['failed' => $failed, 'pages' => $pageCount, 'accounts' => $accounts, 'destination' => $totalsSeen,
+        'fingerprint' => $fingerprint, 'rowCounts' => $rows, 'trial' => $trial['body'] ?? null,
+        'snapshot' => $ledger['body']['snapshot'] ?? null];
 };
-$writesBefore = $probe();
 $writesBefore = $probe();
 $snapshotBefore = $t->checkModule('general ledger snapshot before controls', $a, $app, 'GET', $reportPath, null, 200)['snapshot'];
 $trialBefore = $t->checkModule('trial balance before controls', $a, $app, 'GET',
@@ -308,9 +327,13 @@ $t->checkModule('general ledger snapshot is unchanged by controls', $a, $app, 'G
     static fn(array $v): bool => $v['snapshot'] === $snapshotBefore);
 $t->checkModule('trial balance is unchanged by controls', $a, $app, 'GET',
     $base . '/trial-balance?through=2099-12-31', null, 200, static fn(array $v): bool => $v === $trialBefore);
-$t->record('controls reads left account and posting counts and max account id unchanged',
-    $writesBefore['failed'] === [] && $writesBefore['accounts'] > 55 && $writesBefore['journals'] > 0
-    && $probe() === $writesBefore, json_encode($writesBefore));
+$writesAfter = $probe();
+$t->record('controls reads left whole-ledger account, balance, report and fingerprint state unchanged',
+    $writesBefore['failed'] === [] && $writesAfter['failed'] === [] && $writesBefore['pages'] > 1
+    && count($writesBefore['accounts']) >= 55 + count($chart['accounts'])
+    && $writesAfter === $writesBefore,
+    'failed before: ' . json_encode($writesBefore['failed']) . ', failed after: ' . json_encode($writesAfter['failed'])
+    . ', accounts: ' . count($writesBefore['accounts']));
 $t->checkModule('continuation cannot change the cutoff date', $a, $app, 'GET',
     $ctl('2099-12-30') . '&continuation=' . $first['nextContinuation'], null, 422);
 $t->checkModule('outside user cannot read ledger controls', $b, $app, 'GET', $ctl('2099-12-31'), null, 404);
