@@ -251,6 +251,21 @@ if (getenv('LF_UPGRADE_PHASE') === 'after') {
     $count = $qb->selectAlias($qb->func()->count('*'), 'count')->from('lfb_connections')
         ->where($qb->expr()->isNotNull('provider_account_ref'))->executeQuery()->fetchOne();
     if ((int)$count !== 0) throw new RuntimeException('Upgrade invented a provider account binding');
+    // Scheduled catch-up (#372): auto_sync exists with its scan index, no connection is opted
+    // in by the upgrade, and the timed job is registered.
+    $connSchema = $db->createSchema();
+    $connTable = $connSchema->getTable((string)\OC::$server->get(\OCP\IConfig::class)->getSystemValueString('dbtableprefix', 'oc_') . 'lfb_connections');
+    if (!$connTable->hasColumn('auto_sync') || !$connTable->hasIndex('lfbc_auto_scan')) {
+        throw new RuntimeException('Missing bank auto_sync column or scan index');
+    }
+    $qb = $db->getQueryBuilder();
+    $count = $qb->selectAlias($qb->func()->count('*'), 'count')->from('lfb_connections')
+        ->where($qb->expr()->neq('auto_sync', $qb->createNamedParameter(0, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+        ->executeQuery()->fetchOne();
+    if ((int)$count !== 0) throw new RuntimeException('Upgrade opted a connection into automatic sync');
+    if (!\OC::$server->get(\OCP\BackgroundJob\IJobList::class)->has(\OCA\LibreFinance\BackgroundJob\BankSynchronizationJob::class, null)) {
+        throw new RuntimeException('BankSynchronizationJob is not registered');
+    }
     // Synchronization checkpoints (#352) are additive: both tables exist and the upgrade never
     // infers a checkpoint, lease or sync history from historical bank rows or connections.
     foreach (['lfb_sync_checkpoints', 'lfb_sync_history'] as $table) {

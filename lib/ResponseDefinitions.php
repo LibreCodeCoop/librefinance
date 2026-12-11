@@ -111,6 +111,7 @@ namespace OCA\LibreFinance;
  *     providerAccountBound: bool,
  *     providerAccountMask: ?string,
  *     status: string,
+ *     autoSync: bool,
  *     version: int,
  *     createdBy: string,
  *     updatedBy: string,

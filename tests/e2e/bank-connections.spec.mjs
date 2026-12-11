@@ -19,6 +19,7 @@ test('bank connection panel creates, pauses, resumes and revokes by reference on
 
   const connections = []
   const posts = []
+  const autoSyncPosts = []
   const syncRuns = []
   let syncStatus = { connectionId: 1, windowStart: null, windowEnd: null, revision: 0, fence: 0, leased: false,
     leaseExpiresAt: null, lastStatus: null, lastFailureCode: null, lastAttemptAt: null, lastSuccessAt: null,
@@ -34,7 +35,7 @@ test('bank connection panel creates, pauses, resumes and revokes by reference on
   await page.route('**/api/spaces/' + spaceId + '/connections**', async route => {
     const request = route.request()
     const url = new URL(request.url())
-    const action = url.pathname.match(/\/connections\/(\d+)\/(pause|resume|revoke)$/)
+    const action = url.pathname.match(/\/connections\/(\d+)\/(pause|resume|revoke|auto-sync)$/)
     if (/\/connections\/\d+\/sync$/.test(url.pathname)) {
       if (request.method() === 'GET') return route.fulfill({ json: syncStatus })
       syncRuns.push(request.postDataJSON())
@@ -54,6 +55,18 @@ test('bank connection panel creates, pauses, resumes and revokes by reference on
       return route.fulfill({ json: { connections: connections.map(present), nextAfterId: null } })
     }
     const data = request.postDataJSON()
+    if (action && action[2] === 'auto-sync') {
+      // Policy opt-in is recorded apart from the lifecycle posts; the contract stand-in
+      // keeps the lifecycle version sequence of the original journey unchanged.
+      autoSyncPosts.push({ path: url.pathname, data })
+      const policyRow = connections.find(item => item.id === Number(action[1]))
+      if (data.expectedVersion !== policyRow.version) {
+        return route.fulfill({ status: 409, json: { error: 'connection_version_conflict' } })
+      }
+      policyRow.autoSync = data.enabled
+      policyRow.version += 1
+      return route.fulfill({ json: policyRow })
+    }
     posts.push({ path: url.pathname, data })
     if (!action) {
       const row = { id: connections.length + 1, spaceId, bankAccountId: data.bankAccountId,
@@ -61,7 +74,7 @@ test('bank connection panel creates, pauses, resumes and revokes by reference on
         credentialReference: data.credentialReference,
         providerAccountBound: Boolean(data.providerAccountRef),
         providerAccountMask: data.providerAccountRef ? '********' + data.providerAccountRef.slice(-4) : null,
-        status: 'active', version: 1,
+        status: 'active', autoSync: false, version: 1,
         createdBy: 'admin', updatedBy: 'admin', createdAt: 1, updatedAt: 1 }
       connections.push(row)
       return route.fulfill({ status: 201, json: row })
@@ -82,6 +95,7 @@ test('bank connection panel creates, pauses, resumes and revokes by reference on
   await expect(panel).toBeVisible()
   await expect(panel).toContainText('Conexões bancárias')
   await expect(panel).toContainText('nenhum banco é contatado')
+  await expect(panel).toContainText('nenhum banco é sincronizado automaticamente')
   // No field accepts a password, token or any raw credential.
   await expect(panel.locator('input[type=password], input[name*=secret i], input[name*=token i]')).toHaveCount(0)
 
@@ -134,6 +148,19 @@ test('bank connection panel creates, pauses, resumes and revokes by reference on
   expect(posts[4].data.providerAccountRef).toBe('123456789012')
   await expect(binding).toHaveValue('')
   await expect(page.locator('body')).not.toContainText('123456789012')
+
+  // Opt-in of the scheduled catch-up is explicit (default off) and version guarded; it is
+  // exercised on the second connection so the first journey's lifecycle versions stay intact.
+  await expect(bound.getByRole('button', { name: 'Desativar sincronização automática', exact: true })).toHaveCount(0)
+  await bound.getByRole('button', { name: 'Ativar sincronização automática', exact: true }).click()
+  await expect(bound.getByRole('button', { name: 'Desativar sincronização automática', exact: true })).toBeVisible()
+  // Disabling uses the advanced version (the opt-in bumped 1 to 2), never a stale one.
+  await bound.getByRole('button', { name: 'Desativar sincronização automática', exact: true }).click()
+  await expect(bound.getByRole('button', { name: 'Ativar sincronização automática', exact: true })).toBeVisible()
+  expect(autoSyncPosts).toEqual([
+    { path: expect.stringMatching(/\/connections\/2\/auto-sync$/), data: { enabled: true, expectedVersion: 1 } },
+    { path: expect.stringMatching(/\/connections\/2\/auto-sync$/), data: { enabled: false, expectedVersion: 2 } }
+  ])
 
   // Manual import stays available and nothing in this flow contacted a bank.
   expect(posts.every(post => post.path.includes('/connections'))).toBe(true)

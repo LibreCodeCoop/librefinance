@@ -398,6 +398,29 @@ final class BankingController extends Controller {
     }
 
     /**
+     * Enable or disable the scheduled read-only statement catch-up of a connection (default disabled)
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $connectionId Connection identifier
+     * @param bool $enabled Whether the background job may synchronize this connection
+     * @param int $expectedVersion Version the caller last read
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceBankConnection, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Automatic synchronization policy stored
+     * 401: Authentication required
+     * 403: Capability bank.manage denied or module disabled
+     * 404: Workspace, module or connection not found
+     * 409: Stale version
+     * 422: Invalid version
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/connections/{connectionId}/auto-sync')]
+    public function setConnectionAutoSync(int $spaceId, int $connectionId, bool $enabled, int $expectedVersion): JSONResponse {
+        return $this->respond(fn() => $this->connections->setAutoSync($spaceId, $connectionId, $enabled, $expectedVersion));
+    }
+
+    /**
      * Permanently revoke a bank connection (terminal; prevents any execution)
      *
      * @param int $spaceId Workspace identifier

@@ -78,6 +78,13 @@ replaced). Stopping never deletes obligations. **Payment** is a separate explici
 on each generated obligation; no step settles, posts to the ledger, instructs a bank,
 or issues a fiscal document.
 
+**Bank connection catch-up (#372).** In the banking section an authorized user can
+enable or disable "automatic synchronization" per connection (default disabled). Only
+enabled, active connections are caught up by the 15-minute native background job, at
+most 10 connections and 3 windows per connection per run, as the service actor with no credential.
+It only stages pending evidence; nothing is posted, matched or paid, and a paused,
+revoked or mismatched connection is skipped. A real provider app is still required.
+
 ## Scope and observed baseline
 
 The 2026-11-24 synthetic browser review exercised the current navigation

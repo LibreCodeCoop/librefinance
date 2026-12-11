@@ -411,6 +411,11 @@
       "route": "librefinance.banking.createconnection"
     },
     {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/connections/{connectionId}/auto-sync",
+      "request": "POST",
+      "route": "librefinance.banking.setconnectionautosync"
+    },
+    {
       "path": "/apps/librefinance/api/spaces/{spaceId}/connections/{connectionId}/pause",
       "request": "POST",
       "route": "librefinance.banking.pauseconnection"

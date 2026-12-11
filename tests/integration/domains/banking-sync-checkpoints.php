@@ -65,7 +65,10 @@ $actAs = static function (string $uid) use ($users, $session): void {
 };
 $registry = \OC::$server->get(\OCA\LibreFinance\Domain\Banking\Providers\BankProviderRegistry::class);
 $conns = new BankConnectionService(\OC::$server->get(\OCA\LibreFinance\PublicAPI\FinanceApi::class), $db, $session,
-    $registry->withEnabledApps([$stubApp]), \OC::$server->get(\OCA\LibreFinance\Service\AccountReferenceGuard::class));
+    $registry->withEnabledApps([$stubApp]), \OC::$server->get(\OCA\LibreFinance\Service\AccountReferenceGuard::class),
+    \OC::$server->get(\OCA\LibreFinance\Service\SaasPolicyRuntimeGate::class),
+    \OC::$server->get(\OCA\LibreFinance\Service\GovernanceService::class),
+    \OC::$server->get(\OCP\BackgroundJob\IJobList::class), \OC::$server->get(\OCP\IGroupManager::class));
 $clock = new class extends \OC\AppFramework\Utility\TimeFactory {
     public int $offset = 0;
     public function getTime(): int { return parent::getTime() + $this->offset; }
@@ -498,4 +501,231 @@ $initRetry = $sync->run($spId, $cid3);
 $t->record('the retry after midnight reuses the original initial window start',
     $initRetry['status'] === 'completed' && $initRetry['windowStart'] === $firstStart
     && $firstStart !== $limitNow() - BankSynchronizationService::DEFAULT_HISTORY_DAYS * $day, 'initial retry', $initRetry);
+
+// ---- Scheduled catch-up job (#372): opt-in, bounded, deterministic; synthetic provider only ----
+$cfg = \OC::$server->get(\OCP\IConfig::class);
+$job = new \OCA\LibreFinance\BackgroundJob\BankSynchronizationJob($clock, $sync, $cfg,
+    \OC::$server->get(\Psr\Log\LoggerInterface::class));
+$runJob = static function () use ($job, $cfg): void {
+    $cfg->setAppValue('librefinance', \OCA\LibreFinance\BackgroundJob\BankSynchronizationJob::CURSOR_KEY, '0');
+    (new \ReflectionMethod($job, 'run'))->invoke($job, null);
+};
+$nonPending = static function (int $space) use ($db, $ids): int {
+    $q = $db->getQueryBuilder();
+    $q->select($q->func()->count('*', 'n'))->from('lfb_transactions')
+        ->where($q->expr()->eq('space_id', $q->createNamedParameter($space, $ids)))
+        ->andWhere($q->expr()->neq('status', $q->createNamedParameter('pending')));
+    return (int)$q->executeQuery()->fetchOne();
+};
+$feed = static fn($from, $through): iterable => [new BankStatementEntry(
+    'job-' . $from->getTimestamp() . '-' . $tag, $dateAt($from->getTimestamp() + $day), 700, 'Synthetic job')];
+$clock->offset += 2 * $day;
+$jobEnd0 = $svc->status($spId, $cid3)['windowEnd'];
+$jobTx0 = $txCount($spId);
+$jobNonPending0 = $nonPending($spId);
+$jobCalls0 = $stub->calls;
+
+$t->record('auto sync is disabled by default and the scan ignores the connection',
+    $conns->get($spId, $cid3)['connection']['autoSync'] === false
+    && !in_array($cid3, array_column($conns->scanAutoSync(0, 200)['items'], 'connectionId'), true), 'default off');
+$runJob();
+$t->record('a disabled connection is not synchronized by the job',
+    $svc->status($spId, $cid3)['windowEnd'] === $jobEnd0 && $txCount($spId) === $jobTx0
+    && $stub->calls === $jobCalls0, 'job disabled');
+
+$expect('a stale version cannot change the policy',
+    static fn() => $conns->setAutoSync($spId, $cid3, true, 99), 'connection_version_conflict');
+$enabled = $conns->setAutoSync($spId, $cid3, true, (int)$conn3['version']);
+$t->record('the installed app registers the scheduled catch-up job through the migration',
+    \OC::$server->get(\OCP\BackgroundJob\IJobList::class)
+        ->has(\OCA\LibreFinance\BackgroundJob\BankSynchronizationJob::class, null), 'job registered');
+$scan = $conns->scanAutoSync(0, 200);
+$optInEvents = $conns->get($spId, $cid3)['events'];
+$t->record('opt-in is versioned and audited and makes the connection scannable',
+    $enabled['autoSync'] === true && $enabled['version'] === (int)$conn3['version'] + 1
+    && in_array($cid3, array_column($scan['items'], 'connectionId'), true)
+    && $optInEvents[count($optInEvents) - 1]['action'] === 'auto_sync_on', 'opt-in', $enabled);
+$scanOne = $conns->scanAutoSync(0, 1);
+$t->record('the scan is bounded and keyset ordered',
+    count($scanOne['items']) <= 1 && ($scanOne['nextAfterId'] === null || $scanOne['nextAfterId'] > 0), 'scan');
+
+$runJob();
+$jobEnd1 = $svc->status($spId, $cid3)['windowEnd'];
+$jobTx1 = $txCount($spId);
+$t->record('the job catches up through the existing checkpoint without posting or matching',
+    $jobEnd1 > $jobEnd0 && $jobTx1 > $jobTx0 && $nonPending($spId) === $jobNonPending0
+    && $stub->calls > $jobCalls0, 'catch-up', ['end' => $jobEnd1, 'tx' => $jobTx1]);
+$runJob();
+$t->record('a repeated run is idempotent: no duplicate evidence',
+    $svc->status($spId, $cid3)['windowEnd'] === $jobEnd1 && $txCount($spId) === $jobTx1, 'repeat');
+
+// Overlap with a manual run: the held lease is skipped and nothing advances.
+$clock->offset += 2 * $day;
+$manual = $svc->acquire($spId, $cid3, 'manual-holder', 300);
+$runJob();
+$t->record('overlap with a manual run skips the connection and never advances the checkpoint',
+    $svc->status($spId, $cid3)['windowEnd'] === $jobEnd1 && $txCount($spId) === $jobTx1, 'overlap');
+$svc->release($spId, $cid3, 'manual-holder', (int)$manual['fence']);
+$runJob();
+$t->record('after the lease is released the job resumes from the durable checkpoint',
+    $svc->status($spId, $cid3)['windowEnd'] > $jobEnd1 && $txCount($spId) > $jobTx1, 'resume');
+
+// A failing provider is isolated and does not advance the checkpoint.
+$clock->offset += 2 * $day;
+$jobEnd2 = $svc->status($spId, $cid3)['windowEnd'];
+$jobTx2 = $txCount($spId);
+$feed = static function (): iterable {
+    throw new \DomainException('sync_provider_unavailable');
+};
+$runJob();
+$t->record('a failing window is isolated and the checkpoint stays put',
+    $svc->status($spId, $cid3)['windowEnd'] === $jobEnd2 && $txCount($spId) === $jobTx2
+    && $svc->status($spId, $cid3)['lastStatus'] === 'failed', 'job failure');
+
+// Paused, then disabled connections are not executed.
+$feed = static fn($from, $through): iterable => [];
+$jobCalls3 = $stub->calls;
+$pausedAuto = $conns->pause($spId, $cid3, $enabled['version']);
+$runJob();
+$t->record('a paused connection is skipped by the job',
+    $svc->status($spId, $cid3)['windowEnd'] === $jobEnd2 && $stub->calls === $jobCalls3, 'job paused');
+$resumed = $conns->resume($spId, $cid3, $pausedAuto['version']);
+
+// Lifecycle gate: an archived workspace is neither scanned nor synchronized.
+$setArchived = static function (bool $archived) use ($db, $spId): void {
+    $q = $db->getQueryBuilder();
+    $q->update('lf_spaces')
+        ->set('archived', $q->createNamedParameter($archived, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_BOOL))
+        ->where($q->expr()->eq('id', $q->createNamedParameter($spId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+        ->executeStatement();
+};
+$setArchived(true);
+$archCalls = $stub->calls;
+$runJob();
+// status() is a user read gate that an archived workspace rightly rejects: read the row directly.
+$qa = $db->getQueryBuilder();
+$qa->select('window_end', 'last_status')->from('lfb_sync_checkpoints')
+    ->where($qa->expr()->eq('space_id', $qa->createNamedParameter($spId, $ids)))
+    ->andWhere($qa->expr()->eq('connection_id', $qa->createNamedParameter($cid3, $ids)));
+$archRow = $qa->executeQuery()->fetchAssociative();
+$t->record('an archived workspace is skipped: no provider call, checkpoint and status unchanged',
+    $stub->calls === $archCalls && (int)$archRow['window_end'] === $jobEnd2
+    && (string)$archRow['last_status'] === 'failed'
+    && !in_array($cid3, array_column($conns->scanAutoSync(0, 200)['items'], 'connectionId'), true),
+    'job archived');
+$setArchived(false);
+$runJob();
+$t->record('a restored workspace resumes from the old checkpoint',
+    $stub->calls > $archCalls && $svc->status($spId, $cid3)['windowEnd'] > $jobEnd2, 'job restored');
+// Module policy: a workspace that turned the banking module off stops scheduled work too.
+$modules = \OC::$server->get(\OCA\LibreFinance\Service\ModuleService::class);
+$modCalls = $stub->calls;
+$modEnd = $svc->status($spId, $cid3)['windowEnd'];
+$modTx = $txCount($spId);
+$modules->toggle($spId, 'librefinance_banking', false);
+$clock->offset += 2 * $day;
+$runJob();
+$qm = $db->getQueryBuilder();
+$qm->select('window_end')->from('lfb_sync_checkpoints')
+    ->where($qm->expr()->eq('space_id', $qm->createNamedParameter($spId, $ids)))
+    ->andWhere($qm->expr()->eq('connection_id', $qm->createNamedParameter($cid3, $ids)));
+$t->record('a disabled banking module is skipped: no provider call, checkpoint and transactions unchanged',
+    $stub->calls === $modCalls && (int)$qm->executeQuery()->fetchOne() === $modEnd && $txCount($spId) === $modTx
+    && !in_array($cid3, array_column($conns->scanAutoSync(0, 200)['items'], 'connectionId'), true),
+    'job module off');
+$expect('the manual trigger is still refused while the module is disabled (control)',
+    static fn() => $conns->requireSyncTrigger($spId, $cid3), 'module_disabled');
+$modules->toggle($spId, 'librefinance_banking', true);
+$runJob();
+$t->record('re-enabling the module resumes from the old checkpoint',
+    $stub->calls > $modCalls && $svc->status($spId, $cid3)['windowEnd'] > $modEnd, 'job module on');
+// Legacy governance binding (no SaaS environment): the scheduled gate must mirror the manual
+// path, so a bound workspace whose group is gone is skipped, while an existing group still syncs.
+$groupManager = \OC::$server->get(\OCP\IGroupManager::class);
+$appConfig = \OC::$server->get(\OCP\IConfig::class);
+$oldManaged = $appConfig->getAppValue('librefinance', 'managed_spaces', 'no');
+$govGid = 'lfsyncgov' . $tag;
+$govGroup = $groupManager->createGroup($govGid);
+$bindGroup = static function (?string $gid) use ($db, $spId): void {
+    $q = $db->getQueryBuilder();
+    $q->update('lf_spaces')
+        ->set('governance_gid', $q->createNamedParameter($gid))
+        ->where($q->expr()->eq('id', $q->createNamedParameter($spId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+        ->executeStatement();
+};
+$cpRow = static function () use ($db, $spId, $cid3, $ids): array {
+    $q = $db->getQueryBuilder();
+    $q->select('window_end', 'fence', 'last_status')->from('lfb_sync_checkpoints')
+        ->where($q->expr()->eq('space_id', $q->createNamedParameter($spId, $ids)))
+        ->andWhere($q->expr()->eq('connection_id', $q->createNamedParameter($cid3, $ids)));
+    return $q->executeQuery()->fetchAssociative();
+};
+$appConfig->setAppValue('librefinance', 'managed_spaces', 'yes');
+$bindGroup($govGid);
+$clock->offset += 2 * $day;
+$govRow0 = $cpRow();
+$govCalls0 = $stub->calls;
+$groupDeleted = $govGroup->delete();
+$runJob();
+$govRow1 = $cpRow();
+$t->record('a legacy-bound workspace whose group was deleted is skipped: no lease, checkpoint or provider call',
+    $groupDeleted && $stub->calls === $govCalls0 && $govRow1 === $govRow0
+    && !in_array($cid3, array_column($conns->scanAutoSync(0, 200)['items'], 'connectionId'), true),
+    'legacy group deleted');
+$expect('a legacy-bound workspace with a missing group yields no scheduled execution context',
+    static fn() => $conns->requireScheduledExecutionContext($spId, $cid3), 'sync_connection_inactive');
+// Control: the manual path keeps its previous eligibility (no scheduled lifecycle gate).
+$manualCallsBefore = $stub->calls;
+$manualRun = $sync->run($spId, $cid3);
+$t->record('manual run is unaffected by the scheduled lifecycle gate (group deleted)',
+    $stub->calls > $manualCallsBefore && in_array($manualRun['status'], ['completed', 'up_to_date'], true),
+    'manual group deleted');
+$postManualRow = $cpRow();
+$postManualCalls = $stub->calls;
+$clock->offset += 2 * $day;
+$groupManager->createGroup($govGid);
+$runJob();
+$t->record('a legacy-bound workspace with an existing group still syncs by the scheduled run itself (control)',
+    $stub->calls > $postManualCalls && (int)$cpRow()['window_end'] > (int)$postManualRow['window_end'],
+    'legacy group present');
+$bindGroup(null);
+$appConfig->setAppValue('librefinance', 'managed_spaces', $oldManaged);
+$groupManager->get($govGid)?->delete();
+$clock->offset += 2 * $day;
+$unboundCalls = $stub->calls;
+$runJob();
+$t->record('an unbound workspace is unaffected by the legacy group gate',
+    $stub->calls > $unboundCalls, 'unbound');
+// Managed mode on with no group binding: the manual gate refuses it, so the job must too.
+$appConfig->setAppValue('librefinance', 'managed_spaces', 'yes');
+$clock->offset += 2 * $day;
+$mgdRow0 = $cpRow();
+$mgdCalls0 = $stub->calls;
+$runJob();
+$t->record('an unbound workspace under managed mode is skipped: no lease, checkpoint or provider call',
+    $stub->calls === $mgdCalls0 && $cpRow() === $mgdRow0
+    && !in_array($cid3, array_column($conns->scanAutoSync(0, 200)['items'], 'connectionId'), true),
+    'unbound managed');
+$expect('an unbound workspace under managed mode yields no scheduled execution context',
+    static fn() => $conns->requireScheduledExecutionContext($spId, $cid3), 'sync_connection_inactive');
+$manualCallsMgd = $stub->calls;
+$manualRunMgd = $sync->run($spId, $cid3);
+$t->record('manual run is unaffected by the scheduled lifecycle gate (unbound, managed mode)',
+    $stub->calls > $manualCallsMgd && in_array($manualRunMgd['status'], ['completed', 'up_to_date'], true),
+    'manual unbound managed');
+$postMgdRow = $cpRow();
+$postMgdCalls = $stub->calls;
+$clock->offset += 2 * $day;
+$appConfig->setAppValue('librefinance', 'managed_spaces', $oldManaged);
+$runJob();
+$t->record('restoring managed mode off resumes syncing for the unbound workspace by the scheduled run itself (control)',
+    $stub->calls > $postMgdCalls && (int)$cpRow()['window_end'] > (int)$postMgdRow['window_end'],
+    'unbound restored');
+$stubCallsBeforeOff = $stub->calls;
+$offEnd = $svc->status($spId, $cid3)['windowEnd'];
+$off = $conns->setAutoSync($spId, $cid3, false, $resumed['version']);
+$runJob();
+$t->record('disabling the policy stops the job and every ledger row stays pending',
+    $off['autoSync'] === false && $svc->status($spId, $cid3)['windowEnd'] === $offEnd
+    && $stub->calls === $stubCallsBeforeOff && $nonPending($spId) === $jobNonPending0, 'job off');
 $t->finish();

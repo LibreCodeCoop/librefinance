@@ -13,9 +13,13 @@ use OCA\LibreFinance\Domain\Banking\Providers\BankConnectionContext;
 use OCA\LibreFinance\Domain\Banking\Providers\BankProviderRegistry;
 use OCA\LibreFinance\PublicAPI\FinanceApi;
 use OCA\LibreFinance\Service\AccountReferenceGuard;
+use OCA\LibreFinance\Service\GovernanceService;
+use OCA\LibreFinance\Service\SaasPolicyRuntimeGate;
+use OCP\BackgroundJob\IJobList;
 use OCP\DB\Exception as DbException;
 use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\IDBConnection;
+use OCP\IGroupManager;
 use OCP\IUserSession;
 
 /**
@@ -31,7 +35,7 @@ use OCP\IUserSession;
  * transport resolves the secret from the reference in a server-side vault; no
  * credential ever reaches an HTTP response or the browser.
  */
-final class BankConnectionService {
+class BankConnectionService {
     private const MODULE = 'librefinance_banking';
     private const PAGE = 50;
     private const EVENT_PAGE = 100;
@@ -42,7 +46,74 @@ final class BankConnectionService {
         private IUserSession $session,
         private BankProviderRegistry $providers,
         private AccountReferenceGuard $accountGuard,
+        private SaasPolicyRuntimeGate $policies,
+        private GovernanceService $governance,
+        private ?IJobList $jobs = null,
+        private ?IGroupManager $groups = null,
     ) {}
+
+    /**
+     * Session-free workspace lifecycle gate for the scheduled path, mirroring
+     * AccessService::requireRole(): the workspace must exist and not be
+     * archived and, when bound to a SaaS environment, the instance must enable
+     * environments and managed mode, the binding must be confirmed and the
+     * environment and its group must be active.
+     */
+    private function spaceLifecycleActive(int $spaceId): bool {
+        $q = $this->db->getQueryBuilder();
+        $q->select('archived')->from('lf_spaces')
+            ->where($q->expr()->eq('id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)));
+        $space = $q->executeQuery()->fetchAssociative();
+        if ($space === false || (bool)$space['archived']) {
+            return false;
+        }
+        // Same flag the manual gate reads (ModuleService::enabledInSpace): a
+        // workspace that turned the banking module off stops scheduled work
+        // too; no row means enabled. Re-enabling resumes from the checkpoint.
+        $q = $this->db->getQueryBuilder();
+        $q->select('enabled')->from('lf_module_flags')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('module_id', $q->createNamedParameter(self::MODULE)));
+        $flag = $q->executeQuery()->fetchAssociative();
+        if ($flag !== false && !(bool)$flag['enabled']) {
+            return false;
+        }
+        $q = $this->db->getQueryBuilder();
+        $q->select('es.review_state', 'e.status AS environment_status', 'g.state AS group_state', 'g.group_gid')
+            ->from('lf_environment_spaces', 'es')
+            ->leftJoin('es', 'lf_environments', 'e', 'e.id = es.environment_id')
+            ->leftJoin('es', 'lf_environment_groups', 'g', 'g.environment_id = es.environment_id')
+            ->where($q->expr()->eq('es.space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)));
+        $scope = $q->executeQuery()->fetchAssociative();
+        if ($scope === false) {
+            // No SaaS binding: a legacy governance-bound workspace stays
+            // eligible only while governance is on and its group still exists
+            // (the manual path refuses callers once the group is gone). There
+            // is deliberately no instance-admin override for unattended work.
+            // An unbound workspace (empty gid) is eligible only while managed
+            // mode is off, as the manual gate refuses it once governance is on.
+            $q = $this->db->getQueryBuilder();
+            $q->select('governance_gid')->from('lf_spaces')
+                ->where($q->expr()->eq('id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)));
+            $gid = $q->executeQuery()->fetchOne();
+            if ($gid === false || $gid === null || $gid === '') {
+                return !$this->governance->enabled();
+            }
+            return $this->governance->enabled()
+                && $this->groups !== null
+                && $this->groups->groupExists((string)$gid);
+        }
+        return $this->policies->instance('environments.enabled')['effectiveValue'] === true
+            && ($scope['review_state'] ?? null) === 'confirmed'
+            && $this->governance->enabled()
+            && (string)($scope['environment_status'] ?? '') === 'active'
+            && (string)($scope['group_state'] ?? '') === 'active'
+            // A group deleted while the app was disabled keeps group_state
+            // 'active'; the manual gate refuses it, so fail closed here too.
+            && (string)($scope['group_gid'] ?? '') !== ''
+            && $this->groups !== null
+            && $this->groups->groupExists((string)$scope['group_gid']);
+    }
 
     /** @return array<string,mixed> */
     public function list(int $spaceId, int $afterId = 0): array {
@@ -189,6 +260,127 @@ final class BankConnectionService {
     }
 
     /**
+     * Opt-in policy of the scheduled catch-up (default disabled). Reuses the
+     * optimistic version and the audit event trail; the status never changes.
+     *
+     * @return array<string,mixed>
+     */
+    public function setAutoSync(int $spaceId, int $connectionId, bool $enabled, int $expectedVersion): array {
+        $this->finance->requireModuleCapability($spaceId, self::MODULE, 'bank.manage');
+        $uid = $this->uid();
+        if ($expectedVersion < 1) {
+            throw new DomainException('invalid_connection_version');
+        }
+        $row = $this->find($spaceId, $connectionId);
+        if ((int)$row['version'] !== $expectedVersion) {
+            throw new DomainException('connection_version_conflict');
+        }
+        if ($enabled && (string)$row['status'] === 'revoked') {
+            throw new DomainException('connection_state_conflict');
+        }
+        $now = time();
+        $this->db->beginTransaction();
+        try {
+            $q = $this->db->getQueryBuilder();
+            $q->update('lfb_connections')
+                ->set('auto_sync', $q->createNamedParameter($enabled ? 1 : 0, IQueryBuilder::PARAM_INT))
+                ->set('version', $q->createNamedParameter($expectedVersion + 1, IQueryBuilder::PARAM_INT))
+                ->set('updated_by', $q->createNamedParameter($uid))
+                ->set('updated_at', $q->createNamedParameter($now, IQueryBuilder::PARAM_INT))
+                ->where($q->expr()->eq('id', $q->createNamedParameter($connectionId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('version', $q->createNamedParameter($expectedVersion, IQueryBuilder::PARAM_INT)));
+            if ($q->executeStatement() !== 1) {
+                throw new DomainException('connection_version_conflict');
+            }
+            $status = (string)$row['status'];
+            $this->event($spaceId, $connectionId, $enabled ? 'auto_sync_on' : 'auto_sync_off',
+                $status, $status, $expectedVersion + 1, $uid, $now);
+            if ($enabled && $this->jobs !== null
+                && !$this->jobs->has(\OCA\LibreFinance\BackgroundJob\BankSynchronizationJob::class, null)) {
+                // Safety net for clean installs (schema-only migrations skip
+                // postSchemaChange): registered inside the transaction so a
+                // failure rolls the enrollment back. An existing job is kept.
+                $this->jobs->add(\OCA\LibreFinance\BackgroundJob\BankSynchronizationJob::class);
+            }
+            $this->db->commit();
+        } catch (\Throwable $e) {
+            $this->db->rollBack();
+            throw $e;
+        }
+        return $this->present($this->find($spaceId, $connectionId));
+    }
+
+    /**
+     * Internal, session-free, deterministic cross-workspace keyset scan of
+     * opted-in active connections (id ascending). Returns at most $limit
+     * (spaceId, connectionId) pairs after $afterId plus a cursor, null when the
+     * scan reached the end. Eligibility is still decided by
+     * requireExecutionContext() at run time.
+     *
+     * @return array{items:list<array{spaceId:int,connectionId:int}>,nextAfterId:?int}
+     */
+    public function scanAutoSync(int $afterId, int $limit): array {
+        if ($afterId < 0 || $limit < 1) {
+            throw new DomainException('invalid_cursor');
+        }
+        $items = [];
+        $lifecycle = [];
+        $cursor = $afterId;
+        $more = false;
+        $examined = 0;
+        // Rows examined (not only returned) are bounded, so filtered scopes
+        // cannot turn one execution into an unbounded scan.
+        $budget = max(100, $limit * 10);
+        $exhausted = false;
+        while (true) {
+            $q = $this->db->getQueryBuilder();
+            $q->select('id', 'space_id')->from('lfb_connections')
+                ->where($q->expr()->eq('auto_sync', $q->createNamedParameter(1, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('status', $q->createNamedParameter('active')))
+                ->andWhere($q->expr()->gt('id', $q->createNamedParameter($cursor, IQueryBuilder::PARAM_INT)))
+                ->orderBy('id', 'ASC')->setMaxResults($limit + 1);
+            $rows = $q->executeQuery()->fetchAllAssociative();
+            foreach ($rows as $r) {
+                if ($examined >= $budget) {
+                    $exhausted = true;
+                    break 2;
+                }
+                $examined++;
+                $rowId = (int)$r['id'];
+                $sid = (int)$r['space_id'];
+                // Archived or suspended scopes must not consume the page.
+                $lifecycle[$sid] ??= $this->spaceLifecycleActive($sid);
+                if (!$lifecycle[$sid]) {
+                    $cursor = $rowId;
+                    continue;
+                }
+                if (count($items) >= $limit) {
+                    $more = true;
+                    break 2;
+                }
+                $cursor = $rowId;
+                $items[] = ['spaceId' => $sid, 'connectionId' => $rowId];
+            }
+            if (count($rows) <= $limit) {
+                break;
+            }
+        }
+        // Continue after the last examined row when the budget ended the scan.
+        $next = $exhausted ? $cursor : ($more && $items !== [] ? $items[count($items) - 1]['connectionId'] : null);
+        return ['items' => $items, 'nextAfterId' => $next];
+    }
+
+    /** Current opt-in flag, rechecked by the scheduled catch-up before each window. */
+    public function isAutoSyncEnabled(int $spaceId, int $connectionId): bool {
+        $q = $this->db->getQueryBuilder();
+        $q->select('auto_sync')->from('lfb_connections')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('id', $q->createNamedParameter($connectionId, IQueryBuilder::PARAM_INT)));
+        $value = $q->executeQuery()->fetchOne();
+        return $value !== false && (int)$value === 1;
+    }
+    /**
      * The only way a future worker may obtain a BankConnectionContext. Needs no
      * user session: the worker's own service actor is authorized by the job
      * wiring, not by impersonating a workspace member. Returns null (no
@@ -236,6 +428,19 @@ final class BankConnectionService {
             throw new DomainException('sync_connection_inactive');
         }
         return $context;
+    }
+
+    /**
+     * Unattended-only gate: the session-free workspace lifecycle check (no
+     * instance-admin override) before the regular execution context. Manual
+     * runs keep using requireExecutionContext() and their own access rules.
+     */
+    public function requireScheduledExecutionContext(int $spaceId, int $connectionId): BankConnectionContext {
+        $this->find($spaceId, $connectionId);
+        if (!$this->spaceLifecycleActive($spaceId)) {
+            throw new DomainException('sync_connection_inactive');
+        }
+        return $this->requireExecutionContext($spaceId, $connectionId);
     }
 
     /**
@@ -401,7 +606,8 @@ final class BankConnectionService {
             'credentialReference' => (string)$row['credential_reference'],
             'providerAccountBound' => ($row['provider_account_ref'] ?? null) !== null,
             'providerAccountMask' => self::maskAccountRef($row['provider_account_ref'] ?? null),
-            'status' => (string)$row['status'], 'version' => (int)$row['version'],
+            'status' => (string)$row['status'], 'autoSync' => (int)($row['auto_sync'] ?? 0) === 1,
+            'version' => (int)$row['version'],
             'createdBy' => (string)$row['created_by'], 'updatedBy' => (string)$row['updated_by'],
             'createdAt' => (int)$row['created_at'], 'updatedAt' => (int)$row['updated_at']];
     }

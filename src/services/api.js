@@ -160,6 +160,12 @@ export function changeBankConnection(spaceId, connectionId, action, expectedVers
     'POST', { expectedVersion: Number(expectedVersion) })
 }
 
+/** Opt-in (default off) of the scheduled read-only catch-up, guarded by the version last read. */
+export function setBankConnectionAutoSync(spaceId, connectionId, enabled, expectedVersion) {
+  return financeApi(bankModule, spaceId, '/connections/' + Number(connectionId) + '/auto-sync',
+    'POST', { enabled: Boolean(enabled), expectedVersion: Number(expectedVersion) })
+}
+
 /** Safe synchronization status (window, last status, failure code, counters). */
 export function bankSyncStatus(spaceId, connectionId) {
   return financeApi(bankModule, spaceId, '/connections/' + Number(connectionId) + '/sync')
