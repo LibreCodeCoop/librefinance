@@ -259,8 +259,14 @@ $probe = static function () use ($t, $a, $app, $base, $ctl, $reportPath): array 
     if ($accounts === [] || $totalsSeen === null || $fingerprint === null) {
         $failed[] = 'controls empty';
     }
+    // Only accounts with postings need a general-ledger read: zero-posting accounts
+    // are already covered exactly by the controls pages, and this keeps each probe
+    // far inside the per-workspace LedgerQueryBudget admission limit.
     $rows = [];
     foreach ($accounts as $account) {
+        if ($account['debitMinor'] === '0' && $account['creditMinor'] === '0') {
+            continue;
+        }
         $read = $t->requestModule($a, $app, 'GET', $base . '/general-ledger?accountId=' . $account['id']
             . '&from=2000-01-01&through=2099-12-31');
         $count = $read['body']['rowCount'] ?? null;
@@ -275,7 +281,8 @@ $probe = static function () use ($t, $a, $app, $base, $ctl, $reportPath): array 
     if ($trial['code'] !== 200 || !is_array($trial['body'] ?? null) || $trial['body'] === []) {
         $failed[] = 'trial-balance';
     }
-    if ($ledger['code'] !== 200 || !is_array($ledger['body']['snapshot'] ?? null)) {
+    $snapshotValue = $ledger['body']['snapshot'] ?? null;
+    if ($ledger['code'] !== 200 || !is_string($snapshotValue) || !preg_match('/^[0-9a-f]+$/', $snapshotValue)) {
         $failed[] = 'general-ledger snapshot';
     }
     return ['failed' => $failed, 'pages' => $pageCount, 'accounts' => $accounts, 'destination' => $totalsSeen,
