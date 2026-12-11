@@ -410,6 +410,14 @@ $t->check('disable reports in this space',
 $t->checkModule('disabled report refuses cash-flow even to an owner',
     $owner, $reportApp, 'GET',
     $base . '/cash-flow?from=2026-11-01&through=2026-12-31', null, 403);
+$t->checkModule('disabled report refuses ledger controls even to an owner',
+    $owner, $reportApp, 'GET',
+    $base . '/ledger-controls?effectiveOn=2026-12-31', null, 403);
+// No built-in role lacks reports.read, so a member without the capability is
+// the non-owner member of a workspace whose reports module is disabled.
+$t->checkModule('member without usable reports.read cannot read ledger controls',
+    $outsider, $reportApp, 'GET',
+    $base . '/ledger-controls?effectiveOn=2026-12-31', null, 403);
 $t->check('reactivate report extension',
     $owner, 'PUT', $base . '/modules/' . $reportApp,
     ['enabled' => true], 200);
