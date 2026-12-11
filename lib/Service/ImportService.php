@@ -304,15 +304,27 @@ final class ImportService {
      */
     public function mappingPlan(int $spaceId, string $exportJson, string $cutoff = '',
         int $destinationCompanyId = 0, string $sourceHash = '',
-        string $mappingRevision = ''): array {
+        string $mappingRevision = '', string $binding = ''): array {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'imports.read');
         $this->validatePlanOptions($cutoff, $destinationCompanyId, $sourceHash, $mappingRevision);
+        self::validateBinding($binding);
         $batch = $this->parse($exportJson);
         if ($sourceHash !== '' && !hash_equals($batch['digest'], $sourceHash)) {
             throw new DomainException('import_preview_changed');
         }
         return $this->buildPlan($spaceId, $batch, $cutoff, $destinationCompanyId,
-            $mappingRevision)['plan'];
+            $mappingRevision, [], $binding)['plan'];
+    }
+
+    /**
+     * Optional evidence binding of a neutral-bundle batch (manifest hash, source
+     * workspace, mapping hash, destination). It only enters the plan hash, so a
+     * changed source, mapping or workspace invalidates the confirmation.
+     */
+    private static function validateBinding(string $binding): void {
+        if ($binding !== '' && preg_match('/^[0-9a-f]{64}$/D', $binding) !== 1) {
+            throw new DomainException('invalid_import_plan_binding');
+        }
     }
 
     private function validatePlanOptions(string $cutoff, int $destinationCompanyId,
@@ -343,7 +355,8 @@ final class ImportService {
      * @return array{plan:array<string,mixed>,accounts:array<string,array{id:int,class:string}>}
      */
     private function buildPlan(int $spaceId, array $batch, string $cutoff,
-        int $destinationCompanyId, string $mappingRevision, array $assumeCreated = []): array {
+        int $destinationCompanyId, string $mappingRevision, array $assumeCreated = [],
+        string $binding = ''): array {
         if ($destinationCompanyId > 0) {
             $c = $this->db->getQueryBuilder();
             $c->select('id')->from('lf_companies')
@@ -475,9 +488,11 @@ final class ImportService {
             'cutoff' => $cutoff === '' ? null : $cutoff,
             'sourceHash' => $batch['digest'],
             'mappingRevision' => $revision,
-            'planHash' => hash('sha256', json_encode([
+            'planHash' => hash('sha256', json_encode($binding === '' ? [
                 'librefinance.mapping-plan.v1', $spaceId, $companyId,
-                $cutoff, $batch['digest'], $revision], JSON_THROW_ON_ERROR)),
+                $cutoff, $batch['digest'], $revision] : [
+                'librefinance.mapping-plan.v1', $spaceId, $companyId,
+                $cutoff, $batch['digest'], $revision, $binding], JSON_THROW_ON_ERROR)),
             'total' => count($records),
             'counts' => $counts,
             'records' => $records,
@@ -529,13 +544,14 @@ final class ImportService {
     /** @return array<string,mixed> */
     public function apply(int $spaceId, string $exportJson, string $previewHash, bool $confirmed,
         string $planHash = '', int $destinationCompanyId = 0, string $cutoff = '',
-        int $limit = 0, int $offset = 0): array {
+        int $limit = 0, int $offset = 0, string $binding = ''): array {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'imports.apply');
         if (!$confirmed) {
             throw new DomainException('import_confirmation_required');
         }
+        self::validateBinding($binding);
         if ($planHash === '' && ($destinationCompanyId !== 0 || $cutoff !== ''
-            || $limit !== 0 || $offset !== 0)) {
+            || $limit !== 0 || $offset !== 0 || $binding !== '')) {
             // Plan options are meaningless (and dangerous to ignore) without the plan.
             throw new DomainException('invalid_import_plan_binding');
         }
@@ -547,7 +563,7 @@ final class ImportService {
         if ($planHash !== '') {
             return $this->applyPlanned($spaceId, $exportJson, $batch, $planHash,
                 $destinationCompanyId, $cutoff, $limit === 0 ? self::DEFAULT_BATCH : $limit,
-                $offset);
+                $offset, $binding);
         }
         if (($batch['bills'] ?? []) !== [] || ($batch['salesInvoices'] ?? []) !== []) {
             // Commercial evidence is applied only in confirmed, bounded,
@@ -740,7 +756,7 @@ final class ImportService {
      */
     private function applyPlanned(int $spaceId, string $exportJson, array $batch,
         string $planHash, int $destinationCompanyId, string $cutoff, int $limit,
-        int $offset): array {
+        int $offset, string $binding = ''): array {
         if (preg_match('/^[0-9a-f]{64}$/D', $planHash) !== 1 || $destinationCompanyId < 0
             || $limit < 1 || $limit > self::MAX_BATCH || $offset < 0) {
             throw new DomainException('invalid_import_plan_binding');
@@ -748,7 +764,8 @@ final class ImportService {
         $this->validatePlanOptions($cutoff, $destinationCompanyId, '', '');
         $this->db->beginTransaction();
         try {
-            $built = $this->buildPlan($spaceId, $batch, $cutoff, $destinationCompanyId, '');
+            $built = $this->buildPlan($spaceId, $batch, $cutoff, $destinationCompanyId, '',
+                [], $binding);
             $plan = $built['plan'];
             // Validated ledger account IDs; codes are never resolved again.
             $accounts = $built['accounts'];
@@ -761,7 +778,7 @@ final class ImportService {
                 // drift leaves the hash different and the plan stale.
                 $writes = $this->planWrites($spaceId, $batch, $planHash);
                 if ($writes === [] || !hash_equals($this->buildPlan($spaceId, $batch,
-                    $cutoff, $destinationCompanyId, '', $writes)['plan']['planHash'],
+                    $cutoff, $destinationCompanyId, '', $writes, $binding)['plan']['planHash'],
                     $planHash)) {
                     throw new DomainException('import_mapping_stale');
                 }

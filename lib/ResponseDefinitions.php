@@ -774,6 +774,20 @@ namespace OCA\LibreFinance;
  *     items?: list<LibreFinanceImportAppliedItem>,
  * }
  *
+ * @psalm-type LibreFinanceImportPlannedApplied = array{
+ *     created: int,
+ *     skipped: int,
+ *     replayed: int,
+ *     total: int,
+ *     sourceSystem: string,
+ *     previewHash: string,
+ *     complete: bool,
+ *     planHash: string,
+ *     offset: int,
+ *     nextOffset?: int,
+ *     items: list<LibreFinanceImportAppliedItem>,
+ * }
+ *
  * @psalm-type LibreFinanceImportReportItem = array{
  *     kind: string,
  *     sourceId: string,
@@ -906,6 +920,56 @@ namespace OCA\LibreFinance;
  *     reconciliationCreated: bool,
  *     settlementCreated: bool,
  *     recordsRewritten: bool,
+ * }
+ *
+ * @psalm-type LibreFinanceNeutralImportCoverage = array{
+ *     resource: string,
+ *     status: string,
+ *     declaredCount: int|null,
+ *     state: string,
+ *     reason: string|null,
+ * }
+ *
+ * @psalm-type LibreFinanceNeutralImportDiagnostic = array{
+ *     code: string,
+ *     resource: string,
+ *     recordId: string|null,
+ *     field: string|null,
+ *     detail: string|null,
+ * }
+ *
+ * @psalm-type LibreFinanceNeutralImportBatch = array{
+ *     index: int,
+ *     sha256: string,
+ *     records: int,
+ *     bytes: int,
+ *     counts: array<string, int>,
+ * }
+ *
+ * @psalm-type LibreFinanceNeutralImportReview = array{
+ *     format: string,
+ *     source: array{system: string, instanceId: string, workspaceId: string, bindingVerified: bool},
+ *     destination: array{spaceId: int},
+ *     manifestSha256: string,
+ *     bundleStatus: string,
+ *     mappingHash: string,
+ *     coverage: list<LibreFinanceNeutralImportCoverage>,
+ *     records: array<string, array{verified: int, mapped: int, withheld: int}>,
+ *     controls: list<array{control: string, currency: string, scale: int, minor: string}>,
+ *     diagnosticTotal: int,
+ *     diagnosticsTruncated: bool,
+ *     diagnostics: list<LibreFinanceNeutralImportDiagnostic>,
+ *     batches: list<LibreFinanceNeutralImportBatch>,
+ *     writes: bool,
+ * }
+ *
+ * @psalm-type LibreFinanceNeutralImportPlan = array{
+ *     batchIndex: int,
+ *     batchCount: int,
+ *     batchSha256: string,
+ *     mappingHash: string,
+ *     binding: string,
+ *     plan: LibreFinanceImportMappingPlan,
  * }
  *
  * @psalm-type LibreFinanceInventoryResource = array{

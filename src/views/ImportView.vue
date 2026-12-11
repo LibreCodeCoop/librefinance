@@ -14,7 +14,7 @@ import NcEmptyContent from '@nextcloud/vue/components/NcEmptyContent'
 import NcIconSvgWrapper from '@nextcloud/vue/components/NcIconSvgWrapper'
 import { mdiFileUploadOutline, mdiCheckCircleOutline, mdiAlertCircleOutline } from '@mdi/js'
 import LfPageHeader from '../components/LfPageHeader.vue'
-import { confirmSourceBinding, financeApi, financeError, inspectBindingEvidence, previewImportSource } from '../services/api.js'
+import { confirmSourceBinding, financeApi, financeError, inspectBindingEvidence, neutralImportApply, neutralImportPlan, neutralImportReview, previewImportSource } from '../services/api.js'
 
 const workspace = inject('lfWorkspace')
 const { activeId, manager, companies } = workspace
@@ -497,6 +497,206 @@ async function previewProvider() {
     if (token === providerGeneration) providerBusy.value = false
   }
 }
+// Neutral bundle (#369): explicit source workspace and destination, a coverage
+// review of every unavailable/unsupported item, then per-batch plan and confirmed
+// apply. Every call re-sends the bundle: the server recomputes batches and hashes, so
+// a changed bundle, mapping or workspace invalidates the confirmation (stale).
+const neutralBundle = ref('')
+const neutralEvidence = ref(null)
+const neutralWorkspace = ref('')
+const neutralReview = ref(null)
+const neutralConfirmed = ref(false)
+const neutralProgress = ref([])
+const neutralDone = ref(false)
+const neutralError = ref('')
+const neutralBusy = ref(false)
+let neutralGeneration = 0
+// Leaving the view stops later neutral requests; a request already sent is not cancelled.
+onBeforeUnmount(() => { ++neutralGeneration })
+function resetNeutral(keepBundle = true) {
+  ++neutralGeneration
+  neutralEvidence.value = null
+  neutralReview.value = null
+  neutralConfirmed.value = false
+  neutralProgress.value = []
+  neutralDone.value = false
+  neutralError.value = ''
+  neutralBusy.value = false
+  if (!keepBundle) neutralBundle.value = ''
+}
+watch(activeId, () => { resetNeutral(); neutralWorkspace.value = '' })
+watch(neutralWorkspace, () => {
+  if (neutralBusy.value) return
+  ++neutralGeneration
+  neutralReview.value = null
+  neutralConfirmed.value = false
+  neutralProgress.value = []
+  neutralDone.value = false
+  neutralError.value = ''
+})
+function neutralBundleChanged() {
+  if (neutralBusy.value) return
+  resetNeutral()
+  neutralWorkspace.value = ''
+}
+async function neutralInspect() {
+  if (!neutralBundle.value.trim() || neutralBusy.value) return
+  resetNeutral()
+  const token = neutralGeneration
+  try {
+    const evidence = await inspectBindingEvidence(neutralBundle.value)
+    if (token !== neutralGeneration) return
+    neutralEvidence.value = evidence
+    neutralWorkspace.value = evidence.companies.length === 1 ? evidence.companies[0] : ''
+  } catch (cause) {
+    if (token === neutralGeneration) neutralError.value = financeError(cause)
+  }
+}
+function neutralMessage(cause) {
+  const code = cause?.response?.data?.error
+  if (code === 'import_mapping_stale') {
+    return t('librefinance', 'The bundle, mapping, source workspace or destination changed. The confirmation was cleared; review again.')
+  }
+  if (code === 'source_binding_required') {
+    return t('librefinance', 'Confirm the source instance of this company before importing its neutral bundle.')
+  }
+  if (code === 'source_binding_conflict') {
+    return t('librefinance', 'Another source instance is confirmed for this company. Nothing was imported.')
+  }
+  return financeError(cause)
+}
+async function neutralRun() {
+  if (!neutralBundle.value.trim() || !neutralWorkspace.value || neutralBusy.value) return
+  const token = ++neutralGeneration
+  neutralReview.value = null
+  neutralDiagnosticOffset.value = 0
+  neutralConfirmed.value = false
+  neutralProgress.value = []
+  neutralDone.value = false
+  neutralError.value = ''
+  neutralBusy.value = true
+  try {
+    const data = await neutralImportReview(activeId.value, {
+      bundleJson: neutralBundle.value, sourceWorkspaceId: neutralWorkspace.value,
+    })
+    if (token !== neutralGeneration) return
+    neutralReview.value = data
+    neutralProgress.value = data.batches.map(batch => ({ index: batch.index, state: 'pending', offset: 0, total: batch.records }))
+  } catch (cause) {
+    if (token === neutralGeneration) neutralError.value = neutralMessage(cause)
+  } finally {
+    if (token === neutralGeneration) neutralBusy.value = false
+  }
+}
+const NEUTRAL_DIAGNOSTIC_PAGE = 2000
+const neutralDiagnosticOffset = ref(0)
+async function neutralDiagnosticsPage(offset) {
+  if (!neutralReview.value || neutralBusy.value || offset < 0) return
+  const token = neutralGeneration
+  neutralBusy.value = true
+  try {
+    const data = await neutralImportReview(activeId.value, {
+      bundleJson: neutralBundle.value, sourceWorkspaceId: neutralWorkspace.value, diagnosticOffset: offset,
+    })
+    if (token !== neutralGeneration || !neutralReview.value) return
+    // Only the diagnostics page changes; confirmation, batches and progress stay.
+    neutralReview.value = {
+      ...neutralReview.value,
+      diagnostics: data.diagnostics,
+      diagnosticTotal: data.diagnosticTotal,
+      diagnosticsTruncated: data.diagnosticsTruncated,
+    }
+    neutralDiagnosticOffset.value = offset
+  } catch (cause) {
+    if (token === neutralGeneration) neutralError.value = neutralMessage(cause)
+  } finally {
+    if (token === neutralGeneration) neutralBusy.value = false
+  }
+}
+// Resumable: every batch is re-planned from the recomputed source. A batch whose
+// records are all already mapped is shown as applied and skipped; an interrupted
+// run is resumed by running again (the server replays idempotently by source identity).
+async function neutralApplyAll() {
+  const review = neutralReview.value
+  if (!review || !neutralConfirmed.value || neutralBusy.value) return
+  const token = ++neutralGeneration
+  neutralBusy.value = true
+  neutralError.value = ''
+  const common = () => ({
+    bundleJson: neutralBundle.value, sourceWorkspaceId: neutralWorkspace.value,
+    mappingHash: review.mappingHash,
+  })
+  let committed = false
+  try {
+    for (const batch of review.batches) {
+      const row = neutralProgress.value.find(item => item.index === batch.index)
+      if (row.state === 'applied') continue
+      const planned = await neutralImportPlan(activeId.value, { ...common(), batchIndex: batch.index })
+      if (token !== neutralGeneration) return
+      const counts = planned.plan.counts
+      if (planned.plan.total > 0 && counts.mapped === planned.plan.total) {
+        row.state = 'applied'
+        row.offset = planned.plan.total
+        continue
+      }
+      row.conflicts = []
+      if (!planned.plan.ready) {
+        row.state = 'blocked'
+        // Each blocked record stays individually visible with its plan reason.
+        row.conflicts = (planned.plan.records || [])
+          .filter(item => item.reasons?.length)
+          .map(item => ({ kind: item.kind, sourceId: item.sourceId, reasons: item.reasons }))
+        neutralError.value = t('librefinance', 'Batch {number} has conflicts or missing relations and was not applied. Resolve them and run again.', { number: batch.index + 1 })
+        return
+      }
+      let offset = row.offset
+      for (;;) {
+        row.state = 'applying'
+        const applied = await neutralImportApply(activeId.value, {
+          ...common(), batchIndex: batch.index, planHash: planned.plan.planHash, limit: 25, offset,
+        })
+        if (applied.created > 0) committed = true
+        if (token !== neutralGeneration) return
+        offset = applied.complete ? applied.total : applied.nextOffset
+        row.offset = offset
+        if (applied.complete) break
+      }
+      row.state = 'applied'
+    }
+    neutralDone.value = true
+    neutralConfirmed.value = false
+  } catch (cause) {
+    if (token === neutralGeneration) {
+      const row = neutralProgress.value.find(item => item.state === 'applying')
+      if (row) row.state = 'interrupted'
+      neutralError.value = neutralMessage(cause)
+      if (cause?.response?.data?.error === 'import_mapping_stale') {
+        neutralReview.value = null
+        neutralProgress.value = []
+        neutralConfirmed.value = false
+      }
+    }
+  } finally {
+    // Accounts, contacts and other shared records may have been committed, even when a
+    // later step failed: refresh the workspace lists and keep the result visible.
+    if (committed) {
+      try {
+        await workspace.refreshCurrent({ preserveView: true })
+      } catch (refreshFailure) {
+        if (token === neutralGeneration) neutralError.value =
+          t('librefinance', 'Batch imported; failed to refresh the interface records: {error}', { error: financeError(refreshFailure) }, { escape: false, sanitize: false })
+      }
+    }
+    if (token === neutralGeneration) neutralBusy.value = false
+  }
+}
+function neutralStateLabel(state) {
+  return {
+    pending: t('librefinance', 'Pending'), applying: t('librefinance', 'Applying'),
+    applied: t('librefinance', 'Applied'), blocked: t('librefinance', 'Blocked'),
+    interrupted: t('librefinance', 'Interrupted; run again to resume'),
+  }[state] || state
+}
 </script>
 <template>
   <div class="lf-view">
@@ -615,6 +815,100 @@ async function previewProvider() {
       <NcNoteCard v-if="bindingResult" type="success" role="status" data-testid="lf-binding-result">
         {{ t('librefinance', 'Source instance confirmed (revision {revision}). No record, journal entry or payment was created.', { revision: bindingResult.revision }, { escape: false, sanitize: false }) }}
       </NcNoteCard>
+    </section>
+    <section class="lf-surface" data-testid="lf-neutral-import" aria-labelledby="lf-neutral-import-title">
+      <div class="lf-section-heading">
+        <div><h2 id="lf-neutral-import-title">{{ t('librefinance', 'Neutral bundle import') }}</h2>
+          <p>{{ t('librefinance', 'Import verified catalog records and historical purchase bills from a neutral interchange bundle, in confirmed batches. The source instance of the selected company must be confirmed first. Settlements, payments and tax are never inferred or posted.') }}</p></div>
+        <span class="lf-state">{{ t('librefinance', 'Neutral bundle') }}</span>
+      </div>
+      <NcNoteCard v-if="neutralError" type="error" role="alert">{{neutralError}}</NcNoteCard>
+      <NcTextArea v-model="neutralBundle" :label="t('librefinance', 'Neutral bundle (JSON)')"
+        :disabled="neutralBusy" @update:model-value="neutralBundleChanged" />
+      <div class="lf-form-actions">
+        <NcButton variant="secondary" data-testid="lf-neutral-inspect"
+          :disabled="neutralBusy || !neutralBundle.trim()" @click="neutralInspect">
+          {{ t('librefinance', 'Select neutral bundle') }}
+        </NcButton>
+      </div>
+      <div v-if="neutralEvidence" data-testid="lf-neutral-selection">
+        <p class="lf-muted">{{ t('librefinance', 'Source instance: {instance}', { instance: neutralEvidence.instanceId }, { escape: false, sanitize: false }) }}</p>
+        <div class="lf-import-actions">
+          <label class="lf-field">
+            <span>{{ t('librefinance', 'Source workspace') }}</span>
+            <select v-model="neutralWorkspace" class="lf-select" :disabled="neutralBusy" data-testid="lf-neutral-workspace">
+              <option value="">{{ t('librefinance', 'Select a source workspace') }}</option>
+              <option v-for="company in neutralEvidence.companies" :key="company" :value="company">{{company}}</option>
+            </select>
+          </label>
+        </div>
+        <div class="lf-form-actions">
+          <NcButton variant="primary" data-testid="lf-neutral-review"
+            :disabled="neutralBusy || !neutralWorkspace" @click="neutralRun">
+            {{ t('librefinance', 'Review coverage') }}
+          </NcButton>
+        </div>
+      </div>
+      <div v-if="neutralReview" role="region" :aria-label="t('librefinance', 'Neutral coverage review')" data-testid="lf-neutral-review-result">
+        <p class="lf-muted">
+          {{ t('librefinance', 'Source: {system} · instance {instance} · workspace {workspace}', { system: neutralReview.source.system, instance: neutralReview.source.instanceId, workspace: neutralReview.source.workspaceId }, { escape: false, sanitize: false }) }}
+        </p>
+        <table class="lf-table">
+          <thead><tr><th>{{ t('librefinance', 'Resource') }}</th><th>{{ t('librefinance', 'Status') }}</th><th>{{ t('librefinance', 'Coverage') }}</th></tr></thead>
+          <tbody>
+            <tr v-for="row in neutralReview.coverage" :key="row.resource">
+              <td>{{row.resource}}</td><td>{{row.status}}</td>
+              <td>{{row.state}}<span v-if="row.reason"> — {{row.reason}}</span></td>
+            </tr>
+          </tbody>
+        </table>
+        <h3>{{ t('librefinance', 'Items not imported') }}</h3>
+        <p v-if="!neutralReview.diagnostics.length" class="lf-muted">{{ t('librefinance', 'No unavailable, unsupported or unqualified items were found.') }}</p>
+        <ul v-else class="lf-muted" data-testid="lf-neutral-diagnostics">
+          <li v-for="(item, index) in neutralReview.diagnostics" :key="index">
+            {{item.code}} · {{item.resource}}<span v-if="item.recordId"> · {{item.recordId}}</span><span v-if="item.field"> · {{item.field}}</span><span v-if="item.detail"> — {{item.detail}}</span>
+          </li>
+        </ul>
+        <p v-if="neutralReview.diagnosticsTruncated || neutralDiagnosticOffset > 0" class="lf-muted" data-testid="lf-neutral-diagnostics-range">
+          {{ t('librefinance', 'Showing items {from} to {to} of {total}.', { from: neutralDiagnosticOffset + 1, to: neutralDiagnosticOffset + neutralReview.diagnostics.length, total: neutralReview.diagnosticTotal }, { escape: false, sanitize: false }) }}
+        </p>
+        <div v-if="neutralReview.diagnosticsTruncated || neutralDiagnosticOffset > 0" class="lf-form-actions">
+          <NcButton data-testid="lf-neutral-diagnostics-prev"
+            :disabled="neutralBusy || neutralDiagnosticOffset === 0"
+            @click="neutralDiagnosticsPage(Math.max(0, neutralDiagnosticOffset - NEUTRAL_DIAGNOSTIC_PAGE))">
+            {{ t('librefinance', 'Previous items') }}
+          </NcButton>
+          <NcButton data-testid="lf-neutral-diagnostics-next"
+            :disabled="neutralBusy || !neutralReview.diagnosticsTruncated"
+            @click="neutralDiagnosticsPage(neutralDiagnosticOffset + NEUTRAL_DIAGNOSTIC_PAGE)">
+            {{ t('librefinance', 'Next items') }}
+          </NcButton>
+        </div>
+        <h3>{{ t('librefinance', 'Batches') }}</h3>
+        <ol data-testid="lf-neutral-batches">
+          <li v-for="row in neutralProgress" :key="row.index" :data-state="row.state">
+            {{ t('librefinance', 'Batch {number}: {records} records', { number: row.index + 1, records: row.total }, { escape: false, sanitize: false }) }}
+            — {{neutralStateLabel(row.state)}}
+            <ul v-if="row.conflicts?.length" class="lf-muted" data-testid="lf-neutral-conflicts">
+              <li v-for="item in row.conflicts" :key="item.kind + ':' + item.sourceId">
+                <span class="lf-code">{{item.sourceId}}</span> — {{item.reasons.join(', ')}}
+              </li>
+            </ul>
+          </li>
+        </ol>
+        <NcCheckboxRadioSwitch v-if="neutralReview.batches.length && !neutralDone" v-model="neutralConfirmed" type="checkbox" :disabled="neutralBusy">
+          {{ t('librefinance', 'I confirm the source workspace, the destination and the reviewed coverage, and authorize only these records. Nothing is posted.') }}
+        </NcCheckboxRadioSwitch>
+        <div v-if="neutralReview.batches.length && !neutralDone" class="lf-form-actions">
+          <NcButton variant="primary" data-testid="lf-neutral-apply"
+            :disabled="neutralBusy || !neutralConfirmed" @click="neutralApplyAll">
+            {{ t('librefinance', 'Import confirmed batches') }}
+          </NcButton>
+        </div>
+        <NcNoteCard v-if="neutralDone" type="success" role="status" data-testid="lf-neutral-done">
+          {{ t('librefinance', 'Neutral import completed. No journal entry, payment or settlement was created.') }}
+        </NcNoteCard>
+      </div>
     </section>
     <section class="lf-surface">
       <div class="lf-section-heading">

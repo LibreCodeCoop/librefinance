@@ -154,7 +154,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       [method.toUpperCase() + ' ' + path.replace(/^\/index\.php/, ''), item[method]]))
     .filter(([key]) => bankKeys.has(key)))
   const keyOf = route => route.request + ' ' + route.path
-  assert.equal(routes.length, 43) // includes migration control totals (#371), bank connections (#332), auto-sync opt-in (#372), sync status and trigger (#361), import-sources list and preview (#331), historical relationships (#360), source bindings (#368) and ledger controls (#377)
+  assert.equal(routes.length, 46) // includes migration control totals (#371), bank connections (#332), auto-sync opt-in (#372), sync status and trigger (#361), import-sources list and preview (#331), historical relationships (#360), source bindings (#368), ledger controls (#377) and neutral-bundle import review, plan and apply (#369)
   assert.deepEqual([...operations.keys()].sort(), routes.map(keyOf).sort())
   {
     const key = exportRoute.request + ' ' + exportRoute.path
@@ -314,6 +314,21 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
         'settlementCreated', 'recordsRewritten'],
       [['spaceId', true]], [['bundleJson', true], ['sourceCompanyId', true], ['evidenceDigest', true],
         ['expectedRevision', false]]],
+    // Neutral-bundle import (#369): review, per-batch plan and per-batch confirmed apply.
+    'librefinance.import.neutralreview': ['200', ['401', '403', '404', '409', '422'],
+      ['format', 'source', 'destination', 'manifestSha256', 'bundleStatus', 'mappingHash', 'coverage',
+        'records', 'controls', 'diagnosticTotal', 'diagnosticsTruncated', 'diagnostics', 'batches', 'writes'],
+      [['spaceId', true]], [['bundleJson', true], ['sourceWorkspaceId', true], ['diagnosticOffset', false]]],
+    'librefinance.import.neutralplan': ['200', ['401', '403', '404', '409', '422'],
+      ['batchIndex', 'batchCount', 'batchSha256', 'mappingHash', 'binding', 'plan'],
+      [['spaceId', true]], [['bundleJson', true], ['sourceWorkspaceId', true], ['batchIndex', true],
+        ['mappingHash', false], ['cutoff', false]]],
+    'librefinance.import.neutralapply': ['200', ['401', '403', '404', '409', '422'],
+      ['created', 'skipped', 'replayed', 'total', 'sourceSystem', 'previewHash', 'complete', 'planHash',
+        'offset', 'items'],
+      [['spaceId', true]], [['bundleJson', true], ['sourceWorkspaceId', true], ['batchIndex', true],
+        ['mappingHash', true], ['planHash', true], ['confirmed', false],
+        ['cutoff', false], ['limit', false], ['offset', false]]],
     'librefinance.inventory.preview': ['200', ['401', '403', '404', '422'],
       ['format', 'source', 'manifestHash', 'resources', 'summary', 'readOnly', 'notes'],
       [['spaceId', true]], [['inventoryJson', true]]],
@@ -439,6 +454,50 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   const staleReport = new Map(operations)
   staleReport.delete('GET ' + base + 'import-report')
   assert.throws(() => assertPlanBinding(staleReport), /identity report route/)
+
+  // Neutral-bundle import (#369): every confirmed batch is bound to the source workspace,
+  // the mapping hash and the plan hash; the review exposes each diagnostic individually.
+  const assertNeutralImport = specOperations => {
+    const apply = specOperations.get('POST ' + base + 'neutral-import/apply')
+    assert(apply, 'neutral apply route')
+    const request = apply.requestBody.content['application/json'].schema
+    for (const field of ['sourceWorkspaceId', 'batchIndex', 'mappingHash', 'planHash']) {
+      assert(request.properties[field], 'neutral apply request lacks ' + field)
+      assert((request.required ?? []).includes(field), 'neutral apply ' + field + ' is required')
+    }
+    const review = specOperations.get('POST ' + base + 'neutral-import/review')
+    assert(review, 'neutral review route')
+    const reviewed = review.responses['200'].content['application/json'].schema
+    for (const field of ['mappingHash', 'manifestSha256', 'coverage', 'diagnostics', 'batches']) {
+      assert(reviewed.properties[field], 'neutral review response lacks ' + field)
+    }
+    assert(reviewed.properties.diagnostics.items.properties.code, 'neutral diagnostic code')
+    assert(specOperations.get('POST ' + base + 'neutral-import/plan'), 'neutral plan route')
+    // The apply response is the planned-apply schema, not the legacy six-field one.
+    const applied = apply.responses['200'].content['application/json'].schema
+    for (const field of ['replayed', 'planHash', 'offset', 'items']) {
+      assert(applied.properties[field], 'neutral apply response lacks ' + field)
+      assert((applied.required ?? []).includes(field), 'neutral apply response requires ' + field)
+    }
+    assert(applied.properties.nextOffset, 'neutral apply response lacks nextOffset')
+  }
+  assertNeutralImport(operations)
+  // Deliberate stale-spec negative check: a specification generated before the neutral
+  // binding existed must be rejected by the same assertion.
+  const staleNeutral = new Map(operations)
+  const staleNeutralApply = structuredClone(operations.get('POST ' + base + 'neutral-import/apply'))
+  delete staleNeutralApply.requestBody.content['application/json'].schema.properties.mappingHash
+  staleNeutral.set('POST ' + base + 'neutral-import/apply', staleNeutralApply)
+  assert.throws(() => assertNeutralImport(staleNeutral), /neutral apply request lacks mappingHash/)
+  const staleNeutralReview = new Map(operations)
+  staleNeutralReview.delete('POST ' + base + 'neutral-import/review')
+  assert.throws(() => assertNeutralImport(staleNeutralReview), /neutral review route/)
+  // Negative control: a neutral apply response without nextOffset is rejected.
+  const staleNeutralNext = new Map(operations)
+  const staleNeutralNextApply = structuredClone(operations.get('POST ' + base + 'neutral-import/apply'))
+  delete staleNeutralNextApply.responses['200'].content['application/json'].schema.properties.nextOffset
+  staleNeutralNext.set('POST ' + base + 'neutral-import/apply', staleNeutralNextApply)
+  assert.throws(() => assertNeutralImport(staleNeutralNext), /neutral apply response lacks nextOffset/)
 
   // Historical sales invoices (#359) reuse the purchase-bill contract: coverage and the
   // identity report must expose the salesInvoice kind and its unsupported source fields.

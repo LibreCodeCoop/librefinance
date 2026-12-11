@@ -12,6 +12,7 @@ use DomainException;
 use OCA\LibreFinance\PublicAPI\FinanceApi;
 use OCA\LibreFinance\Service\HistoricalRelationshipPreviewService;
 use OCA\LibreFinance\Service\ImportService;
+use OCA\LibreFinance\Service\NeutralBundleImportService;
 use OCA\LibreFinance\Service\SourceInstanceBindingService;
 use OCA\LibreFinance\ResponseDefinitions;
 use OCP\AppFramework\Controller;
@@ -25,6 +26,7 @@ use OCP\IRequest;
  * @psalm-import-type LibreFinanceError from ResponseDefinitions
  * @psalm-import-type LibreFinanceHistoricalRelationshipPreview from ResponseDefinitions
  * @psalm-import-type LibreFinanceImportApplied from ResponseDefinitions
+ * @psalm-import-type LibreFinanceImportPlannedApplied from ResponseDefinitions
  * @psalm-import-type LibreFinanceImportCoverage from ResponseDefinitions
  * @psalm-import-type LibreFinanceImportMappingPlan from ResponseDefinitions
  * @psalm-import-type LibreFinanceImportPreview from ResponseDefinitions
@@ -33,12 +35,15 @@ use OCP\IRequest;
  * @psalm-import-type LibreFinanceImportSourceList from ResponseDefinitions
  * @psalm-import-type LibreFinanceImportSourcePreview from ResponseDefinitions
  * @psalm-import-type LibreFinanceSourceBinding from ResponseDefinitions
+ * @psalm-import-type LibreFinanceNeutralImportReview from ResponseDefinitions
+ * @psalm-import-type LibreFinanceNeutralImportPlan from ResponseDefinitions
  */
 final class ImportController extends Controller {
     public function __construct(string $appName, IRequest $request,
         private ImportService $service, private FinanceApi $finance,
         private HistoricalRelationshipPreviewService $relationships,
-        private SourceInstanceBindingService $bindings) {
+        private SourceInstanceBindingService $bindings,
+        private NeutralBundleImportService $neutral) {
         parent::__construct($appName, $request);
     }
 
@@ -293,6 +298,91 @@ final class ImportController extends Controller {
         string $evidenceDigest, int $expectedRevision = 0): JSONResponse {
         return $this->respond(fn(): array => $this->bindings->confirm($spaceId, $bundleJson,
             $sourceCompanyId, $evidenceDigest, $expectedRevision));
+    }
+
+    /**
+     * Review a verified neutral bundle: coverage, every unavailable or unsupported item and the deterministic batches (read-only, writes nothing)
+     *
+     * @param int $spaceId Destination workspace identifier
+     * @param string $bundleJson JSON object with the manifest text, the chunk texts by identifier and optional artifacts
+     * @param string $sourceWorkspaceId Explicitly selected source workspace (company) identifier declared by the manifest: 1 to 64 characters from A-Z a-z 0-9 _ . : - and it must have a verified source binding
+     * @param int $diagnosticOffset Offset of the first diagnostic of the page (a page holds at most 2000; while diagnosticsTruncated is true call again with the previous offset plus diagnostics.length, keeping the same bundle and source workspace)
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceNeutralImportReview, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Coverage review, diagnostics, mapping hash and batch hashes
+     * 401: Authentication required
+     * 403: Capability imports.read denied or module disabled
+     * 404: Workspace or module not found
+     * 409: The verified source instance of the selected company conflicts with the bundle
+     * 422: Invalid bundle, unbound or unknown source workspace
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/neutral-import/review')]
+    public function neutralReview(int $spaceId, string $bundleJson, string $sourceWorkspaceId,
+        int $diagnosticOffset = 0): JSONResponse {
+        return $this->respond(fn(): array =>
+            $this->neutral->review($spaceId, $bundleJson, $sourceWorkspaceId, $diagnosticOffset));
+    }
+
+    /**
+     * Build the read-only mapping plan of one neutral-bundle batch through the existing import plan (writes nothing)
+     *
+     * @param int $spaceId Destination workspace identifier
+     * @param string $bundleJson JSON object with the manifest text, the chunk texts by identifier and optional artifacts
+     * @param string $sourceWorkspaceId Explicitly selected source workspace (company) identifier: 1 to 64 characters from A-Z a-z 0-9 _ . : - and it must have a verified source binding
+     * @param int $batchIndex Zero-based batch of the reviewed mapping
+     * @param string $mappingHash Mapping hash returned by the review (empty to skip the check)
+     * @param string $cutoff Optional UTC cutoff date (YYYY-MM-DD)
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceNeutralImportPlan, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Plan of the batch bound to the bundle, source workspace, mapping and destination
+     * 401: Authentication required
+     * 403: Capability imports.read denied or module disabled
+     * 404: Workspace or module not found
+     * 409: The mapping changed since the review or the source binding conflicts
+     * 422: Invalid bundle, batch, cutoff or source workspace
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/neutral-import/plan')]
+    public function neutralPlan(int $spaceId, string $bundleJson, string $sourceWorkspaceId,
+        int $batchIndex, string $mappingHash = '', string $cutoff = ''): JSONResponse {
+        return $this->respond(fn(): array => $this->neutral->plan($spaceId, $bundleJson,
+            $sourceWorkspaceId, $batchIndex, $mappingHash, $cutoff));
+    }
+
+    /**
+     * Apply one confirmed neutral-bundle batch through the existing plan-bound import (never posts, pays or settles)
+     *
+     * @param int $spaceId Destination workspace identifier
+     * @param string $bundleJson JSON object with the manifest text, the chunk texts by identifier and optional artifacts
+     * @param string $sourceWorkspaceId Explicitly selected source workspace (company) identifier: 1 to 64 characters from A-Z a-z 0-9 _ . : - and it must have a verified source binding
+     * @param int $batchIndex Zero-based batch of the reviewed mapping
+     * @param string $mappingHash Mapping hash returned by the review
+     * @param string $planHash Exact plan hash of the batch plan
+     * @param bool $confirmed Deliberate confirmation, must be true
+     * @param string $cutoff Optional UTC cutoff date bound by the plan (YYYY-MM-DD)
+     * @param int $limit Optional step size from 1 to 100 (0 selects the default of 25)
+     * @param int $offset Zero-based position in the batch to resume from
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceImportPlannedApplied, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Counts, per-item results, plan hash, offset and the next offset while incomplete
+     * 401: Authentication required
+     * 403: Capability imports.apply denied or module disabled
+     * 404: Workspace or module not found
+     * 409: Stale mapping or confirmation, conflict or concurrent change
+     * 422: Missing confirmation, invalid bundle, batch or plan binding
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/neutral-import/apply')]
+    public function neutralApply(int $spaceId, string $bundleJson, string $sourceWorkspaceId,
+        int $batchIndex, string $mappingHash, string $planHash, bool $confirmed = false,
+        string $cutoff = '', int $limit = 0, int $offset = 0): JSONResponse {
+        return $this->respond(fn(): array => $this->neutral->apply($spaceId, $bundleJson,
+            $sourceWorkspaceId, $batchIndex, $mappingHash, $planHash, $confirmed,
+            $cutoff, $limit, $offset));
     }
 
     private function respond(callable $work): JSONResponse {

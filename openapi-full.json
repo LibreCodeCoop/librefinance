@@ -5318,6 +5318,65 @@
                     }
                 }
             },
+            "ImportPlannedApplied": {
+                "type": "object",
+                "required": [
+                    "created",
+                    "skipped",
+                    "replayed",
+                    "total",
+                    "sourceSystem",
+                    "previewHash",
+                    "complete",
+                    "planHash",
+                    "offset",
+                    "items"
+                ],
+                "properties": {
+                    "created": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "skipped": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "replayed": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "total": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "sourceSystem": {
+                        "type": "string"
+                    },
+                    "previewHash": {
+                        "type": "string"
+                    },
+                    "complete": {
+                        "type": "boolean"
+                    },
+                    "planHash": {
+                        "type": "string"
+                    },
+                    "offset": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "nextOffset": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "items": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/ImportAppliedItem"
+                        }
+                    }
+                }
+            },
             "ImportPreview": {
                 "type": "object",
                 "required": [
@@ -8516,6 +8575,281 @@
                     },
                     "companyId": {
                         "type": "string"
+                    }
+                }
+            },
+            "NeutralImportBatch": {
+                "type": "object",
+                "required": [
+                    "index",
+                    "sha256",
+                    "records",
+                    "bytes",
+                    "counts"
+                ],
+                "properties": {
+                    "index": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "sha256": {
+                        "type": "string"
+                    },
+                    "records": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "bytes": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "counts": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    }
+                }
+            },
+            "NeutralImportCoverage": {
+                "type": "object",
+                "required": [
+                    "resource",
+                    "status",
+                    "declaredCount",
+                    "state",
+                    "reason"
+                ],
+                "properties": {
+                    "resource": {
+                        "type": "string"
+                    },
+                    "status": {
+                        "type": "string"
+                    },
+                    "declaredCount": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "state": {
+                        "type": "string"
+                    },
+                    "reason": {
+                        "type": "string",
+                        "nullable": true
+                    }
+                }
+            },
+            "NeutralImportDiagnostic": {
+                "type": "object",
+                "required": [
+                    "code",
+                    "resource",
+                    "recordId",
+                    "field",
+                    "detail"
+                ],
+                "properties": {
+                    "code": {
+                        "type": "string"
+                    },
+                    "resource": {
+                        "type": "string"
+                    },
+                    "recordId": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "field": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "detail": {
+                        "type": "string",
+                        "nullable": true
+                    }
+                }
+            },
+            "NeutralImportPlan": {
+                "type": "object",
+                "required": [
+                    "batchIndex",
+                    "batchCount",
+                    "batchSha256",
+                    "mappingHash",
+                    "binding",
+                    "plan"
+                ],
+                "properties": {
+                    "batchIndex": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "batchCount": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "batchSha256": {
+                        "type": "string"
+                    },
+                    "mappingHash": {
+                        "type": "string"
+                    },
+                    "binding": {
+                        "type": "string"
+                    },
+                    "plan": {
+                        "$ref": "#/components/schemas/ImportMappingPlan"
+                    }
+                }
+            },
+            "NeutralImportReview": {
+                "type": "object",
+                "required": [
+                    "format",
+                    "source",
+                    "destination",
+                    "manifestSha256",
+                    "bundleStatus",
+                    "mappingHash",
+                    "coverage",
+                    "records",
+                    "controls",
+                    "diagnosticTotal",
+                    "diagnosticsTruncated",
+                    "diagnostics",
+                    "batches",
+                    "writes"
+                ],
+                "properties": {
+                    "format": {
+                        "type": "string"
+                    },
+                    "source": {
+                        "type": "object",
+                        "required": [
+                            "system",
+                            "instanceId",
+                            "workspaceId",
+                            "bindingVerified"
+                        ],
+                        "properties": {
+                            "system": {
+                                "type": "string"
+                            },
+                            "instanceId": {
+                                "type": "string"
+                            },
+                            "workspaceId": {
+                                "type": "string"
+                            },
+                            "bindingVerified": {
+                                "type": "boolean"
+                            }
+                        }
+                    },
+                    "destination": {
+                        "type": "object",
+                        "required": [
+                            "spaceId"
+                        ],
+                        "properties": {
+                            "spaceId": {
+                                "type": "integer",
+                                "format": "int64"
+                            }
+                        }
+                    },
+                    "manifestSha256": {
+                        "type": "string"
+                    },
+                    "bundleStatus": {
+                        "type": "string"
+                    },
+                    "mappingHash": {
+                        "type": "string"
+                    },
+                    "coverage": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/NeutralImportCoverage"
+                        }
+                    },
+                    "records": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "object",
+                            "required": [
+                                "verified",
+                                "mapped",
+                                "withheld"
+                            ],
+                            "properties": {
+                                "verified": {
+                                    "type": "integer",
+                                    "format": "int64"
+                                },
+                                "mapped": {
+                                    "type": "integer",
+                                    "format": "int64"
+                                },
+                                "withheld": {
+                                    "type": "integer",
+                                    "format": "int64"
+                                }
+                            }
+                        }
+                    },
+                    "controls": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "required": [
+                                "control",
+                                "currency",
+                                "scale",
+                                "minor"
+                            ],
+                            "properties": {
+                                "control": {
+                                    "type": "string"
+                                },
+                                "currency": {
+                                    "type": "string"
+                                },
+                                "scale": {
+                                    "type": "integer",
+                                    "format": "int64"
+                                },
+                                "minor": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    },
+                    "diagnosticTotal": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "diagnosticsTruncated": {
+                        "type": "boolean"
+                    },
+                    "diagnostics": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/NeutralImportDiagnostic"
+                        }
+                    },
+                    "batches": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/NeutralImportBatch"
+                        }
+                    },
+                    "writes": {
+                        "type": "boolean"
                     }
                 }
             },
@@ -26120,6 +26454,486 @@
                     },
                     "422": {
                         "description": "Invalid bundle, digest or company selection",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/neutral-import/review": {
+            "post": {
+                "operationId": "import-neutral-review",
+                "summary": "Review a verified neutral bundle: coverage, every unavailable or unsupported item and the deterministic batches (read-only, writes nothing)",
+                "tags": [
+                    "import"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "bundleJson",
+                                    "sourceWorkspaceId"
+                                ],
+                                "properties": {
+                                    "bundleJson": {
+                                        "type": "string",
+                                        "description": "JSON object with the manifest text, the chunk texts by identifier and optional artifacts"
+                                    },
+                                    "sourceWorkspaceId": {
+                                        "type": "string",
+                                        "description": "Explicitly selected source workspace (company) identifier declared by the manifest: 1 to 64 characters from A-Z a-z 0-9 _ . : - and it must have a verified source binding"
+                                    },
+                                    "diagnosticOffset": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "default": 0,
+                                        "description": "Offset of the first diagnostic of the page (a page holds at most 2000; while diagnosticsTruncated is true call again with the previous offset plus diagnostics.length, keeping the same bundle and source workspace)"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Destination workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Coverage review, diagnostics, mapping hash and batch hashes",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/NeutralImportReview"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability imports.read denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace or module not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "The verified source instance of the selected company conflicts with the bundle",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid bundle, unbound or unknown source workspace",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/neutral-import/plan": {
+            "post": {
+                "operationId": "import-neutral-plan",
+                "summary": "Build the read-only mapping plan of one neutral-bundle batch through the existing import plan (writes nothing)",
+                "tags": [
+                    "import"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "bundleJson",
+                                    "sourceWorkspaceId",
+                                    "batchIndex"
+                                ],
+                                "properties": {
+                                    "bundleJson": {
+                                        "type": "string",
+                                        "description": "JSON object with the manifest text, the chunk texts by identifier and optional artifacts"
+                                    },
+                                    "sourceWorkspaceId": {
+                                        "type": "string",
+                                        "description": "Explicitly selected source workspace (company) identifier: 1 to 64 characters from A-Z a-z 0-9 _ . : - and it must have a verified source binding"
+                                    },
+                                    "batchIndex": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "description": "Zero-based batch of the reviewed mapping"
+                                    },
+                                    "mappingHash": {
+                                        "type": "string",
+                                        "default": "",
+                                        "description": "Mapping hash returned by the review (empty to skip the check)"
+                                    },
+                                    "cutoff": {
+                                        "type": "string",
+                                        "default": "",
+                                        "description": "Optional UTC cutoff date (YYYY-MM-DD)"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Destination workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Plan of the batch bound to the bundle, source workspace, mapping and destination",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/NeutralImportPlan"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability imports.read denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace or module not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "The mapping changed since the review or the source binding conflicts",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid bundle, batch, cutoff or source workspace",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/neutral-import/apply": {
+            "post": {
+                "operationId": "import-neutral-apply",
+                "summary": "Apply one confirmed neutral-bundle batch through the existing plan-bound import (never posts, pays or settles)",
+                "tags": [
+                    "import"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "bundleJson",
+                                    "sourceWorkspaceId",
+                                    "batchIndex",
+                                    "mappingHash",
+                                    "planHash"
+                                ],
+                                "properties": {
+                                    "bundleJson": {
+                                        "type": "string",
+                                        "description": "JSON object with the manifest text, the chunk texts by identifier and optional artifacts"
+                                    },
+                                    "sourceWorkspaceId": {
+                                        "type": "string",
+                                        "description": "Explicitly selected source workspace (company) identifier: 1 to 64 characters from A-Z a-z 0-9 _ . : - and it must have a verified source binding"
+                                    },
+                                    "batchIndex": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "description": "Zero-based batch of the reviewed mapping"
+                                    },
+                                    "mappingHash": {
+                                        "type": "string",
+                                        "description": "Mapping hash returned by the review"
+                                    },
+                                    "planHash": {
+                                        "type": "string",
+                                        "description": "Exact plan hash of the batch plan"
+                                    },
+                                    "confirmed": {
+                                        "type": "boolean",
+                                        "default": false,
+                                        "description": "Deliberate confirmation, must be true"
+                                    },
+                                    "cutoff": {
+                                        "type": "string",
+                                        "default": "",
+                                        "description": "Optional UTC cutoff date bound by the plan (YYYY-MM-DD)"
+                                    },
+                                    "limit": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "default": 0,
+                                        "description": "Optional step size from 1 to 100 (0 selects the default of 25)"
+                                    },
+                                    "offset": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "default": 0,
+                                        "description": "Zero-based position in the batch to resume from"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Destination workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Counts, per-item results, plan hash, offset and the next offset while incomplete",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ImportPlannedApplied"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability imports.apply denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace or module not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Stale mapping or confirmation, conflict or concurrent change",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Missing confirmation, invalid bundle, batch or plan binding",
                         "content": {
                             "application/json": {
                                 "schema": {

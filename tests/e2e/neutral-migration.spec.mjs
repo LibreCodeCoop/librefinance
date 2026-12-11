@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
+import { createHash } from 'node:crypto'
 import { test, expect } from '@playwright/test'
 import { login, makeSpace, goToView, selectFinanceSpace } from './helpers.mjs'
 
@@ -61,7 +62,7 @@ test('neutral migration plan shows destination, cutoff, count states, preserve-o
     await route.fulfill({ response, json: data })
   })
   await box.fill(JSON.stringify(bundle))
-  const destination = page.locator('section:not([data-testid="lf-source-providers"]):not([data-testid="lf-source-binding"]) select.lf-select')
+  const destination = page.locator('section:not([data-testid="lf-source-providers"]):not([data-testid="lf-source-binding"]):not([data-testid="lf-neutral-import"]) select.lf-select')
   const options = destination.locator('option')
   let destinationLabel = ''
   if (await options.count() > 1) {
@@ -211,7 +212,7 @@ test('neutral migration invalidates stale confirmation on file, destination and 
   await box.fill(JSON.stringify(bundle))
   await validate.click()
   await expect(plan).toBeVisible()
-  const destination = page.locator('section:not([data-testid="lf-source-providers"]):not([data-testid="lf-source-binding"]) select.lf-select')
+  const destination = page.locator('section:not([data-testid="lf-source-providers"]):not([data-testid="lf-source-binding"]):not([data-testid="lf-neutral-import"]) select.lf-select')
   if (await destination.locator('option').count() > 1) {
     await confirm()
     await destination.selectOption({ index: 1 })
@@ -490,4 +491,156 @@ test('neutral migration keeps paid or inconsistent sales invoices in review', as
   await expect(review).toContainText('invoice_payment_inconsistent')
   await expect(apply).toHaveCount(0)
   await page.unroute('**/mapping-plan')
+})
+
+// Synthetic interchange bundle (never real data): one vendor, one open purchase bill with
+// one line, and an unavailable settlements collection that must stay visible.
+function interchangeBundle(tag) {
+  const workspace = 'neutral-' + tag
+  const encode = value => JSON.stringify(value)
+  const record = (id, kind, observed, money = [], references = []) => ({
+    id, version: 'v1', kind, state: 'active', createdAt: null, updatedAt: null,
+    money, references, artifacts: [], fields: { observed },
+  })
+  const chunk = (id, resource, records) => {
+    const text = encode({ format: 'librefinance.interchange.chunk.v1', id, workspaceId: workspace, resource, records })
+    return {
+      text,
+      descriptor: {
+        id, workspaceId: workspace, resource, count: records.length,
+        bytes: Buffer.byteLength(text), sha256: createHash('sha256').update(text).digest('hex'),
+      },
+    }
+  }
+  const brl = (role, minor) => ({ role, minor, currency: 'BRL', scale: 2 })
+  const contacts = chunk('c-contacts', 'contacts', [record('vendor-1', 'master_data',
+    { name: 'Synthetic vendor ' + tag, kind: 'vendor' })])
+  const bills = chunk('c-bills', 'bills', [record('bill-1', 'commercial_document',
+    { number: 'NB-' + tag, issue_on: '2026-01-05', due_on: '2026-02-05', status: 'open', country: 'BR' },
+    [brl('total', '12345'), brl('paid', '0')],
+    [{ workspaceId: workspace, resource: 'contacts', id: 'vendor-1', role: 'contact', type: 'reference' }])])
+  const lines = chunk('c-lines', 'bill_lines', [record('line-1', 'commercial_document',
+    { description: 'Synthetic service', quantity: 1, tax_evidence: 'none' }, [brl('unit_price', '12345'), brl('discount', '0')],
+    [{ workspaceId: workspace, resource: 'bills', id: 'bill-1', role: 'bill', type: 'parent' }])])
+  const manifest = encode({
+    format: 'librefinance.interchange.v1',
+    source: { system: 'generic', instanceId: 'inst-' + tag, version: '1' },
+    snapshotId: 'snap-' + tag, cutoff: '2026-01-31T00:00:00Z',
+    workspaces: [{ id: workspace, resources: [
+      { resource: 'contacts', status: 'complete', count: 1 },
+      { resource: 'bills', status: 'complete', count: 1 },
+      { resource: 'bill_lines', status: 'complete', count: 1 },
+      { resource: 'settlements', status: 'unavailable', count: null },
+    ] }],
+    chunks: [contacts.descriptor, bills.descriptor, lines.descriptor],
+    artifacts: [],
+  })
+  return {
+    workspace,
+    json: JSON.stringify({ manifest, chunks: {
+      'c-contacts': contacts.text, 'c-bills': bills.text, 'c-lines': lines.text,
+    } }),
+  }
+}
+
+test('neutral bundle journey: verified binding, coverage review, confirmed batches and idempotent replay', async ({ page }) => {
+  test.setTimeout(300_000)
+  await login(page)
+  await makeSpace(page, 'organization')
+  const tag = Date.now().toString(36).toUpperCase()
+  const bundle = interchangeBundle(tag)
+  await goToView(page, 'Migração de dados')
+
+  // Without a verified source-instance binding the review is refused.
+  const neutral = page.locator('[data-testid="lf-neutral-import"]')
+  await neutral.getByRole('textbox').fill(bundle.json)
+  await neutral.locator('[data-testid="lf-neutral-inspect"]').click()
+  await neutral.locator('[data-testid="lf-neutral-workspace"]').selectOption(bundle.workspace)
+  await neutral.locator('[data-testid="lf-neutral-review"]').click()
+  await expect(neutral.getByRole('alert')).toBeVisible()
+  await expect(neutral.locator('[data-testid="lf-neutral-review-result"]')).toHaveCount(0)
+
+  // Explicit binding of the inspected instance to the selected source company.
+  const binding = page.locator('[data-testid="lf-source-binding"]')
+  await binding.getByRole('textbox').fill(bundle.json)
+  await binding.locator('[data-testid="lf-binding-inspect"]').click()
+  await binding.locator('[data-testid="lf-binding-company"]').selectOption(bundle.workspace)
+  // Activate the checkbox through its visible associated label, as a user would.
+  await binding.getByText('Verifiquei que todo mapeamento existente', { exact: false }).click()
+  await expect(binding.getByRole('checkbox')).toBeChecked()
+  await binding.locator('[data-testid="lf-binding-confirm"]').click()
+  await expect(binding.locator('[data-testid="lf-binding-result"]')).toBeVisible()
+
+  // Coverage review: every unavailable collection is listed individually, never as zero.
+  await neutral.locator('[data-testid="lf-neutral-review"]').click()
+  const review = neutral.locator('[data-testid="lf-neutral-review-result"]')
+  await expect(review).toBeVisible()
+  await expect(review).toContainText('settlements')
+  await expect(review.locator('[data-testid="lf-neutral-diagnostics"]')).toContainText('unavailable_collection')
+  await expect(review.locator('[data-testid="lf-neutral-batches"] li')).toHaveCount(2)
+
+  // The batches apply only after the explicit confirmation.
+  const applyButton = neutral.locator('[data-testid="lf-neutral-apply"]')
+  await expect(applyButton).toBeDisabled()
+  const confirmLabel = neutral.getByText('Confirmo o espaço de origem, o destino', { exact: false })
+  await confirmLabel.click()
+  await expect(review.getByRole('checkbox')).toBeChecked()
+  await applyButton.click()
+  await expect(neutral.locator('[data-testid="lf-neutral-done"]')).toBeVisible()
+  await expect(review.locator('[data-testid="lf-neutral-batches"] li[data-state="applied"]')).toHaveCount(2)
+
+  // Replay: the same bundle is recognised as already mapped and creates nothing new.
+  await neutral.locator('[data-testid="lf-neutral-review"]').click()
+  await confirmLabel.click()
+  await expect(review.getByRole('checkbox')).toBeChecked()
+  await applyButton.click()
+  await expect(neutral.locator('[data-testid="lf-neutral-done"]')).toBeVisible()
+  await expect(review.locator('[data-testid="lf-neutral-batches"] li[data-state="applied"]')).toHaveCount(2)
+})
+
+test('neutral bundle journey: a blocked batch lists each record with its plan reason and applies nothing', async ({ page }) => {
+  test.setTimeout(300_000)
+  await login(page)
+  await makeSpace(page, 'organization')
+  const tag = Date.now().toString(36).toUpperCase()
+  const bundle = interchangeBundle(tag)
+  await goToView(page, 'Migração de dados')
+  const binding = page.locator('[data-testid="lf-source-binding"]')
+  await binding.getByRole('textbox').fill(bundle.json)
+  await binding.locator('[data-testid="lf-binding-inspect"]').click()
+  await binding.locator('[data-testid="lf-binding-company"]').selectOption(bundle.workspace)
+  await binding.getByText('Verifiquei que todo mapeamento existente', { exact: false }).click()
+  await binding.locator('[data-testid="lf-binding-confirm"]').click()
+  await expect(binding.locator('[data-testid="lf-binding-result"]')).toBeVisible()
+
+  const neutral = page.locator('[data-testid="lf-neutral-import"]')
+  await neutral.getByRole('textbox').fill(bundle.json)
+  await neutral.locator('[data-testid="lf-neutral-inspect"]').click()
+  await neutral.locator('[data-testid="lf-neutral-workspace"]').selectOption(bundle.workspace)
+  await neutral.locator('[data-testid="lf-neutral-review"]').click()
+  const review = neutral.locator('[data-testid="lf-neutral-review-result"]')
+  await expect(review).toBeVisible()
+
+  // Synthetic server conflict that the bundle alone cannot show.
+  let applyRequests = 0
+  await page.route('**/neutral-import/apply', async route => {
+    applyRequests += 1
+    await route.continue()
+  })
+  await page.route('**/neutral-import/plan', async route => {
+    const response = await route.fetch()
+    const data = await response.json()
+    const plan = data.ocs?.data?.plan ?? data.plan
+    plan.ready = false
+    plan.counts = { ...plan.counts, mapped: 0 }
+    plan.records = [{ kind: 'category', sourceId: 'cat-1', state: 'conflict', reasons: ['category_code_in_use'] }]
+    await route.fulfill({ response, json: data })
+  })
+  await neutral.getByText('Confirmo o espaço de origem, o destino', { exact: false }).click()
+  await neutral.locator('[data-testid="lf-neutral-apply"]').click()
+  const conflicts = review.locator('[data-testid="lf-neutral-conflicts"]')
+  await expect(conflicts).toContainText('cat-1')
+  await expect(conflicts).toContainText('category_code_in_use')
+  await expect(review.locator('[data-testid="lf-neutral-batches"] li[data-state="blocked"]')).toHaveCount(1)
+  expect(applyRequests).toBe(0)
 })

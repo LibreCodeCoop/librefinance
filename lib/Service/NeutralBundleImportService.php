@@ -1,0 +1,1421 @@
+<?php
+/**
+ * SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+declare(strict_types=1);
+
+namespace OCA\LibreFinance\Service;
+
+use DomainException;
+use JsonException;
+use OCA\LibreFinance\Domain\Currency\CurrencyMetadata;
+use OCA\LibreFinance\Import\Interchange\BundleValidator;
+use OCA\LibreFinance\Import\Interchange\NeutralRecordLayoutValidator;
+use OCA\LibreFinance\PublicAPI\FinanceApi;
+
+/**
+ * Connects a verified librefinance.interchange.v1 bundle to the existing
+ * normalized mapping-plan / confirm / apply workflow (issue #369).
+ *
+ * It maps only the neutral layouts documented in docs/MIGRATION-MAPPING-V1.md
+ * (accounts, categories, items, contacts, bills with bill_lines), emits
+ * deterministic dependency-ordered librefinance.normalized.v1 batches and hands
+ * each batch to ImportService, which keeps all per-batch plan, confirmation and
+ * apply authority. This service owns no table and posts nothing: no journal,
+ * payment, settlement, reconciliation or fiscal action. Every absent amount,
+ * status or reference stays absent (never zero, never inferred) and every gap is
+ * returned as its own diagnostic.
+ */
+final class NeutralBundleImportService {
+    public const REVIEW_FORMAT = 'librefinance.neutral-import-review.v1';
+    private const MODULE = 'librefinance_import';
+    private const NORMALIZED = 'librefinance.normalized.v1';
+    private const MAX_RECORDS = 100;
+    private const MAX_BYTES = 131072;
+    private const MAX_SCALE = 8;
+    /** Statuses the destination plan recognizes; any other value is withheld, never mapped. */
+    private const BILL_STATUSES = ['open', 'partial', 'paid'];
+    private const MAX_DIAGNOSTICS = 2000;
+    private const SUPPORTED = ['accounts', 'contacts', 'categories', 'items', 'bills', 'bill_lines'];
+    /** Dependency order of the normalized sections. */
+    private const SECTIONS = ['accounts' => 0, 'contacts' => 1, 'categories' => 2, 'items' => 3, 'bills' => 4];
+    private const KNOWN = [
+        'accounts' => ['code', 'name', 'kind', 'enabled', 'bank_name', 'number', 'balance_as_of'],
+        'contacts' => ['name', 'kind', 'email', 'tax_id'],
+        'categories' => ['code', 'name', 'kind', 'account_code'],
+        'items' => ['sku', 'name', 'kind', 'enabled', 'description', 'unit_code', 'unit_label'],
+        'bills' => ['number', 'issue_on', 'due_on', 'status', 'country', 'region', 'reference'],
+        'bill_lines' => ['description', 'quantity', 'tax_evidence'],
+    ];
+    private const ROLES = [
+        'accounts' => ['opening_balance', 'current_balance'],
+        'items' => ['unit_price', 'sale_price', 'purchase_price'],
+        'bills' => ['total', 'subtotal', 'tax', 'paid'],
+        'bill_lines' => ['unit_price', 'discount'],
+        'contacts' => [], 'categories' => [],
+    ];
+
+    public function __construct(
+        private FinanceApi $finance,
+        private SourceInstanceBindingService $bindings,
+        private ImportService $import,
+        private BundleValidator $validator = new BundleValidator(),
+    ) {}
+
+    /**
+     * Read-only coverage review: validated bundle, verified source binding, every
+     * unavailable/unsupported collection and unqualified item, and the batches.
+     *
+     * @return array<string,mixed>
+     */
+    public function review(int $spaceId, string $bundleJson, string $sourceWorkspaceId,
+        int $diagnosticOffset = 0): array {
+        $diagnosticOffset = max(0, $diagnosticOffset);
+        $this->finance->requireModuleCapability($spaceId, self::MODULE, 'imports.read');
+        $m = $this->mapping($spaceId, $bundleJson, $sourceWorkspaceId);
+        $diagnostics = $m['diagnostics'];
+        return [
+            'format' => self::REVIEW_FORMAT,
+            'source' => ['system' => $m['system'], 'instanceId' => $m['instanceId'],
+                'workspaceId' => $m['workspaceId'], 'bindingVerified' => true],
+            'destination' => ['spaceId' => $spaceId],
+            'manifestSha256' => $m['manifestSha256'],
+            'bundleStatus' => $m['bundleStatus'],
+            'mappingHash' => $m['mappingHash'],
+            'coverage' => $m['coverage'],
+            'records' => $m['records'],
+            'controls' => $m['controls'],
+            'diagnosticTotal' => count($diagnostics),
+            'diagnosticsTruncated' => count($diagnostics) > $diagnosticOffset + self::MAX_DIAGNOSTICS,
+            'diagnostics' => array_slice($diagnostics, $diagnosticOffset, self::MAX_DIAGNOSTICS),
+            'batches' => array_map(static fn(array $b, int $i): array => [
+                'index' => $i, 'sha256' => $b['sha256'], 'records' => $b['records'],
+                'bytes' => $b['bytes'], 'counts' => $b['counts'],
+            ], $m['batches'], array_keys($m['batches'])),
+            'writes' => false,
+        ];
+    }
+
+    /**
+     * Read-only mapping plan of ONE batch through the existing ImportService.
+     * The plan hash is bound to the manifest, source workspace, mapping and space.
+     *
+     * @return array<string,mixed>
+     */
+    public function plan(int $spaceId, string $bundleJson, string $sourceWorkspaceId,
+        int $batchIndex, string $mappingHash = '', string $cutoff = ''): array {
+        $this->finance->requireModuleCapability($spaceId, self::MODULE, 'imports.read');
+        $m = $this->mapping($spaceId, $bundleJson, $sourceWorkspaceId);
+        $this->assertMapping($m, $mappingHash, false);
+        $batch = $this->batch($m, $batchIndex);
+        $binding = $this->binding($spaceId, $m, $batchIndex);
+        // The destination is the workspace only: neutral batches carry no company placement.
+        $plan = $this->import->mappingPlan($spaceId, $batch['json'], $cutoff, 0, '', '', $binding);
+        return [
+            'batchIndex' => $batchIndex, 'batchCount' => count($m['batches']),
+            'batchSha256' => $batch['sha256'], 'mappingHash' => $m['mappingHash'],
+            'binding' => $binding, 'plan' => $plan,
+        ];
+    }
+
+    /**
+     * Confirmed apply of ONE batch. A changed bundle, mapping, source workspace or
+     * destination changes the binding and so the plan hash: the confirmation is
+     * refused (import_mapping_stale) and nothing is written.
+     *
+     * @return array<string,mixed>
+     */
+    public function apply(int $spaceId, string $bundleJson, string $sourceWorkspaceId,
+        int $batchIndex, string $mappingHash, string $planHash, bool $confirmed,
+        string $cutoff = '', int $limit = 0, int $offset = 0): array {
+        $this->finance->requireModuleCapability($spaceId, self::MODULE, 'imports.apply');
+        if (!$confirmed) {
+            throw new DomainException('import_confirmation_required');
+        }
+        if (preg_match('/^[0-9a-f]{64}$/D', $planHash) !== 1) {
+            throw new DomainException('invalid_import_plan_binding');
+        }
+        $this->finance->requireModuleCapability($spaceId, self::MODULE, 'imports.read');
+        $m = $this->mapping($spaceId, $bundleJson, $sourceWorkspaceId);
+        $this->assertMapping($m, $mappingHash, true);
+        $batch = $this->batch($m, $batchIndex);
+        $binding = $this->binding($spaceId, $m, $batchIndex);
+        // The normalized digest is recomputed from the recomputed batch, never trusted.
+        $previewHash = (string)$this->import->preview($spaceId, $batch['json'])['previewHash'];
+        return $this->import->apply($spaceId, $batch['json'], $previewHash, true, $planHash,
+            0, $cutoff, $limit, $offset, $binding);
+    }
+
+    /** @param array<string,mixed> $m */
+    private function assertMapping(array $m, string $mappingHash, bool $required): void {
+        if ($mappingHash === '' && !$required) {
+            return;
+        }
+        if (preg_match('/^[0-9a-f]{64}$/D', $mappingHash) !== 1) {
+            throw new DomainException('invalid_import_plan_binding');
+        }
+        if (!hash_equals($m['mappingHash'], $mappingHash)) {
+            throw new DomainException('import_mapping_stale');
+        }
+    }
+
+    /**
+     * @param array<string,mixed> $m
+     * @return array<string,mixed>
+     */
+    private function batch(array $m, int $batchIndex): array {
+        if ($batchIndex < 0 || !isset($m['batches'][$batchIndex])) {
+            throw new DomainException('invalid_import_plan_binding');
+        }
+        return $m['batches'][$batchIndex];
+    }
+
+    /** @param array<string,mixed> $m */
+    private function binding(int $spaceId, array $m, int $batchIndex): string {
+        return hash('sha256', self::encode(['librefinance.neutral-binding.v1',
+            $m['manifestSha256'], $spaceId, $m['system'], $m['instanceId'],
+            $m['workspaceId'], $m['mappingHash'], $batchIndex,
+            $m['batches'][$batchIndex]['sha256']]));
+    }
+
+    /**
+     * @return array<string,mixed>
+     */
+    private function mapping(int $spaceId, string $bundleJson, string $workspaceId): array {
+        [$manifestText, $chunks, $artifacts] = self::decodeBundle($bundleJson);
+        // Manifest, chunk hashes, counts, references and coverage; fails closed.
+        $report = $this->validator->inspectVerified($manifestText, $chunks, $artifacts);
+        try {
+            $manifest = json_decode($manifestText, true, 32, JSON_THROW_ON_ERROR);
+        } catch (JsonException) {
+            throw new DomainException('invalid_import_bundle');
+        }
+        $system = (string)$report['sourceIdentity']['system'];
+        $instance = (string)$report['sourceIdentity']['instanceId'];
+        if ($workspaceId === '') {
+            throw new DomainException('source_workspace_required');
+        }
+        $workspace = null;
+        foreach ($manifest['workspaces'] as $candidate) {
+            if ((string)$candidate['id'] === $workspaceId) {
+                $workspace = $candidate;
+            }
+        }
+        if ($workspace === null) {
+            throw new DomainException('source_workspace_not_found');
+        }
+        if (preg_match('/^[A-Za-z0-9_.:-]{1,64}$/D', $workspaceId) !== 1) {
+            throw new DomainException('invalid_import_source');
+        }
+        // The explicit workspace ID is the source-company identity; the verified
+        // binding is the authority. No label is split or interpreted.
+        $bound = $this->bindings->verifiedInstances($spaceId, $system, [$workspaceId]);
+        return $this->build($manifestText, $manifest, $report, $workspace, $system, $instance, $bound);
+    }
+
+    /**
+     * Pure mapping of an already validated bundle: no database, capability or write.
+     *
+     * @param array<string,mixed> $manifest
+     * @param array<string,mixed> $report BundleValidator result
+     * @param array<string,mixed> $workspace Manifest workspace selected explicitly
+     * @param array<string,string> $bound Verified instance by source company ID
+     * @return array<string,mixed>
+     */
+    private function build(string $manifestText, array $manifest, array $report, array $workspace,
+        string $system, string $instance, array $bound): array {
+        $workspaceId = (string)$workspace['id'];
+        if (!isset($bound[$workspaceId])) {
+            throw new DomainException('source_binding_required');
+        }
+        if (!hash_equals($bound[$workspaceId], $instance)) {
+            throw new DomainException('source_binding_conflict');
+        }
+
+        $diag = [];
+        $coverage = $this->coverage($workspace, $manifest, $report, $diag);
+        $usable = [];
+        foreach ($coverage as $row) {
+            $usable[$row['resource']] = in_array($row['state'], ['mapped', 'verified_empty'], true);
+        }
+        $byResource = [];
+        $deliveredCount = [];
+        foreach ($report['verifiedRecords'] as $record) {
+            if ($record['workspaceId'] === $workspaceId && in_array($record['resource'], self::SUPPORTED, true)) {
+                $deliveredCount[$record['resource']] = ($deliveredCount[$record['resource']] ?? 0) + 1;
+            }
+            if ($record['workspaceId'] === $workspaceId && ($usable[$record['resource']] ?? false)
+                && in_array($record['resource'], self::SUPPORTED, true)) {
+                $byResource[$record['resource']][$record['id']] = $record;
+            }
+        }
+        foreach ($byResource as &$list) {
+            ksort($list, SORT_STRING);
+        }
+        unset($list);
+        $byResource = $this->applyLayouts($byResource, $coverage, $workspaceId, $diag);
+
+        $rows = $this->mapRecords($byResource, $usable, $diag);
+        $batches = $this->batches($rows, $system, $workspaceId, $diag);
+        usort($diag, static fn(array $a, array $b): int => strcmp(
+            implode("\0", [$a['resource'], $a['recordId'] ?? '', $a['code'], $a['field'] ?? '', $a['detail'] ?? '']),
+            implode("\0", [$b['resource'], $b['recordId'] ?? '', $b['code'], $b['field'] ?? '', $b['detail'] ?? ''])));
+
+        $totals = [];
+        foreach (self::SUPPORTED as $resource) {
+            $verified = $deliveredCount[$resource] ?? 0;
+            $mapped = $resource === 'bill_lines'
+                ? array_sum(array_map(static fn(array $b): int => count($b['lines']), $rows['bills']))
+                : count($rows[$resource]);
+            $totals[$resource] = ['verified' => $verified, 'mapped' => $mapped,
+                'withheld' => $verified - $mapped];
+        }
+        $sums = ['bills_total' => [], 'accounts_current_balance' => []];
+        // A control is never added across different scales of the same currency.
+        foreach ($rows['bills'] as $bill) {
+            $k = $bill['currency'] . "\0" . $bill['currencyScale'];
+            $sums['bills_total'][$k] = ($sums['bills_total'][$k] ?? 0) + $bill['totalMinor'];
+        }
+        foreach ($rows['accounts'] as $account) {
+            $k = $account['currency'] . "\0" . CurrencyMetadata::readMetadata($account['currency'])['currencyPrecision'];
+            $sums['accounts_current_balance'][$k] =
+                ($sums['accounts_current_balance'][$k] ?? 0) + $account['currentBalanceMinor'];
+        }
+        $controls = [];
+        foreach ($sums as $name => $byCurrency) {
+            ksort($byCurrency, SORT_STRING);
+            foreach ($byCurrency as $key => $sum) {
+                [$currency, $scale] = explode("\0", (string)$key, 2);
+                $controls[] = ['control' => $name, 'currency' => $currency, 'scale' => (int)$scale,
+                    'minor' => (string)$sum];
+            }
+        }
+        $mappingHash = hash('sha256', self::encode(['librefinance.neutral-mapping.v1',
+            $system, $instance, $workspaceId,
+            array_map(static fn(array $b): string => $b['sha256'], $batches),
+            $coverage, $diag]));
+        return [
+            'system' => $system, 'instanceId' => $instance, 'workspaceId' => $workspaceId,
+            'manifestSha256' => hash('sha256', $manifestText),
+            'bundleStatus' => (string)$report['status'],
+            'coverage' => $coverage, 'records' => $totals, 'controls' => $controls,
+            'diagnostics' => $diag, 'batches' => $batches, 'mappingHash' => $mappingHash,
+        ];
+    }
+
+    /**
+     * Records that declare `fields.layout` are consumed only through the core
+     * NeutralRecordLayoutValidator output (qualified values); an unqualified one is
+     * withheld with one diagnostic per reason. Records without `fields.layout` keep the
+     * documented `fields.observed` compatibility path, validated by the field rules below.
+     *
+     * @param array<string,array<string,array<string,mixed>>> $byResource
+     * @param list<array<string,mixed>> $coverage
+     * @param list<array<string,mixed>> $diag
+     * @return array<string,array<string,array<string,mixed>>>
+     */
+    private function applyLayouts(array $byResource, array $coverage, string $workspaceId, array &$diag): array {
+        $entries = [];
+        foreach ($byResource as $resource => $records) {
+            foreach ($records as $id => $record) {
+                $entries[$workspaceId . '/' . $resource . '/' . $id] = [
+                    'workspaceId' => $workspaceId, 'resource' => $resource, 'id' => (string)$id,
+                    'version' => $record['version'], 'sha256' => $record['sha256'], 'state' => $record['state'],
+                    'record' => ['id' => $record['id'], 'version' => $record['version'], 'kind' => $record['kind'],
+                        'state' => $record['state'], 'createdAt' => $record['createdAt'],
+                        'updatedAt' => $record['updatedAt'], 'money' => $record['money'],
+                        'references' => $record['references'], 'artifacts' => [], 'fields' => $record['fields']],
+                ];
+            }
+        }
+        $any = false;
+        foreach ($entries as $e) {
+            $any = $any || (is_array($e['record']['fields']) && array_key_exists('layout', $e['record']['fields']));
+        }
+        if (!$any) {
+            return $byResource;
+        }
+        $states = [];
+        $incomplete = [];
+        foreach ($coverage as $row) {
+            $scope = $workspaceId . '/' . $row['resource'];
+            $states[$scope] = (string)$row['status'];
+            if ($row['state'] === 'unavailable') {
+                $incomplete[$scope] = true;
+            }
+        }
+        $qualified = (new NeutralRecordLayoutValidator())->qualify($entries, $states, $incomplete);
+        $kinds = ['contact_kind' => 'kind', 'account_kind' => 'kind', 'category_kind' => 'kind', 'item_kind' => 'kind'];
+        foreach ($qualified['items'] as $item) {
+            $resource = (string)$item['resource'];
+            $id = (string)$item['id'];
+            $record = $byResource[$resource][$id] ?? null;
+            if ($record === null || !is_array($record['fields']) || !array_key_exists('layout', $record['fields'])) {
+                continue;
+            }
+            if (!$item['qualified']) {
+                foreach ($item['reasons'] as $reason) {
+                    $diag[] = self::diagnostic('layout_unqualified', $resource, $id, (string)$reason, null);
+                }
+                $byResource[$resource][$id]['layoutRejected'] = true;
+                continue;
+            }
+            $values = $item['values'];
+            $observed = [];
+            foreach ($values as $name => $value) {
+                if (!in_array($name, ['state', 'money', 'references', 'lineCount'], true)) {
+                    $observed[$kinds[$name] ?? $name] = $value;
+                }
+            }
+            // Only qualified layout values are mapped: raw top-level fields are never copied.
+            // Raw observed names that the qualified projection discards stay visible (names only).
+            $rawObserved = $record['fields']['observed'] ?? null;
+            if (is_array($rawObserved)) {
+                foreach (array_keys($rawObserved) as $name) {
+                    if (!array_key_exists((string)$name, $observed)) {
+                        $diag[] = self::diagnostic('unmapped_field', $resource, $id, (string)$name, 'observed');
+                    }
+                }
+            }
+            $record['fields']['observed'] = $observed;
+            $record['money'] = $values['money'] ?? [];
+            foreach ($record['references'] as $i => $ref) {
+                if ($ref['role'] === 'supplier' && $ref['resource'] === 'contacts') {
+                    $record['references'][$i]['role'] = 'contact';
+                }
+            }
+            $byResource[$resource][$id] = $record;
+        }
+        return $byResource;
+    }
+
+    /**
+     * @return array{0:string,1:array<string,string>,2:array<array-key,mixed>}
+     */
+    private static function decodeBundle(string $bundleJson): array {
+        if ($bundleJson === '' || strlen($bundleJson) > FinanceApi::IMPORT_PREVIEW_MAX_BUNDLE_BYTES) {
+            throw new DomainException('invalid_import_bundle');
+        }
+        try {
+            $input = json_decode($bundleJson, true, 8, JSON_THROW_ON_ERROR);
+        } catch (JsonException) {
+            throw new DomainException('invalid_import_bundle');
+        }
+        if (!is_array($input) || array_is_list($input)
+            || array_diff(array_keys($input), ['manifest', 'chunks', 'artifacts']) !== []
+            || !is_string($input['manifest'] ?? null)
+            || !is_array($input['chunks'] ?? []) || !is_array($input['artifacts'] ?? [])) {
+            throw new DomainException('invalid_import_bundle');
+        }
+        return [$input['manifest'], $input['chunks'] ?? [],
+            HistoricalRelationshipPreviewService::decodeArtifacts($input['artifacts'] ?? [])];
+    }
+
+    /**
+     * One row per declared resource, plus unknown (not declared) supported ones.
+     * A resource with any unverified chunk is wholly unavailable.
+     *
+     * @param array<string,mixed> $workspace
+     * @param array<string,mixed> $manifest
+     * @param array<string,mixed> $report
+     * @param list<array<string,mixed>> $diag
+     * @return list<array<string,mixed>>
+     */
+    private function coverage(array $workspace, array $manifest, array $report, array &$diag): array {
+        $missing = array_flip(array_map('strval', $report['checkpoint']['missingChunks']));
+        $partial = [];
+        foreach ($manifest['chunks'] as $desc) {
+            if ((string)$desc['workspaceId'] === (string)$workspace['id'] && isset($missing[(string)$desc['id']])) {
+                $partial[(string)$desc['resource']] = true;
+            }
+        }
+        $declared = [];
+        foreach ($workspace['resources'] as $r) {
+            $declared[(string)$r['resource']] = $r;
+        }
+        foreach (self::SUPPORTED as $resource) {
+            $declared[$resource] ??= ['resource' => $resource, 'status' => 'not_declared', 'count' => null];
+        }
+        ksort($declared, SORT_STRING);
+        $rows = [];
+        foreach ($declared as $resource => $r) {
+            $resource = (string)$resource;
+            $status = (string)$r['status'];
+            $reason = null;
+            if (isset($partial[$resource])) {
+                $state = 'unavailable';
+                $reason = 'chunk_unverified';
+            } elseif (!in_array($status, ['complete', 'empty'], true)) {
+                $state = 'unavailable';
+                $reason = $status;
+            } elseif (!in_array($resource, self::SUPPORTED, true)) {
+                $state = 'unsupported';
+                $reason = 'no_destination_mapper';
+            } else {
+                $state = $status === 'empty' ? 'verified_empty' : 'mapped';
+            }
+            $rows[] = ['resource' => $resource, 'status' => $status,
+                'declaredCount' => $r['count'], 'state' => $state, 'reason' => $reason];
+            if ($state === 'unavailable') {
+                $diag[] = self::diagnostic('unavailable_collection', $resource, null, null, $reason);
+            } elseif ($state === 'unsupported') {
+                $diag[] = self::diagnostic('unsupported_resource', $resource, null, null, $reason);
+            }
+        }
+        return $rows;
+    }
+
+    /**
+     * @param array<string,array<string,array<string,mixed>>> $byResource
+     * @param array<string,bool> $usable
+     * @param list<array<string,mixed>> $diag
+     * @return array<string,list<array<string,mixed>>>
+     */
+    private function mapRecords(array $byResource, array $usable, array &$diag): array {
+        $out = ['accounts' => [], 'contacts' => [], 'categories' => [], 'items' => [], 'bills' => []];
+        $dupes = [];
+        foreach (['accounts', 'contacts', 'categories', 'items'] as $resource) {
+            foreach ($byResource[$resource] ?? [] as $id => $record) {
+                $id = (string)$id;
+                $d = self::reporter($diag, $resource, $id);
+                if (!self::eligible($record, $d)) {
+                    continue;
+                }
+                $row = match ($resource) {
+                    'accounts' => self::account($record, $d),
+                    'contacts' => self::contact($record, $d),
+                    'categories' => self::category($record, $d),
+                    default => self::item($record, $d),
+                };
+                if ($row === null) {
+                    continue;
+                }
+                self::leftovers($record, $resource, $d);
+                $key = match ($resource) {
+                    'accounts', 'categories' => $row['code'],
+                    'items' => $row['sku'],
+                    default => null,
+                };
+                if ($key !== null) {
+                    $dupes[$resource][$key][] = $id;
+                }
+                $out[$resource][$id] = $row;
+            }
+        }
+        // A destination key shared by several records is ambiguous: none is guessed.
+        foreach ($dupes as $resource => $keys) {
+            foreach ($keys as $ids) {
+                if (count($ids) < 2) {
+                    continue;
+                }
+                foreach ($ids as $id) {
+                    unset($out[$resource][$id]);
+                    $diag[] = self::diagnostic('duplicate_destination_key', $resource, $id, null, null);
+                }
+            }
+        }
+        $out['categories'] = $this->orderCategories($out['categories'], $diag);
+        $out['accounts'] = array_values($out['accounts']);
+        $out['contacts'] = array_values($out['contacts']);
+        $out['items'] = array_values($out['items']);
+        $out['bills'] = $this->mapBills($byResource, $usable, $out['contacts'], $diag);
+        return $out;
+    }
+
+    /**
+     * Parents first (depth, then origin ID); unresolved or cyclic parents are withheld.
+     *
+     * @param array<string,array<string,mixed>> $rows
+     * @param list<array<string,mixed>> $diag
+     * @return list<array<string,mixed>>
+     */
+    private function orderCategories(array $rows, array &$diag): array {
+        $children = [];
+        $queue = [];
+        $reason = [];
+        foreach ($rows as $id => $row) {
+            $parent = $row['parentSourceId'];
+            if ($parent === null) {
+                continue;
+            }
+            if (!isset($rows[$parent])) {
+                $queue[] = $id;
+            } else {
+                $children[$parent][] = $id;
+                if ($rows[$parent]['kind'] !== $row['kind']) {
+                    // The native planner would block the whole batch (incompatible_parent_kind).
+                    $queue[] = $id;
+                    $reason[$id] = 'incompatible_parent_kind';
+                }
+            }
+        }
+        // Withhold rows with a missing or kind-incompatible parent and cascade to their descendants (linear).
+        for ($i = 0; $i < count($queue); $i++) {
+            $id = $queue[$i];
+            if (!isset($rows[$id])) {
+                continue;
+            }
+            unset($rows[$id]);
+            $diag[] = self::diagnostic('unresolved_reference', 'categories', (string)$id,
+                'parent_category', $reason[$id] ?? 'target_unavailable_or_withheld');
+            foreach ($children[$id] ?? [] as $child) {
+                $queue[] = $child;
+            }
+        }
+        $depth = [];
+        $queue = [];
+        foreach ($rows as $id => $row) {
+            if ($row['parentSourceId'] === null) {
+                $depth[$id] = 0;
+                $queue[] = $id;
+            }
+        }
+        $over = [];
+        for ($i = 0; $i < count($queue); $i++) {
+            $id = $queue[$i];
+            foreach ($children[$id] ?? [] as $child) {
+                if (isset($rows[$child]) && !isset($depth[$child])) {
+                    $depth[$child] = $depth[$id] + 1;
+                    // Native chain limit (ImportService): 47 ancestors, 48 with an account code.
+                    $limit = $rows[$child]['accountCode'] !== null ? 48 : 47;
+                    if (isset($over[$id]) || $depth[$child] > $limit) {
+                        $over[$child] = true;
+                    }
+                    $queue[] = $child;
+                }
+            }
+        }
+        foreach ($rows as $id => $row) {
+            if (!isset($depth[$id])) {
+                unset($rows[$id]);
+                $diag[] = self::diagnostic('unresolved_reference', 'categories', (string)$id,
+                    'parent_category', 'reference_cycle');
+            } elseif (isset($over[$id])) {
+                unset($rows[$id]);
+                $diag[] = self::diagnostic('unresolved_reference', 'categories', (string)$id,
+                    'parent_category', 'category_depth_exceeded');
+            }
+        }
+        uksort($rows, static fn($a, $b): int => [$depth[$a], (string)$a] <=> [$depth[$b], (string)$b]);
+        return array_values($rows);
+    }
+
+    /**
+     * @param array<string,array<string,array<string,mixed>>> $byResource
+     * @param array<string,bool> $usable
+     * @param list<array<string,mixed>> $contacts
+     * @param list<array<string,mixed>> $diag
+     * @return list<array<string,mixed>>
+     */
+    private function mapBills(array $byResource, array $usable, array $contacts, array &$diag): array {
+        $known = [];
+        foreach ($contacts as $contact) {
+            $known[$contact['sourceId']] = true;
+        }
+        $linesOf = [];
+        $ambiguous = [];
+        foreach ($byResource['bill_lines'] ?? [] as $id => $record) {
+            $d = self::reporter($diag, 'bill_lines', (string)$id);
+            $parents = [];
+            foreach ($record['references'] as $ref) {
+                if ($ref['type'] === 'parent' && $ref['role'] === 'bill' && $ref['resource'] === 'bills') {
+                    $parents[] = (string)$ref['id'];
+                }
+            }
+            if ($parents === []) {
+                $d('incompatible_bill_layout', 'bill', 'line_without_bill');
+                continue;
+            }
+            if (count(array_unique($parents)) > 1 || count($parents) > 1) {
+                // The owning bill is unknowable: the line and every candidate bill are withheld.
+                $d('ambiguous_reference', 'bill', 'several_bill_parents');
+                foreach ($parents as $candidate) {
+                    $ambiguous[$candidate] = true;
+                }
+                continue;
+            }
+            $linesOf[$parents[0]][(string)$id] = $record;
+        }
+        $bills = [];
+        $numbers = [];
+        foreach ($byResource['bills'] ?? [] as $id => $record) {
+            $id = (string)$id;
+            $d = self::reporter($diag, 'bills', $id);
+            if (!self::eligible($record, $d)) {
+                continue;
+            }
+            if (!($usable['bill_lines'] ?? false)) {
+                $d('incompatible_bill_layout', 'bill_lines', 'bill_lines_unavailable');
+                continue;
+            }
+            if (isset($ambiguous[$id])) {
+                $d('incompatible_bill_layout', 'bill_lines', 'ambiguous_line_parent');
+                continue;
+            }
+            $row = self::bill($record, $linesOf[$id] ?? [], $known, $diag);
+            if ($row === null) {
+                continue;
+            }
+            self::leftovers($record, 'bills', $d);
+            $numbers[$row['number']][] = $id;
+            $bills[$id] = $row;
+        }
+        foreach ($numbers as $ids) {
+            if (count($ids) > 1) {
+                foreach ($ids as $id) {
+                    unset($bills[$id]);
+                    $diag[] = self::diagnostic('duplicate_destination_key', 'bills', $id, 'number', null);
+                }
+            }
+        }
+        // Lines whose bill is not in a verified collection are individually visible.
+        foreach ($linesOf as $billId => $lines) {
+            if (!isset($byResource['bills'][$billId])) {
+                foreach (array_keys($lines) as $lineId) {
+                    $diag[] = self::diagnostic('unresolved_reference', 'bill_lines', (string)$lineId,
+                        'bill', 'target_unavailable_or_absent');
+                }
+            }
+        }
+        return array_values($bills);
+    }
+
+    /**
+     * @param array<string,mixed> $record
+     * @param array<string,array<string,mixed>> $lines
+     * @param array<string,bool> $contacts
+     * @param list<array<string,mixed>> $diag
+     * @return array<string,mixed>|null
+     */
+    private static function bill(array $record, array $lines, array $contacts, array &$diag): ?array {
+        $d = self::reporter($diag, 'bills', (string)$record['id']);
+        $o = self::observed($record);
+        $ok = true;
+        $bad = static function (string $field, ?string $detail = null) use (&$ok, $d): void {
+            $ok = false;
+            $d('unqualified_field', $field, $detail);
+        };
+        $number = self::text($o['number'] ?? null, 80);
+        $number = $number === null ? null : strtoupper($number);
+        if ($number === null || preg_match('~^[A-Z0-9_./:-]{2,80}$~D', $number) !== 1) {
+            $bad('number');
+            $number = null;
+        }
+        $issue = self::day($o['issue_on'] ?? null);
+        $due = self::day($o['due_on'] ?? null);
+        if ($issue === null) {
+            $bad('issue_on');
+        }
+        if ($due === null) {
+            $bad('due_on');
+        }
+        $status = self::text($o['status'] ?? null, 32);
+        $status = $status === null ? null : strtolower($status);
+        if ($status === null || preg_match('/^[a-z0-9_ -]{1,32}$/D', $status) !== 1) {
+            $bad('status', 'explicit_status_required');
+            $status = null;
+        } elseif (!in_array($status, self::BILL_STATUSES, true)) {
+            $bad('status', 'status_unrecognized');
+            $status = null;
+        }
+        $country = self::text($o['country'] ?? null, 2);
+        $country = $country === null ? null : strtoupper($country);
+        if ($country === null || preg_match('/^[A-Z]{2}$/D', $country) !== 1) {
+            $bad('country');
+            $country = null;
+        }
+        $region = null;
+        if (array_key_exists('region', $o) && $o['region'] !== null) {
+            $region = self::text($o['region'], 32);
+            $region = $region === null ? null : strtoupper($region);
+            if ($region === null || preg_match('/^[A-Z0-9-]{1,32}$/D', $region) !== 1) {
+                $bad('region');
+                $region = null;
+            }
+        }
+        $reference = null;
+        if (array_key_exists('reference', $o) && $o['reference'] !== null) {
+            $reference = self::text($o['reference'], 80);
+            if ($reference === null) {
+                $bad('reference');
+            }
+        }
+        $supplier = null;
+        $suppliers = [];
+        foreach ($record['references'] as $ref) {
+            if ($ref['type'] === 'reference' && $ref['role'] === 'contact' && $ref['resource'] === 'contacts') {
+                $suppliers[] = (string)$ref['id'];
+            } else {
+                $d('reference_not_carried', (string)$ref['role'], null);
+            }
+        }
+        if (count($suppliers) > 1) {
+            // Never pick one of several suppliers.
+            $ok = false;
+            $d('ambiguous_reference', 'contact', 'several_supplier_references');
+            $supplier = null;
+        } elseif ($suppliers !== []) {
+            $supplier = $suppliers[0];
+        }
+        if (count($suppliers) > 1) {
+            // Reported above; no extra supplier diagnostic.
+        } elseif ($supplier === null) {
+            $bad('contact', 'supplier_reference_required');
+        } elseif (!isset($contacts[$supplier])) {
+            $ok = false;
+            $d('unresolved_reference', 'contact', 'target_unavailable_or_withheld');
+            $supplier = null;
+        }
+        $money = self::money($record, 'bills', $d, true);
+        if ($money === null) {
+            $ok = false;
+        }
+        if ($money !== null && isset($money['_currency'])
+            && CurrencyMetadata::readMetadata($money['_currency'])['currencyPrecision'] !== $money['_scale']) {
+            $ok = false;
+            $d('currency_scale_mismatch', 'currency', null);
+        }
+        $total = $money['total'] ?? null;
+        if ($money !== null && $total === null) {
+            $bad('total', 'amount_required');
+        }
+        $currency = $money['_currency'] ?? null;
+        $scale = $money['_scale'] ?? null;
+        $lineRows = [];
+        if ($lines === []) {
+            $ok = false;
+            $d('incompatible_bill_layout', 'bill_lines', 'no_lines');
+        } elseif (count($lines) > 20) {
+            $ok = false;
+            $d('incompatible_bill_layout', 'bill_lines', 'too_many_lines');
+        } else {
+            foreach ($lines as $line) {
+                $row = self::billLine($line, $currency, $scale, $diag);
+                if ($row === null) {
+                    $ok = false;
+                    $d('incompatible_bill_layout', 'bill_lines', 'invalid_line');
+                    continue;
+                }
+                $lineRows[] = $row;
+            }
+        }
+        if ($issue !== null && $due !== null && $due < $issue) {
+            $bad('due_on', 'due_before_issue');
+        }
+        if ($ok && $total !== null && $lineRows !== []) {
+            // Lines carry tax_evidence none, so the exact line sum must equal the total
+            // (and any explicit subtotal; an explicit tax must be zero). No rounding.
+            $sum = 0;
+            foreach ($lineRows as $lr) {
+                $sum += $lr['quantity'] * $lr['unitPriceMinor'] - $lr['discountMinor'];
+            }
+            if (!is_int($sum) || $sum !== $total
+                || (($money['subtotal'] ?? null) !== null && $money['subtotal'] !== $sum)
+                || (($money['tax'] ?? null) !== null && $money['tax'] !== 0)) {
+                $ok = false;
+                $d('incompatible_bill_layout', 'total', 'total_mismatch_lines');
+            }
+        }
+        if ($ok && $total !== null && $total <= 0) {
+            // Native historical bill import rejects paid >= total, so a non-positive total
+            // would fail at apply (import_bill_status_review) and block its batch peers.
+            $ok = false;
+            $d('bill_payment_review_required', 'status', 'total_not_positive');
+        }
+        if ($ok && $status !== null && $total !== null) {
+            // Native payment-evidence rules (ImportService::billStatusReasons): a bill whose
+            // evidence needs review would make its whole batch not ready, so it is withheld
+            // individually here. Absent evidence stays absent; explicit paid zero stays eligible.
+            $paid = $money['paid'] ?? null;
+            $consistent = match ($status) {
+                'open' => $paid === 0,
+                'partial' => $paid !== null && $paid > 0 && $paid < $total,
+                default => false,
+            };
+            if (!$consistent) {
+                $ok = false;
+                $d('bill_payment_review_required', 'status',
+                    $paid === null && $status !== 'paid' ? 'payment_evidence_missing' : $status);
+            }
+        }
+        if (!$ok || $number === null || $issue === null || $due === null || $status === null
+            || $country === null || $supplier === null || $currency === null || $scale === null
+            || $total === null) {
+            return null;
+        }
+        $names = array_diff(array_keys($o), self::KNOWN['bills']);
+        $unmapped = $record['fields']['unmapped'] ?? null;
+        foreach (array_keys(is_array($unmapped) ? $unmapped : []) as $name) {
+            $names[] = $name;
+        }
+        $names = array_values(array_unique(array_filter(array_map('strval', $names),
+            static fn(string $n): bool => preg_match('/^[A-Za-z0-9_.:\[\]-]{1,64}$/D', $n) === 1)));
+        sort($names, SORT_STRING);
+        return [
+            'sourceId' => (string)$record['id'], 'number' => $number,
+            'supplierSourceId' => $supplier, 'issueOn' => $issue, 'dueOn' => $due,
+            'reference' => $reference, 'currency' => $currency, 'currencyScale' => $scale,
+            'status' => $status, 'totalMinor' => $total,
+            'subtotalMinor' => $money['subtotal'] ?? null, 'taxMinor' => $money['tax'] ?? null,
+            'paidMinor' => $money['paid'] ?? null,
+            'country' => $country, 'region' => $region,
+            'unmappedFields' => array_slice($names, 0, 50), 'lines' => $lineRows,
+        ];
+    }
+
+    /**
+     * @param array<string,mixed> $line
+     * @param list<array<string,mixed>> $diag
+     * @return array<string,mixed>|null
+     */
+    private static function billLine(array $line, ?string $currency, ?int $scale, array &$diag): ?array {
+        $d = self::reporter($diag, 'bill_lines', (string)$line['id']);
+        if (!self::eligible($line, $d)) {
+            return null;
+        }
+        $o = self::observed($line);
+        $ok = true;
+        $description = self::text($o['description'] ?? null, 255);
+        if ($description === null) {
+            $ok = false;
+            $d('unqualified_field', 'description', null);
+        }
+        $quantity = $o['quantity'] ?? null;
+        // Native TaxCalculator limit: quantities above 100000 are rejected for the whole batch.
+        if (is_int($quantity) && $quantity > 0 && $quantity <= 100000) {
+            $quantity = (int)$quantity;
+        } elseif (is_string($quantity)
+            && preg_match('/^([0-9]{1,12})(?:\.0{1,8})?$/D', $quantity, $qm) === 1
+            && ($qs = ltrim($qm[1], '0')) !== '' && strlen($qs) <= 6 && (int)$qs <= 100000) {
+            // Whole decimal text (leading zeros allowed): converted without rounding.
+            $quantity = (int)$qs;
+        } else {
+            $ok = false;
+            $d('unqualified_field', 'quantity', 'explicit_quantity_required');
+        }
+        $money = self::money($line, 'bill_lines', $d, true);
+        $unit = $money['unit_price'] ?? null;
+        if ($money === null) {
+            $ok = false;
+        } elseif ($unit === null) {
+            $ok = false;
+            $d('unqualified_field', 'unit_price', 'amount_required');
+        } elseif ($currency !== null && ($money['_currency'] !== $currency || $money['_scale'] !== $scale)) {
+            $ok = false;
+            $d('currency_mismatch', 'unit_price', 'line_currency_differs_from_bill');
+        }
+        // An absent discount is never an inferred zero; an explicit zero is valid.
+        if ($money !== null && $unit !== null && ($money['discount'] ?? null) === null) {
+            $ok = false;
+            $d('unqualified_field', 'discount', 'amount_required');
+        } elseif ($money !== null && $unit !== null && is_int($quantity)
+            && $money['discount'] > $quantity * $unit) {
+            // The native calculator rejects a discount above the line gross (invalid_discount).
+            $ok = false;
+            $d('incompatible_bill_layout', 'discount', 'discount_exceeds_line_gross');
+        }
+        // The native calculator rejects a line whose gross exceeds its limit for the whole batch.
+        if ($money !== null && $unit !== null && is_int($quantity) && $quantity > 0
+            && $unit > intdiv(\OCA\LibreFinance\Domain\Invoicing\TaxCalculator::MAX_MINOR, $quantity)) {
+            $ok = false;
+            $d('incompatible_bill_layout', 'unit_price', 'line_gross_exceeds_native_limit');
+        }
+        foreach ($line['references'] as $ref) {
+            if ($ref['role'] === 'tax_rule' || $ref['resource'] === 'tax_rules') {
+                // The destination row cannot carry tax evidence: withheld, never dropped.
+                $ok = false;
+                $d('tax_rule_not_carried', 'tax_rule', null);
+            } elseif (!($ref['type'] === 'parent' && $ref['role'] === 'bill')) {
+                $d('reference_not_carried', (string)$ref['role'], null);
+            }
+        }
+        if (($o['tax_evidence'] ?? null) === 'rules') {
+            $ok = false;
+            $d('tax_rule_not_carried', 'tax_evidence', null);
+        } elseif (($o['tax_evidence'] ?? null) !== 'none') {
+            // Absent or unrecognized tax evidence is never an inferred zero tax.
+            $ok = false;
+            $d('unqualified_field', 'tax_evidence', 'explicit_tax_evidence_required');
+        }
+        self::leftovers($line, 'bill_lines', $d);
+        if (!$ok || $money === null || $description === null || $unit === null) {
+            return null;
+        }
+        return ['sourceId' => (string)$line['id'], 'description' => $description,
+            'quantity' => $quantity, 'unitPriceMinor' => $unit,
+            'discountMinor' => $money['discount'], 'taxRuleSourceIds' => []];
+    }
+
+    /**
+     * @param array<string,mixed> $r
+     * @return array<string,mixed>|null
+     */
+    private static function account(array $r, callable $d): ?array {
+        $o = self::observed($r);
+        $ok = true;
+        $bad = static function (string $field, ?string $detail = null) use (&$ok, $d): void {
+            $ok = false;
+            $d('unqualified_field', $field, $detail);
+        };
+        $code = self::text($o['code'] ?? null, 32);
+        $code = $code === null ? null : strtoupper($code);
+        if ($code === null || preg_match('/^[A-Z0-9_-]{1,32}$/D', $code) !== 1) {
+            $bad('code');
+        }
+        $name = self::text($o['name'] ?? null, 150);
+        if ($name === null) {
+            $bad('name');
+        }
+        $kind = $o['kind'] ?? null;
+        if (!in_array($kind, ['bank', 'cash'], true)) {
+            $bad('kind');
+        }
+        if (!is_bool($o['enabled'] ?? null)) {
+            $bad('enabled', 'explicit_status_required');
+        }
+        $asOf = self::day($o['balance_as_of'] ?? null);
+        if ($asOf === null) {
+            $bad('balance_as_of');
+        }
+        $bankName = null;
+        if (array_key_exists('bank_name', $o) && $o['bank_name'] !== null) {
+            $bankName = self::text($o['bank_name'], 150);
+            if ($bankName === null) {
+                $bad('bank_name');
+            }
+        }
+        $number = null;
+        if (array_key_exists('number', $o) && $o['number'] !== null) {
+            $number = self::text($o['number'], 80);
+            if ($number === null || preg_match('/^[A-Za-z0-9 ._\/-]{1,80}$/D', $number) !== 1) {
+                $bad('number');
+            }
+        }
+        $money = self::money($r, 'accounts', $d, false);
+        if ($money === null) {
+            $ok = false;
+        } else {
+            foreach (['opening_balance', 'current_balance'] as $role) {
+                if (($money[$role] ?? null) === null) {
+                    $bad($role, 'amount_required');
+                }
+            }
+            if (isset($money['_currency'])
+                && CurrencyMetadata::readMetadata($money['_currency'])['currencyPrecision'] !== $money['_scale']) {
+                $ok = false;
+                $d('currency_scale_mismatch', 'currency', null);
+            }
+        }
+        if (!$ok || $money === null || !isset($money['_currency'])) {
+            return null;
+        }
+        return ['sourceId' => (string)$r['id'], 'code' => $code, 'name' => $name, 'kind' => $kind,
+            'currency' => $money['_currency'],
+            'openingBalanceMinor' => $money['opening_balance'],
+            'currentBalanceMinor' => $money['current_balance'],
+            'balanceAsOf' => $asOf, 'bankName' => $bankName, 'number' => $number,
+            'enabled' => $o['enabled']];
+    }
+
+    /**
+     * @param array<string,mixed> $r
+     * @return array<string,mixed>|null
+     */
+    private static function contact(array $r, callable $d): ?array {
+        $o = self::observed($r);
+        $ok = true;
+        $bad = static function (string $field, ?string $detail = null) use (&$ok, $d): void {
+            $ok = false;
+            $d('unqualified_field', $field, $detail);
+        };
+        $name = self::text($o['name'] ?? null, 150);
+        if ($name === null) {
+            $bad('name');
+        }
+        $kind = $o['kind'] ?? null;
+        if (!in_array($kind, ['customer', 'vendor', 'both'], true)) {
+            $bad('kind');
+        }
+        $email = null;
+        if (array_key_exists('email', $o) && $o['email'] !== null) {
+            $email = self::text($o['email'], 190);
+            if ($email === null || filter_var($email, FILTER_VALIDATE_EMAIL) === false) {
+                $bad('email');
+            }
+        }
+        $taxId = null;
+        if (array_key_exists('tax_id', $o) && $o['tax_id'] !== null) {
+            $taxId = self::text($o['tax_id'], 40);
+            if ($taxId === null || preg_match('~^[A-Za-z0-9./-]+$~', $taxId) !== 1) {
+                $bad('tax_id');
+            }
+        }
+        if (!$ok) {
+            return null;
+        }
+        return ['sourceId' => (string)$r['id'], 'name' => $name, 'kind' => $kind,
+            'email' => $email, 'taxId' => $taxId];
+    }
+
+    /**
+     * @param array<string,mixed> $r
+     * @return array<string,mixed>|null
+     */
+    private static function category(array $r, callable $d): ?array {
+        $o = self::observed($r);
+        $ok = true;
+        $bad = static function (string $field, ?string $detail = null) use (&$ok, $d): void {
+            $ok = false;
+            $d('unqualified_field', $field, $detail);
+        };
+        $code = self::text($o['code'] ?? null, 40);
+        $code = $code === null ? null : strtoupper($code);
+        if ($code === null || preg_match('/^[A-Z0-9_-]{2,40}$/D', $code) !== 1) {
+            $bad('code');
+        }
+        $name = self::text($o['name'] ?? null, 150);
+        if ($name === null) {
+            $bad('name');
+        }
+        $kind = $o['kind'] ?? null;
+        if (!in_array($kind, ['income', 'expense'], true)) {
+            $bad('kind');
+        }
+        $accountCode = null;
+        if (array_key_exists('account_code', $o) && $o['account_code'] !== null) {
+            $accountCode = self::text($o['account_code'], 32);
+            $accountCode = $accountCode === null ? null : strtoupper($accountCode);
+            if ($accountCode === null || preg_match('/^[A-Z0-9._-]{1,32}$/D', $accountCode) !== 1) {
+                $bad('account_code');
+            }
+        }
+        $parent = null;
+        $parents = [];
+        foreach ($r['references'] as $ref) {
+            if (in_array($ref['type'], ['reference', 'parent'], true) && $ref['role'] === 'parent_category'
+                && $ref['resource'] === 'categories') {
+                $parents[] = (string)$ref['id'];
+            } else {
+                $d('reference_not_carried', (string)$ref['role'], null);
+            }
+        }
+        if (count($parents) > 1) {
+            // Never pick one of several parents.
+            $ok = false;
+            $d('ambiguous_reference', 'parent_category', 'several_parent_references');
+        } elseif ($parents !== []) {
+            $parent = $parents[0];
+        }
+        if ($parent !== null && (strlen($parent) > 80 || $parent === (string)$r['id'])) {
+            $ok = false;
+            $d('unresolved_reference', 'parent_category', 'invalid_parent');
+        }
+        if (!$ok) {
+            return null;
+        }
+        return ['sourceId' => (string)$r['id'], 'code' => $code, 'name' => $name, 'kind' => $kind,
+            'parentSourceId' => $parent, 'accountCode' => $accountCode];
+    }
+
+    /**
+     * @param array<string,mixed> $r
+     * @return array<string,mixed>|null
+     */
+    private static function item(array $r, callable $d): ?array {
+        $o = self::observed($r);
+        $ok = true;
+        $bad = static function (string $field, ?string $detail = null) use (&$ok, $d): void {
+            $ok = false;
+            $d('unqualified_field', $field, $detail);
+        };
+        $sku = self::text($o['sku'] ?? null, 48);
+        $sku = $sku === null ? null : strtoupper($sku);
+        if ($sku === null || preg_match('/^[A-Z0-9._-]{1,48}$/D', $sku) !== 1) {
+            $bad('sku');
+        }
+        $name = self::text($o['name'] ?? null, 160);
+        if ($name === null) {
+            $bad('name');
+        }
+        $kind = $o['kind'] ?? null;
+        if (!in_array($kind, ['product', 'service'], true)) {
+            $bad('kind');
+        }
+        if (!is_bool($o['enabled'] ?? null)) {
+            $bad('enabled', 'explicit_status_required');
+        }
+        $description = null;
+        if (array_key_exists('description', $o) && $o['description'] !== null) {
+            $description = self::text($o['description'], 4000, true);
+            if ($description === null) {
+                $bad('description');
+            }
+        }
+        $unitCode = null;
+        if (array_key_exists('unit_code', $o) && $o['unit_code'] !== null) {
+            $unitCode = self::text($o['unit_code'], 16);
+            $unitCode = $unitCode === null ? null : strtoupper($unitCode);
+            if ($unitCode === null || preg_match('/^[A-Z0-9._-]{1,16}$/D', $unitCode) !== 1) {
+                $bad('unit_code');
+            }
+        }
+        $unitLabel = null;
+        if (array_key_exists('unit_label', $o) && $o['unit_label'] !== null) {
+            $unitLabel = self::text($o['unit_label'], 40);
+            if ($unitLabel === null) {
+                $bad('unit_label');
+            }
+        }
+        $money = self::money($r, 'items', $d, true);
+        if ($money === null) {
+            $ok = false;
+        } elseif (($money['unit_price'] ?? null) === null) {
+            $bad('unit_price', 'amount_required');
+        }
+        if ($money !== null && isset($money['_currency'])
+            && CurrencyMetadata::readMetadata($money['_currency'])['currencyPrecision'] !== $money['_scale']) {
+            $ok = false;
+            $d('currency_scale_mismatch', 'currency', null);
+        }
+        if (!$ok || $money === null || !isset($money['_currency'])) {
+            return null;
+        }
+        return ['sourceId' => (string)$r['id'], 'sku' => $sku, 'name' => $name, 'kind' => $kind,
+            'description' => $description, 'currency' => $money['_currency'],
+            'currencyScale' => $money['_scale'], 'unitPriceMinor' => $money['unit_price'],
+            'unitCode' => $unitCode, 'unitLabel' => $unitLabel,
+            'salePriceMinor' => $money['sale_price'] ?? null,
+            'purchasePriceMinor' => $money['purchase_price'] ?? null,
+            'enabled' => $o['enabled']];
+    }
+
+    /**
+     * Money rows by role as exact integers, with the single currency and scale of
+     * the record. Absent roles are absent keys, never zero. null means rejected.
+     *
+     * @param array<string,mixed> $record
+     * @return array<string,mixed>|null
+     */
+    private static function money(array $record, string $resource, callable $d, bool $unsigned): ?array {
+        $out = [];
+        $currency = null;
+        $scale = null;
+        $ok = true;
+        foreach ($record['money'] as $m) {
+            $role = (string)$m['role'];
+            if (!in_array($role, self::ROLES[$resource], true)) {
+                $d('unmapped_money', $role, null);
+                continue;
+            }
+            $amount = self::amount((string)$m['minor'], !$unsigned);
+            if ($amount === null) {
+                $ok = false;
+                $d('amount_out_of_range', $role, null);
+                continue;
+            }
+            if (!is_int($m['scale']) || $m['scale'] < 0 || $m['scale'] > self::MAX_SCALE) {
+                // The normalized parsers reject larger scales for the whole batch.
+                $ok = false;
+                $d('currency_scale_unsupported', $role, null);
+                continue;
+            }
+            if (($currency !== null && $currency !== $m['currency']) || ($scale !== null && $scale !== $m['scale'])) {
+                $ok = false;
+                $d('currency_mismatch', $role, null);
+                continue;
+            }
+            $currency = (string)$m['currency'];
+            $scale = (int)$m['scale'];
+            $out[$role] = $amount;
+        }
+        if (!$ok) {
+            return null;
+        }
+        $out['_currency'] = $currency;
+        $out['_scale'] = $scale;
+        return $out;
+    }
+
+    private static function amount(string $minor, bool $signed): ?int {
+        $pattern = $signed ? '/^-?(?:0|[1-9][0-9]{0,12})$/D' : '/^(?:0|[1-9][0-9]{0,12})$/D';
+        if (preg_match($pattern, $minor) !== 1) {
+            return null;
+        }
+        $value = (int)$minor;
+        return abs($value) <= 9000000000000 ? $value : null;
+    }
+
+    /**
+     * A record is mapped only when it is active and its origin ID fits the
+     * destination identity limit. Deleted or archived state is never inferred.
+     *
+     * @param array<string,mixed> $record
+     */
+    private static function eligible(array $record, callable $d): bool {
+        if (isset($record['layoutRejected'])) {
+            // Already reported once per reason by the layout qualification.
+            return false;
+        }
+        if (($record['kind'] ?? null) === 'source_only') {
+            $d('record_kind_unsupported', 'kind', 'source_only');
+            return false;
+        }
+        if ($record['state'] !== 'active') {
+            $d('record_state_unsupported', 'state', (string)$record['state']);
+            return false;
+        }
+        $id = (string)$record['id'];
+        if (strlen($id) > 80 || preg_match('/^[A-Za-z0-9_.:-]+$/D', $id) !== 1) {
+            $d('origin_id_unsupported', 'id', null);
+            return false;
+        }
+        return true;
+    }
+
+    /** @param array<string,mixed> $record */
+    private static function leftovers(array $record, string $resource, callable $d): void {
+        // Attachments are verified by the bundle but never migrated: one diagnostic each, ID only.
+        foreach ($record['artifactIds'] ?? [] as $artifactId) {
+            $d('artifact_not_carried', 'artifacts', (string)$artifactId);
+        }
+        foreach (array_keys(self::observed($record)) as $name) {
+            if (!in_array((string)$name, self::KNOWN[$resource], true)) {
+                $d('unmapped_field', (string)$name, 'observed');
+            }
+        }
+        $unmapped = $record['fields']['unmapped'] ?? null;
+        if (is_array($unmapped)) {
+            foreach (array_keys($unmapped) as $name) {
+                $d('unmapped_field', (string)$name, 'unmapped');
+            }
+        }
+        if (in_array($resource, ['contacts', 'categories'], true)) {
+            // No money role is mapped for these resources; money() is not called.
+            foreach ($record['money'] ?? [] as $m) {
+                $d('unmapped_money', (string)($m['role'] ?? ''), null);
+            }
+        }
+        if (in_array($resource, ['accounts', 'contacts', 'items'], true)) {
+            foreach ($record['references'] as $ref) {
+                $d('reference_not_carried', (string)$ref['role'], null);
+            }
+        }
+    }
+
+    /**
+     * @param array<string,mixed> $record
+     * @return array<string,mixed>
+     */
+    private static function observed(array $record): array {
+        $observed = $record['fields']['observed'] ?? [];
+        return is_array($observed) ? $observed : [];
+    }
+
+    private static function text(mixed $value, int $max, bool $multiline = false): ?string {
+        if (!is_string($value)) {
+            return null;
+        }
+        $value = trim($value);
+        if ($value === '' || mb_strlen($value) > $max) {
+            return null;
+        }
+        $pattern = $multiline ? '/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/' : '/[\x00-\x1F\x7F]/';
+        return preg_match($pattern, $value) === 1 ? null : $value;
+    }
+
+    private static function day(mixed $value): ?string {
+        if (!is_string($value) || preg_match('/^\d{4}-\d{2}-\d{2}$/D', $value) !== 1) {
+            return null;
+        }
+        $date = \DateTimeImmutable::createFromFormat('!Y-m-d', $value);
+        return $date !== false && $date->format('Y-m-d') === $value ? $value : null;
+    }
+
+    /** @param list<array<string,mixed>> $diag */
+    private static function reporter(array &$diag, string $resource, string $id): callable {
+        return static function (string $code, ?string $field = null, ?string $detail = null) use (&$diag, $resource, $id): void {
+            $diag[] = self::diagnostic($code, $resource, $id, $field, $detail);
+        };
+    }
+
+    /** @return array<string,mixed> */
+    private static function diagnostic(string $code, string $resource, ?string $id,
+        ?string $field, ?string $detail): array {
+        return ['code' => $code, 'resource' => $resource, 'recordId' => $id,
+            'field' => $field, 'detail' => $detail];
+    }
+
+    /**
+     * Deterministic dependency-ordered batches: records ordered by section and
+     * origin ID (categories parents first), independent of the chunk layout.
+     *
+     * @param array<string,list<array<string,mixed>>> $rows
+     * @param list<array<string,mixed>> $diag
+     * @return list<array<string,mixed>>
+     */
+    private function batches(array $rows, string $system, string $workspaceId, array &$diag): array {
+        $skeleton = ['format' => self::NORMALIZED,
+            'source' => ['system' => $system, 'companyId' => $workspaceId]];
+        foreach (array_keys(self::SECTIONS) as $section) {
+            $skeleton[$section] = [];
+        }
+        $base = strlen(self::encode($skeleton));
+        foreach (['accounts', 'contacts', 'items', 'bills'] as $section) {
+            usort($rows[$section], static fn(array $a, array $b): int => strcmp($a['sourceId'], $b['sourceId']));
+        }
+        $batches = [];
+        $current = [];
+        $count = 0;
+        $size = $base;
+        $flush = function () use (&$batches, &$current, &$count, &$size, $base, $system, $workspaceId): void {
+            if ($count === 0) {
+                return;
+            }
+            $document = ['format' => self::NORMALIZED,
+                'source' => ['system' => $system, 'companyId' => $workspaceId]];
+            $counts = [];
+            foreach (array_keys(self::SECTIONS) as $section) {
+                if (isset($current[$section])) {
+                    $document[$section] = $current[$section];
+                    $counts[$section] = count($current[$section]);
+                }
+            }
+            $json = self::encode($document);
+            if (strlen($json) > self::MAX_BYTES) {
+                throw new DomainException('invalid_import_size');
+            }
+            $batches[] = ['json' => $json, 'sha256' => hash('sha256', $json),
+                'records' => $count, 'bytes' => strlen($json), 'counts' => $counts];
+            $current = [];
+            $count = 0;
+            $size = $base;
+        };
+        foreach (array_keys(self::SECTIONS) as $section) {
+            if ($section === 'bills') {
+                // The destination plan resolves a bill's supplier only through an already
+                // applied mapping: bills therefore always start a batch after their contacts.
+                $flush();
+            }
+            foreach ($rows[$section] as $row) {
+                $length = strlen(self::encode($row)) + 1;
+                if ($base + $length > self::MAX_BYTES) {
+                    $diag[] = self::diagnostic('record_too_large', $section, (string)$row['sourceId'], null, null);
+                    continue;
+                }
+                if ($count >= self::MAX_RECORDS || $size + $length > self::MAX_BYTES) {
+                    $flush();
+                }
+                $current[$section][] = $row;
+                ++$count;
+                $size += $length;
+            }
+        }
+        $flush();
+        return $batches;
+    }
+
+    private static function encode(mixed $value): string {
+        return json_encode($value, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    }
+}

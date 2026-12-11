@@ -291,4 +291,29 @@ final class ImportServiceTest extends TestCase {
             }
         }
     }
+
+    public function testNeutralEvidenceBindingIsOptionalAndMustBeAFullSha256(): void {
+        $method = new \ReflectionMethod(ImportService::class, 'validateBinding');
+        $method->invoke(null, '');
+        $method->invoke(null, str_repeat('a', 64));
+        foreach ([str_repeat('A', 64), str_repeat('a', 63), str_repeat('a', 65), 'not-a-hash', ' '] as $bad) {
+            try {
+                $method->invoke(null, $bad);
+                self::fail('Expected rejection of a malformed evidence binding');
+            } catch (DomainException $e) {
+                self::assertSame('invalid_import_plan_binding', $e->getMessage());
+            }
+        }
+    }
+
+    public function testBindingIsAnOptionalTrailingHookOfPlanAndApplyOnly(): void {
+        // Existing callers (no binding) keep their exact plan hash and behavior.
+        foreach (['mappingPlan', 'apply'] as $name) {
+            $parameters = (new \ReflectionMethod(ImportService::class, $name))->getParameters();
+            $last = end($parameters);
+            self::assertSame('binding', $last->getName());
+            self::assertTrue($last->isOptional());
+            self::assertSame('', $last->getDefaultValue());
+        }
+    }
 }

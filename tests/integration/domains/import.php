@@ -3881,6 +3881,149 @@ if ($sbBalancesAfter !== $sbBalancesBefore) {
     throw new \RuntimeException('The source binding changed ledger, document or banking state.');
 }
 
+// Neutral bundle import (#369): verified binding, deterministic per-batch plan, confirmed and
+// resumable apply through the existing import authority. Synthetic data only; no posting.
+$nbSpace = $t->check('create workspace for the neutral bundle import', $a, 'POST', '/spaces',
+    ['name' => 'Synthetic neutral import', 'kind' => 'organization', 'currency' => 'BRL'], 201);
+$nbOther = $t->check('create a second workspace for neutral import isolation', $a, 'POST', '/spaces',
+    ['name' => 'Synthetic neutral isolation', 'kind' => 'organization', 'currency' => 'BRL'], 201);
+$nbBase = '/spaces/' . (int)$nbSpace['id'];
+$nbWs = 'nb-' . $tag;
+$nbBundle = static function (int $per, string $vendorName = 'Synthetic vendor') use ($hrEncode, $hrRecord, $nbWs): array {
+    $money = static fn(string $role, string $minor): array => ['role' => $role, 'minor' => $minor,
+        'currency' => 'BRL', 'scale' => 2];
+    $ref = static fn(string $resource, string $id, string $role, string $type): array => [
+        'workspaceId' => $nbWs, 'resource' => $resource, 'id' => $id, 'role' => $role, 'type' => $type];
+    $groups = [
+        'contacts' => [
+            $hrRecord('vendor-1', 'master_data', [], [], ['name' => $vendorName . ' 1', 'kind' => 'vendor']),
+            $hrRecord('vendor-2', 'master_data', [], [], ['name' => $vendorName . ' 2', 'kind' => 'vendor']),
+        ],
+        'bills' => [$hrRecord('bill-1', 'commercial_document',
+            [$money('total', '30000'), $money('paid', '0')], [$ref('contacts', 'vendor-1', 'contact', 'reference')],
+            ['number' => 'NB-' . strtoupper(substr(md5($nbWs), 0, 6)), 'issue_on' => '2026-01-05',
+                'due_on' => '2026-02-05', 'status' => 'open', 'country' => 'BR'])],
+        'bill_lines' => [
+            $hrRecord('line-1', 'commercial_document', [$money('unit_price', '10000'), $money('discount', '0')],
+                [$ref('bills', 'bill-1', 'bill', 'parent')], ['description' => 'Synthetic line 1', 'quantity' => 1, 'tax_evidence' => 'none']),
+            $hrRecord('line-2', 'commercial_document', [$money('unit_price', '20000'), $money('discount', '0')],
+                [$ref('bills', 'bill-1', 'bill', 'parent')], ['description' => 'Synthetic line 2', 'quantity' => 1, 'tax_evidence' => 'none']),
+        ],
+    ];
+    $resources = [];
+    $descriptors = [];
+    $texts = [];
+    foreach ($groups as $resource => $records) {
+        $resources[] = ['resource' => $resource, 'status' => 'complete', 'count' => count($records)];
+        foreach (array_chunk($records, $per) as $part) {
+            $id = 'nc-' . (count($descriptors) + 1);
+            $text = $hrEncode(['format' => 'librefinance.interchange.chunk.v1', 'id' => $id,
+                'workspaceId' => $nbWs, 'resource' => $resource, 'records' => $part]);
+            $texts[$id] = $text;
+            $descriptors[] = ['id' => $id, 'workspaceId' => $nbWs, 'resource' => $resource,
+                'count' => count($part), 'bytes' => strlen($text), 'sha256' => hash('sha256', $text)];
+        }
+    }
+    $resources[] = ['resource' => 'settlements', 'status' => 'unavailable', 'count' => null];
+    $manifest = $hrEncode(['format' => 'librefinance.interchange.v1',
+        'source' => ['system' => 'generic', 'instanceId' => 'nb-inst', 'version' => '1'],
+        'snapshotId' => 'nb-snap', 'cutoff' => '2026-01-31T00:00:00Z',
+        'workspaces' => [['id' => $nbWs, 'resources' => $resources]],
+        'chunks' => $descriptors, 'artifacts' => []]);
+    return ['manifest' => $manifest, 'bundleJson' => $hrEncode(['manifest' => $manifest, 'chunks' => $texts])];
+};
+$nbA = $nbBundle(250);
+$nbRepartitioned = $nbBundle(1);
+$nbChanged = $nbBundle(250, 'Changed vendor');
+$nbRequest = static fn(array $bundle, array $extra = []): array => ['bundleJson' => $bundle['bundleJson'],
+    'sourceWorkspaceId' => $nbWs] + $extra;
+$nbJournalsBefore = $t->check('journals before the neutral import', $a, 'GET', $nbBase . '/journals', null, 200);
+
+$t->checkModule('a neutral review without a verified source binding is refused', $a, $app, 'POST',
+    $nbBase . '/neutral-import/review', $nbRequest($nbA), 422);
+$t->checkModule('a source workspace that the manifest does not declare is refused', $a, $app, 'POST',
+    $nbBase . '/neutral-import/review', ['sourceWorkspaceId' => 'nb-unknown'] + $nbRequest($nbA), 422);
+$t->checkModule('the source instance is bound explicitly for the selected company', $a, $app, 'POST',
+    $nbBase . '/source-bindings', $nbRequest($nbA) + ['sourceCompanyId' => $nbWs,
+        'evidenceDigest' => hash('sha256', $nbA['manifest']), 'expectedRevision' => 0], 200);
+$t->checkModule('a bound company of one workspace is not bound in another (cross-workspace denial)', $a, $app,
+    'POST', '/spaces/' . (int)$nbOther['id'] . '/neutral-import/review', $nbRequest($nbA), 422);
+$t->check('viewer B added for the neutral import', $a, 'POST', $nbBase . '/members',
+    ['uid' => $b, 'role' => 'viewer'], 200);
+$t->checkModule('a viewer cannot apply a neutral batch', $b, $app, 'POST', $nbBase . '/neutral-import/apply',
+    $nbRequest($nbA, ['batchIndex' => 0, 'mappingHash' => str_repeat('a', 64),
+        'planHash' => str_repeat('b', 64), 'confirmed' => true]), 403);
+$t->check('viewer B removed after the neutral import', $a, 'DELETE', $nbBase . '/members/' . $b, null, 200);
+$t->checkModule('an outside user cannot review in a foreign workspace', $b, $app, 'POST',
+    $nbBase . '/neutral-import/review', $nbRequest($nbA), 404);
+
+$nbReview = $t->checkModule('the neutral review lists coverage, controls and ordered batches', $a, $app, 'POST',
+    $nbBase . '/neutral-import/review', $nbRequest($nbA), 200,
+    static fn(array $v): bool => $v['writes'] === false && count($v['batches']) === 2
+        && $v['source']['bindingVerified'] === true && $v['source']['instanceId'] === 'nb-inst'
+        && $v['controls'] === [['control' => 'bills_total', 'currency' => 'BRL', 'scale' => 2, 'minor' => '30000']]
+        && $v['records']['bill_lines'] === ['verified' => 2, 'mapped' => 2, 'withheld' => 0]
+        && count(array_filter($v['diagnostics'], static fn(array $d): bool =>
+            $d['code'] === 'unavailable_collection' && $d['resource'] === 'settlements')) === 1);
+$t->checkModule('the same bundle repartitioned into other chunks keeps batches and mapping hash', $a, $app,
+    'POST', $nbBase . '/neutral-import/review', $nbRequest($nbRepartitioned), 200,
+    static fn(array $v): bool => $v['mappingHash'] === $nbReview['mappingHash']
+        && array_column($v['batches'], 'sha256') === array_column($nbReview['batches'], 'sha256')
+        && $v['manifestSha256'] !== $nbReview['manifestSha256']);
+$nbBinding = static fn(int $index, array $over = []): array => $nbRequest($nbA, $over + ['batchIndex' => $index,
+    'mappingHash' => $nbReview['mappingHash']]);
+$nbPlan0 = $t->checkModule('plan of the catalog batch is ready and writes nothing', $a, $app, 'POST',
+    $nbBase . '/neutral-import/plan', $nbBinding(0), 200,
+    static fn(array $v): bool => $v['plan']['ready'] === true && $v['plan']['writes'] === false
+        && $v['plan']['counts']['create_candidate'] === 2 && $v['batchCount'] === 2);
+$t->checkModule('the bills batch is not ready before its supplier batch is applied', $a, $app, 'POST',
+    $nbBase . '/neutral-import/plan', $nbBinding(1), 200,
+    static fn(array $v): bool => $v['plan']['ready'] === false && $v['plan']['counts']['missing_relation'] === 1);
+$nbApply = static fn(int $index, string $planHash, array $over = []): array => $nbBinding($index,
+    $over + ['planHash' => $planHash, 'confirmed' => true]);
+$t->checkModule('apply without confirmation is refused', $a, $app, 'POST', $nbBase . '/neutral-import/apply',
+    $nbApply(0, $nbPlan0['plan']['planHash'], ['confirmed' => false]), 422);
+$t->checkModule('a stale mapping hash is refused and writes nothing', $a, $app, 'POST',
+    $nbBase . '/neutral-import/apply', $nbApply(0, $nbPlan0['plan']['planHash'],
+        ['mappingHash' => str_repeat('0', 64)]), 409);
+$t->checkModule('a confirmation of another batch is stale for this batch', $a, $app, 'POST',
+    $nbBase . '/neutral-import/apply', $nbApply(1, $nbPlan0['plan']['planHash']), 409);
+$t->checkModule('a changed source invalidates the confirmation', $a, $app, 'POST',
+    $nbBase . '/neutral-import/apply', ['bundleJson' => $nbChanged['bundleJson']]
+        + $nbApply(0, $nbPlan0['plan']['planHash']), 409);
+// Same mappingHash and batches, different manifest hash: only the manifest binding can refuse it.
+$t->checkModule('a repartitioned bundle with another manifest hash invalidates the confirmation', $a, $app,
+    'POST', $nbBase . '/neutral-import/apply', ['bundleJson' => $nbRepartitioned['bundleJson']]
+        + $nbApply(0, $nbPlan0['plan']['planHash']), 409);
+$t->checkModule('a confirmation cannot be reused with another source workspace', $a, $app, 'POST',
+    $nbBase . '/neutral-import/apply', ['sourceWorkspaceId' => 'nb-unknown']
+        + $nbApply(0, $nbPlan0['plan']['planHash']), 422);
+$t->checkModule('the interrupted first step creates one record and offers the resume offset', $a, $app, 'POST',
+    $nbBase . '/neutral-import/apply', $nbApply(0, $nbPlan0['plan']['planHash'], ['limit' => 1]), 200,
+    static fn(array $v): bool => $v['created'] === 1 && $v['complete'] === false && $v['nextOffset'] === 1);
+$t->checkModule('the resumed step completes without duplicating the first record', $a, $app, 'POST',
+    $nbBase . '/neutral-import/apply', $nbApply(0, $nbPlan0['plan']['planHash'], ['offset' => 1]), 200,
+    static fn(array $v): bool => $v['created'] === 1 && $v['complete'] === true);
+$t->checkModule('a full replay is idempotent by source identity', $a, $app, 'POST',
+    $nbBase . '/neutral-import/apply', $nbApply(0, $nbPlan0['plan']['planHash']), 200,
+    static fn(array $v): bool => $v['created'] === 0 && $v['replayed'] === 2 && $v['complete'] === true);
+$nbPlan1 = $t->checkModule('the bills batch becomes ready once its supplier is mapped', $a, $app, 'POST',
+    $nbBase . '/neutral-import/plan', $nbBinding(1), 200,
+    static fn(array $v): bool => $v['plan']['ready'] === true && $v['plan']['counts']['create_candidate'] === 1);
+$t->checkModule('the confirmed bills batch applies exactly one bill', $a, $app, 'POST',
+    $nbBase . '/neutral-import/apply', $nbApply(1, $nbPlan1['plan']['planHash'], ['limit' => 100]), 200,
+    static fn(array $v): bool => $v['created'] === 1 && $v['complete'] === true);
+$t->checkModule('a replay of the bills batch creates nothing', $a, $app, 'POST',
+    $nbBase . '/neutral-import/apply', $nbApply(1, $nbPlan1['plan']['planHash'], ['limit' => 100]), 200,
+    static fn(array $v): bool => $v['created'] === 0 && $v['replayed'] === 1);
+$t->checkModule('every batch now plans as already mapped', $a, $app, 'POST',
+    $nbBase . '/neutral-import/plan', $nbBinding(0), 200,
+    static fn(array $v): bool => $v['plan']['counts']['mapped'] === $v['plan']['total']);
+$nbJournalsAfter = $t->check('journals after the neutral import', $a, 'GET', $nbBase . '/journals', null, 200);
+if ($nbJournalsAfter !== $nbJournalsBefore) {
+    throw new \RuntimeException('The neutral import posted journal entries.');
+}
+
 // Paired transfer, unpaired leg, conflicting allocation and missing document target.
 $hrLeg = static fn(string $id, string $type, string $minor, string $account, array $refs, string $reference): array =>
     $hrRecord($id, 'settlement', $hrMoney($minor),

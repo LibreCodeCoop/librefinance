@@ -296,5 +296,29 @@ reject('corrupt chunk keeps the existing integrity error with the option', 'inte
     fn() => $validator->inspect($cm, $cc, [], null, null, $layoutOption));
 reject('record option is bounded', 'invalid_interchange_records_option',
     fn() => $validator->inspect($lm1, $lc1, [], null, null, ['limit' => 101]));
+
+// Verified record index (#369): full fields and money only for hash-verified chunks,
+// returned only by the explicit inspectVerified() entry point.
+$vFull = $validator->inspectVerified($bytes, $chunks, $artifacts);
+$vIncomplete = $validator->inspectVerified($bytes, $partial);
+$vEmpty = $validator->inspectVerified($bytes, [], []);
+$vAgain = $validator->inspectVerified($bytes, array_reverse($chunks, true), $artifacts);
+check('verified index carries every verified record with money, references and fields',
+    count($vFull['verifiedRecords']) === 7
+    && array_keys($vFull['verifiedRecords']) === array_keys($full['recordIndex'])
+    && isset($vFull['verifiedRecords']['company-a/accounts/cash']['fields'], $vFull['verifiedRecords']['company-a/accounts/cash']['money'],
+        $vFull['verifiedRecords']['company-a/accounts/cash']['references'])
+    && $vFull['verifiedRecords']['company-a/accounts/cash']['sha256'] === $full['recordIndex']['company-a/accounts/cash']['sha256']);
+check('verified index withholds records of an unverified chunk',
+    !isset($vIncomplete['verifiedRecords']['company-a/accounts/cash'])
+    && count($vIncomplete['verifiedRecords']) < count($vFull['verifiedRecords'])
+    && $vIncomplete['recordIndex'] === []);
+check('verified index is empty when no chunk bytes were supplied', $vEmpty['verifiedRecords'] === []);
+check('verified index is independent of delivery order',
+    $vAgain['verifiedRecords'] === $vFull['verifiedRecords']);
+check('default and paged inspections never carry the full verified index',
+    !array_key_exists('verifiedRecords', $full) && !array_key_exists('verifiedRecords', $incomplete)
+    && !array_key_exists('verifiedRecords', $validator->inspect($lm1, $lc1, [], null, null, ['limit' => 1]))
+    && count($validator->inspect($lm1, $lc1, [], null, null, ['limit' => 1])['records']['items']) === 1);
 // Vendor-specific conversion coverage lives in the optional adapter app's own tests.
 echo "ALL CHECKS PASSED: $checks\n";

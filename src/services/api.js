@@ -255,6 +255,29 @@ export function confirmSourceBinding(spaceId, { bundleJson, sourceCompanyId, evi
     { bundleJson, sourceCompanyId, evidenceDigest, expectedRevision })
 }
 
+/**
+ * Neutral-bundle import (#369). The source workspace is chosen explicitly from the
+ * manifest; the server validates the bundle, requires the verified source-instance
+ * binding and recomputes the deterministic batches on every call. Nothing is posted.
+ */
+export function neutralImportReview(spaceId, { bundleJson, sourceWorkspaceId, diagnosticOffset = 0 }) {
+  return financeApi('librefinance', spaceId, '/neutral-import/review', 'POST',
+    { bundleJson, sourceWorkspaceId, diagnosticOffset })
+}
+
+/** Read-only plan of one batch, bound to the bundle, source workspace and mapping. */
+export function neutralImportPlan(spaceId, { bundleJson, sourceWorkspaceId, batchIndex, mappingHash = '', cutoff = '' }) {
+  return financeApi('librefinance', spaceId, '/neutral-import/plan', 'POST',
+    { bundleJson, sourceWorkspaceId, batchIndex: Number(batchIndex), mappingHash, cutoff })
+}
+
+/** Confirmed apply of one batch step; resumable through offset/nextOffset. */
+export function neutralImportApply(spaceId, { bundleJson, sourceWorkspaceId, batchIndex, mappingHash, planHash, cutoff = '', limit = 0, offset = 0 }) {
+  return financeApi('librefinance', spaceId, '/neutral-import/apply', 'POST',
+    { bundleJson, sourceWorkspaceId, batchIndex: Number(batchIndex), mappingHash, planHash,
+      confirmed: true, cutoff, limit: Number(limit), offset: Number(offset) })
+}
+
 function ageingQuery(scope, extra = {}) {
   const query = new URLSearchParams({
     asOf: scope.asOf, direction: scope.direction,

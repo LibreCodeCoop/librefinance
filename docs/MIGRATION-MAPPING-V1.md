@@ -125,7 +125,23 @@ payable `total - paidMinor`); payable ageing therefore reports it as
 `bill_payment_evidence_missing` or `bill_payment_inconsistent` and block the
 plan until the operator corrects the export. No payment, allocation,
 settlement, journal entry or fiscal document is ever created. A non-integer
-quantity is `bill_quantity_unsupported`. Fields the exporter could not map are
+quantity is `bill_quantity_unsupported`. The neutral bridge withholds, with its
+own per-bill diagnostic, a bill whose `due_on` is before `issue_on`
+(`unqualified_field` `due_on`, `due_before_issue`) and a bill whose exact line
+sum (`quantity * unit_price - discount`, no rounding) differs from `total`, from an
+explicit `subtotal`, or from an explicit non-zero `tax`
+(`incompatible_bill_layout` `total`, `total_mismatch_lines`), so valid peer
+bills stay ready. Further per-record withholding mirrors native planner rules so
+one record never blocks its batch: a line discount above `quantity * unit_price`
+(`discount_exceeds_line_gross`), a quantity above 100000, an item or bill amount
+whose scale differs from the currency's registered precision
+(`currency_scale_mismatch`), a category whose bundled parent has a different kind
+(`incompatible_parent_kind`) and a category chain beyond 47 ancestors (48 with an
+account code, `category_depth_exceeded`); descendants are withheld too. The
+canonical `accounts` and `items` layouts require an explicit boolean `enabled`
+(`true` or `false`); it is never derived from `state`. The review counts every hash-verified record delivered for a
+supported resource as `verified`, including those of an unavailable collection
+(mapped 0, withheld equal to verified). Fields the exporter could not map are
 listed per bill in `unmappedFields` and shown in the plan; the unsupported
 source fields (`attachments`, `customFields`, `recurrence`, `notes`,
 `history`, `paymentTransactions`, `fiscalDocument`) are reported by `coverage`.
@@ -624,10 +640,10 @@ required in canonical form (upper-case; the bill `status` lower-case).
 
 | Neutral resource | Layout ID | Destination row | Required facts |
 | --- | --- | --- | --- |
-| accounts | `librefinance.neutral.account.v1` | `accounts[]` | `code`, `name`, `account_kind` bank/cash, `balance_as_of` date; money `opening_balance`, `current_balance` (signed); optional `bank_name`, `number` |
+| accounts | `librefinance.neutral.account.v1` | `accounts[]` | `code`, `name`, `account_kind` bank/cash, `enabled` (required boolean), `balance_as_of` date; money `opening_balance`, `current_balance` (signed); optional `bank_name`, `number` |
 | contacts | `librefinance.neutral.contact.v1` | `contacts[]` | `name`, `contact_kind` customer/vendor/both; optional `email`, `tax_id` |
 | categories | `librefinance.neutral.category.v1` | `categories[]` | `code`, `name`, `category_kind` income/expense; optional `account_code`, one `parent_category` reference |
-| items | `librefinance.neutral.item.v1` | `items[]` | `sku`, `name`, `item_kind` product/service; money `unit_price`; optional `sale_price`, `purchase_price`, `description`, `unit_code`, `unit_label` |
+| items | `librefinance.neutral.item.v1` | `items[]` | `sku`, `name`, `item_kind` product/service, `enabled` (required boolean); money `unit_price`; optional `sale_price`, `purchase_price`, `description`, `unit_code`, `unit_label` |
 | tax_rules | `librefinance.neutral.tax_rule.v1` | `taxRules[]` | `code`, `label`, `country`, `tax_kind`, `rate_bps` 0-100000, `inclusive`, `valid_from`, `source_ref`; optional `region`, `valid_through` |
 | bills | `librefinance.neutral.bill.v1` | `bills[]` | `number`, `issue_on`, `due_on` (calendar dates), `status`, `country`; money `total`, `subtotal`, `tax`, `paid`; exactly one `supplier` reference to contacts; at least one and at most 20 lines |
 | bill_lines | `librefinance.neutral.bill_line.v1` | `bills[].lines[]` | `description`, `quantity` (positive decimal text, never rounded), `tax_evidence` none/rules; money `unit_price`, `discount`; one parent `bill` reference; `tax_rule` references (0-10) that must be present exactly when `tax_evidence` is `rules` |
@@ -687,6 +703,60 @@ under `fields.observed`, with no accounting meaning). Such bundles stay valid
 transport evidence and are unqualified; the bridge or a converter update must
 supply those facts from the source, never derive them. Sales invoices have no
 layout.
+
+## Neutral bundle to normalized batches (#369)
+
+A bill whose total is not positive (for example a full-gross discount, net zero) is
+withheld individually with `bill_payment_review_required` (detail
+`total_not_positive`), because the native historical bill import rejects
+`paid >= total` at apply time and would block the other bills in the batch. A
+positive-total open bill with explicit paid 0 still maps.
+
+`NeutralBundleImportService` maps only the layouts below from `fields.observed`
+(plus money rows and references) of verified, `active` records of the selected
+source workspace. Nothing else is inferred: a missing required field, absent money
+row, unknown status, unresolved reference or incompatible layout withholds that
+record and is returned as its own diagnostic. Absent money is never zero.
+
+| Resource | Required `fields.observed` | Money roles | References |
+| --- | --- | --- | --- |
+| contacts | `name`, `kind` (customer, vendor, both); optional `email`, `tax_id` | none | none |
+| categories | `code`, `name`, `kind` (income, expense); optional `account_code` | none | optional `reference` role `parent_category` (resource categories) |
+| accounts (layout records carry `enabled` as a required explicit boolean `fields.enabled`; an explicit `false` is valid and preserved, and an absent value is withheld as `layout_unqualified` with `field_missing:enabled`, never derived from `state`) | `code`, `name`, `kind` (bank, cash), `enabled` (bool), `balance_as_of` (YYYY-MM-DD); optional `bank_name`, `number` | `opening_balance`, `current_balance` (signed), scale must equal the currency scale | none |
+| items (layout records carry `enabled` the same way: required explicit boolean `fields.enabled`, `false` valid and preserved, absence withheld as `layout_unqualified` with `field_missing:enabled`, never derived from `state`) | `sku`, `name`, `kind` (product, service), `enabled` (bool); optional `description`, `unit_code`, `unit_label` | `unit_price`; optional `sale_price`, `purchase_price` | none |
+| bills | `number`, `issue_on`, `due_on` (YYYY-MM-DD), `status`, `country`; optional `region`, `reference` | `total`; optional `subtotal`, `tax`, `paid` | `reference` role `contact` (resource contacts) = supplier |
+| bill_lines | `description`, `quantity`, `tax_evidence` explicitly `none`; at most 20 per bill | `unit_price`, `discount` (an explicit zero is valid, an absent discount withholds the line; same currency and scale as the bill) | exactly one `parent` role `bill` (resource bills); a `tax_rule` reference or `tax_evidence` `rules` withholds the line and its bill (tax cannot be carried); an absent or unrecognized `tax_evidence` withholds it too (tax is never inferred as zero) |
+
+A record of kind `source_only` is preserved in the bundle but never mapped: it is reported as `record_kind_unsupported` and absent from every batch.
+
+Records that declare `fields.layout` are consumed only through the qualified output of
+`NeutralRecordLayoutValidator` (an unqualified record is withheld with one
+`layout_unqualified` diagnostic per reason; `contact_kind`, `account_kind`,
+`category_kind` and `item_kind` map to `kind`; the layout `supplier` reference maps to
+`contact`). Records without `fields.layout` use the `fields.observed` compatibility path
+above, validated by the field rules of this table. The verified record index is returned
+only by `BundleValidator::inspectVerified()`; `inspect()` (default and paged) never
+carries full record content. A bill with several supplier references, a category with
+several `parent_category` references and a line with several bill parents are withheld
+as `ambiguous_reference`. Bill statuses other than `open`, `partial` and `paid` are
+withheld. Money scales above 8 are withheld (`currency_scale_unsupported`). Review
+controls carry the scale and are never added across scales. The neutral import has no
+destination company: the destination is the workspace.
+
+Unmapped observed or `unmapped` fields, unmapped money roles and references the
+destination cannot carry are returned as `unmapped_field`, `unmapped_money` and
+`reference_not_carried`. `settlements`, `invoices`, `payments` and every other
+resource are `unsupported`; declared-unavailable or not-declared collections are
+`unavailable_collection`; both are never counted as zero. Bills need a verified
+`bill_lines` collection (`incompatible_bill_layout` otherwise) and their supplier
+must be mapped by an earlier batch, so bills always start a new batch. Records are
+ordered by dependency (accounts, contacts, categories with parents first, items,
+bills) and origin ID, so batches (at most 100 records and 128 KiB) and the
+`mappingHash` do not depend on the chunk partition. Each confirmation is bound to
+the manifest hash, the explicit source workspace (the source company ID), the
+mapping hash, the destination space and the batch, through the plan hash. Replay
+is idempotent through the existing `lfm_records` source identities. No migration,
+no new apply service and no journal, payment, settlement or fiscal action.
 
 ## The Akaunting adapter lives outside core
 

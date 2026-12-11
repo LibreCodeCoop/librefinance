@@ -377,6 +377,45 @@ tipo em `kinds`; `journal_entries`, `documents`, `settlements`, `workforce` e
 `fiscal_artifacts` aparecem em `unresolvedResources`. A prévia de inventário
 reutiliza esses totais.
 
+### Importação de pacote neutro verificado (#369)
+
+Três rotas ligam um pacote `librefinance.interchange.v1` ao fluxo normalizado já
+existente de plano, confirmação e aplicação. Todas recebem `bundleJson` (como na
+prévia histórica) e `sourceWorkspaceId`, o espaço de origem escolhido
+explicitamente entre os declarados no manifesto; o rótulo `<instância>:<empresa>`
+nunca é interpretado. O espaço de destino é o `{spaceId}` da rota.
+
+- `POST /spaces/{spaceId}/neutral-import/review` (`imports.read`): valida
+  manifesto, partes, hashes e cobertura com o `BundleValidator`, exige o vínculo
+  verificado da instância (`source_binding_required` 422 quando ausente,
+  `source_binding_conflict` 409 quando outra instância é dona do namespace) e
+  devolve cobertura por recurso (`mapped`, `verified_empty`, `unavailable`,
+  `unsupported`), `diagnostics` individuais (`unavailable_collection`,
+  `unsupported_resource`, `unqualified_field`, `unmapped_field`,
+  `unresolved_reference`, `ambiguous_reference`, `layout_unqualified`,
+  `tax_rule_not_carried`, `currency_scale_unsupported`, `incompatible_bill_layout`,
+  `currency_mismatch`, `duplicate_destination_key`, `record_state_unsupported` e
+  outros), controles exatos em unidades menores (por moeda e escala, nunca somados
+  entre escalas), `manifestSha256`, `mappingHash` e os lotes
+  (`index`, `sha256`, `records`, `bytes`). Não grava nada.
+- `POST /spaces/{spaceId}/neutral-import/plan` (`imports.read`): recalcula os lotes e
+  devolve o plano do lote `batchIndex` pelo `ImportService`, com `binding`. O
+  `planHash` inclui o vínculo (manifesto, espaço de origem, hash do mapeamento,
+  destino e lote).
+- `POST /spaces/{spaceId}/neutral-import/apply` (`imports.apply`): exige
+  `confirmed`, `mappingHash` e `planHash`; reaplica o lote pelo fluxo
+  existente, retomável por `limit` e `offset`; a resposta (`planHash`, `offset`,
+  `replayed`, `items`) traz `nextOffset` enquanto `complete` for falso. Pacote,
+  mapeamento, espaço de origem ou destino alterado resulta em 409
+  `import_mapping_stale` sem escrita. Não há empresa de destino: o destino é o
+  espaço da rota.
+
+Os lotes têm no máximo 100 registros e 128 KiB, em ordem de dependência
+(contas, contatos, categorias com pais primeiro, itens e, por último, faturas de
+compra) e ordenados pelo ID de origem, independentemente da partição das partes.
+Valores ausentes não viram zero, e status, pagamento e imposto nunca são
+inferidos. Nenhum lançamento, pagamento, liquidação ou transmissão fiscal é criado.
+
 ### Vínculo verificado da instância de origem
 
 `POST /spaces/{spaceId}/source-bindings` (capacidade `imports.apply`, gerente ou

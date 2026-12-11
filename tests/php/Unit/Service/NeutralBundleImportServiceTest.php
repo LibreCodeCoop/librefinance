@@ -1,0 +1,872 @@
+<?php
+/**
+ * SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+declare(strict_types=1);
+
+namespace OCA\LibreFinance\Tests\Unit\Service;
+
+use DomainException;
+use OCA\LibreFinance\Import\Interchange\BundleValidator;
+use OCA\LibreFinance\Service\NeutralBundleImportService;
+use PHPUnit\Framework\TestCase;
+use ReflectionClass;
+use ReflectionMethod;
+
+/**
+ * Pure mapping of synthetic neutral bundles (no database, capability or write).
+ * Controls are computed independently from the synthetic amounts below.
+ */
+final class NeutralBundleImportServiceTest extends TestCase {
+    private static function enc(mixed $value): string {
+        return json_encode($value, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE
+            | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_LINE_TERMINATORS);
+    }
+
+    /** @return array<string,mixed> */
+    private static function rec(string $id, string $kind, array $observed, array $money = [],
+        array $refs = []): array {
+        return ['id' => $id, 'version' => 'v1', 'kind' => $kind, 'state' => 'active',
+            'createdAt' => null, 'updatedAt' => null, 'money' => $money, 'references' => $refs,
+            'artifacts' => [], 'fields' => ['observed' => $observed]];
+    }
+
+    /** @return array<string,mixed> */
+    private static function brl(string $role, string $minor, string $currency = 'BRL'): array {
+        return ['role' => $role, 'minor' => $minor, 'currency' => $currency, 'scale' => 2];
+    }
+
+    /** @return array<string,mixed> */
+    private static function ref(string $ws, string $resource, string $id, string $role, string $type = 'reference'): array {
+        return ['workspaceId' => $ws, 'resource' => $resource, 'id' => $id, 'role' => $role, 'type' => $type];
+    }
+
+    /** @return array<string,mixed> */
+    private static function contact(string $id, array $over = []): array {
+        return self::rec($id, 'master_data', [...['name' => 'Synthetic ' . $id, 'kind' => 'vendor'], ...$over]);
+    }
+
+    /** @return array<string,mixed> */
+    private static function bill(string $ws, string $id, string $number, string $total, string $supplier,
+        array $observed = [], array $money = []): array {
+        return self::rec($id, 'commercial_document', [...['number' => $number, 'issue_on' => '2026-01-05',
+            'due_on' => '2026-02-05', 'status' => 'open', 'country' => 'BR'], ...$observed],
+            [...[self::brl('total', $total), self::brl('paid', '0')], ...$money],
+            [self::ref($ws, 'contacts', $supplier, 'contact')]);
+    }
+
+    /** @return array<string,mixed> */
+    private static function line(string $ws, string $id, string $bill, string $unit, array $over = []): array {
+        return self::rec($id, 'commercial_document', [...['description' => 'Synthetic line ' . $id,
+            'quantity' => 1, 'tax_evidence' => 'none'], ...$over], [self::brl('unit_price', $unit), self::brl('discount', '0')],
+            [self::ref($ws, 'bills', $bill, 'bill', 'parent')]);
+    }
+
+    /**
+     * @param array<string,array<string,list<array<string,mixed>>>> $workspaces ws => resource => records
+     * @param array<string,array<string,string>> $unavailable ws => resource => status
+     * @return array{0:string,1:array<string,string>}
+     */
+    private static function bundle(array $workspaces, int $per = 250, array $unavailable = [],
+        string $instance = 'inst-1'): array {
+        $manifest = ['format' => BundleValidator::FORMAT,
+            'source' => ['system' => 'generic', 'instanceId' => $instance, 'version' => '1'],
+            'snapshotId' => 'snap-1', 'cutoff' => '2026-01-31T00:00:00Z',
+            'workspaces' => [], 'chunks' => [], 'artifacts' => []];
+        $chunks = [];
+        foreach ($workspaces as $ws => $resources) {
+            $declared = [];
+            foreach ($resources as $resource => $records) {
+                $declared[] = ['resource' => $resource, 'status' => $records === [] ? 'empty' : 'complete',
+                    'count' => count($records)];
+                foreach (array_chunk($records, $per) as $part) {
+                    $id = 'c' . (count($manifest['chunks']) + 1);
+                    $text = self::enc(['format' => BundleValidator::CHUNK_FORMAT, 'id' => $id,
+                        'workspaceId' => $ws, 'resource' => $resource, 'records' => $part]);
+                    $manifest['chunks'][] = ['id' => $id, 'workspaceId' => $ws, 'resource' => $resource,
+                        'count' => count($part), 'bytes' => strlen($text), 'sha256' => hash('sha256', $text)];
+                    $chunks[$id] = $text;
+                }
+            }
+            foreach ($unavailable[$ws] ?? [] as $resource => $status) {
+                $declared[] = ['resource' => $resource, 'status' => $status, 'count' => null];
+            }
+            $manifest['workspaces'][] = ['id' => $ws, 'resources' => $declared];
+        }
+        return [self::enc($manifest), $chunks];
+    }
+
+    /**
+     * @param array<string,string> $chunks
+     * @param ?array<string,string> $bound
+     * @return array<string,mixed>
+     */
+    private function build(string $manifestText, array $chunks, string $ws, ?array $bound = null,
+        array $artifacts = []): array {
+        $report = (new BundleValidator())->inspectVerified($manifestText, $chunks, $artifacts);
+        $manifest = json_decode($manifestText, true, 32, JSON_THROW_ON_ERROR);
+        $workspace = null;
+        foreach ($manifest['workspaces'] as $candidate) {
+            if ($candidate['id'] === $ws) {
+                $workspace = $candidate;
+            }
+        }
+        $service = (new ReflectionClass(NeutralBundleImportService::class))->newInstanceWithoutConstructor();
+        return (new ReflectionMethod(NeutralBundleImportService::class, 'build'))->invoke($service,
+            $manifestText, $manifest, $report, $workspace, 'generic', 'inst-1', $bound ?? [$ws => 'inst-1']);
+    }
+
+    /** @return list<string> */
+    private static function codes(array $mapped, string $code): array {
+        $out = [];
+        foreach ($mapped['diagnostics'] as $d) {
+            if ($d['code'] === $code) {
+                $out[] = $d['resource'] . '/' . ($d['recordId'] ?? '-') . '/' . ($d['field'] ?? '-');
+            }
+        }
+        return $out;
+    }
+
+    /** @return array<string,list<array<string,mixed>>> */
+    private static function company(string $ws): array {
+        return [
+            'accounts' => [self::rec('cash', 'master_data', ['code' => 'cx', 'name' => 'Cash', 'kind' => 'cash',
+                'enabled' => true, 'balance_as_of' => '2026-01-31'],
+                [self::brl('opening_balance', '10000'), self::brl('current_balance', '-250')])],
+            'contacts' => [self::contact('vendor-1')],
+            'categories' => [
+                self::rec('a-child', 'master_data', ['code' => 'CHILD', 'name' => 'Child', 'kind' => 'expense'], [],
+                    [self::ref($ws, 'categories', 'z-parent', 'parent_category')]),
+                self::rec('z-parent', 'master_data', ['code' => 'PARENT', 'name' => 'Parent', 'kind' => 'expense']),
+            ],
+            'items' => [self::rec('item-1', 'master_data', ['sku' => 'sku-1', 'name' => 'Widget',
+                'kind' => 'product', 'enabled' => true], [self::brl('unit_price', '1050')])],
+            'bills' => [
+                self::bill($ws, 'b1', 'nb-1', '30000', 'vendor-1'),
+                self::bill($ws, 'b2', 'nb-2', '1050', 'vendor-1'),
+            ],
+            'bill_lines' => [
+                self::line($ws, 'l1', 'b1', '10000'), self::line($ws, 'l2', 'b1', '20000'),
+                self::line($ws, 'l3', 'b2', '1050'),
+            ],
+        ];
+    }
+
+    public function testMapsVerifiedLayoutsWithExactIndependentControlsAndDependencyOrder(): void {
+        [$manifest, $chunks] = self::bundle(['co-a' => self::company('co-a'),
+            'co-b' => ['contacts' => [self::contact('vendor-1')],
+                'bills' => [self::bill('co-b', 'b9', 'nb-9', '999', 'vendor-1')],
+                'bill_lines' => [self::line('co-b', 'l9', 'b9', '999')]]]);
+        $mapped = $this->build($manifest, $chunks, 'co-a');
+        self::assertCount(2, $mapped['batches'], 'catalog batch, then the bills batch');
+        $first = json_decode($mapped['batches'][0]['json'], true);
+        $second = json_decode($mapped['batches'][1]['json'], true);
+        self::assertSame('librefinance.normalized.v1', $first['format']);
+        self::assertSame(['system' => 'generic', 'companyId' => 'co-a'], $first['source']);
+        self::assertSame(['accounts', 'categories', 'contacts', 'format', 'items', 'source'],
+            array_keys($first) === [] ? [] : (static function (array $keys): array { sort($keys); return $keys; })(array_keys($first)));
+        self::assertSame(['z-parent', 'a-child'], array_column($first['categories'], 'sourceId'),
+            'parents precede children regardless of origin ID order');
+        self::assertSame('z-parent', $first['categories'][1]['parentSourceId']);
+        self::assertSame(-250, $first['accounts'][0]['currentBalanceMinor']);
+        self::assertSame(10000, $first['accounts'][0]['openingBalanceMinor']);
+        self::assertSame(['bills', 'format', 'source'], (static function (array $keys): array { sort($keys); return $keys; })(array_keys($second)),
+            'bills never share a batch with their supplier');
+        // Independent controls: 10000 + 20000 = 30000 and 1050; company B is never combined.
+        self::assertSame([30000, 1050], array_column($second['bills'], 'totalMinor'));
+        self::assertSame([10000, 20000], array_column($second['bills'][0]['lines'], 'unitPriceMinor'));
+        self::assertSame([['control' => 'bills_total', 'currency' => 'BRL', 'scale' => 2, 'minor' => '31050'],
+            ['control' => 'accounts_current_balance', 'currency' => 'BRL', 'scale' => 2, 'minor' => '-250']], $mapped['controls']);
+        self::assertSame(['verified' => 3, 'mapped' => 3, 'withheld' => 0], $mapped['records']['bill_lines']);
+        self::assertNull($second['bills'][0]['subtotalMinor']);
+        self::assertNull($second['bills'][0]['taxMinor']);
+        self::assertSame(0, $second['bills'][0]['paidMinor'], 'explicit source zero is kept, never invented');
+        self::assertSame([], $second['bills'][0]['lines'][0]['taxRuleSourceIds']);
+        self::assertSame('open', $second['bills'][0]['status']);
+        $this->assertNoPostingWords($mapped['batches'][1]['json']);
+    }
+
+    private function assertNoPostingWords(string $json): void {
+        foreach (['journal', 'payment', 'settlement'] as $word) {
+            self::assertStringNotContainsStringIgnoringCase($word, $json);
+        }
+    }
+
+    public function testIdenticalBatchesAndMappingHashAfterRepartition(): void {
+        $outputs = [];
+        foreach ([250, 3, 1] as $per) {
+            [$manifest, $chunks] = self::bundle(['co-a' => self::company('co-a')], $per);
+            $mapped = $this->build($manifest, $chunks, 'co-a');
+            $outputs[] = [array_column($mapped['batches'], 'sha256'), $mapped['mappingHash'],
+                hash('sha256', $manifest)];
+        }
+        self::assertSame($outputs[0][0], $outputs[1][0]);
+        self::assertSame($outputs[0][0], $outputs[2][0]);
+        self::assertSame($outputs[0][1], $outputs[1][1]);
+        self::assertSame($outputs[0][1], $outputs[2][1]);
+        self::assertNotSame($outputs[0][2], $outputs[2][2], 'the manifest hash (source evidence) does change');
+    }
+
+    public function testUnavailableAndUnsupportedCollectionsStayIndividuallyVisibleNeverZero(): void {
+        $resources = self::company('co-a');
+        $resources['invoices'] = [self::rec('inv-1', 'commercial_document', ['number' => 'S1'])];
+        [$manifest, $chunks] = self::bundle(['co-a' => $resources],
+            250, ['co-a' => ['settlements' => 'access_denied', 'payments' => 'unavailable']]);
+        $mapped = $this->build($manifest, $chunks, 'co-a');
+        self::assertSame(['payments/-/-', 'settlements/-/-'], self::codes($mapped, 'unavailable_collection'));
+        self::assertSame(['invoices/-/-'], self::codes($mapped, 'unsupported_resource'));
+        $states = array_column($mapped['coverage'], 'state', 'resource');
+        self::assertSame('unsupported', $states['invoices']);
+        self::assertSame('unavailable', $states['settlements']);
+        self::assertSame('mapped', $states['bills']);
+        foreach ($mapped['coverage'] as $row) {
+            if ($row['state'] === 'unavailable') {
+                self::assertNull($row['declaredCount'], 'unknown count is never zero');
+            }
+        }
+        $json = implode('', array_column($mapped['batches'], 'json'));
+        self::assertStringNotContainsString('inv-1', $json);
+    }
+
+    public function testUndeclaredSupportedCollectionIsUnknownNotEmpty(): void {
+        [$manifest, $chunks] = self::bundle(['co-a' => ['contacts' => [self::contact('vendor-1')]]]);
+        $mapped = $this->build($manifest, $chunks, 'co-a');
+        $states = array_column($mapped['coverage'], 'state', 'resource');
+        self::assertSame('unavailable', $states['bills']);
+        self::assertSame('unavailable', $states['accounts']);
+        self::assertContains('bills/-/-', self::codes($mapped, 'unavailable_collection'));
+    }
+
+    public function testAbsentMoneyAndStatusProduceNoRowAndAreNeverInferred(): void {
+        $resources = self::company('co-a');
+        $resources['items'] = [self::rec('item-1', 'master_data', ['sku' => 'sku-1', 'name' => 'Widget',
+            'kind' => 'product', 'enabled' => true], [])];
+        $resources['accounts'][0]['money'] = [self::brl('opening_balance', '10000')];
+        $resources['bills'][0] = self::bill('co-a', 'b1', 'nb-1', '30000', 'vendor-1', ['status' => null]);
+        $resources['bills'][1]['money'] = [self::brl('paid', '0')];
+        [$manifest, $chunks] = self::bundle(['co-a' => $resources]);
+        $mapped = $this->build($manifest, $chunks, 'co-a');
+        self::assertContains('items/item-1/unit_price', self::codes($mapped, 'unqualified_field'));
+        self::assertContains('accounts/cash/current_balance', self::codes($mapped, 'unqualified_field'));
+        self::assertContains('bills/b1/status', self::codes($mapped, 'unqualified_field'));
+        self::assertContains('bills/b2/total', self::codes($mapped, 'unqualified_field'));
+        self::assertSame(['verified' => 1, 'mapped' => 0, 'withheld' => 1], $mapped['records']['items']);
+        self::assertSame(['verified' => 2, 'mapped' => 0, 'withheld' => 2], $mapped['records']['bills']);
+        self::assertSame([], $mapped['controls'], 'no row, so no zero control');
+    }
+
+    public function testMissingPaidEvidenceStaysNullAndIncompatibleLayoutsAreWithheld(): void {
+        $resources = self::company('co-a');
+        $resources['bills'][1] = self::bill('co-a', 'b2', 'nb-2', '1050', 'vendor-1', [], []);
+        $resources['bills'][1]['money'] = [self::brl('total', '1050')];
+        $resources['bills'][] = self::bill('co-a', 'b3', 'nb-3', '500', 'vendor-1');
+        $resources['bills'][] = self::bill('co-a', 'b4', 'nb-4', '700', 'vendor-1');
+        $resources['bill_lines'][] = self::line('co-a', 'l4', 'b4', '700');
+        $resources['bill_lines'][3]['money'] = [self::brl('unit_price', '700', 'USD')];
+        [$manifest, $chunks] = self::bundle(['co-a' => $resources]);
+        $mapped = $this->build($manifest, $chunks, 'co-a');
+        $bills = json_decode($mapped['batches'][1]['json'], true)['bills'];
+        // Absent paid evidence is never zero; the bill is withheld individually so it cannot
+        // make the native planner mark the whole batch not ready. The explicit-zero bill stays.
+        self::assertSame(['b1'], array_column($bills, 'sourceId'));
+        self::assertSame(0, $bills[0]['paidMinor']);
+        self::assertContains('bills/b2/status', self::codes($mapped, 'bill_payment_review_required'));
+        $incompatible = self::codes($mapped, 'incompatible_bill_layout');
+        self::assertContains('bills/b3/bill_lines', $incompatible, 'a bill without lines');
+        self::assertContains('bills/b4/bill_lines', $incompatible, 'a bill with a mismatched line');
+        self::assertContains('bill_lines/l4/unit_price', self::codes($mapped, 'currency_mismatch'));
+    }
+
+    public function testUnresolvedAndWithheldReferencesAreReportedPerRecord(): void {
+        $resources = self::company('co-a');
+        $resources['contacts'] = [self::contact('vendor-1', ['kind' => null])];
+        // A parent cycle can never be ordered: both categories are withheld.
+        $resources['categories'][1]['references'] = [self::ref('co-a', 'categories', 'a-child', 'parent_category')];
+        [$manifest, $chunks] = self::bundle(['co-a' => $resources]);
+        $mapped = $this->build($manifest, $chunks, 'co-a');
+        self::assertContains('contacts/vendor-1/kind', self::codes($mapped, 'unqualified_field'));
+        $unresolved = self::codes($mapped, 'unresolved_reference');
+        self::assertContains('bills/b1/contact', $unresolved);
+        self::assertContains('bills/b2/contact', $unresolved);
+        self::assertContains('categories/a-child/parent_category', $unresolved);
+        self::assertContains('categories/z-parent/parent_category', $unresolved);
+    }
+
+    public function testLongCategoryChainIsOrderedParentFirstAndBrokenChainsAreWithheld(): void {
+        $depth = 3000;
+        $id = static fn(int $k): string => sprintf('c%05d', 9000 - $k);
+        $cats = [];
+        for ($k = 0; $k < $depth; $k++) {
+            $cats[] = self::rec($id($k), 'master_data', ['code' => 'C' . $k, 'name' => 'Cat ' . $k, 'kind' => 'expense'], [],
+                $k === 0 ? [] : [self::ref('co-a', 'categories', $id($k - 1), 'parent_category')]);
+        }
+        // Control: a two-node cycle.
+        // (a reference to an absent record is already rejected by BundleValidator)
+        $cats[] = self::rec('y-1', 'master_data', ['code' => 'Y1', 'name' => 'Y1', 'kind' => 'expense'], [],
+            [self::ref('co-a', 'categories', 'y-2', 'parent_category')]);
+        $cats[] = self::rec('y-2', 'master_data', ['code' => 'Y2', 'name' => 'Y2', 'kind' => 'expense'], [],
+            [self::ref('co-a', 'categories', 'y-1', 'parent_category')]);
+        $outputs = [];
+        foreach ([250, 20] as $per) {
+            [$manifest, $chunks] = self::bundle(['co-a' => ['categories' => $cats]], $per);
+            $mapped = $this->build($manifest, $chunks, 'co-a');
+            $sourceIds = [];
+            foreach ($mapped['batches'] as $batch) {
+                foreach (json_decode($batch['json'], true)['categories'] ?? [] as $row) {
+                    $sourceIds[] = $row['sourceId'];
+                }
+            }
+            $expected = [];
+            // Native chain limit: 47 ancestors without an account code, so 48 levels map.
+            for ($k = 0; $k < 48; $k++) {
+                $expected[] = $id($k);
+            }
+            self::assertSame($expected, $sourceIds, 'every level follows its parent up to the native limit');
+            $over = self::codes($mapped, 'unresolved_reference');
+            self::assertContains('categories/' . $id(48) . '/parent_category', $over);
+            self::assertContains('categories/' . $id($depth - 1) . '/parent_category', $over);
+            self::assertNotContains('categories/' . $id(47) . '/parent_category', $over);
+            $unresolved = self::codes($mapped, 'unresolved_reference');
+            self::assertContains('categories/y-1/parent_category', $unresolved);
+            self::assertContains('categories/y-2/parent_category', $unresolved);
+            $outputs[] = [array_column($mapped['batches'], 'sha256'), $mapped['mappingHash']];
+        }
+        self::assertSame($outputs[0], $outputs[1], 'same output after repartition');
+    }
+
+    public function testEveryUnqualifiedContactStaysIndividuallyVisibleBeyondOnePage(): void {
+        $contacts = [];
+        for ($i = 0; $i < 2001; $i++) {
+            $contacts[] = self::contact(sprintf('v%05d', $i), ['kind' => null]);
+        }
+        [$manifest, $chunks] = self::bundle(['co-a' => ['contacts' => $contacts]]);
+        $mapped = $this->build($manifest, $chunks, 'co-a');
+        // The review pages these 2001 diagnostics (2000 per page, diagnosticOffset).
+        self::assertCount(2001, array_unique(self::codes($mapped, 'unqualified_field')));
+    }
+
+    public function testMissingChunkWithholdsWholeResourceAndItsRecords(): void {
+        [$manifest, $chunks] = self::bundle(['co-a' => self::company('co-a')], 1);
+        $descriptors = json_decode($manifest, true)['chunks'];
+        $contactChunk = null;
+        foreach ($descriptors as $d) {
+            if ($d['resource'] === 'contacts') {
+                $contactChunk = $d['id'];
+            }
+        }
+        unset($chunks[$contactChunk]);
+        $mapped = $this->build($manifest, $chunks, 'co-a');
+        $states = array_column($mapped['coverage'], 'state', 'resource');
+        self::assertSame('unavailable', $states['contacts']);
+        self::assertSame('chunk_unverified', array_column($mapped['coverage'], 'reason', 'resource')['contacts']);
+        self::assertSame(['verified' => 0, 'mapped' => 0, 'withheld' => 0], $mapped['records']['contacts']);
+        self::assertContains('bills/b1/contact', self::codes($mapped, 'unresolved_reference'));
+        self::assertSame('incomplete', $mapped['bundleStatus']);
+    }
+
+    public function testDueBeforeIssueAndLineTotalMismatchAreWithheldPerBillWhilePeersMap(): void {
+        $resources = self::company('co-a');
+        $resources['bills'][] = self::bill('co-a', 'b3', 'nb-3', '500', 'vendor-1',
+            ['issue_on' => '2026-01-05', 'due_on' => '2026-01-04']);
+        $resources['bills'][] = self::bill('co-a', 'b4', 'nb-4', '101', 'vendor-1');
+        $resources['bills'][] = self::bill('co-a', 'b5', 'nb-5', '700', 'vendor-1',
+            ['issue_on' => '2026-01-05', 'due_on' => '2026-01-05']);
+        $resources['bill_lines'][] = self::line('co-a', 'l4', 'b3', '500');
+        $resources['bill_lines'][] = self::line('co-a', 'l5', 'b4', '100');
+        $resources['bill_lines'][] = self::line('co-a', 'l6', 'b5', '700');
+        [$manifest, $chunks] = self::bundle(['co-a' => $resources]);
+        $mapped = $this->build($manifest, $chunks, 'co-a');
+        self::assertContains('bills/b3/due_on', self::codes($mapped, 'unqualified_field'));
+        self::assertContains('bills/b4/total', self::codes($mapped, 'incompatible_bill_layout'));
+        self::assertSame(['b1', 'b2', 'b5'], self::sourceIds($mapped, 'bills'));
+        // Same output after repartition.
+        [$manifest2, $chunks2] = self::bundle(['co-a' => $resources], 1);
+        self::assertSame($mapped['mappingHash'], $this->build($manifest2, $chunks2, 'co-a')['mappingHash']);
+    }
+
+    public function testDeliveredRecordsOfAnUnavailableCollectionStayCountedAsWithheld(): void {
+        $resources = self::company('co-a');
+        $resources['contacts'] = [self::contact('vendor-1'), self::contact('vendor-2')];
+        [$manifest, $chunks] = self::bundle(['co-a' => $resources], 1);
+        foreach (json_decode($manifest, true)['chunks'] as $d) {
+            if ($d['resource'] === 'contacts' && $d['count'] === 1) {
+                unset($chunks[$d['id']]);
+                break;
+            }
+        }
+        $mapped = $this->build($manifest, $chunks, 'co-a');
+        self::assertSame(['verified' => 1, 'mapped' => 0, 'withheld' => 1], $mapped['records']['contacts']);
+        // Control: complete bundle keeps verified equal to mapped.
+        [$manifest, $chunks] = self::bundle(['co-a' => self::company('co-a')]);
+        $ok = $this->build($manifest, $chunks, 'co-a');
+        self::assertSame(['verified' => 1, 'mapped' => 1, 'withheld' => 0], $ok['records']['contacts']);
+    }
+
+    public function testIncompatibleParentKindIsWithheldWithDescendantsWhileValidCategoriesStay(): void {
+        $cat = static fn(string $id, string $kind, ?string $parent): array => self::rec($id, 'master_data',
+            ['code' => strtoupper($id), 'name' => $id, 'kind' => $kind], [],
+            $parent === null ? [] : [self::ref('co-a', 'categories', $parent, 'parent_category')]);
+        [$manifest, $chunks] = self::bundle(['co-a' => ['categories' => [
+            $cat('inc-root', 'income', null), $cat('exp-child', 'expense', 'inc-root'),
+            $cat('exp-grand', 'expense', 'exp-child'), $cat('other', 'expense', null),
+            $cat('same-parent', 'expense', 'other'),
+        ]]]);
+        $mapped = $this->build($manifest, $chunks, 'co-a');
+        self::assertSame(['inc-root', 'other', 'same-parent'], self::sourceIds($mapped, 'categories'));
+        $unresolved = self::codes($mapped, 'unresolved_reference');
+        self::assertContains('categories/exp-child/parent_category', $unresolved);
+        self::assertContains('categories/exp-grand/parent_category', $unresolved);
+    }
+
+    public function testDiscountAboveLineGrossAndQuantityAboveNativeLimitWithholdOnlyThatBill(): void {
+        $resources = self::company('co-a');
+        $resources['bills'][] = self::bill('co-a', 'b6', 'nb-6', '500', 'vendor-1');
+        $resources['bills'][] = self::bill('co-a', 'b7', 'nb-7', '500', 'vendor-1');
+        $resources['bills'][] = self::bill('co-a', 'b8', 'nb-8', '0', 'vendor-1');
+        $resources['bill_lines'][] = self::line('co-a', 'l7a', 'b6', '1000', ['quantity' => '0001']);
+        $resources['bill_lines'][] = self::line('co-a', 'l7b', 'b6', '500', ['quantity' => '0001']);
+        $resources['bill_lines'][0 + count($resources['bill_lines']) - 1]['money'] = [
+            self::brl('unit_price', '500'), self::brl('discount', '1000')];
+        $resources['bill_lines'][] = self::line('co-a', 'l8', 'b7', '500');
+        $resources['bill_lines'][] = self::line('co-a', 'l9', 'b8', '0');
+        [$manifest, $chunks] = self::bundle(['co-a' => $resources]);
+        $mapped = $this->build($manifest, $chunks, 'co-a');
+        self::assertContains('bill_lines/l7b/discount', self::codes($mapped, 'incompatible_bill_layout'));
+        self::assertNotContains('b6', self::sourceIds($mapped, 'bills'));
+        self::assertContains('b1', self::sourceIds($mapped, 'bills'));
+        self::assertContains('b7', self::sourceIds($mapped, 'bills'));
+        // A full-gross discount (net zero) would fail native apply (paid >= total): withheld alone.
+        self::assertNotContains('b8', self::sourceIds($mapped, 'bills'));
+        self::assertContains('bills/b8/status', self::codes($mapped, 'bill_payment_review_required'));
+    }
+
+    public function testLineGrossAboveNativeLimitWithholdsOnlyThatBill(): void {
+        $resources = self::company('co-a');
+        $resources['bills'][] = self::bill('co-a', 'b6', 'nb-6', '9000000000000', 'vendor-1');
+        $resources['bills'][] = self::bill('co-a', 'b7', 'nb-7', '500', 'vendor-1');
+        $resources['bills'][] = self::bill('co-a', 'b8', 'nb-8', '9000000000000', 'vendor-1');
+        $resources['bill_lines'][] = self::line('co-a', 'l6', 'b6', '9000000000000', ['quantity' => '2']);
+        $resources['bill_lines'][count($resources['bill_lines']) - 1]['money'] = [
+            self::brl('unit_price', '9000000000000'), self::brl('discount', '9000000000000')];
+        $resources['bill_lines'][] = self::line('co-a', 'l7', 'b7', '500');
+        // Control: quantity 1, unit 9e12, discount 0 still maps.
+        $resources['bill_lines'][] = self::line('co-a', 'l8', 'b8', '9000000000000');
+        [$manifest, $chunks] = self::bundle(['co-a' => $resources]);
+        $mapped = $this->build($manifest, $chunks, 'co-a');
+        self::assertContains('bill_lines/l6/unit_price', self::codes($mapped, 'incompatible_bill_layout'));
+        self::assertNotContains('b6', self::sourceIds($mapped, 'bills'));
+        self::assertContains('b7', self::sourceIds($mapped, 'bills'));
+        self::assertContains('b8', self::sourceIds($mapped, 'bills'));
+    }
+
+    public function testCorruptChunkFailsClosed(): void {
+        [$manifest, $chunks] = self::bundle(['co-a' => self::company('co-a')]);
+        $id = array_key_first($chunks);
+        $chunks[$id] = str_replace('"v1"', '"v2"', $chunks[$id]);
+        $this->expectExceptionMessage('interchange_content_integrity');
+        $this->build($manifest, $chunks, 'co-a');
+    }
+
+    public function testSourceBindingIsRequiredAndMustMatchTheBundleInstance(): void {
+        [$manifest, $chunks] = self::bundle(['co-a' => self::company('co-a')]);
+        foreach ([[[], 'source_binding_required'], [['co-a' => 'other-instance'], 'source_binding_conflict'],
+            [['co-b' => 'inst-1'], 'source_binding_required']] as [$bound, $code]) {
+            try {
+                $this->build($manifest, $chunks, 'co-a', $bound);
+                self::fail('Expected ' . $code);
+            } catch (DomainException $e) {
+                self::assertSame($code, $e->getMessage());
+            }
+        }
+    }
+
+    public function testBatchesStayWithinRecordAndByteLimitsInStableOrder(): void {
+        $contacts = [];
+        for ($i = 250; $i >= 1; --$i) {
+            $contacts[] = self::contact(sprintf('c-%03d', $i), ['name' => str_repeat('N', 140)]);
+        }
+        [$manifest, $chunks] = self::bundle(['co-a' => ['contacts' => $contacts]], 100);
+        $mapped = $this->build($manifest, $chunks, 'co-a');
+        self::assertSame(3, count($mapped['batches']));
+        $ids = [];
+        foreach ($mapped['batches'] as $batch) {
+            self::assertLessThanOrEqual(100, $batch['records']);
+            self::assertLessThanOrEqual(131072, strlen($batch['json']));
+            self::assertSame(strlen($batch['json']), $batch['bytes']);
+            foreach (json_decode($batch['json'], true)['contacts'] as $row) {
+                $ids[] = $row['sourceId'];
+            }
+        }
+        $sorted = $ids;
+        sort($sorted, SORT_STRING);
+        self::assertSame($sorted, $ids);
+        self::assertCount(250, array_unique($ids));
+    }
+
+    public function testBindingChangesWithManifestWorkspaceMappingSpaceAndBatch(): void {
+        $service = (new ReflectionClass(NeutralBundleImportService::class))->newInstanceWithoutConstructor();
+        $binding = new ReflectionMethod(NeutralBundleImportService::class, 'binding');
+        $base = ['manifestSha256' => str_repeat('a', 64), 'system' => 'generic', 'instanceId' => 'inst-1',
+            'workspaceId' => 'co-a', 'mappingHash' => str_repeat('b', 64),
+            'batches' => [['sha256' => str_repeat('c', 64)], ['sha256' => str_repeat('d', 64)]]];
+        $reference = $binding->invoke($service, 1, $base, 0);
+        self::assertSame($reference, $binding->invoke($service, 1, $base, 0));
+        self::assertMatchesRegularExpression('/^[0-9a-f]{64}$/D', $reference);
+        foreach ([[2, $base, 0], [1, $base, 1],
+            [1, [...$base, 'manifestSha256' => str_repeat('e', 64)], 0],
+            [1, [...$base, 'workspaceId' => 'co-b'], 0],
+            [1, [...$base, 'mappingHash' => str_repeat('f', 64)], 0],
+            [1, [...$base, 'instanceId' => 'inst-2'], 0]] as [$space, $mapping, $index]) {
+            self::assertNotSame($reference, $binding->invoke($service, $space, $mapping, $index));
+        }
+    }
+
+    public function testLargeRowsSplitByTheByteLimitNotOnlyTheRecordLimit(): void {
+        $items = [];
+        for ($i = 1; $i <= 60; ++$i) {
+            $items[] = self::rec(sprintf('i-%03d', $i), 'master_data', ['sku' => sprintf('S%03d', $i),
+                'name' => 'Item ' . $i, 'kind' => 'product', 'enabled' => true,
+                'description' => str_repeat('D', 4000)], [self::brl('unit_price', '100')]);
+        }
+        [$manifest, $chunks] = self::bundle(['co-a' => ['items' => $items]], 50);
+        $mapped = $this->build($manifest, $chunks, 'co-a');
+        self::assertGreaterThan(1, count($mapped['batches']));
+        $total = 0;
+        foreach ($mapped['batches'] as $batch) {
+            self::assertLessThanOrEqual(131072, strlen($batch['json']));
+            self::assertLessThanOrEqual(100, $batch['records']);
+            $total += $batch['records'];
+        }
+        self::assertSame(60, $total);
+    }
+
+    /** @return list<string> Origin IDs of one normalized section across all batches. */
+    private static function sourceIds(array $mapped, string $section): array {
+        $ids = [];
+        foreach ($mapped['batches'] as $batch) {
+            foreach (json_decode($batch['json'], true)[$section] ?? [] as $row) {
+                $ids[] = $row['sourceId'];
+            }
+        }
+        return $ids;
+    }
+
+    public function testSeveralSupplierOrParentReferencesAreWithheldNeverPicked(): void {
+        $resources = self::company('co-a');
+        $resources['contacts'][] = self::contact('vendor-2');
+        $resources['bills'][0]['references'][] = self::ref('co-a', 'contacts', 'vendor-2', 'contact');
+        $resources['categories'][] = self::rec('m-other', 'master_data',
+            ['code' => 'OTHER', 'name' => 'Other', 'kind' => 'expense']);
+        $resources['categories'][0]['references'][] = self::ref('co-a', 'categories', 'm-other', 'parent_category');
+        [$manifest, $chunks] = self::bundle(['co-a' => $resources]);
+        $mapped = $this->build($manifest, $chunks, 'co-a');
+        $ambiguous = self::codes($mapped, 'ambiguous_reference');
+        self::assertContains('bills/b1/contact', $ambiguous);
+        self::assertContains('categories/a-child/parent_category', $ambiguous);
+        // Control: the bill with exactly one supplier reference is unchanged.
+        self::assertSame(['b2'], self::sourceIds($mapped, 'bills'));
+        self::assertSame(['m-other', 'z-parent'], self::sourceIds($mapped, 'categories'));
+    }
+
+    public function testALineWithSeveralBillParentsWithholdsEveryCandidateBill(): void {
+        $resources = self::company('co-a');
+        $resources['bill_lines'][2]['references'][] = self::ref('co-a', 'bills', 'b1', 'bill', 'parent');
+        [$manifest, $chunks] = self::bundle(['co-a' => $resources]);
+        $mapped = $this->build($manifest, $chunks, 'co-a');
+        self::assertContains('bill_lines/l3/bill', self::codes($mapped, 'ambiguous_reference'));
+        $incompatible = self::codes($mapped, 'incompatible_bill_layout');
+        self::assertContains('bills/b1/bill_lines', $incompatible);
+        self::assertContains('bills/b2/bill_lines', $incompatible);
+        self::assertSame([], self::sourceIds($mapped, 'bills'));
+    }
+
+    public function testUnrecognizedBillStatusIsWithheldWhileOpenStillMaps(): void {
+        $resources = self::company('co-a');
+        $resources['bills'][0] = self::bill('co-a', 'b1', 'nb-1', '30000', 'vendor-1', ['status' => 'draft']);
+        [$manifest, $chunks] = self::bundle(['co-a' => $resources]);
+        $mapped = $this->build($manifest, $chunks, 'co-a');
+        self::assertContains('bills/b1/status', self::codes($mapped, 'unqualified_field'));
+        self::assertSame(['b2'], self::sourceIds($mapped, 'bills'));
+        $bills = json_decode($mapped['batches'][1]['json'], true)['bills'];
+        self::assertSame('open', $bills[0]['status']);
+    }
+
+    public function testScaleAboveEightIsWithheldAndControlsNeverMixScales(): void {
+        $nine = ['role' => 'unit_price', 'minor' => '100', 'currency' => 'BRL', 'scale' => 9];
+        $items = [
+            self::rec('i-bad', 'master_data', ['sku' => 'bad', 'name' => 'Bad', 'kind' => 'product', 'enabled' => true], [$nine]),
+            self::rec('i-ok', 'master_data', ['sku' => 'ok', 'name' => 'Ok', 'kind' => 'product', 'enabled' => true],
+                [self::brl('unit_price', '100')]),
+        ];
+        [$manifest, $chunks] = self::bundle(['co-a' => ['items' => $items]]);
+        $mapped = $this->build($manifest, $chunks, 'co-a');
+        self::assertContains('items/i-bad/unit_price', self::codes($mapped, 'currency_scale_unsupported'));
+        self::assertSame(['i-ok'], self::sourceIds($mapped, 'items'));
+
+        // Scales must equal the registered currency precision (BRL 2, KWD 3); a BRL scale 3
+        // record is withheld individually instead of blocking its batch in the native plan.
+        $money = static fn(string $role, string $minor, int $scale, string $currency): array =>
+            ['role' => $role, 'minor' => $minor, 'currency' => $currency, 'scale' => $scale];
+        $resources = ['contacts' => [self::contact('vendor-1')], 'bills' => [], 'bill_lines' => []];
+        foreach ([['s2', 2, 'BRL'], ['s3', 3, 'KWD'], ['bad3', 3, 'BRL']] as [$id, $scale, $currency]) {
+            $resources['bills'][] = self::rec($id, 'commercial_document', ['number' => 'nb-' . $id,
+                'issue_on' => '2026-01-05', 'due_on' => '2026-02-05', 'status' => 'open', 'country' => 'BR'],
+                [$money('total', '100', $scale, $currency), $money('paid', '0', $scale, $currency)],
+                [self::ref('co-a', 'contacts', 'vendor-1', 'contact')]);
+            $resources['bill_lines'][] = self::rec('l-' . $id, 'commercial_document',
+                ['description' => 'Line', 'quantity' => 1, 'tax_evidence' => 'none'],
+                [$money('unit_price', '100', $scale, $currency), $money('discount', '0', $scale, $currency)],
+                [self::ref('co-a', 'bills', $id, 'bill', 'parent')]);
+        }
+        [$manifest, $chunks] = self::bundle(['co-a' => $resources]);
+        $mapped = $this->build($manifest, $chunks, 'co-a');
+        self::assertContains('bills/bad3/currency', self::codes($mapped, 'currency_scale_mismatch'));
+        self::assertSame(['s2', 's3'], self::sourceIds($mapped, 'bills'));
+        self::assertSame([
+            ['control' => 'bills_total', 'currency' => 'BRL', 'scale' => 2, 'minor' => '100'],
+            ['control' => 'bills_total', 'currency' => 'KWD', 'scale' => 3, 'minor' => '100'],
+        ], $mapped['controls'], 'never 200: different scales are separate controls');
+    }
+
+    public function testAbsentDiscountIsNeverAnInferredZeroAndExplicitZeroImports(): void {
+        $resources = self::company('co-a');
+        $resources['bill_lines'][0]['money'] = [self::brl('unit_price', '10000')];
+        [$manifest, $chunks] = self::bundle(['co-a' => $resources]);
+        $mapped = $this->build($manifest, $chunks, 'co-a');
+        self::assertContains('bill_lines/l1/discount', self::codes($mapped, 'unqualified_field'));
+        self::assertContains('bills/b1/bill_lines', self::codes($mapped, 'incompatible_bill_layout'));
+        // Control: explicit zero discounts (every other line) still import.
+        self::assertSame(['b2'], self::sourceIds($mapped, 'bills'));
+        $bills = json_decode($mapped['batches'][1]['json'], true)['bills'];
+        self::assertSame(0, $bills[0]['lines'][0]['discountMinor']);
+    }
+
+    public function testWholeDecimalQuantityBecomesIntegerAndFractionOrZeroIsWithheld(): void {
+        $resources = self::company('co-a');
+        $resources['bill_lines'][0]['fields']['observed']['quantity'] = '1.0';
+        [$manifest, $chunks] = self::bundle(['co-a' => $resources]);
+        $mapped = $this->build($manifest, $chunks, 'co-a');
+        self::assertSame(['b1', 'b2'], self::sourceIds($mapped, 'bills'));
+        $found = false;
+        foreach ($mapped['batches'] as $batch) {
+            foreach (json_decode($batch['json'], true)['bills'] ?? [] as $bill) {
+                foreach ($bill['lines'] as $line) {
+                    if ($line['sourceId'] === 'l1') {
+                        self::assertSame(1, $line['quantity']);
+                        $found = true;
+                    }
+                }
+            }
+        }
+        self::assertTrue($found);
+        foreach (['2.5', '0', '0.0'] as $bad) {
+            $resources['bill_lines'][0]['fields']['observed']['quantity'] = $bad;
+            [$manifest, $chunks] = self::bundle(['co-a' => $resources]);
+            $mapped = $this->build($manifest, $chunks, 'co-a');
+            self::assertContains('bill_lines/l1/quantity', self::codes($mapped, 'unqualified_field'));
+            self::assertSame(['b2'], self::sourceIds($mapped, 'bills'), 'peer bill stays importable for ' . $bad);
+        }
+    }
+
+    public function testLeadingZeroQuantityMapsLikeTheCanonicalFormAndZeroOrFractionStaysWithheld(): void {
+        $jsons = [];
+        foreach (['1.00', '0001.00', '0001'] as $form) {
+            $resources = self::company('co-a');
+            $resources['bill_lines'][0]['fields']['observed']['quantity'] = $form;
+            [$manifest, $chunks] = self::bundle(['co-a' => $resources]);
+            $mapped = $this->build($manifest, $chunks, 'co-a');
+            self::assertSame(['b1', 'b2'], self::sourceIds($mapped, 'bills'), $form);
+            $jsons[$form] = array_column($mapped['batches'], 'json');
+        }
+        self::assertSame($jsons['1.00'], $jsons['0001.00']);
+        self::assertSame($jsons['1.00'], $jsons['0001']);
+        foreach (['0000.00', '1.50', '0000'] as $bad) {
+            $resources = self::company('co-a');
+            $resources['bill_lines'][0]['fields']['observed']['quantity'] = $bad;
+            [$manifest, $chunks] = self::bundle(['co-a' => $resources]);
+            $mapped = $this->build($manifest, $chunks, 'co-a');
+            self::assertContains('bill_lines/l1/quantity', self::codes($mapped, 'unqualified_field'), $bad);
+        }
+    }
+
+    public function testMissingOrUnrecognizedTaxEvidenceIsWithheldNeverZeroTax(): void {
+        foreach ([null, 'maybe'] as $bad) {
+            $resources = self::company('co-a');
+            if ($bad === null) {
+                unset($resources['bill_lines'][0]['fields']['observed']['tax_evidence']);
+            } else {
+                $resources['bill_lines'][0]['fields']['observed']['tax_evidence'] = $bad;
+            }
+            [$manifest, $chunks] = self::bundle(['co-a' => $resources]);
+            $mapped = $this->build($manifest, $chunks, 'co-a');
+            self::assertContains('bill_lines/l1/tax_evidence', self::codes($mapped, 'unqualified_field'));
+            self::assertSame(['b2'], self::sourceIds($mapped, 'bills'), 'control: peer with tax_evidence none stays');
+        }
+    }
+
+    public function testSourceOnlyBillIsWithheldWhileCommercialDocumentStays(): void {
+        $resources = self::company('co-a');
+        $resources['bills'][0]['kind'] = 'source_only';
+        [$manifest, $chunks] = self::bundle(['co-a' => $resources]);
+        $mapped = $this->build($manifest, $chunks, 'co-a');
+        self::assertSame(['bills/b1/kind'], self::codes($mapped, 'record_kind_unsupported'));
+        self::assertSame(['b2'], self::sourceIds($mapped, 'bills'));
+    }
+
+    public function testATaxRuleTheBridgeCannotCarryWithholdsTheBill(): void {
+        $resources = self::company('co-a');
+        $resources['tax_rules'] = [self::rec('iss', 'master_data', ['code' => 'ISS'])];
+        $resources['bill_lines'][0]['references'][] = self::ref('co-a', 'tax_rules', 'iss', 'tax_rule');
+        [$manifest, $chunks] = self::bundle(['co-a' => $resources]);
+        $mapped = $this->build($manifest, $chunks, 'co-a');
+        self::assertContains('bill_lines/l1/tax_rule', self::codes($mapped, 'tax_rule_not_carried'));
+        self::assertSame(['b2'], self::sourceIds($mapped, 'bills'));
+    }
+
+    public function testLayoutQualifiedRecordsMapAndUnqualifiedOnesAreWithheldPerReason(): void {
+        $layout = static fn(string $id, array $fields): array => ['id' => $id, 'version' => 'v1',
+            'kind' => 'master_data', 'state' => 'active', 'createdAt' => null, 'updatedAt' => null,
+            'money' => [], 'references' => [], 'artifacts' => [],
+            'fields' => ['layout' => 'librefinance.neutral.contact.v1'] + $fields];
+        $contacts = [
+            $layout('lc', ['name' => 'Layout vendor', 'contact_kind' => 'vendor']),
+            $layout('lbad', ['contact_kind' => 'vendor']),
+            self::contact('vendor-1'),
+        ];
+        [$manifest, $chunks] = self::bundle(['co-a' => ['contacts' => $contacts]]);
+        $mapped = $this->build($manifest, $chunks, 'co-a');
+        // Layout-qualified without fields.observed maps; the observed compatibility path is unchanged.
+        self::assertSame(['lc', 'vendor-1'], self::sourceIds($mapped, 'contacts'));
+        $rows = json_decode($mapped['batches'][0]['json'], true)['contacts'];
+        self::assertSame('Layout vendor', $rows[0]['name']);
+        self::assertSame('vendor', $rows[0]['kind']);
+        self::assertContains('contacts/lbad/field_missing:name', self::codes($mapped, 'layout_unqualified'));
+    }
+
+    public function testDiscardedObservedFieldsOfLayoutRecordsStayVisibleByNameOnly(): void {
+        $layout = static fn(string $id, array $fields): array => ['id' => $id, 'version' => 'v1',
+            'kind' => 'master_data', 'state' => 'active', 'createdAt' => null, 'updatedAt' => null,
+            'money' => [], 'references' => [], 'artifacts' => [],
+            'fields' => ['layout' => 'librefinance.neutral.contact.v1', 'name' => 'Vendor ' . $id,
+                'contact_kind' => 'vendor'] + $fields];
+        [$manifest, $chunks] = self::bundle(['co-a' => ['contacts' => [
+            $layout('with-extra', ['observed' => ['legacy_region' => 'SECRET-X']]),
+            $layout('plain', []),
+        ]]]);
+        $mapped = $this->build($manifest, $chunks, 'co-a');
+        self::assertSame(['plain', 'with-extra'], self::sourceIds($mapped, 'contacts'));
+        self::assertSame(['contacts/with-extra/legacy_region'], self::codes($mapped, 'unmapped_field'));
+        foreach ($mapped['batches'] as $batch) {
+            self::assertStringNotContainsString('SECRET-X', $batch['json']);
+        }
+        self::assertStringNotContainsString('SECRET-X', json_encode($mapped['diagnostics']));
+    }
+
+    public function testLayoutAccountsAndItemsCarryTheExplicitEnabledAndNeverInferIt(): void {
+        $acct = static fn(string $id, array $extra): array => ['id' => $id, 'version' => 'v1',
+            'kind' => 'master_data', 'state' => 'active', 'createdAt' => null, 'updatedAt' => null,
+            'money' => [self::brl('opening_balance', '100'), self::brl('current_balance', '-5')],
+            'references' => [], 'artifacts' => [],
+            'fields' => ['layout' => 'librefinance.neutral.account.v1', 'code' => strtoupper($id),
+                'name' => 'Acct ' . $id, 'account_kind' => 'cash', 'balance_as_of' => '2026-01-31'] + $extra];
+        $item = static fn(string $id, array $extra): array => ['id' => $id, 'version' => 'v1',
+            'kind' => 'master_data', 'state' => 'active', 'createdAt' => null, 'updatedAt' => null,
+            'money' => [self::brl('unit_price', '1050')], 'references' => [], 'artifacts' => [],
+            'fields' => ['layout' => 'librefinance.neutral.item.v1', 'sku' => strtoupper($id),
+                'name' => 'Item ' . $id, 'item_kind' => 'product'] + $extra];
+        [$manifest, $chunks] = self::bundle(['co-a' => [
+            'accounts' => [$acct('on', ['enabled' => true]), $acct('off', ['enabled' => false]), $acct('none', [])],
+            'items' => [$item('ion', ['enabled' => true]), $item('ioff', ['enabled' => false]), $item('inone', [])],
+        ]]);
+        $mapped = $this->build($manifest, $chunks, 'co-a');
+        self::assertSame(['off', 'on'], self::sourceIds($mapped, 'accounts'));
+        self::assertSame(['ioff', 'ion'], self::sourceIds($mapped, 'items'));
+        $enabled = [];
+        foreach ($mapped['batches'] as $batch) {
+            $json = json_decode($batch['json'], true);
+            foreach (['accounts', 'items'] as $key) {
+                foreach ($json[$key] ?? [] as $row) {
+                    $enabled[$row['sourceId']] = $row['enabled'];
+                }
+            }
+        }
+        self::assertSame(['off' => false, 'on' => true, 'ioff' => false, 'ion' => true], $enabled);
+        $codes = self::codes($mapped, 'unqualified_field');
+        // The canonical layouts now require an explicit enabled boolean: never inferred from state.
+        $unqualified = [];
+        foreach ($mapped['diagnostics'] as $diagnostic) {
+            if ($diagnostic['code'] === 'layout_unqualified') {
+                $unqualified[] = $diagnostic['resource'] . '/' . $diagnostic['recordId'];
+            }
+        }
+        self::assertContains('accounts/none', $unqualified);
+        self::assertContains('items/inone', $unqualified);
+    }
+
+    public function testMoneyOnContactsAndCategoriesIsReportedNeverDropped(): void {
+        [$manifest, $chunks] = self::bundle(['co-a' => [
+            'contacts' => [
+                self::rec('with-money', 'master_data', ['name' => 'A', 'kind' => 'vendor'], [self::brl('opening_balance', '10000')]),
+                self::contact('no-money'),
+            ],
+            'categories' => [
+                self::rec('cat-money', 'master_data', ['code' => 'CAT', 'name' => 'Cat', 'kind' => 'expense'], [self::brl('budget', '500')]),
+            ],
+        ]]);
+        $mapped = $this->build($manifest, $chunks, 'co-a');
+        $codes = self::codes($mapped, 'unmapped_money');
+        self::assertContains('contacts/with-money/opening_balance', $codes);
+        self::assertContains('categories/cat-money/budget', $codes);
+        self::assertCount(2, $codes);
+        self::assertSame(['verified' => 2, 'mapped' => 2, 'withheld' => 0], $mapped['records']['contacts']);
+    }
+
+    public function testVerifiedAttachmentIsReportedWithIdOnlyAndControlHasNone(): void {
+        $withArtifact = self::bill('co-a', 'b-att', 'n-att', '100', 'vendor-1');
+        $withArtifact['artifacts'] = [['id' => 'art-1', 'role' => 'attachment']];
+        $bytes = 'synthetic-scan';
+        [$manifest, $chunks] = self::bundle(['co-a' => ['contacts' => [self::contact('vendor-1')],
+            'bills' => [$withArtifact, self::bill('co-a', 'b-plain', 'n-plain', '50', 'vendor-1')],
+            'bill_lines' => [self::line('co-a', 'l-att', 'b-att', '100'), self::line('co-a', 'l-plain', 'b-plain', '50')]]]);
+        $decoded = json_decode($manifest, true);
+        $decoded['artifacts'] = [['id' => 'art-1', 'workspaceId' => 'co-a', 'bytes' => strlen($bytes),
+            'sha256' => hash('sha256', $bytes), 'mediaType' => 'application/pdf']];
+        $mapped = $this->build(self::enc($decoded), $chunks, 'co-a', null, ['art-1' => $bytes]);
+        self::assertSame(['bills/b-att/art-1'], self::artifactRows($mapped));
+        self::assertSame(['verified' => 2, 'mapped' => 2, 'withheld' => 0], $mapped['records']['bills']);
+    }
+
+    /** @return list<string> */
+    private static function artifactRows(array $mapped): array {
+        $out = [];
+        foreach ($mapped['diagnostics'] as $d) {
+            if ($d['code'] === 'artifact_not_carried') {
+                $out[] = $d['resource'] . '/' . $d['recordId'] . '/' . $d['detail'];
+            }
+        }
+        return $out;
+    }
+
+    public function testQuantityBoundaryIsConsistentAcrossEquivalentForms(): void {
+        // Native calculator limit: 100000.
+        $quantities = ['int' => 100000, 'text' => '000100000', 'decimal' => '100000.0',
+            'over' => '000100001', 'overDecimal' => '100001.0', 'overInt' => 100001, 'zero' => '0', 'below' => '99999'];
+        $lines = [];
+        $bills = [];
+        foreach ($quantities as $key => $quantity) {
+            $bills[] = self::bill('co-a', 'b-' . $key, 'n-' . $key, '100', 'vendor-1');
+            $lines[] = self::line('co-a', 'l-' . $key, 'b-' . $key, '100', ['quantity' => $quantity]);
+        }
+        [$manifest, $chunks] = self::bundle(['co-a' => ['contacts' => [self::contact('vendor-1')],
+            'bills' => $bills, 'bill_lines' => $lines]]);
+        $mapped = $this->build($manifest, $chunks, 'co-a');
+        $rejected = self::codes($mapped, 'unqualified_field');
+        foreach (['over', 'overDecimal', 'overInt', 'zero'] as $key) {
+            self::assertContains('bill_lines/l-' . $key . '/quantity', $rejected);
+        }
+        foreach (['int', 'text', 'decimal', 'below'] as $key) {
+            self::assertNotContains('bill_lines/l-' . $key . '/quantity', $rejected);
+        }
+    }
+}

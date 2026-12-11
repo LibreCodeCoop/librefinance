@@ -50,6 +50,32 @@ final class BundleValidator {
      */
     public function inspect(string $manifestBytes, array $chunks, array $artifacts = [],
         ?array $checkpoint = null, ?array $previous = null, ?array $records = null): array {
+        return $this->run($manifestBytes, $chunks, $artifacts, $checkpoint, $previous, $records, false);
+    }
+
+    /**
+     * Same validation as inspect() plus `verifiedRecords`: full fields, money and
+     * references of records of hash-verified chunks only. Internal entry point of
+     * the neutral bridge; default and paged inspections never carry it.
+     *
+     * @param array<string,string> $chunks
+     * @param array<string,string> $artifacts
+     * @return array<string,mixed>
+     */
+    public function inspectVerified(string $manifestBytes, array $chunks, array $artifacts = []): array {
+        return $this->run($manifestBytes, $chunks, $artifacts, null, null, null, true);
+    }
+
+    /**
+     * @param array<string,string> $chunks
+     * @param array<string,string> $artifacts
+     * @param ?array<string,mixed> $checkpoint
+     * @param ?array<string,mixed> $previous
+     * @param ?array{limit?:int,offset?:int} $records
+     * @return array<string,mixed>
+     */
+    private function run(string $manifestBytes, array $chunks, array $artifacts,
+        ?array $checkpoint, ?array $previous, ?array $records, bool $withVerified): array {
         $page = null;
         if ($records !== null) {
             $limit = $records['limit'] ?? 50;
@@ -167,6 +193,7 @@ final class BundleValidator {
         $verifiedChunks = [];
         $verifiedArtifacts = [];
         $index = [];
+        $verifiedFull = [];
         $relations = [];
         $usedArtifacts = [];
         $order = 0;
@@ -223,6 +250,17 @@ final class BundleValidator {
                         'sha256' => $index[$key]['sha256'],
                         'record' => json_decode($this->encode($record), true, 32, JSON_THROW_ON_ERROR)];
                 }
+                // Full content only for records of hash-verified chunks: records of
+                // missing chunks are never present here, so they cannot be trusted by accident.
+                if ($withVerified) {
+                    $verifiedFull[$key] = [
+                        'createdAt' => $record->createdAt, 'updatedAt' => $record->updatedAt,
+                        'artifactIds' => array_map(static fn($artifact): string => (string)$artifact->id, $record->artifacts),
+                        'money' => json_decode($this->encode($record->money), true, 32, JSON_THROW_ON_ERROR | JSON_BIGINT_AS_STRING),
+                        'references' => json_decode($this->encode($record->references), true, 32, JSON_THROW_ON_ERROR | JSON_BIGINT_AS_STRING),
+                        'fields' => json_decode($this->encode($record->fields), true, 32, JSON_THROW_ON_ERROR | JSON_BIGINT_AS_STRING),
+                    ];
+                }
                 if (count($relations) > 40000) $this->fail('interchange_bundle_limit');
             }
             $verifiedChunks[] = ['id' => $desc->id, 'sha256' => $desc->sha256];
@@ -261,6 +299,13 @@ final class BundleValidator {
         foreach ($index as &$item) unset($item['order']);
         unset($item);
         ksort($index, SORT_STRING);
+        $verifiedRecords = [];
+        if ($withVerified) {
+            foreach ($verifiedFull as $key => $full) {
+                $verifiedRecords[$key] = $index[$key] + $full;
+            }
+            ksort($verifiedRecords, SORT_STRING);
+        }
         $sourceIdentity = ['system' => $source->system, 'instanceId' => $source->instanceId];
         $conflicts = 0;
         $unchanged = 0;
@@ -305,10 +350,15 @@ final class BundleValidator {
             'unverifiedReferences' => $unverifiedReferences, 'conflicts' => $conflicts,
             'unchanged' => $unchanged, 'absentFromSnapshot' => $absentFromSnapshot, 'mappingRequired' => true,
             'recordIndex' => $complete ? $index : [],
+            // Verified record index: full fields and money of hash-verified chunks only.
             'checkpoint' => ['manifestSha256' => $manifestHash, 'verifiedChunks' => $verifiedChunks,
                 'verifiedArtifacts' => $verifiedArtifacts, 'missingChunks' => $missingChunks,
                 'missingArtifacts' => $missingArtifacts],
         ];
+        if ($withVerified) {
+            // Verified record index: full fields and money of hash-verified chunks only.
+            $result['verifiedRecords'] = $verifiedRecords;
+        }
         if ($page !== null) {
             $states = [];
             foreach ($resources as $w => $byResource) {
