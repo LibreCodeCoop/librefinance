@@ -19,6 +19,7 @@ use OCP\BackgroundJob\IJobList;
 use OCP\DB\Exception as DbException;
 use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\IDBConnection;
+use OCP\IGroupManager;
 use OCP\IUserSession;
 
 /**
@@ -48,6 +49,7 @@ class BankConnectionService {
         private SaasPolicyRuntimeGate $policies,
         private GovernanceService $governance,
         private ?IJobList $jobs = null,
+        private ?IGroupManager $groups = null,
     ) {}
 
     /**
@@ -84,7 +86,22 @@ class BankConnectionService {
             ->where($q->expr()->eq('es.space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)));
         $scope = $q->executeQuery()->fetchAssociative();
         if ($scope === false) {
-            return true;
+            // No SaaS binding: a legacy governance-bound workspace stays
+            // eligible only while governance is on and its group still exists
+            // (the manual path refuses callers once the group is gone). There
+            // is deliberately no instance-admin override for unattended work.
+            // An unbound workspace (empty gid) is eligible only while managed
+            // mode is off, as the manual gate refuses it once governance is on.
+            $q = $this->db->getQueryBuilder();
+            $q->select('governance_gid')->from('lf_spaces')
+                ->where($q->expr()->eq('id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)));
+            $gid = $q->executeQuery()->fetchOne();
+            if ($gid === false || $gid === null || $gid === '') {
+                return !$this->governance->enabled();
+            }
+            return $this->governance->enabled()
+                && $this->groups !== null
+                && $this->groups->groupExists((string)$gid);
         }
         return $this->policies->instance('environments.enabled')['effectiveValue'] === true
             && ($scope['review_state'] ?? null) === 'confirmed'
@@ -401,14 +418,24 @@ class BankConnectionService {
      */
     public function requireExecutionContext(int $spaceId, int $connectionId): BankConnectionContext {
         $this->find($spaceId, $connectionId);
-        // Lifecycle gate before any lease, write or provider call. Staging keeps
-        // its own archived-workspace check (space_not_found) in executionContext().
-        $context = $this->spaceLifecycleActive($spaceId)
-            ? $this->executionContext($spaceId, $connectionId) : null;
+        $context = $this->executionContext($spaceId, $connectionId);
         if ($context === null) {
             throw new DomainException('sync_connection_inactive');
         }
         return $context;
+    }
+
+    /**
+     * Unattended-only gate: the session-free workspace lifecycle check (no
+     * instance-admin override) before the regular execution context. Manual
+     * runs keep using requireExecutionContext() and their own access rules.
+     */
+    public function requireScheduledExecutionContext(int $spaceId, int $connectionId): BankConnectionContext {
+        $this->find($spaceId, $connectionId);
+        if (!$this->spaceLifecycleActive($spaceId)) {
+            throw new DomainException('sync_connection_inactive');
+        }
+        return $this->requireExecutionContext($spaceId, $connectionId);
     }
 
     /**

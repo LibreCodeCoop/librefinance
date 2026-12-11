@@ -364,6 +364,12 @@ lançamento, repetir a mesma requisição com o mesmo `externalKey` e conteúdo
 idêntico devolve o lançamento anterior (`replayed: true`) sem novo lançamento.
 O estorno não tem chave do cliente: repetir o pedido autorizado de estorno do
 mesmo lançamento original devolve o estorno existente, sem novo lançamento.
+A alocação manual de pagamento de fatura (`POST .../invoices/{invoiceId}/allocations`)
+ganha o campo opcional `operationKey` e o campo de resposta `replayed`, de forma
+aditiva: o replay exato responde 200 (novo registro 201), uma carga diferente com a
+mesma chave responde 409 `idempotency_conflict` e uma chave inválida 422
+`invalid_idempotency_key`. Os artefatos OpenAPI são regenerados apenas pelo
+extrator oficial a partir dos metadados do controlador.
 um fechamento ou uma reabertura já confirmada com o mesmo
 `expectedRevision` responde 409 `revision_conflict`; recarregue o período
 antes de agir de novo. Os tipos de resposta ficam em

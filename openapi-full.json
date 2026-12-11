@@ -678,6 +678,7 @@
                     "obligationCount",
                     "outstandingMinor",
                     "verifiedZeroCount",
+                    "verifiedCancelledCount",
                     "evidenceUnavailable",
                     "buckets"
                 ],
@@ -693,6 +694,10 @@
                         "type": "string"
                     },
                     "verifiedZeroCount": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "verifiedCancelledCount": {
                         "type": "integer",
                         "format": "int64"
                     },
@@ -6299,7 +6304,8 @@
                     "invoiceId",
                     "status",
                     "paidMinor",
-                    "ledgerJournalId"
+                    "ledgerJournalId",
+                    "replayed"
                 ],
                 "properties": {
                     "id": {
@@ -6320,6 +6326,9 @@
                     "ledgerJournalId": {
                         "type": "integer",
                         "format": "int64"
+                    },
+                    "replayed": {
+                        "type": "boolean"
                     }
                 }
             },
@@ -27531,6 +27540,7 @@
             "post": {
                 "operationId": "invoice-allocate",
                 "summary": "Link an existing bank journal to an issued document as a payment allocation",
+                "description": "Records that a payment already happened; it never instructs a bank. The optional operationKey makes an interrupted request safe to retry: an exact replay returns the original allocation with replayed=true and no new effect.",
                 "tags": [
                     "invoice"
                 ],
@@ -27568,6 +27578,12 @@
                                         "type": "integer",
                                         "format": "int64",
                                         "description": "Allocated amount in minor units"
+                                    },
+                                    "operationKey": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "Optional idempotency key (12 to 64 characters of letters, digits, underscore, dot, colon or hyphen)"
                                     }
                                 }
                             }
@@ -27607,6 +27623,16 @@
                     }
                 ],
                 "responses": {
+                    "200": {
+                        "description": "Identical allocation already recorded (replay)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/InvoiceAllocated"
+                                }
+                            }
+                        }
+                    },
                     "201": {
                         "description": "Allocation recorded",
                         "content": {
@@ -27663,7 +27689,7 @@
                         }
                     },
                     "409": {
-                        "description": "Not issued, overpayment, journal already allocated or claimed, or concurrent change",
+                        "description": "Not issued, overpayment, journal already allocated or claimed, concurrent change, or idempotency_conflict for a changed payload under the same key",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -27673,7 +27699,7 @@
                         }
                     },
                     "422": {
-                        "description": "Invalid allocation",
+                        "description": "Invalid allocation or invalid idempotency key",
                         "content": {
                             "application/json": {
                                 "schema": {

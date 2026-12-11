@@ -22,7 +22,7 @@ use OCP\Migration\SimpleMigrationStep;
  * (IJobList::add ignores a registered job). Clean installs skip
  * postSchemaChange(), so opting a connection in registers it as well.
  */
-final class Version004000Date20261210224359 extends SimpleMigrationStep {
+final class Version004100Date20261211031546 extends SimpleMigrationStep {
     public function __construct(private IJobList $jobs) {}
 
     public function changeSchema(IOutput $output, Closure $schemaClosure, array $options): ?ISchemaWrapper {

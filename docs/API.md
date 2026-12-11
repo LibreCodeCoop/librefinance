@@ -509,12 +509,24 @@ atraso na data de corte: `not_due` (0 ou menos), `days_1_30`, `days_31_60`,
 (`linkedInvoiceId`). Totais são **strings decimais inteiras** em unidades
 mínimas; valores por título são inteiros.
 
-O esquema não guarda data de efeito de cancelamento ou estorno. Títulos
-cancelados e títulos cujas baixas datadas não somam o valor pago registrado
-retornam `state: evidence_unavailable` (`unavailableReason`), com
-`outstandingMinor: null`, e são contados à parte em `evidenceUnavailable`;
-nunca viram saldo zero. `verified_zero` só ocorre quando as baixas provam o
-saldo zero. O relatório compartilha o orçamento de leitura do razão
+O esquema não guarda data de efeito de cancelamento ou estorno; a evidência é a
+trilha de auditoria nativa (`obligation.cancelled`, gravada na mesma transação
+do cancelamento) ou, no cancelamento comercial, o título cancelado, sem
+pagamento nem baixas, cuja fatura vinculada está cancelada com evento
+`invoice.cancelled` (com `obligation.invoice_cancelled`): é excluído quando a
+data da auditoria é até o corte e continua em aberto para corte anterior, sem
+ser `evidence_unavailable`. Um cancelamento nativo com exatamente um
+evento, sem pagamento nem baixas, é comparado pelo dia UTC de `occurred_at`: dia
+até o corte (inclusive) → `state: verified_cancelled`, saldo 0, sem faixa,
+contado em `verifiedCancelledCount`; dia posterior → o título ainda estava em
+aberto no corte (saldo = valor). Cancelamentos importados ou de ocorrência
+(sem evento: `cancelled_without_effective_date`), com eventos duplicados
+(`cancelled_without_verified_evidence`) ou com histórico de pagamento
+(`settlement_history_incomplete`), e títulos cujas baixas datadas não somam o
+valor pago registrado, retornam `state: evidence_unavailable`
+(`unavailableReason`), com `outstandingMinor: null`, e são contados à parte em
+`evidenceUnavailable`; nunca viram saldo zero. `verified_zero` só ocorre quando
+as baixas provam o saldo zero. O relatório compartilha o orçamento de leitura do razão
 (429 com `Retry-After`). Não há cobrança, lembrete nem lançamento.
 
 ### Controles de migração (somente leitura)
@@ -540,10 +552,12 @@ conta uma vez, emitido até o corte inclusive, valor original menos apenas as
 baixas com `paid_on` até o corte, pela mesma classificação do ageing. Uma moeda
 varrida sem títulos de uma direção retorna `"0"` verificado. Evidência não
 verificada (saldo importado sem baixas datadas, histórico incompleto ou
-contraditório, cancelamento sem data de efeito verificada, escala de moeda
+contraditório, cancelamento sem evidência nativa verificada, escala de moeda
 desconhecida) omite o controle e gera um diagnóstico `unverified_control`
-com `reason`; nunca vira zero e nenhuma data é inferida. Um título cancelado
-emitido após o corte não é varrido.
+com `reason`; nunca vira zero e nenhuma data é inferida. Um cancelamento nativo
+verificado (um único evento de auditoria cujo dia UTC é até o corte) não é saldo
+em aberto; se o dia for posterior ao corte, o título conta como em aberto. Um
+título cancelado emitido após o corte não é varrido.
 
 ## Razão contábil por conta
 
@@ -1141,6 +1155,12 @@ Both list routes (definitions and values) return up to 50 records plus an intege
 | `GET /spaces/{spaceId}/dimensions/{definitionId}/values/{valueId}?forNewFact=&onDate=` | Typed validation contract for postings, reports and migration |
 
 Without `forNewFact`, any existing value in the workspace and definition resolves (historical meaning preserved). With `forNewFact=1`, an archived value, a value under an archived ancestor (`dimension_value_archived`) or, only when `onDate` is supplied, a value outside its effective range on that date (`dimension_value_not_effective`) is rejected. Without `onDate` effectiveness is not checked, so callers needing that guarantee must pass the fact date. A valid request to an inaccessible workspace returns HTTP 404 `space_not_found`. Malformed parameters (for example, an invalid cursor) can return 422 before the workspace check; validation of stored dimension data requires access to the workspace. Foreign definitions, values and parents are reported as `dimension_value_not_found`, `dimension_definition_not_found` (404) or `dimension_foreign_parent` (422).
+
+### Idempotent invoice and bill payment allocation
+
+`POST /spaces/{spaceId}/invoices/{invoiceId}/allocations` (capability `invoice.manage`) links an already posted bank journal to an issued document. It records a payment that already happened; it never instructs a bank, refunds, reverses or settles several documents. The body gains an optional `operationKey` (12 to 64 characters of `A-Z a-z 0-9 _ . : -`, the same rule as obligation settlement). Existing keyless clients are unchanged and still receive HTTP 201.
+
+With a key, the capability and workspace scope are validated first. Inside the transaction the key is resolved in the workspace before the status, period and overpayment checks: an exact match of document, bank account, journal and amount returns the original allocation with `replayed: true` and HTTP 200 (also after full payment or period closure) without a new claim, audit entry or change to balance, status or version. A different payload under the same key returns HTTP 409 `idempotency_conflict`; a malformed key returns HTTP 422 `invalid_idempotency_key`. A new allocation returns `replayed: false` and HTTP 201 and keeps its existing errors (journal claim, overpayment, closed period). A replay reports the current status and `paidMinor` of the document.
 
 ### Posting dimension allocations
 

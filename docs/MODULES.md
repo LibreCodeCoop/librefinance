@@ -119,7 +119,7 @@ A future scheduled worker must follow this boundary:
 ### Scheduled catch-up (#372)
 
 `BankSynchronizationJob` is a native `TimedJob` (900 s, time insensitive, no
-parallel runs), registered by migration `Version004000Date20261210224359` in `postSchemaChange()`
+parallel runs), registered by migration `Version004100Date20261211031546` in `postSchemaChange()`
 (Nextcloud runs it for every migration step, on install and upgrade, as the
 recurring-obligation job already relies on; the installed integration suite asserts
 `IJobList::has(BankSynchronizationJob::class, null)`). It is
@@ -131,7 +131,12 @@ credential and only calls `BankSynchronizationService::run()`, so eligibility
 (`requireExecutionContext`: active, enabled app, read-only, matching account and
 currency, plus a session-free workspace lifecycle gate: non-archived workspace
 and, for SaaS scopes, environments enabled, managed mode on, confirmed binding,
-active environment and group), the fenced lease, the durable checkpoint and pending-evidence staging
+active environment and group; for a legacy governance-bound workspace, managed mode
+on and the bound Nextcloud group still existing; an unbound workspace only while managed
+mode is off, with no instance-admin override; this lifecycle gate applies only to the
+scheduled path via `requireScheduledExecutionContext`, manual `POST .../sync` keeps its
+previous access rules),
+the fenced lease, the durable checkpoint and pending-evidence staging
 are unchanged. Per execution it scans at most 10 opted-in active connections by
 ascending id across workspaces (`BankConnectionService::scanAutoSync`), runs at
 most 3 windows per connection (so at most 30 windows per execution), skips

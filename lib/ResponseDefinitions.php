@@ -464,6 +464,7 @@ namespace OCA\LibreFinance;
  *     obligationCount: int,
  *     outstandingMinor: string,
  *     verifiedZeroCount: int,
+ *     verifiedCancelledCount: int,
  *     evidenceUnavailable: LibreFinanceAgeingUnavailable,
  *     buckets: list<LibreFinanceAgeingBucket>,
  * }
@@ -2300,6 +2301,7 @@ namespace OCA\LibreFinance;
  *     status: string,
  *     paidMinor: int,
  *     ledgerJournalId: int,
+ *     replayed: bool,
  * }
  *
  * @psalm-type LibreFinanceObligation = array{

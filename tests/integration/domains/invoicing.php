@@ -242,6 +242,68 @@ $t->checkModule('invoice detail retains journal link',$a,$app,'GET',
     $base.'/invoices/'.$invoiceId,null,200,
     static fn(array $v):bool=>count($v['allocations']??[])===1
         && $v['invoice']['status']==='paid');
+// Idempotent allocation retry (issue #378): partial then full payment of a fresh invoice.
+$rk=$t->checkModule('create invoice for allocation replay',$a,$app,'POST',
+    $base.'/invoices',array_replace($invoicePayload,[
+        'number'=>'REPLAY-'.$tag,'lines'=>[['description'=>'Replay','quantity'=>1,
+            'unitPriceMinor'=>10000,'taxRuleId'=>(int)$inclusive['id']]]]),201);
+$rkId=(int)$rk['id'];
+$t->checkModule('issue replay invoice',$a,$app,'POST',$base.'/invoices/'.$rkId.'/issue',null,200);
+$depA=$t->check('post partial replay deposit',$a,'POST',$base.'/journals',
+    ['debitId'=>$chart['1000'],'creditId'=>$chart['4000'],'amountMinor'=>4000,'date'=>$date,
+        'memo'=>'Synthetic replay partial','externalKey'=>'inv:replay:a:'.$tag],201);
+$depB=$t->check('post final replay deposit',$a,'POST',$base.'/journals',
+    ['debitId'=>$chart['1000'],'creditId'=>$chart['4000'],'amountMinor'=>6000,'date'=>$date,
+        'memo'=>'Synthetic replay final','externalKey'=>'inv:replay:b:'.$tag],201);
+$keyA='alloc:replay-a-'.$tag;$keyB='alloc:replay-b-'.$tag;
+$allocA=['journalId'=>(int)$depA['id'],'bankAccountId'=>$chart['1000'],'amountMinor'=>4000];
+$t->checkModule('invalid idempotency key rejected',$a,$app,'POST',
+    $base.'/invoices/'.$rkId.'/allocations',$allocA+['operationKey'=>'short'],422,
+    static fn(array $v):bool=>($v['error']??null)==='invalid_idempotency_key');
+$t->checkModule('other workspace member cannot use the key',$b,$app,'POST',
+    $base.'/invoices/'.$rkId.'/allocations',$allocA+['operationKey'=>$keyA],404);
+$first=$t->checkModule('keyed partial allocation is created',$a,$app,'POST',
+    $base.'/invoices/'.$rkId.'/allocations',$allocA+['operationKey'=>$keyA],201,
+    static fn(array $v):bool=>($v['status']??null)==='partially_paid'&&($v['replayed']??null)===false);
+$t->checkModule('exact partial replay returns the original allocation',$a,$app,'POST',
+    $base.'/invoices/'.$rkId.'/allocations',$allocA+['operationKey'=>$keyA],200,
+    static fn(array $v):bool=>($v['replayed']??null)===true&&($v['id']??null)===$first['id']
+        &&($v['paidMinor']??null)===4000);
+$t->checkModule('changed amount under the same key conflicts',$a,$app,'POST',
+    $base.'/invoices/'.$rkId.'/allocations',
+    ['amountMinor'=>3999]+$allocA+['operationKey'=>$keyA],409,
+    static fn(array $v):bool=>($v['error']??null)==='idempotency_conflict');
+$t->checkModule('same key for another journal conflicts',$a,$app,'POST',
+    $base.'/invoices/'.$rkId.'/allocations',
+    ['journalId'=>(int)$depB['id'],'amountMinor'=>6000]+$allocA+['operationKey'=>$keyA],409,
+    static fn(array $v):bool=>($v['error']??null)==='idempotency_conflict');
+$t->checkModule('genuine journal conflict keeps its error for a new key',$a,$app,'POST',
+    $base.'/invoices/'.$rkId.'/allocations',$allocA+['operationKey'=>'alloc:other-'.$tag],409,
+    static fn(array $v):bool=>in_array($v['error']??null,['journal_already_allocated','journal_already_claimed','journal_not_available'],true));
+$missingId=$rkId+100000;
+$t->checkModule('keyless allocation to a missing document is 404',$a,$app,'POST',
+    $base.'/invoices/'.$missingId.'/allocations',$allocA,404,
+    static fn(array $v):bool=>($v['error']??null)==='invoice_not_found');
+$t->checkModule('new-key allocation to a missing document is 404',$a,$app,'POST',
+    $base.'/invoices/'.$missingId.'/allocations',$allocA+['operationKey'=>'alloc:missing-'.$tag],404,
+    static fn(array $v):bool=>($v['error']??null)==='invoice_not_found');
+$allocB=['journalId'=>(int)$depB['id'],'bankAccountId'=>$chart['1000'],'amountMinor'=>6000];
+[$pa,$pb]=$t->parallel(
+    ['user'=>$a,'method'=>'POST','path'=>$base.'/invoices/'.$rkId.'/allocations','data'=>$allocB+['operationKey'=>$keyB],'module'=>$app],
+    ['user'=>$a,'method'=>'POST','path'=>$base.'/invoices/'.$rkId.'/allocations','data'=>$allocB+['operationKey'=>$keyB],'module'=>$app],
+);
+$pc=[$pa['code'],$pb['code']];sort($pc);
+$t->record('concurrent identical keyed allocations create exactly one allocation',
+    $pc===[200,201]
+        &&((($pa['code']===200?$pa:$pb)['body']['replayed']??null)===true)
+        &&((($pa['code']===201?$pa:$pb)['body']['replayed']??null)===false),'codes '.implode(',',$pc),['one'=>$pa,'two'=>$pb]);
+$t->checkModule('replay after full payment is still a replay',$a,$app,'POST',
+    $base.'/invoices/'.$rkId.'/allocations',$allocB+['operationKey'=>$keyB],200,
+    static fn(array $v):bool=>($v['replayed']??null)===true&&($v['status']??null)==='paid');
+$t->checkModule('replay changed nothing: two allocations, paid in full',$a,$app,'GET',
+    $base.'/invoices/'.$rkId,null,200,
+    static fn(array $v):bool=>count($v['allocations']??[])===2
+        &&($v['invoice']['paid_minor']??null)===10000&&$v['invoice']['status']==='paid');
 $t->checkModule('inclusive VAT decomposed without float',$a,$app,'POST',
     $base.'/invoices',array_replace($invoicePayload,[
         'number'=>'INCL-'.$tag,'lines'=>[['description'=>'Inclusive','quantity'=>1,

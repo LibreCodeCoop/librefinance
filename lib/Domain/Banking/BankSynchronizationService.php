@@ -254,6 +254,8 @@ class BankSynchronizationService {
                     break;
                 }
                 try {
+                    // Unattended-only lifecycle gate; manual run() is unaffected.
+                    $this->connections->requireScheduledExecutionContext($item['spaceId'], $item['connectionId']);
                     $result = $this->run($item['spaceId'], $item['connectionId'], $holder);
                 } catch (\Throwable $e) {
                     $code = $e instanceof DomainException ? self::failureCode($e) : 'sync_failed';

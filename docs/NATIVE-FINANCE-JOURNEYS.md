@@ -5,6 +5,17 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 
 # Native financial journeys: audit and proposed wireframes
 
+### Retrying an interrupted payment allocation
+
+In Invoices, "Link previously recorded movement" generates one operation key per
+immutable attempt. If the response is lost (network failure or server error) the
+key stays pending and the unchanged form, submitted again, replays the original
+allocation (HTTP 200) with no second allocation, claim, audit entry or balance
+change. Editing the account, amount or journal, or opening another document,
+starts a new attempt with a new key. A definitive rejection also renews the key.
+Recording or linking a payment is bookkeeping only: it never instructs a bank,
+refunds, reverses or settles several documents.
+
 ### Currency precision in native amount fields
 
 The authorized workspace read contract determines the functional currency and
@@ -279,8 +290,8 @@ date, direction and optional party and currency. A native note explains the
 inclusive buckets (not due, 1-30, 31-60, 61-90, over 90 days past due), that
 only obligations issued by the cutoff are included, that the balance is the
 original amount minus settlements paid on or before the cutoff, and that
-cancelled titles or titles whose dated settlements cannot be proven are
-shown as "Evidence unavailable", never as a verified zero balance. Totals are
+cancelled titles without verified native cancellation evidence, or titles
+whose dated settlements cannot be proven, are shown as "Evidence unavailable", never as a verified zero balance. Totals are
 per currency, never converted. Each title is a drill-down row (linked
 invoice shown once), paged by stable identifier, and the CSV export uses the
 same applied scope and cutoff. The view is read-only: no collection,
@@ -291,8 +302,12 @@ at an explicit cutoff. It returns exact `receivable_outstanding` and
 `payable_outstanding` per currency and scale, never netted or summed across
 currencies, using the Ageing classification (only settlements paid on or
 before the cutoff). Titles with unverified evidence (imported balances without
-dated settlements, incomplete history, cancellation without an effective date)
-omit that control and appear in bounded diagnostics, never as zero. The result
+dated settlements, incomplete history, imported or occurrence cancellation
+without verified native evidence) omit that control and appear in bounded
+diagnostics, never as zero. A native cancellation is evidenced by its single
+audit timestamp: its UTC day on or before the cutoff is a verified zero (not an
+open balance), a later day means the title was still open at the cutoff, and no
+date is inferred. The result
 feeds the ControlTotalComparator; it writes nothing.
 
 ### D. Workspace administration and instance policy

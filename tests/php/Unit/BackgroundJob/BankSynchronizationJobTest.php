@@ -27,6 +27,10 @@ final class BankSynchronizationJobTest extends TestCase {
                 return in_array($connectionId, $this->ids, true);
             }
 
+            public function requireScheduledExecutionContext(int $spaceId, int $connectionId): \OCA\LibreFinance\Domain\Banking\Providers\BankConnectionContext {
+                return new \OCA\LibreFinance\Domain\Banking\Providers\BankConnectionContext($spaceId, 1, 'prov', 'BRL', "prov/space-{$spaceId}/account-1", null);
+            }
+
             public function scanAutoSync(int $afterId, int $limit): array {
                 $ids = array_values(array_filter($this->ids, static fn(int $id): bool => $id > $afterId));
                 sort($ids);

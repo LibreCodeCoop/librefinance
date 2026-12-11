@@ -68,7 +68,7 @@ $conns = new BankConnectionService(\OC::$server->get(\OCA\LibreFinance\PublicAPI
     $registry->withEnabledApps([$stubApp]), \OC::$server->get(\OCA\LibreFinance\Service\AccountReferenceGuard::class),
     \OC::$server->get(\OCA\LibreFinance\Service\SaasPolicyRuntimeGate::class),
     \OC::$server->get(\OCA\LibreFinance\Service\GovernanceService::class),
-    \OC::$server->get(\OCP\BackgroundJob\IJobList::class));
+    \OC::$server->get(\OCP\BackgroundJob\IJobList::class), \OC::$server->get(\OCP\IGroupManager::class));
 $clock = new class extends \OC\AppFramework\Utility\TimeFactory {
     public int $offset = 0;
     public function getTime(): int { return parent::getTime() + $this->offset; }
@@ -639,6 +639,88 @@ $modules->toggle($spId, 'librefinance_banking', true);
 $runJob();
 $t->record('re-enabling the module resumes from the old checkpoint',
     $stub->calls > $modCalls && $svc->status($spId, $cid3)['windowEnd'] > $modEnd, 'job module on');
+// Legacy governance binding (no SaaS environment): the scheduled gate must mirror the manual
+// path, so a bound workspace whose group is gone is skipped, while an existing group still syncs.
+$groupManager = \OC::$server->get(\OCP\IGroupManager::class);
+$appConfig = \OC::$server->get(\OCP\IConfig::class);
+$oldManaged = $appConfig->getAppValue('librefinance', 'managed_spaces', 'no');
+$govGid = 'lfsyncgov' . $tag;
+$govGroup = $groupManager->createGroup($govGid);
+$bindGroup = static function (?string $gid) use ($db, $spId): void {
+    $q = $db->getQueryBuilder();
+    $q->update('lf_spaces')
+        ->set('governance_gid', $q->createNamedParameter($gid))
+        ->where($q->expr()->eq('id', $q->createNamedParameter($spId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+        ->executeStatement();
+};
+$cpRow = static function () use ($db, $spId, $cid3, $ids): array {
+    $q = $db->getQueryBuilder();
+    $q->select('window_end', 'fence', 'last_status')->from('lfb_sync_checkpoints')
+        ->where($q->expr()->eq('space_id', $q->createNamedParameter($spId, $ids)))
+        ->andWhere($q->expr()->eq('connection_id', $q->createNamedParameter($cid3, $ids)));
+    return $q->executeQuery()->fetchAssociative();
+};
+$appConfig->setAppValue('librefinance', 'managed_spaces', 'yes');
+$bindGroup($govGid);
+$clock->offset += 2 * $day;
+$govRow0 = $cpRow();
+$govCalls0 = $stub->calls;
+$groupDeleted = $govGroup->delete();
+$runJob();
+$govRow1 = $cpRow();
+$t->record('a legacy-bound workspace whose group was deleted is skipped: no lease, checkpoint or provider call',
+    $groupDeleted && $stub->calls === $govCalls0 && $govRow1 === $govRow0
+    && !in_array($cid3, array_column($conns->scanAutoSync(0, 200)['items'], 'connectionId'), true),
+    'legacy group deleted');
+$expect('a legacy-bound workspace with a missing group yields no scheduled execution context',
+    static fn() => $conns->requireScheduledExecutionContext($spId, $cid3), 'sync_connection_inactive');
+// Control: the manual path keeps its previous eligibility (no scheduled lifecycle gate).
+$manualCallsBefore = $stub->calls;
+$manualRun = $sync->run($spId, $cid3);
+$t->record('manual run is unaffected by the scheduled lifecycle gate (group deleted)',
+    $stub->calls > $manualCallsBefore && in_array($manualRun['status'], ['completed', 'up_to_date'], true),
+    'manual group deleted');
+$postManualRow = $cpRow();
+$postManualCalls = $stub->calls;
+$clock->offset += 2 * $day;
+$groupManager->createGroup($govGid);
+$runJob();
+$t->record('a legacy-bound workspace with an existing group still syncs by the scheduled run itself (control)',
+    $stub->calls > $postManualCalls && (int)$cpRow()['window_end'] > (int)$postManualRow['window_end'],
+    'legacy group present');
+$bindGroup(null);
+$appConfig->setAppValue('librefinance', 'managed_spaces', $oldManaged);
+$groupManager->get($govGid)?->delete();
+$clock->offset += 2 * $day;
+$unboundCalls = $stub->calls;
+$runJob();
+$t->record('an unbound workspace is unaffected by the legacy group gate',
+    $stub->calls > $unboundCalls, 'unbound');
+// Managed mode on with no group binding: the manual gate refuses it, so the job must too.
+$appConfig->setAppValue('librefinance', 'managed_spaces', 'yes');
+$clock->offset += 2 * $day;
+$mgdRow0 = $cpRow();
+$mgdCalls0 = $stub->calls;
+$runJob();
+$t->record('an unbound workspace under managed mode is skipped: no lease, checkpoint or provider call',
+    $stub->calls === $mgdCalls0 && $cpRow() === $mgdRow0
+    && !in_array($cid3, array_column($conns->scanAutoSync(0, 200)['items'], 'connectionId'), true),
+    'unbound managed');
+$expect('an unbound workspace under managed mode yields no scheduled execution context',
+    static fn() => $conns->requireScheduledExecutionContext($spId, $cid3), 'sync_connection_inactive');
+$manualCallsMgd = $stub->calls;
+$manualRunMgd = $sync->run($spId, $cid3);
+$t->record('manual run is unaffected by the scheduled lifecycle gate (unbound, managed mode)',
+    $stub->calls > $manualCallsMgd && in_array($manualRunMgd['status'], ['completed', 'up_to_date'], true),
+    'manual unbound managed');
+$postMgdRow = $cpRow();
+$postMgdCalls = $stub->calls;
+$clock->offset += 2 * $day;
+$appConfig->setAppValue('librefinance', 'managed_spaces', $oldManaged);
+$runJob();
+$t->record('restoring managed mode off resumes syncing for the unbound workspace by the scheduled run itself (control)',
+    $stub->calls > $postMgdCalls && (int)$cpRow()['window_end'] > (int)$postMgdRow['window_end'],
+    'unbound restored');
 $stubCallsBeforeOff = $stub->calls;
 $offEnd = $svc->status($spId, $cid3)['windowEnd'];
 $off = $conns->setAutoSync($spId, $cid3, false, $resumed['version']);
