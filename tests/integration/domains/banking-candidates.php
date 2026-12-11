@@ -299,8 +299,13 @@ $jRace = $make2('race', $date, $bank2, $income2, 9100);
 );
 $raceOutcomes = [$raceA['body']['results'][0]['outcome'] ?? null, $raceB['body']['results'][0]['outcome'] ?? null];
 sort($raceOutcomes);
-$t->record('concurrent claim: exactly one batch matches and the other is a competing claim',
-    $raceA['code'] === 200 && $raceB['code'] === 200 && $raceOutcomes === ['competing_claim', 'matched'],
+// Timing decides how the loser sees the winner: a commit before its revalidation
+// removes the journal from the unique candidates (stale); a commit after it hits the
+// unique claim constraint (competing_claim). Neither is ever reported as success.
+$t->record('concurrent claim: exactly one batch matches and the other is not a success',
+    $raceA['code'] === 200 && $raceB['code'] === 200
+    && count(array_keys($raceOutcomes, 'matched', true)) === 1
+    && in_array(array_values(array_diff($raceOutcomes, ['matched']))[0] ?? null, ['competing_claim', 'stale'], true),
     json_encode($raceOutcomes));
 $t->checkModule('concurrent claim leaves one claim on the journal', $a, $app, 'GET',
     $base2 . '/transactions?status=matched', null, 200, static fn(array $v): bool =>

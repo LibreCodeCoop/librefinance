@@ -156,7 +156,11 @@ final class ReconciliationCandidateService {
             }
             $page = $this->candidates($spaceId, $transactionId, $windowDays);
             if ($page['candidateStatus'] === 'no_candidate') {
-                return 'no_candidate';
+                // A competing batch may have claimed the journal after the check above;
+                // candidates() excludes claimed journals, so recheck before reporting none.
+                return $this->journalClaimed($spaceId, $journalId)
+                    ? $this->claimOutcome($spaceId, $transactionId, $journalId, $uid)
+                    : 'no_candidate';
             }
             if ($page['candidateStatus'] === 'ambiguous') {
                 return 'ambiguous';

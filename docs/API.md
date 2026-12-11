@@ -1005,10 +1005,11 @@ authentication_required lançados por par viram o resultado denied desse par e
 os demais pares seguem (coberto por teste unitário, pois não é reproduzível
 por HTTP no meio de um lote). Evidência de concorrência: cada par roda em
 transação própria e a restrição única de reivindicação do razão garante que
-só um lote vence; o outro recebe competing_claim. Os testes instalados
+só um lote vence; o outro recebe competing_claim (ou stale, se o commit do
+vencedor ocorrer antes da revalidação do perdedor). Os testes instalados
 enviam dois lotes simultâneos de operadores distintos para o mesmo lançamento
-(TestHarness::parallel) e afirmam exatamente um matched, um competing_claim e
-uma única reivindicação; também cobrem a intercalação sequencial (outro
+(TestHarness::parallel) e afirmam exatamente um matched, o outro como
+competing_claim ou stale (nunca sucesso) e uma única reivindicação; também cobrem a intercalação sequencial (outro
 operador reivindica primeiro, e a repetição de outro operador).
 
 
