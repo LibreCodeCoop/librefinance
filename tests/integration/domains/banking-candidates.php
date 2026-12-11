@@ -263,4 +263,39 @@ $t->checkModule('competing claim keeps the other operator match', $a, $app, 'GET
     $base2 . '/transactions?status=matched', null, 200, static fn(array $v): bool => count($v['transactions'] ?? []) === 2);
 $t->checkModule('the single-match path remains available', $a, $app, 'POST',
     $base2 . '/transactions/' . $tid('comp') . '/match', ['journalId' => $make2('comp-alt', $date, $bank2, $income2, 7800)['id']], 200);
+
+// Real transaction and journal IDs that exist only in the first workspace.
+$foreign = $t->checkModule('real IDs from another workspace are foreign_workspace', $a, $app, 'POST', $batchUrl,
+    ['pairs' => [['transactionId' => $lines['empty-' . $tag], 'journalId' => (int)$one['id']]]], 200,
+    static fn(array $v): bool => ($v['results'][0]['outcome'] ?? null) === 'foreign_workspace'
+        && $v['summary']['matched'] === 0);
+$t->checkModule('foreign IDs claim nothing in the other workspace', $a, $app, 'GET',
+    $base . '/transactions?status=pending', null, 200,
+    static fn(array $v): bool => in_array($lines['empty-' . $tag], array_column($v['transactions'] ?? [], 'id'), true));
+
+// Exact retry: matched rows and the ledger stay identical (no duplicate claim or audit).
+$matchedBefore = $t->requestModule($a, $app, 'GET', $base2 . '/transactions?status=matched');
+$replay = ['pairs' => [$pair('pos', $jPos)]];
+$t->checkModule('second exact retry is still already matched', $a, $app, 'POST', $batchUrl, $replay, 200,
+    static fn(array $v): bool => ($v['results'][0]['outcome'] ?? null) === 'already_matched_by_this_request'
+        && $v['summary']['matched'] === 0);
+$t->record('exact retry leaves matched rows and ledger unchanged',
+    $matchedBefore === $t->requestModule($a, $app, 'GET', $base2 . '/transactions?status=matched')
+    && $afterFirst === $snapshot(), 'identical state');
+
+// Per-pair denied cannot be produced mid-batch over HTTP; the unit test maps
+// DomainException(permission_denied) to the row outcome. Revocation between
+// requests rejects the whole batch.
+$pendingBefore = $t->requestModule($a, $app, 'GET', $base2 . '/transactions?status=pending');
+$t->check('revoke batch operator', $a, 'DELETE', $base2 . '/members/' . $b, null, 200);
+$t->checkModule('revoked operator batch is refused as a whole', $b, $app, 'POST', $batchUrl,
+    ['pairs' => [$pair('extra', $jNone)]], 404);
+$t->record('refused batch changes no rows',
+    $pendingBefore === $t->requestModule($a, $app, 'GET', $base2 . '/transactions?status=pending'), 'identical pending rows');
+// wrong_currency needs a second-currency bank account, which the HTTP fixtures
+// cannot create here; it is asserted in ReconciliationCandidateServiceTest.
+// Real parallel processes are unavailable in this HTTP harness: the sequential
+// interleaving above (another operator claims first -> competing_claim) plus the
+// unique claim constraint (BankingService::match maps it to journal_already_matched
+// -> competing_claim) is the evidence for a concurrent claim.
 $t->finish();
