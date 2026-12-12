@@ -161,10 +161,16 @@ $rows = $t->checkModule('drill-down row carries document evidence and tax compon
         && !in_array($draft['id'], array_column($v['rows'], 'id'), true));
 
 // Cash basis with partial settlement: 2500 on 2026-03-20, remainder 7850 on 2026-04-05.
-$pay = static fn(int $amount, string $on, string $key): array => $t->checkModule('settle ' . $key, $a, $inv, 'POST',
-    $ib . '/invoices/' . $sale['id'] . '/cash-payments', ['bankAccountId' => (int)$chart2['1000'],
-        'counterAccountId' => (int)$chart2['4000'], 'amountMinor' => $amount, 'paidOn' => $on,
-        'operationKey' => 'fs:' . $tag . ':' . $key], 201);
+// A taxed document cannot use the gross cash-payments shortcut (invoice_tax_allocation_required),
+// so each receipt is a dated bank journal allocated explicitly to the invoice.
+$pay = static function (int $amount, string $on, string $key) use ($t, $a, $inv, $ib, $sale, $chart2, $tag): array {
+    $journal = $t->check('post receipt journal ' . $key, $a, 'POST', $ib . '/journals',
+        ['debitId' => (int)$chart2['1000'], 'creditId' => (int)$chart2['4000'], 'amountMinor' => $amount,
+         'date' => $on, 'memo' => 'Synthetic receipt ' . $key, 'externalKey' => 'fsr:' . $tag . ':' . $key], 201);
+    return $t->checkModule('settle ' . $key, $a, $inv, 'POST', $ib . '/invoices/' . $sale['id'] . '/allocations',
+        ['journalId' => (int)$journal['id'], 'bankAccountId' => (int)$chart2['1000'], 'amountMinor' => $amount,
+         'operationKey' => 'fs:' . $tag . ':' . $key], 201);
+};
 $pay(2500, '2026-03-20', 'first');
 $t->checkModule('cash basis partial settlement reports only exact cash and omits components', $a, $app, 'GET',
     $iq('income', '&basis=cash'), null, 200, static function (array $v): bool {
