@@ -596,6 +596,26 @@
       "route": "librefinance.report.migrationcontroltotals"
     },
     {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/member-equity",
+      "request": "GET",
+      "route": "librefinance.report.memberequity"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/member-equity/postings",
+      "request": "GET",
+      "route": "librefinance.report.memberequitypostings"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/member-equity/export",
+      "request": "GET",
+      "route": "librefinance.report.memberequityexport"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/member-equity/attributions",
+      "request": "POST",
+      "route": "librefinance.report.memberequityattribute"
+    },
+    {
       "path": "/apps/librefinance/api/spaces/{spaceId}/saved-reports",
       "request": "GET",
       "route": "librefinance.savedreport.index"

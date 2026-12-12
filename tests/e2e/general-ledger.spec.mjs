@@ -90,3 +90,39 @@ test('general ledger exports every applied posting and opens the authorized reve
   await apply.click()
   await expect(view.getByText('Saldo inicial').locator('..')).toContainText('100,09')
 })
+
+test('member capital and reserve lists an unattributed equity posting as unresolved and exports no guessed row', async ({ page }) => {
+  test.setTimeout(120_000)
+  await login(page)
+  await makeSpace(page, 'personal')
+  const spaceId = new URL(page.url()).searchParams.get('spaceId')
+  const api = '/index.php/apps/librefinance/api/spaces/' + spaceId
+  const headers = { requesttoken: await page.evaluate(() => OC.requestToken) }
+  const chart = (await (await page.request.get(api + '/accounts', { headers })).json()).accounts
+  const bank = chart.find(a => a.code === '1000')
+  const equity = chart.find(a => a.code === '3000')
+  const year = new Date().getFullYear()
+  const posted = await page.request.post(api + '/journals', { headers, data: {
+    debitId: bank.id, creditId: equity.id, amountMinor: 5000, date: year + '-01-15',
+    memo: 'Synthetic equity integralization', externalKey: 'e2e-member-equity-' + Date.now().toString(36),
+  } })
+  expect(posted.status()).toBe(201)
+  await goToView(page, 'Relatórios')
+  await page.getByRole('button', { name: /Capital e reserva dos associados/ }).click()
+  const view = page.getByRole('region', { name: 'Capital e reserva dos associados', exact: true })
+  await view.getByRole('button', { name: 'Aplicar ano' }).click()
+  // Nothing is inferred: no member total exists, and the posting is explicit and unresolved.
+  await expect(view.getByText('Nenhuma movimentação atribuída a associados neste ano')).toBeVisible()
+  await expect(view.getByText('1 lançamentos de patrimônio líquido não têm atribuição verificada e não entram nos totais.')).toBeVisible()
+  await expect(view.getByText('Sem evidência de atribuição')).toBeVisible()
+  await expect(view.getByText('Synthetic equity integralization')).toBeVisible()
+  await view.getByRole('button', { name: 'Mostrar lançamentos de origem' }).click()
+  // The drill-down shows only attributed postings: the unresolved one is not listed there.
+  await expect(view.getByText('Synthetic equity integralization')).toHaveCount(1)
+  const download = page.waitForEvent('download')
+  await view.getByRole('button', { name: 'Exportar CSV', exact: true }).click()
+  const file = await download
+  expect(file.suggestedFilename()).toBe('librefinance-member-equity-' + year + '.csv')
+  const csv = await readFile(await file.path(), 'utf8')
+  expect(csv).toBe('year,month,contactId,contactName,classification,origin,postingId,journalId,date,memo,evidenceId,equityMinor,counted\r\n')
+})

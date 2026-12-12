@@ -9,6 +9,60 @@ function validDate(value) {
   return day <= [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1];
 }
 
+/**
+ * Neutralize spreadsheet formula injection in a free-text field: a value that a
+ * spreadsheet could evaluate (leading = + - @ tab or carriage return, also after
+ * whitespace) is prefixed with an apostrophe. Numeric columns never pass through here.
+ */
+export function neutralizeCsvText(value) {
+  const text = value === null || value === undefined ? '' : String(value);
+  return /^\s*[=+\-@\t\r]/.test(text) ? "'" + text : text;
+}
+
+function csvCell(text) {
+  return /[",\r\n]/.test(text) ? '"' + text.replace(/"/g, '""') + '"' : text;
+}
+
+const memberEquityHeader = 'year,month,contactId,contactName,classification,origin,postingId,journalId,date,memo,evidenceId,equityMinor,counted';
+
+/**
+ * CSV of member capital/reserve drill-down rows in exact minor-unit strings.
+ * Every free-text cell is formula-neutralized; amounts must be canonical integers.
+ */
+export function memberEquityCsv(items) {
+  if (!Array.isArray(items)) {
+    throw new Error('Items must be an array');
+  }
+  const rows = [memberEquityHeader];
+  for (const item of items) {
+    if (!item || typeof item !== 'object') {
+      throw new Error('Invalid item object');
+    }
+    const { year, month, contactId, contactName, classification, origin, postingId, journalId, date, memo,
+      evidenceId, equityMinor, counted } = item;
+    if (!Number.isSafeInteger(year) || !Number.isSafeInteger(month) || month < 1 || month > 12
+      || !Number.isSafeInteger(contactId) || !Number.isSafeInteger(postingId) || !Number.isSafeInteger(journalId)) {
+      throw new Error('Invalid member equity identifiers');
+    }
+    if (!['capital', 'reserve'].includes(classification) || !['production', 'annual'].includes(origin)) {
+      throw new Error('Invalid classification or origin');
+    }
+    if (equityMinor !== null && (typeof equityMinor !== 'string' || !/^-?(0|[1-9]\d*)$/.test(equityMinor))) {
+      throw new Error('Invalid exact minor units');
+    }
+    if (date !== '' && !validDate(date)) {
+      throw new Error('Invalid canonical date format');
+    }
+    rows.push([
+      year, month, contactId, csvCell(neutralizeCsvText(contactName)), classification, origin, postingId, journalId,
+      date, csvCell(neutralizeCsvText(memo)), csvCell(neutralizeCsvText(evidenceId)),
+      // Unavailable amounts stay empty, never zero.
+      equityMinor === null ? '' : equityMinor, counted === true ? 'true' : 'false',
+    ].join(','));
+  }
+  return rows.join('\r\n') + '\r\n';
+}
+
 export function cashFlowCsv(result) {
   if (!result || typeof result !== 'object') {
     throw new Error('Invalid result structure');

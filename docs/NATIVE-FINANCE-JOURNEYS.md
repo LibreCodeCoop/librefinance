@@ -5,6 +5,18 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 
 # Native financial journeys: audit and proposed wireframes
 
+### Member capital and reserve
+
+In Reports, "Member capital and reserve" shows, for a competence year and an
+optional member, exact capital and reserve totals per member and month built only
+from explicit attribution evidence. A refund is negative. Equity postings without
+attribution and attributions with unavailable posting, contact, currency or evidence
+are listed as unresolved with the reason; they are never guessed, counted or shown
+as zero. "Show source postings" drills down (by member, month and classification)
+to the posting, journal and evidence reference and states whether each row is
+counted or superseded by a production source. "Export CSV" is offered only with
+`reports.export`, reauthorizes each page and neutralizes spreadsheet formulas.
+
 ### Retrying an interrupted payment allocation
 
 In Invoices, "Link previously recorded movement" generates one operation key per

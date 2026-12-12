@@ -677,6 +677,49 @@ as permissões de leitura e retorna o lançamento efetivado e seus lados
 contábeis na gestão. Estornos permanecem separados do original, com
 `reversedJournalId`; nenhum lançamento é removido ou duplicado.
 
+#### Capital e reserva dos associados (#403)
+
+Relatório somente leitura construído **apenas** a partir de atribuições
+explícitas (`lf_member_equity`): contato do associado, ano/mês de competência,
+classificação (`capital` ou `reserve`), origem (`production` ou `annual`) e a
+referência de evidência de origem. Nada é inferido de descrição, data de
+pagamento ou categoria contábil.
+
+- `GET /spaces/{spaceId}/member-equity?year=2026[&contactId=]` (`reports.read`):
+  totais exatos por associado e mês, em unidades menores como strings. O valor
+  é o efeito a crédito no patrimônio líquido (integralização e retenção
+  positivas, devolução negativa). A origem `production` tem prioridade sobre o
+  complemento `annual` do mesmo associado, mês e classificação, sem contagem
+  dupla (`supersededAnnualCount`, `overlapDifferenceMinor`). Lançamentos de contas
+  de patrimônio líquido do ano sem atribuição, e atribuições cuja postagem,
+  conta, contato, moeda ou evidência não podem ser verificados, aparecem em
+  `unresolved` e `unavailable`; nunca são adivinhados, somados ou exibidos como
+  zero (`amountMinor` indisponível é `null`).
+- `GET /spaces/{spaceId}/member-equity/postings?year=&contactId=&month=&classification=&afterId=&limit=`
+  (`reports.read` e `ledger.read`): detalhamento paginado (1 a 50) até a
+  postagem, o lançamento e a evidência, com `counted` por linha.
+- `GET /spaces/{spaceId}/member-equity/export` (`reports.export` e
+  `ledger.read`): páginas de até 250 linhas; o cliente monta o CSV com
+  `src/reportCsv.js`, que neutraliza injeção de fórmulas.
+
+- `POST /spaces/{spaceId}/member-equity/attributions` (`reports.manage`):
+  registra UMA atribuição explícita (`postingId`, `contactId`, `year`, `month`,
+  `classification`, `origin`, `evidenceId`). A postagem deve ser de uma conta de
+  patrimônio líquido, efetivada e na moeda do workspace; a evidência deve ser uma
+  referência ativa do mesmo workspace. Uma postagem tem no máximo uma atribuição
+  (409 `attribution_exists`). O razão e as linhas existentes nunca são alteradas.
+
+Resultados: 403 sem capacidade ou módulo desabilitado; 404 para não membro,
+postagem, evidência ou contato de outro workspace; 422 para ano, mês, classificação, cursor ou limite
+inválidos; 429 (`ledger_report_busy`) quando o `LedgerQueryBudget` se esgota.
+
+Diferenças intencionais em relação às referências AGPL
+(`LibreCodeCoop/akaunting-reports`, `CapitalSocial` e `FrraAnnual`): sem
+classificação por expressão regular de descrição, sem tabelas Akaunting e com
+evidência explícita no lugar de heurísticas de prefixo ou nome de item. Os
+sinais, a competência explícita e a prioridade de produção sobre o anual
+seguem as referências.
+
 `GET /spaces/{spaceId}/general-ledger/export` usa os mesmos parâmetros,
 com `snapshot` obrigatório e capacidade `reports.export` em cada
 página. Cada página de exportação contém até 250 registros para reduzir

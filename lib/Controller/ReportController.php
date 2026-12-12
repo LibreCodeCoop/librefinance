@@ -14,6 +14,7 @@ use OCA\LibreFinance\Domain\Reports\AgeingReportService;
 use OCA\LibreFinance\Domain\Reports\GeneralLedgerService;
 use OCA\LibreFinance\Domain\Reports\MigrationControlTotalsService;
 use OCA\LibreFinance\Domain\Reports\LedgerControlService;
+use OCA\LibreFinance\Domain\Reports\MemberEquityReportService;
 use OCA\LibreFinance\ResponseDefinitions;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http;
@@ -33,12 +34,15 @@ use OCP\IRequest;
  * @psalm-import-type LibreFinanceAgeingSummary from ResponseDefinitions
  * @psalm-import-type LibreFinanceAgeingDetail from ResponseDefinitions
  * @psalm-import-type LibreFinanceMigrationControlTotals from ResponseDefinitions
+ * @psalm-import-type LibreFinanceMemberEquitySummary from ResponseDefinitions
+ * @psalm-import-type LibreFinanceMemberEquityPostings from ResponseDefinitions
+ * @psalm-import-type LibreFinanceMemberEquityAttribution from ResponseDefinitions
  */
 final class ReportController extends Controller {
     public function __construct(string $appName, IRequest $request, private FinanceApi $finance,
         private GeneralLedgerService $generalLedger, private AgeingReportService $ageing,
         private MigrationControlTotalsService $controlTotals,
-        private LedgerControlService $ledgerControls) {
+        private LedgerControlService $ledgerControls, private MemberEquityReportService $memberEquity) {
         parent::__construct($appName, $request);
     }
 
@@ -331,6 +335,121 @@ final class ReportController extends Controller {
         return $this->respond(fn() => $this->controlTotals->controls($spaceId, $cutoff));
     }
 
+    /**
+     * Get member capital and reserve totals by member and competence month
+     *
+     * Read-only and built only from explicit member attribution evidence, never
+     * from a description, payment date or ledger category. Amounts are the exact
+     * credit-positive minor-unit effect on member equity (integralization and
+     * retention positive, refund negative). A production source takes priority over
+     * an annual supplement of the same member, month and classification without
+     * double counting. Equity postings without attribution and attributions that
+     * cannot be verified are listed as unresolved, never guessed or counted as zero.
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $year Competence year (2000 to 2100)
+     * @param int $contactId Optional member contact filter (0 means all)
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceMemberEquitySummary, array{}>|JSONResponse<Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>|JSONResponse<Http::STATUS_TOO_MANY_REQUESTS, LibreFinanceError, array{'Retry-After': string}>
+     *
+     * 200: Member totals, unresolved attribution and unavailable controls
+     * 403: Capability reports.read denied or module disabled
+     * 404: Workspace, module or member not found
+     * 422: Invalid year or filter, or oversized scope
+     * 429: Ledger report budget exhausted, retry after the Retry-After seconds
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/member-equity')]
+    public function memberEquity(int $spaceId, int $year, int $contactId = 0): JSONResponse {
+        return $this->respond(fn() => $this->memberEquity->summary($spaceId, $year, $contactId));
+    }
+
+    /**
+     * Read one page of member equity drill-down rows with their source postings and evidence
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $year Competence year (2000 to 2100)
+     * @param int $contactId Optional member contact filter (0 means all)
+     * @param int $month Optional competence month, 1 to 12 (0 means all)
+     * @param string $classification Optional capital or reserve (empty means both)
+     * @param string $afterId Cursor: only attributions with a greater identifier
+     * @param string $limit Page size, 1 to 50 (validated: 422 outside the range)
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceMemberEquityPostings, array{}>|JSONResponse<Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>|JSONResponse<Http::STATUS_TOO_MANY_REQUESTS, LibreFinanceError, array{'Retry-After': string}>
+     *
+     * 200: Page of attributed postings and whether each is counted
+     * 403: Capability reports.read or ledger.read denied, or module disabled
+     * 404: Workspace, module or member not found
+     * 422: Invalid year, filter, cursor or limit
+     * 429: Ledger report budget exhausted, retry after the Retry-After seconds
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/member-equity/postings')]
+    public function memberEquityPostings(int $spaceId, int $year, int $contactId = 0, int $month = 0,
+        string $classification = '', string $afterId = '0', string $limit = '50'): JSONResponse {
+        return $this->respond(fn() => $this->memberEquity->postings($spaceId, $year, $contactId, $month,
+            $classification, $this->boundedInt($afterId, 'invalid_cursor'), $this->boundedInt($limit, 'invalid_limit')));
+    }
+
+    /**
+     * Read one export page of member equity rows (the client builds the CSV)
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $year Competence year (2000 to 2100)
+     * @param int $contactId Optional member contact filter (0 means all)
+     * @param int $month Optional competence month, 1 to 12 (0 means all)
+     * @param string $classification Optional capital or reserve (empty means both)
+     * @param string $afterId Cursor: only attributions with a greater identifier
+     * @param string $limit Page size, 1 to 250 (validated: 422 outside the range)
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceMemberEquityPostings, array{}>|JSONResponse<Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>|JSONResponse<Http::STATUS_TOO_MANY_REQUESTS, LibreFinanceError, array{'Retry-After': string}>
+     *
+     * 200: Export page of attributed postings
+     * 403: Capability reports.export or ledger.read denied, or module disabled
+     * 404: Workspace, module or member not found
+     * 422: Invalid year, filter, cursor or limit
+     * 429: Ledger report budget exhausted, retry after the Retry-After seconds
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/member-equity/export')]
+    public function memberEquityExport(int $spaceId, int $year, int $contactId = 0, int $month = 0,
+        string $classification = '', string $afterId = '0', string $limit = '250'): JSONResponse {
+        return $this->respond(fn() => $this->memberEquity->postings($spaceId, $year, $contactId, $month,
+            $classification, $this->boundedInt($afterId, 'invalid_cursor'), $this->boundedInt($limit, 'invalid_limit'), true));
+    }
+
+    /**
+     * Record one explicit member equity attribution of an existing equity posting
+     *
+     * Requires reports.manage. The posting must be a posted equity posting in the
+     * workspace currency and the evidence an active reference of the same workspace.
+     * Nothing is inferred and the ledger is never changed.
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $postingId Posted equity posting identifier
+     * @param int $contactId Member contact identifier
+     * @param int $year Competence year (2000 to 2100)
+     * @param int $month Competence month, 1 to 12
+     * @param string $classification capital or reserve
+     * @param string $origin production or annual
+     * @param string $evidenceId Active evidence reference of the workspace
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceMemberEquityAttribution, array{}>|JSONResponse<Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Attribution recorded
+     * 403: Capability reports.manage denied or module disabled
+     * 404: Workspace, posting, member or evidence not found
+     * 409: The posting is already attributed
+     * 422: Invalid year, month, classification, origin or evidence reference
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/member-equity/attributions')]
+    public function memberEquityAttribute(int $spaceId, int $postingId, int $contactId, int $year, int $month,
+        string $classification, string $origin, string $evidenceId): JSONResponse {
+        return $this->respond(fn() => $this->memberEquity->attribute($spaceId, $postingId, $contactId, $year,
+            $month, $classification, $origin, $evidenceId));
+    }
+
     private function boundedInt(string $value, string $error): int {
         if (!preg_match('/^[0-9]{1,18}$/', $value)) {
             throw new DomainException($error);
@@ -350,8 +469,9 @@ final class ReportController extends Controller {
             }
             return new JSONResponse(['error' => $code], match ($code) {
                 'module_not_found', 'space_not_found', 'bank_account_not_found',
-                'account_not_found', 'journal_not_found', 'contact_not_found' => 404,
-                'ledger_report_changed' => 409,
+                'account_not_found', 'journal_not_found', 'contact_not_found',
+                'posting_not_found', 'evidence_not_found' => 404,
+                'ledger_report_changed', 'attribution_exists' => 409,
                 'module_disabled', 'permission_denied' => 403,
                 default => 422,
             });

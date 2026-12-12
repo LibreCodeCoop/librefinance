@@ -440,6 +440,85 @@ namespace OCA\LibreFinance;
  *     nextContinuation: ?string,
  * }
  *
+ * @psalm-type LibreFinanceMemberEquityMonth = array{
+ *     month: int,
+ *     capitalMinor: string,
+ *     reserveMinor: string,
+ * }
+ *
+ * @psalm-type LibreFinanceMemberEquityMember = array{
+ *     contactId: int,
+ *     name: string,
+ *     capitalMinor: string,
+ *     reserveMinor: string,
+ *     months: list<LibreFinanceMemberEquityMonth>,
+ * }
+ *
+ * @psalm-type LibreFinanceMemberEquityUnresolved = array{
+ *     postingId: int,
+ *     journalId: int,
+ *     date: string,
+ *     memo: string,
+ *     amountMinor: ?string,
+ *     reason: string,
+ *     attributionId: ?int,
+ *     contactId: ?int,
+ * }
+ *
+ * @psalm-type LibreFinanceMemberEquitySummary = array{
+ *     basis: string,
+ *     year: int,
+ *     contactId: ?int,
+ *     currency: string,
+ *     currencyPrecision: ?int,
+ *     members: list<LibreFinanceMemberEquityMember>,
+ *     months: list<LibreFinanceMemberEquityMonth>,
+ *     capitalMinor: string,
+ *     reserveMinor: string,
+ *     supersededAnnualCount: int,
+ *     overlapDifferenceMinor: string,
+ *     unresolvedCount: int,
+ *     unresolved: list<LibreFinanceMemberEquityUnresolved>,
+ *     unavailable: list<LibreFinanceLedgerControlUnavailable>,
+ * }
+ *
+ * @psalm-type LibreFinanceMemberEquityPosting = array{
+ *     attributionId: int,
+ *     postingId: int,
+ *     journalId: int,
+ *     date: string,
+ *     memo: string,
+ *     contactId: int,
+ *     contactName: string,
+ *     year: int,
+ *     month: int,
+ *     classification: string,
+ *     origin: string,
+ *     evidenceId: string,
+ *     equityMinor: ?string,
+ *     counted: bool,
+ *     problem: ?string,
+ * }
+ *
+ * @psalm-type LibreFinanceMemberEquityPostings = array{
+ *     basis: string,
+ *     year: int,
+ *     currency: string,
+ *     currencyPrecision: ?int,
+ *     items: list<LibreFinanceMemberEquityPosting>,
+ *     nextAfterId: ?int,
+ * }
+ *
+ * @psalm-type LibreFinanceMemberEquityAttribution = array{
+ *     postingId: int,
+ *     contactId: int,
+ *     year: int,
+ *     month: int,
+ *     classification: string,
+ *     origin: string,
+ *     evidenceId: string,
+ * }
+ *
  * @psalm-type LibreFinanceAgeingBucketBoundary = array{
  *     key: string,
  *     fromDays: ?int,

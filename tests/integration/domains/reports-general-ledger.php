@@ -375,6 +375,129 @@ $t->checkModule('member without reports.read is denied a continuation with 403',
 $t->checkModule('outside user still gets 404 for the foreign workspace controls', $b, $app, 'GET',
     $ctl('2099-12-31'), null, 404);
 
+// Member capital and reserve (#403): installed behavior over the real schema. Attribution rows
+// are explicit evidence recorded outside this report; a historical equity posting stays
+// unattributed and must be listed as unresolved, never guessed, counted or shown as zero.
+$equity = (int)$accounts['3000'];
+$make('member-equity-unattributed', '2026-02-10', $cash, $equity, 5000);
+$me = static fn(string $query): string => $base . '/member-equity' . $query;
+$t->checkModule('member equity lists an unattributed equity posting as unresolved, not as a member total', $a, $app, 'GET',
+    $me('?year=2026'), null, 200, static fn(array $v): bool =>
+        $v['basis'] === 'explicit_member_attribution' && $v['year'] === 2026 && $v['currency'] === 'BRL'
+        && $v['members'] === [] && $v['capitalMinor'] === '0' && $v['reserveMinor'] === '0'
+        && $v['unresolvedCount'] === 1 && count($v['unresolved']) === 1
+        && $v['unresolved'][0]['amountMinor'] === '5000' && $v['unresolved'][0]['reason'] === 'unattributed'
+        && $v['unresolved'][0]['date'] === '2026-02-10' && $v['unresolved'][0]['attributionId'] === null
+        && in_array(['control' => 'equity_postings', 'reason' => 'unattributed'], $v['unavailable'], true)
+        && count($v['months']) === 12);
+$t->checkModule('member equity of another year has no unresolved posting', $a, $app, 'GET', $me('?year=2025'), null, 200,
+    static fn(array $v): bool => $v['unresolvedCount'] === 0 && $v['unresolved'] === [] && $v['members'] === []);
+$t->checkModule('member equity drill-down is empty without attribution evidence', $a, $app, 'GET',
+    $base . '/member-equity/postings?year=2026', null, 200,
+    static fn(array $v): bool => $v['items'] === [] && $v['nextAfterId'] === null && $v['year'] === 2026);
+$t->checkModule('member equity export page is empty without attribution evidence', $a, $app, 'GET',
+    $base . '/member-equity/export?year=2026', null, 200,
+    static fn(array $v): bool => $v['items'] === [] && $v['nextAfterId'] === null);
+$t->checkModule('member equity rejects an invalid year', $a, $app, 'GET', $me('?year=1999'), null, 422);
+$t->checkModule('member equity rejects an invalid classification', $a, $app, 'GET',
+    $base . '/member-equity/postings?year=2026&classification=bogus', null, 422);
+$t->checkModule('member equity rejects an invalid month', $a, $app, 'GET',
+    $base . '/member-equity/postings?year=2026&month=13', null, 422);
+$t->checkModule('member equity drill-down rejects an oversized page', $a, $app, 'GET',
+    $base . '/member-equity/postings?year=2026&limit=51', null, 422);
+$t->checkModule('member equity export rejects an oversized page', $a, $app, 'GET',
+    $base . '/member-equity/export?year=2026&limit=251', null, 422);
+$t->checkModule('member equity rejects a malformed cursor', $a, $app, 'GET',
+    $base . '/member-equity/postings?year=2026&afterId=abc', null, 422);
+$t->checkModule('member equity does not reveal a foreign contact', $a, $app, 'GET',
+    $me('?year=2026&contactId=999999999'), null, 404);
+$t->checkModule('outside user cannot read member equity', $b, $app, 'GET', $me('?year=2026'), null, 404);
+$t->checkModule('outside user cannot drill down member equity', $b, $app, 'GET',
+    $base . '/member-equity/postings?year=2026', null, 404);
+$t->checkModule('outside user cannot export member equity', $b, $app, 'GET',
+    $base . '/member-equity/export?year=2026', null, 404);
+$t->checkModule('another workspace never sees this workspace equity posting', $b, $app, 'GET',
+    '/spaces/' . $other['id'] . '/member-equity?year=2026', null, 200,
+    static fn(array $v): bool => $v['unresolvedCount'] === 0 && $v['members'] === []);
+$t->checkModule('member without reports.read is denied member equity with 403', $b, $app, 'GET',
+    $capBase . '/member-equity?year=2026', null, 403);
+$t->checkModule('member without reports.read is denied member equity drill-down with 403', $b, $app, 'GET',
+    $capBase . '/member-equity/postings?year=2026', null, 403);
+$t->checkModule('member without reports.read is denied member equity export with 403', $b, $app, 'GET',
+    $capBase . '/member-equity/export?year=2026', null, 403);
+
+// Populated attribution through the real schema, evidence and HTTP routes (#403).
+$evFile = 'lf-member-equity-' . $tag . '.txt';
+$put = $t->davPut($a, $evFile, 'synthetic member equity evidence ' . $tag, null, true);
+$t->record('member equity evidence file created through native WebDAV', $put['code'] === 201, 'HTTP ' . $put['code']);
+$evidence = $t->check('link member equity evidence', $a, 'POST', '/evidence/v1/spaces/' . $space['id'] . '/evidence',
+    ['fileId' => $t->davIdentity($a, $evFile)['fileId'], 'subjectType' => 'member.equity', 'subjectId' => 'me-' . $tag], 201);
+$evidenceId = (string)$evidence['evidenceId'];
+$make('member-equity-annual', '2026-02-20', $cash, $equity, 700);
+$make('member-equity-refund', '2026-03-05', $equity, $cash, 1200);
+$equityRows = $t->checkModule('equity ledger rows in order', $a, $app, 'GET',
+    $base . '/general-ledger?accountId=' . $equity . '&from=2026-01-01&through=2099-12-31', null, 200,
+    static fn(array $v): bool => array_column($v['rows'], 'amountMinor') === ['-5000', '-700', '1200'])['rows'];
+$cashRows = $t->checkModule('cash ledger rows', $a, $app, 'GET', $reportPath, null, 200);
+$member = $t->check('create synthetic member', $a, 'POST', $base . '/contacts',
+    ['name' => 'Synthetic member ' . $tag, 'kind' => 'customer'], 201);
+$otherMember = $t->check('create second synthetic member', $a, 'POST', $base . '/contacts',
+    ['name' => 'Synthetic other member ' . $tag, 'kind' => 'customer'], 201);
+$attr = static fn(int $posting, int $month, string $class, string $origin, string $ev, ?int $contact = null): array => [
+    'postingId' => $posting, 'contactId' => $contact ?? (int)$member['id'], 'year' => 2026, 'month' => $month,
+    'classification' => $class, 'origin' => $origin, 'evidenceId' => $ev];
+$attrPath = $base . '/member-equity/attributions';
+$t->checkModule('attribution rejects an unknown evidence reference', $a, $app, 'POST', $attrPath,
+    $attr((int)$equityRows[0]['postingId'], 2, 'capital', 'production', 'ev' . str_repeat('0', 32)), 404);
+$t->checkModule('attribution rejects a posting outside equity accounts', $a, $app, 'POST', $attrPath,
+    $attr((int)$cashRows['rows'][0]['postingId'], 2, 'capital', 'production', $evidenceId), 404);
+$t->checkModule('attribution rejects an invalid classification', $a, $app, 'POST', $attrPath,
+    $attr((int)$equityRows[0]['postingId'], 2, 'bogus', 'production', $evidenceId), 422);
+$t->checkModule('attribution rejects an invalid month', $a, $app, 'POST', $attrPath,
+    $attr((int)$equityRows[0]['postingId'], 13, 'capital', 'production', $evidenceId), 422);
+$t->checkModule('outside user cannot attribute', $b, $app, 'POST', $attrPath,
+    $attr((int)$equityRows[0]['postingId'], 2, 'capital', 'production', $evidenceId), 404);
+$t->checkModule('member without reports.manage cannot attribute', $b, $app, 'POST', $capBase . '/member-equity/attributions',
+    $attr((int)$equityRows[0]['postingId'], 2, 'capital', 'production', $evidenceId), 403);
+$t->checkModule('attribute the integralization to production capital of February', $a, $app, 'POST', $attrPath,
+    $attr((int)$equityRows[0]['postingId'], 2, 'capital', 'production', $evidenceId), 200);
+$t->checkModule('attribute an annual supplement for the same member and month', $a, $app, 'POST', $attrPath,
+    $attr((int)$equityRows[1]['postingId'], 2, 'capital', 'annual', $evidenceId), 200);
+$t->checkModule('attribute the refund to March capital', $a, $app, 'POST', $attrPath,
+    $attr((int)$equityRows[2]['postingId'], 3, 'capital', 'production', $evidenceId), 200);
+$t->checkModule('a posting cannot be attributed twice', $a, $app, 'POST', $attrPath,
+    $attr((int)$equityRows[0]['postingId'], 4, 'reserve', 'production', $evidenceId, (int)$otherMember['id']), 409);
+// Hand calculation: Feb production +5000 (annual 700 superseded, difference 4300); Mar refund -1200; capital 3800.
+$t->checkModule('member equity totals are exact, signed and free of double counting', $a, $app, 'GET',
+    $me('?year=2026'), null, 200, static fn(array $v): bool =>
+        $v['capitalMinor'] === '3800' && $v['reserveMinor'] === '0' && count($v['members']) === 1
+        && $v['members'][0]['contactId'] === (int)$member['id'] && $v['members'][0]['capitalMinor'] === '3800'
+        && $v['months'][1]['capitalMinor'] === '5000' && $v['months'][2]['capitalMinor'] === '-1200'
+        && $v['members'][0]['months'][1]['capitalMinor'] === '5000'
+        && $v['supersededAnnualCount'] === 1 && $v['overlapDifferenceMinor'] === '4300'
+        && $v['unresolvedCount'] === 0 && $v['unresolved'] === [] && $v['unavailable'] === []);
+$t->checkModule('another member filter has no totals', $a, $app, 'GET',
+    $me('?year=2026&contactId=' . $otherMember['id']), null, 200,
+    static fn(array $v): bool => $v['members'] === [] && $v['capitalMinor'] === '0');
+$t->checkModule('drill-down shows source postings, evidence and counted flags', $a, $app, 'GET',
+    $base . '/member-equity/postings?year=2026', null, 200, static fn(array $v): bool =>
+        array_column($v['items'], 'equityMinor') === ['5000', '700', '-1200']
+        && array_column($v['items'], 'counted') === [true, false, true]
+        && array_column($v['items'], 'evidenceId') === [$evidenceId, $evidenceId, $evidenceId]
+        && $v['items'][0]['postingId'] === (int)$equityRows[0]['postingId'] && $v['nextAfterId'] === null);
+$t->checkModule('drill-down page and filters are keyset-stable', $a, $app, 'GET',
+    $base . '/member-equity/postings?year=2026&limit=2', null, 200,
+    static fn(array $v): bool => count($v['items']) === 2 && $v['nextAfterId'] === $v['items'][1]['attributionId']);
+$t->checkModule('drill-down filters by month', $a, $app, 'GET',
+    $base . '/member-equity/postings?year=2026&month=3', null, 200,
+    static fn(array $v): bool => array_column($v['items'], 'equityMinor') === ['-1200']);
+$t->checkModule('export returns the same rows', $a, $app, 'GET', $base . '/member-equity/export?year=2026', null, 200,
+    static fn(array $v): bool => array_column($v['items'], 'equityMinor') === ['5000', '700', '-1200']);
+$t->checkModule('another workspace sees none of these attributions', $b, $app, 'GET',
+    '/spaces/' . $other['id'] . '/member-equity?year=2026', null, 200,
+    static fn(array $v): bool => $v['members'] === [] && $v['capitalMinor'] === '0');
+$t->davDelete($a, $evFile);
+
 // LedgerQueryBudget exhaustion (429 ledger_report_busy) is not asserted with a
 // latency-dependent loop here. The deterministic check, which holds the workspace
 // admission slots and requests /ledger-controls, lives in
