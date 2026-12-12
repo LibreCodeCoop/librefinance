@@ -284,6 +284,13 @@ foi executado. Ver docs/API.md para os detalhes de cada resposta.
 
 ## Plano de mapeamento de importação
 
+A operação auditInconsistencies de ReportController
+(`GET /api/spaces/{spaceId}/audit-inconsistencies`) é somente leitura e usa o
+tipo LibreFinanceAuditInconsistencies de lib/ResponseDefinitions.php com as
+respostas 200/403/404/409/422/429 declaradas no PHPDoc. O extrator oficial do
+Nextcloud é o único gerador; tests/openapi/native-pilot.mjs inclui uma
+verificação negativa de especificação desatualizada.
+
 A operação mapping-plan de ImportController (importação de origem) usa os
 tipos LibreFinanceImport* de lib/ResponseDefinitions.php e os atributos do
 controller como única fonte do contrato. É uma prévia sem escrita: não altera

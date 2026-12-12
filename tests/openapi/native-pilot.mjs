@@ -154,7 +154,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       [method.toUpperCase() + ' ' + path.replace(/^\/index\.php/, ''), item[method]]))
     .filter(([key]) => bankKeys.has(key)))
   const keyOf = route => route.request + ' ' + route.path
-  assert.equal(routes.length, 46) // includes migration control totals (#371), bank connections (#332), auto-sync opt-in (#372), sync status and trigger (#361), import-sources list and preview (#331), historical relationships (#360), source bindings (#368), ledger controls (#377) and neutral-bundle import review, plan and apply (#369)
+  assert.equal(routes.length, 47) // includes audit of inconsistencies (#404), migration control totals (#371), bank connections (#332), auto-sync opt-in (#372), sync status and trigger (#361), import-sources list and preview (#331), historical relationships (#360), source bindings (#368), ledger controls (#377) and neutral-bundle import review, plan and apply (#369)
   assert.deepEqual([...operations.keys()].sort(), routes.map(keyOf).sort())
   {
     const key = exportRoute.request + ' ' + exportRoute.path
@@ -242,6 +242,9 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     'librefinance.report.ledgercontrols': ['200', ['403', '404', '409', '422', '429'],
       ['cutoff', 'fingerprint', 'destination', 'unavailable', 'accounts', 'nextContinuation'],
       [['spaceId', true], ['effectiveOn', true], ['cutoff', false], ['continuation', false]], null],
+    'librefinance.report.auditinconsistencies': ['200', ['403', '404', '409', '422', '429'],
+      ['basis', 'currency', 'currencyPrecision', 'checks', 'summary', 'findingsTruncated', 'findings', 'ledger', 'fingerprint'],
+      [['spaceId', true], ['snapshot', false]], null],
     'librefinance.report.ageing': ['200', ['403', '404', '422', '429'],
       ['asOf', 'direction', 'partyId', 'currencyFilter', 'basis', 'bucketBoundaries', 'currencies'],
       [['spaceId', true], ['asOf', true], ['direction', true], ['partyId', false], ['currency', false]], null],
@@ -731,6 +734,39 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   delete staleLedgerControlsOperation.responses['200'].content['application/json'].schema.properties.fingerprint
   staleLedgerControlsShape.set('GET ' + base + 'ledger-controls', staleLedgerControlsOperation)
   assert.throws(() => assertLedgerControls(staleLedgerControlsShape), /ledger-controls lacks fingerprint/)
+  // Audit of inconsistencies (#404): read-only, statuses visible per check, exact
+  // decimal-string evidence. A stale spec must be rejected.
+  const assertAuditInconsistencies = specOperations => {
+    const operation = specOperations.get('GET ' + base + 'audit-inconsistencies')
+    assert(operation, 'audit-inconsistencies route')
+    const parameters = operation.parameters.map(parameter => parameter.name)
+    assert(parameters.includes('snapshot'), 'audit-inconsistencies lacks parameter snapshot')
+    const result = operation.responses['200'].content['application/json'].schema
+    for (const field of ['checks', 'summary', 'findings', 'findingsTruncated', 'fingerprint']) {
+      assert(result.properties[field] && result.required.includes(field), 'audit-inconsistencies lacks ' + field)
+    }
+    assert.equal(result.properties.currencyPrecision.nullable, true, 'audit-inconsistencies unknown precision is null')
+    const check = result.properties.checks.items
+    for (const field of ['check', 'status', 'reason']) {
+      assert(check.properties[field], 'audit-inconsistencies check lacks ' + field)
+    }
+    const finding = result.properties.findings.items
+    for (const field of ['code', 'severity', 'evidence', 'drilldown']) {
+      assert(finding.properties[field] && finding.required.includes(field), 'audit-inconsistencies finding lacks ' + field)
+    }
+    for (const status of ['403', '404', '409', '422', '429']) {
+      assert(operation.responses[status], 'audit-inconsistencies lacks response ' + status)
+    }
+  }
+  assertAuditInconsistencies(operations)
+  const missingAudit = new Map(operations)
+  missingAudit.delete('GET ' + base + 'audit-inconsistencies')
+  assert.throws(() => assertAuditInconsistencies(missingAudit), /audit-inconsistencies route/)
+  const staleAuditShape = new Map(operations)
+  const staleAuditOperation = structuredClone(operations.get('GET ' + base + 'audit-inconsistencies'))
+  delete staleAuditOperation.responses['200'].content['application/json'].schema.properties.fingerprint
+  staleAuditShape.set('GET ' + base + 'audit-inconsistencies', staleAuditOperation)
+  assert.throws(() => assertAuditInconsistencies(staleAuditShape), /audit-inconsistencies lacks fingerprint/)
   assert(operations.get('POST ' + base + 'imports').responses['201'])
   assert(!operations.get('POST ' + base + 'imports').responses['200'])
   assert(operations.get('POST ' + base + 'saved-reports').responses['201'])

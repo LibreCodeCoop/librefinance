@@ -305,6 +305,12 @@ export function ageingExportPage(spaceId, scope, afterId = 0, limit = 250) {
     '/ageing-report/export?' + ageingQuery(scope, { afterId, limit }))
 }
 
+/** Read-only audit of inconsistencies; a snapshot fingerprint pins a repeat read (409 when records changed). */
+export function auditInconsistencies(spaceId, snapshot = '') {
+  const query = snapshot ? '?snapshot=' + encodeURIComponent(snapshot) : ''
+  return financeApi('librefinance_reports', spaceId, '/audit-inconsistencies' + query)
+}
+
 const recurrenceModule = 'librefinance_obligations'
 
 /** Recurrence templates of the workspace with created/pending/blocked/cancelled counts. */

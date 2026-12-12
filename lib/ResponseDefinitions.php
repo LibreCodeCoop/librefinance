@@ -440,6 +440,49 @@ namespace OCA\LibreFinance;
  *     nextContinuation: ?string,
  * }
  *
+ * @psalm-type LibreFinanceAuditCheck = array{
+ *     check: string,
+ *     status: string,
+ *     reason: ?string,
+ * }
+ *
+ * @psalm-type LibreFinanceAuditEntity = array{
+ *     type: string,
+ *     id: int,
+ * }
+ *
+ * @psalm-type LibreFinanceAuditDrilldown = array{
+ *     type: string,
+ *     id: int,
+ *     capability: string,
+ * }
+ *
+ * @psalm-type LibreFinanceAuditEvidence = array{
+ *     amounts: array<string, LibreFinanceNullableString>,
+ *     records: list<LibreFinanceAuditEntity>,
+ * }
+ *
+ * @psalm-type LibreFinanceAuditFinding = array{
+ *     code: string,
+ *     check: string,
+ *     severity: string,
+ *     entity: LibreFinanceAuditEntity,
+ *     evidence: LibreFinanceAuditEvidence,
+ *     drilldown: LibreFinanceAuditDrilldown,
+ * }
+ *
+ * @psalm-type LibreFinanceAuditInconsistencies = array{
+ *     basis: string,
+ *     currency: string,
+ *     currencyPrecision: ?int,
+ *     checks: list<LibreFinanceAuditCheck>,
+ *     summary: array{error: int, warning: int, info: int},
+ *     findingsTruncated: bool,
+ *     findings: list<LibreFinanceAuditFinding>,
+ *     ledger: array{postedPostings: string, maxPostingId: string},
+ *     fingerprint: string,
+ * }
+ *
  * @psalm-type LibreFinanceAgeingBucketBoundary = array{
  *     key: string,
  *     fromDays: ?int,

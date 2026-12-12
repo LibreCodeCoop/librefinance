@@ -1,0 +1,332 @@
+<?php
+/**
+ * SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+declare(strict_types=1);
+
+namespace OCA\LibreFinance\Tests\Unit\Domain\Reports;
+
+use OCA\LibreFinance\Domain\Reports\AuditInconsistenciesService;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * Hand-calculated synthetic facts through the pure evaluation. Each applicable
+ * check has an independent positive and negative case. Database-backed behavior
+ * (403, cross-space isolation, 409) runs in
+ * tests/integration/domains/reports-audit-inconsistencies.php.
+ */
+final class AuditInconsistenciesServiceTest extends TestCase {
+    private const READ_ALL = ['category' => true, 'journal' => true, 'fiscal_period' => true,
+        'invoice' => true, 'obligation' => true, 'bank_transaction' => true];
+
+    /** @return array<string,mixed> */
+    private static function build(array $facts, array $readable = self::READ_ALL): array {
+        return AuditInconsistenciesService::build('BRL', 2, $facts, $readable);
+    }
+
+    /** @return list<string> */
+    private static function codes(array $result, string $check): array {
+        $codes = [];
+        foreach ($result['findings'] as $finding) {
+            if ($finding['check'] === $check) {
+                $codes[] = $finding['code'];
+            }
+        }
+        sort($codes);
+        return $codes;
+    }
+
+    private static function entry(array $result, string $check): array {
+        foreach ($result['checks'] as $entry) {
+            if ($entry['check'] === $check) {
+                return $entry;
+            }
+        }
+        self::fail('check missing: ' . $check);
+    }
+
+    private static function invoice(int $id, int $paid = 0, int $total = 1100): array {
+        return ['id' => $id, 'kind' => 'invoice', 'status' => 'open', 'subtotal_minor' => 1000,
+            'tax_minor' => 100, 'withheld_minor' => 0, 'total_minor' => $total, 'paid_minor' => $paid];
+    }
+
+    private static function lines(int $invoiceId, int $total = 1100): array {
+        return ['invoice_id' => $invoiceId, 'base' => 1000, 'tax' => 100, 'withheld' => 0, 'total' => $total];
+    }
+
+    public function testEveryRequestedCheckIsListedAndUnsupportedOnesNeverLookClean(): void {
+        $result = self::build([]);
+        self::assertSame(AuditInconsistenciesService::CHECKS, array_column($result['checks'], 'check'));
+        foreach (['fiscal_tax_postings' => 'no_tax_posting_policy',
+            'bank_statement_balance' => 'no_persisted_statement_balance',
+            'member_capital' => 'no_member_capital_source',
+            'annual_reserve' => 'no_annual_reserve_source'] as $check => $reason) {
+            self::assertSame(['check' => $check, 'status' => 'unsupported', 'reason' => $reason],
+                self::entry($result, $check));
+        }
+        foreach (['categories', 'documents', 'settlements', 'fiscal_periods', 'bank_lines'] as $check) {
+            self::assertSame('checked', self::entry($result, $check)['status']);
+        }
+        self::assertSame([], $result['findings']);
+    }
+
+    // ---- categories -------------------------------------------------------------------------
+
+    public function testCategoriesPositive(): void {
+        $result = self::build([
+            'categories' => [
+                ['id' => 1, 'parent_id' => 9, 'account_id' => null, 'active' => true],
+                ['id' => 2, 'parent_id' => 3, 'account_id' => null, 'active' => true],
+                ['id' => 3, 'parent_id' => 2, 'account_id' => null, 'active' => true],
+                ['id' => 4, 'parent_id' => null, 'account_id' => 77, 'active' => true],
+            ],
+            'accounts' => [['id' => 5]],
+            'journalCategories' => [
+                ['id' => 10, 'category_id' => 8, 'category_row' => null],
+                ['id' => 11, 'category_id' => 4, 'category_row' => 4],
+            ],
+        ]);
+        $codes = self::codes($result, 'categories');
+        foreach (['category_parent_missing', 'category_parent_cycle', 'category_account_missing',
+            'journal_category_missing', 'journal_category_inactive'] as $code) {
+            self::assertContains($code, $codes);
+        }
+    }
+
+    public function testCategoriesNegative(): void {
+        $result = self::build([
+            'categories' => [
+                ['id' => 1, 'parent_id' => null, 'account_id' => 5, 'active' => true],
+                ['id' => 2, 'parent_id' => 1, 'account_id' => null, 'active' => true],
+            ],
+            'accounts' => [['id' => 5]],
+            'journalCategories' => [],
+        ]);
+        self::assertSame([], self::codes($result, 'categories'));
+        self::assertSame('checked', self::entry($result, 'categories')['status']);
+    }
+
+    // ---- documents --------------------------------------------------------------------------
+
+    public function testDocumentTotalsPositiveWithExactDecimalEvidence(): void {
+        $result = self::build(['invoices' => [self::invoice(1)], 'invoiceLines' => [self::lines(1, 1000)]]);
+        self::assertSame(['document_total_mismatch'], self::codes($result, 'documents'));
+        $evidence = $result['findings'][0]['evidence']['amounts'];
+        self::assertSame('11.00', $evidence['totalHeader']);
+        self::assertSame('10.00', $evidence['totalLines']);
+        self::assertSame(['type' => 'invoice', 'id' => 1, 'capability' => 'invoice.read'], $result['findings'][0]['drilldown']);
+    }
+
+    public function testDocumentTotalsNegative(): void {
+        $result = self::build(['invoices' => [self::invoice(1)], 'invoiceLines' => [self::lines(1)]]);
+        self::assertSame([], self::codes($result, 'documents'));
+    }
+
+    public function testMissingAndOrphanedJournalsPositive(): void {
+        $result = self::build([
+            'invoices' => [self::invoice(1)], 'invoiceLines' => [self::lines(1)],
+            'allocationJournals' => [['id' => 1, 'invoice_id' => 1, 'journal_id' => 9, 'amount_minor' => 500,
+                'journal_row' => null, 'journal_status' => null, 'bank_postings' => 0, 'bank_sum' => null]],
+            'claims' => [['journal_id' => 40, 'module_id' => 'librefinance_invoicing', 'reference' => 'invoice:99']],
+            'orphanClaims' => [['journal_id' => 41]],
+            'unbalanced' => [['journal_id' => 42, 'total' => 100]],
+            'orphanPostings' => [['journal_id' => 43]],
+            'emptyJournals' => [['id' => 44]],
+        ]);
+        $codes = self::codes($result, 'documents');
+        foreach (['allocation_journal_missing', 'claim_target_missing', 'claim_journal_missing',
+            'journal_unbalanced', 'posting_journal_missing', 'journal_without_postings'] as $code) {
+            self::assertContains($code, $codes);
+        }
+    }
+
+    public function testDocumentJournalsAndClaimsNegative(): void {
+        $result = self::build([
+            'invoices' => [self::invoice(1, 500)], 'invoiceLines' => [self::lines(1)],
+            'allocationJournals' => [['id' => 1, 'invoice_id' => 1, 'journal_id' => 9, 'amount_minor' => 500,
+                'journal_row' => 9, 'journal_status' => 'posted', 'bank_postings' => 1, 'bank_sum' => 500]],
+            'claims' => [['journal_id' => 9, 'module_id' => 'librefinance_invoicing', 'reference' => 'invoice:1']],
+        ]);
+        self::assertSame([], self::codes($result, 'documents'));
+    }
+
+    public function testAllocationAmountAgainstBankPostingPositive(): void {
+        $result = self::build([
+            'invoices' => [self::invoice(1, 500)], 'invoiceLines' => [self::lines(1)],
+            'allocationJournals' => [['id' => 1, 'invoice_id' => 1, 'journal_id' => 9, 'amount_minor' => 500,
+                'journal_row' => 9, 'journal_status' => 'posted', 'bank_postings' => 1, 'bank_sum' => 400]],
+            'claims' => [['journal_id' => 9, 'module_id' => 'librefinance_invoicing', 'reference' => 'invoice:1']],
+        ]);
+        self::assertSame(['allocation_amount_mismatch'], self::codes($result, 'documents'));
+    }
+
+    // ---- settlements ------------------------------------------------------------------------
+
+    public function testSettlementsPositive(): void {
+        $result = self::build([
+            'invoices' => [self::invoice(1, 1200), self::invoice(2, 300)],
+            'allocations' => [['id' => 1, 'invoice_id' => 1, 'amount_minor' => 1200]],
+            'obligations' => [['id' => 5, 'amount_minor' => 1000, 'paid_minor' => 1200],
+                ['id' => 6, 'amount_minor' => 1000, 'paid_minor' => 700]],
+            'settlements' => [['id' => 1, 'obligation_id' => 6, 'amount_minor' => 500, 'journal_id' => null]],
+            'settlementJournals' => [['id' => 1, 'obligation_id' => 6, 'amount_minor' => 500]],
+        ]);
+        $codes = self::codes($result, 'settlements');
+        foreach (['invoice_over_settled', 'invoice_paid_allocation_mismatch', 'obligation_over_settled',
+            'obligation_paid_settlement_mismatch', 'settlement_journal_missing'] as $code) {
+            self::assertContains($code, $codes);
+        }
+        $over = array_values(array_filter($result['findings'], static fn(array $f): bool => $f['code'] === 'invoice_over_settled'))[0];
+        self::assertSame('12.00', $over['evidence']['amounts']['paid']);
+        self::assertSame('11.00', $over['evidence']['amounts']['total']);
+    }
+
+    public function testSettlementsNegativeIncludingPartialPayment(): void {
+        $result = self::build([
+            'invoices' => [self::invoice(1, 500)],
+            'allocations' => [['id' => 1, 'invoice_id' => 1, 'amount_minor' => 500]],
+            'obligations' => [['id' => 6, 'amount_minor' => 1000, 'paid_minor' => 400]],
+            'settlements' => [['id' => 1, 'obligation_id' => 6, 'amount_minor' => 400, 'journal_id' => 7]],
+            'claims' => [['journal_id' => 7, 'module_id' => 'librefinance_obligations', 'reference' => 'obligation:6']],
+        ]);
+        self::assertSame([], self::codes($result, 'settlements'));
+    }
+
+    public function testSettlementOverflowMakesTheCheckUnverifiedNotClean(): void {
+        $result = self::build([
+            'invoices' => [self::invoice(1)],
+            'allocations' => [['id' => 1, 'invoice_id' => 1, 'amount_minor' => PHP_INT_MAX],
+                ['id' => 2, 'invoice_id' => 1, 'amount_minor' => 1]],
+        ]);
+        self::assertSame(['check' => 'settlements', 'status' => 'unverified', 'reason' => 'money_overflow'],
+            self::entry($result, 'settlements'));
+    }
+
+    // ---- fiscal periods ---------------------------------------------------------------------
+
+    public function testFiscalPeriodsPositive(): void {
+        $result = self::build([
+            'periods' => [
+                ['id' => 1, 'starts_on' => '2026-01-01', 'ends_on' => '2026-01-31', 'status' => 'closed', 'closed_at' => null, 'cutoff' => null],
+                ['id' => 2, 'starts_on' => '2026-01-15', 'ends_on' => '2026-02-15', 'status' => 'open', 'closed_at' => null, 'cutoff' => null],
+                ['id' => 3, 'starts_on' => '2026-05-10', 'ends_on' => '2026-05-01', 'status' => 'open', 'closed_at' => null, 'cutoff' => null],
+            ],
+            'lateJournals' => [['id' => 30]],
+        ]);
+        $codes = self::codes($result, 'fiscal_periods');
+        foreach (['period_lock_incomplete', 'period_overlap', 'period_range_invalid', 'journal_posted_into_closed_period'] as $code) {
+            self::assertContains($code, $codes);
+        }
+    }
+
+    public function testFiscalPeriodsNegative(): void {
+        $result = self::build(['periods' => [
+            ['id' => 1, 'starts_on' => '2026-01-01', 'ends_on' => '2026-01-31', 'status' => 'closed',
+                'closed_at' => '2026-02-01 10:00:00', 'cutoff' => '2026-01-31'],
+            ['id' => 2, 'starts_on' => '2026-02-01', 'ends_on' => '2026-02-28', 'status' => 'open', 'closed_at' => null, 'cutoff' => null],
+        ]]);
+        self::assertSame([], self::codes($result, 'fiscal_periods'));
+    }
+
+    // ---- bank lines -------------------------------------------------------------------------
+
+    private static function line(int $id, string $status, ?int $journal, int $amount = 500, string $date = '2026-01-02',
+        string $description = 'synthetic'): array {
+        return ['id' => $id, 'bank_account_id' => 1, 'booking_date' => $date, 'amount_minor' => $amount,
+            'description' => $description, 'status' => $status, 'matched_journal_id' => $journal];
+    }
+
+    public function testBankLinesPositive(): void {
+        $result = self::build([
+            'bankLines' => [
+                self::line(1, 'matched', null),
+                self::line(2, 'unmatched', null, 700, '2026-01-03', 'a'),
+                self::line(3, 'unmatched', null, 900, '2026-01-04', 'dup'),
+                self::line(4, 'unmatched', null, 900, '2026-01-04', 'dup'),
+                self::line(5, 'matched', 20),
+                self::line(6, 'matched', 21, 800, '2026-01-06', 'x'),
+            ],
+            'bankMatches' => [
+                ['id' => 5, 'journal_row' => 20, 'bank_postings' => 1, 'bank_sum' => 100],
+                ['id' => 6, 'journal_row' => null, 'bank_postings' => 0, 'bank_sum' => null],
+            ],
+        ]);
+        $codes = self::codes($result, 'bank_lines');
+        foreach (['bank_line_match_state_mismatch', 'bank_lines_unmatched', 'bank_line_duplicate',
+            'bank_line_amount_mismatch', 'bank_line_journal_missing'] as $code) {
+            self::assertContains($code, $codes);
+        }
+        $unmatched = array_values(array_filter($result['findings'], static fn(array $f): bool => $f['code'] === 'bank_lines_unmatched'))[0];
+        self::assertSame('3', $unmatched['evidence']['amounts']['unmatchedCount']);
+        self::assertSame('25.00', $unmatched['evidence']['amounts']['unmatchedSum']);
+    }
+
+    public function testBankLinesNegative(): void {
+        $result = self::build([
+            'bankLines' => [self::line(5, 'matched', 20), self::line(6, 'matched', 21, 800, '2026-01-06', 'other')],
+            'bankMatches' => [
+                ['id' => 5, 'journal_row' => 20, 'bank_postings' => 1, 'bank_sum' => 500],
+                ['id' => 6, 'journal_row' => 21, 'bank_postings' => 1, 'bank_sum' => 800],
+            ],
+            'claims' => [
+                ['journal_id' => 20, 'module_id' => 'librefinance_banking', 'reference' => 'bank:5'],
+                ['journal_id' => 21, 'module_id' => 'librefinance_banking', 'reference' => 'bank:6'],
+            ],
+        ]);
+        self::assertSame([], self::codes($result, 'bank_lines'));
+        self::assertSame('checked', self::entry($result, 'bank_lines')['status']);
+    }
+
+    // ---- never clean without evidence; permissions; fingerprint ------------------------------
+
+    public function testUnavailableEvidenceIsUnverifiedNotClean(): void {
+        $result = self::build(['_unavailable' => ['bankLines' => 'scope_too_large']]);
+        self::assertSame(['check' => 'bank_lines', 'status' => 'unverified', 'reason' => 'scope_too_large'],
+            self::entry($result, 'bank_lines'));
+        $unknown = AuditInconsistenciesService::build('BRL', null, [], self::READ_ALL);
+        self::assertSame('unknown_currency_precision', self::entry($unknown, 'documents')['reason']);
+    }
+
+    public function testUnreadableEntitiesAreRedactedWithoutLeakingExistenceOrChangingTheFingerprint(): void {
+        $hidden = array_merge(self::READ_ALL, ['invoice' => false]);
+        $one = self::build(['invoices' => [self::invoice(1, 1200), self::invoice(2, 1300)]], $hidden);
+        $none = self::build(['invoices' => []], $hidden);
+        self::assertSame([], $one['findings']);
+        self::assertSame(['error' => 0, 'warning' => 0, 'info' => 0], $one['summary']);
+        self::assertSame('unverified', self::entry($one, 'settlements')['status']);
+        self::assertSame('permission_restricted', self::entry($one, 'settlements')['reason']);
+        self::assertSame($none['fingerprint'], $one['fingerprint']);
+        self::assertStringNotContainsString('1300', json_encode($one, JSON_THROW_ON_ERROR));
+    }
+
+    public function testRelatedRecordsTheCallerCannotReadAreRemoved(): void {
+        $readable = array_merge(self::READ_ALL, ['category' => false]);
+        $result = self::build(['journalCategories' => [['id' => 10, 'category_id' => 4, 'category_row' => 4]]], $readable);
+        self::assertSame(['journal_category_inactive'], self::codes($result, 'categories'));
+        self::assertSame([], $result['findings'][0]['evidence']['records']);
+        self::assertSame('permission_restricted', self::entry($result, 'categories')['reason']);
+    }
+
+    public function testFingerprintIsStableAndChangesWithVisibleResult(): void {
+        $facts = ['invoices' => [self::invoice(1, 1200)]];
+        $a = self::build($facts);
+        self::assertSame($a['fingerprint'], self::build($facts)['fingerprint']);
+        self::assertMatchesRegularExpression('/^[0-9a-f]{64}$/D', $a['fingerprint']);
+        self::assertNotSame($a['fingerprint'], self::build(['invoices' => [self::invoice(1, 1100)]])['fingerprint']);
+        $ledger = self::build(['ledgerState' => [['n' => 3, 'max_id' => 9]]]);
+        self::assertNotSame(self::build([])['fingerprint'], $ledger['fingerprint']);
+        self::assertSame(['postedPostings' => '3', 'maxPostingId' => '9'], $ledger['ledger']);
+    }
+
+    public function testDecimalStringsAreExact(): void {
+        self::assertSame('0.05', AuditInconsistenciesService::decimal(5, 2));
+        self::assertSame('-0.05', AuditInconsistenciesService::decimal(-5, 2));
+        self::assertSame('0.00', AuditInconsistenciesService::decimal('-0', 2));
+        self::assertSame('123456', AuditInconsistenciesService::decimal(123456, 0));
+        self::assertSame('92233720368547758.07', AuditInconsistenciesService::decimal(PHP_INT_MAX, 2));
+        self::assertNull(AuditInconsistenciesService::decimal(1, null));
+        self::assertNull(AuditInconsistenciesService::decimal(null, 2));
+        self::assertNull(AuditInconsistenciesService::decimal('1e3', 2));
+    }
+}

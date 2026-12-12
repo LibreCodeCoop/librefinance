@@ -19,8 +19,8 @@ import LfDateField from '../components/LfDateField.vue'
 import LfSelect from '../components/LfSelect.vue'
 import GeneralLedgerReport from '../components/GeneralLedgerReport.vue'
 import { formatLedgerDate } from '../date.js'
-import { cashFlowCsv } from '../reportCsv.js'
-import { ageingDetail, ageingExportPage, ageingSummary, financeApi, financeError } from '../services/api.js'
+import { auditInconsistenciesCsv, cashFlowCsv } from '../reportCsv.js'
+import { ageingDetail, ageingExportPage, ageingSummary, auditInconsistencies, financeApi, financeError } from '../services/api.js'
 const w = inject('lfWorkspace')
 const { activeId, money, manager, contacts, contactNextAfterId, loadMoreCatalog } = w
 const today = new Date().toLocaleDateString('sv-SE')
@@ -31,8 +31,10 @@ const reportKinds = [
   { value: 'trial_balance', label: t('librefinance', 'Trial balance'), help: t('librefinance', 'Ledger balance by account and class'), icon: mdiTableLarge },
   { value: 'general_ledger', label: t('librefinance', 'General ledger'), help: t('librefinance', 'Posted movements and running balance by account'), icon: mdiTableLarge },
   { value: 'ageing', label: t('librefinance', 'Ageing of payables and receivables'), help: t('librefinance', 'Outstanding balances by days past due at a cutoff date'), icon: mdiTableLarge },
+  { value: 'audit', label: t('librefinance', 'Audit of inconsistencies'), help: t('librefinance', 'Read-only checks of categories, documents, settlements, fiscal periods and bank lines'), icon: mdiTableLarge },
 ]
-const savedReportKinds = reportKinds.filter(item => !['general_ledger', 'ageing'].includes(item.value))
+const standaloneKinds = ['general_ledger', 'ageing', 'audit']
+const savedReportKinds = reportKinds.filter(item => !standaloneKinds.includes(item.value))
 
 // Ageing report: read-only management view; no collection, reminder or posting.
 const ageingBucketLabels = {
@@ -162,6 +164,93 @@ async function exportAgeing() {
   finally { if (token === ageingGeneration) ageingExporting.value = false }
 }
 watch([activeId, ageingAsOf, ageingDirection, ageingCurrency, ageingPartyId], resetAgeing, { flush: 'sync' })
+
+// Audit of inconsistencies: read-only; it never repairs, posts or hides a finding.
+const auditCheckLabels = {
+  categories: t('librefinance', 'Categories'),
+  documents: t('librefinance', 'Documents and journals'),
+  settlements: t('librefinance', 'Settlements'),
+  fiscal_periods: t('librefinance', 'Fiscal periods'),
+  fiscal_tax_postings: t('librefinance', 'Tax totals against postings'),
+  bank_lines: t('librefinance', 'Bank lines'),
+  bank_statement_balance: t('librefinance', 'Statement balance'),
+  member_capital: t('librefinance', 'Member capital'),
+  annual_reserve: t('librefinance', 'Annual reserve'),
+}
+const auditStatusLabels = {
+  checked: t('librefinance', 'Checked'),
+  unverified: t('librefinance', 'Unverified'),
+  unsupported: t('librefinance', 'Unsupported'),
+}
+const auditReasonLabels = {
+  permission_restricted: t('librefinance', 'You cannot read every record type this check covers, so it cannot be confirmed clean.'),
+  unknown_currency_precision: t('librefinance', 'The currency scale is unknown, so amounts cannot be compared.'),
+  money_overflow: t('librefinance', 'An amount exceeds the exact range, so the check is incomplete.'),
+  scope_too_large: t('librefinance', 'There are too many records for one read, so the check is incomplete.'),
+  no_tax_posting_policy: t('librefinance', 'No tax posting policy is defined in this application.'),
+  no_persisted_statement_balance: t('librefinance', 'Statement balances are not persisted, so there is nothing to compare.'),
+  no_member_capital_source: t('librefinance', 'No member capital source is defined in this application.'),
+  no_annual_reserve_source: t('librefinance', 'No annual reserve source is defined in this application.'),
+}
+const auditSeverityLabels = {
+  error: t('librefinance', 'Error'),
+  warning: t('librefinance', 'Warning'),
+  info: t('librefinance', 'Information'),
+}
+const auditData = ref(null)
+const auditBusy = ref(false)
+const auditError = ref('')
+const auditJournal = ref(null)
+const auditJournalError = ref('')
+let auditGeneration = 0
+function resetAudit() {
+  auditGeneration++
+  auditData.value = null
+  auditBusy.value = false
+  auditError.value = ''
+  auditJournal.value = null
+  auditJournalError.value = ''
+}
+async function runAudit() {
+  if (auditBusy.value) return
+  resetAudit()
+  const token = auditGeneration
+  auditBusy.value = true
+  try {
+    const response = await auditInconsistencies(Number(activeId.value))
+    if (token === auditGeneration) auditData.value = response
+  } catch (e) { if (token === auditGeneration) auditError.value = financeError(e) }
+  finally { if (token === auditGeneration) auditBusy.value = false }
+}
+async function openAuditJournal(finding) {
+  const spaceId = Number(activeId.value)
+  const token = auditGeneration
+  auditJournal.value = null
+  auditJournalError.value = ''
+  try {
+    // The existing ledger route re-checks reports.read and ledger.read for the caller.
+    const journal = await financeApi('librefinance_reports', spaceId,
+      '/general-ledger/journals/' + Number(finding.drilldown.id))
+    if (token === auditGeneration && spaceId === Number(activeId.value)) auditJournal.value = journal
+  } catch (e) { if (token === auditGeneration) auditJournalError.value = financeError(e) }
+}
+function exportAudit() {
+  if (!auditData.value) return
+  auditError.value = ''
+  try {
+    const blob = new Blob([auditInconsistenciesCsv(auditData.value)], { type: 'text/csv;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    try {
+      const anchor = document.createElement('a')
+      anchor.href = url
+      anchor.download = 'librefinance-audit-inconsistencies.csv'
+      document.body.appendChild(anchor)
+      anchor.click()
+      anchor.remove()
+    } finally { URL.revokeObjectURL(url) }
+  } catch (e) { auditError.value = financeError(e) }
+}
+watch(activeId, resetAudit, { flush: 'sync' })
 const catalog = ref([])
 const catalogNext = ref(null)
 const selected = ref('profit_loss')
@@ -262,7 +351,7 @@ async function execute() {
   const token = ++generation
   const query = { spaceId: Number(activeId.value), path: currentPath(), kind: currentKind.value }
   appliedQuery = null
-  if (query.kind === 'general_ledger' || query.kind === 'ageing') {
+  if (standaloneKinds.includes(query.kind)) {
     busy.value = false
     error.value = ''
     result.value = null
@@ -342,7 +431,7 @@ function selectReport(key) {
 }
 function beginCreate() {
   modalError.value = ''
-  draft.value = { id: 0, name: '', kind: ['general_ledger', 'ageing'].includes(currentKind.value) ? 'profit_loss' : currentKind.value, from: from.value,
+  draft.value = { id: 0, name: '', kind: standaloneKinds.includes(currentKind.value) ? 'profit_loss' : currentKind.value, from: from.value,
     through: through.value, columns: currentKind.value === 'trial_balance'
       ? [...defaultBalanceColumns] : [], accountClass: '' }
   editorOpen.value = true
@@ -410,7 +499,7 @@ async function deleteReport() {
   finally { catalogBusy.value = false }
 }
 onMounted(async () => { await Promise.all([loadSaved(), execute()]) })
-onBeforeUnmount(() => { ++generation; resetAgeing() })
+onBeforeUnmount(() => { ++generation; resetAgeing(); resetAudit() })
 </script>
 <template>
   <div class="lf-view lf-report-workspace">
@@ -424,7 +513,7 @@ onBeforeUnmount(() => { ++generation; resetAgeing() })
       </template>
     </LfPageHeader>
     <NcNoteCard v-if="error" type="error" role="alert">{{ error }}</NcNoteCard>
-    <NcButton v-if="error && !result && !busy && !['general_ledger', 'ageing'].includes(currentKind)"
+    <NcButton v-if="error && !result && !busy && !standaloneKinds.includes(currentKind)"
       variant="secondary" @click="execute">{{ t('librefinance', 'Try again') }}</NcButton>
     <NcNoteCard v-if="catalogError" type="error" role="alert">{{ catalogError }}</NcNoteCard>
     <NcButton v-if="catalogFailed" variant="secondary" :disabled="catalogBusy"
@@ -474,6 +563,58 @@ onBeforeUnmount(() => { ++generation; resetAgeing() })
           </div>
         </div>
         <GeneralLedgerReport v-if="currentKind === 'general_ledger'" />
+        <section v-else-if="currentKind === 'audit'" class="lf-audit-report" :aria-label="t('librefinance', 'Audit of inconsistencies')">
+          <NcNoteCard type="info">
+            <p>{{ t('librefinance', 'This audit is read-only. It never changes, repairs or hides a financial record. A check that is unverified or unsupported is not a clean result.') }}</p>
+          </NcNoteCard>
+          <div class="lf-report-actions">
+            <NcButton id="lf-audit-run" variant="secondary" :disabled="auditBusy" @click="runAudit">{{ t('librefinance', 'Run audit') }}</NcButton>
+            <NcButton v-if="auditData" id="lf-audit-export" :disabled="auditBusy" @click="exportAudit">{{ t('librefinance', 'Export CSV') }}</NcButton>
+          </div>
+          <NcNoteCard v-if="auditError" type="error" role="alert">{{ auditError }}</NcNoteCard>
+          <div v-if="auditBusy" class="lf-loading" role="status"><NcLoadingIcon :size="30" /><p>{{ t('librefinance', 'Calculating report…') }}</p></div>
+          <template v-if="auditData">
+            <div class="lf-table-scroll"><table class="lf-data-table" data-audit-checks>
+              <thead><tr>
+                <th>{{ t('librefinance', 'Check') }}</th>
+                <th>{{ t('librefinance', 'Status') }}</th>
+                <th>{{ t('librefinance', 'Reason') }}</th>
+              </tr></thead>
+              <tbody><tr v-for="check in auditData.checks" :key="check.check" :data-check="check.check" :data-status="check.status">
+                <td>{{ auditCheckLabels[check.check] ?? check.check }}</td>
+                <td>{{ auditStatusLabels[check.status] ?? check.status }}</td>
+                <td>{{ check.reason ? (auditReasonLabels[check.reason] ?? check.reason) : '—' }}</td>
+              </tr></tbody>
+            </table></div>
+            <NcNoteCard v-if="auditData.findingsTruncated" type="warning">{{ t('librefinance', 'Only the first findings are shown; the list is incomplete.') }}</NcNoteCard>
+            <NcEmptyContent v-if="!auditData.findings.length" :name="t('librefinance', 'No findings in the checks that could be verified')" />
+            <div v-else class="lf-table-scroll"><table class="lf-data-table" data-audit-findings>
+              <thead><tr>
+                <th>{{ t('librefinance', 'Severity') }}</th>
+                <th>{{ t('librefinance', 'Code') }}</th>
+                <th>{{ t('librefinance', 'Affected record') }}</th>
+                <th>{{ t('librefinance', 'Evidence') }}</th>
+                <th>{{ t('librefinance', 'Drill-down') }}</th>
+              </tr></thead>
+              <tbody><tr v-for="(finding, index) in auditData.findings" :key="index" :data-code="finding.code">
+                <td>{{ auditSeverityLabels[finding.severity] ?? finding.severity }}</td>
+                <td><code>{{ finding.code }}</code></td>
+                <td>{{ finding.entity.type }} #{{ finding.entity.id }}</td>
+                <td><span v-for="(amount, name) in finding.evidence.amounts" :key="name" class="lf-audit-amount">{{ name }}: {{ amount ?? '—' }} </span>
+                  <small v-for="record in finding.evidence.records" :key="record.type + record.id">{{ record.type }} #{{ record.id }} </small></td>
+                <td><NcButton v-if="finding.drilldown.type === 'journal'" variant="tertiary"
+                  @click="openAuditJournal(finding)">{{ t('librefinance', 'Open journal') }}</NcButton>
+                  <small v-else>{{ finding.drilldown.type }} #{{ finding.drilldown.id }}</small></td>
+              </tr></tbody>
+            </table></div>
+          </template>
+          <NcNoteCard v-if="auditJournalError" type="error" role="alert">{{ auditJournalError }}</NcNoteCard>
+          <div v-if="auditJournal" class="lf-audit-journal" data-audit-journal>
+            <h3>{{ t('librefinance', 'Journal #{id}', { id: auditJournal.id }, { escape: false, sanitize: false }) }}</h3>
+            <p class="lf-muted"><time :datetime="auditJournal.date">{{ formatLedgerDate(auditJournal.date) }}</time> · {{ auditJournal.memo }}</p>
+            <ul><li v-for="(posting, index) in auditJournal.postings" :key="index">{{ posting.code }} · {{ posting.name }}: {{ posting.amountMinor }} {{ posting.currency }}</li></ul>
+          </div>
+        </section>
         <section v-else-if="currentKind === 'ageing'" class="lf-ageing-report" :aria-label="t('librefinance', 'Ageing of payables and receivables')">
           <form class="lf-filter-row lf-report-period" @submit.prevent="applyAgeing">
             <LfDateField id="lf-ageing-as-of" v-model="ageingAsOf" :label="t('librefinance', 'Cutoff date')" />
