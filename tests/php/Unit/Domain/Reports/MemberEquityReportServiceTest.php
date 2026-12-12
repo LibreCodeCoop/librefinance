@@ -115,6 +115,30 @@ final class MemberEquityReportServiceTest extends TestCase {
         self::assertSame(1, count(array_filter($result['rows'], static fn(array $r): bool => $r['counted'])));
     }
 
+    /**
+     * Unresolved rows keep input order (the order attribute ids were read) and their reasons; a revoked
+     * evidence row and a currency-mismatched row never reach the member, month or grand totals.
+     */
+    public function testEvidenceUnavailableAndCurrencyMismatchKeepOrderAndAreExcludedFromTotals(): void {
+        $result = MemberEquityReportService::aggregate([
+            self::row(1, 1, 'capital', 'production', 1000),
+            self::row(1, 1, 'capital', 'production', 2000, 'evidence_unavailable'),
+            self::row(1, 1, 'capital', 'production', 4000, 'currency_mismatch'),
+            self::row(1, 1, 'reserve', 'production', 300),
+            self::row(1, 1, 'reserve', 'annual', 900, 'evidence_unavailable'),
+        ]);
+        self::assertSame(['evidence_unavailable', 'currency_mismatch', 'evidence_unavailable'],
+            array_column($result['unresolved'], 'reason'));
+        self::assertSame(['2000', '4000', '900'], array_column($result['unresolved'], 'amountMinor'));
+        self::assertSame([1000, 300], [$result['capital'], $result['reserve']]);
+        $member = self::member($result, 1);
+        self::assertSame(['1000', '300'], [$member['capitalMinor'], $member['reserveMinor']]);
+        self::assertSame(['1000', '300'], [$result['months'][0]['capitalMinor'], $result['months'][0]['reserveMinor']]);
+        // The unresolved annual row does not supersede nor overlap anything.
+        self::assertSame([0, 0], [$result['supersededAnnualCount'], $result['overlapDifference']]);
+        self::assertSame([true, false, false, true, false], array_column($result['rows'], 'counted'));
+    }
+
     public function testMembersWithOnlyUnresolvedRowsAreNotInventedAsZeroTotals(): void {
         $result = MemberEquityReportService::aggregate([
             self::row(9, 5, 'capital', 'production', 100, 'not_equity_account'),

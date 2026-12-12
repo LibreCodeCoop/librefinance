@@ -202,4 +202,70 @@ $t->checkModule('late journals are reported once; locked-before journals are not
         && count(array_filter($v['findings'], static fn(array $f): bool => $f['code'] === 'posting_journal_missing'
             && $f['entity'] === ['type' => 'journal', 'id' => 2000000002])) === 1
         && $stateDigest($fid) === $fiscalBefore);
+// Currency: a zero-sum journal mixing BRL and JPY postings is reported; a same-currency balanced control is not.
+$cur = $t->check('create workspace for currency audit cases', $a, 'POST', '/spaces',
+    ['name' => 'Synthetic currency audit ' . $tag, 'kind' => 'organization', 'currency' => 'BRL'], 201);
+$cid = (int)$cur['id'];
+$curChart = $t->check('read currency chart', $a, 'GET', '/spaces/' . $cid . '/accounts', null, 200);
+$curAccounts = array_column($curChart['accounts'], 'id', 'code');
+$curJournal = static fn(string $key): array => ['space_id' => $cid, 'effective_on' => '2026-03-01',
+    'memo' => 'Synthetic', 'external_key' => $key . $tag, 'request_hash' => str_repeat('c', 64),
+    'status' => 'posted', 'created_by' => $a, 'created_at' => 100];
+$mixed = $seed('lf_journals', $curJournal('mixed'));
+$sameCur = $seed('lf_journals', $curJournal('same'));
+$curPost = static fn(int $journalId, int $account, int $amount, string $currency): array => ['space_id' => $cid,
+    'journal_id' => $journalId, 'account_id' => $account, 'amount_minor' => $amount, 'currency' => $currency];
+$seed('lf_postings', $curPost($mixed, (int)$curAccounts['1000'], 100, 'BRL'));
+$seed('lf_postings', $curPost($mixed, (int)$curAccounts['4000'], -100, 'JPY'));
+$seed('lf_postings', $curPost($sameCur, (int)$curAccounts['1000'], 100, 'BRL'));
+$seed('lf_postings', $curPost($sameCur, (int)$curAccounts['4000'], -100, 'BRL'));
+$curCount = static fn(array $v, string $code, int $id): int => count(array_filter($v['findings'],
+    static fn(array $f): bool => $f['code'] === $code && $f['entity'] === ['type' => 'journal', 'id' => $id]));
+$t->checkModule('a zero-sum mixed-currency journal is reported; the same-currency control is not', $a, $app, 'GET',
+    '/spaces/' . $cid . '/audit-inconsistencies', null, 200,
+    static fn(array $v): bool => $curCount($v, 'journal_currency_mismatch', $mixed) === 1
+        && $curCount($v, 'journal_unbalanced', $mixed) === 0
+        && $curCount($v, 'journal_currency_mismatch', $sameCur) === 0
+        && $curCount($v, 'journal_unbalanced', $sameCur) === 0);
+
+// Hidden claim owners: with invoicing disabled, invoicing claims must not change findings, check status
+// or fingerprint. With invoicing readable, the same claims are visible evidence (control).
+$hid = $t->check('create workspace for hidden claim owner cases', $a, 'POST', '/spaces',
+    ['name' => 'Synthetic hidden claims ' . $tag, 'kind' => 'organization', 'currency' => 'BRL'], 201);
+$hidId = (int)$hid['id'];
+$hidPath = '/spaces/' . $hidId . '/audit-inconsistencies';
+$seedClaim = static fn(string $module, string $ref, int $journalId) => $seed('lf_journal_claims', ['space_id' => $hidId,
+    'journal_id' => $journalId, 'module_id' => $module, 'reference' => $ref, 'claimed_by' => $a, 'claimed_at' => time()]);
+$bankStatus = static fn(array $v): array => array_values(array_filter($v['checks'],
+    static fn(array $c): bool => $c['check'] === 'bank_lines'))[0];
+$visibleBefore = $t->checkModule('baseline audit before hidden claims', $a, $app, 'GET', $hidPath, null, 200);
+$visibleClaim = $seedClaim('librefinance_invoicing', 'invoice:1', 2000000100);
+$t->checkModule('control: with invoicing readable an invoicing claim is visible evidence', $a, $app, 'GET', $hidPath, null, 200,
+    static fn(array $v): bool => $v['fingerprint'] !== $visibleBefore['fingerprint']);
+$q = $auditDb->getQueryBuilder();
+$q->delete('lf_journal_claims')->where($q->expr()->eq('id', $q->createNamedParameter($visibleClaim, $int)))->executeStatement();
+$t->check('disable invoicing for the hidden-claims workspace', $a, 'PUT', '/spaces/' . $hidId . '/modules/librefinance_invoicing',
+    ['enabled' => false], 200);
+// Positive control: a readable banking defect must still be evaluated while invoicing is hidden.
+$hidLine = $seed('lfb_transactions', ['space_id' => $hidId, 'bank_account_id' => 1,
+    'external_id' => 'hid' . $tag, 'booking_date' => '2026-01-03', 'amount_minor' => 500,
+    'description' => 'Synthetic', 'status' => 'matched', 'matched_journal_id' => 2000000200,
+    'created_by' => $a, 'created_at' => time()]);
+$hiddenBase = $t->checkModule('baseline audit with invoicing hidden still evaluates the readable bank defect', $a, $app, 'GET',
+    $hidPath, null, 200,
+    static fn(array $v): bool => $hasFinding($v, 'bank_line_journal_missing', 'bank_transaction', $hidLine)
+        && $bankStatus($v)['status'] === 'checked');
+// More than the 5,000-row claim cap of hidden invoicing claims: only a SQL owner filter keeps them
+// from consuming the shared cap (a build()-level redaction would still see the scan truncated).
+$auditDb->beginTransaction();
+for ($n = 1; $n <= 5001; $n++) {
+    $seedClaim('librefinance_invoicing', 'invoice:' . $n, 2100000000 + $n);
+}
+$auditDb->commit();
+$t->checkModule('5001 hidden invoicing claims change neither findings, bank_lines status nor fingerprint', $a, $app, 'GET', $hidPath, null, 200,
+    static fn(array $v): bool => $v['fingerprint'] === $hiddenBase['fingerprint']
+        && $v['findings'] === $hiddenBase['findings']
+        && $bankStatus($v) === $bankStatus($hiddenBase)
+        && $bankStatus($v)['status'] === 'checked'
+        && $hasFinding($v, 'bank_line_journal_missing', 'bank_transaction', $hidLine));
 $t->finish();

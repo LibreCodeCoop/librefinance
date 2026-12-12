@@ -118,12 +118,14 @@ final class AuditInconsistenciesService {
         foreach (array_keys(self::READ) as $type) {
             $readable[$type] = $this->canRead($spaceId, $type);
         }
-        $first = self::build($scope['currency'], $scope['currencyPrecision'], $this->facts($spaceId), $readable);
+        $first = self::build($scope['currency'], $scope['currencyPrecision'],
+            $this->facts($spaceId, $scope['currency'], $readable), $readable);
         if ($snapshot !== '' && !hash_equals($first['fingerprint'], $snapshot)) {
             throw new DomainException('ledger_report_changed');
         }
         // Authoritative records changing between the two reads mean a mixed version.
-        $second = self::build($scope['currency'], $scope['currencyPrecision'], $this->facts($spaceId), $readable);
+        $second = self::build($scope['currency'], $scope['currencyPrecision'],
+            $this->facts($spaceId, $scope['currency'], $readable), $readable);
         if ($second['fingerprint'] !== $first['fingerprint']) {
             throw new DomainException('ledger_report_changed');
         }
@@ -445,8 +447,14 @@ final class AuditInconsistenciesService {
                 [], [], $scale);
         }
         foreach ($facts['unbalanced'] ?? [] as $j) {
-            $out[] = self::finding('documents', 'journal_unbalanced', 'error', 'journal', (int)$j['journal_id'],
-                ['postingSum' => $j['total']], [], $scale);
+            if ((int)($j['foreign_postings'] ?? 0) > 0) {
+                $out[] = self::finding('documents', 'journal_currency_mismatch', 'error', 'journal',
+                    (int)$j['journal_id'], [], [], $scale);
+            }
+            if ((string)$j['total'] !== '0') {
+                $out[] = self::finding('documents', 'journal_unbalanced', 'error', 'journal', (int)$j['journal_id'],
+                    ['postingSum' => $j['total']], [], $scale);
+            }
         }
         foreach ($facts['orphanPostings'] ?? [] as $j) {
             $out[] = self::finding('documents', 'posting_journal_missing', 'error', 'journal', (int)$j['journal_id'],
@@ -557,9 +565,11 @@ final class AuditInconsistenciesService {
             $amount = (int)$o['amount_minor'];
             $total = $settled[$id] ?? 0;
             $over = isset($settleOverflow[$id]);
-            if ($paid > $amount || (!$over && $total > $amount)) {
+            // A truncated settlements section makes the retained sum a lower bound, never an exact total.
+            $settledExact = !$over && !isset(($facts['_unavailable'] ?? [])['settlements']);
+            if ($paid > $amount || ($settledExact && $total > $amount)) {
                 $amounts = ['amount' => $amount, 'paid' => $paid];
-                if (!$over) {
+                if ($settledExact) {
                     $amounts['settled'] = $total;
                 }
                 $out[] = self::finding('settlements', 'obligation_over_settled', 'error', 'obligation', $id,
@@ -622,6 +632,9 @@ final class AuditInconsistenciesService {
             $missingJournal[(int)$s['id']] = true;
         }
         foreach ($withJournal as $s) {
+            if (!$invoiceReadable && isset($invoiceBacked[(int)$s['id']])) {
+                continue; // hidden invoicing evidence is neither reported nor suppressed
+            }
             if (!isset($missingJournal[(int)$s['id']]) && !isset(($facts['_unavailable'] ?? [])['claims'])
                 && !isset($claims[(int)$s['journal_id'] . '|' . self::OBLIGATIONS . '|obligation:' . (int)$s['obligation_id']])
                 && !(isset($invoiceBacked[(int)$s['id']])
@@ -784,7 +797,37 @@ final class AuditInconsistenciesService {
     }
 
     /** @return array<string,mixed> */
-    private function facts(int $spaceId): array {
+    private function facts(int $spaceId, string $currency, array $readable): array {
+        // One read transaction per scan, so cross-table pairs come from one snapshot where supported.
+        $own = !$this->db->inTransaction();
+        if ($own) {
+            $this->db->beginTransaction();
+        }
+        try {
+            return $this->loadFacts($spaceId, $currency, $readable);
+        } finally {
+            if ($own) {
+                $this->db->rollBack();
+            }
+        }
+    }
+
+    /** Claims of owners the caller cannot read are never loaded: they must not count towards the cap. */
+    private function hideClaimOwners(IQueryBuilder $q, string $column, array $hidden): void {
+        if ($hidden !== []) {
+            $q->andWhere($q->expr()->notIn($column, $q->createNamedParameter($hidden, IQueryBuilder::PARAM_STR_ARRAY)));
+        }
+    }
+
+    /** @return array<string,mixed> */
+    private function loadFacts(int $spaceId, string $currency, array $readable): array {
+        $hidden = [];
+        foreach ([self::INVOICING => 'invoice', self::OBLIGATIONS => 'obligation', self::BANKING => 'bank_transaction']
+            as $module => $type) {
+            if (!($readable[$type] ?? false)) {
+                $hidden[] = $module;
+            }
+        }
         $facts = [];
         $un = [];
         $b = fn() => $this->db->getQueryBuilder();
@@ -846,12 +889,14 @@ final class AuditInconsistenciesService {
         $q = $b();
         $q->select('journal_id', 'module_id', 'reference')->from('lf_journal_claims')
             ->where($this->sp($q, 'space_id', $spaceId))->orderBy('id');
+        $this->hideClaimOwners($q, 'module_id', $hidden);
         $this->load('claims', $q, $facts, $un);
 
         $q = $b();
         $q->select('c.journal_id', 'c.module_id')->from('lf_journal_claims', 'c')
             ->leftJoin('c', 'lf_journals', 'j', 'j.id = c.journal_id AND j.space_id = c.space_id')
             ->where($this->sp($q, 'c.space_id', $spaceId))->andWhere($q->expr()->isNull('j.id'))->orderBy('c.id');
+        $this->hideClaimOwners($q, 'c.module_id', $hidden);
         $this->load('orphanClaims', $q, $facts, $un);
 
         $q = $b();
@@ -914,13 +959,17 @@ final class AuditInconsistenciesService {
 
         $q = $b();
         $q->select('p.journal_id')->selectAlias($q->createFunction('SUM(p.amount_minor)'), 'total')
+            ->selectAlias($q->createFunction('SUM(CASE WHEN p.currency <> ' . $q->createNamedParameter($currency) . ' THEN 1 ELSE 0 END)'), 'foreign_postings')
             ->from('lf_postings', 'p')
             ->innerJoin('p', 'lf_journals', 'j', 'j.id = p.journal_id AND j.space_id = p.space_id')
             ->where($this->sp($q, 'p.space_id', $spaceId))
             ->andWhere($q->expr()->eq('j.status', $q->createNamedParameter('posted')))
             ->groupBy('p.journal_id')
-            ->having($q->expr()->neq($q->createFunction('SUM(p.amount_minor)'),
-                $q->createNamedParameter(0, IQueryBuilder::PARAM_INT)))
+            ->having($q->expr()->orX(
+                $q->expr()->neq($q->createFunction('SUM(p.amount_minor)'),
+                    $q->createNamedParameter(0, IQueryBuilder::PARAM_INT)),
+                $q->expr()->gt($q->createFunction('SUM(CASE WHEN p.currency <> ' . $q->createNamedParameter($currency) . ' THEN 1 ELSE 0 END)'),
+                    $q->createNamedParameter(0, IQueryBuilder::PARAM_INT))))
             ->orderBy('p.journal_id');
         $this->load('unbalanced', $q, $facts, $un);
 

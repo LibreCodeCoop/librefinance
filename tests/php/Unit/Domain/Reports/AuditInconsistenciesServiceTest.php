@@ -697,6 +697,58 @@ final class AuditInconsistenciesServiceTest extends TestCase {
         self::assertSame(0, count(array_filter($dups, static fn(array $f): bool => $f['entity']['id'] === 3)));
     }
 
+    /** @return array<string,mixed> */
+    private static function overSettledFacts(array $extra = []): array {
+        return $extra + ['obligations' => [['id' => 7, 'amount_minor' => 100, 'paid_minor' => 120]],
+            'settlements' => [['id' => 1, 'obligation_id' => 7, 'amount_minor' => 60, 'journal_id' => null,
+                'operation_key' => null]]];
+    }
+
+    public function testTruncatedSettlementsNeverPresentSettledTotalAsExact(): void {
+        $truncated = self::build(self::overSettledFacts(['_unavailable' => ['settlements' => 'scope_too_large']]));
+        $found = array_values(array_filter($truncated['findings'],
+            static fn(array $f): bool => $f['code'] === 'obligation_over_settled'));
+        self::assertCount(1, $found);
+        self::assertArrayHasKey('amount', (array)$found[0]['evidence']['amounts']);
+        self::assertArrayHasKey('paid', (array)$found[0]['evidence']['amounts']);
+        self::assertArrayNotHasKey('settled', (array)$found[0]['evidence']['amounts']);
+
+        $complete = self::build(self::overSettledFacts());
+        $found = array_values(array_filter($complete['findings'],
+            static fn(array $f): bool => $f['code'] === 'obligation_over_settled'));
+        self::assertCount(1, $found);
+        self::assertArrayHasKey('settled', (array)$found[0]['evidence']['amounts']);
+
+        $ok = self::build(self::overSettledFacts(['obligations' => [['id' => 7, 'amount_minor' => 100, 'paid_minor' => 90]],
+            '_unavailable' => ['settlements' => 'scope_too_large']]));
+        self::assertNotContains('obligation_over_settled', self::codes($ok, 'settlements'));
+    }
+
+    public function testHiddenInvoicingClaimsNeitherCreateNorSuppressSettlementClaimFinding(): void {
+        $base = ['obligations' => [['id' => 7, 'amount_minor' => 100, 'paid_minor' => 50]],
+            'settlements' => [['id' => 1, 'obligation_id' => 7, 'amount_minor' => 50, 'journal_id' => 9,
+                'operation_key' => 'invoice:5:journal:9']]];
+        $hidden = self::READ_ALL;
+        $hidden['invoice'] = false;
+        $withClaim = self::build($base + ['claims' => [['journal_id' => 9,
+            'module_id' => 'librefinance_invoicing', 'reference' => 'invoice:5']]], $hidden);
+        $without = self::build($base, $hidden);
+        self::assertNotContains('settlement_claim_missing', self::codes($withClaim, 'settlements'));
+        self::assertNotContains('settlement_claim_missing', self::codes($without, 'settlements'));
+        self::assertSame($withClaim['findings'], $without['findings']);
+        // Control: readable invoicing reports the missing claim.
+        self::assertContains('settlement_claim_missing', self::codes(self::build($base), 'settlements'));
+    }
+
+    public function testCurrencyMismatchIsReportedEvenWhenPostingsSumToZero(): void {
+        $codes = static fn(array $unbalanced): array => self::codes(self::build(['unbalanced' => $unbalanced]), 'documents');
+        self::assertSame(['journal_currency_mismatch'],
+            $codes([['journal_id' => 3, 'total' => '0', 'foreign_postings' => 1]]));
+        self::assertSame(['journal_unbalanced'],
+            $codes([['journal_id' => 3, 'total' => '100', 'foreign_postings' => 0]]));
+        self::assertSame([], $codes([['journal_id' => 3, 'total' => '0', 'foreign_postings' => 0]]));
+    }
+
     public function testDecimalStringsAreExact(): void {
         self::assertSame('0.05', AuditInconsistenciesService::decimal(5, 2));
         self::assertSame('-0.05', AuditInconsistenciesService::decimal(-5, 2));
