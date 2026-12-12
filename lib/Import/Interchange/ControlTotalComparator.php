@@ -36,6 +36,10 @@ final class ControlTotalComparator {
         'receivable_outstanding',
         'payable_outstanding',
         'settlement_net',
+        // Explicit document tax and withholding totals (exact minor units), compared
+        // only when both sides computed them independently; never inferred.
+        'document_tax_total',
+        'document_withheld_total',
     ];
 
     /**

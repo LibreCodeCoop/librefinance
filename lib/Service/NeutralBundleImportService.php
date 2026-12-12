@@ -37,9 +37,12 @@ final class NeutralBundleImportService {
     /** Statuses the destination plan recognizes; any other value is withheld, never mapped. */
     private const BILL_STATUSES = ['open', 'partial', 'paid'];
     private const MAX_DIAGNOSTICS = 2000;
-    private const SUPPORTED = ['accounts', 'contacts', 'categories', 'items', 'bills', 'bill_lines'];
-    /** Dependency order of the normalized sections. */
-    private const SECTIONS = ['accounts' => 0, 'contacts' => 1, 'categories' => 2, 'items' => 3, 'bills' => 4];
+    private const SUPPORTED = ['accounts', 'contacts', 'categories', 'items', 'tax_rules', 'bills', 'bill_lines'];
+    /** Dependency order of the normalized sections: tax rules always precede bills. */
+    private const SECTIONS = ['accounts' => 0, 'contacts' => 1, 'categories' => 2, 'items' => 3,
+        'taxRules' => 4, 'bills' => 5];
+    private const TAX_KINDS = ['vat', 'sales', 'withholding', 'other'];
+    private const MAX_TAX_RULES_PER_LINE = 10;
     private const KNOWN = [
         'accounts' => ['code', 'name', 'kind', 'enabled', 'bank_name', 'number', 'balance_as_of'],
         'contacts' => ['name', 'kind', 'email', 'tax_id'],
@@ -47,13 +50,15 @@ final class NeutralBundleImportService {
         'items' => ['sku', 'name', 'kind', 'enabled', 'description', 'unit_code', 'unit_label'],
         'bills' => ['number', 'issue_on', 'due_on', 'status', 'country', 'region', 'reference'],
         'bill_lines' => ['description', 'quantity', 'tax_evidence'],
+        'tax_rules' => ['code', 'label', 'country', 'region', 'kind', 'tax_kind', 'rate_bps', 'inclusive',
+            'valid_from', 'valid_through', 'source_ref'],
     ];
     private const ROLES = [
         'accounts' => ['opening_balance', 'current_balance'],
         'items' => ['unit_price', 'sale_price', 'purchase_price'],
         'bills' => ['total', 'subtotal', 'tax', 'paid'],
         'bill_lines' => ['unit_price', 'discount'],
-        'contacts' => [], 'categories' => [],
+        'contacts' => [], 'categories' => [], 'tax_rules' => [],
     ];
 
     public function __construct(
@@ -256,7 +261,7 @@ final class NeutralBundleImportService {
         unset($list);
         $byResource = $this->applyLayouts($byResource, $coverage, $workspaceId, $diag);
 
-        $rows = $this->mapRecords($byResource, $usable, $diag);
+        $rows = $this->mapRecords($byResource, $usable, $diag, $workspaceId);
         $batches = $this->batches($rows, $system, $workspaceId, $diag);
         usort($diag, static fn(array $a, array $b): int => strcmp(
             implode("\0", [$a['resource'], $a['recordId'] ?? '', $a['code'], $a['field'] ?? '', $a['detail'] ?? '']),
@@ -267,15 +272,31 @@ final class NeutralBundleImportService {
             $verified = $deliveredCount[$resource] ?? 0;
             $mapped = $resource === 'bill_lines'
                 ? array_sum(array_map(static fn(array $b): int => count($b['lines']), $rows['bills']))
-                : count($rows[$resource]);
+                : count($rows[$resource === 'tax_rules' ? 'taxRules' : $resource]);
             $totals[$resource] = ['verified' => $verified, 'mapped' => $mapped,
                 'withheld' => $verified - $mapped];
         }
         $sums = ['bills_total' => [], 'accounts_current_balance' => []];
         // A control is never added across different scales of the same currency.
+        $taxSums = [];
+        $taxComplete = [];
+        $taxed = [];
         foreach ($rows['bills'] as $bill) {
             $k = $bill['currency'] . "\0" . $bill['currencyScale'];
             $sums['bills_total'][$k] = ($sums['bills_total'][$k] ?? 0) + $bill['totalMinor'];
+            // The tax control is only the explicit source tax; a missing tax is never inferred,
+            // so the control is omitted for a currency where any bill lacks it.
+            $taxComplete[$k] = ($taxComplete[$k] ?? true) && $bill['taxMinor'] !== null;
+            $taxSums[$k] = ($taxSums[$k] ?? 0) + (int)($bill['taxMinor'] ?? 0);
+            foreach ($bill['lines'] as $line) {
+                // Untaxed bundles keep exactly their previous controls.
+                $taxed[$k] = ($taxed[$k] ?? false) || $line['taxRuleSourceIds'] !== [];
+            }
+        }
+        foreach ($taxSums as $k => $sum) {
+            if ($taxComplete[$k] && ($taxed[$k] ?? false)) {
+                $sums['bills_tax_total'][$k] = $sum;
+            }
         }
         foreach ($rows['accounts'] as $account) {
             $k = $account['currency'] . "\0" . CurrencyMetadata::readMetadata($account['currency'])['currencyPrecision'];
@@ -346,7 +367,8 @@ final class NeutralBundleImportService {
             }
         }
         $qualified = (new NeutralRecordLayoutValidator())->qualify($entries, $states, $incomplete);
-        $kinds = ['contact_kind' => 'kind', 'account_kind' => 'kind', 'category_kind' => 'kind', 'item_kind' => 'kind'];
+        $kinds = ['contact_kind' => 'kind', 'account_kind' => 'kind', 'category_kind' => 'kind', 'item_kind' => 'kind',
+            'tax_kind' => 'kind'];
         foreach ($qualified['items'] as $item) {
             $resource = (string)$item['resource'];
             $id = (string)$item['id'];
@@ -435,6 +457,11 @@ final class NeutralBundleImportService {
             $declared[(string)$r['resource']] = $r;
         }
         foreach (self::SUPPORTED as $resource) {
+            if ($resource === 'tax_rules') {
+                // Optional collection: an untaxed bundle never declares it, so its absence is not
+                // a gap and leaves the coverage, diagnostics and mapping hash of untaxed bundles unchanged.
+                continue;
+            }
             $declared[$resource] ??= ['resource' => $resource, 'status' => 'not_declared', 'count' => null];
         }
         ksort($declared, SORT_STRING);
@@ -472,10 +499,12 @@ final class NeutralBundleImportService {
      * @param list<array<string,mixed>> $diag
      * @return array<string,list<array<string,mixed>>>
      */
-    private function mapRecords(array $byResource, array $usable, array &$diag): array {
-        $out = ['accounts' => [], 'contacts' => [], 'categories' => [], 'items' => [], 'bills' => []];
+    private function mapRecords(array $byResource, array $usable, array &$diag, string $workspaceId = ''): array {
+        $out = ['accounts' => [], 'contacts' => [], 'categories' => [], 'items' => [], 'taxRules' => [],
+            'bills' => []];
         $dupes = [];
-        foreach (['accounts', 'contacts', 'categories', 'items'] as $resource) {
+        foreach (['accounts', 'contacts', 'categories', 'items', 'tax_rules'] as $resource) {
+            $section = $resource === 'tax_rules' ? 'taxRules' : $resource;
             foreach ($byResource[$resource] ?? [] as $id => $record) {
                 $id = (string)$id;
                 $d = self::reporter($diag, $resource, $id);
@@ -486,6 +515,7 @@ final class NeutralBundleImportService {
                     'accounts' => self::account($record, $d),
                     'contacts' => self::contact($record, $d),
                     'categories' => self::category($record, $d),
+                    'tax_rules' => self::taxRule($record, $d),
                     default => self::item($record, $d),
                 };
                 if ($row === null) {
@@ -500,7 +530,7 @@ final class NeutralBundleImportService {
                 if ($key !== null) {
                     $dupes[$resource][$key][] = $id;
                 }
-                $out[$resource][$id] = $row;
+                $out[$section][$id] = $row;
             }
         }
         // A destination key shared by several records is ambiguous: none is guessed.
@@ -515,11 +545,42 @@ final class NeutralBundleImportService {
                 }
             }
         }
+        // Revisions of one tax code may not overlap: the applicable rate would be ambiguous.
+        $overlapping = [];
+        $byCode = [];
+        foreach ($out['taxRules'] as $idA => $a) {
+            $byCode[(string)$a['code']][] = [(string)$idA, $a['validFrom'], $a['validThrough'] ?? '9999-12-31'];
+        }
+        foreach ($byCode as $group) {
+            if (count($group) < 2) {
+                continue;
+            }
+            usort($group, static fn(array $x, array $y): int => [$x[1], $x[0]] <=> [$y[1], $y[0]]);
+            $maxEnd = null;
+            $maxId = null;
+            foreach ($group as [$gid, $from, $through]) {
+                if ($maxEnd !== null && $from <= $maxEnd) {
+                    $overlapping[$gid] = true;
+                    $overlapping[(string)$maxId] = true;
+                }
+                if ($maxEnd === null || $through > $maxEnd) {
+                    $maxEnd = $through;
+                    $maxId = $gid;
+                }
+            }
+        }
+        ksort($overlapping, SORT_STRING);
+        foreach (array_keys($overlapping) as $id) {
+            unset($out['taxRules'][$id]);
+            $diag[] = self::diagnostic('duplicate_destination_key', 'tax_rules', (string)$id, 'code', 'tax_period_overlap');
+        }
         $out['categories'] = $this->orderCategories($out['categories'], $diag);
         $out['accounts'] = array_values($out['accounts']);
         $out['contacts'] = array_values($out['contacts']);
         $out['items'] = array_values($out['items']);
-        $out['bills'] = $this->mapBills($byResource, $usable, $out['contacts'], $diag);
+        $taxById = $out['taxRules'];
+        $out['taxRules'] = array_values($out['taxRules']);
+        $out['bills'] = $this->mapBills($byResource, $usable, $out['contacts'], $diag, $taxById, $workspaceId);
         return $out;
     }
 
@@ -608,7 +669,8 @@ final class NeutralBundleImportService {
      * @param list<array<string,mixed>> $diag
      * @return list<array<string,mixed>>
      */
-    private function mapBills(array $byResource, array $usable, array $contacts, array &$diag): array {
+    private function mapBills(array $byResource, array $usable, array $contacts, array &$diag,
+        array $taxRules = [], string $workspaceId = ''): array {
         $known = [];
         foreach ($contacts as $contact) {
             $known[$contact['sourceId']] = true;
@@ -653,7 +715,7 @@ final class NeutralBundleImportService {
                 $d('incompatible_bill_layout', 'bill_lines', 'ambiguous_line_parent');
                 continue;
             }
-            $row = self::bill($record, $linesOf[$id] ?? [], $known, $diag);
+            $row = self::bill($record, $linesOf[$id] ?? [], $known, $diag, $taxRules, $workspaceId);
             if ($row === null) {
                 continue;
             }
@@ -686,9 +748,11 @@ final class NeutralBundleImportService {
      * @param array<string,array<string,mixed>> $lines
      * @param array<string,bool> $contacts
      * @param list<array<string,mixed>> $diag
+     * @param array<string,array<string,mixed>> $taxRules Mapped tax rules of this workspace by origin ID
      * @return array<string,mixed>|null
      */
-    private static function bill(array $record, array $lines, array $contacts, array &$diag): ?array {
+    private static function bill(array $record, array $lines, array $contacts, array &$diag,
+        array $taxRules = [], string $workspaceId = ''): ?array {
         $d = self::reporter($diag, 'bills', (string)$record['id']);
         $o = self::observed($record);
         $ok = true;
@@ -791,7 +855,7 @@ final class NeutralBundleImportService {
             $d('incompatible_bill_layout', 'bill_lines', 'too_many_lines');
         } else {
             foreach ($lines as $line) {
-                $row = self::billLine($line, $currency, $scale, $diag);
+                $row = self::billLine($line, $currency, $scale, $diag, $taxRules, $workspaceId);
                 if ($row === null) {
                     $ok = false;
                     $d('incompatible_bill_layout', 'bill_lines', 'invalid_line');
@@ -803,7 +867,65 @@ final class NeutralBundleImportService {
         if ($issue !== null && $due !== null && $due < $issue) {
             $bad('due_on', 'due_before_issue');
         }
-        if ($ok && $total !== null && $lineRows !== []) {
+        $taxed = false;
+        foreach ($lineRows as $lr) {
+            $taxed = $taxed || $lr['taxRuleSourceIds'] !== [];
+        }
+        if ($ok && $taxed && $total !== null && $issue !== null && $country !== null) {
+            // Rules apply by jurisdiction and effective date exactly as TaxService::ruleForDate,
+            // and the expected totals come from TaxCalculator (the native authority). A source
+            // value is only compared, never completed.
+            $base = 0;
+            $taxSum = 0;
+            $expected = 0;
+            $withheldSum = 0;
+            foreach ($lineRows as $lr) {
+                $snapshots = [];
+                foreach ($lr['taxRuleSourceIds'] as $ruleId) {
+                    $rule = $taxRules[$ruleId];
+                    if ($rule['country'] !== $country || ($rule['region'] !== null && $rule['region'] !== $region)) {
+                        $ok = false;
+                        $d('incompatible_bill_layout', 'tax_rule', 'tax_jurisdiction_mismatch');
+                        continue;
+                    }
+                    if ($issue < $rule['validFrom'] || ($rule['validThrough'] !== null && $issue > $rule['validThrough'])) {
+                        $ok = false;
+                        $d('incompatible_bill_layout', 'tax_rule', 'tax_rule_not_effective');
+                        continue;
+                    }
+                    $snapshots[] = ['code' => $rule['code'], 'kind' => $rule['kind'],
+                        'rate_bps' => $rule['rateBps'], 'inclusive' => $rule['inclusive']];
+                }
+                if (!$ok) {
+                    break;
+                }
+                try {
+                    $calc = \OCA\LibreFinance\Domain\Invoicing\TaxCalculator::calculateComponents(
+                        $lr['quantity'], $lr['unitPriceMinor'], $lr['discountMinor'], $snapshots);
+                } catch (DomainException $e) {
+                    $ok = false;
+                    $d('incompatible_bill_layout', 'tax_rule', $e->getMessage());
+                    break;
+                }
+                $base += $calc['baseMinor'];
+                $taxSum += $calc['taxMinor'];
+                $expected += $calc['totalMinor'];
+                $withheldSum += $calc['withheldMinor'];
+                foreach ([$base, $taxSum, $withheldSum, $expected] as $component) {
+                    if ($component > \OCA\LibreFinance\Domain\Invoicing\TaxCalculator::MAX_MINOR) {
+                        $ok = false;
+                        $d('incompatible_bill_layout', 'total', 'invalid_invoice_total');
+                        break 2;
+                    }
+                }
+            }
+            if ($ok && ($expected !== $total
+                || (($money['subtotal'] ?? null) !== null && $money['subtotal'] !== $base)
+                || (($money['tax'] ?? null) !== null && $money['tax'] !== $taxSum))) {
+                $ok = false;
+                $d('incompatible_bill_layout', 'total', 'total_mismatch_tax_rules');
+            }
+        } elseif ($ok && $total !== null && $lineRows !== []) {
             // Lines carry tax_evidence none, so the exact line sum must equal the total
             // (and any explicit subtotal; an explicit tax must be zero). No rounding.
             $sum = 0;
@@ -869,7 +991,8 @@ final class NeutralBundleImportService {
      * @param list<array<string,mixed>> $diag
      * @return array<string,mixed>|null
      */
-    private static function billLine(array $line, ?string $currency, ?int $scale, array &$diag): ?array {
+    private static function billLine(array $line, ?string $currency, ?int $scale, array &$diag,
+        array $taxRules = [], string $workspaceId = ''): ?array {
         $d = self::reporter($diag, 'bill_lines', (string)$line['id']);
         if (!self::eligible($line, $d)) {
             return null;
@@ -921,19 +1044,47 @@ final class NeutralBundleImportService {
             $ok = false;
             $d('incompatible_bill_layout', 'unit_price', 'line_gross_exceeds_native_limit');
         }
+        $evidence = $o['tax_evidence'] ?? null;
+        $ruleIds = [];
         foreach ($line['references'] as $ref) {
             if ($ref['role'] === 'tax_rule' || $ref['resource'] === 'tax_rules') {
-                // The destination row cannot carry tax evidence: withheld, never dropped.
-                $ok = false;
-                $d('tax_rule_not_carried', 'tax_rule', null);
+                if ($evidence !== 'rules') {
+                    // Tax evidence none/absent cannot carry a rule: withheld, never dropped.
+                    $ok = false;
+                    $d('tax_rule_not_carried', 'tax_rule', null);
+                    continue;
+                }
+                $target = (string)$ref['id'];
+                if ($ref['role'] !== 'tax_rule' || $ref['resource'] !== 'tax_rules' || $ref['type'] !== 'reference') {
+                    $ok = false;
+                    $d('unresolved_reference', 'tax_rule', 'reference_invalid');
+                } elseif (isset($ref['workspaceId']) && $workspaceId !== '' && (string)$ref['workspaceId'] !== $workspaceId) {
+                    $ok = false;
+                    $d('unresolved_reference', 'tax_rule', 'cross_workspace_reference');
+                } elseif (!isset($taxRules[$target])) {
+                    $ok = false;
+                    $d('unresolved_reference', 'tax_rule', 'target_unavailable_or_withheld');
+                } elseif (in_array($target, $ruleIds, true)) {
+                    $ok = false;
+                    $d('ambiguous_reference', 'tax_rule', 'duplicate_tax_rule_reference');
+                } else {
+                    $ruleIds[] = $target;
+                }
             } elseif (!($ref['type'] === 'parent' && $ref['role'] === 'bill')) {
                 $d('reference_not_carried', (string)$ref['role'], null);
             }
         }
-        if (($o['tax_evidence'] ?? null) === 'rules') {
-            $ok = false;
-            $d('tax_rule_not_carried', 'tax_evidence', null);
-        } elseif (($o['tax_evidence'] ?? null) !== 'none') {
+        sort($ruleIds, SORT_STRING);
+        if ($evidence === 'rules') {
+            if ($ruleIds === [] && $ok) {
+                // Rules evidence without any resolvable rule is never an inferred zero tax.
+                $ok = false;
+                $d('unqualified_field', 'tax_evidence', 'tax_rule_reference_required');
+            } elseif (count($ruleIds) > self::MAX_TAX_RULES_PER_LINE) {
+                $ok = false;
+                $d('incompatible_bill_layout', 'tax_rule', 'too_many_tax_rules');
+            }
+        } elseif ($evidence !== 'none') {
             // Absent or unrecognized tax evidence is never an inferred zero tax.
             $ok = false;
             $d('unqualified_field', 'tax_evidence', 'explicit_tax_evidence_required');
@@ -944,7 +1095,84 @@ final class NeutralBundleImportService {
         }
         return ['sourceId' => (string)$line['id'], 'description' => $description,
             'quantity' => $quantity, 'unitPriceMinor' => $unit,
-            'discountMinor' => $money['discount'], 'taxRuleSourceIds' => []];
+            'discountMinor' => $money['discount'], 'taxRuleSourceIds' => $ruleIds];
+    }
+
+    /**
+     * Neutral tax rule to the normalized taxRules row. Every value must be explicit:
+     * rate, kind, inclusion, validity start and source reference are never inferred,
+     * defaulted or rounded; a withholding rule can never be inclusive.
+     *
+     * @param array<string,mixed> $r
+     * @return array<string,mixed>|null
+     */
+    private static function taxRule(array $r, callable $d): ?array {
+        $o = self::observed($r);
+        $ok = true;
+        $bad = static function (string $field, ?string $detail = null) use (&$ok, $d): void {
+            $ok = false;
+            $d('unqualified_field', $field, $detail);
+        };
+        $code = self::text($o['code'] ?? null, 40);
+        $code = $code === null ? null : strtoupper($code);
+        if ($code === null || preg_match('/^[A-Z0-9_.-]{2,40}$/D', $code) !== 1) {
+            $bad('code');
+        }
+        $label = self::text($o['label'] ?? null, 150);
+        if ($label === null) {
+            $bad('label');
+        }
+        $country = self::text($o['country'] ?? null, 2);
+        $country = $country === null ? null : strtoupper($country);
+        if ($country === null || preg_match('/^[A-Z]{2}$/D', $country) !== 1) {
+            $bad('country');
+        }
+        $region = null;
+        if (array_key_exists('region', $o) && $o['region'] !== null) {
+            $region = self::text($o['region'], 32);
+            $region = $region === null ? null : strtoupper($region);
+            if ($region === null || preg_match('/^[A-Z0-9-]{1,32}$/D', $region) !== 1) {
+                $bad('region');
+                $region = null;
+            }
+        }
+        $kind = $o['kind'] ?? $o['tax_kind'] ?? null;
+        if (!is_string($kind) || !in_array($kind, self::TAX_KINDS, true)) {
+            $bad('kind');
+        }
+        $rate = $o['rate_bps'] ?? null;
+        if (!is_int($rate) || $rate < 0 || $rate > 100000) {
+            $bad('rate_bps', 'explicit_rate_required');
+        }
+        if (!is_bool($o['inclusive'] ?? null)) {
+            $bad('inclusive', 'explicit_status_required');
+        } elseif ($kind === 'withholding' && $o['inclusive'] === true) {
+            $bad('inclusive', 'withholding_cannot_be_inclusive');
+        }
+        $from = self::day($o['valid_from'] ?? null);
+        if ($from === null) {
+            $bad('valid_from');
+        }
+        $through = null;
+        if (array_key_exists('valid_through', $o) && $o['valid_through'] !== null) {
+            $through = self::day($o['valid_through']);
+            if ($through === null || ($from !== null && $through < $from)) {
+                $bad('valid_through');
+                $through = null;
+            }
+        }
+        $sourceRef = self::text($o['source_ref'] ?? null, 255);
+        if ($sourceRef === null) {
+            $bad('source_ref');
+        }
+        if (!$ok || $code === null || $label === null || $country === null || $from === null
+            || $sourceRef === null || !is_int($rate) || !is_string($kind)) {
+            return null;
+        }
+        return ['sourceId' => (string)$r['id'], 'code' => $code, 'label' => $label,
+            'country' => $country, 'region' => $region, 'kind' => $kind, 'rateBps' => $rate,
+            'inclusive' => $o['inclusive'], 'validFrom' => $from, 'validThrough' => $through,
+            'sourceRef' => $sourceRef];
     }
 
     /**
@@ -1290,13 +1518,13 @@ final class NeutralBundleImportService {
                 $d('unmapped_field', (string)$name, 'unmapped');
             }
         }
-        if (in_array($resource, ['contacts', 'categories'], true)) {
+        if (in_array($resource, ['contacts', 'categories', 'tax_rules'], true)) {
             // No money role is mapped for these resources; money() is not called.
             foreach ($record['money'] ?? [] as $m) {
                 $d('unmapped_money', (string)($m['role'] ?? ''), null);
             }
         }
-        if (in_array($resource, ['accounts', 'contacts', 'items'], true)) {
+        if (in_array($resource, ['accounts', 'contacts', 'items', 'tax_rules'], true)) {
             foreach ($record['references'] as $ref) {
                 $d('reference_not_carried', (string)$ref['role'], null);
             }
@@ -1358,10 +1586,14 @@ final class NeutralBundleImportService {
         $skeleton = ['format' => self::NORMALIZED,
             'source' => ['system' => $system, 'companyId' => $workspaceId]];
         foreach (array_keys(self::SECTIONS) as $section) {
+            // An untaxed bundle never emits taxRules: keep the legacy byte budget.
+            if ($section === 'taxRules' && $rows['taxRules'] === []) {
+                continue;
+            }
             $skeleton[$section] = [];
         }
         $base = strlen(self::encode($skeleton));
-        foreach (['accounts', 'contacts', 'items', 'bills'] as $section) {
+        foreach (['accounts', 'contacts', 'items', 'taxRules', 'bills'] as $section) {
             usort($rows[$section], static fn(array $a, array $b): int => strcmp($a['sourceId'], $b['sourceId']));
         }
         $batches = [];

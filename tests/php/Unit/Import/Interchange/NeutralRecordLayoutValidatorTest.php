@@ -219,6 +219,15 @@ final class NeutralRecordLayoutValidatorTest extends TestCase {
         self::assertContains('currency_inconsistent', self::item(self::go($r), 'A/bills/bill-1')['reasons']);
     }
 
+    public function testInclusiveWithholdingTaxRuleIsUnqualified(): void {
+        $r = self::resources();
+        $r['A']['tax_rules'][0]['fields']->tax_kind = 'withholding';
+        $r['A']['tax_rules'][0]['fields']->inclusive = true;
+        self::assertSame(['field_invalid:inclusive'], self::item(self::go($r), 'A/tax_rules/iss')['reasons']);
+        $r['A']['tax_rules'][0]['fields']->inclusive = false;
+        self::assertTrue(self::item(self::go($r), 'A/tax_rules/iss')['qualified']);
+    }
+
     public function testLegacyUnsupportedAndUnknownLayoutsAreTransportOnly(): void {
         $r = self::resources();
         unset($r['A']['contacts'][0]['fields']->layout);

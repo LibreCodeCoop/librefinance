@@ -168,6 +168,10 @@ final class NeutralRecordLayoutValidator {
             && $values['valid_through'] < $values['valid_from']) {
             $reasons[] = 'field_invalid:valid_through';
         }
+        // A withholding is deducted from the base; it can never be tax-inclusive (TaxCalculator).
+        if (($values['tax_kind'] ?? null) === 'withholding' && ($values['inclusive'] ?? null) === true) {
+            $reasons[] = 'field_invalid:inclusive';
+        }
         // Money: exact minor units, one currency and scale per record.
         $rows = [];
         foreach ($record['money'] as $m) $rows[$m['role']] = $m;
