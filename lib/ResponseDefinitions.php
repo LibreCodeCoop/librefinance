@@ -454,8 +454,9 @@ namespace OCA\LibreFinance;
  * @psalm-type LibreFinanceAuditDrilldown = array{
  *     type: string,
  *     id: int,
- *     capability: string,
- * }
+  *     capability: string,
+  *     available?: bool,
+  * }
  *
  * @psalm-type LibreFinanceAuditEvidence = array{
  *     amounts: array<string, LibreFinanceNullableString>,

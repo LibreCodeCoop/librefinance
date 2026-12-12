@@ -203,8 +203,10 @@ const auditError = ref('')
 const auditJournal = ref(null)
 const auditJournalError = ref('')
 let auditGeneration = 0
+let auditJournalSeq = 0
 function resetAudit() {
   auditGeneration++
+  auditJournalSeq++
   auditData.value = null
   auditBusy.value = false
   auditError.value = ''
@@ -225,14 +227,15 @@ async function runAudit() {
 async function openAuditJournal(finding) {
   const spaceId = Number(activeId.value)
   const token = auditGeneration
+  const seq = ++auditJournalSeq
   auditJournal.value = null
   auditJournalError.value = ''
   try {
     // The existing ledger route re-checks reports.read and ledger.read for the caller.
     const journal = await financeApi('librefinance_reports', spaceId,
       '/general-ledger/journals/' + Number(finding.drilldown.id))
-    if (token === auditGeneration && spaceId === Number(activeId.value)) auditJournal.value = journal
-  } catch (e) { if (token === auditGeneration) auditJournalError.value = financeError(e) }
+    if (token === auditGeneration && seq === auditJournalSeq && spaceId === Number(activeId.value)) auditJournal.value = journal
+  } catch (e) { if (token === auditGeneration && seq === auditJournalSeq) auditJournalError.value = financeError(e) }
 }
 function exportAudit() {
   if (!auditData.value) return
@@ -602,8 +605,9 @@ onBeforeUnmount(() => { ++generation; resetAgeing(); resetAudit() })
                 <td>{{ finding.entity.type }} #{{ finding.entity.id }}</td>
                 <td><span v-for="(amount, name) in finding.evidence.amounts" :key="name" class="lf-audit-amount">{{ name }}: {{ amount ?? '—' }} </span>
                   <small v-for="record in finding.evidence.records" :key="record.type + record.id">{{ record.type }} #{{ record.id }} </small></td>
-                <td><NcButton v-if="finding.drilldown.type === 'journal'" variant="tertiary"
+                <td><NcButton v-if="finding.drilldown.type === 'journal' && finding.drilldown.available !== false" variant="tertiary"
                   @click="openAuditJournal(finding)">{{ t('librefinance', 'Open journal') }}</NcButton>
+                  <small v-else-if="finding.drilldown.available === false">{{ finding.drilldown.type }} #{{ finding.drilldown.id }} · {{ t('librefinance', 'Record not found') }}</small>
                   <small v-else>{{ finding.drilldown.type }} #{{ finding.drilldown.id }}</small></td>
               </tr></tbody>
             </table></div>
@@ -612,7 +616,7 @@ onBeforeUnmount(() => { ++generation; resetAgeing(); resetAudit() })
           <div v-if="auditJournal" class="lf-audit-journal" data-audit-journal>
             <h3>{{ t('librefinance', 'Journal #{id}', { id: auditJournal.id }, { escape: false, sanitize: false }) }}</h3>
             <p class="lf-muted"><time :datetime="auditJournal.date">{{ formatLedgerDate(auditJournal.date) }}</time> · {{ auditJournal.memo }}</p>
-            <ul><li v-for="(posting, index) in auditJournal.postings" :key="index">{{ posting.code }} · {{ posting.name }}: {{ posting.amountMinor }} {{ posting.currency }}</li></ul>
+            <ul><li v-for="(posting, index) in auditJournal.postings" :key="index">{{ posting.code }} · {{ posting.name }}: {{ ageingAmount(posting.amountMinor, posting.currency) }}</li></ul>
           </div>
         </section>
         <section v-else-if="currentKind === 'ageing'" class="lf-ageing-report" :aria-label="t('librefinance', 'Ageing of payables and receivables')">

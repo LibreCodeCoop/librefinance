@@ -76,6 +76,9 @@ final class AuditInconsistenciesService {
         'bank_transaction' => [self::BANKING, 'bank.read'],
     ];
 
+    /** Findings whose journal id is evidence of a missing row, so no journal can be opened. */
+    private const ORPHAN_JOURNAL_CODES = ['claim_journal_missing', 'posting_journal_missing'];
+
     private const SEVERITY = ['error' => 0, 'warning' => 1, 'info' => 2];
 
     public function __construct(private FinanceApi $finance, private IDBConnection $db,
@@ -90,7 +93,21 @@ final class AuditInconsistenciesService {
         if ($snapshot !== '' && preg_match('/^[0-9a-f]{64}$/D', $snapshot) !== 1) {
             throw new DomainException('invalid_cursor');
         }
-        return $this->budget->run($spaceId, fn(): array => $this->read($spaceId, $snapshot));
+        return self::wire($this->budget->run($spaceId, fn(): array => $this->read($spaceId, $snapshot)));
+    }
+
+    /**
+     * Output boundary: an empty amounts map must encode as a JSON object, not a list.
+     * @param array<string,mixed> $result
+     * @return array<string,mixed>
+     */
+    public static function wire(array $result): array {
+        foreach ($result['findings'] as $k => $finding) {
+            if ($finding['evidence']['amounts'] === []) {
+                $result['findings'][$k]['evidence']['amounts'] = new \stdClass();
+            }
+        }
+        return $result;
     }
 
     /** @return array<string,mixed> */
@@ -138,10 +155,10 @@ final class AuditInconsistenciesService {
         $overflow = [];
         $all = [
             'categories' => self::categories($facts, $scale),
-            'documents' => self::documents($facts, $scale, $overflow),
+            'documents' => self::documents($facts, $scale, $readable),
             'settlements' => self::settlements($facts, $scale, $overflow),
             'fiscal_periods' => self::fiscal($facts, $scale),
-            'bank_lines' => self::bank($facts, $scale),
+            'bank_lines' => self::bank($facts, $scale, $overflow),
         ];
         $checks = [];
         $findings = [];
@@ -164,6 +181,12 @@ final class AuditInconsistenciesService {
             }
             if ($reason === null) {
                 foreach (self::CHECK_SECTIONS[$check] as $section) {
+                    // Hidden domains must not influence a visible check or the fingerprint.
+                    if ($check === 'documents' && (
+                        ($section === 'obligations' && !($readable['obligation'] ?? false))
+                        || ($section === 'bankLines' && !($readable['bank_transaction'] ?? false)))) {
+                        continue;
+                    }
                     if (isset($unavailable[$section])) {
                         $reason = (string)$unavailable[$section];
                         break;
@@ -179,6 +202,10 @@ final class AuditInconsistenciesService {
                     static fn(array $r): bool => $readable[$r['type']] ?? false));
                 $finding['drilldown'] = ['type' => $finding['entity']['type'], 'id' => $finding['entity']['id'],
                     'capability' => self::READ[$finding['entity']['type']][1]];
+                if (in_array($finding['code'], self::ORPHAN_JOURNAL_CODES, true)) {
+                    // The journal row does not exist: keep the id as evidence, offer no drill-down.
+                    $finding['drilldown']['available'] = false;
+                }
                 $findings[] = $finding;
             }
         }
@@ -289,7 +316,7 @@ final class AuditInconsistenciesService {
     }
 
     /** @return list<array<string,mixed>> */
-    private static function documents(array $facts, ?int $scale, array &$overflow): array {
+    private static function documents(array $facts, ?int $scale, array $readable = []): array {
         $out = [];
         $lines = [];
         foreach ($facts['invoiceLines'] ?? [] as $l) {
@@ -301,7 +328,7 @@ final class AuditInconsistenciesService {
             $invoices[$id] = $i;
             $l = $lines[$id] ?? null;
             if ($l === null) {
-                if ($i['status'] !== 'draft') {
+                if ($i['status'] !== 'draft' && !isset(($facts['_unavailable'] ?? [])['invoiceLines'])) {
                     $out[] = self::finding('documents', 'document_lines_missing', 'warning', 'invoice', $id,
                         ['total' => $i['total_minor']], [], $scale);
                 }
@@ -361,12 +388,13 @@ final class AuditInconsistenciesService {
         foreach ($facts['bankLines'] ?? [] as $b) {
             $ids['bank'][(int)$b['id']] = true;
         }
-        $targets = [self::INVOICING => ['invoice', 'invoice', 'invoices'],
-            self::OBLIGATIONS => ['obligation', 'obligation', 'obligations'],
-            self::BANKING => ['bank', 'bank', 'bankLines']];
+        $targets = [self::INVOICING => ['invoice', 'invoice', 'invoices', 'invoice'],
+            self::OBLIGATIONS => ['obligation', 'obligation', 'obligations', 'obligation'],
+            self::BANKING => ['bank', 'bank', 'bankLines', 'bank_transaction']];
         foreach ($facts['claims'] ?? [] as $c) {
             $target = $targets[$c['module_id']] ?? null;
-            if ($target === null || isset(($facts['_unavailable'] ?? [])[$target[2]])) {
+            if ($target === null || isset(($facts['_unavailable'] ?? [])[$target[2]])
+                || !($readable[$target[3]] ?? false)) {
                 continue;
             }
             if (preg_match('/^' . $target[0] . ':([1-9][0-9]*)$/D', (string)$c['reference'], $m) !== 1
@@ -399,50 +427,87 @@ final class AuditInconsistenciesService {
     private static function settlements(array $facts, ?int $scale, array &$overflow): array {
         $out = [];
         $allocated = [];
+        $allocOverflow = [];
         foreach ($facts['allocations'] ?? [] as $a) {
-            $sum = self::add($allocated[(int)$a['invoice_id']] ?? 0, (int)$a['amount_minor']);
-            if ($sum === null) {
-                $overflow['settlements'] = true;
+            $iid = (int)$a['invoice_id'];
+            if (isset($allocOverflow[$iid])) {
                 continue;
             }
-            $allocated[(int)$a['invoice_id']] = $sum;
+            $sum = self::add($allocated[$iid] ?? 0, (int)$a['amount_minor']);
+            if ($sum === null) {
+                $overflow['settlements'] = true;
+                $allocOverflow[$iid] = true;
+                unset($allocated[$iid]);
+                continue;
+            }
+            $allocated[$iid] = $sum;
         }
+        $invoiceGap = [];
         foreach ($facts['invoices'] ?? [] as $i) {
             $id = (int)$i['id'];
             $paid = (int)$i['paid_minor'];
+            if (!isset($allocOverflow[$id])) {
+                $invoiceGap[$id] = $paid - ($allocated[$id] ?? 0);
+            }
             if ($paid > (int)$i['total_minor']) {
                 $out[] = self::finding('settlements', 'invoice_over_settled', 'error', 'invoice', $id,
                     ['paid' => $paid, 'total' => $i['total_minor']], [], $scale);
             }
-            if (!isset(($facts['_unavailable'] ?? [])['allocations']) && ($allocated[$id] ?? 0) !== $paid) {
+            if (!isset(($facts['_unavailable'] ?? [])['allocations']) && !isset($allocOverflow[$id])
+                && ($allocated[$id] ?? 0) !== $paid) {
                 $out[] = self::finding('settlements', 'invoice_paid_allocation_mismatch', 'error', 'invoice', $id,
                     ['paid' => $paid, 'allocated' => $allocated[$id] ?? 0], [], $scale);
             }
         }
         $settled = [];
         $withJournal = [];
+        $settleOverflow = [];
+        $invoiceBacked = [];
+        $linkedInvoices = [];
         foreach ($facts['settlements'] ?? [] as $s) {
             $oid = (int)$s['obligation_id'];
+            if ($s['journal_id'] !== null) {
+                $withJournal[] = $s;
+                if (preg_match('/^invoice:([1-9][0-9]*):journal:([1-9][0-9]*)$/D', (string)($s['operation_key'] ?? ''), $m) === 1
+                    && (int)$m[2] === (int)$s['journal_id']) {
+                    $invoiceBacked[(int)$s['id']] = (int)$m[1];
+                    $linkedInvoices[$oid][(int)$m[1]] = true;
+                }
+            }
+            if (isset($settleOverflow[$oid])) {
+                continue;
+            }
             $sum = self::add($settled[$oid] ?? 0, (int)$s['amount_minor']);
             if ($sum === null) {
                 $overflow['settlements'] = true;
+                $settleOverflow[$oid] = true;
+                unset($settled[$oid]);
                 continue;
             }
             $settled[$oid] = $sum;
-            if ($s['journal_id'] !== null) {
-                $withJournal[] = $s;
-            }
         }
         foreach ($facts['obligations'] ?? [] as $o) {
             $id = (int)$o['id'];
             $paid = (int)$o['paid_minor'];
             $amount = (int)$o['amount_minor'];
             $total = $settled[$id] ?? 0;
-            if ($paid > $amount || $total > $amount) {
+            $over = isset($settleOverflow[$id]);
+            if ($paid > $amount || (!$over && $total > $amount)) {
+                $amounts = ['amount' => $amount, 'paid' => $paid];
+                if (!$over) {
+                    $amounts['settled'] = $total;
+                }
                 $out[] = self::finding('settlements', 'obligation_over_settled', 'error', 'obligation', $id,
-                    ['amount' => $amount, 'paid' => $paid, 'settled' => $total], [], $scale);
-            } elseif (!isset(($facts['_unavailable'] ?? [])['settlements'])) {
-                if ($total > 0 && $total !== $paid) {
+                    $amounts, [], $scale);
+            } elseif (!$over && !isset(($facts['_unavailable'] ?? [])['settlements'])) {
+                // Historical paid evidence of imported invoices has no settlement row: the
+                // gap is accepted only when it equals the linked invoices' own unallocated paid.
+                $baseline = 0;
+                foreach (array_keys($linkedInvoices[$id] ?? []) as $linked) {
+                    $baseline += max(0, $invoiceGap[$linked] ?? 0);
+                }
+                $gap = $paid - $total;
+                if ($total > 0 && $total !== $paid && !($gap > 0 && $gap === $baseline)) {
                     $out[] = self::finding('settlements', 'obligation_paid_settlement_mismatch', 'error', 'obligation',
                         $id, ['paid' => $paid, 'settled' => $total], [], $scale);
                 } elseif ($total === 0 && $paid > 0) {
@@ -465,7 +530,9 @@ final class AuditInconsistenciesService {
         }
         foreach ($withJournal as $s) {
             if (!isset($missingJournal[(int)$s['id']]) && !isset(($facts['_unavailable'] ?? [])['claims'])
-                && !isset($claims[(int)$s['journal_id'] . '|' . self::OBLIGATIONS . '|obligation:' . (int)$s['obligation_id']])) {
+                && !isset($claims[(int)$s['journal_id'] . '|' . self::OBLIGATIONS . '|obligation:' . (int)$s['obligation_id']])
+                && !(isset($invoiceBacked[(int)$s['id']])
+                    && isset($claims[(int)$s['journal_id'] . '|' . self::INVOICING . '|invoice:' . $invoiceBacked[(int)$s['id']]]))) {
                 $out[] = self::finding('settlements', 'settlement_claim_missing', 'error', 'obligation',
                     (int)$s['obligation_id'], ['settlement' => $s['amount_minor']],
                     [['journal', (int)$s['journal_id']]], $scale);
@@ -489,12 +556,16 @@ final class AuditInconsistenciesService {
         }
         usort($periods, static fn(array $a, array $b): int => [(string)$a['starts_on'], (int)$a['id']]
             <=> [(string)$b['starts_on'], (int)$b['id']]);
-        for ($i = 1; $i < count($periods); ++$i) {
-            for ($j = $i - 1; $j >= 0 && (string)$periods[$j]['ends_on'] >= (string)$periods[$i]['starts_on']; --$j) {
-                $out[] = self::finding('fiscal_periods', 'period_overlap', 'error', 'fiscal_period',
-                    (int)$periods[$i]['id'], [], [], $scale);
-                break;
+        $maxEnd = null;
+        foreach ($periods as $p) {
+            if ((string)$p['starts_on'] > (string)$p['ends_on']) {
+                continue; // invalid range is reported separately and cannot anchor an overlap
             }
+            if ($maxEnd !== null && $maxEnd >= (string)$p['starts_on']) {
+                $out[] = self::finding('fiscal_periods', 'period_overlap', 'error', 'fiscal_period',
+                    (int)$p['id'], [], [], $scale);
+            }
+            $maxEnd = $maxEnd === null || (string)$p['ends_on'] > $maxEnd ? (string)$p['ends_on'] : $maxEnd;
         }
         foreach ($facts['lateJournals'] ?? [] as $j) {
             $out[] = self::finding('fiscal_periods', 'journal_posted_into_closed_period', 'error', 'journal',
@@ -504,7 +575,7 @@ final class AuditInconsistenciesService {
     }
 
     /** @return list<array<string,mixed>> */
-    private static function bank(array $facts, ?int $scale): array {
+    private static function bank(array $facts, ?int $scale, array &$overflow): array {
         $out = [];
         $claims = [];
         foreach ($facts['claims'] ?? [] as $c) {
@@ -529,7 +600,15 @@ final class AuditInconsistenciesService {
                 $acc = (int)$t['bank_account_id'];
                 $unmatched[$acc]['count'] = ($unmatched[$acc]['count'] ?? 0) + 1;
                 $unmatched[$acc]['first'] = min($unmatched[$acc]['first'] ?? $id, $id);
-                $unmatched[$acc]['sum'] = self::add($unmatched[$acc]['sum'] ?? 0, (int)$t['amount_minor']);
+                if (!array_key_exists('sum', $unmatched[$acc])) {
+                    $unmatched[$acc]['sum'] = 0;
+                }
+                if ($unmatched[$acc]['sum'] !== null) {
+                    $unmatched[$acc]['sum'] = self::add($unmatched[$acc]['sum'], (int)$t['amount_minor']);
+                    if ($unmatched[$acc]['sum'] === null) {
+                        $overflow['bank_lines'] = true;
+                    }
+                }
             }
             if (!$matched) {
                 continue;
@@ -562,7 +641,8 @@ final class AuditInconsistenciesService {
         }
         foreach ($unmatched as $account => $u) {
             $out[] = self::finding('bank_lines', 'bank_lines_unmatched', 'info', 'bank_transaction', (int)$u['first'],
-                ['unmatchedSum' => $u['sum'], 'unmatchedCount' => null], [], $scale);
+                $u['sum'] === null ? ['unmatchedCount' => null] : ['unmatchedSum' => $u['sum'], 'unmatchedCount' => null],
+                [], $scale);
             $last = array_key_last($out);
             $out[$last]['evidence']['amounts']['unmatchedCount'] = (string)$u['count'];
             $out[$last]['evidence']['amounts']['bankAccountId'] = (string)$account;
@@ -677,7 +757,7 @@ final class AuditInconsistenciesService {
         $this->load('obligations', $q, $facts, $un);
 
         $q = $b();
-        $q->select('id', 'obligation_id', 'amount_minor', 'journal_id')->from('lfob_settlements')
+        $q->select('id', 'obligation_id', 'amount_minor', 'journal_id', 'operation_key')->from('lfob_settlements')
             ->where($this->sp($q, 'space_id', $spaceId))->orderBy('id');
         $this->load('settlements', $q, $facts, $un);
 

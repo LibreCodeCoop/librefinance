@@ -1126,6 +1126,9 @@
                     },
                     "capability": {
                         "type": "string"
+                    },
+                    "available": {
+                        "type": "boolean"
                     }
                 }
             },

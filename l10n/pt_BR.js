@@ -2109,6 +2109,7 @@ OC.L10N.register(
     "Evidence" : "Evidência",
     "Drill-down" : "Detalhamento",
     "Open journal" : "Abrir lançamento",
+    "Record not found" : "Registro não encontrado",
     "Journal #{id}" : "Lançamento #{id}",
     "Cancelled; the cancellation has no effective date, so the balance at the cutoff cannot be proven." : "Cancelado; o cancelamento não tem data de efeito, então o saldo na data de corte não pode ser comprovado.",
     "The dated settlements do not add up to the recorded payments, so the balance at the cutoff cannot be proven." : "As baixas datadas não somam os pagamentos registrados, então o saldo na data de corte não pode ser comprovado.",

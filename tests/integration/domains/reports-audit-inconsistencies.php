@@ -43,8 +43,30 @@ $shape = static function(array $v) use ($unsupported): bool {
         && array_keys($v['summary']) === ['error', 'warning', 'info'];
 };
 $empty = $t->checkModule('audit lists every check and marks unsupported evidence explicitly', $a, $app, 'GET', $path, null, 200, $shape);
+// Read-only proof: a digest of every financial and audit table of the space (lf_ledger_budget is
+// the read-budget bookkeeping and is intentionally excluded) must not move across audit reads.
+$auditDb = \OC::$server->get(\OCP\IDBConnection::class);
+$stateTables = ['lf_audit', 'lf_journals', 'lf_postings', 'lf_journal_claims', 'lf_categories', 'lf_accounts',
+    'lf_fiscal_periods', 'lfi_invoices', 'lfi_invoice_lines', 'lfi_allocations', 'lfob_obligations',
+    'lfob_settlements', 'lfb_transactions'];
+$stateDigest = static function (int $spaceId) use ($auditDb, $stateTables): array {
+    $digest = [];
+    foreach ($stateTables as $table) {
+        $q = $auditDb->getQueryBuilder();
+        $q->select('*')->from($table)
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+            ->orderBy('id', 'ASC');
+        $digest[$table] = hash('sha256', json_encode($q->executeQuery()->fetchAllAssociative(), JSON_THROW_ON_ERROR));
+    }
+    return $digest;
+};
+$stateBefore = $stateDigest((int)$space['id']);
 $t->checkModule('repeated audit reads are identical and write nothing', $a, $app, 'GET', $path, null, 200,
     static fn(array $v): bool => $v === $empty);
+$t->checkModule('a snapshot read is identical too', $a, $app, 'GET', $path . '?snapshot=' . $empty['fingerprint'], null, 200,
+    static fn(array $v): bool => $v === $empty);
+$t->check('audit reads left every financial and audit table untouched', $a, 'GET', $base . '/accounts', null, 200,
+    static fn(array $v): bool => $stateDigest((int)$space['id']) === $stateBefore);
 $t->checkModule('the current fingerprint is accepted as a snapshot', $a, $app, 'GET',
     $path . '?snapshot=' . $empty['fingerprint'], null, 200,
     static fn(array $v): bool => $v['fingerprint'] === $empty['fingerprint']);

@@ -113,6 +113,9 @@ export function auditInconsistenciesCsv(result) {
   for (const c of result.checks) {
     rows.push(['check', c.check, c.status, c.reason, '', '', '', '', '', '', result.fingerprint].map(csvCell).join(','));
   }
+  rows.push(['meta', '', result.findingsTruncated === true ? 'truncated' : 'complete', '', 'findings_truncated',
+    '', '', '', 'findingsTruncated=' + (result.findingsTruncated === true ? 'true' : 'false'), '',
+    result.fingerprint].map(csvCell).join(','));
   for (const f of result.findings) {
     const amounts = Object.keys(f.evidence.amounts).sort()
       .map((name) => name + '=' + (f.evidence.amounts[name] ?? '')).join(';');

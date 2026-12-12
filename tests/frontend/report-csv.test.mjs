@@ -147,14 +147,23 @@ test('audit CSV keeps unsupported and unverified checks visible and amounts exac
   assert.equal(lines[1], 'check,categories,checked,,,,,,,,' + 'a'.repeat(64));
   assert.equal(lines[2], 'check,member_capital,unsupported,no_member_capital_source,,,,,,,' + 'a'.repeat(64));
   assert.equal(lines[3], 'check,bank_lines,unverified,permission_restricted,,,,,,,' + 'a'.repeat(64));
-  assert.equal(lines[4], 'finding,settlements,,,invoice_over_settled,error,invoice,7,other=;paid=12.50;total=10.00,journal:3,' + 'a'.repeat(64));
-  assert.equal(lines[5], '');
+  assert.equal(lines[4], 'meta,,complete,,findings_truncated,,,,findingsTruncated=false,,' + 'a'.repeat(64));
+  assert.equal(lines[5], 'finding,settlements,,,invoice_over_settled,error,invoice,7,other=;paid=12.50;total=10.00,journal:3,' + 'a'.repeat(64));
+  assert.equal(lines[6], '');
+});
+
+test('audit CSV carries the findings truncation flag', () => {
+  const lines = auditInconsistenciesCsv({ ...auditResult, findingsTruncated: true }).split('\r\n');
+  assert.equal(lines[4], 'meta,,truncated,,findings_truncated,,,,findingsTruncated=true,,' + 'a'.repeat(64));
+  const complete = auditInconsistenciesCsv({ ...auditResult, findingsTruncated: false }).split('\r\n');
+  assert.ok(complete[4].includes('complete'));
+  assert.ok(!complete.some((l) => l.includes('findingsTruncated=true') || l.startsWith('meta,,truncated')));
 });
 
 test('audit CSV neutralizes formulas, quotes separators and rejects malformed input', () => {
   const hostile = structuredClone(auditResult);
   hostile.findings[0].code = '=cmd|"x",y';
-  const line = auditInconsistenciesCsv(hostile).split('\r\n')[4];
+  const line = auditInconsistenciesCsv(hostile).split('\r\n')[5];
   assert.ok(line.startsWith('finding,settlements,,,"\'=cmd|""x"",y",error'));
   assert.throws(() => auditInconsistenciesCsv(null), /Invalid audit result structure/);
   assert.throws(() => auditInconsistenciesCsv({ ...auditResult, findings: 'x' }), /Invalid audit result structure/);
@@ -162,5 +171,5 @@ test('audit CSV neutralizes formulas, quotes separators and rejects malformed in
 
 test('audit CSV of a clean report lists every check and no findings', () => {
   const csv = auditInconsistenciesCsv({ ...auditResult, findings: [] });
-  assert.equal(csv.split('\r\n').length, 5);
+  assert.equal(csv.split('\r\n').length, 6);
 });

@@ -146,4 +146,6 @@ test('audit of inconsistencies shows unsupported evidence, exports CSV and drill
   await expect(detail).toBeVisible()
   await expect(detail).toContainText('Synthetic audit journal')
   await expect(detail).toContainText('#' + journalId)
+  // 1000 minor units of a two-decimal currency are shown as 10.00, never as 1000.
+  await expect(detail).toContainText(/10[.,]00/)
 })
