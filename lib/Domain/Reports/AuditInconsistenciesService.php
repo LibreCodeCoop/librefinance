@@ -202,6 +202,16 @@ final class AuditInconsistenciesService {
                     }
                 }
             }
+            if ($reason === null && $check === 'documents') {
+                // A claim of an owner module without a known target mapping cannot be evaluated.
+                $mapped = [self::INVOICING, self::OBLIGATIONS, self::BANKING];
+                foreach ($facts['claims'] ?? [] as $claim) {
+                    if (!in_array($claim['module_id'] ?? '', $mapped, true)) {
+                        $reason = 'claim_owner_unsupported';
+                        break;
+                    }
+                }
+            }
             $checks[] = ['check' => $check, 'status' => $reason === null ? 'checked' : 'unverified', 'reason' => $reason];
             foreach ($all[$check] as $finding) {
                 if (!($readable[$finding['entity']['type']] ?? false)) {
@@ -425,8 +435,10 @@ final class AuditInconsistenciesService {
         }
         foreach ($facts['orphanClaims'] ?? [] as $c) {
             // A claim of a module the caller cannot read must not disclose its journal id.
+            // A journal that does not exist is owner independent: other module owners are still reported
+            // (the journal drill-down capability gates visibility in build()).
             $owner = $targets[$c['module_id'] ?? ''] ?? null;
-            if ($owner === null || !($readable[$owner[3]] ?? false)) {
+            if ($owner !== null && !($readable[$owner[3]] ?? false)) {
                 continue;
             }
             $out[] = self::finding('documents', 'claim_journal_missing', 'error', 'journal', (int)$c['journal_id'],

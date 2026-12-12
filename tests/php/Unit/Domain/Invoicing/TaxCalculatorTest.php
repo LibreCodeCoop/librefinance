@@ -353,4 +353,102 @@ final class TaxCalculatorTest extends TestCase {
             ],
         ];
     }
+
+    /** Hand-calculated stored line: gross 10000 - discount 1000 = base 9000, VAT 1800, withholding 450. */
+    private static function storedLine(array $override = []): array {
+        return array_replace([
+            'quantity' => 1, 'unit_price_minor' => 10000, 'base_minor' => 9000, 'tax_minor' => 1800,
+            'withheld_minor' => 450, 'total_minor' => 10350, 'tax_snapshot' => [
+                'contractVersion' => TaxCalculator::CONTRACT_VERSION, 'grossMinor' => 10000, 'discountMinor' => 1000,
+                'components' => [
+                    ['kind' => 'vat', 'code' => 'VAT', 'ruleId' => 1, 'rateBps' => 2000, 'inclusive' => false,
+                        'taxableBaseMinor' => 9000, 'amountMinor' => 1800],
+                    ['kind' => 'withholding', 'code' => 'WHT', 'ruleId' => 2, 'rateBps' => 500, 'inclusive' => false,
+                        'taxableBaseMinor' => 9000, 'amountMinor' => 450],
+                ]],
+        ], $override);
+    }
+
+    public function testReconcileLineNormalizesTheStoredVersionedSnapshot(): void {
+        $result = TaxCalculator::reconcileLine(self::storedLine());
+        $this->assertSame(1000, $result['discountMinor']);
+        $this->assertSame(['vat', 'withholding'], array_column($result['components'], 'kind'));
+        $this->assertSame([1800, 450], array_column($result['components'], 'amountMinor'));
+        // The stored snapshot may arrive as the JSON text of the database column.
+        $json = self::storedLine();
+        $json['tax_snapshot'] = json_encode($json['tax_snapshot'], JSON_THROW_ON_ERROR);
+        $this->assertSame($result, TaxCalculator::reconcileLine($json));
+    }
+
+    public function testReconcileLineAcceptsLegacyUntaxedAndSingleRuleLines(): void {
+        $untaxed = ['quantity' => 2, 'unit_price_minor' => 500, 'base_minor' => 1000, 'tax_minor' => 0,
+            'withheld_minor' => 0, 'total_minor' => 1000, 'tax_snapshot' => null];
+        $this->assertSame(['discountMinor' => 0, 'components' => []], TaxCalculator::reconcileLine($untaxed));
+        $legacy = ['quantity' => 1, 'unit_price_minor' => 10000, 'base_minor' => 10000, 'tax_minor' => 2000,
+            'withheld_minor' => 0, 'total_minor' => 12000,
+            'tax_snapshot' => ['id' => 7, 'code' => 'VAT', 'kind' => 'vat', 'rate_bps' => 2000, 'inclusive' => false]];
+        $result = TaxCalculator::reconcileLine($legacy);
+        $this->assertSame(0, $result['discountMinor']);
+        $this->assertSame([['kind' => 'vat', 'code' => 'VAT', 'ruleId' => 7, 'rateBps' => 2000,
+            'inclusive' => false, 'taxableBaseMinor' => 10000, 'amountMinor' => 2000]], $result['components']);
+    }
+
+    #[DataProvider('inconsistentStoredLines')]
+    public function testReconcileLineOmitsIncompleteOrInconsistentEvidence(array $override): void {
+        $this->assertNull(TaxCalculator::reconcileLine(self::storedLine($override)));
+    }
+
+    public static function inconsistentStoredLines(): array {
+        $snapshot = self::storedLine()['tax_snapshot'];
+        $component = static function (int $index, array $change) use ($snapshot): array {
+            $snapshot['components'][$index] = array_replace($snapshot['components'][$index], $change);
+            return ['tax_snapshot' => $snapshot];
+        };
+        return [
+            'total does not add up' => [['total_minor' => 10351]],
+            'tax differs from components' => [['tax_minor' => 1801, 'total_minor' => 10351]],
+            'component amount tampered' => [$component(0, ['amountMinor' => 1799])],
+            'unknown component kind' => [$component(0, ['kind' => 'magic'])],
+            'discount differs from gross minus base' => [['tax_snapshot' => array_replace($snapshot, ['discountMinor' => 900])]],
+            'gross does not match quantity times unit' => [['quantity' => 2]],
+            'missing amount field' => [['base_minor' => null]],
+            'snapshot is not an object' => [['tax_snapshot' => 'not-json']],
+            'untaxed line with tax' => [['tax_snapshot' => null]],
+            'component taxable base differs from line base' => [$component(0, ['taxableBaseMinor' => 1])],
+            'withholding component taxable base differs' => [$component(1, ['taxableBaseMinor' => 8999])],
+            'negative stored rate' => [$component(0, ['rateBps' => -1])],
+            'rate above the writer maximum' => [$component(0, ['rateBps' => 100001])],
+            'inclusive withholding component' => [$component(1, ['inclusive' => true])],
+            // Legacy withholding snapshot: every other check passes, only total >= 0 rejects it.
+            'negative stored total' => [['quantity' => 1, 'unit_price_minor' => 100, 'base_minor' => 100,
+                'tax_minor' => 0, 'withheld_minor' => 110, 'total_minor' => -10,
+                'tax_snapshot' => ['id' => 3, 'code' => 'WHT', 'kind' => 'withholding', 'rate_bps' => 1000,
+                    'inclusive' => false]]],
+        ];
+    }
+
+    public function testReconcileLineAcceptsSameShapeWithNonNegativeTotal(): void {
+        $result = TaxCalculator::reconcileLine(['quantity' => 1, 'unit_price_minor' => 200, 'base_minor' => 200,
+            'tax_minor' => 0, 'withheld_minor' => 110, 'total_minor' => 90,
+            'tax_snapshot' => ['id' => 3, 'code' => 'WHT', 'kind' => 'withholding', 'rate_bps' => 1000,
+                'inclusive' => false]]);
+        $this->assertSame(110, $result['components'][0]['amountMinor']);
+    }
+
+    public function testReconcileLineAcceptsComponentBaseEqualToLineBase(): void {
+        $result = TaxCalculator::reconcileLine(self::storedLine());
+        $this->assertSame([9000, 9000], array_column($result['components'], 'taxableBaseMinor'));
+    }
+
+    public function testReconcileLineRejectsInclusiveLegacyWithholding(): void {
+        $line = static fn (bool $inclusive): array => ['quantity' => 1, 'unit_price_minor' => 100,
+            'base_minor' => 100, 'tax_minor' => 0, 'withheld_minor' => 10, 'total_minor' => 90,
+            'tax_snapshot' => ['id' => 3, 'code' => 'WHT', 'kind' => 'withholding', 'rate_bps' => 1000,
+                'inclusive' => $inclusive]];
+        $this->assertNull(TaxCalculator::reconcileLine($line(true)));
+        $result = TaxCalculator::reconcileLine($line(false));
+        $this->assertCount(1, $result['components']);
+        $this->assertFalse($result['components'][0]['inclusive']);
+        $this->assertSame(10, $result['components'][0]['amountMinor']);
+    }
 }

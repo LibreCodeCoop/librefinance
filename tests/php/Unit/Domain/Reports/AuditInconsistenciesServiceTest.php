@@ -612,6 +612,26 @@ final class AuditInconsistenciesServiceTest extends TestCase {
         self::assertStringNotContainsString('41', json_encode(self::build($facts, $hidden)['findings']));
     }
 
+    public function testOrphanClaimOfUnmappedOwnerIsReportedAndNeverClean(): void {
+        // Positive: an orphan claim of a module outside invoicing, obligations and banking is not skipped.
+        $orphan = self::build(['orphanClaims' => [['journal_id' => 77, 'module_id' => 'librefinance_reports']]]);
+        self::assertContains('claim_journal_missing', self::codes($orphan, 'documents'));
+        // Without the journal capability the id stays redacted.
+        $noJournal = self::build(['orphanClaims' => [['journal_id' => 77, 'module_id' => 'librefinance_reports']]],
+            array_merge(self::READ_ALL, ['journal' => false]));
+        self::assertNotContains('claim_journal_missing', self::codes($noJournal, 'documents'));
+        self::assertStringNotContainsString('77', json_encode($noJournal['findings']));
+        // A claim whose owner has no target mapping cannot be verified: unverified, never checked.
+        $claimed = self::build(['claims' => [['journal_id' => 5, 'module_id' => 'librefinance_reports', 'reference' => 'x:1']]]);
+        $entry = self::entry($claimed, 'documents');
+        self::assertSame('unverified', $entry['status']);
+        self::assertSame('claim_owner_unsupported', $entry['reason']);
+        // Negative control: no claims at all stays checked with no finding.
+        $clean = self::build([]);
+        self::assertSame('checked', self::entry($clean, 'documents')['status']);
+        self::assertSame([], self::codes($clean, 'documents'));
+    }
+
     public function testHiddenOriginDoesNotChangeObligationOutputWhenInvoicesAreUnreadable(): void {
         $facts = static fn(array $origins): array => [
             'obligations' => [['id' => 5, 'amount_minor' => 1000, 'paid_minor' => 500]],

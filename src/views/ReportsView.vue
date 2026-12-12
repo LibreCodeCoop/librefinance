@@ -19,8 +19,10 @@ import LfDateField from '../components/LfDateField.vue'
 import LfSelect from '../components/LfSelect.vue'
 import GeneralLedgerReport from '../components/GeneralLedgerReport.vue'
 import { formatLedgerDate } from '../date.js'
-import { auditInconsistenciesCsv, cashFlowCsv } from '../reportCsv.js'
-import { ageingDetail, ageingExportPage, ageingSummary, auditInconsistencies, financeApi, financeError } from '../services/api.js'
+import { formatGeneralLedgerAmount, retryLedgerExportPage } from '../generalLedger.js'
+import { auditInconsistenciesCsv, cashFlowCsv, financialSummaryCsv } from '../reportCsv.js'
+import { ageingDetail, ageingExportPage, ageingSummary, auditInconsistencies, financeApi, financeError,
+  financialSummary, financialSummaryDetail, financialSummaryExportPage } from '../services/api.js'
 const w = inject('lfWorkspace')
 const { activeId, money, manager, contacts, contactNextAfterId, loadMoreCatalog } = w
 const today = new Date().toLocaleDateString('sv-SE')
@@ -32,10 +34,11 @@ const reportKinds = [
   { value: 'general_ledger', label: t('librefinance', 'General ledger'), help: t('librefinance', 'Posted movements and running balance by account'), icon: mdiTableLarge },
   { value: 'ageing', label: t('librefinance', 'Ageing of payables and receivables'), help: t('librefinance', 'Outstanding balances by days past due at a cutoff date'), icon: mdiTableLarge },
   { value: 'member_equity', label: t('librefinance', 'Member capital and reserve'), help: t('librefinance', 'Capital and reserve by member and competence month from explicit attribution evidence'), icon: mdiTableLarge },
+  { value: 'financial_summary', label: t('librefinance', 'Income, expense and tax summaries'), help: t('librefinance', 'Summaries by basis, currency and category with drill-down and export'), icon: mdiChartLine },
   { value: 'audit', label: t('librefinance', 'Audit of inconsistencies'), help: t('librefinance', 'Read-only checks of categories, documents, settlements, fiscal periods and bank lines'), icon: mdiTableLarge },
 ]
 // Live, non-saveable views: they read their own endpoints with their own filters.
-const liveReportKinds = ['general_ledger', 'ageing', 'member_equity', 'audit']
+const liveReportKinds = ['general_ledger', 'ageing', 'member_equity', 'financial_summary', 'audit']
 const savedReportKinds = reportKinds.filter(item => !liveReportKinds.includes(item.value))
 
 // Ageing report: read-only management view; no collection, reminder or posting.
@@ -167,6 +170,145 @@ async function exportAgeing() {
 }
 watch([activeId, ageingAsOf, ageingDirection, ageingCurrency, ageingPartyId], resetAgeing, { flush: 'sync' })
 
+// Financial summaries: read-only; ledger and invoice sources are never added together.
+const summaryReportOptions = [
+  { value: 'income', label: t('librefinance', 'Income summary') },
+  { value: 'expense', label: t('librefinance', 'Expense summary') },
+  { value: 'income_expense', label: t('librefinance', 'Income and expense summary') },
+  { value: 'profit_loss', label: t('librefinance', 'Profit and loss') },
+  { value: 'tax', label: t('librefinance', 'Tax summary') },
+]
+const summaryBasisOptions = [
+  { value: 'accrual', label: t('librefinance', 'Accrual basis') },
+  { value: 'cash', label: t('librefinance', 'Cash basis') },
+]
+const summarySourceOptions = [
+  { value: 'ledger', label: t('librefinance', 'Posted ledger') },
+  { value: 'invoices', label: t('librefinance', 'Invoices and bills') },
+]
+const summaryLimitationLabels = {
+  ledger_source_has_no_discount_tax_or_withholding: t('librefinance', 'The ledger source carries no discount, tax or withholding detail.'),
+  cash_basis_is_journals_with_bank_posting: t('librefinance', 'Cash basis counts journals that move a bank account.'),
+  undated_historical_settlements_not_included: t('librefinance', 'Undated historical settlements are not included on cash basis.'),
+  partial_settlement_components_omitted: t('librefinance', 'Partially settled documents report only the exact cash settled; their components are omitted.'),
+  evidence_unavailable_values_omitted: t('librefinance', 'Some documents lack complete evidence; their values are omitted, never shown as zero.'),
+  cancelled_documents_excluded: t('librefinance', 'Cancelled documents are excluded.'),
+}
+const summaryReport = ref('income')
+const summaryBasis = ref('accrual')
+const summarySource = ref('ledger')
+const summaryCurrency = ref('')
+const summaryCategoryId = ref('')
+const summaryData = ref(null)
+const summaryRows = ref([])
+const summaryNext = ref(null)
+const summaryBusy = ref(false)
+const summaryExporting = ref(false)
+const summaryError = ref('')
+let summaryGeneration = 0
+let summaryApplied = null
+// Exact BigInt-safe formatting from the string, using each currency's own precision
+// from the response (works above 2^53 and for currencies other than the workspace's).
+function summaryAmount(minor, currency) {
+  if (minor === null || minor === undefined) return '—'
+  const precision = (summaryData.value?.currencies ?? []).find(entry => entry.currency === currency)?.currencyPrecision
+  try {
+    return formatGeneralLedgerAmount(String(minor), currency, precision)
+  } catch {
+    // Never print an approximated value: fall back to the exact digits.
+    return currency + ' ' + String(minor)
+  }
+}
+function summaryScope() {
+  const source = summaryReport.value === 'tax' ? 'invoices' : summarySource.value
+  // The category control exists only for ledger scopes; a hidden stale value must not be sent.
+  return { report: summaryReport.value, from: from.value, through: through.value, basis: summaryBasis.value,
+    source,
+    categoryId: source === 'ledger' ? Number(summaryCategoryId.value) || 0 : 0,
+    currency: summaryCurrency.value.trim().toUpperCase() }
+}
+function resetSummary() {
+  summaryGeneration++
+  summaryData.value = null
+  summaryRows.value = []
+  summaryNext.value = null
+  summaryBusy.value = false
+  summaryExporting.value = false
+  summaryError.value = ''
+  summaryApplied = null
+}
+async function applySummary() {
+  if (summaryBusy.value) return
+  resetSummary()
+  const categoryText = String(summaryCategoryId.value ?? '').trim()
+  const ledgerScope = summaryReport.value !== 'tax' && summarySource.value === 'ledger'
+  if (ledgerScope && categoryText !== '' && !/^[1-9][0-9]{0,14}$/.test(categoryText)) {
+    summaryError.value = t('librefinance', 'Enter a valid category number or leave it blank.')
+    return
+  }
+  const token = summaryGeneration
+  const spaceId = Number(activeId.value)
+  const scope = summaryScope()
+  summaryBusy.value = true
+  try {
+    // Sequential: concurrent reads of one workspace compete for the report budget.
+    const data = await financialSummary(spaceId, scope)
+    // A changed scope while the overview was pending must not spend another report slot.
+    if (token !== summaryGeneration) return
+    const page = await financialSummaryDetail(spaceId, scope, data.snapshot)
+    if (token !== summaryGeneration) return
+    summaryApplied = { spaceId, scope, snapshot: data.snapshot }
+    summaryData.value = data
+    summaryRows.value = page.rows
+    summaryNext.value = page.nextAfterId
+  } catch (e) { if (token === summaryGeneration) summaryError.value = financeError(e) }
+  finally { if (token === summaryGeneration) summaryBusy.value = false }
+}
+async function moreSummary() {
+  if (!summaryApplied || !summaryNext.value || summaryBusy.value || summaryApplied.spaceId !== Number(activeId.value)) return
+  const token = summaryGeneration
+  summaryBusy.value = true
+  summaryError.value = ''
+  try {
+    const page = await financialSummaryDetail(summaryApplied.spaceId, summaryApplied.scope, summaryApplied.snapshot, summaryNext.value)
+    if (token !== summaryGeneration) return
+    summaryRows.value = [...summaryRows.value, ...page.rows]
+    summaryNext.value = page.nextAfterId
+  } catch (e) { if (token === summaryGeneration) summaryError.value = financeError(e) }
+  finally { if (token === summaryGeneration) summaryBusy.value = false }
+}
+async function exportSummary() {
+  if (!summaryApplied || summaryBusy.value || summaryExporting.value || summaryApplied.spaceId !== Number(activeId.value)) return
+  const token = summaryGeneration
+  const { spaceId, scope, snapshot } = summaryApplied
+  summaryExporting.value = true
+  summaryError.value = ''
+  try {
+    const all = []
+    let next = 0
+    do {
+      // Same cursor and snapshot on a busy workspace; 409 and 403 are never retried.
+      const page = await retryLedgerExportPage(
+        () => financialSummaryExportPage(spaceId, scope, snapshot, next),
+        () => token === summaryGeneration)
+      if (!page || token !== summaryGeneration) return
+      all.push(...page.rows)
+      next = page.nextAfterId
+    } while (next !== null)
+    const blob = new Blob([financialSummaryCsv(all, scope)], { type: 'text/csv;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    try {
+      const anchor = document.createElement('a')
+      anchor.href = url
+      anchor.download = 'librefinance-' + scope.report + '-' + scope.from + '-' + scope.through + '.csv'
+      document.body.appendChild(anchor)
+      anchor.click()
+      anchor.remove()
+    } finally { URL.revokeObjectURL(url) }
+  } catch (e) { if (token === summaryGeneration) summaryError.value = financeError(e) }
+  finally { if (token === summaryGeneration) summaryExporting.value = false }
+}
+
 // Audit of inconsistencies: read-only; it never repairs, posts or hides a finding.
 const auditCheckLabels = {
   categories: t('librefinance', 'Categories'),
@@ -262,6 +404,8 @@ const selected = ref('profit_loss')
 const from = ref(startYear)
 const through = ref(today)
 const bankAccountId = ref(0)
+watch([activeId, summaryReport, summaryBasis, summarySource, summaryCurrency, summaryCategoryId, from, through],
+  resetSummary, { flush: 'sync' })
 const bankOptions = computed(() => [
   { value: 0, label: t('librefinance', 'All accounts') },
   ...w.accounts.value.filter(account => account.is_bank).map(account => ({
@@ -695,6 +839,68 @@ onBeforeUnmount(() => { ++generation; resetAgeing(); resetAudit() })
             </table></div>
             <NcEmptyContent v-else :name="t('librefinance', 'No obligations effective at this cutoff')" />
             <div v-if="ageingNext" class="lf-table-footer"><NcButton :disabled="ageingBusy" @click="moreAgeing">{{ t('librefinance', 'More titles') }}</NcButton></div>
+          </template>
+        </section>
+        <section v-else-if="currentKind === 'financial_summary'" class="lf-financial-summary" :aria-label="t('librefinance', 'Income, expense and tax summaries')">
+          <form class="lf-filter-row lf-report-period" @submit.prevent="applySummary">
+            <LfSelect id="lf-summary-report" v-model="summaryReport" :label="t('librefinance', 'Summary')" :options="summaryReportOptions" />
+            <LfDateField id="lf-summary-from" v-model="from" :label="t('librefinance', 'From')" />
+            <LfDateField id="lf-summary-through" v-model="through" :label="t('librefinance', 'Through')" />
+            <LfSelect id="lf-summary-basis" v-model="summaryBasis" :label="t('librefinance', 'Basis')" :options="summaryBasisOptions" />
+            <LfSelect v-if="summaryReport !== 'tax'" id="lf-summary-source" v-model="summarySource" :label="t('librefinance', 'Source')" :options="summarySourceOptions" />
+            <NcTextField id="lf-summary-currency" v-model="summaryCurrency" :label="t('librefinance', 'Currency (optional)')" maxlength="3" />
+            <NcTextField v-if="summaryReport !== 'tax' && summarySource === 'ledger'" id="lf-summary-category" v-model="summaryCategoryId" :label="t('librefinance', 'Category identifier (optional)')" />
+            <NcButton variant="secondary" type="submit" :disabled="summaryBusy">{{ t('librefinance', 'Apply period') }}</NcButton>
+          </form>
+          <NcNoteCard type="info">
+            <p>{{ t('librefinance', 'Amounts come from authoritative posted records in exact minor units. Ledger and invoice sources are never added together and currencies are never converted or mixed. A reversal carries the opposite sign.') }}</p>
+            <p>{{ t('librefinance', 'Where evidence is incomplete the value is omitted and flagged, never shown as zero. Equivalence with any other product is not claimed.') }}</p>
+          </NcNoteCard>
+          <NcNoteCard v-if="summaryError" type="error" role="alert">{{ summaryError }}</NcNoteCard>
+          <div v-if="summaryBusy && !summaryData" class="lf-loading" role="status"><NcLoadingIcon :size="30" /><p>{{ t('librefinance', 'Calculating report…') }}</p></div>
+          <template v-if="summaryData">
+            <NcNoteCard v-if="summaryData.limited" type="warning">
+              <p v-for="code in summaryData.limitations" :key="code">{{ summaryLimitationLabels[code] ?? code }}</p>
+            </NcNoteCard>
+            <NcEmptyContent v-if="!summaryData.currencies.length" :name="t('librefinance', 'No records in this period')" />
+            <div v-for="entry in summaryData.currencies" :key="entry.currency" class="lf-report-metrics" :data-currency="entry.currency">
+              <div><span>{{ t('librefinance', 'Currency') }}</span><strong>{{ entry.currency }}</strong></div>
+              <div v-if="entry.incomeMinor !== undefined"><span>{{ t('librefinance', 'Income') }}</span><strong>{{ summaryAmount(entry.incomeMinor, entry.currency) }}</strong></div>
+              <div v-if="entry.expenseMinor !== undefined"><span>{{ t('librefinance', 'Expenses') }}</span><strong>{{ summaryAmount(entry.expenseMinor, entry.currency) }}</strong></div>
+              <div v-if="entry.resultMinor !== undefined"><span>{{ t('librefinance', 'Result') }}</span><strong>{{ summaryAmount(entry.resultMinor, entry.currency) }}</strong></div>
+              <div v-if="entry.outputTaxMinor !== undefined"><span>{{ t('librefinance', 'Tax on sales') }}</span><strong>{{ summaryAmount(entry.outputTaxMinor, entry.currency) }}</strong></div>
+              <div v-if="entry.inputTaxMinor !== undefined"><span>{{ t('librefinance', 'Tax on purchases') }}</span><strong>{{ summaryAmount(entry.inputTaxMinor, entry.currency) }}</strong></div>
+              <div v-if="entry.netTaxMinor !== undefined"><span>{{ t('librefinance', 'Net tax') }}</span><strong>{{ summaryAmount(entry.netTaxMinor, entry.currency) }}</strong></div>
+              <div v-if="entry.withholdingOnSalesMinor !== undefined"><span>{{ t('librefinance', 'Withheld on sales') }}</span><strong>{{ summaryAmount(entry.withholdingOnSalesMinor, entry.currency) }}</strong></div>
+              <div v-if="entry.withholdingOnPurchasesMinor !== undefined"><span>{{ t('librefinance', 'Withheld on purchases') }}</span><strong>{{ summaryAmount(entry.withholdingOnPurchasesMinor, entry.currency) }}</strong></div>
+              <div v-if="entry.settledMinor !== undefined"><span>{{ t('librefinance', 'Settled in the period') }}</span><strong>{{ summaryAmount(entry.settledMinor, entry.currency) }}</strong></div>
+              <div v-if="entry.unavailableCount"><span>{{ t('librefinance', 'Evidence unavailable') }}</span><strong>{{ entry.unavailableCount }}</strong></div>
+              <div v-if="entry.partialCount"><span>{{ t('librefinance', 'Partially settled') }}</span><strong>{{ entry.partialCount }}</strong></div>
+            </div>
+            <div class="lf-report-actions">
+              <NcButton :disabled="summaryBusy || summaryExporting" @click="exportSummary">{{ t('librefinance', 'Export CSV') }}</NcButton>
+            </div>
+            <h3>{{ t('librefinance', 'Contributing records') }}</h3>
+            <div v-if="summaryRows.length" class="lf-table-scroll"><table class="lf-data-table">
+              <thead><tr>
+                <th>{{ t('librefinance', 'Date') }}</th>
+                <th>{{ t('librefinance', 'Reference') }}</th>
+                <th>{{ t('librefinance', 'Currency') }}</th>
+                <th class="lf-numeric">{{ t('librefinance', 'Amount') }}</th>
+                <th class="lf-numeric">{{ t('librefinance', 'Total') }}</th>
+                <th>{{ t('librefinance', 'Status') }}</th>
+              </tr></thead>
+              <tbody><tr v-for="row in summaryRows" :key="row.kind + row.id" :data-evidence="row.evidence">
+                <td><time :datetime="row.date">{{ formatLedgerDate(row.date) }}</time></td>
+                <td>{{ row.documentNumber ?? row.accountCode ?? row.id }}</td>
+                <td>{{ row.currency }}</td>
+                <td class="lf-numeric">{{ summaryAmount(row.amountMinor, row.currency) }}</td>
+                <td class="lf-numeric">{{ summaryAmount(row.totalMinor ?? row.settledMinor, row.currency) }}</td>
+                <td>{{ row.evidence }}<small v-if="row.unavailableReason"> {{ row.unavailableReason }}</small></td>
+              </tr></tbody>
+            </table></div>
+            <NcEmptyContent v-else :name="t('librefinance', 'No records in this period')" />
+            <div v-if="summaryNext" class="lf-table-footer"><NcButton :disabled="summaryBusy" @click="moreSummary">{{ t('librefinance', 'More records') }}</NcButton></div>
           </template>
         </section>
         <template v-else>
