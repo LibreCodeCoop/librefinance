@@ -514,6 +514,13 @@ const neutralBusy = ref(false)
 const effectsPlan = ref(null)
 const effectsConfirmed = ref(false)
 const effectsResult = ref(null)
+// Application-time unresolved records (missing destination targets) across every effect kind.
+const effectsUnresolved = computed(() => {
+  const result = effectsResult.value?.result
+  if (!result) return []
+  return ['movements', 'transfers', 'settlements', 'reconciliations'].flatMap(kind =>
+    (result[kind]?.unresolved || []).map(item => ({ kind, sourceId: item.sourceId, reason: item.reason })))
+})
 function clearEffects() {
   effectsPlan.value = null
   effectsConfirmed.value = false
@@ -1004,7 +1011,17 @@ function neutralStateLabel(state) {
           {{ t('librefinance', 'Financial effects applied: {created} movements and transfers created, {settled} settlements and {reconciled} reconciliations applied, {replayed} replayed.', {
             created: effectsResult.result.movements.created + effectsResult.result.transfers.created,
             settled: effectsResult.result.settlements.applied, reconciled: effectsResult.result.reconciliations.applied,
-            replayed: effectsResult.result.settlements.replayed + effectsResult.result.reconciliations.replayed }) }}
+            replayed: effectsResult.result.movements.skipped + effectsResult.result.transfers.skipped
+              + effectsResult.result.settlements.replayed + effectsResult.result.reconciliations.replayed }) }}
+        </NcNoteCard>
+        <NcNoteCard v-if="effectsResult && effectsUnresolved.length > 0" type="warning" role="status"
+          data-testid="lf-effects-unresolved">
+          {{ t('librefinance', 'Some effects stayed unresolved because their destination account, bill or bank entry is missing. Import or map the targets, then plan and apply again.') }}
+          <ul>
+            <li v-for="item in effectsUnresolved" :key="item.kind + ':' + item.sourceId">
+              {{ item.kind }} {{ item.sourceId }}: {{ item.reason }}
+            </li>
+          </ul>
         </NcNoteCard>
       </div>
     </section>

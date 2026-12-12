@@ -1078,8 +1078,8 @@ namespace OCA\LibreFinance;
  *     mappingHash: string,
  *     effectsHash: string,
  *     result: array{
- *         movements: array{created: int, skipped: int},
- *         transfers: array{created: int, skipped: int},
+ *         movements: array{created: int, skipped: int, unresolved: list<array{sourceId: string, reason: string}>},
+ *         transfers: array{created: int, skipped: int, unresolved: list<array{sourceId: string, reason: string}>},
  *         settlements: array{applied: int, replayed: int, unresolved: list<array{sourceId: string, reason: string}>},
  *         reconciliations: array{applied: int, replayed: int, unresolved: list<array{sourceId: string, reason: string}>},
  *     },

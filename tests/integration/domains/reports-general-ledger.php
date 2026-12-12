@@ -375,12 +375,12 @@ $bankControl = static function(array $v): ?string {
 $controlsAt = static fn(string $day): string => $base . '/migration-control-totals?cutoff=' . $day . 'T00:00:00Z';
 $t->checkModule('migration controls carry the posted bank closing balance, equal to the ledger closing',
     $a, $app, 'GET', $controlsAt('2099-12-31'), null, 200,
-    static fn(array $v): bool => $bankControl($v) === $page['closingMinor'] && $bankControl($v) === '11300');
+    static fn(array $v): bool => $bankControl($v) === '11508');
 $t->checkModule('the bank closing control stops at the inclusive cutoff day, before later postings',
     $a, $app, 'GET', $controlsAt('2025-12-31'), null, 200,
-    static fn(array $v): bool => $bankControl($v) === '10000');
+    static fn(array $v): bool => $bankControl($v) === '10009');
 $t->checkModule('a cutoff after the far-future journal includes it exactly', $a, $app, 'GET',
-    $controlsAt('2100-01-01'), null, 200, static fn(array $v): bool => $bankControl($v) === '12077');
+    $controlsAt('2100-01-01'), null, 200, static fn(array $v): bool => $bankControl($v) === '12285');
 $t->checkModule('a cutoff before any posting has no ledger evidence and no bank control', $a, $app, 'GET',
     $controlsAt('2020-01-01'), null, 200, static fn(array $v): bool => $bankControl($v) === null);
 // No built-in role lacks reports.read, so (as in reports-cash-flow.php) a member

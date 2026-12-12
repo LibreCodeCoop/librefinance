@@ -306,19 +306,19 @@ final class NeutralRecordLayoutValidator {
             if (count($keys) > 1) foreach ($keys as $k) $reject[$k][] = 'duplicate_posted_journal';
         }
         $payments = array_diff($by('payments'), array_keys($reject));
+        // Payments that survive the duplicate-journal check, indexed once.
+        $paymentSet = array_flip($payments);
         $perPayment = [];
-        $perDocument = [];
         $settlements = $by('settlements');
+        // Pass 1: only settlements whose payment, document and currency all qualify count
+        // against a document balance; each document subtotal is computed once.
+        $eligible = [];
+        $docSum = [];
         foreach ($settlements as $k) {
             $p = $target($k, 'payment');
             $d = $target($k, 'document');
             $perPayment[(string)$p][] = $k;
-            $perDocument[(string)$d][] = $k;
-        }
-        foreach ($settlements as $k) {
-            $p = $target($k, 'payment');
-            $d = $target($k, 'document');
-            if ($p === null || !in_array($p, $payments, true)) {
+            if ($p === null || !isset($paymentSet[$p])) {
                 $reject[$k][] = 'payment_unqualified';
                 continue;
             }
@@ -334,13 +334,17 @@ final class NeutralRecordLayoutValidator {
                 $reject[$k][] = 'currency_mismatch_document';
                 continue;
             }
+            $eligible[$k] = [$p, $d];
+            $docSum[$d] = ($docSum[$d] ?? 0) + (int)$amount['minor'];
+        }
+        foreach ($eligible as $k => [$p, $d]) {
+            $amount = $money($k, 'amount');
+            $total = $money($d, 'total');
             // The posted journal moves the payment amount; a settlement is that whole amount.
             if (!$same($amount, $money($p, 'amount'))) $reject[$k][] = 'settlement_payment_amount_conflict';
             if (count($perPayment[$p]) > 1) $reject[$k][] = 'payment_multiple_settlements';
-            $sum = 0;
-            foreach ($perDocument[$d] as $other) $sum += (int)$money($other, 'amount')['minor'];
             $paid = $money($d, 'paid');
-            if ($sum > (int)$total['minor'] - (int)($paid['minor'] ?? '0')) $reject[$k][] = 'document_overapplied';
+            if ($docSum[$d] > (int)$total['minor'] - (int)($paid['minor'] ?? '0')) $reject[$k][] = 'document_overapplied';
         }
         // Reconciliations: one per movement and per posted journal, evidenced by an equal amount.
         $perMovement = [];
@@ -363,7 +367,7 @@ final class NeutralRecordLayoutValidator {
             }
             $p = $target($k, 'payment');
             if ($p !== null) {
-                if (!isset($entries[$p]) || !$ok($p)
+                if (!isset($entries[$p]) || !isset($paymentSet[$p])
                     || $local[$p]['values']['posted_journal_id'] !== $local[$k]['values']['posted_journal_id']
                     || $target($p, 'account') !== $target($mv, 'account')) {
                     $reject[$k][] = 'payment_journal_conflict';

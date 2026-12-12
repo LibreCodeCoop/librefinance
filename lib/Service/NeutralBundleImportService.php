@@ -32,6 +32,10 @@ final class NeutralBundleImportService {
     private const MODULE = 'librefinance_import';
     private const NORMALIZED = 'librefinance.normalized.v1';
     private const MAX_RECORDS = 100;
+    // Native staging limits (MovementImportService / TransferImportService).
+    private const MOVEMENT_BATCH_RECORDS = 100;
+    private const TRANSFER_BATCH_RECORDS = 50;
+    private const IMPORT_MAX_BYTES = 131072;
     private const MAX_BYTES = 131072;
     private const MAX_SCALE = 8;
     /** Statuses the destination plan recognizes; any other value is withheld, never mapped. */
@@ -596,17 +600,39 @@ final class NeutralBundleImportService {
         $result = ['movements' => ['created' => 0, 'skipped' => 0], 'transfers' => ['created' => 0, 'skipped' => 0],
             'settlements' => ['applied' => 0, 'replayed' => 0, 'unresolved' => []],
             'reconciliations' => ['applied' => 0, 'replayed' => 0, 'unresolved' => []]];
-        foreach (array_chunk($fx['movements'], self::MAX_RECORDS) as $chunk) {
-            $json = self::encode(['format' => 'librefinance.transactions.v1', 'source' => $source,
-                'transactions' => $chunk]);
+        $result['movements']['unresolved'] = [];
+        $result['transfers']['unresolved'] = [];
+        // Rows whose destination account was never imported stay unresolved; they must not
+        // block their valid peers (the native services reject a whole not-ready batch).
+        $known = $this->movements()->targets($spaceId, $system, $company, 'account', array_merge(
+            array_column($fx['movements'], 'accountSourceId'),
+            array_column($fx['transfers'], 'fromAccountSourceId'),
+            array_column($fx['transfers'], 'toAccountSourceId')));
+        $movementRows = [];
+        foreach ($fx['movements'] as $row) {
+            if (!isset($known[$row['accountSourceId']])) {
+                $result['movements']['unresolved'][] = ['sourceId' => $row['sourceId'], 'reason' => 'target_missing'];
+                continue;
+            }
+            $movementRows[] = $row;
+        }
+        foreach ($this->effectBatches($movementRows, self::MOVEMENT_BATCH_RECORDS, 'librefinance.transactions.v1',
+            'transactions', $source) as $json) {
             $hash = (string)$this->movements()->preview($spaceId, $json)['previewHash'];
             $r = $this->movements()->apply($spaceId, $json, $hash, true);
             $result['movements']['created'] += (int)$r['created'];
             $result['movements']['skipped'] += (int)$r['skipped'];
         }
-        foreach (array_chunk($fx['transfers'], self::MAX_RECORDS) as $chunk) {
-            $json = self::encode(['format' => 'librefinance.transfers.v1', 'source' => $source,
-                'transfers' => $chunk]);
+        $transferRows = [];
+        foreach ($fx['transfers'] as $row) {
+            if (!isset($known[$row['fromAccountSourceId']]) || !isset($known[$row['toAccountSourceId']])) {
+                $result['transfers']['unresolved'][] = ['sourceId' => $row['sourceId'], 'reason' => 'target_missing'];
+                continue;
+            }
+            $transferRows[] = $row;
+        }
+        foreach ($this->effectBatches($transferRows, self::TRANSFER_BATCH_RECORDS, 'librefinance.transfers.v1',
+            'transfers', $source) as $json) {
             $hash = (string)$this->transfers()->preview($spaceId, $json)['previewHash'];
             $r = $this->transfers()->apply($spaceId, $json, $hash, true);
             $result['transfers']['created'] += (int)$r['created'];
@@ -644,6 +670,32 @@ final class NeutralBundleImportService {
         }
         return ['format' => self::EFFECTS_FORMAT, 'mappingHash' => $m['mappingHash'], 'effectsHash' => $effectsHash,
             'result' => $result, 'unresolved' => $fx['unresolved']];
+    }
+
+    /**
+     * Splits rows, in order, into encoded import documents that respect both the native
+     * record limit and the native encoded byte limit of the staging services.
+     *
+     * @param list<array<string,mixed>> $rows
+     * @param array<string,string> $source
+     * @return list<string>
+     */
+    private function effectBatches(array $rows, int $maxRecords, string $format, string $key, array $source): array {
+        $out = [];
+        $chunk = [];
+        foreach ($rows as $row) {
+            $candidate = array_merge($chunk, [$row]);
+            if ($chunk !== [] && (count($candidate) > $maxRecords
+                || strlen(self::encode(['format' => $format, 'source' => $source, $key => $candidate])) > self::IMPORT_MAX_BYTES)) {
+                $out[] = self::encode(['format' => $format, 'source' => $source, $key => $chunk]);
+                $candidate = [$row];
+            }
+            $chunk = $candidate;
+        }
+        if ($chunk !== []) {
+            $out[] = self::encode(['format' => $format, 'source' => $source, $key => $chunk]);
+        }
+        return $out;
     }
 
     /** @param array<string,mixed> $m */

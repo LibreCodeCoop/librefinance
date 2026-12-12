@@ -8819,7 +8819,8 @@
                                 "type": "object",
                                 "required": [
                                     "created",
-                                    "skipped"
+                                    "skipped",
+                                    "unresolved"
                                 ],
                                 "properties": {
                                     "created": {
@@ -8829,6 +8830,24 @@
                                     "skipped": {
                                         "type": "integer",
                                         "format": "int64"
+                                    },
+                                    "unresolved": {
+                                        "type": "array",
+                                        "items": {
+                                            "type": "object",
+                                            "required": [
+                                                "sourceId",
+                                                "reason"
+                                            ],
+                                            "properties": {
+                                                "sourceId": {
+                                                    "type": "string"
+                                                },
+                                                "reason": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             },
@@ -8836,7 +8855,8 @@
                                 "type": "object",
                                 "required": [
                                     "created",
-                                    "skipped"
+                                    "skipped",
+                                    "unresolved"
                                 ],
                                 "properties": {
                                     "created": {
@@ -8846,6 +8866,24 @@
                                     "skipped": {
                                         "type": "integer",
                                         "format": "int64"
+                                    },
+                                    "unresolved": {
+                                        "type": "array",
+                                        "items": {
+                                            "type": "object",
+                                            "required": [
+                                                "sourceId",
+                                                "reason"
+                                            ],
+                                            "properties": {
+                                                "sourceId": {
+                                                    "type": "string"
+                                                },
+                                                "reason": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             },

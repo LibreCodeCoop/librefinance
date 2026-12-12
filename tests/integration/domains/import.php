@@ -4210,7 +4210,8 @@ $nfBadPlan = $t->checkModule('the failing bundle plans one reconciliation', $a, 
 $nfJournalsBefore = $t->check('journals before the failing run', $a, 'GET', $nfBase . '/journals', null, 200);
 $t->checkModule('the run fails late on the missing posted journal and is refused', $a, $app, 'POST',
     $nfBase . '/neutral-import/effects-apply', $nfBadBind + ['effectsHash' => $nfBadPlan['effectsHash'],
-        'confirmed' => true], 422);
+        'confirmed' => true], 422,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'journal_posting_not_found');
 $nfGoodReview = $t->checkModule('the corrected bundle reviews cleanly', $a, $app, 'POST',
     $nfBase . '/neutral-import/review', $nfG['req'], 200, static fn(array $v): bool => $v['writes'] === false);
 $nfGoodBind = $nfG['req'] + ['mappingHash' => $nfGoodReview['mappingHash']];
