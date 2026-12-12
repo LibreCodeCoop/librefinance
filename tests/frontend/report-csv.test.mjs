@@ -3,7 +3,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cashFlowCsv } from '../../src/reportCsv.js';
+import { cashFlowCsv, memberEquityCsv, neutralizeCsvText } from '../../src/reportCsv.js';
 
 const validBaseResult = {
   currency: 'USD',
@@ -113,6 +113,46 @@ test('noninteger and mismatched totals', () => {
     ]
   };
   assert.throws(() => cashFlowCsv(resultNetMismatch), /Sum of monthly net must equal total net/);
+});
+
+const memberRow = {
+  year: 2026, month: 3, contactId: 7, contactName: 'Ana Silva', classification: 'reserve', origin: 'production',
+  postingId: 11, journalId: 5, date: '2026-03-31', memo: 'Retention', evidenceId: 'ev0001', equityMinor: '12345', counted: true,
+};
+
+test('member equity CSV keeps exact signed minor units and unavailable amounts empty', () => {
+  const csv = memberEquityCsv([
+    memberRow,
+    { ...memberRow, postingId: 12, classification: 'capital', equityMinor: '-500', counted: false },
+    { ...memberRow, postingId: 13, equityMinor: null, counted: false },
+    { ...memberRow, postingId: 14, equityMinor: '9007199254740993' },
+  ]);
+  const lines = csv.split('\r\n');
+  assert.equal(lines[0], 'year,month,contactId,contactName,classification,origin,postingId,journalId,date,memo,evidenceId,equityMinor,counted');
+  assert.equal(lines[1], '2026,3,7,Ana Silva,reserve,production,11,5,2026-03-31,Retention,ev0001,12345,true');
+  assert.equal(lines[2], '2026,3,7,Ana Silva,capital,production,12,5,2026-03-31,Retention,ev0001,-500,false');
+  assert.equal(lines[3], '2026,3,7,Ana Silva,reserve,production,13,5,2026-03-31,Retention,ev0001,,false');
+  assert.ok(lines[4].endsWith(',9007199254740993,true'));
+  assert.equal(lines[5], '');
+});
+
+test('member equity CSV neutralizes formula injection and quotes delimiters', () => {
+  for (const hostile of ['=1+1', '+SUM(A1)', '-2+3', '@cmd', '\t=1', ' =1']) {
+    assert.ok(neutralizeCsvText(hostile).startsWith("'"), hostile);
+  }
+  assert.equal(neutralizeCsvText('Normal'), 'Normal');
+  const csv = memberEquityCsv([{ ...memberRow, contactName: '=HYPERLINK("x")', memo: 'a,b\n"c"' }]);
+  assert.ok(csv.includes('"\'=HYPERLINK(""x"")"'));
+  assert.ok(csv.includes('"a,b\n""c"""'));
+});
+
+test('member equity CSV rejects malformed rows', () => {
+  assert.throws(() => memberEquityCsv({}), /Items must be an array/);
+  assert.throws(() => memberEquityCsv([{ ...memberRow, month: 13 }]), /Invalid member equity identifiers/);
+  assert.throws(() => memberEquityCsv([{ ...memberRow, classification: 'other' }]), /Invalid classification or origin/);
+  assert.throws(() => memberEquityCsv([{ ...memberRow, equityMinor: '1.5' }]), /Invalid exact minor units/);
+  assert.throws(() => memberEquityCsv([{ ...memberRow, equityMinor: 5 }]), /Invalid exact minor units/);
+  assert.throws(() => memberEquityCsv([{ ...memberRow, date: '2026-02-30' }]), /Invalid canonical date format/);
 });
 
 test('reject impossible and reversed reporting dates and out-of-period months', () => {

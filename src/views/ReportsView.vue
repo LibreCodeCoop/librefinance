@@ -31,8 +31,11 @@ const reportKinds = [
   { value: 'trial_balance', label: t('librefinance', 'Trial balance'), help: t('librefinance', 'Ledger balance by account and class'), icon: mdiTableLarge },
   { value: 'general_ledger', label: t('librefinance', 'General ledger'), help: t('librefinance', 'Posted movements and running balance by account'), icon: mdiTableLarge },
   { value: 'ageing', label: t('librefinance', 'Ageing of payables and receivables'), help: t('librefinance', 'Outstanding balances by days past due at a cutoff date'), icon: mdiTableLarge },
+  { value: 'member_equity', label: t('librefinance', 'Member capital and reserve'), help: t('librefinance', 'Capital and reserve by member and competence month from explicit attribution evidence'), icon: mdiTableLarge },
 ]
-const savedReportKinds = reportKinds.filter(item => !['general_ledger', 'ageing'].includes(item.value))
+// Live, non-saveable views: they read their own endpoints with their own filters.
+const liveReportKinds = ['general_ledger', 'ageing', 'member_equity']
+const savedReportKinds = reportKinds.filter(item => !liveReportKinds.includes(item.value))
 
 // Ageing report: read-only management view; no collection, reminder or posting.
 const ageingBucketLabels = {
@@ -262,7 +265,7 @@ async function execute() {
   const token = ++generation
   const query = { spaceId: Number(activeId.value), path: currentPath(), kind: currentKind.value }
   appliedQuery = null
-  if (query.kind === 'general_ledger' || query.kind === 'ageing') {
+  if (liveReportKinds.includes(query.kind)) {
     busy.value = false
     error.value = ''
     result.value = null
@@ -342,7 +345,7 @@ function selectReport(key) {
 }
 function beginCreate() {
   modalError.value = ''
-  draft.value = { id: 0, name: '', kind: ['general_ledger', 'ageing'].includes(currentKind.value) ? 'profit_loss' : currentKind.value, from: from.value,
+  draft.value = { id: 0, name: '', kind: liveReportKinds.includes(currentKind.value) ? 'profit_loss' : currentKind.value, from: from.value,
     through: through.value, columns: currentKind.value === 'trial_balance'
       ? [...defaultBalanceColumns] : [], accountClass: '' }
   editorOpen.value = true
@@ -424,7 +427,7 @@ onBeforeUnmount(() => { ++generation; resetAgeing() })
       </template>
     </LfPageHeader>
     <NcNoteCard v-if="error" type="error" role="alert">{{ error }}</NcNoteCard>
-    <NcButton v-if="error && !result && !busy && !['general_ledger', 'ageing'].includes(currentKind)"
+    <NcButton v-if="error && !result && !busy && !liveReportKinds.includes(currentKind)"
       variant="secondary" @click="execute">{{ t('librefinance', 'Try again') }}</NcButton>
     <NcNoteCard v-if="catalogError" type="error" role="alert">{{ catalogError }}</NcNoteCard>
     <NcButton v-if="catalogFailed" variant="secondary" :disabled="catalogBusy"
@@ -474,6 +477,7 @@ onBeforeUnmount(() => { ++generation; resetAgeing() })
           </div>
         </div>
         <GeneralLedgerReport v-if="currentKind === 'general_ledger'" />
+        <GeneralLedgerReport v-else-if="currentKind === 'member_equity'" view="member_equity" />
         <section v-else-if="currentKind === 'ageing'" class="lf-ageing-report" :aria-label="t('librefinance', 'Ageing of payables and receivables')">
           <form class="lf-filter-row lf-report-period" @submit.prevent="applyAgeing">
             <LfDateField id="lf-ageing-as-of" v-model="ageingAsOf" :label="t('librefinance', 'Cutoff date')" />

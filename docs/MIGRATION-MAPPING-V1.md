@@ -477,6 +477,17 @@ history stay unverified (the duplicate-unverified rule applies only to native
 unverified. The endpoint requires `reports.read` and `obligations.read`, is
 read-only and subject to the report budget and scan limit.
 
+Member capital and reserve (#403): the Akaunting reports `CapitalSocial` and
+`FrraAnnual` (LibreCodeCoop/akaunting-reports, AGPL-3.0-or-later) classify by
+description patterns, category and item-name prefixes. LibreFinance does not
+migrate those heuristics: historical equity postings arrive **unattributed** and
+the member equity report lists them as unresolved. Only explicit attribution
+evidence (member contact, competence year/month, capital or reserve, production or
+annual origin and a source evidence reference) is counted; the upgrade never
+infers it. Equivalence with the references is limited to signs (integralization
+and retention positive, refund negative), explicit competence and the priority of
+a production source over an annual supplement without double counting.
+
 The destination side can be produced read-only by
 `GET /spaces/{spaceId}/ledger-controls?effectiveOn=YYYY-MM-DD` (see API.md):
 `ledger_debit_total` is the sum of positive posted amounts and

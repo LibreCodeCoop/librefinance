@@ -7911,6 +7911,342 @@
                     }
                 }
             },
+            "MemberEquityAttribution": {
+                "type": "object",
+                "required": [
+                    "postingId",
+                    "contactId",
+                    "year",
+                    "month",
+                    "classification",
+                    "origin",
+                    "evidenceId"
+                ],
+                "properties": {
+                    "postingId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "contactId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "year": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "month": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "classification": {
+                        "type": "string"
+                    },
+                    "origin": {
+                        "type": "string"
+                    },
+                    "evidenceId": {
+                        "type": "string"
+                    }
+                }
+            },
+            "MemberEquityMember": {
+                "type": "object",
+                "required": [
+                    "contactId",
+                    "name",
+                    "capitalMinor",
+                    "reserveMinor",
+                    "months"
+                ],
+                "properties": {
+                    "contactId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "name": {
+                        "type": "string"
+                    },
+                    "capitalMinor": {
+                        "type": "string"
+                    },
+                    "reserveMinor": {
+                        "type": "string"
+                    },
+                    "months": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/MemberEquityMonth"
+                        }
+                    }
+                }
+            },
+            "MemberEquityMonth": {
+                "type": "object",
+                "required": [
+                    "month",
+                    "capitalMinor",
+                    "reserveMinor"
+                ],
+                "properties": {
+                    "month": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "capitalMinor": {
+                        "type": "string"
+                    },
+                    "reserveMinor": {
+                        "type": "string"
+                    }
+                }
+            },
+            "MemberEquityPosting": {
+                "type": "object",
+                "required": [
+                    "attributionId",
+                    "postingId",
+                    "journalId",
+                    "date",
+                    "memo",
+                    "contactId",
+                    "contactName",
+                    "year",
+                    "month",
+                    "classification",
+                    "origin",
+                    "evidenceId",
+                    "equityMinor",
+                    "counted",
+                    "problem"
+                ],
+                "properties": {
+                    "attributionId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "postingId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "journalId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "date": {
+                        "type": "string"
+                    },
+                    "memo": {
+                        "type": "string"
+                    },
+                    "contactId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "contactName": {
+                        "type": "string"
+                    },
+                    "year": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "month": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "classification": {
+                        "type": "string"
+                    },
+                    "origin": {
+                        "type": "string"
+                    },
+                    "evidenceId": {
+                        "type": "string"
+                    },
+                    "equityMinor": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "counted": {
+                        "type": "boolean"
+                    },
+                    "problem": {
+                        "type": "string",
+                        "nullable": true
+                    }
+                }
+            },
+            "MemberEquityPostings": {
+                "type": "object",
+                "required": [
+                    "basis",
+                    "year",
+                    "currency",
+                    "currencyPrecision",
+                    "snapshot",
+                    "items",
+                    "nextAfterId"
+                ],
+                "properties": {
+                    "basis": {
+                        "type": "string"
+                    },
+                    "year": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "currency": {
+                        "type": "string"
+                    },
+                    "currencyPrecision": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "snapshot": {
+                        "type": "string"
+                    },
+                    "items": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/MemberEquityPosting"
+                        }
+                    },
+                    "nextAfterId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    }
+                }
+            },
+            "MemberEquitySummary": {
+                "type": "object",
+                "required": [
+                    "basis",
+                    "year",
+                    "contactId",
+                    "currency",
+                    "currencyPrecision",
+                    "members",
+                    "months",
+                    "capitalMinor",
+                    "reserveMinor",
+                    "supersededAnnualCount",
+                    "overlapDifferenceMinor",
+                    "unresolvedCount",
+                    "unresolved",
+                    "unavailable"
+                ],
+                "properties": {
+                    "basis": {
+                        "type": "string"
+                    },
+                    "year": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "contactId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "currency": {
+                        "type": "string"
+                    },
+                    "currencyPrecision": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "members": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/MemberEquityMember"
+                        }
+                    },
+                    "months": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/MemberEquityMonth"
+                        }
+                    },
+                    "capitalMinor": {
+                        "type": "string"
+                    },
+                    "reserveMinor": {
+                        "type": "string"
+                    },
+                    "supersededAnnualCount": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "overlapDifferenceMinor": {
+                        "type": "string"
+                    },
+                    "unresolvedCount": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "unresolved": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/MemberEquityUnresolved"
+                        }
+                    },
+                    "unavailable": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/LedgerControlUnavailable"
+                        }
+                    }
+                }
+            },
+            "MemberEquityUnresolved": {
+                "type": "object",
+                "required": [
+                    "postingId",
+                    "journalId",
+                    "date",
+                    "memo",
+                    "amountMinor",
+                    "reason",
+                    "attributionId",
+                    "contactId"
+                ],
+                "properties": {
+                    "postingId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "journalId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "date": {
+                        "type": "string"
+                    },
+                    "memo": {
+                        "type": "string"
+                    },
+                    "amountMinor": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "reason": {
+                        "type": "string"
+                    },
+                    "attributionId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "contactId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    }
+                }
+            },
             "MigrationControl": {
                 "type": "object",
                 "required": [
@@ -36381,6 +36717,700 @@
                                 }
                             }
                         },
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Current user is not logged in",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": [
+                                        "message"
+                                    ],
+                                    "properties": {
+                                        "message": {
+                                            "type": "string"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/member-equity": {
+            "get": {
+                "operationId": "report-member-equity",
+                "summary": "Get member capital and reserve totals by member and competence month",
+                "description": "Read-only and built only from explicit member attribution evidence, never from a description, payment date or ledger category. Amounts are the exact credit-positive minor-unit effect on member equity (integralization and retention positive, refund negative). A production source takes priority over an annual supplement of the same member, month and classification without double counting. Equity postings without attribution and attributions that cannot be verified are listed as unresolved, never guessed or counted as zero.",
+                "tags": [
+                    "report"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "year",
+                        "in": "query",
+                        "description": "Competence year (2000 to 2100)",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "contactId",
+                        "in": "query",
+                        "description": "Optional member contact filter (0 means all)",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
+                            "default": 0
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Member totals, unresolved attribution and unavailable controls",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/MemberEquitySummary"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability reports.read denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, module or member not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Attribution changed while the report was being read; apply it again",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid year or filter, or oversized scope",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "Ledger report budget exhausted, retry after the Retry-After seconds",
+                        "headers": {
+                            "Retry-After": {
+                                "schema": {
+                                    "type": "string"
+                                }
+                            }
+                        },
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Current user is not logged in",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": [
+                                        "message"
+                                    ],
+                                    "properties": {
+                                        "message": {
+                                            "type": "string"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/member-equity/postings": {
+            "get": {
+                "operationId": "report-member-equity-postings",
+                "summary": "Read one page of member equity drill-down rows with their source postings and evidence",
+                "tags": [
+                    "report"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "year",
+                        "in": "query",
+                        "description": "Competence year (2000 to 2100)",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "contactId",
+                        "in": "query",
+                        "description": "Optional member contact filter (0 means all)",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
+                            "default": 0
+                        }
+                    },
+                    {
+                        "name": "month",
+                        "in": "query",
+                        "description": "Optional competence month, 1 to 12 (0 means all)",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
+                            "default": 0
+                        }
+                    },
+                    {
+                        "name": "classification",
+                        "in": "query",
+                        "description": "Optional capital or reserve (empty means both)",
+                        "schema": {
+                            "type": "string",
+                            "default": ""
+                        }
+                    },
+                    {
+                        "name": "afterId",
+                        "in": "query",
+                        "description": "Cursor: only attributions with a greater identifier",
+                        "schema": {
+                            "type": "string",
+                            "default": "0"
+                        }
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "description": "Page size, 1 to 50 (validated: 422 outside the range)",
+                        "schema": {
+                            "type": "string",
+                            "default": "50"
+                        }
+                    },
+                    {
+                        "name": "snapshot",
+                        "in": "query",
+                        "description": "Fingerprint returned by the first page, required with a cursor",
+                        "schema": {
+                            "type": "string",
+                            "default": ""
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Page of attributed postings and whether each is counted",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/MemberEquityPostings"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability reports.read or ledger.read denied, or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, module or member not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Attribution or evidence state changed since the first page",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid year, filter, cursor or limit",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "Ledger report budget exhausted, retry after the Retry-After seconds",
+                        "headers": {
+                            "Retry-After": {
+                                "schema": {
+                                    "type": "string"
+                                }
+                            }
+                        },
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Current user is not logged in",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": [
+                                        "message"
+                                    ],
+                                    "properties": {
+                                        "message": {
+                                            "type": "string"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/member-equity/export": {
+            "get": {
+                "operationId": "report-member-equity-export",
+                "summary": "Read one export page of member equity rows (the client builds the CSV)",
+                "tags": [
+                    "report"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "year",
+                        "in": "query",
+                        "description": "Competence year (2000 to 2100)",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "contactId",
+                        "in": "query",
+                        "description": "Optional member contact filter (0 means all)",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
+                            "default": 0
+                        }
+                    },
+                    {
+                        "name": "month",
+                        "in": "query",
+                        "description": "Optional competence month, 1 to 12 (0 means all)",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
+                            "default": 0
+                        }
+                    },
+                    {
+                        "name": "classification",
+                        "in": "query",
+                        "description": "Optional capital or reserve (empty means both)",
+                        "schema": {
+                            "type": "string",
+                            "default": ""
+                        }
+                    },
+                    {
+                        "name": "afterId",
+                        "in": "query",
+                        "description": "Cursor: only attributions with a greater identifier",
+                        "schema": {
+                            "type": "string",
+                            "default": "0"
+                        }
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "description": "Page size, 1 to 250 (validated: 422 outside the range)",
+                        "schema": {
+                            "type": "string",
+                            "default": "250"
+                        }
+                    },
+                    {
+                        "name": "snapshot",
+                        "in": "query",
+                        "description": "Fingerprint returned by the first page, required with a cursor",
+                        "schema": {
+                            "type": "string",
+                            "default": ""
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Export page of attributed postings",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/MemberEquityPostings"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability reports.export or ledger.read denied, or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, module or member not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Attribution or evidence state changed since the first page",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid year, filter, cursor or limit",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "Ledger report budget exhausted, retry after the Retry-After seconds",
+                        "headers": {
+                            "Retry-After": {
+                                "schema": {
+                                    "type": "string"
+                                }
+                            }
+                        },
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Current user is not logged in",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": [
+                                        "message"
+                                    ],
+                                    "properties": {
+                                        "message": {
+                                            "type": "string"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/member-equity/attributions": {
+            "post": {
+                "operationId": "report-member-equity-attribute",
+                "summary": "Record one explicit member equity attribution of an existing equity posting",
+                "description": "Requires reports.manage. The posting must be a posted equity posting in the workspace currency and the evidence an active reference of the same workspace. Nothing is inferred and the ledger is never changed.",
+                "tags": [
+                    "report"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "postingId",
+                                    "contactId",
+                                    "year",
+                                    "month",
+                                    "classification",
+                                    "origin",
+                                    "evidenceId"
+                                ],
+                                "properties": {
+                                    "postingId": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "description": "Posted equity posting identifier"
+                                    },
+                                    "contactId": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "description": "Member contact identifier"
+                                    },
+                                    "year": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "description": "Competence year (2000 to 2100)"
+                                    },
+                                    "month": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "description": "Competence month, 1 to 12"
+                                    },
+                                    "classification": {
+                                        "type": "string",
+                                        "description": "capital or reserve"
+                                    },
+                                    "origin": {
+                                        "type": "string",
+                                        "description": "production or annual"
+                                    },
+                                    "evidenceId": {
+                                        "type": "string",
+                                        "description": "Active evidence reference of the workspace"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Attribution recorded",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/MemberEquityAttribution"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability reports.manage denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, posting, member or evidence not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "The posting is already attributed",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid year, month, classification, origin or evidence reference",
                         "content": {
                             "application/json": {
                                 "schema": {

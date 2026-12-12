@@ -12,7 +12,8 @@ import NcLoadingIcon from '@nextcloud/vue/components/NcLoadingIcon'
 import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
 import LfDateField from './LfDateField.vue'
 import LfSelect from './LfSelect.vue'
-import { financeApi, financeError } from '../services/api.js'
+import { financeApi, financeError, memberEquityExportPage, memberEquityPostings, memberEquitySummary } from '../services/api.js'
+import { memberEquityCsv } from '../reportCsv.js'
 import { formatLedgerDate } from '../date.js'
 import { createGeneralLedgerExport, formatGeneralLedgerAmount, retryLedgerExportPage } from '../generalLedger.js'
 
@@ -162,9 +163,257 @@ async function inspectJournal(id) {
   }
 }
 const money = value => formatGeneralLedgerAmount(value, report.value.currency, report.value.currencyPrecision)
+
+// Member capital and reserve view (#403): explicit attribution evidence only.
+defineProps({ view: { type: String, default: 'ledger' } })
+const meYear = ref(Number(today.slice(0, 4)))
+const meContactId = ref(0)
+const meDrillContactId = ref(0)
+const meDrillMonth = ref(0)
+const meDrillClass = ref('')
+const meSummary = ref(null)
+const meRows = ref([])
+const meNext = ref(null)
+const meDrillApplied = ref(null)
+const meBusy = ref(false)
+const meExporting = ref(false)
+const meError = ref('')
+let meGeneration = 0
+let meApplied = null
+// The full range accepted by the server (2000 to 2100); the current year stays the default.
+const meYearOptions = computed(() => Array.from({ length: 101 }, (_, i) => ({ value: 2100 - i, label: String(2100 - i) })))
+const meMemberOptions = computed(() => [
+  { value: 0, label: t('librefinance', 'All members') },
+  ...(w.contacts?.value ?? []).map(c => ({ value: Number(c.id), label: c.name })),
+])
+const meDrillMemberOptions = computed(() => [
+  { value: 0, label: t('librefinance', 'All members') },
+  ...(meSummary.value?.members ?? []).map(m => ({ value: m.contactId, label: m.name })),
+])
+const meMonthOptions = computed(() => [
+  { value: 0, label: t('librefinance', 'All months') },
+  ...Array.from({ length: 12 }, (_, i) => ({ value: i + 1, label: String(i + 1).padStart(2, '0') })),
+])
+const meClassOptions = computed(() => [
+  { value: '', label: t('librefinance', 'Capital and reserve') },
+  { value: 'capital', label: t('librefinance', 'Capital') },
+  { value: 'reserve', label: t('librefinance', 'Reserve') },
+])
+const meReasons = {
+  unattributed: t('librefinance', 'No attribution evidence'),
+  posting_unavailable: t('librefinance', 'Ledger posting unavailable'),
+  not_equity_account: t('librefinance', 'Posting is not on an equity account'),
+  currency_mismatch: t('librefinance', 'Currency differs from the workspace currency'),
+  contact_unavailable: t('librefinance', 'Member contact unavailable'),
+  evidence_unavailable: t('librefinance', 'Source evidence unavailable or revoked'),
+  invalid_attribution: t('librefinance', 'Invalid attribution'),
+}
+// An unknown currency scale is shown as unavailable; a precision is never guessed.
+const meMoney = value => value === null || value === undefined || meSummary.value?.currencyPrecision == null
+  ? t('librefinance', 'Unavailable')
+  : formatGeneralLedgerAmount(value, meSummary.value.currency, meSummary.value.currencyPrecision)
+function meClassLabel(classification) {
+  if (classification === 'capital') return t('librefinance', 'Capital')
+  return t('librefinance', 'Reserve')
+}
+function meCountedLabel(row) {
+  if (row.counted) return t('librefinance', 'Yes')
+  if (row.problem) return meReasons[row.problem] || row.problem
+  return t('librefinance', 'Superseded by production')
+}
+function meReset() {
+  meGeneration++
+  meSummary.value = null
+  meRows.value = []
+  meNext.value = null
+  meDrillApplied.value = null
+  meBusy.value = false
+  meExporting.value = false
+  meError.value = ''
+  meApplied = null
+}
+function meFailure(e) {
+  if (e.response?.data?.error !== 'ledger_report_busy') meReset()
+  meError.value = message(e)
+}
+watch([w.activeId, authorized, () => w.space.value?.role], meReset, { flush: 'sync' })
+watch([meYear, meContactId], meReset, { flush: 'sync' })
+async function meApply() {
+  if (!authorized.value || meBusy.value) return
+  meReset()
+  const token = meGeneration
+  const spaceId = Number(w.activeId.value)
+  const scope = { year: meYear.value, contactId: meContactId.value }
+  meBusy.value = true
+  try {
+    const summary = await memberEquitySummary(spaceId, scope)
+    if (token !== meGeneration) return
+    meApplied = { spaceId, scope }
+    meSummary.value = summary
+    meDrillContactId.value = meContactId.value
+  } catch (e) { if (token === meGeneration) meFailure(e) }
+  finally { if (token === meGeneration) meBusy.value = false }
+}
+function meDrillScope() {
+  return { year: meApplied.scope.year, contactId: meDrillContactId.value, month: meDrillMonth.value,
+    classification: meDrillClass.value }
+}
+async function meDrill() {
+  if (!meApplied || meBusy.value || meApplied.spaceId !== Number(w.activeId.value)) return
+  const token = meGeneration
+  const scope = meDrillScope()
+  meBusy.value = true
+  meError.value = ''
+  try {
+    const page = await memberEquityPostings(meApplied.spaceId, scope)
+    if (token !== meGeneration) return
+    meDrillApplied.value = { ...scope, snapshot: page.snapshot }
+    meRows.value = page.items
+    meNext.value = page.nextAfterId
+  } catch (e) { if (token === meGeneration) meFailure(e) }
+  finally { if (token === meGeneration) meBusy.value = false }
+}
+async function meMore() {
+  if (!meApplied || !meDrillApplied.value || !meNext.value || meBusy.value || meExporting.value) return
+  const token = meGeneration
+  meBusy.value = true
+  try {
+    const page = await memberEquityPostings(meApplied.spaceId, meDrillApplied.value, meNext.value)
+    if (token !== meGeneration) return
+    meRows.value = [...meRows.value, ...page.items]
+    meNext.value = page.nextAfterId
+  } catch (e) { if (token === meGeneration) meFailure(e) }
+  finally { if (token === meGeneration) meBusy.value = false }
+}
+async function meExport() {
+  if (!meApplied || meBusy.value || meExporting.value || !exportAllowed.value) return
+  const token = meGeneration
+  const scope = meDrillApplied.value ?? { year: meApplied.scope.year, contactId: meApplied.scope.contactId, month: 0, classification: '' }
+  meExporting.value = true
+  meError.value = ''
+  try {
+    const items = []
+    let next = 0
+    let snapshot = ''
+    do {
+      // Every continuation carries the first page's fingerprint: a changed attribution or
+      // evidence state is refused (409) and the partial export is discarded.
+      const page = await memberEquityExportPage(meApplied.spaceId, { ...scope, snapshot }, next)
+      if (token !== meGeneration || !exportAllowed.value) return
+      snapshot = page.snapshot
+      items.push(...page.items)
+      next = page.nextAfterId
+    } while (next !== null)
+    const blob = new Blob([memberEquityCsv(items)], { type: 'text/csv;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    try {
+      const anchor = document.createElement('a')
+      anchor.href = url
+      anchor.download = 'librefinance-member-equity-' + scope.year + '.csv'
+      document.body.appendChild(anchor)
+      anchor.click()
+      anchor.remove()
+    } finally { URL.revokeObjectURL(url) }
+  } catch (e) { if (token === meGeneration) meFailure(e) }
+  finally { if (token === meGeneration) meExporting.value = false }
+}
 </script>
 <template>
-  <section class="lf-general-ledger" :aria-label="t('librefinance', 'General ledger')">
+  <section v-if="view === 'member_equity'" class="lf-general-ledger lf-member-equity" :aria-label="t('librefinance', 'Member capital and reserve')">
+    <form class="lf-filter-row lf-report-period lf-ledger-period" @submit.prevent="meApply">
+      <LfSelect id="lf-member-equity-year" v-model="meYear" :label="t('librefinance', 'Competence year')" :options="meYearOptions" />
+      <LfSelect id="lf-member-equity-member" v-model="meContactId" :label="t('librefinance', 'Member')" :options="meMemberOptions" />
+      <NcButton v-if="w.contactNextAfterId?.value" id="lf-member-equity-more-contacts" variant="tertiary"
+        @click="w.loadMoreCatalog('contacts')">{{ t('librefinance', 'Load more contacts') }}</NcButton>
+      <NcButton variant="secondary" type="submit" :disabled="!authorized || meBusy">{{ t('librefinance', 'Apply year') }}</NcButton>
+    </form>
+    <p class="lf-muted">{{ t('librefinance', 'Built only from explicit attribution evidence. Nothing is inferred from a description, payment date or ledger category. A refund reduces the balance; postings without attribution are listed as unresolved and are never counted or shown as zero.') }}</p>
+    <NcNoteCard v-if="meError" type="error" role="alert">{{ meError }}</NcNoteCard>
+    <div v-if="meBusy && !meSummary" class="lf-loading"><NcLoadingIcon :size="30" /><p>{{ t('librefinance', 'Calculating report…') }}</p></div>
+    <template v-if="meSummary">
+      <div class="lf-report-metrics lf-ledger-metrics">
+        <div><span>{{ t('librefinance', 'Capital') }}</span><strong>{{ meMoney(meSummary.capitalMinor) }}</strong></div>
+        <div><span>{{ t('librefinance', 'Reserve') }}</span><strong>{{ meMoney(meSummary.reserveMinor) }}</strong></div>
+      </div>
+      <NcNoteCard v-if="meSummary.supersededAnnualCount > 0" type="info">
+        {{ t('librefinance', '{count} annual supplement rows were not counted because production evidence covers the same member and month.', { count: meSummary.supersededAnnualCount }) }}
+      </NcNoteCard>
+      <NcNoteCard v-if="meSummary.unresolvedCount > 0" type="warning" role="status">
+        {{ t('librefinance', '{count} equity postings have no verified attribution and are not included in the totals.', { count: meSummary.unresolvedCount }) }}
+      </NcNoteCard>
+      <div v-if="meSummary.members.length" class="lf-table-scroll"><table class="lf-data-table lf-ledger-table">
+        <thead><tr><th>{{ t('librefinance', 'Member') }}</th>
+          <th class="lf-numeric">{{ t('librefinance', 'Capital') }}</th>
+          <th class="lf-numeric">{{ t('librefinance', 'Reserve') }}</th></tr></thead>
+        <tbody><tr v-for="member in meSummary.members" :key="member.contactId">
+          <td>{{ member.name }}</td><td class="lf-numeric">{{ meMoney(member.capitalMinor) }}</td>
+          <td class="lf-numeric">{{ meMoney(member.reserveMinor) }}</td>
+        </tr></tbody>
+      </table></div>
+      <NcEmptyContent v-else :name="t('librefinance', 'No attributed member movements in this year')" />
+      <div class="lf-table-scroll"><table class="lf-data-table lf-ledger-table">
+        <thead><tr><th>{{ t('librefinance', 'Month') }}</th>
+          <th class="lf-numeric">{{ t('librefinance', 'Capital') }}</th>
+          <th class="lf-numeric">{{ t('librefinance', 'Reserve') }}</th></tr></thead>
+        <tbody><tr v-for="row in meSummary.months" :key="row.month">
+          <td>{{ String(row.month).padStart(2, '0') }}</td><td class="lf-numeric">{{ meMoney(row.capitalMinor) }}</td>
+          <td class="lf-numeric">{{ meMoney(row.reserveMinor) }}</td>
+        </tr></tbody>
+      </table></div>
+      <h3>{{ t('librefinance', 'Unresolved attribution') }}</h3>
+      <div v-if="meSummary.unresolved.length" class="lf-table-scroll"><table class="lf-data-table lf-ledger-table">
+        <thead><tr>
+          <th>{{ t('librefinance', 'Date') }}</th>
+          <th>{{ t('librefinance', 'Journal') }}</th>
+          <th>{{ t('librefinance', 'Description') }}</th>
+          <th class="lf-numeric">{{ t('librefinance', 'Signed amount') }}</th>
+          <th>{{ t('librefinance', 'Reason') }}</th>
+        </tr></thead>
+        <tbody><tr v-for="row in meSummary.unresolved" :key="row.postingId">
+          <td><time v-if="row.date" :datetime="row.date">{{ formatLedgerDate(row.date) }}</time></td>
+          <td>#{{ row.journalId }}</td><td>{{ row.memo }}</td>
+          <td class="lf-numeric">{{ meMoney(row.amountMinor) }}</td>
+          <td>{{ meReasons[row.reason] || row.reason }}</td>
+        </tr></tbody>
+      </table></div>
+      <p v-else class="lf-muted">{{ t('librefinance', 'No unresolved attribution in this year.') }}</p>
+      <h3>{{ t('librefinance', 'Source postings') }}</h3>
+      <form class="lf-filter-row lf-report-period lf-ledger-period" @submit.prevent="meDrill">
+        <LfSelect id="lf-member-equity-drill-member" v-model="meDrillContactId" :label="t('librefinance', 'Member')" :options="meDrillMemberOptions" />
+        <LfSelect id="lf-member-equity-drill-month" v-model="meDrillMonth" :label="t('librefinance', 'Month')" :options="meMonthOptions" />
+        <LfSelect id="lf-member-equity-drill-class" v-model="meDrillClass" :label="t('librefinance', 'Classification')" :options="meClassOptions" />
+        <NcButton variant="secondary" type="submit" :disabled="meBusy || meExporting">{{ t('librefinance', 'Show source postings') }}</NcButton>
+      </form>
+      <div class="lf-report-actions lf-ledger-actions">
+        <NcButton v-if="exportAllowed" :disabled="meBusy || meExporting" @click="meExport">
+          {{ meExporting ? t('librefinance', 'Exporting complete ledger…') : t('librefinance', 'Export CSV') }}
+        </NcButton>
+      </div>
+      <div v-if="meRows.length" class="lf-table-scroll"><table class="lf-data-table lf-ledger-table">
+        <thead><tr>
+          <th>{{ t('librefinance', 'Date') }}</th>
+          <th>{{ t('librefinance', 'Member') }}</th>
+          <th>{{ t('librefinance', 'Month') }}</th>
+          <th>{{ t('librefinance', 'Classification') }}</th>
+          <th>{{ t('librefinance', 'Journal') }}</th>
+          <th>{{ t('librefinance', 'Posting') }}</th>
+          <th>{{ t('librefinance', 'Evidence') }}</th>
+          <th class="lf-numeric">{{ t('librefinance', 'Signed amount') }}</th>
+          <th>{{ t('librefinance', 'Counted') }}</th>
+        </tr></thead>
+        <tbody><tr v-for="row in meRows" :key="row.attributionId">
+          <td><time v-if="row.date" :datetime="row.date">{{ formatLedgerDate(row.date) }}</time></td>
+          <td>{{ row.contactName }}</td><td>{{ String(row.month).padStart(2, '0') }}</td>
+          <td>{{ meClassLabel(row.classification) }}</td>
+          <td>#{{ row.journalId }}</td><td>#{{ row.postingId }}</td><td>{{ row.evidenceId }}</td>
+          <td class="lf-numeric">{{ meMoney(row.equityMinor) }}</td>
+          <td>{{ meCountedLabel(row) }}</td>
+        </tr></tbody>
+      </table></div>
+      <div v-if="meNext" class="lf-table-footer"><NcButton :disabled="meBusy || meExporting" @click="meMore">{{ t('librefinance', 'Load more') }}</NcButton></div>
+    </template>
+  </section>
+  <section v-else class="lf-general-ledger" :aria-label="t('librefinance', 'General ledger')">
     <form class="lf-filter-row lf-report-period lf-ledger-period" @submit.prevent="apply">
       <LfSelect id="lf-ledger-account" v-model="accountId" :label="t('librefinance', 'Account')"
         :options="[{ value: 0, label: t('librefinance', 'Select an account') }, ...accountOptions]" />

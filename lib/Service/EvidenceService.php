@@ -694,6 +694,30 @@ final class EvidenceService {
      * Workspace scope token: it changes when the workspace or the actor's role in it changes,
      * so a confirmation prepared under another scope is refused. No persistence is involved.
      */
+    /**
+     * Metadata-only existence check used by read-only reports: which of the given
+     * evidence IDs are ACTIVE references of this workspace. No file, path, hash or
+     * version is read or returned; the caller authorizes its own capability first.
+     * An unknown, revoked or foreign-workspace ID is simply absent (unavailable).
+     *
+     * @param list<string> $evidenceIds
+     * @return array<string,true> active evidence ID => true
+     */
+    public function activeEvidenceIds(int $spaceId, array $evidenceIds): array {
+        $active = [];
+        foreach (array_chunk(array_values(array_unique($evidenceIds)), 500) as $chunk) {
+            $q = $this->db->getQueryBuilder();
+            $q->select('evidence_id')->from('lf_evidence')
+                ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('state', $q->createNamedParameter('active')))
+                ->andWhere($q->expr()->in('evidence_id', $q->createNamedParameter($chunk, IQueryBuilder::PARAM_STR_ARRAY)));
+            foreach ($q->executeQuery()->fetchFirstColumn() as $id) {
+                $active[(string)$id] = true;
+            }
+        }
+        return $active;
+    }
+
     private function workspaceRevision(int $spaceId, string $role): string {
         return 'w' . substr(hash('sha256', $spaceId . '|' . $role), 0, 24);
     }
