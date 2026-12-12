@@ -158,6 +158,13 @@ test('financial summaries drill down, export exact CSV, deny the viewer export a
     await view.locator('#lf-summary-from').fill(from)
     await view.locator('#lf-summary-through').fill(through)
   }
+  // The late response is fully received, then two animation frames let the page's own response handler
+  // (promise continuations and the resulting render) run before any negative assertion; no fixed delay.
+  async function settleResponse(response) {
+    await response.finished()
+    await response.body()
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  }
   async function exportCsv(view, filename) {
     const download = page.waitForEvent('download')
     await view.getByRole('button', { name: 'Exportar CSV', exact: true }).click()
@@ -255,7 +262,7 @@ test('financial summaries drill down, export exact CSV, deny the viewer export a
   await view.locator('#lf-summary-currency').fill('EUR')
   const late = page.waitForResponse(r => /\/financial-summary\?/.test(r.url()))
   release()
-  await late
+  await settleResponse(await late)
   await expect(metrics).toHaveCount(0)
   await expect(rows).toHaveCount(0)
   await expect(view.getByRole('button', { name: 'Exportar CSV', exact: true })).toHaveCount(0)
@@ -273,7 +280,7 @@ test('financial summaries drill down, export exact CSV, deny the viewer export a
   await view.locator('#lf-summary-currency').fill('EUR')
   const lateDetail = page.waitForResponse(r => /\/financial-summary\/detail\?/.test(r.url()))
   releaseDetail()
-  await lateDetail
+  await settleResponse(await lateDetail)
   await expect(metrics).toHaveCount(0)
   await expect(rows).toHaveCount(0)
   await page.unroute(/\/financial-summary\/detail\?/)
