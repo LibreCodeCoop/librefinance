@@ -756,7 +756,7 @@ onBeforeUnmount(() => { ++generation; resetAgeing(); resetAudit() })
                   <small v-for="record in finding.evidence.records" :key="record.type + record.id">{{ record.type }} #{{ record.id }} </small></td>
                 <td><NcButton v-if="finding.drilldown.type === 'journal' && finding.drilldown.available !== false" variant="tertiary"
                   @click="openAuditJournal(finding)">{{ t('librefinance', 'Open journal') }}</NcButton>
-                  <small v-else-if="finding.drilldown.available === false">{{ finding.drilldown.type }} #{{ finding.drilldown.id }} · {{ t('librefinance', 'Record not found') }}</small>
+                  <small v-else-if="finding.drilldown.available === false">{{ finding.drilldown.type }} #{{ finding.drilldown.id }} · {{ finding.code === 'journal_currency_mismatch' ? t('librefinance', 'Detail unavailable: mixed currencies') : t('librefinance', 'Record not found') }}</small>
                   <small v-else>{{ finding.drilldown.type }} #{{ finding.drilldown.id }}</small></td>
               </tr></tbody>
             </table></div>

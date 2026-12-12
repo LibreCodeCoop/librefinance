@@ -80,6 +80,9 @@ final class AuditInconsistenciesService {
     /** Findings whose journal id is evidence of a missing row, so no journal can be opened. */
     private const ORPHAN_JOURNAL_CODES = ['claim_journal_missing', 'posting_journal_missing'];
 
+    /** Journals the general ledger detail rejects (ledger_currency_mismatch), so no detail can be opened. */
+    private const UNREADABLE_JOURNAL_CODES = ['journal_currency_mismatch'];
+
     private const SEVERITY = ['error' => 0, 'warning' => 1, 'info' => 2];
 
     public function __construct(private FinanceApi $finance, private IDBConnection $db,
@@ -223,8 +226,10 @@ final class AuditInconsistenciesService {
                     static fn(array $r): bool => $readable[$r['type']] ?? false));
                 $finding['drilldown'] = ['type' => $finding['entity']['type'], 'id' => $finding['entity']['id'],
                     'capability' => self::READ[$finding['entity']['type']][1]];
-                if (in_array($finding['code'], self::ORPHAN_JOURNAL_CODES, true)) {
-                    // The journal row does not exist: keep the id as evidence, offer no drill-down.
+                if (in_array($finding['code'], self::ORPHAN_JOURNAL_CODES, true)
+                    || in_array($finding['code'], self::UNREADABLE_JOURNAL_CODES, true)) {
+                    // The journal row is missing, or the ledger refuses to read it (mixed currencies):
+                    // keep the id as evidence, offer no drill-down.
                     $finding['drilldown']['available'] = false;
                 }
                 $findings[] = $finding;
@@ -492,7 +497,7 @@ final class AuditInconsistenciesService {
         foreach ($facts['invoices'] ?? [] as $i) {
             $id = (int)$i['id'];
             $paid = (int)$i['paid_minor'];
-            if (!isset($allocOverflow[$id])) {
+            if (!isset($allocOverflow[$id]) && !isset(($facts['_unavailable'] ?? [])['allocations'])) {
                 $invoiceGap[$id] = $paid - ($allocated[$id] ?? 0);
             }
             if ($paid > (int)$i['total_minor']) {
@@ -600,8 +605,9 @@ final class AuditInconsistenciesService {
                 }
                 // Without any authoritative record of an imported amount, a positive gap is an error
                 // only when it exceeds the exactly known baseline; otherwise a warning, never clean.
-                if ($hiddenLink && $total > 0) {
-                    // Intentionally neither reported nor suppressed from hidden evidence.
+                if ($hiddenLink && $total > 0 && $total <= $paid) {
+                    // Positive-gap comparisons need invoice evidence: neither reported nor suppressed.
+                    // Paid below native settlements needs none, so it falls through to the error branch.
                 } elseif ($total > 0 && $total > $paid) {
                     $out[] = self::finding('settlements', 'obligation_paid_settlement_mismatch', 'error', 'obligation',
                         $id, ['paid' => $paid, 'settled' => $total], [], $scale);
