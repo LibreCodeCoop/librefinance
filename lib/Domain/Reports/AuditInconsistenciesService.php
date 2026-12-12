@@ -52,7 +52,8 @@ final class AuditInconsistenciesService {
         'categories' => ['categories', 'accounts', 'journalCategories'],
         'documents' => ['invoices', 'invoiceLines', 'allocations', 'allocationJournals', 'claims',
             'orphanClaims', 'obligations', 'bankLines', 'unbalanced', 'orphanPostings', 'emptyJournals'],
-        'settlements' => ['invoices', 'allocations', 'obligations', 'settlements', 'settlementJournals', 'claims'],
+        'settlements' => ['invoices', 'allocations', 'obligations', 'settlements', 'settlementJournals', 'claims',
+            'invoiceLinks', 'billOrigins'],
         'fiscal_periods' => ['periods', 'lateJournals'],
         'bank_lines' => ['bankLines', 'bankMatches', 'claims'],
     ];
@@ -60,7 +61,7 @@ final class AuditInconsistenciesService {
     /** Entity types whose findings a check can report. */
     private const CHECK_TYPES = [
         'categories' => ['category', 'journal'],
-        'documents' => ['invoice', 'journal'],
+        'documents' => ['invoice', 'journal', 'obligation', 'bank_transaction'],
         'settlements' => ['invoice', 'obligation'],
         'fiscal_periods' => ['fiscal_period', 'journal'],
         'bank_lines' => ['bank_transaction'],
@@ -127,6 +128,14 @@ final class AuditInconsistenciesService {
             throw new DomainException('ledger_report_changed');
         }
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'reports.read');
+        // A domain disabled or revoked during the read would leave findings a fresh request omits.
+        $after = [];
+        foreach (array_keys(self::READ) as $type) {
+            $after[$type] = $this->canRead($spaceId, $type);
+        }
+        if ($after !== $readable) {
+            throw new DomainException('ledger_report_changed');
+        }
         return $first;
     }
 
@@ -373,11 +382,10 @@ final class AuditInconsistenciesService {
             }
             $kind = (string)($invoices[$invoiceId]['kind'] ?? '');
             if ($kind !== '') {
-                $expected = $kind === 'invoice' ? (int)$a['amount_minor'] : -(int)$a['amount_minor'];
-                if ((int)$a['bank_postings'] < 1 || !self::same($a['bank_sum'], $expected)) {
+                $matching = (int)($kind === 'invoice' ? $a['bank_pos_match'] : $a['bank_neg_match']);
+                if ((int)$a['bank_postings'] < 1 || $matching < 1) {
                     $out[] = self::finding('documents', 'allocation_amount_mismatch', 'error', 'invoice', $invoiceId,
-                        ['allocation' => $a['amount_minor'], 'expectedBankPosting' => $expected,
-                            'bankPosting' => (int)$a['bank_postings'] < 1 ? null : $a['bank_sum']], $journal, $scale);
+                        ['allocation' => $a['amount_minor']], $journal, $scale);
                 }
             }
         }
@@ -490,8 +498,31 @@ final class AuditInconsistenciesService {
             }
             $settled[$oid] = $sum;
         }
+        // Recorded historical paid evidence per obligation (import origins); absent means no history.
+        $historical = [];
+        $histOverflow = [];
+        foreach ($facts['billOrigins'] ?? [] as $origin) {
+            if ($origin['obligation_id'] === null) {
+                continue;
+            }
+            $oid = (int)$origin['obligation_id'];
+            if (isset($histOverflow[$oid])) {
+                continue;
+            }
+            $sum = self::add($historical[$oid] ?? 0, (int)$origin['source_paid_minor']);
+            if ($sum === null) {
+                $overflow['settlements'] = true;
+                $histOverflow[$oid] = true;
+                unset($historical[$oid]);
+                continue;
+            }
+            $historical[$oid] = $sum;
+        }
         foreach ($facts['obligations'] ?? [] as $o) {
             $id = (int)$o['id'];
+            if (isset($histOverflow[$id])) {
+                continue;
+            }
             $paid = (int)$o['paid_minor'];
             $amount = (int)$o['amount_minor'];
             $total = $settled[$id] ?? 0;
@@ -504,33 +535,44 @@ final class AuditInconsistenciesService {
                 $out[] = self::finding('settlements', 'obligation_over_settled', 'error', 'obligation', $id,
                     $amounts, [], $scale);
             } elseif (!$over && !isset(($facts['_unavailable'] ?? [])['settlements'])
-                && !isset(($facts['_unavailable'] ?? [])['invoiceLinks'])) {
-                // Historical paid evidence of imported invoices has no settlement row: the
-                // gap is accepted only when it equals the linked invoices' own unallocated paid.
+                && !isset(($facts['_unavailable'] ?? [])['invoiceLinks'])
+                && !isset(($facts['_unavailable'] ?? [])['billOrigins'])) {
+                $gap = $paid - $total;
+                if (isset($historical[$id])) {
+                    // Recorded historical paid evidence (import origin) is authoritative: paid must be
+                    // exactly that evidence plus the native settlements. Without invoice read access
+                    // the origin is hidden state, so the obligation is neither reported nor suppressed.
+                    if ($invoiceReadable && $paid !== $historical[$id] + $total) {
+                        $out[] = self::finding('settlements', 'obligation_paid_settlement_mismatch', 'error',
+                            'obligation', $id, ['paid' => $paid, 'settled' => $total,
+                                'historicalPaid' => $historical[$id]], [], $scale);
+                    }
+                    continue;
+                }
+                // No historical origin: the invoice-derived baseline is the only allowance, and
+                // hidden invoice amounts must neither create nor suppress an obligation finding.
                 $baseline = 0;
-                // Hidden invoice amounts must neither create nor suppress an obligation finding:
-                // without invoice read access the allowance is unknowable, so a linked obligation
-                // is not judged on the paid-versus-settled gap.
                 $hiddenLink = !$invoiceReadable && ($linkedInvoices[$id] ?? []) !== [];
                 if ($invoiceReadable) {
                     foreach (array_keys($linkedInvoices[$id] ?? []) as $linked) {
                         $baseline += max(0, $invoiceGap[$linked] ?? 0);
                     }
                 }
-                $gap = $paid - $total;
-                // linkIssuedInvoice() records historical paid evidence on the obligation only (the
-                // invoice is issued with paid 0), so a linked obligation whose invoice carries no
-                // unallocated paid has nothing to compare the positive gap with: it is accepted as
-                // the imported historical portion. Unlinked obligations are always native (paid
-                // starts at 0 and only settlements move it), so any gap there stays an error.
-                if ($invoiceReadable && $baseline === 0 && $gap > 0 && ($linkedInvoices[$id] ?? []) !== []) {
-                    $baseline = $gap;
-                }
+                // Without any authoritative record of an imported amount, a positive gap is an error
+                // only when it exceeds the exactly known baseline; otherwise a warning, never clean.
                 if ($hiddenLink && $total > 0) {
                     // Intentionally neither reported nor suppressed from hidden evidence.
-                } elseif ($total > 0 && $total !== $paid && !($gap > 0 && $gap === $baseline)) {
+                } elseif ($total > 0 && $total > $paid) {
                     $out[] = self::finding('settlements', 'obligation_paid_settlement_mismatch', 'error', 'obligation',
                         $id, ['paid' => $paid, 'settled' => $total], [], $scale);
+                } elseif ($total > 0 && $gap > 0 && $gap !== $baseline) {
+                    if ($baseline > 0 && $gap > $baseline) {
+                        $out[] = self::finding('settlements', 'obligation_paid_settlement_mismatch', 'error',
+                            'obligation', $id, ['paid' => $paid, 'settled' => $total], [], $scale);
+                    } else {
+                        $out[] = self::finding('settlements', 'obligation_paid_without_settlements', 'warning',
+                            'obligation', $id, ['paid' => $paid, 'settled' => $total], [], $scale);
+                    }
                 } elseif ($total === 0 && $paid > 0) {
                     $out[] = self::finding('settlements', 'obligation_paid_without_settlements', 'warning',
                         'obligation', $id, ['paid' => $paid], [], $scale);
@@ -646,9 +688,9 @@ final class AuditInconsistenciesService {
                 $out[] = self::finding('bank_lines', 'bank_line_claim_missing', 'error', 'bank_transaction', $id,
                     ['statement' => $t['amount_minor']], $journal, $scale);
             }
-            if ($m !== null && ((int)$m['bank_postings'] < 1 || !self::same($m['bank_sum'], $t['amount_minor']))) {
+            if ($m !== null && ((int)$m['bank_postings'] < 1 || (int)$m['bank_match'] < 1)) {
                 $out[] = self::finding('bank_lines', 'bank_line_amount_mismatch', 'error', 'bank_transaction', $id,
-                    ['statement' => $t['amount_minor'], 'ledger' => (int)$m['bank_postings'] < 1 ? null : $m['bank_sum']],
+                    ['statement' => $t['amount_minor']],
                     $journal, $scale);
             }
         }
@@ -660,12 +702,15 @@ final class AuditInconsistenciesService {
                     [], array_map(static fn(int $id): array => ['bank_transaction', $id], $ids), $scale);
             }
         }
+        // A truncated scan only saw a prefix of the lines: partial totals must never look exact.
+        $partial = isset(($facts['_unavailable'] ?? [])['bankLines']);
         foreach ($unmatched as $account => $u) {
             $out[] = self::finding('bank_lines', 'bank_lines_unmatched', 'info', 'bank_transaction', (int)$u['first'],
-                $u['sum'] === null ? ['unmatchedCount' => null] : ['unmatchedSum' => $u['sum'], 'unmatchedCount' => null],
-                [], $scale);
+                $partial || $u['sum'] === null ? [] : ['unmatchedSum' => $u['sum']], [], $scale);
             $last = array_key_last($out);
-            $out[$last]['evidence']['amounts']['unmatchedCount'] = (string)$u['count'];
+            if (!$partial) {
+                $out[$last]['evidence']['amounts']['unmatchedCount'] = (string)$u['count'];
+            }
             $out[$last]['evidence']['amounts']['bankAccountId'] = (string)$account;
             ksort($out[$last]['evidence']['amounts']);
         }
@@ -752,7 +797,8 @@ final class AuditInconsistenciesService {
         $q->select('a.id', 'a.invoice_id', 'a.journal_id', 'a.amount_minor')
             ->selectAlias('j.id', 'journal_row')->selectAlias('j.status', 'journal_status')
             ->selectAlias($q->createFunction('COUNT(p.id)'), 'bank_postings')
-            ->selectAlias($q->createFunction('SUM(p.amount_minor)'), 'bank_sum')
+            ->selectAlias($q->createFunction('SUM(CASE WHEN p.amount_minor = a.amount_minor THEN 1 ELSE 0 END)'), 'bank_pos_match')
+            ->selectAlias($q->createFunction('SUM(CASE WHEN p.amount_minor + a.amount_minor = 0 THEN 1 ELSE 0 END)'), 'bank_neg_match')
             ->from('lfi_allocations', 'a')
             ->leftJoin('a', 'lf_journals', 'j', 'j.id = a.journal_id AND j.space_id = a.space_id')
             ->leftJoin('a', 'lf_postings', 'p',
@@ -783,6 +829,11 @@ final class AuditInconsistenciesService {
         $this->load('invoiceLinks', $q, $facts, $un);
 
         $q = $b();
+        $q->select('invoice_id', 'obligation_id', 'source_paid_minor')->from('lfi_bill_origins')
+            ->where($this->sp($q, 'space_id', $spaceId))->orderBy('id');
+        $this->load('billOrigins', $q, $facts, $un);
+
+        $q = $b();
         $q->select('id', 'obligation_id', 'amount_minor', 'journal_id', 'operation_key')->from('lfob_settlements')
             ->where($this->sp($q, 'space_id', $spaceId))->orderBy('id');
         $this->load('settlements', $q, $facts, $un);
@@ -802,7 +853,7 @@ final class AuditInconsistenciesService {
         $q = $b();
         $q->select('t.id')->selectAlias('j.id', 'journal_row')
             ->selectAlias($q->createFunction('COUNT(p.id)'), 'bank_postings')
-            ->selectAlias($q->createFunction('SUM(p.amount_minor)'), 'bank_sum')
+            ->selectAlias($q->createFunction('SUM(CASE WHEN p.amount_minor = t.amount_minor THEN 1 ELSE 0 END)'), 'bank_match')
             ->from('lfb_transactions', 't')
             ->leftJoin('t', 'lf_journals', 'j', 'j.id = t.matched_journal_id AND j.space_id = t.space_id')
             ->leftJoin('t', 'lf_postings', 'p',

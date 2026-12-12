@@ -31,10 +31,12 @@ const reportKinds = [
   { value: 'trial_balance', label: t('librefinance', 'Trial balance'), help: t('librefinance', 'Ledger balance by account and class'), icon: mdiTableLarge },
   { value: 'general_ledger', label: t('librefinance', 'General ledger'), help: t('librefinance', 'Posted movements and running balance by account'), icon: mdiTableLarge },
   { value: 'ageing', label: t('librefinance', 'Ageing of payables and receivables'), help: t('librefinance', 'Outstanding balances by days past due at a cutoff date'), icon: mdiTableLarge },
+  { value: 'member_equity', label: t('librefinance', 'Member capital and reserve'), help: t('librefinance', 'Capital and reserve by member and competence month from explicit attribution evidence'), icon: mdiTableLarge },
   { value: 'audit', label: t('librefinance', 'Audit of inconsistencies'), help: t('librefinance', 'Read-only checks of categories, documents, settlements, fiscal periods and bank lines'), icon: mdiTableLarge },
 ]
-const standaloneKinds = ['general_ledger', 'ageing', 'audit']
-const savedReportKinds = reportKinds.filter(item => !standaloneKinds.includes(item.value))
+// Live, non-saveable views: they read their own endpoints with their own filters.
+const liveReportKinds = ['general_ledger', 'ageing', 'member_equity', 'audit']
+const savedReportKinds = reportKinds.filter(item => !liveReportKinds.includes(item.value))
 
 // Ageing report: read-only management view; no collection, reminder or posting.
 const ageingBucketLabels = {
@@ -354,7 +356,7 @@ async function execute() {
   const token = ++generation
   const query = { spaceId: Number(activeId.value), path: currentPath(), kind: currentKind.value }
   appliedQuery = null
-  if (standaloneKinds.includes(query.kind)) {
+  if (liveReportKinds.includes(query.kind)) {
     busy.value = false
     error.value = ''
     result.value = null
@@ -434,7 +436,7 @@ function selectReport(key) {
 }
 function beginCreate() {
   modalError.value = ''
-  draft.value = { id: 0, name: '', kind: standaloneKinds.includes(currentKind.value) ? 'profit_loss' : currentKind.value, from: from.value,
+  draft.value = { id: 0, name: '', kind: liveReportKinds.includes(currentKind.value) ? 'profit_loss' : currentKind.value, from: from.value,
     through: through.value, columns: currentKind.value === 'trial_balance'
       ? [...defaultBalanceColumns] : [], accountClass: '' }
   editorOpen.value = true
@@ -516,7 +518,7 @@ onBeforeUnmount(() => { ++generation; resetAgeing(); resetAudit() })
       </template>
     </LfPageHeader>
     <NcNoteCard v-if="error" type="error" role="alert">{{ error }}</NcNoteCard>
-    <NcButton v-if="error && !result && !busy && !standaloneKinds.includes(currentKind)"
+    <NcButton v-if="error && !result && !busy && !liveReportKinds.includes(currentKind)"
       variant="secondary" @click="execute">{{ t('librefinance', 'Try again') }}</NcButton>
     <NcNoteCard v-if="catalogError" type="error" role="alert">{{ catalogError }}</NcNoteCard>
     <NcButton v-if="catalogFailed" variant="secondary" :disabled="catalogBusy"
@@ -566,6 +568,7 @@ onBeforeUnmount(() => { ++generation; resetAgeing(); resetAudit() })
           </div>
         </div>
         <GeneralLedgerReport v-if="currentKind === 'general_ledger'" />
+        <GeneralLedgerReport v-else-if="currentKind === 'member_equity'" view="member_equity" />
         <section v-else-if="currentKind === 'audit'" class="lf-audit-report" :aria-label="t('librefinance', 'Audit of inconsistencies')">
           <NcNoteCard type="info">
             <p>{{ t('librefinance', 'This audit is read-only. It never changes, repairs or hides a financial record. A check that is unverified or unsupported is not a clean result.') }}</p>
