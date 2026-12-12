@@ -537,6 +537,7 @@ namespace OCA\LibreFinance;
  *     id: int,
  *     capability: string,
  *     available?: bool,
+ *     reason?: string,
  * }
  *
  * @psalm-type LibreFinanceAuditEvidence = array{

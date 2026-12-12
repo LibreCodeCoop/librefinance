@@ -268,4 +268,39 @@ $t->checkModule('5001 hidden invoicing claims change neither findings, bank_line
         && $bankStatus($v) === $bankStatus($hiddenBase)
         && $bankStatus($v)['status'] === 'checked'
         && $hasFinding($v, 'bank_line_journal_missing', 'bank_transaction', $hidLine));
+// Line-sum overflow: one invoice whose line totals overflow int64 must not hide an independent header
+// finding of another invoice; the line evidence becomes unverified. Control: without overflow the
+// header-versus-lines comparison still reports a differing invoice.
+$ovf = $t->check('create workspace for line-sum overflow cases', $a, 'POST', '/spaces',
+    ['name' => 'Synthetic overflow audit ' . $tag, 'kind' => 'organization', 'currency' => 'BRL'], 201);
+$ovfId = (int)$ovf['id'];
+$ctl = $t->check('create control workspace without overflow', $a, 'POST', '/spaces',
+    ['name' => 'Synthetic no-overflow audit ' . $tag, 'kind' => 'organization', 'currency' => 'BRL'], 201);
+$ctlId = (int)$ctl['id'];
+$inv = static fn(int $sid, string $number, int $total, int $paid): array => ['space_id' => $sid, 'number' => $number . $tag,
+    'kind' => 'invoice', 'status' => 'issued', 'currency' => 'BRL', 'issue_on' => '2026-01-01', 'due_on' => '2026-02-01',
+    'subtotal_minor' => $total, 'tax_minor' => 0, 'withheld_minor' => 0, 'total_minor' => $total, 'paid_minor' => $paid,
+    'version' => 0, 'created_by' => $a, 'created_at' => time()];
+$invLine = static fn(int $sid, int $invoiceId, int $no, int $amount): array => ['space_id' => $sid, 'invoice_id' => $invoiceId,
+    'line_no' => $no, 'description' => 'Synthetic', 'quantity' => 1, 'unit_price_minor' => $amount, 'base_minor' => $amount,
+    'tax_minor' => 0, 'withheld_minor' => 0, 'total_minor' => $amount];
+$overflowing = $seed('lfi_invoices', $inv($ovfId, 'OVF', PHP_INT_MAX, 0));
+$seed('lfi_invoice_lines', $invLine($ovfId, $overflowing, 1, PHP_INT_MAX));
+$seed('lfi_invoice_lines', $invLine($ovfId, $overflowing, 2, 1));
+$overSettled = $seed('lfi_invoices', $inv($ovfId, 'OVS', 1000, 2000));
+$mismatchCtl = $seed('lfi_invoices', $inv($ctlId, 'MIS', 100, 0));
+$seed('lfi_invoice_lines', $invLine($ctlId, $mismatchCtl, 1, 200));
+$docCheck = static fn(array $v): array => array_values(array_filter($v['checks'],
+    static fn(array $c): bool => $c['check'] === 'documents'))[0];
+$invFinding = static fn(array $v, string $code, int $id): int => count(array_filter($v['findings'],
+    static fn(array $f): bool => $f['code'] === $code && $f['entity'] === ['type' => 'invoice', 'id' => $id]));
+$t->checkModule('a line-sum overflow keeps the header over-settlement finding and marks line evidence unverified', $a, $app,
+    'GET', '/spaces/' . $ovfId . '/audit-inconsistencies', null, 200,
+    static fn(array $v): bool => $invFinding($v, 'invoice_over_settled', $overSettled) === 1
+        && $invFinding($v, 'document_total_mismatch', $overflowing) === 0
+        && $docCheck($v)['status'] === 'unverified' && $docCheck($v)['reason'] === 'money_overflow');
+$t->checkModule('control: without overflow a header/lines difference is reported and lines are verified', $a, $app,
+    'GET', '/spaces/' . $ctlId . '/audit-inconsistencies', null, 200,
+    static fn(array $v): bool => $invFinding($v, 'document_total_mismatch', $mismatchCtl) === 1
+        && $docCheck($v)['reason'] !== 'money_overflow');
 $t->finish();

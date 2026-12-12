@@ -779,6 +779,40 @@ final class AuditInconsistenciesServiceTest extends TestCase {
         self::assertContains('settlement_claim_missing', self::codes(self::build($base), 'settlements'));
     }
 
+    public function testHiddenInvoiceLinkNeitherCreatesNorSuppressesPositivePaidGapWithoutSettlements(): void {
+        $hidden = self::READ_ALL;
+        $hidden['invoice'] = false;
+        $facts = static fn(array $links, int $paid): array => [
+            'invoiceLinks' => $links,
+            'obligations' => [['id' => 5, 'amount_minor' => 1000, 'paid_minor' => $paid]],
+            'settlements' => [],
+        ];
+        $link = [['invoice_id' => 5, 'obligation_id' => 5]];
+        $paidCodes = static fn(array $r): array => array_values(array_filter(self::codes($r, 'settlements'),
+            static fn(string $c): bool => str_starts_with($c, 'obligation_paid')));
+        $linked300 = self::build($facts($link, 300), $hidden);
+        $linked0 = self::build($facts($link, 0), $hidden);
+        self::assertSame([], $paidCodes($linked300));
+        self::assertSame($linked0['findings'], $linked300['findings']);
+        // Controls: a standalone obligation and a readable invoice both keep the warning.
+        self::assertContains('obligation_paid_without_settlements', $paidCodes(self::build($facts([], 300), $hidden)));
+        self::assertContains('obligation_paid_without_settlements', $paidCodes(self::build($facts([], 300))));
+    }
+
+    public function testPaidBelowNativeSettlementsIsReportedWhenInvoiceLinksAreUnavailable(): void {
+        $facts = static fn(int $paid, bool $unavailable): array => [
+            'obligations' => [['id' => 5, 'amount_minor' => 1000, 'paid_minor' => $paid]],
+            'settlements' => [['id' => 1, 'obligation_id' => 5, 'amount_minor' => 200, 'journal_id' => null,
+                'operation_key' => null]],
+        ] + ($unavailable ? ['_unavailable' => ['invoiceLinks' => 'scope_too_large']] : []);
+        $paidCodes = static fn(array $f): array => array_values(array_filter(self::codes(self::build($f), 'settlements'),
+            static fn(string $c): bool => str_starts_with($c, 'obligation_paid')));
+        self::assertContains('obligation_paid_settlement_mismatch', $paidCodes($facts(100, true)));
+        self::assertSame([], $paidCodes($facts(200, true)));
+        // Control: complete link scan reports the same mismatch.
+        self::assertContains('obligation_paid_settlement_mismatch', $paidCodes($facts(100, false)));
+    }
+
     public function testCurrencyMismatchIsReportedEvenWhenPostingsSumToZero(): void {
         $codes = static fn(array $unbalanced): array => self::codes(self::build(['unbalanced' => $unbalanced]), 'documents');
         self::assertSame(['journal_currency_mismatch'],
@@ -800,6 +834,27 @@ final class AuditInconsistenciesServiceTest extends TestCase {
         $plain = $drill(['journal_id' => 3, 'total' => '100', 'foreign_postings' => 0]);
         self::assertSame('journal_unbalanced', $plain[0]['code']);
         self::assertArrayNotHasKey('available', $plain[0]['drilldown']);
+    }
+
+    public function testJournalDrilldownUnavailabilityAppliesAcrossChecks(): void {
+        $result = self::build([
+            'unbalanced' => [['journal_id' => 3, 'total' => '0', 'foreign_postings' => 1]],
+            'journalCategories' => [
+                ['id' => 3, 'category_id' => 4, 'category_row' => 4],
+                ['id' => 5, 'category_id' => 4, 'category_row' => 4],
+            ],
+        ]);
+        $inactive = array_values(array_filter($result['findings'],
+            static fn(array $f): bool => $f['check'] === 'categories' && $f['code'] === 'journal_category_inactive'));
+        $byJournal = [];
+        foreach ($inactive as $f) {
+            $byJournal[$f['entity']['id']] = $f;
+        }
+        self::assertCount(2, $byJournal);
+        self::assertFalse($byJournal[3]['drilldown']['available']);
+        self::assertSame('ledger_currency_mismatch', $byJournal[3]['drilldown']['reason']);
+        // Control: a journal with no foreign postings keeps its drill-down.
+        self::assertArrayNotHasKey('available', $byJournal[5]['drilldown']);
     }
 
     public function testDecimalStringsAreExact(): void {

@@ -174,6 +174,19 @@ final class AuditInconsistenciesService {
             'fiscal_periods' => self::fiscal($facts, $scale),
             'bank_lines' => self::bank($facts, $scale, $overflow),
         ];
+        $journalGone = [];
+        foreach ($all as $list) {
+            foreach ($list as $f) {
+                if ($f['entity']['type'] !== 'journal') {
+                    continue;
+                }
+                if (in_array($f['code'], self::ORPHAN_JOURNAL_CODES, true)) {
+                    $journalGone[$f['entity']['id']] = 'journal_not_found';
+                } elseif (in_array($f['code'], self::UNREADABLE_JOURNAL_CODES, true)) {
+                    $journalGone[$f['entity']['id']] ??= 'ledger_currency_mismatch';
+                }
+            }
+        }
         $checks = [];
         $findings = [];
         foreach (self::CHECKS as $check) {
@@ -226,11 +239,11 @@ final class AuditInconsistenciesService {
                     static fn(array $r): bool => $readable[$r['type']] ?? false));
                 $finding['drilldown'] = ['type' => $finding['entity']['type'], 'id' => $finding['entity']['id'],
                     'capability' => self::READ[$finding['entity']['type']][1]];
-                if (in_array($finding['code'], self::ORPHAN_JOURNAL_CODES, true)
-                    || in_array($finding['code'], self::UNREADABLE_JOURNAL_CODES, true)) {
+                if ($finding['entity']['type'] === 'journal' && isset($journalGone[$finding['entity']['id']])) {
                     // The journal row is missing, or the ledger refuses to read it (mixed currencies):
-                    // keep the id as evidence, offer no drill-down.
+                    // decided per journal, whatever the finding code. Keep the id as evidence, offer no drill-down.
                     $finding['drilldown']['available'] = false;
+                    $finding['drilldown']['reason'] = $journalGone[$finding['entity']['id']];
                 }
                 $findings[] = $finding;
             }
@@ -605,7 +618,7 @@ final class AuditInconsistenciesService {
                 }
                 // Without any authoritative record of an imported amount, a positive gap is an error
                 // only when it exceeds the exactly known baseline; otherwise a warning, never clean.
-                if ($hiddenLink && $total > 0 && $total <= $paid) {
+                if ($hiddenLink && $total <= $paid) {
                     // Positive-gap comparisons need invoice evidence: neither reported nor suppressed.
                     // Paid below native settlements needs none, so it falls through to the error branch.
                 } elseif ($total > 0 && $total > $paid) {
@@ -623,6 +636,10 @@ final class AuditInconsistenciesService {
                     $out[] = self::finding('settlements', 'obligation_paid_without_settlements', 'warning',
                         'obligation', $id, ['paid' => $paid], [], $scale);
                 }
+            } elseif ($settledExact && $total > $paid) {
+                // Recorded paid below the exact native settlements needs no invoice or import evidence.
+                $out[] = self::finding('settlements', 'obligation_paid_settlement_mismatch', 'error', 'obligation',
+                    $id, ['paid' => $paid, 'settled' => $total], [], $scale);
             }
         }
         $claims = [];
@@ -875,6 +892,20 @@ final class AuditInconsistenciesService {
             ->groupBy('i.id', 'i.kind', 'i.status', 'i.subtotal_minor', 'i.tax_minor', 'i.withheld_minor', 'i.total_minor', 'i.paid_minor')
             ->orderBy('i.id');
         $this->load('invoices', $q, $facts, $un);
+        if (($un['invoices'] ?? null) === 'money_overflow') {
+            // One corrupt line aggregate must not hide independent header findings: read the headers alone
+            // and mark only the line evidence unavailable (never combined with stale line totals).
+            unset($un['invoices']);
+            $q = $b();
+            $q->select('i.id', 'i.kind', 'i.status', 'i.subtotal_minor', 'i.tax_minor', 'i.withheld_minor', 'i.total_minor', 'i.paid_minor')
+                ->from('lfi_invoices', 'i')->where($this->sp($q, 'i.space_id', $spaceId))->orderBy('i.id');
+            $this->load('invoices', $q, $facts, $un);
+            foreach ($facts['invoices'] as $k => $row) {
+                $facts['invoices'][$k] = $row + ['line_count' => 0, 'line_base' => null, 'line_tax' => null,
+                    'line_withheld' => null, 'line_total' => null];
+            }
+            $lineUnavailable = 'money_overflow';
+        }
         $invoiceRows = [];
         $lineRows = [];
         foreach ($facts['invoices'] as $row) {
@@ -887,7 +918,9 @@ final class AuditInconsistenciesService {
         }
         $facts['invoices'] = $invoiceRows;
         $facts['invoiceLines'] = $lineRows;
-        if (isset($un['invoices'])) {
+        if (isset($lineUnavailable)) {
+            $un['invoiceLines'] = $lineUnavailable;
+        } elseif (isset($un['invoices'])) {
             $un['invoiceLines'] = $un['invoices'];
         }
 
