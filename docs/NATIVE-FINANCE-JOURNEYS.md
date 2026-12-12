@@ -17,6 +17,14 @@ to the posting, journal and evidence reference and states whether each row is
 counted or superseded by a production source. "Export CSV" is offered only with
 `reports.export`, reauthorizes each page and neutralizes spreadsheet formulas.
 
+Reference equivalence: signs, production-over-annual precedence and cent-exact
+totals follow the AGPL CapitalSocial and FrraAnnual reports of akaunting-reports
+(revision `c4d68aeb`, with attribution). Intentional differences: attribution is
+explicit rather than inferred from descriptions, categories or item names; revoked
+evidence, a changed account class, currency or an unavailable contact make a row
+unresolved (`evidence_unavailable`, `not_equity_account`, `currency_mismatch`,
+`contact_unavailable`) with totals unchanged; exports carry exact minor units.
+
 ### Retrying an interrupted payment allocation
 
 In Invoices, "Link previously recorded movement" generates one operation key per
