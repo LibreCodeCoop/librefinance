@@ -485,9 +485,19 @@ $t->checkModule('drill-down shows source postings, evidence and counted flags', 
         && array_column($v['items'], 'counted') === [true, false, true]
         && array_column($v['items'], 'evidenceId') === [$evidenceId, $evidenceId, $evidenceId]
         && $v['items'][0]['postingId'] === (int)$equityRows[0]['postingId'] && $v['nextAfterId'] === null);
-$t->checkModule('drill-down page and filters are keyset-stable', $a, $app, 'GET',
+$meFirst = $t->checkModule('drill-down page and filters are keyset-stable', $a, $app, 'GET',
     $base . '/member-equity/postings?year=2026&limit=2', null, 200,
-    static fn(array $v): bool => count($v['items']) === 2 && $v['nextAfterId'] === $v['items'][1]['attributionId']);
+    static fn(array $v): bool => count($v['items']) === 2 && $v['nextAfterId'] === $v['items'][1]['attributionId']
+        && preg_match('/^[0-9a-f]{64}$/D', $v['snapshot']) === 1);
+$t->checkModule('continuation with the page fingerprint returns the remaining row', $a, $app, 'GET',
+    $base . '/member-equity/postings?year=2026&limit=2&afterId=' . $meFirst['nextAfterId'] . '&snapshot=' . $meFirst['snapshot'],
+    null, 200, static fn(array $v): bool => array_column($v['items'], 'equityMinor') === ['-1200']
+        && $v['snapshot'] === $meFirst['snapshot']);
+$t->checkModule('continuation with a different fingerprint is refused as changed', $a, $app, 'GET',
+    $base . '/member-equity/export?year=2026&limit=2&afterId=' . $meFirst['nextAfterId'] . '&snapshot=' . str_repeat('0', 64),
+    null, 409);
+$t->checkModule('continuation without a fingerprint is refused', $a, $app, 'GET',
+    $base . '/member-equity/postings?year=2026&limit=2&afterId=' . $meFirst['nextAfterId'], null, 422);
 $t->checkModule('drill-down filters by month', $a, $app, 'GET',
     $base . '/member-equity/postings?year=2026&month=3', null, 200,
     static fn(array $v): bool => array_column($v['items'], 'equityMinor') === ['-1200']);

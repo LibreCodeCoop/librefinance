@@ -82,12 +82,23 @@ final class MemberEquityReportService {
         if ((string)$postingCurrency !== $currency) {
             throw new DomainException('ledger_currency_mismatch');
         }
-        if (!isset($this->evidence->activeEvidenceIds($spaceId, [$evidenceId])[$evidenceId])) {
-            throw new DomainException('evidence_not_found');
-        }
         $uid = $this->access->uid();
         $this->db->beginTransaction();
         try {
+            // First statement of the transaction: a same-value update takes the evidence row
+            // lock, so a concurrent revoke either committed first (seen below) or waits for
+            // this commit. The capability is checked again once any wait is over.
+            $lock = $this->db->getQueryBuilder();
+            $lock->update('lf_evidence')
+                ->set('state', $lock->createNamedParameter('active'))
+                ->where($lock->expr()->eq('space_id', $lock->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($lock->expr()->eq('evidence_id', $lock->createNamedParameter($evidenceId)))
+                ->andWhere($lock->expr()->eq('state', $lock->createNamedParameter('active')));
+            $lock->executeStatement();
+            $this->finance->requireModuleCapability($spaceId, self::MODULE, 'reports.manage');
+            if (!isset($this->evidence->activeEvidenceIds($spaceId, [$evidenceId])[$evidenceId])) {
+                throw new DomainException('evidence_not_found');
+            }
             $dup = $this->db->getQueryBuilder();
             $dup->select('id')->from('lf_member_equity')
                 ->where($dup->expr()->eq('space_id', $dup->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
@@ -111,6 +122,11 @@ final class MemberEquityReportService {
             $this->db->commit();
         } catch (\Throwable $e) {
             $this->db->rollBack();
+            // Two concurrent requests can pass the duplicate check; the unique key decides.
+            if ($e instanceof \OCP\DB\Exception
+                && $e->getReason() === \OCP\DB\Exception::REASON_UNIQUE_CONSTRAINT_VIOLATION) {
+                throw new DomainException('attribution_exists', previous: $e);
+            }
             throw $e;
         }
         return ['postingId' => $postingId, 'contactId' => $contactId, 'year' => $year, 'month' => $month,
@@ -127,6 +143,12 @@ final class MemberEquityReportService {
             $rows = $this->attributions($spaceId, $year, $contactId, $currency);
             $aggregate = self::aggregate($rows);
             [$unresolvedPostings, $unresolvedCount] = $this->unattributed($spaceId, $year, $currency);
+            // Attributions and unattributed postings are read separately (SQLite has no report
+            // transaction): a concurrent attribution must not make a posting vanish from both.
+            if ($rows !== $this->attributions($spaceId, $year, $contactId, $currency)
+                || [$unresolvedPostings, $unresolvedCount] !== $this->unattributed($spaceId, $year, $currency)) {
+                throw new DomainException('ledger_report_changed');
+            }
             $unavailable = [];
             foreach (array_values(array_unique(array_map(
                 static fn(array $u): string => (string)$u['reason'], $aggregate['unresolved']))) as $reason) {
@@ -163,21 +185,31 @@ final class MemberEquityReportService {
      * @return array<string,mixed>
      */
     public function postings(int $spaceId, int $year, int $contactId = 0, int $month = 0,
-        string $classification = '', int $afterId = 0, int $limit = self::PAGE_SIZE, bool $export = false): array {
+        string $classification = '', int $afterId = 0, int $limit = self::PAGE_SIZE, bool $export = false,
+        string $snapshot = ''): array {
         $capability = $export ? 'reports.export' : 'reports.read';
         $this->finance->requireModuleCapability($spaceId, self::MODULE, $capability);
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'ledger.read');
         self::validate($year, $contactId);
         $max = $export ? self::EXPORT_PAGE_SIZE : self::PAGE_SIZE;
         if ($month < 0 || $month > 12 || ($classification !== '' && !in_array($classification, self::CLASSES, true))
-            || $afterId < 0 || $limit < 1 || $limit > $max) {
+            || $afterId < 0 || $limit < 1 || $limit > $max
+            || ($snapshot !== '' && !preg_match('/^[0-9a-f]{64}$/D', $snapshot))
+            || ($afterId > 0 && $snapshot === '')) {
             throw new DomainException('invalid_filter');
         }
         $result = $this->budget->run($spaceId, function () use ($spaceId, $year, $contactId, $month,
-            $classification, $afterId, $limit): array {
+            $classification, $afterId, $limit, $snapshot): array {
             $currency = $this->finance->currency($spaceId, self::MODULE);
             $this->requireContact($spaceId, $contactId);
             $rows = self::aggregate($this->attributions($spaceId, $year, $contactId, $currency))['rows'];
+            // The fingerprint covers every attribution, its evidence state and its counted flag, so
+            // a continuation can never mix precedence decisions of two different states.
+            $fingerprint = hash('sha256', json_encode([1, $spaceId, $year, $contactId, $currency, $rows],
+                JSON_THROW_ON_ERROR));
+            if ($snapshot !== '' && !hash_equals($fingerprint, $snapshot)) {
+                throw new DomainException('ledger_report_changed');
+            }
             $items = [];
             $next = null;
             foreach ($rows as $row) {
@@ -196,6 +228,7 @@ final class MemberEquityReportService {
                 'year' => $year,
                 'currency' => $currency,
                 'currencyPrecision' => CurrencyMetadata::readMetadata($currency)['currencyPrecision'],
+                'snapshot' => $fingerprint,
                 'items' => $items,
                 'nextAfterId' => $next,
             ];

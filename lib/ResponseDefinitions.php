@@ -505,6 +505,7 @@ namespace OCA\LibreFinance;
  *     year: int,
  *     currency: string,
  *     currencyPrecision: ?int,
+ *     snapshot: string,
  *     items: list<LibreFinanceMemberEquityPosting>,
  *     nextAfterId: ?int,
  * }

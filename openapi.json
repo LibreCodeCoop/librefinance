@@ -8083,6 +8083,7 @@
                     "year",
                     "currency",
                     "currencyPrecision",
+                    "snapshot",
                     "items",
                     "nextAfterId"
                 ],
@@ -8101,6 +8102,9 @@
                         "type": "integer",
                         "format": "int64",
                         "nullable": true
+                    },
+                    "snapshot": {
+                        "type": "string"
                     },
                     "items": {
                         "type": "array",
@@ -36831,6 +36835,16 @@
                             }
                         }
                     },
+                    "409": {
+                        "description": "Attribution changed while the report was being read; apply it again",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
                     "422": {
                         "description": "Invalid year or filter, or oversized scope",
                         "content": {
@@ -36963,6 +36977,15 @@
                         }
                     },
                     {
+                        "name": "snapshot",
+                        "in": "query",
+                        "description": "Fingerprint returned by the first page, required with a cursor",
+                        "schema": {
+                            "type": "string",
+                            "default": ""
+                        }
+                    },
+                    {
                         "name": "OCS-APIRequest",
                         "in": "header",
                         "description": "Required to be true for the API request to pass",
@@ -36996,6 +37019,16 @@
                     },
                     "404": {
                         "description": "Workspace, module or member not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Attribution or evidence state changed since the first page",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -37136,6 +37169,15 @@
                         }
                     },
                     {
+                        "name": "snapshot",
+                        "in": "query",
+                        "description": "Fingerprint returned by the first page, required with a cursor",
+                        "schema": {
+                            "type": "string",
+                            "default": ""
+                        }
+                    },
+                    {
                         "name": "OCS-APIRequest",
                         "in": "header",
                         "description": "Required to be true for the API request to pass",
@@ -37169,6 +37211,16 @@
                     },
                     "404": {
                         "description": "Workspace, module or member not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Attribution or evidence state changed since the first page",
                         "content": {
                             "application/json": {
                                 "schema": {

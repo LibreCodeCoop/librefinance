@@ -349,11 +349,12 @@ final class ReportController extends Controller {
      * @param int $spaceId Workspace identifier
      * @param int $year Competence year (2000 to 2100)
      * @param int $contactId Optional member contact filter (0 means all)
-     * @return JSONResponse<Http::STATUS_OK, LibreFinanceMemberEquitySummary, array{}>|JSONResponse<Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>|JSONResponse<Http::STATUS_TOO_MANY_REQUESTS, LibreFinanceError, array{'Retry-After': string}>
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceMemberEquitySummary, array{}>|JSONResponse<Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>|JSONResponse<Http::STATUS_TOO_MANY_REQUESTS, LibreFinanceError, array{'Retry-After': string}>
      *
      * 200: Member totals, unresolved attribution and unavailable controls
      * 403: Capability reports.read denied or module disabled
      * 404: Workspace, module or member not found
+     * 409: Attribution changed while the report was being read; apply it again
      * 422: Invalid year or filter, or oversized scope
      * 429: Ledger report budget exhausted, retry after the Retry-After seconds
      */
@@ -374,11 +375,13 @@ final class ReportController extends Controller {
      * @param string $classification Optional capital or reserve (empty means both)
      * @param string $afterId Cursor: only attributions with a greater identifier
      * @param string $limit Page size, 1 to 50 (validated: 422 outside the range)
-     * @return JSONResponse<Http::STATUS_OK, LibreFinanceMemberEquityPostings, array{}>|JSONResponse<Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>|JSONResponse<Http::STATUS_TOO_MANY_REQUESTS, LibreFinanceError, array{'Retry-After': string}>
+     * @param string $snapshot Fingerprint returned by the first page, required with a cursor
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceMemberEquityPostings, array{}>|JSONResponse<Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>|JSONResponse<Http::STATUS_TOO_MANY_REQUESTS, LibreFinanceError, array{'Retry-After': string}>
      *
      * 200: Page of attributed postings and whether each is counted
      * 403: Capability reports.read or ledger.read denied, or module disabled
      * 404: Workspace, module or member not found
+     * 409: Attribution or evidence state changed since the first page
      * 422: Invalid year, filter, cursor or limit
      * 429: Ledger report budget exhausted, retry after the Retry-After seconds
      */
@@ -386,9 +389,10 @@ final class ReportController extends Controller {
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/member-equity/postings')]
     public function memberEquityPostings(int $spaceId, int $year, int $contactId = 0, int $month = 0,
-        string $classification = '', string $afterId = '0', string $limit = '50'): JSONResponse {
+        string $classification = '', string $afterId = '0', string $limit = '50', string $snapshot = ''): JSONResponse {
         return $this->respond(fn() => $this->memberEquity->postings($spaceId, $year, $contactId, $month,
-            $classification, $this->boundedInt($afterId, 'invalid_cursor'), $this->boundedInt($limit, 'invalid_limit')));
+            $classification, $this->boundedInt($afterId, 'invalid_cursor'), $this->boundedInt($limit, 'invalid_limit'),
+            false, $snapshot));
     }
 
     /**
@@ -401,11 +405,13 @@ final class ReportController extends Controller {
      * @param string $classification Optional capital or reserve (empty means both)
      * @param string $afterId Cursor: only attributions with a greater identifier
      * @param string $limit Page size, 1 to 250 (validated: 422 outside the range)
-     * @return JSONResponse<Http::STATUS_OK, LibreFinanceMemberEquityPostings, array{}>|JSONResponse<Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>|JSONResponse<Http::STATUS_TOO_MANY_REQUESTS, LibreFinanceError, array{'Retry-After': string}>
+     * @param string $snapshot Fingerprint returned by the first page, required with a cursor
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceMemberEquityPostings, array{}>|JSONResponse<Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>|JSONResponse<Http::STATUS_TOO_MANY_REQUESTS, LibreFinanceError, array{'Retry-After': string}>
      *
      * 200: Export page of attributed postings
      * 403: Capability reports.export or ledger.read denied, or module disabled
      * 404: Workspace, module or member not found
+     * 409: Attribution or evidence state changed since the first page
      * 422: Invalid year, filter, cursor or limit
      * 429: Ledger report budget exhausted, retry after the Retry-After seconds
      */
@@ -413,9 +419,10 @@ final class ReportController extends Controller {
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/member-equity/export')]
     public function memberEquityExport(int $spaceId, int $year, int $contactId = 0, int $month = 0,
-        string $classification = '', string $afterId = '0', string $limit = '250'): JSONResponse {
+        string $classification = '', string $afterId = '0', string $limit = '250', string $snapshot = ''): JSONResponse {
         return $this->respond(fn() => $this->memberEquity->postings($spaceId, $year, $contactId, $month,
-            $classification, $this->boundedInt($afterId, 'invalid_cursor'), $this->boundedInt($limit, 'invalid_limit'), true));
+            $classification, $this->boundedInt($afterId, 'invalid_cursor'), $this->boundedInt($limit, 'invalid_limit'),
+            true, $snapshot));
     }
 
     /**

@@ -1444,6 +1444,7 @@ OC.L10N.register(
     "Source postings" : "Lançamentos de origem",
     "Show source postings" : "Mostrar lançamentos de origem",
     "Evidence" : "Evidência",
+    "Posting" : "Partida",
     "Counted" : "Contado",
     "Superseded by production" : "Substituído pela produção",
     "No attribution evidence" : "Sem evidência de atribuição",

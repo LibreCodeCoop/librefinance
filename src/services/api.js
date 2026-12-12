@@ -310,6 +310,7 @@ function memberEquityQuery(scope, extra = {}) {
   if (Number(scope.contactId) > 0) query.set('contactId', String(Number(scope.contactId)))
   if (Number(scope.month) > 0) query.set('month', String(Number(scope.month)))
   if (scope.classification) query.set('classification', scope.classification)
+  if (scope.snapshot) query.set('snapshot', scope.snapshot)
   for (const [name, value] of Object.entries(extra)) query.set(name, String(value))
   return query.toString()
 }
