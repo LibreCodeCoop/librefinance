@@ -11,6 +11,7 @@ use OCP\AppFramework\Http\Attribute\FrontpageRoute;
 use DomainException;
 use OCA\LibreFinance\PublicAPI\FinanceApi;
 use OCA\LibreFinance\Domain\Reports\AgeingReportService;
+use OCA\LibreFinance\Domain\Reports\FinancialSummaryService;
 use OCA\LibreFinance\Domain\Reports\GeneralLedgerService;
 use OCA\LibreFinance\Domain\Reports\MigrationControlTotalsService;
 use OCA\LibreFinance\Domain\Reports\LedgerControlService;
@@ -33,12 +34,14 @@ use OCP\IRequest;
  * @psalm-import-type LibreFinanceAgeingSummary from ResponseDefinitions
  * @psalm-import-type LibreFinanceAgeingDetail from ResponseDefinitions
  * @psalm-import-type LibreFinanceMigrationControlTotals from ResponseDefinitions
+ * @psalm-import-type LibreFinanceFinancialSummary from ResponseDefinitions
+ * @psalm-import-type LibreFinanceFinancialSummaryDetail from ResponseDefinitions
  */
 final class ReportController extends Controller {
     public function __construct(string $appName, IRequest $request, private FinanceApi $finance,
         private GeneralLedgerService $generalLedger, private AgeingReportService $ageing,
         private MigrationControlTotalsService $controlTotals,
-        private LedgerControlService $ledgerControls) {
+        private LedgerControlService $ledgerControls, private FinancialSummaryService $summaries) {
         parent::__construct($appName, $request);
     }
 
@@ -331,6 +334,113 @@ final class ReportController extends Controller {
         return $this->respond(fn() => $this->controlTotals->controls($spaceId, $cutoff));
     }
 
+    /**
+     * Get an income, expense, income/expense, profit-and-loss or tax summary
+     *
+     * Read-only, exact minor-unit decimal strings per currency, never converted
+     * or mixed. The source is either posted ledger postings (ledger) or issued
+     * invoices and bills (invoices); the two are never added together. A
+     * reversal journal carries the opposite sign. Documents whose evidence is
+     * incomplete are counted and their values omitted, never reported as zero.
+     * Equivalence with any reference product is never claimed.
+     *
+     * @param int $spaceId Workspace identifier
+     * @param string $report income, expense, income_expense, profit_loss or tax
+     * @param string $from Inclusive start date (YYYY-MM-DD)
+     * @param string $through Inclusive end date (YYYY-MM-DD)
+     * @param string $basis accrual or cash
+     * @param string $source ledger or invoices (empty selects ledger, or invoices for tax)
+     * @param int $categoryId Optional ledger category filter (0 means all)
+     * @param string $currency Optional ISO currency filter (empty means all)
+     * @param int $partyId Optional contact filter for invoices (0 means all)
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceFinancialSummary, array{}>|JSONResponse<Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>|JSONResponse<Http::STATUS_TOO_MANY_REQUESTS, LibreFinanceError, array{'Retry-After': string}>
+     *
+     * 200: Exact totals per currency with explicit limitations
+     * 403: Capability reports.read or invoice.read denied, or module disabled
+     * 404: Workspace, module, category or contact not found
+     * 422: Invalid report, basis, source, date, currency, filter or oversized scope
+     * 429: Report budget exhausted, retry after the Retry-After seconds
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/financial-summary')]
+    public function financialSummary(int $spaceId, string $report, string $from, string $through,
+        string $basis = 'accrual', string $source = '', int $categoryId = 0, string $currency = '',
+        int $partyId = 0): JSONResponse {
+        return $this->respond(fn() => $this->summaries->summary(
+            $spaceId, $report, $from, $through, $basis, $source, $categoryId, $currency, $partyId));
+    }
+
+    /**
+     * Read one page of the rows contributing to a financial summary (drill-down)
+     *
+     * @param int $spaceId Workspace identifier
+     * @param string $report income, expense, income_expense, profit_loss or tax
+     * @param string $from Inclusive start date (YYYY-MM-DD)
+     * @param string $through Inclusive end date (YYYY-MM-DD)
+     * @param string $basis accrual or cash
+     * @param string $source ledger or invoices (empty selects ledger, or invoices for tax)
+     * @param int $categoryId Optional ledger category filter (0 means all)
+     * @param string $currency Optional ISO currency filter (empty means all)
+     * @param int $partyId Optional contact filter for invoices (0 means all)
+     * @param string $snapshot Snapshot fingerprint of a previous page, empty for the first page
+     * @param string $afterId Cursor: only rows with a greater identifier
+     * @param string $limit Page size, 1 to 50 (validated: 422 outside the range)
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceFinancialSummaryDetail, array{}>|JSONResponse<Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>|JSONResponse<Http::STATUS_TOO_MANY_REQUESTS, LibreFinanceError, array{'Retry-After': string}>
+     *
+     * 200: Page of contributing rows with exact decimal-string amounts
+     * 403: Capability reports.read or invoice.read denied, or module disabled
+     * 404: Workspace, module, category or contact not found
+     * 409: The records changed since the snapshot was taken
+     * 422: Invalid report, basis, source, date, currency, filter, cursor or limit
+     * 429: Report budget exhausted, retry after the Retry-After seconds
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/financial-summary/detail')]
+    public function financialSummaryDetail(int $spaceId, string $report, string $from, string $through,
+        string $basis = 'accrual', string $source = '', int $categoryId = 0, string $currency = '',
+        int $partyId = 0, string $snapshot = '', string $afterId = '0', string $limit = '50'): JSONResponse {
+        return $this->respond(fn() => $this->summaries->detail(
+            $spaceId, $report, $from, $through, $basis, $source, $categoryId, $currency, $partyId, $snapshot,
+            $this->boundedInt($afterId, 'invalid_cursor'), $this->boundedInt($limit, 'invalid_limit')));
+    }
+
+    /**
+     * Read one export page of a financial summary with the same scope
+     *
+     * @param int $spaceId Workspace identifier
+     * @param string $report income, expense, income_expense, profit_loss or tax
+     * @param string $from Inclusive start date (YYYY-MM-DD)
+     * @param string $through Inclusive end date (YYYY-MM-DD)
+     * @param string $snapshot Snapshot fingerprint of the summary being exported (required)
+     * @param string $basis accrual or cash
+     * @param string $source ledger or invoices (empty selects ledger, or invoices for tax)
+     * @param int $categoryId Optional ledger category filter (0 means all)
+     * @param string $currency Optional ISO currency filter (empty means all)
+     * @param int $partyId Optional contact filter for invoices (0 means all)
+     * @param string $afterId Cursor: only rows with a greater identifier
+     * @param string $limit Page size, 1 to 250 (validated: 422 outside the range)
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceFinancialSummaryDetail, array{}>|JSONResponse<Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>|JSONResponse<Http::STATUS_TOO_MANY_REQUESTS, LibreFinanceError, array{'Retry-After': string}>
+     *
+     * 200: Export page of contributing rows
+     * 403: Capability reports.export or invoice.read denied, or module disabled
+     * 404: Workspace, module, category or contact not found
+     * 409: The records changed since the snapshot was taken
+     * 422: Invalid report, basis, source, date, currency, filter, cursor, limit or empty snapshot
+     * 429: Report budget exhausted, retry after the Retry-After seconds
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/financial-summary/export')]
+    public function financialSummaryExport(int $spaceId, string $report, string $from, string $through,
+        string $snapshot, string $basis = 'accrual', string $source = '', int $categoryId = 0,
+        string $currency = '', int $partyId = 0, string $afterId = '0', string $limit = '250'): JSONResponse {
+        return $this->respond(fn() => $this->summaries->detail(
+            $spaceId, $report, $from, $through, $basis, $source, $categoryId, $currency, $partyId, $snapshot,
+            $this->boundedInt($afterId, 'invalid_cursor'), $this->boundedInt($limit, 'invalid_limit'), true));
+    }
+
     private function boundedInt(string $value, string $error): int {
         if (!preg_match('/^[0-9]{1,18}$/', $value)) {
             throw new DomainException($error);
@@ -350,7 +460,8 @@ final class ReportController extends Controller {
             }
             return new JSONResponse(['error' => $code], match ($code) {
                 'module_not_found', 'space_not_found', 'bank_account_not_found',
-                'account_not_found', 'journal_not_found', 'contact_not_found' => 404,
+                'account_not_found', 'journal_not_found', 'contact_not_found',
+                'category_not_found' => 404,
                 'ledger_report_changed' => 409,
                 'module_disabled', 'permission_denied' => 403,
                 default => 422,

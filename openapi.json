@@ -3843,6 +3843,145 @@
                     }
                 }
             },
+            "FinancialSummary": {
+                "type": "object",
+                "required": [
+                    "report",
+                    "source",
+                    "basis",
+                    "from",
+                    "through",
+                    "categoryId",
+                    "partyId",
+                    "currencyFilter",
+                    "equivalence",
+                    "limited",
+                    "limitations",
+                    "rowCount",
+                    "currencies",
+                    "breakdown",
+                    "snapshot"
+                ],
+                "properties": {
+                    "report": {
+                        "type": "string"
+                    },
+                    "source": {
+                        "type": "string"
+                    },
+                    "basis": {
+                        "type": "string"
+                    },
+                    "from": {
+                        "type": "string"
+                    },
+                    "through": {
+                        "type": "string"
+                    },
+                    "categoryId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "partyId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "currencyFilter": {
+                        "type": "string"
+                    },
+                    "equivalence": {
+                        "type": "string"
+                    },
+                    "limited": {
+                        "type": "boolean"
+                    },
+                    "limitations": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "rowCount": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "currencies": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/SummaryCurrency"
+                        }
+                    },
+                    "breakdown": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/SummaryBreakdown"
+                        }
+                    },
+                    "snapshot": {
+                        "type": "string"
+                    }
+                }
+            },
+            "FinancialSummaryDetail": {
+                "type": "object",
+                "required": [
+                    "report",
+                    "source",
+                    "basis",
+                    "from",
+                    "through",
+                    "snapshot",
+                    "rowCount",
+                    "limited",
+                    "limitations",
+                    "rows",
+                    "nextAfterId"
+                ],
+                "properties": {
+                    "report": {
+                        "type": "string"
+                    },
+                    "source": {
+                        "type": "string"
+                    },
+                    "basis": {
+                        "type": "string"
+                    },
+                    "from": {
+                        "type": "string"
+                    },
+                    "through": {
+                        "type": "string"
+                    },
+                    "snapshot": {
+                        "type": "string"
+                    },
+                    "rowCount": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "limited": {
+                        "type": "boolean"
+                    },
+                    "limitations": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "rows": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/SummaryRow"
+                        }
+                    },
+                    "nextAfterId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    }
+                }
+            },
             "FiscalLookup": {
                 "type": "object",
                 "required": [
@@ -11325,6 +11464,328 @@
                     },
                     "archived": {
                         "type": "boolean"
+                    }
+                }
+            },
+            "SummaryBreakdown": {
+                "type": "object",
+                "required": [
+                    "currency",
+                    "month",
+                    "categoryId",
+                    "incomeMinor",
+                    "expenseMinor",
+                    "rowCount"
+                ],
+                "properties": {
+                    "currency": {
+                        "type": "string"
+                    },
+                    "month": {
+                        "type": "string"
+                    },
+                    "categoryId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "incomeMinor": {
+                        "type": "string"
+                    },
+                    "expenseMinor": {
+                        "type": "string"
+                    },
+                    "rowCount": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                }
+            },
+            "SummaryCurrency": {
+                "type": "object",
+                "required": [
+                    "currency",
+                    "currencyPrecision",
+                    "rowCount"
+                ],
+                "properties": {
+                    "currency": {
+                        "type": "string"
+                    },
+                    "currencyPrecision": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "rowCount": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "incomeMinor": {
+                        "type": "string"
+                    },
+                    "expenseMinor": {
+                        "type": "string"
+                    },
+                    "resultMinor": {
+                        "type": "string"
+                    },
+                    "reversalRowCount": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "discountMinor": {
+                        "type": "string"
+                    },
+                    "taxMinor": {
+                        "type": "string"
+                    },
+                    "withheldMinor": {
+                        "type": "string"
+                    },
+                    "totalMinor": {
+                        "type": "string"
+                    },
+                    "partialCount": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "unavailableCount": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "excludedCancelledCount": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "settledMinor": {
+                        "type": "string"
+                    },
+                    "taxLines": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/SummaryTaxLine"
+                        }
+                    },
+                    "outputTaxMinor": {
+                        "type": "string"
+                    },
+                    "inputTaxMinor": {
+                        "type": "string"
+                    },
+                    "netTaxMinor": {
+                        "type": "string"
+                    },
+                    "withholdingOnSalesMinor": {
+                        "type": "string"
+                    },
+                    "withholdingOnPurchasesMinor": {
+                        "type": "string"
+                    }
+                }
+            },
+            "SummaryRow": {
+                "type": "object",
+                "required": [
+                    "id",
+                    "kind",
+                    "date",
+                    "currency",
+                    "direction",
+                    "evidence",
+                    "unavailableReason",
+                    "amountMinor",
+                    "discountMinor",
+                    "taxMinor",
+                    "withheldMinor",
+                    "totalMinor",
+                    "settledMinor",
+                    "journalId",
+                    "accountId",
+                    "accountCode",
+                    "categoryId",
+                    "memo",
+                    "reversedJournalId",
+                    "documentNumber",
+                    "documentStatus",
+                    "contactId",
+                    "taxComponents"
+                ],
+                "properties": {
+                    "id": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "kind": {
+                        "type": "string"
+                    },
+                    "date": {
+                        "type": "string"
+                    },
+                    "currency": {
+                        "type": "string"
+                    },
+                    "direction": {
+                        "type": "string"
+                    },
+                    "evidence": {
+                        "type": "string"
+                    },
+                    "unavailableReason": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "amountMinor": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "discountMinor": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "taxMinor": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "withheldMinor": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "totalMinor": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "settledMinor": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "journalId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "accountId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "accountCode": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "categoryId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "memo": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "reversedJournalId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "documentNumber": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "documentStatus": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "contactId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "taxComponents": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/SummaryTaxComponent"
+                        }
+                    }
+                }
+            },
+            "SummaryTaxComponent": {
+                "type": "object",
+                "required": [
+                    "kind",
+                    "code",
+                    "ruleId",
+                    "rateBps",
+                    "inclusive",
+                    "taxableBaseMinor",
+                    "amountMinor"
+                ],
+                "properties": {
+                    "kind": {
+                        "type": "string"
+                    },
+                    "code": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "ruleId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "rateBps": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "inclusive": {
+                        "type": "boolean"
+                    },
+                    "taxableBaseMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "amountMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                }
+            },
+            "SummaryTaxLine": {
+                "type": "object",
+                "required": [
+                    "direction",
+                    "kind",
+                    "code",
+                    "rateBps",
+                    "inclusive",
+                    "documentCount",
+                    "taxableBaseMinor",
+                    "amountMinor"
+                ],
+                "properties": {
+                    "direction": {
+                        "type": "string"
+                    },
+                    "kind": {
+                        "type": "string"
+                    },
+                    "code": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "rateBps": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "inclusive": {
+                        "type": "boolean"
+                    },
+                    "documentCount": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "taxableBaseMinor": {
+                        "type": "string"
+                    },
+                    "amountMinor": {
+                        "type": "string"
                     }
                 }
             },
@@ -36364,6 +36825,651 @@
                     },
                     "422": {
                         "description": "Invalid cutoff or oversized scope",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "Report budget exhausted, retry after the Retry-After seconds",
+                        "headers": {
+                            "Retry-After": {
+                                "schema": {
+                                    "type": "string"
+                                }
+                            }
+                        },
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Current user is not logged in",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": [
+                                        "message"
+                                    ],
+                                    "properties": {
+                                        "message": {
+                                            "type": "string"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/financial-summary": {
+            "get": {
+                "operationId": "report-financial-summary",
+                "summary": "Get an income, expense, income/expense, profit-and-loss or tax summary",
+                "description": "Read-only, exact minor-unit decimal strings per currency, never converted or mixed. The source is either posted ledger postings (ledger) or issued invoices and bills (invoices); the two are never added together. A reversal journal carries the opposite sign. Documents whose evidence is incomplete are counted and their values omitted, never reported as zero. Equivalence with any reference product is never claimed.",
+                "tags": [
+                    "report"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "report",
+                        "in": "query",
+                        "description": "income, expense, income_expense, profit_loss or tax",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "from",
+                        "in": "query",
+                        "description": "Inclusive start date (YYYY-MM-DD)",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "through",
+                        "in": "query",
+                        "description": "Inclusive end date (YYYY-MM-DD)",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "basis",
+                        "in": "query",
+                        "description": "accrual or cash",
+                        "schema": {
+                            "type": "string",
+                            "default": "accrual"
+                        }
+                    },
+                    {
+                        "name": "source",
+                        "in": "query",
+                        "description": "ledger or invoices (empty selects ledger, or invoices for tax)",
+                        "schema": {
+                            "type": "string",
+                            "default": ""
+                        }
+                    },
+                    {
+                        "name": "categoryId",
+                        "in": "query",
+                        "description": "Optional ledger category filter (0 means all)",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
+                            "default": 0
+                        }
+                    },
+                    {
+                        "name": "currency",
+                        "in": "query",
+                        "description": "Optional ISO currency filter (empty means all)",
+                        "schema": {
+                            "type": "string",
+                            "default": ""
+                        }
+                    },
+                    {
+                        "name": "partyId",
+                        "in": "query",
+                        "description": "Optional contact filter for invoices (0 means all)",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
+                            "default": 0
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Exact totals per currency with explicit limitations",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/FinancialSummary"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability reports.read or invoice.read denied, or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, module, category or contact not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid report, basis, source, date, currency, filter or oversized scope",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "Report budget exhausted, retry after the Retry-After seconds",
+                        "headers": {
+                            "Retry-After": {
+                                "schema": {
+                                    "type": "string"
+                                }
+                            }
+                        },
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Current user is not logged in",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": [
+                                        "message"
+                                    ],
+                                    "properties": {
+                                        "message": {
+                                            "type": "string"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/financial-summary/detail": {
+            "get": {
+                "operationId": "report-financial-summary-detail",
+                "summary": "Read one page of the rows contributing to a financial summary (drill-down)",
+                "tags": [
+                    "report"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "report",
+                        "in": "query",
+                        "description": "income, expense, income_expense, profit_loss or tax",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "from",
+                        "in": "query",
+                        "description": "Inclusive start date (YYYY-MM-DD)",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "through",
+                        "in": "query",
+                        "description": "Inclusive end date (YYYY-MM-DD)",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "basis",
+                        "in": "query",
+                        "description": "accrual or cash",
+                        "schema": {
+                            "type": "string",
+                            "default": "accrual"
+                        }
+                    },
+                    {
+                        "name": "source",
+                        "in": "query",
+                        "description": "ledger or invoices (empty selects ledger, or invoices for tax)",
+                        "schema": {
+                            "type": "string",
+                            "default": ""
+                        }
+                    },
+                    {
+                        "name": "categoryId",
+                        "in": "query",
+                        "description": "Optional ledger category filter (0 means all)",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
+                            "default": 0
+                        }
+                    },
+                    {
+                        "name": "currency",
+                        "in": "query",
+                        "description": "Optional ISO currency filter (empty means all)",
+                        "schema": {
+                            "type": "string",
+                            "default": ""
+                        }
+                    },
+                    {
+                        "name": "partyId",
+                        "in": "query",
+                        "description": "Optional contact filter for invoices (0 means all)",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
+                            "default": 0
+                        }
+                    },
+                    {
+                        "name": "snapshot",
+                        "in": "query",
+                        "description": "Snapshot fingerprint of a previous page, empty for the first page",
+                        "schema": {
+                            "type": "string",
+                            "default": ""
+                        }
+                    },
+                    {
+                        "name": "afterId",
+                        "in": "query",
+                        "description": "Cursor: only rows with a greater identifier",
+                        "schema": {
+                            "type": "string",
+                            "default": "0"
+                        }
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "description": "Page size, 1 to 50 (validated: 422 outside the range)",
+                        "schema": {
+                            "type": "string",
+                            "default": "50"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Page of contributing rows with exact decimal-string amounts",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/FinancialSummaryDetail"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability reports.read or invoice.read denied, or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, module, category or contact not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "The records changed since the snapshot was taken",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid report, basis, source, date, currency, filter, cursor or limit",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "Report budget exhausted, retry after the Retry-After seconds",
+                        "headers": {
+                            "Retry-After": {
+                                "schema": {
+                                    "type": "string"
+                                }
+                            }
+                        },
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Current user is not logged in",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": [
+                                        "message"
+                                    ],
+                                    "properties": {
+                                        "message": {
+                                            "type": "string"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/financial-summary/export": {
+            "get": {
+                "operationId": "report-financial-summary-export",
+                "summary": "Read one export page of a financial summary with the same scope",
+                "tags": [
+                    "report"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "report",
+                        "in": "query",
+                        "description": "income, expense, income_expense, profit_loss or tax",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "from",
+                        "in": "query",
+                        "description": "Inclusive start date (YYYY-MM-DD)",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "through",
+                        "in": "query",
+                        "description": "Inclusive end date (YYYY-MM-DD)",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "snapshot",
+                        "in": "query",
+                        "description": "Snapshot fingerprint of the summary being exported (required)",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "basis",
+                        "in": "query",
+                        "description": "accrual or cash",
+                        "schema": {
+                            "type": "string",
+                            "default": "accrual"
+                        }
+                    },
+                    {
+                        "name": "source",
+                        "in": "query",
+                        "description": "ledger or invoices (empty selects ledger, or invoices for tax)",
+                        "schema": {
+                            "type": "string",
+                            "default": ""
+                        }
+                    },
+                    {
+                        "name": "categoryId",
+                        "in": "query",
+                        "description": "Optional ledger category filter (0 means all)",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
+                            "default": 0
+                        }
+                    },
+                    {
+                        "name": "currency",
+                        "in": "query",
+                        "description": "Optional ISO currency filter (empty means all)",
+                        "schema": {
+                            "type": "string",
+                            "default": ""
+                        }
+                    },
+                    {
+                        "name": "partyId",
+                        "in": "query",
+                        "description": "Optional contact filter for invoices (0 means all)",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
+                            "default": 0
+                        }
+                    },
+                    {
+                        "name": "afterId",
+                        "in": "query",
+                        "description": "Cursor: only rows with a greater identifier",
+                        "schema": {
+                            "type": "string",
+                            "default": "0"
+                        }
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "description": "Page size, 1 to 250 (validated: 422 outside the range)",
+                        "schema": {
+                            "type": "string",
+                            "default": "250"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Export page of contributing rows",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/FinancialSummaryDetail"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability reports.export or invoice.read denied, or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, module, category or contact not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "The records changed since the snapshot was taken",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid report, basis, source, date, currency, filter, cursor, limit or empty snapshot",
                         "content": {
                             "application/json": {
                                 "schema": {

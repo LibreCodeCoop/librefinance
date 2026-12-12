@@ -591,6 +591,21 @@
       "route": "librefinance.report.ageingexport"
     },
     {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/financial-summary",
+      "request": "GET",
+      "route": "librefinance.report.financialsummary"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/financial-summary/detail",
+      "request": "GET",
+      "route": "librefinance.report.financialsummarydetail"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/financial-summary/export",
+      "request": "GET",
+      "route": "librefinance.report.financialsummaryexport"
+    },
+    {
       "path": "/apps/librefinance/api/spaces/{spaceId}/migration-control-totals",
       "request": "GET",
       "route": "librefinance.report.migrationcontroltotals"

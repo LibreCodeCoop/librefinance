@@ -506,6 +506,118 @@ namespace OCA\LibreFinance;
  *     nextAfterId: ?int,
  * }
  *
+ * @psalm-type LibreFinanceSummaryTaxLine = array{
+ *     direction: string,
+ *     kind: string,
+ *     code: ?string,
+ *     rateBps: int,
+ *     inclusive: bool,
+ *     documentCount: int,
+ *     taxableBaseMinor: string,
+ *     amountMinor: string,
+ * }
+ *
+ * @psalm-type LibreFinanceSummaryCurrency = array{
+ *     currency: string,
+ *     currencyPrecision: int,
+ *     rowCount: int,
+ *     incomeMinor?: string,
+ *     expenseMinor?: string,
+ *     resultMinor?: string,
+ *     reversalRowCount?: int,
+ *     discountMinor?: string,
+ *     taxMinor?: string,
+ *     withheldMinor?: string,
+ *     totalMinor?: string,
+ *     partialCount?: int,
+ *     unavailableCount?: int,
+ *     excludedCancelledCount?: int,
+ *     settledMinor?: string,
+ *     taxLines?: list<LibreFinanceSummaryTaxLine>,
+ *     outputTaxMinor?: string,
+ *     inputTaxMinor?: string,
+ *     netTaxMinor?: string,
+ *     withholdingOnSalesMinor?: string,
+ *     withholdingOnPurchasesMinor?: string,
+ * }
+ *
+ * @psalm-type LibreFinanceSummaryBreakdown = array{
+ *     currency: string,
+ *     month: string,
+ *     categoryId: int,
+ *     incomeMinor: string,
+ *     expenseMinor: string,
+ *     rowCount: int,
+ * }
+ *
+ * @psalm-type LibreFinanceFinancialSummary = array{
+ *     report: string,
+ *     source: string,
+ *     basis: string,
+ *     from: string,
+ *     through: string,
+ *     categoryId: int,
+ *     partyId: int,
+ *     currencyFilter: string,
+ *     equivalence: string,
+ *     limited: bool,
+ *     limitations: list<string>,
+ *     rowCount: int,
+ *     currencies: list<LibreFinanceSummaryCurrency>,
+ *     breakdown: list<LibreFinanceSummaryBreakdown>,
+ *     snapshot: string,
+ * }
+ *
+ * @psalm-type LibreFinanceSummaryTaxComponent = array{
+ *     kind: string,
+ *     code: ?string,
+ *     ruleId: ?int,
+ *     rateBps: int,
+ *     inclusive: bool,
+ *     taxableBaseMinor: int,
+ *     amountMinor: int,
+ * }
+ *
+ * @psalm-type LibreFinanceSummaryRow = array{
+ *     id: int,
+ *     kind: string,
+ *     date: string,
+ *     currency: string,
+ *     direction: string,
+ *     evidence: string,
+ *     unavailableReason: ?string,
+ *     amountMinor: ?string,
+ *     discountMinor: ?string,
+ *     taxMinor: ?string,
+ *     withheldMinor: ?string,
+ *     totalMinor: ?string,
+ *     settledMinor: ?string,
+ *     journalId: ?int,
+ *     accountId: ?int,
+ *     accountCode: ?string,
+ *     categoryId: ?int,
+ *     memo: ?string,
+ *     reversedJournalId: ?int,
+ *     documentNumber: ?string,
+ *     documentStatus: ?string,
+ *     contactId: ?int,
+ *     taxComponents: list<LibreFinanceSummaryTaxComponent>,
+ * }
+ *
+ * @psalm-type LibreFinanceFinancialSummaryDetail = array{
+ *     report: string,
+ *     source: string,
+ *     basis: string,
+ *     from: string,
+ *     through: string,
+ *     snapshot: string,
+ *     rowCount: int,
+ *     limited: bool,
+ *     limitations: list<string>,
+ *     rows: list<LibreFinanceSummaryRow>,
+ *     nextAfterId: ?int,
+ * }
+ *
  * @psalm-type LibreFinanceMigrationControl = array{
  *     name: string,
  *     minor: string,

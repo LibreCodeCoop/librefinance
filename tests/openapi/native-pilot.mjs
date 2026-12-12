@@ -154,7 +154,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       [method.toUpperCase() + ' ' + path.replace(/^\/index\.php/, ''), item[method]]))
     .filter(([key]) => bankKeys.has(key)))
   const keyOf = route => route.request + ' ' + route.path
-  assert.equal(routes.length, 46) // includes migration control totals (#371), bank connections (#332), auto-sync opt-in (#372), sync status and trigger (#361), import-sources list and preview (#331), historical relationships (#360), source bindings (#368), ledger controls (#377) and neutral-bundle import review, plan and apply (#369)
+  assert.equal(routes.length, 49) // includes financial summary, drill-down and export (#402), migration control totals (#371), bank connections (#332), auto-sync opt-in (#372), sync status and trigger (#361), import-sources list and preview (#331), historical relationships (#360), source bindings (#368), ledger controls (#377) and neutral-bundle import review, plan and apply (#369)
   assert.deepEqual([...operations.keys()].sort(), routes.map(keyOf).sort())
   {
     const key = exportRoute.request + ' ' + exportRoute.path
@@ -253,6 +253,21 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       ['asOf', 'direction', 'partyId', 'currencyFilter', 'items', 'nextAfterId'],
       [['spaceId', true], ['asOf', true], ['direction', true], ['partyId', false], ['currency', false],
         ['afterId', false], ['limit', false]], null],
+    'librefinance.report.financialsummary': ['200', ['403', '404', '422', '429'],
+      ['report', 'source', 'basis', 'from', 'through', 'equivalence', 'limited', 'limitations', 'currencies',
+        'breakdown', 'snapshot'],
+      [['spaceId', true], ['report', true], ['from', true], ['through', true], ['basis', false], ['source', false],
+        ['categoryId', false], ['currency', false], ['partyId', false]], null],
+    'librefinance.report.financialsummarydetail': ['200', ['403', '404', '409', '422', '429'],
+      ['report', 'source', 'snapshot', 'limited', 'limitations', 'rows', 'nextAfterId'],
+      [['spaceId', true], ['report', true], ['from', true], ['through', true], ['basis', false], ['source', false],
+        ['categoryId', false], ['currency', false], ['partyId', false], ['snapshot', false], ['afterId', false],
+        ['limit', false]], null],
+    'librefinance.report.financialsummaryexport': ['200', ['403', '404', '409', '422', '429'],
+      ['report', 'source', 'snapshot', 'limited', 'limitations', 'rows', 'nextAfterId'],
+      [['spaceId', true], ['report', true], ['from', true], ['through', true], ['snapshot', true], ['basis', false],
+        ['source', false], ['categoryId', false], ['currency', false], ['partyId', false], ['afterId', false],
+        ['limit', false]], null],
     'librefinance.report.migrationcontroltotals': ['200', ['403', '404', '422', '429'],
       ['cutoff', 'scopes', 'diagnostics', 'diagnosticsTruncated'],
       [['spaceId', true], ['cutoff', true]], null],
@@ -667,6 +682,39 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   const staleExport = new Map(operations)
   staleExport.delete('GET ' + base + 'ageing-report/export')
   assert.throws(() => assertAgeing(staleExport), /ageing export route/)
+  // Financial summaries (#402): exact string totals per currency, explicit
+  // limitation flags and nullable row values. A stale spec must be rejected.
+  const assertFinancialSummary = specOperations => {
+    const summary = specOperations.get('GET ' + base + 'financial-summary')
+    assert(summary, 'financial summary route')
+    const body = summary.responses['200'].content['application/json'].schema
+    const currency = body.properties.currencies.items
+    assert.equal(currency.properties.incomeMinor.type, 'string', 'summary total is an exact string')
+    assert(body.properties.limitations, 'summary lacks limitations')
+    assert(body.properties.limited, 'summary lacks limited flag')
+    assert(body.properties.equivalence, 'summary lacks equivalence statement')
+    const detail = specOperations.get('GET ' + base + 'financial-summary/detail')
+    assert(detail, 'financial summary detail route')
+    const row = detail.responses['200'].content['application/json'].schema.properties.rows.items
+    for (const field of ['amountMinor', 'evidence', 'unavailableReason', 'taxComponents']) {
+      assert(row.properties[field], 'summary row lacks ' + field)
+    }
+    assert.equal(row.properties.amountMinor.nullable, true, 'unavailable row value is null, never zero')
+    assert(specOperations.get('GET ' + base + 'financial-summary/export'), 'financial summary export route')
+    for (const name of ['financial-summary', 'financial-summary/detail', 'financial-summary/export']) {
+      assert.equal(specOperations.get('GET ' + base + name).responses['429'].headers['Retry-After'].schema.type,
+        'string', name)
+    }
+  }
+  assertFinancialSummary(operations)
+  const staleSummaryShape = new Map(operations)
+  const staleSummaryOperation = structuredClone(operations.get('GET ' + base + 'financial-summary'))
+  delete staleSummaryOperation.responses['200'].content['application/json'].schema.properties.limitations
+  staleSummaryShape.set('GET ' + base + 'financial-summary', staleSummaryOperation)
+  assert.throws(() => assertFinancialSummary(staleSummaryShape), /summary lacks limitations/)
+  const staleSummaryExport = new Map(operations)
+  staleSummaryExport.delete('GET ' + base + 'financial-summary/export')
+  assert.throws(() => assertFinancialSummary(staleSummaryExport), /financial summary export route/)
   // Migration control totals (#371): comparator-shaped exact string minors and
   // explicit unverified diagnostics. A stale spec must be rejected.
   const controlsName = 'GET ' + base + 'migration-control-totals'

@@ -167,6 +167,109 @@ final class TaxCalculator {
             'components'=>$components];
     }
 
+    /**
+     * Read-only reconciliation of ONE stored invoice line with its immutable
+     * tax snapshot, for reports. It recalculates nothing and invents no rule:
+     * it only normalizes the stored discount and tax components (v1 contract or
+     * the legacy single rule) and proves they add up to the stored line amounts.
+     * Returns null when the evidence is incomplete or inconsistent, so a report
+     * omits the value instead of guessing it.
+     *
+     * @param array<string,mixed> $line quantity, unit_price_minor, tax_snapshot (JSON or array),
+     *     base_minor, tax_minor, withheld_minor, total_minor
+     * @return array{discountMinor:int,components:list<array{kind:string,code:?string,ruleId:?int,rateBps:int,inclusive:bool,taxableBaseMinor:int,amountMinor:int}>}|null
+     */
+    public static function reconcileLine(array $line):?array {
+        foreach (['quantity','unit_price_minor','base_minor','tax_minor','withheld_minor','total_minor'] as $key) {
+            if (!isset($line[$key]) || !(is_int($line[$key]) || (is_string($line[$key])
+                    && preg_match('/^-?\d{1,18}$/D',$line[$key])===1))) {
+                return null;
+            }
+        }
+        $quantity=(int)$line['quantity'];
+        $unit=(int)$line['unit_price_minor'];
+        $base=(int)$line['base_minor'];
+        $tax=(int)$line['tax_minor'];
+        $withheld=(int)$line['withheld_minor'];
+        $total=(int)$line['total_minor'];
+        if ($quantity<1 || $quantity>100000 || $unit<0 || $unit>intdiv(self::MAX_MINOR,$quantity)
+            || $base<0 || $tax<0 || $withheld<0 || $total!==$base+$tax-$withheld) {
+            return null;
+        }
+        $gross=$quantity*$unit;
+        $snapshot=$line['tax_snapshot']??null;
+        if (is_string($snapshot)) {
+            $snapshot=json_decode($snapshot,true);
+            if (!is_array($snapshot)) {
+                return null;
+            }
+        }
+        if ($snapshot===null) {
+            return ($base===$gross && $tax===0 && $withheld===0)
+                ? ['discountMinor'=>0,'components'=>[]] : null;
+        }
+        if (!is_array($snapshot)) {
+            return null;
+        }
+        $components=[];
+        if (($snapshot['contractVersion']??null)===self::CONTRACT_VERSION) {
+            $discount=$snapshot['discountMinor']??null;
+            if (!is_int($discount) || ($snapshot['grossMinor']??null)!==$gross
+                || $discount<0 || $discount>$gross || !is_array($snapshot['components']??null)
+                || !array_is_list($snapshot['components'])) {
+                return null;
+            }
+            $taxSum=0;
+            $withheldSum=0;
+            foreach ($snapshot['components'] as $component) {
+                if (!is_array($component) || !is_int($component['amountMinor']??null)
+                    || !is_int($component['taxableBaseMinor']??null) || !is_int($component['rateBps']??null)
+                    || !is_string($component['kind']??null) || !is_bool($component['inclusive']??null)
+                    || !in_array($component['kind'],['vat','sales','withholding','other'],true)
+                    || $component['amountMinor']<0) {
+                    return null;
+                }
+                $component['kind']==='withholding'
+                    ? $withheldSum+=$component['amountMinor'] : $taxSum+=$component['amountMinor'];
+                $components[]=['kind'=>$component['kind'],
+                    'code'=>is_string($component['code']??null)?$component['code']:null,
+                    'ruleId'=>is_int($component['ruleId']??null)?$component['ruleId']:null,
+                    'rateBps'=>$component['rateBps'],'inclusive'=>$component['inclusive'],
+                    'taxableBaseMinor'=>$component['taxableBaseMinor'],'amountMinor'=>$component['amountMinor']];
+            }
+            if ($taxSum!==$tax || $withheldSum!==$withheld) {
+                return null;
+            }
+            // Discounted net = base plus any inclusive tax extracted from it.
+            $inclusiveTax=0;
+            foreach ($components as $component) {
+                if ($component['inclusive'] && $component['kind']!=='withholding') {
+                    $inclusiveTax+=$component['amountMinor'];
+                }
+            }
+            return $base+$inclusiveTax===$gross-$discount
+                ? ['discountMinor'=>$discount,'components'=>$components] : null;
+        }
+        // Legacy single rule (snapshot is the rule row).
+        $kind=$snapshot['kind']??null;
+        $rate=$snapshot['rate_bps']??null;
+        if (!is_string($kind) || !in_array($kind,['vat','sales','withholding','other'],true)
+            || !(is_int($rate) || (is_string($rate) && preg_match('/^\d{1,9}$/D',$rate)===1))) {
+            return null;
+        }
+        $inclusive=(bool)($snapshot['inclusive']??false);
+        $amount=$kind==='withholding' ? $withheld : $tax;
+        if (($kind==='withholding' && $tax!==0) || ($kind!=='withholding' && $withheld!==0)
+            || $base!==($inclusive && $kind!=='withholding' ? $gross-$tax : $gross)) {
+            return null;
+        }
+        return ['discountMinor'=>0,'components'=>[['kind'=>$kind,
+            'code'=>is_string($snapshot['code']??null)?$snapshot['code']:null,
+            'ruleId'=>isset($snapshot['id'])?(int)$snapshot['id']:null,
+            'rateBps'=>(int)$rate,'inclusive'=>$inclusive,
+            'taxableBaseMinor'=>$base,'amountMinor'=>$amount]]];
+    }
+
     private static function divideRound(int $numerator,int $denominator):int {
         return intdiv($numerator+intdiv($denominator,2),$denominator);
     }

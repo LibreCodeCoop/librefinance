@@ -1,0 +1,759 @@
+<?php
+/**
+ * SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+declare(strict_types=1);
+
+namespace OCA\LibreFinance\Domain\Reports;
+
+use DomainException;
+use OCA\LibreFinance\Domain\Currency\CurrencyMetadata;
+use OCA\LibreFinance\Domain\Invoicing\TaxCalculator;
+use OCA\LibreFinance\PublicAPI\FinanceApi;
+use OCP\DB\QueryBuilder\IQueryBuilder;
+use OCP\IDBConnection;
+
+/**
+ * Read-only income, expense, income/expense, profit-and-loss and tax summaries
+ * with drill-down and export, from authoritative records only.
+ *
+ * Two explicit, never-mixed sources (mixing them would double count a sale that
+ * is both invoiced and banked):
+ *  - ledger: posted revenue/expense postings of lf_journals (debit positive;
+ *    income is the credit side). A posted reversal journal carries the
+ *    opposite sign, so the net already contains it.
+ *  - invoices: issued commercial documents of lfi_invoices (invoice = income,
+ *    bill = expense), with the stored discount, tax and withholding evidence.
+ *
+ * Bases: accrual uses the journal date or the document issue date. Cash uses
+ * journals that contain a bank posting (ledger) or the dated, posted and
+ * unreversed settlement allocations (invoices). A document is recognized on
+ * cash basis only when it is fully settled and the completing settlement falls
+ * in the period; a partial settlement reports only the exact cash settled and
+ * omits the component split (no proportional-rounding policy is invented).
+ * Any document whose evidence is incomplete is counted and listed but its
+ * values are omitted, never reported as zero. Amounts are integer minor units
+ * serialized as decimal strings; currencies are never converted or mixed.
+ */
+final class FinancialSummaryService {
+    private const REPORTS_MODULE = 'librefinance_reports';
+    private const INVOICING_MODULE = 'librefinance_invoicing';
+    public const REPORTS = ['income', 'expense', 'income_expense', 'profit_loss', 'tax'];
+    private const PAGE_SIZE = 50;
+    private const EXPORT_PAGE_SIZE = 250;
+    private const CHUNK = 500;
+    private const MAX_SCAN = 20000;
+    private const MAX_GROUPS = 2000;
+
+    public function __construct(private FinanceApi $finance, private IDBConnection $db,
+        private LedgerQueryBudget $budget) {}
+
+    /** @return array<string,mixed> */
+    public function summary(int $spaceId, string $report, string $from, string $through, string $basis = 'accrual',
+        string $source = '', int $categoryId = 0, string $currency = '', int $partyId = 0): array {
+        $scope = $this->scope($spaceId, $report, $from, $through, $basis, $source, $categoryId, $currency, $partyId, false);
+        return $this->budget->run($spaceId, fn(): array => $this->readSummary($scope));
+    }
+
+    /** @return array<string,mixed> */
+    public function detail(int $spaceId, string $report, string $from, string $through, string $basis = 'accrual',
+        string $source = '', int $categoryId = 0, string $currency = '', int $partyId = 0,
+        string $snapshot = '', int $afterId = 0, int $limit = self::PAGE_SIZE, bool $export = false): array {
+        $scope = $this->scope($spaceId, $report, $from, $through, $basis, $source, $categoryId, $currency, $partyId, $export);
+        if ($afterId < 0 || ($snapshot !== '' && !preg_match('/^[0-9a-f]{64}$/D', $snapshot))
+            || ($afterId > 0 && $snapshot === '') || ($export && $snapshot === '')) {
+            throw new DomainException('invalid_cursor');
+        }
+        $max = $export ? self::EXPORT_PAGE_SIZE : self::PAGE_SIZE;
+        if ($limit < 1 || $limit > $max) {
+            throw new DomainException('invalid_limit');
+        }
+        return $this->budget->run($spaceId, function () use ($scope, $snapshot, $afterId, $limit): array {
+            $summary = $this->readSummary($scope);
+            if ($snapshot !== '' && !hash_equals((string)$summary['snapshot'], $snapshot)) {
+                throw new DomainException('ledger_report_changed');
+            }
+            [$rows, $next] = $scope['source'] === 'ledger'
+                ? $this->ledgerRows($scope, $afterId, $limit)
+                : $this->documentRows($scope, $afterId, $limit);
+            $this->authorize($scope);
+            return [
+                'report' => $scope['report'], 'source' => $scope['source'], 'basis' => $scope['basis'],
+                'from' => $scope['from'], 'through' => $scope['through'],
+                'snapshot' => $summary['snapshot'], 'rowCount' => $summary['rowCount'],
+                'limited' => $summary['limited'], 'limitations' => $summary['limitations'],
+                'rows' => $rows, 'nextAfterId' => $next,
+            ];
+        });
+    }
+
+    /** @return array<string,mixed> */
+    private function scope(int $spaceId, string $report, string $from, string $through, string $basis,
+        string $source, int $categoryId, string $currency, int $partyId, bool $export): array {
+        if (!in_array($report, self::REPORTS, true)) {
+            throw new DomainException('invalid_report');
+        }
+        if (!in_array($basis, ['accrual', 'cash'], true)) {
+            throw new DomainException('invalid_basis');
+        }
+        if ($source === '') {
+            $source = $report === 'tax' ? 'invoices' : 'ledger';
+        }
+        if (!in_array($source, ['ledger', 'invoices'], true) || ($report === 'tax' && $source !== 'invoices')) {
+            throw new DomainException('invalid_source');
+        }
+        $scope = ['spaceId' => $spaceId, 'report' => $report, 'from' => $from, 'through' => $through,
+            'basis' => $basis, 'source' => $source, 'categoryId' => $categoryId, 'partyId' => $partyId,
+            'currency' => $currency, 'export' => $export];
+        $this->authorize($scope);
+        self::date($from);
+        self::date($through);
+        if ($through < $from) {
+            throw new DomainException('invalid_period');
+        }
+        if ($currency !== '' && !preg_match('/^[A-Z]{3}$/D', $currency)) {
+            throw new DomainException('invalid_currency');
+        }
+        if ($categoryId < 0 || $partyId < 0) {
+            throw new DomainException('invalid_filter');
+        }
+        if (($categoryId > 0 && $source !== 'ledger') || ($partyId > 0 && $source !== 'invoices')) {
+            throw new DomainException('unsupported_filter');
+        }
+        if ($categoryId > 0) {
+            $this->requireRow('lf_categories', $spaceId, $categoryId, 'category_not_found');
+        }
+        if ($partyId > 0) {
+            $this->requireRow('lf_contacts', $spaceId, $partyId, 'contact_not_found');
+        }
+        return $scope;
+    }
+
+    private function authorize(array $scope): void {
+        $this->finance->requireModuleCapability($scope['spaceId'], self::REPORTS_MODULE,
+            $scope['export'] ? 'reports.export' : 'reports.read');
+        if ($scope['source'] === 'invoices') {
+            $this->finance->requireModuleCapability($scope['spaceId'], self::INVOICING_MODULE, 'invoice.read');
+        }
+    }
+
+    private function requireRow(string $table, int $spaceId, int $id, string $error): void {
+        $q = $this->db->getQueryBuilder();
+        $q->select('id')->from($table)
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('id', $q->createNamedParameter($id, IQueryBuilder::PARAM_INT)));
+        if ($q->executeQuery()->fetchOne() === false) {
+            throw new DomainException($error);
+        }
+    }
+
+    /** @return array<string,mixed> */
+    private function readSummary(array $scope): array {
+        $state = $scope['source'] === 'ledger' ? $this->ledgerState($scope) : $this->documentState($scope);
+        $this->authorize($scope);
+        return self::present($scope, $state['agg'], $state['buckets']);
+    }
+
+    /** @return array{agg:array<string,array<string,mixed>>,buckets:array<string,array<string,int>>} */
+    private function ledgerState(array $scope): array {
+        $q = $this->db->getQueryBuilder();
+        $month = $q->createFunction('SUBSTR(j.effective_on, 1, 7)');
+        $category = $q->createFunction('COALESCE(j.category_id, 0)');
+        $q->select('p.currency', 'a.class')
+            ->selectAlias($month, 'month')
+            ->selectAlias($category, 'category_id')
+            ->selectAlias($q->createFunction('COUNT(p.id)'), 'row_count')
+            ->selectAlias($q->createFunction('SUM(p.amount_minor)'), 'total')
+            ->selectAlias($q->createFunction('SUM(CASE WHEN j.reversed_journal_id IS NOT NULL THEN 1 ELSE 0 END)'), 'reversal_count');
+        $this->ledgerBase($q, $scope);
+        $q->groupBy('p.currency', 'a.class')->addGroupBy($month)->addGroupBy($category);
+        try {
+            $result = $q->executeQuery()->fetchAllAssociative();
+        } catch (\OCP\DB\Exception $e) {
+            if (str_contains(strtolower($e->getMessage()), 'integer overflow')) {
+                throw new DomainException('money_overflow', previous: $e);
+            }
+            throw $e;
+        }
+        if (count($result) > self::MAX_GROUPS) {
+            throw new DomainException('summary_scope_too_large');
+        }
+        $agg = [];
+        $buckets = [];
+        foreach ($result as $row) {
+            $currency = (string)$row['currency'];
+            $agg[$currency] ??= self::emptyAggregate();
+            $total = self::integer($row['total']);
+            $isIncome = $row['class'] === 'revenue';
+            $amount = $isIncome ? self::negate($total) : $total;
+            $agg[$currency][$isIncome ? 'income' : 'expense'] = self::add(
+                $agg[$currency][$isIncome ? 'income' : 'expense'], $amount);
+            $agg[$currency]['rows'] += self::integer($row['row_count']);
+            $agg[$currency]['reversalRows'] += self::integer($row['reversal_count']);
+            self::bucket($buckets, $currency, (string)$row['month'], (int)$row['category_id'],
+                $isIncome ? 'income' : 'expense', $amount, self::integer($row['row_count']));
+        }
+        return ['agg' => $agg, 'buckets' => $buckets];
+    }
+
+    private function ledgerBase(IQueryBuilder $q, array $scope): void {
+        $q->from('lf_postings', 'p')
+            ->innerJoin('p', 'lf_journals', 'j', 'j.id = p.journal_id AND j.space_id = p.space_id')
+            ->innerJoin('p', 'lf_accounts', 'a', 'a.id = p.account_id AND a.space_id = p.space_id')
+            ->where($q->expr()->eq('p.space_id', $q->createNamedParameter($scope['spaceId'], IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('j.status', $q->createNamedParameter('posted')))
+            ->andWhere($q->expr()->gte('j.effective_on', $q->createNamedParameter($scope['from'])))
+            ->andWhere($q->expr()->lte('j.effective_on', $q->createNamedParameter($scope['through'])))
+            ->andWhere($q->expr()->in('a.class', $q->createNamedParameter(
+                match ($scope['report']) {
+                    'income' => ['revenue'], 'expense' => ['expense'], default => ['revenue', 'expense'],
+                }, IQueryBuilder::PARAM_STR_ARRAY)));
+        if ($scope['currency'] !== '') {
+            $q->andWhere($q->expr()->eq('p.currency', $q->createNamedParameter($scope['currency'])));
+        }
+        if ($scope['categoryId'] > 0) {
+            $q->andWhere($q->expr()->eq('j.category_id',
+                $q->createNamedParameter($scope['categoryId'], IQueryBuilder::PARAM_INT)));
+        }
+        if ($scope['basis'] === 'cash') {
+            // Realized only: the journal must move a bank/cash account.
+            $q->andWhere('EXISTS (SELECT 1 FROM *PREFIX*lf_postings bp INNER JOIN *PREFIX*lf_accounts ba'
+                . ' ON ba.id = bp.account_id AND ba.space_id = bp.space_id'
+                . ' WHERE bp.journal_id = j.id AND bp.space_id = j.space_id AND ba.is_bank = '
+                . $q->createNamedParameter(1, IQueryBuilder::PARAM_INT) . ')');
+        }
+    }
+
+    /** @return array{0:list<array<string,mixed>>,1:?int} */
+    private function ledgerRows(array $scope, int $afterId, int $limit): array {
+        $q = $this->db->getQueryBuilder();
+        $q->select('p.id', 'p.journal_id', 'p.amount_minor', 'p.currency', 'p.account_id',
+            'j.effective_on', 'j.memo', 'j.reversed_journal_id', 'j.category_id', 'a.code', 'a.class');
+        $this->ledgerBase($q, $scope);
+        $q->andWhere($q->expr()->gt('p.id', $q->createNamedParameter($afterId, IQueryBuilder::PARAM_INT)))
+            ->orderBy('p.id', 'ASC')->setMaxResults($limit + 1);
+        $raw = $q->executeQuery()->fetchAllAssociative();
+        $more = count($raw) > $limit;
+        $rows = [];
+        foreach (array_slice($raw, 0, $limit) as $row) {
+            $amount = self::integer($row['amount_minor']);
+            $income = $row['class'] === 'revenue';
+            $rows[] = self::row([
+                'id' => (int)$row['id'], 'kind' => 'posting', 'date' => (string)$row['effective_on'],
+                'currency' => (string)$row['currency'], 'direction' => $income ? 'income' : 'expense',
+                'evidence' => 'complete',
+                'amountMinor' => (string)($income ? self::negate($amount) : $amount),
+                'journalId' => (int)$row['journal_id'], 'accountId' => (int)$row['account_id'],
+                'accountCode' => (string)$row['code'],
+                'categoryId' => $row['category_id'] === null ? null : (int)$row['category_id'],
+                'memo' => (string)$row['memo'],
+                'reversedJournalId' => $row['reversed_journal_id'] === null ? null : (int)$row['reversed_journal_id'],
+            ]);
+        }
+        return [$rows, $more && $rows !== [] ? (int)end($rows)['id'] : null];
+    }
+
+    /** @return array{agg:array<string,array<string,mixed>>,buckets:array<string,array<string,int>>} */
+    private function documentState(array $scope): array {
+        $agg = [];
+        $buckets = [];
+        $afterId = 0;
+        $scanned = 0;
+        do {
+            $rows = $this->documentQuery($scope, $afterId, self::CHUNK, true)->executeQuery()->fetchAllAssociative();
+            $scanned += count($rows);
+            if ($scanned > self::MAX_SCAN) {
+                throw new DomainException('summary_scope_too_large');
+            }
+            foreach ($this->classify($rows, $scope) as $item) {
+                $this->accumulate($agg, $buckets, $item);
+            }
+            if (count($buckets) > self::MAX_GROUPS * 4) {
+                throw new DomainException('summary_scope_too_large');
+            }
+            if ($rows !== []) {
+                $afterId = (int)end($rows)['id'];
+            }
+        } while (count($rows) === self::CHUNK);
+        return ['agg' => $agg, 'buckets' => $buckets];
+    }
+
+    private function documentQuery(array $scope, int $afterId, int $limit, bool $withCancelled): IQueryBuilder {
+        $q = $this->db->getQueryBuilder();
+        $statuses = ['issued', 'partially_paid', 'paid'];
+        if ($withCancelled && $scope['basis'] === 'accrual') {
+            $statuses[] = 'cancelled';
+        }
+        $q->select('i.id', 'i.number', 'i.kind', 'i.status', 'i.contact_id', 'i.currency', 'i.issue_on',
+            'i.subtotal_minor', 'i.tax_minor', 'i.withheld_minor', 'i.total_minor', 'i.paid_minor')
+            ->from('lfi_invoices', 'i')
+            ->where($q->expr()->eq('i.space_id', $q->createNamedParameter($scope['spaceId'], IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->gt('i.id', $q->createNamedParameter($afterId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->in('i.status', $q->createNamedParameter($statuses, IQueryBuilder::PARAM_STR_ARRAY)))
+            ->andWhere($q->expr()->in('i.kind', $q->createNamedParameter(
+                match ($scope['report']) {
+                    'income' => ['invoice'], 'expense' => ['bill'], default => ['invoice', 'bill'],
+                }, IQueryBuilder::PARAM_STR_ARRAY)));
+        if ($scope['currency'] !== '') {
+            $q->andWhere($q->expr()->eq('i.currency', $q->createNamedParameter($scope['currency'])));
+        }
+        if ($scope['partyId'] > 0) {
+            $q->andWhere($q->expr()->eq('i.contact_id',
+                $q->createNamedParameter($scope['partyId'], IQueryBuilder::PARAM_INT)));
+        }
+        if ($scope['basis'] === 'accrual') {
+            $q->andWhere($q->expr()->gte('i.issue_on', $q->createNamedParameter($scope['from'])))
+                ->andWhere($q->expr()->lte('i.issue_on', $q->createNamedParameter($scope['through'])));
+        } else {
+            $q->andWhere('EXISTS (SELECT 1 FROM *PREFIX*lfi_allocations al INNER JOIN *PREFIX*lf_journals aj'
+                . ' ON aj.id = al.journal_id AND aj.space_id = al.space_id'
+                . ' WHERE al.invoice_id = i.id AND al.space_id = i.space_id AND aj.status = '
+                . $q->createNamedParameter('posted') . ' AND aj.effective_on >= '
+                . $q->createNamedParameter($scope['from']) . ' AND aj.effective_on <= '
+                . $q->createNamedParameter($scope['through']) . ')');
+        }
+        return $q->orderBy('i.id', 'ASC')->setMaxResults($limit);
+    }
+
+    /** @return array{0:list<array<string,mixed>>,1:?int} */
+    private function documentRows(array $scope, int $afterId, int $limit): array {
+        $raw = $this->documentQuery($scope, $afterId, $limit + 1, false)->executeQuery()->fetchAllAssociative();
+        $more = count($raw) > $limit;
+        $page = array_slice($raw, 0, $limit);
+        $rows = [];
+        foreach ($this->classify($page, $scope) as $item) {
+            $ok = $item['evidence'] === 'complete';
+            $rows[] = self::row([
+                'id' => $item['id'], 'kind' => $item['documentKind'],
+                'date' => $item['recognizedOn'] ?? $item['issueOn'], 'currency' => $item['currency'],
+                'direction' => $item['direction'], 'evidence' => $item['evidence'],
+                'unavailableReason' => $item['reason'],
+                'amountMinor' => $ok ? (string)$item['base'] : null,
+                'discountMinor' => $ok ? (string)$item['discount'] : null,
+                'taxMinor' => $ok ? (string)$item['tax'] : null,
+                'withheldMinor' => $ok ? (string)$item['withheld'] : null,
+                'totalMinor' => $ok ? (string)$item['total'] : null,
+                'settledMinor' => $item['settled'] === null ? null : (string)$item['settled'],
+                'documentNumber' => $item['number'], 'documentStatus' => $item['status'],
+                'contactId' => $item['contactId'],
+                'taxComponents' => $ok && $scope['report'] === 'tax' ? $item['components'] : [],
+            ]);
+        }
+        return [$rows, $more && $page !== [] ? (int)end($page)['id'] : null];
+    }
+
+    /**
+     * @param list<array<string,mixed>> $docs
+     * @return list<array<string,mixed>>
+     */
+    private function classify(array $docs, array $scope): array {
+        if ($docs === []) {
+            return [];
+        }
+        $ids = array_map(static fn(array $d): int => (int)$d['id'], $docs);
+        $lines = $this->lines($scope['spaceId'], $ids);
+        $cash = $scope['basis'] === 'cash';
+        $allocations = $cash ? $this->allocations($scope['spaceId'], $ids) : [];
+        $historical = $cash ? $this->historical($scope['spaceId'], $ids) : [];
+        $items = [];
+        foreach ($docs as $doc) {
+            $id = (int)$doc['id'];
+            $item = [
+                'id' => $id, 'number' => (string)$doc['number'], 'documentKind' => (string)$doc['kind'],
+                'direction' => $doc['kind'] === 'invoice' ? 'income' : 'expense',
+                'status' => (string)$doc['status'], 'contactId' => $doc['contact_id'] === null ? null : (int)$doc['contact_id'],
+                'currency' => (string)$doc['currency'], 'issueOn' => (string)$doc['issue_on'],
+                'recognizedOn' => null, 'evidence' => 'complete', 'reason' => null,
+                'discount' => 0, 'base' => 0, 'tax' => 0, 'withheld' => 0, 'total' => 0,
+                'settled' => null, 'components' => [], 'sales' => $doc['kind'] === 'invoice',
+            ];
+            if ($doc['status'] === 'cancelled') {
+                $item['evidence'] = 'cancelled_excluded';
+                $items[] = $item;
+                continue;
+            }
+            $evidence = self::reconcile($doc, $lines[$id] ?? []);
+            if ($evidence === null) {
+                $items[] = self::unavailable($item, 'line_evidence_mismatch');
+                continue;
+            }
+            $item = array_replace($item, [
+                'discount' => $evidence['discount'], 'base' => (int)$doc['subtotal_minor'],
+                'tax' => (int)$doc['tax_minor'], 'withheld' => (int)$doc['withheld_minor'],
+                'total' => (int)$doc['total_minor'], 'components' => $evidence['components'],
+            ]);
+            if (!$cash) {
+                $item['recognizedOn'] = $item['issueOn'];
+                $items[] = $item;
+                continue;
+            }
+            $items[] = $this->settle($item, $doc, $allocations[$id] ?? [], isset($historical[$id]), $scope);
+        }
+        return $items;
+    }
+
+    /**
+     * @param array<string,mixed> $item
+     * @param list<array{amount:int,date:string,reversed:bool}> $allocations
+     * @return array<string,mixed>
+     */
+    private function settle(array $item, array $doc, array $allocations, bool $historical, array $scope): array {
+        if ($historical) {
+            return self::unavailable($item, 'historical_settlement_evidence');
+        }
+        $sum = 0;
+        $inPeriod = 0;
+        $completed = '';
+        foreach ($allocations as $allocation) {
+            if ($allocation['reversed']) {
+                return self::unavailable($item, 'settlement_reversed');
+            }
+            $sum = self::add($sum, $allocation['amount']);
+            if ($allocation['date'] >= $scope['from'] && $allocation['date'] <= $scope['through']) {
+                $inPeriod = self::add($inPeriod, $allocation['amount']);
+            }
+            $completed = max($completed, $allocation['date']);
+        }
+        if ($allocations === [] || $sum !== (int)$doc['paid_minor']) {
+            return self::unavailable($item, 'settlement_evidence_incomplete');
+        }
+        $item['settled'] = $inPeriod;
+        if ($sum === (int)$doc['total_minor'] && $completed >= $scope['from'] && $completed <= $scope['through']) {
+            $item['recognizedOn'] = $completed;
+            return $item;
+        }
+        // Partial (or completed after the period): only exact cash is known.
+        $item['evidence'] = 'partial_settlement';
+        $item['reason'] = 'partial_settlement_components_omitted';
+        return $item;
+    }
+
+    /** @return array<string,mixed> */
+    private static function unavailable(array $item, string $reason): array {
+        $item['evidence'] = 'evidence_unavailable';
+        $item['reason'] = $reason;
+        $item['settled'] = null;
+        return $item;
+    }
+
+    /**
+     * @param list<array<string,mixed>> $lines
+     * @return array{discount:int,components:list<array<string,mixed>>}|null
+     */
+    private static function reconcile(array $doc, array $lines): ?array {
+        if ($lines === []) {
+            return null;
+        }
+        $sums = ['base_minor' => 0, 'tax_minor' => 0, 'withheld_minor' => 0, 'total_minor' => 0];
+        $discount = 0;
+        $components = [];
+        foreach ($lines as $line) {
+            $line = TaxCalculator::reconcileLine($line);
+            if ($line === null) {
+                return null;
+            }
+            $discount += $line['discountMinor'];
+            foreach ($line['components'] as $component) {
+                $components[] = $component;
+            }
+        }
+        foreach ($lines as $line) {
+            foreach ($sums as $key => $_) {
+                $sums[$key] += (int)$line[$key];
+            }
+        }
+        return $sums['base_minor'] === (int)$doc['subtotal_minor'] && $sums['tax_minor'] === (int)$doc['tax_minor']
+            && $sums['withheld_minor'] === (int)$doc['withheld_minor'] && $sums['total_minor'] === (int)$doc['total_minor']
+            ? ['discount' => $discount, 'components' => $components] : null;
+    }
+
+    /**
+     * @param list<int> $ids
+     * @return array<int,list<array<string,mixed>>>
+     */
+    private function lines(int $spaceId, array $ids): array {
+        $q = $this->db->getQueryBuilder();
+        $q->select('invoice_id', 'quantity', 'unit_price_minor', 'tax_snapshot', 'base_minor', 'tax_minor',
+            'withheld_minor', 'total_minor')->from('lfi_invoice_lines')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->in('invoice_id', $q->createNamedParameter($ids, IQueryBuilder::PARAM_INT_ARRAY)))
+            ->orderBy('invoice_id', 'ASC')->addOrderBy('line_no', 'ASC');
+        $result = [];
+        foreach ($q->executeQuery()->fetchAllAssociative() as $row) {
+            $result[(int)$row['invoice_id']][] = $row;
+        }
+        return $result;
+    }
+
+    /**
+     * @param list<int> $ids
+     * @return array<int,list<array{amount:int,date:string,reversed:bool}>>
+     */
+    private function allocations(int $spaceId, array $ids): array {
+        $q = $this->db->getQueryBuilder();
+        $q->select('a.invoice_id', 'a.amount_minor', 'a.journal_id', 'j.effective_on', 'j.status')
+            ->from('lfi_allocations', 'a')
+            ->innerJoin('a', 'lf_journals', 'j', 'j.id = a.journal_id AND j.space_id = a.space_id')
+            ->where($q->expr()->eq('a.space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->in('a.invoice_id', $q->createNamedParameter($ids, IQueryBuilder::PARAM_INT_ARRAY)))
+            ->orderBy('a.id', 'ASC');
+        $raw = $q->executeQuery()->fetchAllAssociative();
+        $reversed = [];
+        foreach (array_chunk(array_values(array_unique(array_map(
+            static fn(array $r): int => (int)$r['journal_id'], $raw))), self::CHUNK) as $journalIds) {
+            $r = $this->db->getQueryBuilder();
+            $r->select('reversed_journal_id')->from('lf_journals')
+                ->where($r->expr()->eq('space_id', $r->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($r->expr()->eq('status', $r->createNamedParameter('posted')))
+                ->andWhere($r->expr()->in('reversed_journal_id',
+                    $r->createNamedParameter($journalIds, IQueryBuilder::PARAM_INT_ARRAY)));
+            foreach ($r->executeQuery()->fetchAll(\PDO::FETCH_COLUMN) as $journalId) {
+                $reversed[(int)$journalId] = true;
+            }
+        }
+        $result = [];
+        foreach ($raw as $row) {
+            $result[(int)$row['invoice_id']][] = [
+                'amount' => self::integer($row['amount_minor']), 'date' => (string)$row['effective_on'],
+                'reversed' => $row['status'] !== 'posted' || isset($reversed[(int)$row['journal_id']]),
+            ];
+        }
+        return $result;
+    }
+
+    /**
+     * Imported bills with historical paid evidence have undated settlements.
+     *
+     * @param list<int> $ids
+     * @return array<int,true>
+     */
+    private function historical(int $spaceId, array $ids): array {
+        $q = $this->db->getQueryBuilder();
+        $q->select('invoice_id')->from('lfi_bill_origins')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->gt('source_paid_minor', $q->createNamedParameter(0, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->in('invoice_id', $q->createNamedParameter($ids, IQueryBuilder::PARAM_INT_ARRAY)));
+        $result = [];
+        foreach ($q->executeQuery()->fetchAll(\PDO::FETCH_COLUMN) as $id) {
+            $result[(int)$id] = true;
+        }
+        return $result;
+    }
+
+    /**
+     * @param array<string,array<string,mixed>> $agg
+     * @param array<string,array<string,int>> $buckets
+     * @param array<string,mixed> $item
+     */
+    private function accumulate(array &$agg, array &$buckets, array $item): void {
+        $currency = $item['currency'];
+        $agg[$currency] ??= self::emptyAggregate();
+        $a = &$agg[$currency];
+        if ($item['evidence'] === 'cancelled_excluded') {
+            ++$a['cancelled'];
+            return;
+        }
+        ++$a['rows'];
+        if ($item['evidence'] === 'evidence_unavailable') {
+            ++$a['unavailable'];
+            return;
+        }
+        $a['settled'] = self::add($a['settled'], (int)($item['settled'] ?? 0));
+        if ($item['evidence'] === 'partial_settlement') {
+            ++$a['partial'];
+            return;
+        }
+        $a[$item['direction']] = self::add($a[$item['direction']], $item['base']);
+        foreach (['discount', 'tax', 'withheld', 'total'] as $key) {
+            $a[$key] = self::add($a[$key], $item[$key]);
+        }
+        self::bucket($buckets, $currency, substr((string)$item['recognizedOn'], 0, 7), 0,
+            $item['direction'], $item['base'], 1);
+        $direction = $item['sales'] ? 'sales' : 'purchases';
+        foreach ($item['components'] as $component) {
+            $key = implode('|', [$direction, $component['kind'], $component['code'] ?? '',
+                $component['rateBps'], $component['inclusive'] ? 1 : 0]);
+            $a['taxLines'][$key] ??= ['direction' => $direction, 'kind' => $component['kind'],
+                'code' => $component['code'], 'rateBps' => $component['rateBps'],
+                'inclusive' => $component['inclusive'], 'count' => 0, 'taxableBaseMinor' => 0, 'amountMinor' => 0];
+            ++$a['taxLines'][$key]['count'];
+            $a['taxLines'][$key]['taxableBaseMinor'] = self::add(
+                $a['taxLines'][$key]['taxableBaseMinor'], $component['taxableBaseMinor']);
+            $a['taxLines'][$key]['amountMinor'] = self::add(
+                $a['taxLines'][$key]['amountMinor'], $component['amountMinor']);
+        }
+        unset($a);
+    }
+
+    /**
+     * Pure presentation of aggregated facts: exact decimal strings, explicit
+     * limitations and a deterministic snapshot. No equivalence is ever claimed.
+     *
+     * @param array<string,mixed> $scope
+     * @param array<string,array<string,mixed>> $agg
+     * @param array<string,array<string,int>> $buckets
+     * @return array<string,mixed>
+     */
+    public static function present(array $scope, array $agg, array $buckets): array {
+        ksort($agg);
+        $report = $scope['report'];
+        $ledger = $scope['source'] === 'ledger';
+        $currencies = [];
+        $rowCount = 0;
+        $limitations = $ledger ? ['ledger_source_has_no_discount_tax_or_withholding'] : [];
+        if ($scope['basis'] === 'cash') {
+            $limitations[] = $ledger ? 'cash_basis_is_journals_with_bank_posting'
+                : 'undated_historical_settlements_not_included';
+        }
+        foreach ($agg as $currency => $a) {
+            $rowCount += $a['rows'];
+            $out = ['currency' => $currency, 'currencyPrecision' => CurrencyMetadata::precision($currency),
+                'rowCount' => $a['rows']];
+            if ($report !== 'tax') {
+                if ($report !== 'expense') {
+                    $out['incomeMinor'] = (string)$a['income'];
+                }
+                if ($report !== 'income') {
+                    $out['expenseMinor'] = (string)$a['expense'];
+                }
+                if ($report === 'income_expense' || $report === 'profit_loss') {
+                    $out['resultMinor'] = (string)self::add($a['income'], self::negate($a['expense']));
+                }
+            }
+            if ($ledger) {
+                $out['reversalRowCount'] = $a['reversalRows'];
+            } else {
+                foreach (['discount', 'tax', 'withheld', 'total'] as $key) {
+                    $out[$key . 'Minor'] = (string)$a[$key];
+                }
+                $out['partialCount'] = $a['partial'];
+                $out['unavailableCount'] = $a['unavailable'];
+                $out['excludedCancelledCount'] = $a['cancelled'];
+                if ($scope['basis'] === 'cash') {
+                    $out['settledMinor'] = (string)$a['settled'];
+                }
+                foreach (['partial' => 'partial_settlement_components_omitted',
+                    'unavailable' => 'evidence_unavailable_values_omitted',
+                    'cancelled' => 'cancelled_documents_excluded'] as $key => $code) {
+                    if ($a[$key] > 0) {
+                        $limitations[] = $code;
+                    }
+                }
+            }
+            if ($report === 'tax') {
+                $lines = $a['taxLines'];
+                ksort($lines);
+                $sums = ['salesTax' => 0, 'purchaseTax' => 0, 'salesWht' => 0, 'purchaseWht' => 0];
+                $out['taxLines'] = [];
+                foreach ($lines as $line) {
+                    $withholding = $line['kind'] === 'withholding';
+                    $slot = ($line['direction'] === 'sales' ? 'sales' : 'purchase') . ($withholding ? 'Wht' : 'Tax');
+                    $sums[$slot] = self::add($sums[$slot], $line['amountMinor']);
+                    $out['taxLines'][] = ['direction' => $line['direction'], 'kind' => $line['kind'],
+                        'code' => $line['code'], 'rateBps' => $line['rateBps'], 'inclusive' => $line['inclusive'],
+                        'documentCount' => $line['count'],
+                        'taxableBaseMinor' => (string)$line['taxableBaseMinor'],
+                        'amountMinor' => (string)$line['amountMinor']];
+                }
+                $out['outputTaxMinor'] = (string)$sums['salesTax'];
+                $out['inputTaxMinor'] = (string)$sums['purchaseTax'];
+                $out['netTaxMinor'] = (string)self::add($sums['salesTax'], self::negate($sums['purchaseTax']));
+                $out['withholdingOnSalesMinor'] = (string)$sums['salesWht'];
+                $out['withholdingOnPurchasesMinor'] = (string)$sums['purchaseWht'];
+            }
+            $currencies[] = $out;
+        }
+        $breakdown = [];
+        if ($report !== 'tax') {
+            foreach ($buckets as $key => $cell) {
+                [$currency, $month, $category] = explode('|', $key);
+                $breakdown[] = ['currency' => $currency, 'month' => $month, 'categoryId' => (int)$category,
+                    'incomeMinor' => (string)($cell['income'] ?? 0), 'expenseMinor' => (string)($cell['expense'] ?? 0),
+                    'rowCount' => $cell['rows']];
+            }
+            usort($breakdown, static fn(array $x, array $y): int => [$x['currency'], $x['month'], $x['categoryId']]
+                <=> [$y['currency'], $y['month'], $y['categoryId']]);
+        }
+        $limitations = array_values(array_unique($limitations));
+        sort($limitations);
+        $result = [
+            'report' => $report, 'source' => $scope['source'], 'basis' => $scope['basis'],
+            'from' => $scope['from'], 'through' => $scope['through'],
+            'categoryId' => $scope['categoryId'], 'partyId' => $scope['partyId'],
+            'currencyFilter' => $scope['currency'],
+            'equivalence' => 'not_claimed', 'limited' => $limitations !== [], 'limitations' => $limitations,
+            'rowCount' => $rowCount, 'currencies' => $currencies, 'breakdown' => $breakdown,
+        ];
+        $result['snapshot'] = hash('sha256', json_encode(['version' => 1, 'spaceId' => $scope['spaceId'],
+            'summary' => $result], JSON_THROW_ON_ERROR));
+        return $result;
+    }
+
+    /** @return array<string,mixed> */
+    private static function emptyAggregate(): array {
+        return ['income' => 0, 'expense' => 0, 'rows' => 0, 'reversalRows' => 0, 'discount' => 0, 'tax' => 0,
+            'withheld' => 0, 'total' => 0, 'settled' => 0, 'partial' => 0, 'unavailable' => 0, 'cancelled' => 0,
+            'taxLines' => []];
+    }
+
+    /** @param array<string,array<string,int>> $buckets */
+    private static function bucket(array &$buckets, string $currency, string $month, int $category,
+        string $direction, int $amount, int $rows): void {
+        $key = $currency . '|' . $month . '|' . $category;
+        $buckets[$key] ??= ['income' => 0, 'expense' => 0, 'rows' => 0];
+        $buckets[$key][$direction] = self::add($buckets[$key][$direction], $amount);
+        $buckets[$key]['rows'] += $rows;
+        if (count($buckets) > self::MAX_GROUPS) {
+            throw new DomainException('summary_scope_too_large');
+        }
+    }
+
+    /**
+     * @param array<string,mixed> $values
+     * @return array<string,mixed>
+     */
+    private static function row(array $values): array {
+        return $values + ['unavailableReason' => null, 'amountMinor' => null, 'discountMinor' => null,
+            'taxMinor' => null, 'withheldMinor' => null, 'totalMinor' => null, 'settledMinor' => null,
+            'journalId' => null, 'accountId' => null, 'accountCode' => null, 'categoryId' => null, 'memo' => null,
+            'reversedJournalId' => null, 'documentNumber' => null, 'documentStatus' => null,
+            'contactId' => null, 'taxComponents' => []];
+    }
+
+    private static function date(string $value): void {
+        if (!preg_match('/\A(?!0000)[0-9]{4}-[0-9]{2}-[0-9]{2}\z/', $value)) {
+            throw new DomainException('invalid_date');
+        }
+        $date = \DateTimeImmutable::createFromFormat('!Y-m-d', $value);
+        if ($date === false || $date->format('Y-m-d') !== $value) {
+            throw new DomainException('invalid_date');
+        }
+    }
+
+    private static function integer(mixed $value): int {
+        if (is_int($value)) {
+            return $value;
+        }
+        if (!is_string($value) || !preg_match('/^-?(?:0|[1-9][0-9]*)$/D', $value)
+            || filter_var($value, FILTER_VALIDATE_INT) === false) {
+            throw new DomainException('money_overflow');
+        }
+        return (int)$value;
+    }
+
+    private static function negate(int $value): int {
+        if ($value === PHP_INT_MIN) {
+            throw new DomainException('money_overflow');
+        }
+        return -$value;
+    }
+
+    private static function add(int $left, int $right): int {
+        if (($right > 0 && $left > PHP_INT_MAX - $right)
+            || ($right < 0 && $left < PHP_INT_MIN - $right)) {
+            throw new DomainException('money_overflow');
+        }
+        return $left + $right;
+    }
+}

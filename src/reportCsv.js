@@ -9,6 +9,49 @@ function validDate(value) {
   return day <= [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1];
 }
 
+function summaryCell(value) {
+  let text = value === null || value === undefined ? '' : String(value);
+  // Neutralize spreadsheet formulas in free text; plain signed integers stay exact.
+  if (/^[=+\-@\t\r]/.test(text) && !/^-?\d+$/.test(text)) text = "'" + text;
+  return '"' + text.replace(/"/g, '""') + '"';
+}
+
+/**
+ * CSV of financial summary drill-down rows. Amounts are the exact decimal
+ * strings of the API; an unavailable value stays an empty cell, never zero.
+ */
+export function financialSummaryCsv(rows, scope) {
+  if (!Array.isArray(rows) || !scope || typeof scope !== 'object') {
+    throw new Error('Invalid summary export');
+  }
+  if (!validDate(scope.from) || !validDate(scope.through) || scope.from > scope.through) {
+    throw new Error('Invalid canonical date format');
+  }
+  const header = ['id', 'kind', 'date', 'currency', 'direction', 'evidence', 'unavailable_reason',
+    'amount_minor', 'discount_minor', 'tax_minor', 'withheld_minor', 'total_minor', 'settled_minor',
+    'journal_id', 'account_code', 'category_id', 'document_number', 'document_status', 'contact_id',
+    'memo'];
+  const lines = [header.join(',')];
+  for (const row of rows) {
+    if (!row || typeof row !== 'object' || !/^[A-Z]{3}$/.test(String(row.currency))) {
+      throw new Error('Invalid summary row');
+    }
+    for (const key of ['amountMinor', 'discountMinor', 'taxMinor', 'withheldMinor', 'totalMinor', 'settledMinor']) {
+      const value = row[key];
+      if (value !== null && value !== undefined && !/^-?(?:0|[1-9]\d*)$/.test(String(value))) {
+        throw new Error('Invalid summary amount');
+      }
+    }
+    lines.push([row.id, row.kind, row.date, row.currency, row.direction, row.evidence, row.unavailableReason,
+      row.amountMinor, row.discountMinor, row.taxMinor, row.withheldMinor, row.totalMinor, row.settledMinor,
+      row.journalId, row.accountCode, row.categoryId, row.documentNumber, row.documentStatus, row.contactId,
+      row.memo].map(summaryCell).join(','));
+  }
+  lines.push(summaryCell('# report=' + scope.report + ' basis=' + scope.basis + ' source=' + scope.source
+    + ' from=' + scope.from + ' through=' + scope.through + ' equivalence=not_claimed'));
+  return lines.join('\r\n') + '\r\n';
+}
+
 export function cashFlowCsv(result) {
   if (!result || typeof result !== 'object') {
     throw new Error('Invalid result structure');
