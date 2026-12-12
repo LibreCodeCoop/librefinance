@@ -777,3 +777,121 @@ test('neutral bundle journey: a blocked batch lists each record with its plan re
   await expect(review.locator('[data-testid="lf-neutral-batches"] li[data-state="blocked"]')).toHaveCount(1)
   expect(applyRequests).toBe(0)
 })
+
+// Synthetic taxed interchange bundle (never real data). Expected amounts are computed by hand,
+// independently of the calculator: 2 x 10000 = 20000; 10 percent exclusive = 2000; total 22000.
+// With archived=true the only rule is archived, so the line reference cannot resolve.
+function taxBundle(tag, archived = false) {
+  const workspace = 'neutral-tax-' + tag
+  const encode = value => JSON.stringify(value)
+  const record = (id, kind, observed, money = [], references = [], state = 'active') => ({
+    id, version: 'v1', kind, state, createdAt: null, updatedAt: null,
+    money, references, artifacts: [], fields: { observed },
+  })
+  const chunk = (id, resource, records) => {
+    const text = encode({ format: 'librefinance.interchange.chunk.v1', id, workspaceId: workspace, resource, records })
+    return {
+      text,
+      descriptor: {
+        id, workspaceId: workspace, resource, count: records.length,
+        bytes: Buffer.byteLength(text), sha256: createHash('sha256').update(text).digest('hex'),
+      },
+    }
+  }
+  const brl = (role, minor) => ({ role, minor, currency: 'BRL', scale: 2 })
+  const ref = (resource, id, role, type = 'reference') => ({ workspaceId: workspace, resource, id, role, type })
+  const contacts = chunk('t-contacts', 'contacts', [record('vendor-1', 'master_data',
+    { name: 'Synthetic tax vendor ' + tag, kind: 'vendor' })])
+  const rules = chunk('t-rules', 'tax_rules', [record('vat10', 'master_data', {
+    code: 'VAT10', label: 'Synthetic vat10', country: 'BR', kind: 'vat', rate_bps: 1000,
+    inclusive: false, valid_from: '2026-01-01', source_ref: 'synthetic-ref-vat10',
+  }, [], [], archived ? 'archived' : 'active')])
+  const bills = chunk('t-bills', 'bills', [record('tb', 'commercial_document',
+    { number: 'TB-' + tag, issue_on: '2026-01-05', due_on: '2026-02-05', status: 'open', country: 'BR' },
+    [brl('total', '22000'), brl('paid', '0'), brl('subtotal', '20000'), brl('tax', '2000')],
+    [ref('contacts', 'vendor-1', 'contact')])])
+  const lines = chunk('t-lines', 'bill_lines', [record('tl', 'commercial_document',
+    { description: 'Synthetic taxed line', quantity: 2, tax_evidence: 'rules' },
+    [brl('unit_price', '10000'), brl('discount', '0')],
+    [ref('bills', 'tb', 'bill', 'parent'), ref('tax_rules', 'vat10', 'tax_rule')])])
+  const manifest = encode({
+    format: 'librefinance.interchange.v1',
+    source: { system: 'generic', instanceId: 'inst-tax-' + tag, version: '1' },
+    snapshotId: 'snap-tax-' + tag, cutoff: '2026-01-31T00:00:00Z',
+    workspaces: [{ id: workspace, resources: [
+      { resource: 'contacts', status: 'complete', count: 1 },
+      { resource: 'tax_rules', status: 'complete', count: 1 },
+      { resource: 'bills', status: 'complete', count: 1 },
+      { resource: 'bill_lines', status: 'complete', count: 1 },
+    ] }],
+    chunks: [contacts.descriptor, rules.descriptor, bills.descriptor, lines.descriptor],
+    artifacts: [],
+  })
+  return {
+    workspace,
+    json: JSON.stringify({ manifest, chunks: {
+      't-contacts': contacts.text, 't-rules': rules.text, 't-bills': bills.text, 't-lines': lines.text,
+    } }),
+  }
+}
+
+test('neutral bundle journey: qualified tax rules map to independent totals, with stale and replay safety', async ({ page }) => {
+  test.setTimeout(300_000)
+  await login(page)
+  await makeSpace(page, 'organization')
+  const tag = Date.now().toString(36).toUpperCase()
+  const bundle = taxBundle(tag)
+  await goToView(page, 'Migração de dados')
+  const { neutral, review, applyButton } = await bindAndReview(page, bundle)
+  const controls = review.locator('[data-testid="lf-neutral-controls"]')
+  await expect(controls).toContainText('bills_total · BRL (10^-2): 22000')
+  await expect(controls).toContainText('bills_tax_total · BRL (10^-2): 2000')
+  const confirmLabel = neutral.getByText('Confirmo o espaço de origem, o destino', { exact: false })
+  const checkbox = review.getByRole('checkbox')
+  const done = neutral.locator('[data-testid="lf-neutral-done"]')
+  const batches = review.locator('[data-testid="lf-neutral-batches"]')
+
+  // Stale confirmation: a changed bundle clears the review and the confirmation.
+  await confirmLabel.click()
+  await expect(checkbox).toBeChecked()
+  await neutral.getByRole('textbox').fill(bundle.json + ' ')
+  await expect(review).toHaveCount(0)
+  await expect(checkbox).toHaveCount(0)
+  await expect(applyButton).toHaveCount(0)
+  await neutral.locator('[data-testid="lf-neutral-inspect"]').click()
+  await neutral.locator('[data-testid="lf-neutral-workspace"]').selectOption(bundle.workspace)
+  await neutral.locator('[data-testid="lf-neutral-review"]').click()
+  await expect(review).toBeVisible()
+  await expect(applyButton).toBeDisabled()
+
+  // Apply, then replay: nothing is duplicated and the totals stay the same.
+  await confirmLabel.click()
+  await expect(checkbox).toBeChecked()
+  await applyButton.click()
+  await expect(done).toBeVisible()
+  await expect(batches.locator('li[data-state="applied"]')).toHaveCount(2)
+  await neutral.locator('[data-testid="lf-neutral-review"]').click()
+  await expect(controls).toContainText('bills_total · BRL (10^-2): 22000')
+  await expect(controls).toContainText('bills_tax_total · BRL (10^-2): 2000')
+  await confirmLabel.click()
+  await expect(checkbox).toBeChecked()
+  await applyButton.click()
+  await expect(done).toBeVisible()
+  await expect(batches.locator('li[data-state="applied"]')).toHaveCount(2)
+})
+
+test('neutral bundle journey: an unresolved tax rule reference withholds the bill and never infers tax', async ({ page }) => {
+  test.setTimeout(300_000)
+  await login(page)
+  await makeSpace(page, 'organization')
+  const tag = Date.now().toString(36).toUpperCase()
+  const bundle = taxBundle(tag, true)
+  await goToView(page, 'Migração de dados')
+  const { review } = await bindAndReview(page, bundle)
+  const diagnostics = review.locator('[data-testid="lf-neutral-diagnostics"]')
+  await expect(diagnostics).toContainText('unresolved_reference')
+  await expect(diagnostics).toContainText('tax_rule')
+  const controls = review.locator('[data-testid="lf-neutral-controls"]')
+  await expect(controls.filter({ hasText: 'bills_total' })).toHaveCount(0)
+  await expect(controls.filter({ hasText: 'bills_tax_total' })).toHaveCount(0)
+})

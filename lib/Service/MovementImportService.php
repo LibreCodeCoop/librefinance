@@ -203,11 +203,25 @@ final class MovementImportService {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'imports.read');
         self::requireSource($sourceSystem, $sourceCompanyId);
         $out = [];
-        foreach ($this->lookup($spaceId, ['system' => $sourceSystem, 'companyId' => $sourceCompanyId],
-            $kind, array_values(array_unique($sourceIds))) as $id => $row) {
-            $out[(string)$id] = (int)$row['target_id'];
+        // Chunked well below the 999 host-parameter limit of older SQLite builds.
+        foreach (self::lookupChunks($sourceIds) as $chunk) {
+            foreach ($this->lookup($spaceId, ['system' => $sourceSystem, 'companyId' => $sourceCompanyId],
+                $kind, $chunk) as $id => $row) {
+                $out[(string)$id] = (int)$row['target_id'];
+            }
         }
         return $out;
+    }
+
+    /**
+     * Distinct source IDs split for the IN lookup: each query binds at most 500 IDs
+     * plus a few scalars, far below the 999 host parameters of older SQLite builds.
+     *
+     * @param list<string> $sourceIds
+     * @return list<list<string>>
+     */
+    public static function lookupChunks(array $sourceIds): array {
+        return array_chunk(array_values(array_unique($sourceIds)), 500);
     }
 
     /** @return array<string,mixed> */

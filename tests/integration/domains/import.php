@@ -4356,6 +4356,61 @@ $nsCount = static function (string $table, array $ints, array $strings = []) use
 };
 $nsSpaceId = (int)$nsSpace['id'];
 $nsJournalsBefore = $t->check('journals before the settlement apply', $a, 'GET', $nsBase . '/journals', null, 200);
+// Negative control: same origin ids, but the confirmed settlement is in USD while the native bill,
+// bank account and workspace are BRL. (A scale other than the registered one is already withheld by the
+// bundle validator, so a different qualified currency is what reaches the apply-time guard.) The amount
+// fits the bill, yet it must stay unresolved.
+$nsBrl3 = static fn(string $role, string $minor): array => ['role' => $role, 'minor' => $minor,
+    'currency' => 'USD', 'scale' => 2];
+// The document itself is described in USD too, so the whole bundle is internally consistent and
+// qualifies; only the native BRL targets differ.
+$nsMismatch = $nsBundle(['accounts' => [$neAccount('cash', 'CX'), $neAccount('ghost', 'GH')],
+    'bills' => [$neRec('b1', 'commercial_document', 'librefinance.neutral.bill.v1',
+        ['number' => 'NS-' . strtoupper(substr(md5($nsWs), 0, 6)), 'issue_on' => '2026-01-05',
+            'due_on' => '2026-02-05', 'status' => 'open', 'country' => 'BR'],
+        [$nsBrl3('total', '7000'), $nsBrl3('subtotal', '7000'), $nsBrl3('tax', '0'), $nsBrl3('paid', '0')],
+        [$nsRef('contacts', 'vendor-1', 'supplier')])],
+    'bill_lines' => [$neRec('l1', 'commercial_document', 'librefinance.neutral.bill_line.v1',
+        ['description' => 'Synthetic settled line', 'quantity' => '1', 'tax_evidence' => 'none'],
+        [$nsBrl3('unit_price', '7000'), $nsBrl3('discount', '0')], [$nsRef('bills', 'b1', 'bill', 'parent')])],
+] + $nsBase1 + [
+    // mv2 (imported account) is the valid peer; mv9 targets an account never applied natively.
+    'movements' => [
+        $neRec('mv2', 'bank_evidence', 'librefinance.neutral.movement.v1', ['origin_id' => 'mv2',
+            'date' => '2026-01-13', 'direction' => 'in', 'description' => 'Synthetic peer'],
+            [$neBrl('amount', '500')], [$nsRef('accounts', 'cash', 'account')]),
+        $neRec('mv9', 'bank_evidence', 'librefinance.neutral.movement.v1', ['origin_id' => 'mv9',
+            'date' => '2026-01-13', 'direction' => 'in', 'description' => 'Synthetic orphan'],
+            [$neBrl('amount', '600')], [$nsRef('accounts', 'ghost', 'account')]),
+    ],
+    'payments' => [$neRec('p1', 'settlement', 'librefinance.neutral.payment.v1', ['origin_id' => 'p1',
+        'date' => '2026-01-12', 'counteraccount' => 'AP-1', 'posted_journal_id' => $nsJournalId],
+        [$nsBrl3('amount', '7000')], [$nsRef('accounts', 'cash', 'account')])],
+    'settlements' => [$neRec('s1', 'settlement', 'librefinance.neutral.settlement.v1',
+        ['origin_id' => 's1', 'date' => '2026-01-12'], [$nsBrl3('amount', '7000')],
+        [$nsRef('bills', 'b1', 'document'), $nsRef('payments', 'p1', 'payment')])],
+]);
+$nsMismatchReview = $t->checkModule('the other-currency variant reviews', $a, $app, 'POST',
+    $nsBase . '/neutral-import/review', $nsMismatch['req'], 200, static fn(array $v): bool => $v['writes'] === false);
+$nsMismatchBind = $nsMismatch['req'] + ['mappingHash' => $nsMismatchReview['mappingHash']];
+$nsMismatchPlan = $t->checkModule('the other-currency variant plans its settlement', $a, $app, 'POST',
+    $nsBase . '/neutral-import/effects-plan', $nsMismatchBind, 200,
+    static fn(array $v): bool => count($v['effects']['settlements']) === 1);
+$t->checkModule('a settlement in another currency is reported unresolved as currency_mismatch', $a, $app, 'POST',
+    $nsBase . '/neutral-import/effects-apply', $nsMismatchBind + ['effectsHash' => $nsMismatchPlan['effectsHash'],
+        'confirmed' => true], 200,
+    static fn(array $v): bool => $v['result']['movements']['created'] === 1
+        && count($v['result']['movements']['unresolved']) === 1
+        && $v['result']['movements']['unresolved'][0]['sourceId'] === 'mv9'
+        && $v['result']['movements']['unresolved'][0]['reason'] === 'target_missing'
+        && $v['result']['settlements']['applied'] === 0
+        && $v['result']['settlements']['replayed'] === 0
+        && count($v['result']['settlements']['unresolved']) === 1
+        && $v['result']['settlements']['unresolved'][0]['sourceId'] === 's1'
+        && $v['result']['settlements']['unresolved'][0]['reason'] === 'currency_mismatch');
+if ($nsCount('lfi_allocations', ['space_id' => $nsSpaceId]) !== 0) {
+    throw new \RuntimeException('A mismatched-currency settlement created an allocation.');
+}
 $t->checkModule('the settlement scope cannot be applied in another workspace', $a, $app, 'POST',
     '/spaces/' . (int)$nbOther['id'] . '/neutral-import/effects-apply', $nsApply, 422);
 $t->checkModule('the confirmed apply settles the bill and reconciles the movement', $a, $app, 'POST',

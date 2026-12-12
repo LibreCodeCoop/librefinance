@@ -649,6 +649,12 @@ final class NeutralBundleImportService {
                 $result['settlements']['unresolved'][] = ['sourceId' => $s['sourceId'], 'reason' => 'target_missing'];
                 continue;
             }
+            // The confirmed currency and scale must equal the native bill, bank account and
+            // workspace; the raw integer is never settled across a different currency/scale.
+            if (!$this->settlementMatchesNative($spaceId, (int)$invoiceId, (int)$accountId, $s)) {
+                $result['settlements']['unresolved'][] = ['sourceId' => $s['sourceId'], 'reason' => 'currency_mismatch'];
+                continue;
+            }
             // The operation key IS the explicit origin identity of the settlement: an exact
             // retry returns the original allocation, a different payload is a conflict.
             $key = 'neutral:' . substr(hash('sha256', self::encode(['settlement', $system, $m['instanceId'],
@@ -670,6 +676,34 @@ final class NeutralBundleImportService {
         }
         return ['format' => self::EFFECTS_FORMAT, 'mappingHash' => $m['mappingHash'], 'effectsHash' => $effectsHash,
             'result' => $result, 'unresolved' => $fx['unresolved']];
+    }
+
+    /** @param array<string,mixed> $s */
+    private function settlementMatchesNative(int $spaceId, int $invoiceId, int $accountId, array $s): bool {
+        $currency = (string)($s['currency'] ?? '');
+        $q = $this->db()->getQueryBuilder();
+        $q->select('currency')->from('lfi_invoices')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('id', $q->createNamedParameter($invoiceId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)));
+        $billCurrency = $q->executeQuery()->fetchOne();
+        $q = $this->db()->getQueryBuilder();
+        $q->select('currency')->from('lf_accounts')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('id', $q->createNamedParameter($accountId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)));
+        $accountCurrency = $q->executeQuery()->fetchOne();
+        if ($billCurrency === false || $accountCurrency === false
+            || (string)$billCurrency !== $currency || (string)$accountCurrency !== $currency) {
+            return false;
+        }
+        $q = $this->db()->getQueryBuilder();
+        $q->select('currency')->from('lf_spaces')
+            ->where($q->expr()->eq('id', $q->createNamedParameter($spaceId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)));
+        $workspaceCurrency = $q->executeQuery()->fetchOne();
+        if ($workspaceCurrency === false || (string)$workspaceCurrency !== $currency) {
+            return false;
+        }
+        $precision = \OCA\LibreFinance\Domain\Currency\CurrencyMetadata::readMetadata($currency)['currencyPrecision'];
+        return $precision !== null && (int)$precision === (int)($s['scale'] ?? -1);
     }
 
     /**

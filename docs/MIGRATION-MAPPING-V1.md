@@ -439,6 +439,20 @@ The independent synthetic fixture in
 These are transport fixtures, not claims that the destination already
 implements these economic functions.
 
+## Financial summaries versus the Akaunting reference (#402)
+
+The native `financial-summary` reports (income, expense, income/expense,
+profit-and-loss, tax) are a comparison aid after migration, not a claim of
+equivalence. Differences: the reference merges documents and unlinked
+transactions into one basis and reflects recurring templates; the native report
+keeps the posted ledger and the issued documents as two sources that are never
+added. No category is invented for documents, withholding and tax are read from
+the stored line snapshot, cancelled documents are excluded, and no currency is
+converted. Historical evidence that is incomplete (undated settlements of
+imported bills, unreconciled lines, reversed settlements) is omitted with an
+explicit limitation, so a mismatch against the reference must be explained by
+those limits and never by a silent zero.
+
 ## Scoped control-total comparison
 
 The offline ControlTotalComparator compares independently computed, already
@@ -660,7 +674,7 @@ required in canonical form (upper-case; the bill `status` lower-case).
 | bill_lines | `librefinance.neutral.bill_line.v1` | `bills[].lines[]` | `description`, `quantity` (positive decimal text, never rounded), `tax_evidence` none/rules; money `unit_price`, `discount`; one parent `bill` reference; `tax_rule` references (0-10) that must be present exactly when `tax_evidence` is `rules` |
 | movements | `librefinance.neutral.movement.v1` | `librefinance.transactions.v1` via `MovementImportService` | `origin_id` (must equal the record ID), `date`, `direction` in/out, `description`; money `amount` (positive); one `account` reference |
 | transfer_legs | `librefinance.neutral.transfer_leg.v1` | `librefinance.transfers.v1` via `TransferImportService` | `origin_id`, `date`, `direction`, `description`; money `amount` (positive); one `account` and one reciprocal `counterpart` reference; applied only as a fully paired out/in couple with equal date, amount and currency and different accounts |
-| payments | `librefinance.neutral.payment.v1` | posted-journal reference (no write) | `origin_id`, `date`, explicit `counteraccount` and explicit `posted_journal_id`; money `amount`; one `account` reference. Never inferred |
+| payments | `librefinance.neutral.payment.v1` | posted-journal reference (no write) | `origin_id`, `date`, explicit `counteraccount` and explicit `posted_journal_id`; money `amount`; one `account` reference. Never inferred. `counteraccount` is unverified source evidence: apply does not check it against the posted journal (only the bank leg and sign are checked by the native allocation). Apply also compares each settlement's currency and scale with the native bill, bank account and workspace; a mismatch is reported unresolved as `currency_mismatch` and `allocate` is not called |
 | settlements | `librefinance.neutral.settlement.v1` | `InvoiceService::allocate` | `origin_id`, `date`; money `amount`; one `document` (bill) and one `payment` reference. The amount equals the payment, one settlement per payment (one claim per journal) and the sum per document never exceeds `total - paid` |
 | reconciliations | `librefinance.neutral.reconciliation.v1` | `BankingService::match` | `origin_id`, `date`, `posted_journal_id`, `evidence`; money `amount`; one `movement` reference and an optional `payment` reference that must carry the same journal and account; one reconciliation per movement and per journal |
 
