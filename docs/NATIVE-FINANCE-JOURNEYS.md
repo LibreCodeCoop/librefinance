@@ -368,7 +368,14 @@ bills), currency and, for the ledger, category. Totals appear per currency with
 the explicit limitation notes; "Contributing records" is the permission-checked
 drill-down with a "More records" cursor, and "Export CSV" (requires
 `reports.export`) streams the same snapshot. Omitted values show "—" and an
-evidence status, never zero; equivalence with another product is not claimed.
+evidence status, never zero; equivalence with another product is not claimed,
+and it stays unclaimed where historical evidence is incomplete (status remains
+Partial). Browser evidence (authored, not an execution result):
+[financial summaries case](../tests/e2e/general-ledger.spec.mjs) covers the
+filters and hand-computed drill-down pages, the owner CSV (exact integers, empty
+cells for unavailable values, formula neutralization, `equivalence=not_claimed`
+footer), a viewer who reads but gets 403 on export with no download, and late
+summary or detail responses discarded after a filter change.
 
 ### D. Workspace administration and instance policy
 
