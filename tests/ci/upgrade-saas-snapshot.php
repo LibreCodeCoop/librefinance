@@ -323,6 +323,40 @@ if (getenv('LF_UPGRADE_PHASE') === 'after') {
     $qb = $db->getQueryBuilder();
     $count = $qb->selectAlias($qb->func()->count('*'), 'count')->from('lf_evidence')->executeQuery()->fetchOne();
     if ((int)$count !== 0) throw new RuntimeException('Upgrade invented financial evidence');
+    // Member equity attribution (#403) is additive: the table exists, is empty (no historical
+    // posting is attributed to a member, year, month or classification by the upgrade) and has
+    // its one-attribution-per-posting unique key and scope index.
+    $qb = $db->getQueryBuilder();
+    $count = $qb->selectAlias($qb->func()->count('*'), 'count')->from('lf_member_equity')->executeQuery()->fetchOne();
+    if ((int)$count !== 0) throw new RuntimeException('Upgrade invented member equity attribution');
+    $equityTable = (string)\OC::$server->get(\OCP\IConfig::class)->getSystemValueString('dbtableprefix', 'oc_')
+        . 'lf_member_equity';
+    $equitySchema = $db->createSchema();
+    if (!$equitySchema->hasTable($equityTable)) throw new RuntimeException('Missing member equity table');
+    $equityUnique = [];
+    $equityIndexes = [];
+    foreach ($equitySchema->getTable($equityTable)->getIndexes() as $index) {
+        if ($index->isUnique() && !$index->isPrimary()) $equityUnique[] = $index->getColumns();
+        $equityIndexes[] = $index->getColumns();
+    }
+    if (!in_array(['space_id', 'posting_id'], $equityUnique, true)
+        || !in_array(['space_id', 'competence_year', 'contact_id'], $equityIndexes, true)) {
+        throw new RuntimeException('Missing member equity unique or scope index');
+    }
+    foreach (['space_id', 'posting_id', 'contact_id', 'competence_year', 'competence_month', 'classification',
+        'origin', 'evidence_id'] as $column) {
+        if (!$equitySchema->getTable($equityTable)->hasColumn($column)
+            || !$equitySchema->getTable($equityTable)->getColumn($column)->getNotnull()) {
+            throw new RuntimeException('Member equity column missing or nullable: ' . $column);
+        }
+    }
+    // A historical equity posting stays unattributed: no row may reference an existing posting.
+    $qb = $db->getQueryBuilder();
+    $qb->select('m.id')->from('lf_member_equity', 'm')
+        ->innerJoin('m', 'lf_postings', 'p', 'p.id = m.posting_id');
+    if ($qb->setMaxResults(1)->executeQuery()->fetchOne() !== false) {
+        throw new RuntimeException('Upgrade attributed a historical posting to a member');
+    }
     // Posting dimension allocations (#168) are additive: the table exists, no historical posting
     // (categorized or unallocated) is allocated by the upgrade, and its keys and indexes exist.
     $qb = $db->getQueryBuilder();

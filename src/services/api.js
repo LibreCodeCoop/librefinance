@@ -305,6 +305,33 @@ export function ageingExportPage(spaceId, scope, afterId = 0, limit = 250) {
     '/ageing-report/export?' + ageingQuery(scope, { afterId, limit }))
 }
 
+function memberEquityQuery(scope, extra = {}) {
+  const query = new URLSearchParams({ year: String(Number(scope.year)) })
+  if (Number(scope.contactId) > 0) query.set('contactId', String(Number(scope.contactId)))
+  if (Number(scope.month) > 0) query.set('month', String(Number(scope.month)))
+  if (scope.classification) query.set('classification', scope.classification)
+  if (scope.snapshot) query.set('snapshot', scope.snapshot)
+  for (const [name, value] of Object.entries(extra)) query.set(name, String(value))
+  return query.toString()
+}
+
+/** Member capital/reserve totals from explicit attribution evidence for one competence year. */
+export function memberEquitySummary(spaceId, scope) {
+  return financeApi('librefinance_reports', spaceId, '/member-equity?' + memberEquityQuery({ year: scope.year, contactId: scope.contactId }))
+}
+
+/** One keyset page of drill-down rows (source postings and evidence) of the same scope. */
+export function memberEquityPostings(spaceId, scope, afterId = 0, limit = 50) {
+  return financeApi('librefinance_reports', spaceId,
+    '/member-equity/postings?' + memberEquityQuery(scope, { afterId, limit }))
+}
+
+/** One export page; reauthorized by the server with reports.export on every request. */
+export function memberEquityExportPage(spaceId, scope, afterId = 0, limit = 250) {
+  return financeApi('librefinance_reports', spaceId,
+    '/member-equity/export?' + memberEquityQuery(scope, { afterId, limit }))
+}
+
 const recurrenceModule = 'librefinance_obligations'
 
 /** Recurrence templates of the workspace with created/pending/blocked/cancelled counts. */
