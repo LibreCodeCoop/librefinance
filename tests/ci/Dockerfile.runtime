@@ -1,0 +1,8 @@
+# SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+FROM nextcloud:35-apache
+# Keep the fiscal extension's actual PHP platform requirement enabled.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libxml2-dev \
+    && docker-php-ext-install -j2 soap \
+    && rm -rf /var/lib/apt/lists/*

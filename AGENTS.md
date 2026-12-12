@@ -5,7 +5,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 
 # Contributor guidance — LibreFinance
 
-- Native Nextcloud app targeting `nextcloud/server` official `master` (current 36.0.0 dev), not any stable 34 release. PHP services and OCP contracts, Vue 3 frontend; no Blade, Laravel or proprietary financial-software dependencies.
+- Native Nextcloud app targeting Nextcloud 35 and 36, using pinned official `nextcloud/server` revisions in integration CI. PHP services and OCP contracts, Vue 3 frontend; no Blade, Laravel or proprietary financial-software dependencies.
 - Original finance domain design and observable public-feature requirements only. Do not copy proprietary tables, UI, algorithms or code from financial vendors. Audit third-party notices and do not use BSL-licensed application source as a template.
 - Every read/write must check membership and role server-side before selection; never rely on \`spaceId\` from the client as authorization.
 - Every financial posting must remain balanced, exact, immutable after posting and auditable. Never delete posted transactions to correct amounts.

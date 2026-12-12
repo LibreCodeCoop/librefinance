@@ -31,7 +31,7 @@ See the [guide to sales, payables and accounting entries](docs/FINANCIAL-WORKFLO
 
 ## Requirements and installation
 
-This preview targets **Nextcloud 36 development** and PHP **8.3–8.5**; compatible stable Nextcloud releases have not yet been certified. It uses the database configured in Nextcloud and does not require any extra database, JavaScript runtime or container in production.
+This preview targets **Nextcloud 35 and 36** and PHP **8.3–8.5**; integration CI tests pinned Nextcloud 35 and 36 server revisions. It remains a development preview, not certified for financial production use. It uses the database configured in Nextcloud and does not require any extra database, JavaScript runtime or container in production.
 
 Install the core as `custom_apps/librefinance`. An administrator can enable it with:
 
