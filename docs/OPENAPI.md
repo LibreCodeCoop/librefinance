@@ -11,6 +11,15 @@ controllers e os tipos compartilhados em lib/ResponseDefinitions.php
 são a fonte da especificação. Não editar os JSONs produzidos nem manter
 um gerador alternativo ou uma tabela paralela de contratos.
 
+As rotas do relatório de capital e reserva dos associados (#403) são operações tipadas de
+`ReportController`: `memberEquity`, `memberEquityPostings`, `memberEquityExport` e `memberEquityAttribute`
+(`/api/spaces/{spaceId}/member-equity`, `/postings`, `/export` e `/attributions`), com os tipos
+`LibreFinanceMemberEquity*` em `lib/ResponseDefinitions.php` e os erros 403, 404,
+422 e 429 declarados no PHPDoc. Totais são strings exatas, `currencyPrecision` e
+`amountMinor` indisponíveis são nulos. Os arquivos oficiais são regenerados
+apenas pelo nextcloud/openapi-extractor; `tests/openapi/native-pilot.mjs` valida
+o contrato e a verificação negativa de especificação desatualizada.
+
 As rotas de ciclo de vida da recorrência (#176) são operações tipadas de
 `ObligationController`: `recurrenceTemplates`, `approveRecurrence`,
 `reviseRecurrence`, `pauseRecurrence`, `resumeRecurrence`, `stopRecurrence` e

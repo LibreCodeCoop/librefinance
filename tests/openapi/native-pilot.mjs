@@ -154,7 +154,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       [method.toUpperCase() + ' ' + path.replace(/^\/index\.php/, ''), item[method]]))
     .filter(([key]) => bankKeys.has(key)))
   const keyOf = route => route.request + ' ' + route.path
-  assert.equal(routes.length, 46) // includes migration control totals (#371), bank connections (#332), auto-sync opt-in (#372), sync status and trigger (#361), import-sources list and preview (#331), historical relationships (#360), source bindings (#368), ledger controls (#377) and neutral-bundle import review, plan and apply (#369)
+  assert.equal(routes.length, 50) // includes member capital and reserve summary, drill-down and export (#403), migration control totals (#371), bank connections (#332), auto-sync opt-in (#372), sync status and trigger (#361), import-sources list and preview (#331), historical relationships (#360), source bindings (#368), ledger controls (#377) and neutral-bundle import review, plan and apply (#369)
   assert.deepEqual([...operations.keys()].sort(), routes.map(keyOf).sort())
   {
     const key = exportRoute.request + ' ' + exportRoute.path
@@ -256,6 +256,22 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     'librefinance.report.migrationcontroltotals': ['200', ['403', '404', '422', '429'],
       ['cutoff', 'scopes', 'diagnostics', 'diagnosticsTruncated'],
       [['spaceId', true], ['cutoff', true]], null],
+    'librefinance.report.memberequity': ['200', ['403', '404', '409', '422', '429'],
+      ['basis', 'year', 'contactId', 'currency', 'currencyPrecision', 'members', 'months', 'capitalMinor', 'reserveMinor',
+        'supersededAnnualCount', 'overlapDifferenceMinor', 'unresolvedCount', 'unresolved', 'unavailable'],
+      [['spaceId', true], ['year', true], ['contactId', false]], null],
+    'librefinance.report.memberequitypostings': ['200', ['403', '404', '409', '422', '429'],
+      ['basis', 'year', 'currency', 'currencyPrecision', 'snapshot', 'items', 'nextAfterId'],
+      [['spaceId', true], ['year', true], ['contactId', false], ['month', false], ['classification', false],
+        ['afterId', false], ['limit', false], ['snapshot', false]], null],
+    'librefinance.report.memberequityexport': ['200', ['403', '404', '409', '422', '429'],
+      ['basis', 'year', 'currency', 'currencyPrecision', 'snapshot', 'items', 'nextAfterId'],
+      [['spaceId', true], ['year', true], ['contactId', false], ['month', false], ['classification', false],
+        ['afterId', false], ['limit', false], ['snapshot', false]], null],
+    'librefinance.report.memberequityattribute': ['200', ['403', '404', '409', '422'],
+      ['postingId', 'contactId', 'year', 'month', 'classification', 'origin', 'evidenceId'],
+      [['spaceId', true]], [['postingId', true], ['contactId', true], ['year', true], ['month', true],
+        ['classification', true], ['origin', true], ['evidenceId', true]]],
     'librefinance.savedreport.index': ['200', ['401', '403', '404', '422'], ['reports', 'nextAfterId', 'supportedKinds'],
       [['spaceId', true], ['afterId', false]], null],
     'librefinance.savedreport.create': ['201', ['401', '403', '404', '422'],
@@ -731,11 +747,45 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   delete staleLedgerControlsOperation.responses['200'].content['application/json'].schema.properties.fingerprint
   staleLedgerControlsShape.set('GET ' + base + 'ledger-controls', staleLedgerControlsOperation)
   assert.throws(() => assertLedgerControls(staleLedgerControlsShape), /ledger-controls lacks fingerprint/)
+  // Member capital and reserve (#403): exact string totals, nullable unavailable
+  // values, unresolved attribution listed and a typed drill-down. A stale spec fails.
+  const assertMemberEquity = specOperations => {
+    const summary = specOperations.get('GET ' + base + 'member-equity')
+    assert(summary, 'member-equity route')
+    const result = summary.responses['200'].content['application/json'].schema
+    for (const field of ['members', 'unresolved', 'unavailable', 'capitalMinor', 'reserveMinor', 'overlapDifferenceMinor']) {
+      assert(result.properties[field] && result.required.includes(field), 'member-equity lacks ' + field)
+    }
+    assert.equal(result.properties.capitalMinor.type, 'string', 'member-equity total is an exact string')
+    assert.equal(result.properties.currencyPrecision.nullable, true, 'member-equity unknown precision is null')
+    assert.equal(result.properties.unresolved.items.properties.amountMinor.nullable, true,
+      'member-equity unavailable amount is null, never zero')
+    assert(summary.responses['429'], 'member-equity budget response')
+    const drill = specOperations.get('GET ' + base + 'member-equity/postings')
+    assert(drill, 'member-equity drill-down route')
+    const item = drill.responses['200'].content['application/json'].schema.properties.items.items
+    for (const field of ['postingId', 'journalId', 'evidenceId', 'equityMinor', 'counted']) {
+      assert(item.properties[field], 'member-equity drill-down lacks ' + field)
+    }
+    assert(specOperations.get('GET ' + base + 'member-equity/export'), 'member-equity export route')
+    const attribute = specOperations.get('POST ' + base + 'member-equity/attributions')
+    assert(attribute, 'member-equity attribution route')
+    assert(attribute.responses['409'], 'member-equity duplicate attribution response')
+  }
+  assertMemberEquity(operations)
+  const missingMemberEquity = new Map(operations)
+  missingMemberEquity.delete('GET ' + base + 'member-equity/export')
+  assert.throws(() => assertMemberEquity(missingMemberEquity), /member-equity export route/)
+  const staleMemberEquity = new Map(operations)
+  const staleMemberEquityOperation = structuredClone(operations.get('GET ' + base + 'member-equity'))
+  delete staleMemberEquityOperation.responses['200'].content['application/json'].schema.properties.unresolved
+  staleMemberEquity.set('GET ' + base + 'member-equity', staleMemberEquityOperation)
+  assert.throws(() => assertMemberEquity(staleMemberEquity), /member-equity lacks unresolved/)
   assert(operations.get('POST ' + base + 'imports').responses['201'])
   assert(!operations.get('POST ' + base + 'imports').responses['200'])
   assert(operations.get('POST ' + base + 'saved-reports').responses['201'])
   assert(operations.get('DELETE ' + base + 'saved-reports/{reportId}/permanent').responses['200'])
-  console.log('Strict native OpenAPI group: 23 bank, report, saved-report, import and inventory operations verified')
+  console.log('Strict native OpenAPI group: 23 bank, report, saved-report, import and inventory operations verified (member equity included)')
 }
 
 // Ledger, account and organizational dimension contract checks (#184, #167).
