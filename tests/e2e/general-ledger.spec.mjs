@@ -90,3 +90,62 @@ test('general ledger exports every applied posting and opens the authorized reve
   await apply.click()
   await expect(view.getByText('Saldo inicial').locator('..')).toContainText('100,09')
 })
+
+test('audit of inconsistencies shows unsupported evidence, exports CSV and drills down only to readable journals', async ({ page }) => {
+  test.setTimeout(120_000)
+  await login(page)
+  await makeSpace(page, 'personal')
+  const spaceId = new URL(page.url()).searchParams.get('spaceId')
+  const api = '/index.php/apps/librefinance/api/spaces/' + spaceId
+  const headers = { requesttoken: await page.evaluate(() => OC.requestToken) }
+  const chart = (await (await page.request.get(api + '/accounts', { headers })).json()).accounts
+  const bank = chart.find(a => a.code === '1000')
+  const income = chart.find(a => a.code === '4000')
+  const suffix = Date.now().toString(36)
+  const category = await page.request.post(api + '/categories', { headers, data: {
+    code: 'AUD' + suffix.toUpperCase(), name: 'Synthetic audit category', kind: 'income', accountId: income.id,
+  } })
+  expect(category.status()).toBe(201)
+  const categoryId = (await category.json()).id
+  const posted = await page.request.post(api + '/journals', { headers, data: {
+    debitId: bank.id, creditId: income.id, amountMinor: 1000, date: '2026-01-01', memo: 'Synthetic audit journal',
+    externalKey: 'e2e-audit-' + suffix, categoryId,
+  } })
+  expect(posted.status()).toBe(201)
+  const journalId = (await posted.json()).id
+  // Archiving the category leaves the posted journal with an inactive category link: a deterministic journal finding.
+  const archived = await page.request.put(api + '/categories/' + categoryId, { headers, data: {
+    name: 'Synthetic audit category', color: '#64748B', active: false,
+  } })
+  expect(archived.status()).toBe(200)
+  await goToView(page, 'Relatórios')
+  await page.getByRole('button', { name: /Auditoria de inconsistências/ }).click()
+  const view = page.getByRole('region', { name: 'Auditoria de inconsistências', exact: true })
+  await view.getByRole('button', { name: 'Executar auditoria' }).click()
+  const checks = view.locator('[data-audit-checks] tbody tr')
+  await expect(checks).toHaveCount(9)
+  // Unsupported evidence is never shown as a clean result.
+  for (const check of ['fiscal_tax_postings', 'bank_statement_balance', 'member_capital', 'annual_reserve']) {
+    await expect(view.locator('[data-check="' + check + '"]')).toHaveAttribute('data-status', 'unsupported')
+    await expect(view.locator('[data-check="' + check + '"]')).toContainText('Sem suporte')
+  }
+  const download = page.waitForEvent('download')
+  await view.getByRole('button', { name: 'Exportar CSV', exact: true }).click()
+  const file = await download
+  expect(file.suggestedFilename()).toBe('librefinance-audit-inconsistencies.csv')
+  const csv = await readFile(await file.path(), 'utf8')
+  const lines = csv.trimEnd().split('\r\n')
+  expect(lines[0]).toBe('kind,check,status,reason,code,severity,entityType,entityId,amounts,relatedRecords,fingerprint')
+  expect(lines.filter(line => line.startsWith('check,'))).toHaveLength(9)
+  expect(lines.some(line => line.startsWith('check,member_capital,unsupported,no_member_capital_source'))).toBe(true)
+  // Drill-down goes through the permission-checked ledger journal route.
+  const finding = view.locator('[data-audit-findings] tr[data-code="journal_category_inactive"]')
+  await expect(finding).toHaveCount(1)
+  await finding.getByRole('button', { name: 'Abrir lançamento' }).click()
+  const detail = view.locator('[data-audit-journal]')
+  await expect(detail).toBeVisible()
+  await expect(detail).toContainText('Synthetic audit journal')
+  await expect(detail).toContainText('#' + journalId)
+  // 1000 minor units of a two-decimal currency are shown as 10.00, never as 1000.
+  await expect(detail).toContainText(/10[.,]00/)
+})

@@ -3,7 +3,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cashFlowCsv } from '../../src/reportCsv.js';
+import { auditInconsistenciesCsv, cashFlowCsv } from '../../src/reportCsv.js';
 
 const validBaseResult = {
   currency: 'USD',
@@ -124,4 +124,52 @@ test('reject impossible and reversed reporting dates and out-of-period months', 
   }
   assert.throws(() => cashFlowCsv({ ...validBaseResult, bankAccountId: Number.MAX_SAFE_INTEGER + 1 }));
   assert.throws(() => cashFlowCsv({ ...validBaseResult, currency: 'USD\n' }));
+});
+
+const auditResult = {
+  fingerprint: 'a'.repeat(64),
+  checks: [
+    { check: 'categories', status: 'checked', reason: null },
+    { check: 'member_capital', status: 'unsupported', reason: 'no_member_capital_source' },
+    { check: 'bank_lines', status: 'unverified', reason: 'permission_restricted' },
+  ],
+  findings: [{
+    code: 'invoice_over_settled', check: 'settlements', severity: 'error',
+    entity: { type: 'invoice', id: 7 },
+    evidence: { amounts: { total: '10.00', paid: '12.50', other: null }, records: [{ type: 'journal', id: 3 }] },
+    drilldown: { type: 'invoice', id: 7, capability: 'invoice.read' },
+  }],
+};
+
+test('audit CSV keeps unsupported and unverified checks visible and amounts exact', () => {
+  const lines = auditInconsistenciesCsv(auditResult).split('\r\n');
+  assert.equal(lines[0], 'kind,check,status,reason,code,severity,entityType,entityId,amounts,relatedRecords,fingerprint');
+  assert.equal(lines[1], 'check,categories,checked,,,,,,,,' + 'a'.repeat(64));
+  assert.equal(lines[2], 'check,member_capital,unsupported,no_member_capital_source,,,,,,,' + 'a'.repeat(64));
+  assert.equal(lines[3], 'check,bank_lines,unverified,permission_restricted,,,,,,,' + 'a'.repeat(64));
+  assert.equal(lines[4], 'meta,,complete,,findings_truncated,,,,findingsTruncated=false,,' + 'a'.repeat(64));
+  assert.equal(lines[5], 'finding,settlements,,,invoice_over_settled,error,invoice,7,other=;paid=12.50;total=10.00,journal:3,' + 'a'.repeat(64));
+  assert.equal(lines[6], '');
+});
+
+test('audit CSV carries the findings truncation flag', () => {
+  const lines = auditInconsistenciesCsv({ ...auditResult, findingsTruncated: true }).split('\r\n');
+  assert.equal(lines[4], 'meta,,truncated,,findings_truncated,,,,findingsTruncated=true,,' + 'a'.repeat(64));
+  const complete = auditInconsistenciesCsv({ ...auditResult, findingsTruncated: false }).split('\r\n');
+  assert.ok(complete[4].includes('complete'));
+  assert.ok(!complete.some((l) => l.includes('findingsTruncated=true') || l.startsWith('meta,,truncated')));
+});
+
+test('audit CSV neutralizes formulas, quotes separators and rejects malformed input', () => {
+  const hostile = structuredClone(auditResult);
+  hostile.findings[0].code = '=cmd|"x",y';
+  const line = auditInconsistenciesCsv(hostile).split('\r\n')[5];
+  assert.ok(line.startsWith('finding,settlements,,,"\'=cmd|""x"",y",error'));
+  assert.throws(() => auditInconsistenciesCsv(null), /Invalid audit result structure/);
+  assert.throws(() => auditInconsistenciesCsv({ ...auditResult, findings: 'x' }), /Invalid audit result structure/);
+});
+
+test('audit CSV of a clean report lists every check and no findings', () => {
+  const csv = auditInconsistenciesCsv({ ...auditResult, findings: [] });
+  assert.equal(csv.split('\r\n').length, 6);
 });

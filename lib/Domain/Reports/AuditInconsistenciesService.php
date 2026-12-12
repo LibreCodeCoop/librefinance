@@ -1,0 +1,837 @@
+<?php
+/**
+ * SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+declare(strict_types=1);
+
+namespace OCA\LibreFinance\Domain\Reports;
+
+use DomainException;
+use OCA\LibreFinance\Domain\Currency\CurrencyMetadata;
+use OCA\LibreFinance\PublicAPI\FinanceApi;
+use OCP\DB\QueryBuilder\IQueryBuilder;
+use OCP\IDBConnection;
+
+/**
+ * Read-only audit of inconsistencies between authoritative records.
+ *
+ * Never writes, repairs or hides anything. Each check is `checked` (it ran over
+ * complete evidence), `unverified` (evidence was truncated, overflowed, has an
+ * unknown currency scale or the caller may not read every entity type the check
+ * reports on) or `unsupported` (the repository defines no authoritative source
+ * or accounting policy). Only `checked` with no finding means no finding.
+ *
+ * Findings carry a stable code, severity, evidence (record ids and exact decimal
+ * strings) and a drill-down reference. Findings whose primary entity the caller
+ * cannot read are omitted and the whole check becomes `unverified` with reason
+ * `permission_restricted`, so neither a count nor an id leaks existence.
+ * The fingerprint is computed from the caller-visible result, so a hidden
+ * record never changes it, and a changed visible result yields 409.
+ */
+final class AuditInconsistenciesService {
+    private const MODULE = 'librefinance_reports';
+    private const INVOICING = 'librefinance_invoicing';
+    private const OBLIGATIONS = 'librefinance_obligations';
+    private const BANKING = 'librefinance_banking';
+    private const CAP = 5000;
+    public const MAX_FINDINGS = 500;
+
+    public const CHECKS = ['categories', 'documents', 'settlements', 'fiscal_periods',
+        'fiscal_tax_postings', 'bank_lines', 'bank_statement_balance', 'member_capital', 'annual_reserve'];
+
+    /** Reasons for checks without an authoritative source or accounting policy. */
+    public const UNSUPPORTED = [
+        'fiscal_tax_postings' => 'no_tax_posting_policy',
+        'bank_statement_balance' => 'no_persisted_statement_balance',
+        'member_capital' => 'no_member_capital_source',
+        'annual_reserve' => 'no_annual_reserve_source',
+    ];
+
+    private const CHECK_SECTIONS = [
+        'categories' => ['categories', 'accounts', 'journalCategories'],
+        'documents' => ['invoices', 'invoiceLines', 'allocations', 'allocationJournals', 'claims',
+            'orphanClaims', 'obligations', 'bankLines', 'unbalanced', 'orphanPostings', 'emptyJournals'],
+        'settlements' => ['invoices', 'allocations', 'obligations', 'settlements', 'settlementJournals', 'claims'],
+        'fiscal_periods' => ['periods', 'lateJournals'],
+        'bank_lines' => ['bankLines', 'bankMatches', 'claims'],
+    ];
+
+    /** Entity types whose findings a check can report. */
+    private const CHECK_TYPES = [
+        'categories' => ['category', 'journal'],
+        'documents' => ['invoice', 'journal'],
+        'settlements' => ['invoice', 'obligation'],
+        'fiscal_periods' => ['fiscal_period', 'journal'],
+        'bank_lines' => ['bank_transaction'],
+    ];
+
+    /** Entity type => [module, capability] required for a drill-down. */
+    private const READ = [
+        'category' => [self::MODULE, 'categories.read'],
+        'journal' => [self::MODULE, 'ledger.read'],
+        'fiscal_period' => [self::MODULE, 'ledger.read'],
+        'invoice' => [self::INVOICING, 'invoice.read'],
+        'obligation' => [self::OBLIGATIONS, 'obligations.read'],
+        'bank_transaction' => [self::BANKING, 'bank.read'],
+    ];
+
+    /** Findings whose journal id is evidence of a missing row, so no journal can be opened. */
+    private const ORPHAN_JOURNAL_CODES = ['claim_journal_missing', 'posting_journal_missing'];
+
+    private const SEVERITY = ['error' => 0, 'warning' => 1, 'info' => 2];
+
+    public function __construct(private FinanceApi $finance, private IDBConnection $db,
+        private LedgerQueryBudget $budget) {}
+
+    /**
+     * @param string $snapshot Fingerprint of a previous result, empty for none.
+     * @return array<string,mixed>
+     */
+    public function report(int $spaceId, string $snapshot = ''): array {
+        $this->finance->requireModuleCapability($spaceId, self::MODULE, 'reports.read');
+        if ($snapshot !== '' && preg_match('/^[0-9a-f]{64}$/D', $snapshot) !== 1) {
+            throw new DomainException('invalid_cursor');
+        }
+        return self::wire($this->budget->run($spaceId, fn(): array => $this->read($spaceId, $snapshot)));
+    }
+
+    /**
+     * Output boundary: an empty amounts map must encode as a JSON object, not a list.
+     * @param array<string,mixed> $result
+     * @return array<string,mixed>
+     */
+    public static function wire(array $result): array {
+        foreach ($result['findings'] as $k => $finding) {
+            if ($finding['evidence']['amounts'] === []) {
+                $result['findings'][$k]['evidence']['amounts'] = new \stdClass();
+            }
+        }
+        return $result;
+    }
+
+    /** @return array<string,mixed> */
+    private function read(int $spaceId, string $snapshot): array {
+        $scope = $this->finance->ledgerControlScope($spaceId, self::MODULE);
+        $readable = [];
+        foreach (array_keys(self::READ) as $type) {
+            $readable[$type] = $this->canRead($spaceId, $type);
+        }
+        $first = self::build($scope['currency'], $scope['currencyPrecision'], $this->facts($spaceId), $readable);
+        if ($snapshot !== '' && !hash_equals($first['fingerprint'], $snapshot)) {
+            throw new DomainException('ledger_report_changed');
+        }
+        // Authoritative records changing between the two reads mean a mixed version.
+        $second = self::build($scope['currency'], $scope['currencyPrecision'], $this->facts($spaceId), $readable);
+        if ($second['fingerprint'] !== $first['fingerprint']) {
+            throw new DomainException('ledger_report_changed');
+        }
+        $this->finance->requireModuleCapability($spaceId, self::MODULE, 'reports.read');
+        return $first;
+    }
+
+    private function canRead(int $spaceId, string $type): bool {
+        [$module, $capability] = self::READ[$type];
+        try {
+            $this->finance->requireModuleCapability($spaceId, $module, $capability);
+            return true;
+        } catch (DomainException $e) {
+            if (in_array($e->getMessage(), ['permission_denied', 'module_disabled', 'module_not_found'], true)) {
+                return false;
+            }
+            throw $e;
+        }
+    }
+
+    // ---- pure evaluation (database free, unit tested) ------------------------------------
+
+    /**
+     * @param array<string,mixed> $facts Section name => list of rows; '_unavailable' => section => reason.
+     * @param array<string,bool> $readable Entity type => the caller may read it.
+     * @return array<string,mixed>
+     */
+    public static function build(string $currency, ?int $scale, array $facts, array $readable): array {
+        $unavailable = $facts['_unavailable'] ?? [];
+        $overflow = [];
+        $all = [
+            'categories' => self::categories($facts, $scale),
+            'documents' => self::documents($facts, $scale, $readable),
+            'settlements' => self::settlements($facts, $scale, $overflow),
+            'fiscal_periods' => self::fiscal($facts, $scale),
+            'bank_lines' => self::bank($facts, $scale, $overflow),
+        ];
+        $checks = [];
+        $findings = [];
+        foreach (self::CHECKS as $check) {
+            if (isset(self::UNSUPPORTED[$check])) {
+                $checks[] = ['check' => $check, 'status' => 'unsupported', 'reason' => self::UNSUPPORTED[$check]];
+                continue;
+            }
+            $reason = null;
+            foreach (self::CHECK_TYPES[$check] as $type) {
+                if (!($readable[$type] ?? false)) {
+                    $reason = 'permission_restricted';
+                }
+            }
+            if ($reason === null && $scale === null) {
+                $reason = 'unknown_currency_precision';
+            }
+            if ($reason === null && isset($overflow[$check])) {
+                $reason = 'money_overflow';
+            }
+            if ($reason === null) {
+                foreach (self::CHECK_SECTIONS[$check] as $section) {
+                    // Hidden domains must not influence a visible check or the fingerprint.
+                    if ($check === 'documents' && (
+                        ($section === 'obligations' && !($readable['obligation'] ?? false))
+                        || ($section === 'bankLines' && !($readable['bank_transaction'] ?? false)))) {
+                        continue;
+                    }
+                    if (isset($unavailable[$section])) {
+                        $reason = (string)$unavailable[$section];
+                        break;
+                    }
+                }
+            }
+            $checks[] = ['check' => $check, 'status' => $reason === null ? 'checked' : 'unverified', 'reason' => $reason];
+            foreach ($all[$check] as $finding) {
+                if (!($readable[$finding['entity']['type']] ?? false)) {
+                    continue;
+                }
+                $finding['evidence']['records'] = array_values(array_filter($finding['evidence']['records'],
+                    static fn(array $r): bool => $readable[$r['type']] ?? false));
+                $finding['drilldown'] = ['type' => $finding['entity']['type'], 'id' => $finding['entity']['id'],
+                    'capability' => self::READ[$finding['entity']['type']][1]];
+                if (in_array($finding['code'], self::ORPHAN_JOURNAL_CODES, true)) {
+                    // The journal row does not exist: keep the id as evidence, offer no drill-down.
+                    $finding['drilldown']['available'] = false;
+                }
+                $findings[] = $finding;
+            }
+        }
+        usort($findings, static function (array $a, array $b): int {
+            return [array_search($a['check'], self::CHECKS, true), self::SEVERITY[$a['severity']], $a['code'],
+                $a['entity']['type'], $a['entity']['id']]
+                <=> [array_search($b['check'], self::CHECKS, true), self::SEVERITY[$b['severity']], $b['code'],
+                $b['entity']['type'], $b['entity']['id']];
+        });
+        $truncated = count($findings) > self::MAX_FINDINGS;
+        $findings = array_slice($findings, 0, self::MAX_FINDINGS);
+        $summary = ['error' => 0, 'warning' => 0, 'info' => 0];
+        foreach ($findings as $finding) {
+            ++$summary[$finding['severity']];
+        }
+        $core = ['basis' => 'authoritative_records', 'currency' => $currency, 'currencyPrecision' => $scale,
+            'checks' => $checks, 'summary' => $summary, 'findingsTruncated' => $truncated, 'findings' => $findings,
+            'ledger' => self::ledgerState($facts)];
+        $core['fingerprint'] = hash('sha256', json_encode(['version' => 1] + $core, JSON_THROW_ON_ERROR));
+        return $core;
+    }
+
+    /** Visible-safe summary of the ledger identity: a changed posted ledger changes the fingerprint. */
+    private static function ledgerState(array $facts): array {
+        return ['postedPostings' => (string)($facts['ledgerState'][0]['n'] ?? '0'),
+            'maxPostingId' => (string)($facts['ledgerState'][0]['max_id'] ?? '0')];
+    }
+
+    /** Exact decimal string of a minor-unit amount; null without a known scale. */
+    public static function decimal(int|string|null $minor, ?int $scale): ?string {
+        if ($minor === null || $scale === null) {
+            return null;
+        }
+        $text = (string)$minor;
+        if (preg_match('/^(-?)(0|[1-9][0-9]*)$/D', $text, $m) !== 1) {
+            return null;
+        }
+        $digits = str_pad($m[2], $scale + 1, '0', STR_PAD_LEFT);
+        $whole = $scale === 0 ? $digits : substr($digits, 0, -$scale);
+        $out = $scale === 0 ? $whole : $whole . '.' . substr($digits, -$scale);
+        return ($m[1] === '-' && trim($out, '0.') !== '' ? '-' : '') . $out;
+    }
+
+    /** @return array<string,mixed> */
+    private static function finding(string $check, string $code, string $severity, string $type, int $id,
+        array $amounts = [], array $records = [], ?int $scale = null): array {
+        $evidence = [];
+        foreach ($amounts as $name => $minor) {
+            $evidence[$name] = self::decimal($minor, $scale);
+        }
+        ksort($evidence);
+        $related = [];
+        foreach ($records as $record) {
+            $related[] = ['type' => $record[0], 'id' => (int)$record[1]];
+        }
+        return ['code' => $code, 'check' => $check, 'severity' => $severity,
+            'entity' => ['type' => $type, 'id' => $id], 'evidence' => ['amounts' => $evidence, 'records' => $related]];
+    }
+
+    private static function add(int $a, int $b): ?int {
+        $sum = $a + $b;
+        return is_int($sum) ? $sum : null;
+    }
+
+    private static function same(mixed $a, mixed $b): bool {
+        return (string)$a === (string)$b;
+    }
+
+    /** @return list<array<string,mixed>> */
+    private static function categories(array $facts, ?int $scale): array {
+        $out = [];
+        $byId = [];
+        foreach ($facts['categories'] ?? [] as $c) {
+            $byId[(int)$c['id']] = $c;
+        }
+        $accounts = [];
+        foreach ($facts['accounts'] ?? [] as $a) {
+            $accounts[(int)$a['id']] = true;
+        }
+        foreach ($byId as $id => $c) {
+            $parent = $c['parent_id'] === null ? null : (int)$c['parent_id'];
+            if ($parent !== null && !isset($byId[$parent])) {
+                $out[] = self::finding('categories', 'category_parent_missing', 'error', 'category', $id, [], [], $scale);
+            } elseif ($parent !== null) {
+                $seen = [$id => true];
+                for ($cursor = $parent; $cursor !== null && isset($byId[$cursor]); ) {
+                    if (isset($seen[$cursor])) {
+                        $out[] = self::finding('categories', 'category_parent_cycle', 'error', 'category', $id, [], [], $scale);
+                        break;
+                    }
+                    $seen[$cursor] = true;
+                    $cursor = $byId[$cursor]['parent_id'] === null ? null : (int)$byId[$cursor]['parent_id'];
+                }
+            }
+            $account = $c['account_id'] === null ? null : (int)$c['account_id'];
+            if ($account !== null && !isset($accounts[$account])
+                && !isset(($facts['_unavailable'] ?? [])['accounts'])) {
+                $out[] = self::finding('categories', 'category_account_missing', 'error', 'category', $id, [], [], $scale);
+            }
+        }
+        foreach ($facts['journalCategories'] ?? [] as $row) {
+            $missing = $row['category_row'] === null;
+            $out[] = self::finding('categories', $missing ? 'journal_category_missing' : 'journal_category_inactive',
+                $missing ? 'error' : 'warning', 'journal', (int)$row['id'], [],
+                $missing ? [] : [['category', (int)$row['category_id']]], $scale);
+        }
+        return $out;
+    }
+
+    /** @return list<array<string,mixed>> */
+    private static function documents(array $facts, ?int $scale, array $readable = []): array {
+        $out = [];
+        $lines = [];
+        foreach ($facts['invoiceLines'] ?? [] as $l) {
+            $lines[(int)$l['invoice_id']] = $l;
+        }
+        $invoices = [];
+        foreach ($facts['invoices'] ?? [] as $i) {
+            $id = (int)$i['id'];
+            $invoices[$id] = $i;
+            $l = $lines[$id] ?? null;
+            if ($l === null) {
+                if ($i['status'] !== 'draft' && !isset(($facts['_unavailable'] ?? [])['invoiceLines'])) {
+                    $out[] = self::finding('documents', 'document_lines_missing', 'warning', 'invoice', $id,
+                        ['total' => $i['total_minor']], [], $scale);
+                }
+                continue;
+            }
+            $pairs = ['subtotal' => ['subtotal_minor', 'base'], 'tax' => ['tax_minor', 'tax'],
+                'withheld' => ['withheld_minor', 'withheld'], 'total' => ['total_minor', 'total']];
+            $amounts = [];
+            $bad = false;
+            foreach ($pairs as $name => [$header, $sum]) {
+                $amounts[$name . 'Header'] = $i[$header];
+                $amounts[$name . 'Lines'] = $l[$sum];
+                $bad = $bad || !self::same($i[$header], $l[$sum]);
+            }
+            if ($bad) {
+                $out[] = self::finding('documents', 'document_total_mismatch', 'error', 'invoice', $id, $amounts, [], $scale);
+            }
+        }
+        $claims = [];
+        $claimed = [];
+        foreach ($facts['claims'] ?? [] as $c) {
+            $claims[(int)$c['journal_id'] . '|' . $c['module_id'] . '|' . $c['reference']] = true;
+            $claimed[(int)$c['journal_id']] = true;
+        }
+        foreach ($facts['allocationJournals'] ?? [] as $a) {
+            $id = (int)$a['id'];
+            $invoiceId = (int)$a['invoice_id'];
+            $journal = [['journal', (int)$a['journal_id']]];
+            if ($a['journal_row'] === null) {
+                $out[] = self::finding('documents', 'allocation_journal_missing', 'error', 'invoice', $invoiceId,
+                    ['allocation' => $a['amount_minor']], [], $scale);
+                continue;
+            }
+            if ((string)$a['journal_status'] !== 'posted') {
+                $out[] = self::finding('documents', 'allocation_journal_not_posted', 'warning', 'invoice', $invoiceId,
+                    ['allocation' => $a['amount_minor']], $journal, $scale);
+            }
+            if (!isset($claims[(int)$a['journal_id'] . '|' . self::INVOICING . '|invoice:' . $invoiceId])
+                && !isset(($facts['_unavailable'] ?? [])['claims'])) {
+                $out[] = self::finding('documents', 'allocation_claim_missing', 'error', 'invoice', $invoiceId,
+                    ['allocation' => $a['amount_minor']], $journal, $scale);
+            }
+            $kind = (string)($invoices[$invoiceId]['kind'] ?? '');
+            if ($kind !== '') {
+                $expected = $kind === 'invoice' ? (int)$a['amount_minor'] : -(int)$a['amount_minor'];
+                if ((int)$a['bank_postings'] < 1 || !self::same($a['bank_sum'], $expected)) {
+                    $out[] = self::finding('documents', 'allocation_amount_mismatch', 'error', 'invoice', $invoiceId,
+                        ['allocation' => $a['amount_minor'], 'expectedBankPosting' => $expected,
+                            'bankPosting' => (int)$a['bank_postings'] < 1 ? null : $a['bank_sum']], $journal, $scale);
+                }
+            }
+        }
+        $ids = ['invoice' => $invoices, 'obligation' => [], 'bank' => []];
+        foreach ($facts['obligations'] ?? [] as $o) {
+            $ids['obligation'][(int)$o['id']] = true;
+        }
+        foreach ($facts['bankLines'] ?? [] as $b) {
+            $ids['bank'][(int)$b['id']] = true;
+        }
+        $targets = [self::INVOICING => ['invoice', 'invoice', 'invoices', 'invoice'],
+            self::OBLIGATIONS => ['obligation', 'obligation', 'obligations', 'obligation'],
+            self::BANKING => ['bank', 'bank', 'bankLines', 'bank_transaction']];
+        foreach ($facts['claims'] ?? [] as $c) {
+            $target = $targets[$c['module_id']] ?? null;
+            if ($target === null || isset(($facts['_unavailable'] ?? [])[$target[2]])
+                || !($readable[$target[3]] ?? false)) {
+                continue;
+            }
+            if (preg_match('/^' . $target[0] . ':([1-9][0-9]*)$/D', (string)$c['reference'], $m) !== 1
+                || !isset($ids[$target[1]][(int)$m[1]])) {
+                $out[] = self::finding('documents', 'claim_target_missing', 'error', 'journal',
+                    (int)$c['journal_id'], [], [], $scale);
+            }
+        }
+        foreach ($facts['orphanClaims'] ?? [] as $c) {
+            $out[] = self::finding('documents', 'claim_journal_missing', 'error', 'journal', (int)$c['journal_id'],
+                [], [], $scale);
+        }
+        foreach ($facts['unbalanced'] ?? [] as $j) {
+            $out[] = self::finding('documents', 'journal_unbalanced', 'error', 'journal', (int)$j['journal_id'],
+                ['postingSum' => $j['total']], [], $scale);
+        }
+        foreach ($facts['orphanPostings'] ?? [] as $j) {
+            $out[] = self::finding('documents', 'posting_journal_missing', 'error', 'journal', (int)$j['journal_id'],
+                [], [], $scale);
+        }
+        foreach ($facts['emptyJournals'] ?? [] as $j) {
+            $out[] = self::finding('documents', 'journal_without_postings', 'warning', 'journal', (int)$j['id'],
+                [], [], $scale);
+        }
+        unset($claimed);
+        return $out;
+    }
+
+    /** @return list<array<string,mixed>> */
+    private static function settlements(array $facts, ?int $scale, array &$overflow): array {
+        $out = [];
+        $allocated = [];
+        $allocOverflow = [];
+        foreach ($facts['allocations'] ?? [] as $a) {
+            $iid = (int)$a['invoice_id'];
+            if (isset($allocOverflow[$iid])) {
+                continue;
+            }
+            $sum = self::add($allocated[$iid] ?? 0, (int)$a['amount_minor']);
+            if ($sum === null) {
+                $overflow['settlements'] = true;
+                $allocOverflow[$iid] = true;
+                unset($allocated[$iid]);
+                continue;
+            }
+            $allocated[$iid] = $sum;
+        }
+        $invoiceGap = [];
+        foreach ($facts['invoices'] ?? [] as $i) {
+            $id = (int)$i['id'];
+            $paid = (int)$i['paid_minor'];
+            if (!isset($allocOverflow[$id])) {
+                $invoiceGap[$id] = $paid - ($allocated[$id] ?? 0);
+            }
+            if ($paid > (int)$i['total_minor']) {
+                $out[] = self::finding('settlements', 'invoice_over_settled', 'error', 'invoice', $id,
+                    ['paid' => $paid, 'total' => $i['total_minor']], [], $scale);
+            }
+            if (!isset(($facts['_unavailable'] ?? [])['allocations']) && !isset($allocOverflow[$id])
+                && ($allocated[$id] ?? 0) !== $paid) {
+                $out[] = self::finding('settlements', 'invoice_paid_allocation_mismatch', 'error', 'invoice', $id,
+                    ['paid' => $paid, 'allocated' => $allocated[$id] ?? 0], [], $scale);
+            }
+        }
+        $settled = [];
+        $withJournal = [];
+        $settleOverflow = [];
+        $invoiceBacked = [];
+        $linkedInvoices = [];
+        foreach ($facts['settlements'] ?? [] as $s) {
+            $oid = (int)$s['obligation_id'];
+            if ($s['journal_id'] !== null) {
+                $withJournal[] = $s;
+                if (preg_match('/^invoice:([1-9][0-9]*):journal:([1-9][0-9]*)$/D', (string)($s['operation_key'] ?? ''), $m) === 1
+                    && (int)$m[2] === (int)$s['journal_id']) {
+                    $invoiceBacked[(int)$s['id']] = (int)$m[1];
+                    $linkedInvoices[$oid][(int)$m[1]] = true;
+                }
+            }
+            if (isset($settleOverflow[$oid])) {
+                continue;
+            }
+            $sum = self::add($settled[$oid] ?? 0, (int)$s['amount_minor']);
+            if ($sum === null) {
+                $overflow['settlements'] = true;
+                $settleOverflow[$oid] = true;
+                unset($settled[$oid]);
+                continue;
+            }
+            $settled[$oid] = $sum;
+        }
+        foreach ($facts['obligations'] ?? [] as $o) {
+            $id = (int)$o['id'];
+            $paid = (int)$o['paid_minor'];
+            $amount = (int)$o['amount_minor'];
+            $total = $settled[$id] ?? 0;
+            $over = isset($settleOverflow[$id]);
+            if ($paid > $amount || (!$over && $total > $amount)) {
+                $amounts = ['amount' => $amount, 'paid' => $paid];
+                if (!$over) {
+                    $amounts['settled'] = $total;
+                }
+                $out[] = self::finding('settlements', 'obligation_over_settled', 'error', 'obligation', $id,
+                    $amounts, [], $scale);
+            } elseif (!$over && !isset(($facts['_unavailable'] ?? [])['settlements'])) {
+                // Historical paid evidence of imported invoices has no settlement row: the
+                // gap is accepted only when it equals the linked invoices' own unallocated paid.
+                $baseline = 0;
+                foreach (array_keys($linkedInvoices[$id] ?? []) as $linked) {
+                    $baseline += max(0, $invoiceGap[$linked] ?? 0);
+                }
+                $gap = $paid - $total;
+                if ($total > 0 && $total !== $paid && !($gap > 0 && $gap === $baseline)) {
+                    $out[] = self::finding('settlements', 'obligation_paid_settlement_mismatch', 'error', 'obligation',
+                        $id, ['paid' => $paid, 'settled' => $total], [], $scale);
+                } elseif ($total === 0 && $paid > 0) {
+                    $out[] = self::finding('settlements', 'obligation_paid_without_settlements', 'warning',
+                        'obligation', $id, ['paid' => $paid], [], $scale);
+                }
+            }
+        }
+        $claims = [];
+        foreach ($facts['claims'] ?? [] as $c) {
+            $claims[(int)$c['journal_id'] . '|' . $c['module_id'] . '|' . $c['reference']] = true;
+        }
+        foreach ($facts['settlementJournals'] ?? [] as $s) {
+            $out[] = self::finding('settlements', 'settlement_journal_missing', 'error', 'obligation',
+                (int)$s['obligation_id'], ['settlement' => $s['amount_minor']], [], $scale);
+        }
+        $missingJournal = [];
+        foreach ($facts['settlementJournals'] ?? [] as $s) {
+            $missingJournal[(int)$s['id']] = true;
+        }
+        foreach ($withJournal as $s) {
+            if (!isset($missingJournal[(int)$s['id']]) && !isset(($facts['_unavailable'] ?? [])['claims'])
+                && !isset($claims[(int)$s['journal_id'] . '|' . self::OBLIGATIONS . '|obligation:' . (int)$s['obligation_id']])
+                && !(isset($invoiceBacked[(int)$s['id']])
+                    && isset($claims[(int)$s['journal_id'] . '|' . self::INVOICING . '|invoice:' . $invoiceBacked[(int)$s['id']]]))) {
+                $out[] = self::finding('settlements', 'settlement_claim_missing', 'error', 'obligation',
+                    (int)$s['obligation_id'], ['settlement' => $s['amount_minor']],
+                    [['journal', (int)$s['journal_id']]], $scale);
+            }
+        }
+        return $out;
+    }
+
+    /** @return list<array<string,mixed>> */
+    private static function fiscal(array $facts, ?int $scale): array {
+        $out = [];
+        $periods = $facts['periods'] ?? [];
+        foreach ($periods as $p) {
+            $id = (int)$p['id'];
+            if ((string)$p['starts_on'] > (string)$p['ends_on']) {
+                $out[] = self::finding('fiscal_periods', 'period_range_invalid', 'error', 'fiscal_period', $id, [], [], $scale);
+            }
+            if ((string)$p['status'] === 'closed' && ($p['closed_at'] === null || $p['cutoff'] === null)) {
+                $out[] = self::finding('fiscal_periods', 'period_lock_incomplete', 'error', 'fiscal_period', $id, [], [], $scale);
+            }
+        }
+        usort($periods, static fn(array $a, array $b): int => [(string)$a['starts_on'], (int)$a['id']]
+            <=> [(string)$b['starts_on'], (int)$b['id']]);
+        $maxEnd = null;
+        foreach ($periods as $p) {
+            if ((string)$p['starts_on'] > (string)$p['ends_on']) {
+                continue; // invalid range is reported separately and cannot anchor an overlap
+            }
+            if ($maxEnd !== null && $maxEnd >= (string)$p['starts_on']) {
+                $out[] = self::finding('fiscal_periods', 'period_overlap', 'error', 'fiscal_period',
+                    (int)$p['id'], [], [], $scale);
+            }
+            $maxEnd = $maxEnd === null || (string)$p['ends_on'] > $maxEnd ? (string)$p['ends_on'] : $maxEnd;
+        }
+        foreach ($facts['lateJournals'] ?? [] as $j) {
+            $out[] = self::finding('fiscal_periods', 'journal_posted_into_closed_period', 'error', 'journal',
+                (int)$j['id'], [], [], $scale);
+        }
+        return $out;
+    }
+
+    /** @return list<array<string,mixed>> */
+    private static function bank(array $facts, ?int $scale, array &$overflow): array {
+        $out = [];
+        $claims = [];
+        foreach ($facts['claims'] ?? [] as $c) {
+            $claims[(int)$c['journal_id'] . '|' . $c['module_id'] . '|' . $c['reference']] = true;
+        }
+        $matches = [];
+        foreach ($facts['bankMatches'] ?? [] as $m) {
+            $matches[(int)$m['id']] = $m;
+        }
+        $groups = [];
+        $unmatched = [];
+        foreach ($facts['bankLines'] ?? [] as $t) {
+            $id = (int)$t['id'];
+            $matched = $t['matched_journal_id'] !== null;
+            $key = json_encode([(int)$t['bank_account_id'], (string)$t['booking_date'],
+                (string)$t['amount_minor'], (string)$t['description']], JSON_THROW_ON_ERROR);
+            $groups[$key][] = $id;
+            if (((string)$t['status'] === 'matched') !== $matched) {
+                $out[] = self::finding('bank_lines', 'bank_line_match_state_mismatch', 'error', 'bank_transaction',
+                    $id, ['statement' => $t['amount_minor']], [], $scale);
+            } elseif (!$matched) {
+                $acc = (int)$t['bank_account_id'];
+                $unmatched[$acc]['count'] = ($unmatched[$acc]['count'] ?? 0) + 1;
+                $unmatched[$acc]['first'] = min($unmatched[$acc]['first'] ?? $id, $id);
+                if (!array_key_exists('sum', $unmatched[$acc])) {
+                    $unmatched[$acc]['sum'] = 0;
+                }
+                if ($unmatched[$acc]['sum'] !== null) {
+                    $unmatched[$acc]['sum'] = self::add($unmatched[$acc]['sum'], (int)$t['amount_minor']);
+                    if ($unmatched[$acc]['sum'] === null) {
+                        $overflow['bank_lines'] = true;
+                    }
+                }
+            }
+            if (!$matched) {
+                continue;
+            }
+            $journal = [['journal', (int)$t['matched_journal_id']]];
+            $m = $matches[$id] ?? null;
+            if ($m !== null && $m['journal_row'] === null) {
+                $out[] = self::finding('bank_lines', 'bank_line_journal_missing', 'error', 'bank_transaction', $id,
+                    ['statement' => $t['amount_minor']], [], $scale);
+                continue;
+            }
+            if (!isset($claims[(int)$t['matched_journal_id'] . '|' . self::BANKING . '|bank:' . $id])
+                && !isset(($facts['_unavailable'] ?? [])['claims'])) {
+                $out[] = self::finding('bank_lines', 'bank_line_claim_missing', 'error', 'bank_transaction', $id,
+                    ['statement' => $t['amount_minor']], $journal, $scale);
+            }
+            if ($m !== null && ((int)$m['bank_postings'] < 1 || !self::same($m['bank_sum'], $t['amount_minor']))) {
+                $out[] = self::finding('bank_lines', 'bank_line_amount_mismatch', 'error', 'bank_transaction', $id,
+                    ['statement' => $t['amount_minor'], 'ledger' => (int)$m['bank_postings'] < 1 ? null : $m['bank_sum']],
+                    $journal, $scale);
+            }
+        }
+        foreach ($groups as $ids) {
+            if (count($ids) > 1) {
+                sort($ids);
+                $first = array_shift($ids);
+                $out[] = self::finding('bank_lines', 'bank_line_duplicate', 'warning', 'bank_transaction', $first,
+                    [], array_map(static fn(int $id): array => ['bank_transaction', $id], $ids), $scale);
+            }
+        }
+        foreach ($unmatched as $account => $u) {
+            $out[] = self::finding('bank_lines', 'bank_lines_unmatched', 'info', 'bank_transaction', (int)$u['first'],
+                $u['sum'] === null ? ['unmatchedCount' => null] : ['unmatchedSum' => $u['sum'], 'unmatchedCount' => null],
+                [], $scale);
+            $last = array_key_last($out);
+            $out[$last]['evidence']['amounts']['unmatchedCount'] = (string)$u['count'];
+            $out[$last]['evidence']['amounts']['bankAccountId'] = (string)$account;
+            ksort($out[$last]['evidence']['amounts']);
+        }
+        return $out;
+    }
+
+    // ---- database facts -------------------------------------------------------------------
+
+    private function sp(IQueryBuilder $q, string $column, int $spaceId): string {
+        return (string)$q->expr()->eq($column, $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT));
+    }
+
+    /**
+     * @param array<string,mixed> $facts
+     * @param array<string,string> $unavailable
+     */
+    private function load(string $name, IQueryBuilder $q, array &$facts, array &$unavailable): void {
+        $q->setMaxResults(self::CAP + 1);
+        try {
+            $rows = $q->executeQuery()->fetchAllAssociative();
+        } catch (\OCP\DB\Exception $e) {
+            $message = strtolower($e->getMessage());
+            if (!str_contains($message, 'integer overflow') && !str_contains($message, 'out of range')) {
+                throw $e;
+            }
+            $facts[$name] = [];
+            $unavailable[$name] = 'money_overflow';
+            return;
+        }
+        if (count($rows) > self::CAP) {
+            $rows = array_slice($rows, 0, self::CAP);
+            $unavailable[$name] = 'scope_too_large';
+        }
+        $facts[$name] = $rows;
+    }
+
+    /** @return array<string,mixed> */
+    private function facts(int $spaceId): array {
+        $facts = [];
+        $un = [];
+        $b = fn() => $this->db->getQueryBuilder();
+
+        $q = $b();
+        $q->select('id', 'parent_id', 'account_id', 'active')->from('lf_categories')
+            ->where($this->sp($q, 'space_id', $spaceId))->orderBy('id');
+        $this->load('categories', $q, $facts, $un);
+
+        $q = $b();
+        $q->select('id')->from('lf_accounts')->where($this->sp($q, 'space_id', $spaceId))->orderBy('id');
+        $this->load('accounts', $q, $facts, $un);
+
+        $q = $b();
+        $q->select('j.id', 'j.category_id')->selectAlias('c.id', 'category_row')
+            ->from('lf_journals', 'j')
+            ->leftJoin('j', 'lf_categories', 'c', 'c.id = j.category_id AND c.space_id = j.space_id')
+            ->where($this->sp($q, 'j.space_id', $spaceId))
+            ->andWhere($q->expr()->isNotNull('j.category_id'))
+            ->andWhere($q->expr()->orX($q->expr()->isNull('c.id'),
+                $q->expr()->eq('c.active', $q->createNamedParameter(false, IQueryBuilder::PARAM_BOOL))))
+            ->orderBy('j.id');
+        $this->load('journalCategories', $q, $facts, $un);
+
+        $q = $b();
+        $q->select('id', 'kind', 'status', 'subtotal_minor', 'tax_minor', 'withheld_minor', 'total_minor', 'paid_minor')
+            ->from('lfi_invoices')->where($this->sp($q, 'space_id', $spaceId))->orderBy('id');
+        $this->load('invoices', $q, $facts, $un);
+
+        $q = $b();
+        $q->select('invoice_id')
+            ->selectAlias($q->createFunction('SUM(base_minor)'), 'base')
+            ->selectAlias($q->createFunction('SUM(tax_minor)'), 'tax')
+            ->selectAlias($q->createFunction('SUM(withheld_minor)'), 'withheld')
+            ->selectAlias($q->createFunction('SUM(total_minor)'), 'total')
+            ->from('lfi_invoice_lines')->where($this->sp($q, 'space_id', $spaceId))
+            ->groupBy('invoice_id')->orderBy('invoice_id');
+        $this->load('invoiceLines', $q, $facts, $un);
+
+        $q = $b();
+        $q->select('id', 'invoice_id', 'amount_minor')->from('lfi_allocations')
+            ->where($this->sp($q, 'space_id', $spaceId))->orderBy('id');
+        $this->load('allocations', $q, $facts, $un);
+
+        $q = $b();
+        $q->select('a.id', 'a.invoice_id', 'a.journal_id', 'a.amount_minor')
+            ->selectAlias('j.id', 'journal_row')->selectAlias('j.status', 'journal_status')
+            ->selectAlias($q->createFunction('COUNT(p.id)'), 'bank_postings')
+            ->selectAlias($q->createFunction('SUM(p.amount_minor)'), 'bank_sum')
+            ->from('lfi_allocations', 'a')
+            ->leftJoin('a', 'lf_journals', 'j', 'j.id = a.journal_id AND j.space_id = a.space_id')
+            ->leftJoin('a', 'lf_postings', 'p',
+                'p.journal_id = a.journal_id AND p.account_id = a.bank_account_id AND p.space_id = a.space_id')
+            ->where($this->sp($q, 'a.space_id', $spaceId))
+            ->groupBy('a.id', 'a.invoice_id', 'a.journal_id', 'a.amount_minor', 'j.id', 'j.status')->orderBy('a.id');
+        $this->load('allocationJournals', $q, $facts, $un);
+
+        $q = $b();
+        $q->select('journal_id', 'module_id', 'reference')->from('lf_journal_claims')
+            ->where($this->sp($q, 'space_id', $spaceId))->orderBy('id');
+        $this->load('claims', $q, $facts, $un);
+
+        $q = $b();
+        $q->select('c.journal_id')->from('lf_journal_claims', 'c')
+            ->leftJoin('c', 'lf_journals', 'j', 'j.id = c.journal_id AND j.space_id = c.space_id')
+            ->where($this->sp($q, 'c.space_id', $spaceId))->andWhere($q->expr()->isNull('j.id'))->orderBy('c.id');
+        $this->load('orphanClaims', $q, $facts, $un);
+
+        $q = $b();
+        $q->select('id', 'amount_minor', 'paid_minor')->from('lfob_obligations')
+            ->where($this->sp($q, 'space_id', $spaceId))->orderBy('id');
+        $this->load('obligations', $q, $facts, $un);
+
+        $q = $b();
+        $q->select('id', 'obligation_id', 'amount_minor', 'journal_id', 'operation_key')->from('lfob_settlements')
+            ->where($this->sp($q, 'space_id', $spaceId))->orderBy('id');
+        $this->load('settlements', $q, $facts, $un);
+
+        $q = $b();
+        $q->select('s.id', 's.obligation_id', 's.amount_minor')->from('lfob_settlements', 's')
+            ->leftJoin('s', 'lf_journals', 'j', 'j.id = s.journal_id AND j.space_id = s.space_id')
+            ->where($this->sp($q, 's.space_id', $spaceId))->andWhere($q->expr()->isNotNull('s.journal_id'))
+            ->andWhere($q->expr()->isNull('j.id'))->orderBy('s.id');
+        $this->load('settlementJournals', $q, $facts, $un);
+
+        $q = $b();
+        $q->select('id', 'bank_account_id', 'booking_date', 'amount_minor', 'description', 'status', 'matched_journal_id')
+            ->from('lfb_transactions')->where($this->sp($q, 'space_id', $spaceId))->orderBy('id');
+        $this->load('bankLines', $q, $facts, $un);
+
+        $q = $b();
+        $q->select('t.id')->selectAlias('j.id', 'journal_row')
+            ->selectAlias($q->createFunction('COUNT(p.id)'), 'bank_postings')
+            ->selectAlias($q->createFunction('SUM(p.amount_minor)'), 'bank_sum')
+            ->from('lfb_transactions', 't')
+            ->leftJoin('t', 'lf_journals', 'j', 'j.id = t.matched_journal_id AND j.space_id = t.space_id')
+            ->leftJoin('t', 'lf_postings', 'p',
+                'p.journal_id = t.matched_journal_id AND p.account_id = t.bank_account_id AND p.space_id = t.space_id')
+            ->where($this->sp($q, 't.space_id', $spaceId))->andWhere($q->expr()->isNotNull('t.matched_journal_id'))
+            ->groupBy('t.id', 'j.id')->orderBy('t.id');
+        $this->load('bankMatches', $q, $facts, $un);
+
+        $q = $b();
+        $q->select('id', 'starts_on', 'ends_on', 'status', 'closed_at', 'cutoff')->from('lf_fiscal_periods')
+            ->where($this->sp($q, 'space_id', $spaceId))->orderBy('id');
+        $this->load('periods', $q, $facts, $un);
+
+        $q = $b();
+        $q->select('j.id')->from('lf_journals', 'j')
+            ->innerJoin('j', 'lf_fiscal_periods', 'fp', 'fp.space_id = j.space_id AND j.effective_on >= fp.starts_on AND j.effective_on <= fp.ends_on')
+            ->where($this->sp($q, 'j.space_id', $spaceId))
+            ->andWhere($q->expr()->eq('fp.status', $q->createNamedParameter('closed')))
+            ->andWhere($q->expr()->isNotNull('fp.closed_at'))
+            ->andWhere($q->expr()->gt('j.created_at', 'fp.closed_at'))->orderBy('j.id');
+        $this->load('lateJournals', $q, $facts, $un);
+
+        $q = $b();
+        $q->select('p.journal_id')->selectAlias($q->createFunction('SUM(p.amount_minor)'), 'total')
+            ->from('lf_postings', 'p')
+            ->innerJoin('p', 'lf_journals', 'j', 'j.id = p.journal_id AND j.space_id = p.space_id')
+            ->where($this->sp($q, 'p.space_id', $spaceId))
+            ->andWhere($q->expr()->eq('j.status', $q->createNamedParameter('posted')))
+            ->groupBy('p.journal_id')
+            ->having($q->expr()->neq($q->createFunction('SUM(p.amount_minor)'),
+                $q->createNamedParameter(0, IQueryBuilder::PARAM_INT)))
+            ->orderBy('p.journal_id');
+        $this->load('unbalanced', $q, $facts, $un);
+
+        $q = $b();
+        $q->select('p.journal_id')->from('lf_postings', 'p')
+            ->leftJoin('p', 'lf_journals', 'j', 'j.id = p.journal_id AND j.space_id = p.space_id')
+            ->where($this->sp($q, 'p.space_id', $spaceId))->andWhere($q->expr()->isNull('j.id'))
+            ->groupBy('p.journal_id')->orderBy('p.journal_id');
+        $this->load('orphanPostings', $q, $facts, $un);
+
+        $q = $b();
+        $q->select('j.id')->from('lf_journals', 'j')
+            ->leftJoin('j', 'lf_postings', 'p', 'p.journal_id = j.id AND p.space_id = j.space_id')
+            ->where($this->sp($q, 'j.space_id', $spaceId))
+            ->andWhere($q->expr()->eq('j.status', $q->createNamedParameter('posted')))
+            ->andWhere($q->expr()->isNull('p.id'))->orderBy('j.id');
+        $this->load('emptyJournals', $q, $facts, $un);
+
+        $q = $b();
+        $q->selectAlias($q->createFunction('COUNT(p.id)'), 'n')->selectAlias($q->createFunction('MAX(p.id)'), 'max_id')
+            ->from('lf_postings', 'p')->where($this->sp($q, 'p.space_id', $spaceId));
+        $facts['ledgerState'] = [$q->executeQuery()->fetchAssociative() ?: []];
+
+        $facts['_unavailable'] = $un;
+        return $facts;
+    }
+}

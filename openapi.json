@@ -1089,6 +1089,199 @@
                     }
                 }
             },
+            "AuditCheck": {
+                "type": "object",
+                "required": [
+                    "check",
+                    "status",
+                    "reason"
+                ],
+                "properties": {
+                    "check": {
+                        "type": "string"
+                    },
+                    "status": {
+                        "type": "string"
+                    },
+                    "reason": {
+                        "type": "string",
+                        "nullable": true
+                    }
+                }
+            },
+            "AuditDrilldown": {
+                "type": "object",
+                "required": [
+                    "type",
+                    "id",
+                    "capability"
+                ],
+                "properties": {
+                    "type": {
+                        "type": "string"
+                    },
+                    "id": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "capability": {
+                        "type": "string"
+                    },
+                    "available": {
+                        "type": "boolean"
+                    }
+                }
+            },
+            "AuditEntity": {
+                "type": "object",
+                "required": [
+                    "type",
+                    "id"
+                ],
+                "properties": {
+                    "type": {
+                        "type": "string"
+                    },
+                    "id": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                }
+            },
+            "AuditEvidence": {
+                "type": "object",
+                "required": [
+                    "amounts",
+                    "records"
+                ],
+                "properties": {
+                    "amounts": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "$ref": "#/components/schemas/NullableString"
+                        }
+                    },
+                    "records": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/AuditEntity"
+                        }
+                    }
+                }
+            },
+            "AuditFinding": {
+                "type": "object",
+                "required": [
+                    "code",
+                    "check",
+                    "severity",
+                    "entity",
+                    "evidence",
+                    "drilldown"
+                ],
+                "properties": {
+                    "code": {
+                        "type": "string"
+                    },
+                    "check": {
+                        "type": "string"
+                    },
+                    "severity": {
+                        "type": "string"
+                    },
+                    "entity": {
+                        "$ref": "#/components/schemas/AuditEntity"
+                    },
+                    "evidence": {
+                        "$ref": "#/components/schemas/AuditEvidence"
+                    },
+                    "drilldown": {
+                        "$ref": "#/components/schemas/AuditDrilldown"
+                    }
+                }
+            },
+            "AuditInconsistencies": {
+                "type": "object",
+                "required": [
+                    "basis",
+                    "currency",
+                    "currencyPrecision",
+                    "checks",
+                    "summary",
+                    "findingsTruncated",
+                    "findings",
+                    "ledger",
+                    "fingerprint"
+                ],
+                "properties": {
+                    "basis": {
+                        "type": "string"
+                    },
+                    "currency": {
+                        "type": "string"
+                    },
+                    "currencyPrecision": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "checks": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/AuditCheck"
+                        }
+                    },
+                    "summary": {
+                        "type": "object",
+                        "required": [
+                            "error",
+                            "warning",
+                            "info"
+                        ],
+                        "properties": {
+                            "error": {
+                                "type": "integer",
+                                "format": "int64"
+                            },
+                            "warning": {
+                                "type": "integer",
+                                "format": "int64"
+                            },
+                            "info": {
+                                "type": "integer",
+                                "format": "int64"
+                            }
+                        }
+                    },
+                    "findingsTruncated": {
+                        "type": "boolean"
+                    },
+                    "findings": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/AuditFinding"
+                        }
+                    },
+                    "ledger": {
+                        "type": "object",
+                        "required": [
+                            "postedPostings",
+                            "maxPostingId"
+                        ],
+                        "properties": {
+                            "postedPostings": {
+                                "type": "string"
+                            },
+                            "maxPostingId": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "fingerprint": {
+                        "type": "string"
+                    }
+                }
+            },
             "BankAccountLogo": {
                 "type": "object",
                 "required": [
@@ -35142,6 +35335,142 @@
                     },
                     "422": {
                         "description": "Invalid date, incompatible cutoff or invalid continuation",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "Ledger report budget exhausted, retry after the Retry-After seconds",
+                        "headers": {
+                            "Retry-After": {
+                                "schema": {
+                                    "type": "string"
+                                }
+                            }
+                        },
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Current user is not logged in",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": [
+                                        "message"
+                                    ],
+                                    "properties": {
+                                        "message": {
+                                            "type": "string"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/audit-inconsistencies": {
+            "get": {
+                "operationId": "report-audit-inconsistencies",
+                "summary": "Audit authoritative records for inconsistencies (read-only)",
+                "description": "Checks categories, documents, settlements, fiscal periods and bank lines against authoritative records. Tax postings, statement balances, member capital and the annual reserve are reported as unsupported because the repository defines no source or policy for them. A check whose evidence is truncated, overflowing or not readable by the caller is unverified, never clean. Findings on entities the caller cannot read are omitted. Nothing is written or repaired.",
+                "tags": [
+                    "report"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "snapshot",
+                        "in": "query",
+                        "description": "Fingerprint of a previous result, empty for none",
+                        "schema": {
+                            "type": "string",
+                            "default": ""
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Checks, findings with evidence and permission-checked drill-down references",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/AuditInconsistencies"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability reports.read denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace or module not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "The authoritative records changed since the snapshot was taken",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid snapshot fingerprint",
                         "content": {
                             "application/json": {
                                 "schema": {
