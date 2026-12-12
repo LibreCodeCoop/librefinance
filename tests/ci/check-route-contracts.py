@@ -18,6 +18,19 @@ apps = set(sys.argv[2:])
 if not apps or apps - set(manifest):
     raise SystemExit(f"Unknown or empty app set: {sorted(apps)}")
 
+# The 0.3 fiscal module adds four verified routes to the older draft contract.
+# An explicit pinned-module manifest selects the expected profile.
+import os
+profile = os.environ.get("LF_NFSE_ROUTE_PROFILE", "")
+if profile:
+    if profile != "0.3" or "librefinance_nfse" not in apps:
+        raise SystemExit("Unknown NFS-e route profile")
+    current = json.loads(pathlib.Path(__file__).with_name("routes-nfse-0.3.json").read_text())
+    old = {(r["route"], r["request"], r["path"]) for r in manifest["librefinance_nfse"]}
+    new = {(r["route"], r["request"], r["path"]) for r in current["librefinance_nfse"]}
+    if not old < new:
+        raise SystemExit("Current NFS-e profile loses legacy routes")
+    manifest["librefinance_nfse"] = current["librefinance_nfse"]
 expected_rows = [row for app in apps for row in manifest[app]]
 actual_rows = json.load(sys.stdin)
 if not isinstance(actual_rows, list):

@@ -21,6 +21,7 @@ path = [
     "tests/behat/composer.json",
     "tests/behat/composer.lock",
     "tests/ci/routes-expected.json",
+    "tests/ci/routes-nfse-0.3.json",
     "tests/e2e/fixtures/logo.png",
     "tests/import/fixtures/interchange-v1/*.json",
     "tests/import/fixtures/interchange-v1/evidence-a.txt",

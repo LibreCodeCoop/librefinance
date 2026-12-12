@@ -2,12 +2,12 @@
 SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
 SPDX-License-Identifier: AGPL-3.0-or-later
 -->
-# Estratégia de qualidade — Nextcloud Server master
+# Estratégia de qualidade — Nextcloud 35 e 36
 
 ## Ambientes e segurança
 
-O sistema sob teste é o checkout **oficial da branch master** do
-`nextcloud/server`, com PHP/Apache fornecidos pela imagem Docker e a árvore
+O sistema sob teste usa revisões oficiais fixadas do
+`nextcloud/server` para Nextcloud 35 e 36, com PHP/Apache fornecidos pela imagem Docker e a árvore
 real do servidor montada somente leitura. O código é integralmente PHP
 (serviços e contratos OCP) e Vue 3 compilado antes do uso, sem Python ou
 sidecars em produção.
@@ -80,7 +80,7 @@ Os shards 1/2 e 2/2 são identificados explicitamente nas features
 `LF_BASE_URL` são fornecidas **somente pelo laboratório**, essas chamadas
 isoladas não podem ser executadas contra uma produção sem adaptar o
 script. O fluxo recomendado é `bash tests/ci/smoke.sh` em instalações
-descartáveis com o Nextcloud master e extensões instaladas.
+descartáveis com os checkouts Nextcloud 35 e 36 fixados e extensões instaladas. A matriz integrada testa também os provedores Akaunting e Sicoob habilitados e desabilitados. O runtime fiscal instala SOAP; nenhuma dependência é ignorada. Nos testes históricos de NC35, apenas a declaração de versão do fixture antigo, originalmente exclusivo de NC36, é adaptada para criar os dados sintéticos.
 
 ## Playwright: Chromium com navegação nativa real
 

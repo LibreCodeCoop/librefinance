@@ -1,0 +1,39 @@
+{
+  "librefinance_nfse": [
+    {
+      "route": "librefinance_nfse.dpspreparation.prepare",
+      "request": "POST",
+      "path": "/apps/librefinance_nfse/api/spaces/{spaceId}/companies/{companyId}/drafts/{draftId}/prepare-dps"
+    },
+    {
+      "route": "librefinance_nfse.draft.create",
+      "request": "POST",
+      "path": "/apps/librefinance_nfse/api/spaces/{spaceId}/drafts"
+    },
+    {
+      "route": "librefinance_nfse.draft.index",
+      "request": "GET",
+      "path": "/apps/librefinance_nfse/api/spaces/{spaceId}/drafts"
+    },
+    {
+      "route": "librefinance_nfse.issuerprofile.readiness",
+      "request": "GET",
+      "path": "/apps/librefinance_nfse/api/spaces/{spaceId}/companies/{companyId}/issuer-readiness"
+    },
+    {
+      "route": "librefinance_nfse.issuerprofile.save",
+      "request": "POST",
+      "path": "/apps/librefinance_nfse/api/spaces/{spaceId}/companies/{companyId}/issuer-profile"
+    },
+    {
+      "route": "librefinance_nfse.issuerprofile.show",
+      "request": "GET",
+      "path": "/apps/librefinance_nfse/api/spaces/{spaceId}/companies/{companyId}/issuer-profile"
+    },
+    {
+      "route": "librefinance_nfse.page.index",
+      "request": "GET",
+      "path": "/apps/librefinance_nfse/spaces/{spaceId}"
+    }
+  ]
+}

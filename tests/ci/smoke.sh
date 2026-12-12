@@ -87,6 +87,19 @@ if [ -n "$(printenv LF_NFSE_SOURCE || true)" ]; then
   export LF_WITH_EXTENSIONS=1
 fi
 
+export LF_WITH_SOURCE_EXTENSIONS=0
+if [ -n "${LF_AKAUNTING_SOURCE:-}" ] || [ -n "${LF_SICOOB_SOURCE:-}" ]; then
+  : "${LF_AKAUNTING_SOURCE:?Akaunting and Sicoob must be supplied together}"
+  : "${LF_SICOOB_SOURCE:?Akaunting and Sicoob must be supplied together}"
+  export LF_AKAUNTING_SOURCE="$(realpath "$LF_AKAUNTING_SOURCE")"
+  export LF_SICOOB_SOURCE="$(realpath "$LF_SICOOB_SOURCE")"
+  for module in "$LF_AKAUNTING_SOURCE" "$LF_SICOOB_SOURCE"; do
+    test -s "$module/appinfo/info.xml"
+    test -s "$module/tests/integration.php"
+  done
+  export LF_WITH_SOURCE_EXTENSIONS=1
+fi
+
 export LF_NEXTCLOUD_SOURCE="${LF_NEXTCLOUD_SOURCE:-$project_root/.ci-nextcloud-server}"
 if [ ! -f "$LF_NEXTCLOUD_SOURCE/version.php" ]; then
   git clone --depth 1 --branch master --recurse-submodules --shallow-submodules \
@@ -95,12 +108,18 @@ fi
 if [ ! -f "$LF_NEXTCLOUD_SOURCE/3rdparty/autoload.php" ]; then
   git -C "$LF_NEXTCLOUD_SOURCE" submodule update --init --depth 1 3rdparty
 fi
-echo "Testing nextcloud/server development HEAD: $(git -C "$LF_NEXTCLOUD_SOURCE" rev-parse HEAD)"
+echo "Testing nextcloud/server pinned HEAD: $(git -C "$LF_NEXTCLOUD_SOURCE" rev-parse HEAD)"
 grep -F '$OC_VersionString' "$LF_NEXTCLOUD_SOURCE/version.php"
 
 mkdir -p "$LF_NEXTCLOUD_SOURCE/data" "$LF_NEXTCLOUD_SOURCE/custom_apps/librefinance"
 if [ "$LF_WITH_EXTENSIONS" = 1 ]; then
   mkdir -p "$LF_NEXTCLOUD_SOURCE/custom_apps/librefinance_nfse"
+fi
+if [ "$LF_WITH_SOURCE_EXTENSIONS" = 1 ]; then
+  for module in akaunting sicoob; do
+    mkdir -p "$LF_NEXTCLOUD_SOURCE/custom_apps/librefinance_$module"
+    chmod 755 "$LF_NEXTCLOUD_SOURCE/custom_apps/librefinance_$module"
+  done
 fi
 chmod 755 "$LF_NEXTCLOUD_SOURCE/custom_apps" "$LF_NEXTCLOUD_SOURCE/custom_apps/librefinance"
 mkdir -p tests/ci/.runtime-config
@@ -124,6 +143,9 @@ compose() {
   local -a args=(-f tests/ci/compose.yml)
   if [ "$LF_WITH_EXTENSIONS" = 1 ]; then
     args+=(-f tests/ci/compose-extensions.yml)
+  fi
+  if [ "$LF_WITH_SOURCE_EXTENSIONS" = 1 ]; then
+    args+=(-f tests/ci/compose-source-extensions.yml)
   fi
   if [ "$LF_TEST_DATABASE" = 'mariadb' ]; then
     docker compose --profile mariadb "${args[@]}" "$@"
@@ -274,10 +296,19 @@ compose exec -T -e LF_SYNTHETIC_SAAS_EXTERNAL_SCHEMA=yes nextcloud php \
 route_apps=(librefinance)
 if [ "$LF_WITH_EXTENSIONS" = 1 ]; then
   route_apps+=(librefinance_nfse)
+  nfse_version="$(python3 -c 'import sys,xml.etree.ElementTree as E; print(E.parse(sys.argv[1]).getroot().findtext("version"))' "$LF_NFSE_SOURCE/appinfo/info.xml")"
+  case "$nfse_version" in
+    0.3.*) export LF_NFSE_ROUTE_PROFILE=0.3 ;;
+    *) unset LF_NFSE_ROUTE_PROFILE ;;
+  esac
 fi
 compose exec -T --user www-data nextcloud php occ router:list "${route_apps[@]}" --index --output=json \
   | python3 tests/ci/check-route-contracts.py tests/ci/routes-expected.json "${route_apps[@]}"
 compose exec -T --user www-data nextcloud php occ status | grep -E 'installed: true|versionstring:'
+if [ -n "${LF_EXPECTED_NEXTCLOUD_MAJOR:-}" ]; then
+  compose exec -T --user www-data nextcloud php occ status --output=json |
+    python3 -c 'import json,sys; j=json.load(sys.stdin); assert j["installed"] and j["version"].split(".")[0]==sys.argv[1], "unexpected installed Nextcloud major"; print("PASS: verified actual Nextcloud",j["versionstring"])' "$LF_EXPECTED_NEXTCLOUD_MAJOR"
+fi
 if [ "$LF_TEST_DATABASE" = "pgsql" ]; then
   count="$(compose exec -T db psql -U nextcloud -d nextcloud -Atc \
     "SELECT COUNT(*) FROM pg_tables WHERE schemaname = 'public' AND LEFT(tablename, 6) = 'oc_lf_';" | tr -d '\r')"
@@ -323,9 +354,9 @@ echo "PASS: Three core-owned source identity/audit/balance-snapshot import table
 
 http_status="$(compose exec -T nextcloud curl -sS --max-time 12 -o /dev/null -w '%{http_code}' http://127.0.0.1/status.php)"
 test "$http_status" = 200
-echo "PASS: Nextcloud Server master install, LibreFinance activation, thirty core tables and HTTP 200."
+echo "PASS: Pinned Nextcloud Server install, LibreFinance activation, core tables and HTTP 200."
 
-# Real two-user authorization, accounting and concurrency checks on this exact master checkout.
+# Real two-user authorization, accounting and concurrency checks on this exact pinned server checkout.
 for test_user in lfmaintestA lfmaintestB; do
   compose exec -T -e OC_PASS="$LF_TEST_USER_PASS" --user www-data nextcloud \
     php occ user:add --password-from-env "$test_user"
@@ -358,7 +389,7 @@ if [ "$(printenv LF_BROWSER_DEBUG_ONLY || echo 0)" != 1 ]; then
 for script in basic personal-finance agenda-search-sort spaces advanced governance catalog contact-profile categories companies custom-fields field-studio-v3 ux-enhancements company-logo bank-identity payment-methods currency-rate-history fiscal-periods module-toggle-race; do
   assert_integration_complete "/var/www/html/custom_apps/librefinance/tests/integration/$script.php"
 done
-echo "PASS: Native PHP authorization, ledger, group access and concurrency tests on Nextcloud Server master."
+echo "PASS: Native PHP authorization, ledger, group access and concurrency tests on the pinned Nextcloud Server."
 for domain_test in banking banking-candidates banking-provider-staging banking-sync-checkpoints obligations invoicing payments reports-ageing reports-cash-flow reports-general-ledger reports-saved import; do
   assert_integration_complete "/var/www/html/custom_apps/librefinance/tests/integration/domains/$domain_test.php"
 done
@@ -480,6 +511,23 @@ if [ "$LF_WITH_EXTENSIONS" = 1 ]; then
   done
   assert_integration_complete /var/www/html/custom_apps/librefinance_nfse/tests/integration.php
   echo "PASS: Independently installed NFS-e draft app passed its PHP suite."
+fi
+if [ "$LF_WITH_SOURCE_EXTENSIONS" = 1 ]; then
+  for module in akaunting sicoob; do
+    app="librefinance_$module"
+    for phase in enabled disabled; do
+      if [ "$phase" = enabled ]; then
+        compose exec -T --user www-data nextcloud php occ app:enable "$app"
+      else
+        compose exec -T --user www-data nextcloud php occ app:disable "$app"
+      fi
+      output="$(compose exec -T nextcloud php "/var/www/html/custom_apps/$app/tests/integration.php" "$phase" 2>&1)"
+      printf '%s\n' "$output"
+      grep -Eq '^ALL CHECKS PASSED: [1-9][0-9]*$' <<< "$output"
+      if grep -Eq '^FAIL(ED)?([ :]|$)' <<< "$output"; then exit 1; fi
+      echo "PASS: $app $phase on installed Nextcloud"
+    done
+  done
 fi
 # This suite advances the instance sharing revision. Run it after suites that
 # rely on an untouched sharing policy or exact fixture revisions.

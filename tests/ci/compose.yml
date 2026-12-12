@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Application under test: Nextcloud server from git master, NOT from the runtime image.
+# Application under test: pinned Nextcloud server checkout, NOT from the runtime image.
 services:
   db:
     image: postgres:17-alpine
@@ -35,9 +35,9 @@ services:
     volumes:
       - mariadb_data:/var/lib/mysql
   nextcloud:
-    # Provides only Apache and PHP. The official nextcloud/server master source
+    # Provides only Apache and PHP. The pinned official nextcloud/server source
     # is mounted over the image's /var/www/html.
-    image: nextcloud:35-apache
+    image: ${LF_NEXTCLOUD_IMAGE:-nextcloud:35-apache}
     mem_limit: 1536m
     cpus: 2.0
     entrypoint: ["apache2-foreground"]

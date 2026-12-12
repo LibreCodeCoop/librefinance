@@ -1,0 +1,7 @@
+# SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+services:
+  nextcloud:
+    volumes:
+      - ${LF_AKAUNTING_SOURCE:?LF_AKAUNTING_SOURCE is required}:/var/www/html/custom_apps/librefinance_akaunting:ro
+      - ${LF_SICOOB_SOURCE:?LF_SICOOB_SOURCE is required}:/var/www/html/custom_apps/librefinance_sicoob:ro

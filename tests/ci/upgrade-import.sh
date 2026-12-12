@@ -169,6 +169,10 @@ $CONFIG["apps_paths"] = [
 file_put_contents("/var/www/html/config/config.php",
     "<?php\n\$CONFIG = " . var_export($CONFIG, true) . ";\n");
 '
+if [ -n "${LF_EXPECTED_NEXTCLOUD_MAJOR:-}" ]; then
+  compose exec -T --user www-data nextcloud php occ status --output=json |
+    python3 -c 'import json,sys; j=json.load(sys.stdin); assert j["installed"] and j["version"].split(".")[0]==sys.argv[1], "unexpected installed Nextcloud major"; print("PASS: verified actual Nextcloud",j["versionstring"])' "$LF_EXPECTED_NEXTCLOUD_MAJOR"
+fi
 compose exec -T --user www-data nextcloud php occ app:enable librefinance
 compose exec -T --user www-data nextcloud php occ upgrade
 compose exec -T -e OC_PASS="$LF_TEST_USER_PASS" --user www-data nextcloud \

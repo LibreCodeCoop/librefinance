@@ -74,12 +74,13 @@ jobs:
           version: ${{ steps.build_metadata.outputs.version }}
 
   integrated:
-    name: Installed Nextcloud + NFS-e draft app / ${{ matrix.database }}
+    name: ${{ matrix.nextcloud == 35 && 'Nextcloud 35 / ' || '' }}Installed Nextcloud + NFS-e draft app / ${{ matrix.database }}
     runs-on: ubuntu-latest
     timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
+        nextcloud: [35, 36]
         database: [pgsql, sqlite, mariadb]
     steps:
       - name: Checkout LibreFinance core
@@ -90,7 +91,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: nextcloud/server
-          ref: 7a89690a1ca17aae3113da13070487c191eb1f4b
+          ref: ${{ matrix.nextcloud == 35 && 'ba900af933e61ffa005315b09d6454bfbbcbcc81' || '7a89690a1ca17aae3113da13070487c191eb1f4b' }}
           path: .ci-nextcloud-server
           submodules: recursive
           persist-credentials: false
@@ -98,16 +99,35 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: LibreCodeCoop/librefinance-nfse
-          ref: bf277920695388a3b335dfc9190235a52ab0738a
+          ref: e62e6889b849db4c46dcdac4bcd875970ef26158
           path: .ci-modules/librefinance_nfse
           persist-credentials: false
-      - name: Set up PHP 8.5 for Nextcloud master
+      - name: Checkout pinned akaunting source module
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: LibreCodeCoop/librefinance-akaunting
+          ref: 0bc6b7c9579b75b373f90a0c9a237c86a49bd356
+          path: .ci-modules/librefinance_akaunting
+          persist-credentials: false
+      - name: Checkout pinned sicoob source module
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: LibreCodeCoop/librefinance-sicoob
+          ref: cbb574334318f44fa73922195f06ae5b1f8a40a7
+          path: .ci-modules/librefinance_sicoob
+          persist-credentials: false
+      - name: Set up PHP 8.5 for pinned Nextcloud
         uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2.40.0
         with:
           php-version: '8.5'
+          extensions: soap
           coverage: none
       - name: Install Behat API test dependencies
         run: composer install --working-dir=tests/behat --no-interaction --prefer-dist --no-progress
+      - name: Install pinned fiscal runtime dependencies
+        run: composer install --working-dir=.ci-modules/librefinance_nfse --no-dev --no-plugins --no-scripts --no-interaction --prefer-dist --no-progress
+      - name: Build isolated PHP runtime with SOAP
+        run: docker build -t librefinance-ci-runtime:local -f tests/ci/Dockerfile.runtime tests/ci
       - name: Verify pinned NFS-e draft app
         run: |
           set -euo pipefail
@@ -121,15 +141,23 @@ jobs:
       - name: Run complete synthetic core and external-app integration
         env:
           LF_NEXTCLOUD_SOURCE: ${{ github.workspace }}/.ci-nextcloud-server
+          LF_EXPECTED_NEXTCLOUD_MAJOR: ${{ matrix.nextcloud }}
           LF_NFSE_SOURCE: ${{ github.workspace }}/.ci-modules/librefinance_nfse
+          LF_NEXTCLOUD_IMAGE: librefinance-ci-runtime:local
+          LF_AKAUNTING_SOURCE: ${{ github.workspace }}/.ci-modules/librefinance_akaunting
+          LF_SICOOB_SOURCE: ${{ github.workspace }}/.ci-modules/librefinance_sicoob
           LF_TEST_DATABASE: ${{ matrix.database }}
           LF_RUN_PLAYWRIGHT: '0'
         run: bash tests/ci/smoke.sh
 
   core-only:
-    name: LibreFinance without optional apps / sqlite
+    name: ${{ matrix.nextcloud == 35 && 'Nextcloud 35 / ' || '' }}LibreFinance without optional apps / sqlite
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        nextcloud: [35, 36]
     steps:
       - name: Checkout LibreFinance core
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -139,25 +167,27 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: nextcloud/server
-          ref: 7a89690a1ca17aae3113da13070487c191eb1f4b
+          ref: ${{ matrix.nextcloud == 35 && 'ba900af933e61ffa005315b09d6454bfbbcbcc81' || '7a89690a1ca17aae3113da13070487c191eb1f4b' }}
           path: .ci-nextcloud-server
           submodules: recursive
           persist-credentials: false
       - name: Install and test core, including built-in importer
         env:
           LF_NEXTCLOUD_SOURCE: ${{ github.workspace }}/.ci-nextcloud-server
+          LF_EXPECTED_NEXTCLOUD_MAJOR: ${{ matrix.nextcloud }}
           LF_TEST_DATABASE: sqlite
           LF_RUN_BEHAT: '0'
           LF_RUN_PLAYWRIGHT: '0'
         run: bash tests/ci/smoke.sh
 
   upgrade-import:
-    name: Preserve historic Import app data / ${{ matrix.database }}
+    name: ${{ matrix.nextcloud == 35 && 'Nextcloud 35 / ' || '' }}Preserve historic Import app data / ${{ matrix.database }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
+        nextcloud: [35, 36]
         database: [pgsql, sqlite, mariadb]
     steps:
       - name: Checkout LibreFinance core
@@ -168,7 +198,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: nextcloud/server
-          ref: 7a89690a1ca17aae3113da13070487c191eb1f4b
+          ref: ${{ matrix.nextcloud == 35 && 'ba900af933e61ffa005315b09d6454bfbbcbcc81' || '7a89690a1ca17aae3113da13070487c191eb1f4b' }}
           path: .ci-nextcloud-server
           submodules: recursive
           persist-credentials: false
@@ -179,6 +209,9 @@ jobs:
           ref: caf8fddd9335af9732ac6b1971b9a1c4c998477a
           path: .ci-legacy-core
           persist-credentials: false
+      - name: Qualify historical fixture descriptor for Nextcloud 35
+        if: matrix.nextcloud == 35
+        run: python3 tests/ci/qualify-historical-fixture.py .ci-legacy-core
       - name: Verify pre-upgrade core and stored-schema fixture
         run: |
           test -s .ci-legacy-core/appinfo/info.xml
@@ -187,6 +220,7 @@ jobs:
         env:
           LF_TEST_DATABASE: ${{ matrix.database }}
           LF_NEXTCLOUD_SOURCE: ${{ github.workspace }}/.ci-nextcloud-server
+          LF_EXPECTED_NEXTCLOUD_MAJOR: ${{ matrix.nextcloud }}
           LF_UPGRADE_OLD_CORE_SOURCE: ${{ github.workspace }}/.ci-legacy-core
         run: bash tests/ci/upgrade-import.sh
 
@@ -197,10 +231,14 @@ jobs:
           ref: 192bfb0b479adb62356381acc2e61e58f94d67f7
           path: .ci-pre-saas-core
           persist-credentials: false
+      - name: Qualify historical fixture descriptor for Nextcloud 35
+        if: matrix.nextcloud == 35
+        run: python3 tests/ci/qualify-historical-fixture.py .ci-pre-saas-core
       - name: Verify legacy accounting rows and grants survive SaaS upgrade
         env:
           LF_TEST_DATABASE: ${{ matrix.database }}
           LF_NEXTCLOUD_SOURCE: ${{ github.workspace }}/.ci-nextcloud-server
+          LF_EXPECTED_NEXTCLOUD_MAJOR: ${{ matrix.nextcloud }}
           LF_UPGRADE_OLD_CORE_SOURCE: ${{ github.workspace }}/.ci-pre-saas-core
           LF_UPGRADE_SCENARIO: saas
         run: bash tests/ci/upgrade-import.sh
@@ -208,12 +246,13 @@ jobs:
   # Each Chromium shard has its own disposable Nextcloud and PostgreSQL lab.
   # Do not increase workers inside one shared financial workspace/session.
   browser:
-    name: Chromium browser / ${{ matrix.shard }}
+    name: ${{ matrix.nextcloud == 35 && 'Nextcloud 35 / ' || '' }}Chromium browser / ${{ matrix.shard }}
     runs-on: ubuntu-latest
     timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
+        nextcloud: [35, 36]
         shard: ['1/3', '2/3', '3/3']
     steps:
       - name: Checkout LibreFinance core
@@ -224,7 +263,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: nextcloud/server
-          ref: 7a89690a1ca17aae3113da13070487c191eb1f4b
+          ref: ${{ matrix.nextcloud == 35 && 'ba900af933e61ffa005315b09d6454bfbbcbcc81' || '7a89690a1ca17aae3113da13070487c191eb1f4b' }}
           path: .ci-nextcloud-server
           submodules: recursive
           persist-credentials: false
@@ -232,9 +271,19 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: LibreCodeCoop/librefinance-nfse
-          ref: bf277920695388a3b335dfc9190235a52ab0738a
+          ref: e62e6889b849db4c46dcdac4bcd875970ef26158
           path: .ci-modules/librefinance_nfse
           persist-credentials: false
+      - name: Set up PHP 8.5 for fiscal runtime dependencies
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2.40.0
+        with:
+          php-version: '8.5'
+          extensions: soap
+          coverage: none
+      - name: Install pinned fiscal runtime dependencies
+        run: composer install --working-dir=.ci-modules/librefinance_nfse --no-dev --no-plugins --no-scripts --no-interaction --prefer-dist --no-progress
+      - name: Build isolated PHP runtime with SOAP
+        run: docker build -t librefinance-ci-runtime:local -f tests/ci/Dockerfile.runtime tests/ci
       - name: Set up Node.js 22
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -263,7 +312,9 @@ jobs:
       - name: Run isolated browser shard against installed Nextcloud
         env:
           LF_NEXTCLOUD_SOURCE: ${{ github.workspace }}/.ci-nextcloud-server
+          LF_EXPECTED_NEXTCLOUD_MAJOR: ${{ matrix.nextcloud }}
           LF_NFSE_SOURCE: ${{ github.workspace }}/.ci-modules/librefinance_nfse
+          LF_NEXTCLOUD_IMAGE: librefinance-ci-runtime:local
           LF_TEST_DATABASE: pgsql
           LF_BROWSER_DEBUG_ONLY: '1'
           LF_RUN_BEHAT: '0'
