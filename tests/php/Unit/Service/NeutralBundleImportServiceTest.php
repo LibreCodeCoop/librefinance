@@ -869,4 +869,146 @@ final class NeutralBundleImportServiceTest extends TestCase {
             self::assertNotContains('bill_lines/l-' . $key . '/quantity', $rejected);
         }
     }
+
+    /** @return array<string,mixed> */
+    private static function taxRule(string $id, array $over = []): array {
+        return self::rec($id, 'master_data', [...['code' => strtoupper($id), 'label' => 'Synthetic ' . $id,
+            'country' => 'BR', 'kind' => 'vat', 'rate_bps' => 1000, 'inclusive' => false,
+            'valid_from' => '2026-01-01', 'source_ref' => 'synthetic-ref-' . $id], ...$over]);
+    }
+
+    /**
+     * One taxed bill: the expected amounts below are computed by hand, independently of the
+     * calculator (rate 10 percent = 1000 bps, half-up per component).
+     *
+     * @return array<string,list<array<string,mixed>>>
+     */
+    private static function taxed(string $total, array $rules, array $lineOver = [], array $money = [],
+        ?array $ruleRecords = null, array $billObserved = []): array {
+        $refs = array_map(static fn(string $r): array => self::ref('co-a', 'tax_rules', $r, 'tax_rule'), $rules);
+        $line = self::line('co-a', 'tl', 'tb', '10000', [...['quantity' => 2, 'tax_evidence' => 'rules'], ...$lineOver]);
+        $line['references'] = [...$line['references'], ...$refs];
+        return [
+            'contacts' => [self::contact('vendor-1')],
+            'tax_rules' => $ruleRecords ?? [self::taxRule('vat10'), self::taxRule('wh5', ['kind' => 'withholding',
+                'rate_bps' => 500, 'code' => 'WH5']), self::taxRule('inc10', ['inclusive' => true])],
+            'bills' => [self::bill('co-a', 'tb', 'tb-1', $total, 'vendor-1', $billObserved, $money)],
+            'bill_lines' => [$line],
+        ];
+    }
+
+    public function testTaxRulesAndReferencesMapToIndependentExpectedTotals(): void {
+        // 2 x 10000 = 20000; 10 percent exclusive = 2000; total 22000.
+        [$manifest, $chunks] = self::bundle(['co-a' => self::taxed('22000', ['vat10'], [],
+            [self::brl('subtotal', '20000'), self::brl('tax', '2000')])]);
+        $mapped = $this->build($manifest, $chunks, 'co-a');
+        self::assertSame([], self::codes($mapped, 'incompatible_bill_layout'));
+        self::assertSame(['inc10', 'vat10', 'wh5'], self::sourceIds($mapped, 'taxRules'));
+        $first = json_decode($mapped['batches'][0]['json'], true);
+        $rule = null;
+        foreach ($first['taxRules'] as $row) {
+            $rule = $row['sourceId'] === 'vat10' ? $row : $rule;
+        }
+        self::assertSame(['sourceId' => 'vat10', 'code' => 'VAT10', 'label' => 'Synthetic vat10', 'country' => 'BR',
+            'region' => null, 'kind' => 'vat', 'rateBps' => 1000, 'inclusive' => false,
+            'validFrom' => '2026-01-01', 'validThrough' => null, 'sourceRef' => 'synthetic-ref-vat10'], $rule);
+        $second = json_decode($mapped['batches'][1]['json'], true);
+        self::assertSame(['vat10'], $second['bills'][0]['lines'][0]['taxRuleSourceIds']);
+        self::assertSame(22000, $second['bills'][0]['totalMinor']);
+        self::assertSame(2000, $second['bills'][0]['taxMinor']);
+        self::assertSame(['verified' => 3, 'mapped' => 3, 'withheld' => 0], $mapped['records']['tax_rules']);
+        self::assertContains(['control' => 'bills_tax_total', 'currency' => 'BRL', 'scale' => 2, 'minor' => '2000'],
+            $mapped['controls']);
+        self::assertSame(['bills' => 1], $mapped['batches'][1]['counts']);
+    }
+
+    public function testWithholdingAndInclusiveRulesMatchIndependentExpectedTotals(): void {
+        // Withholding 5 percent of 20000 = 1000 deducted: total 19000, no tax.
+        [$manifest, $chunks] = self::bundle(['co-a' => self::taxed('19000', ['wh5'])]);
+        self::assertSame(['tb'], self::sourceIds($this->build($manifest, $chunks, 'co-a'), 'bills'));
+        // Inclusive 10 percent inside 20000: tax 20000*1000/11000 = 1818.18 -> 1818, base 18182, total 20000.
+        [$manifest, $chunks] = self::bundle(['co-a' => self::taxed('20000', ['inc10'], [],
+            [self::brl('subtotal', '18182'), self::brl('tax', '1818')])]);
+        self::assertSame(['tb'], self::sourceIds($this->build($manifest, $chunks, 'co-a'), 'bills'));
+    }
+
+    public function testInconsistentTaxTotalsAreWithheldNeverCorrected(): void {
+        foreach ([
+            'total' => ['22001', []],
+            'tax' => ['22000', [self::brl('tax', '1999')]],
+            'subtotal' => ['22000', [self::brl('subtotal', '20001')]],
+            'untaxed_total' => ['20000', []],
+        ] as $case => [$total, $money]) {
+            [$manifest, $chunks] = self::bundle(['co-a' => self::taxed($total, ['vat10'], [], $money)]);
+            $mapped = $this->build($manifest, $chunks, 'co-a');
+            self::assertSame([], self::sourceIds($mapped, 'bills'), $case);
+            self::assertContains('bills/tb/total', self::codes($mapped, 'incompatible_bill_layout'), $case);
+        }
+    }
+
+    public function testUnresolvedOrUnqualifiedTaxReferencesWithholdTheBill(): void {
+        // Reference to an archived rule: never mapped, so the reference cannot resolve.
+        $archived = self::taxRule('vat10');
+        $archived['state'] = 'archived';
+        [$manifest, $chunks] = self::bundle(['co-a' => self::taxed('22000', ['vat10'], [], [], [$archived])]);
+        $mapped = $this->build($manifest, $chunks, 'co-a');
+        self::assertContains('bill_lines/tl/tax_rule', self::codes($mapped, 'unresolved_reference'));
+        self::assertContains('tax_rules/vat10/state', self::codes($mapped, 'record_state_unsupported'));
+        self::assertSame([], self::sourceIds($mapped, 'bills'));
+        // Rules evidence without any rule reference is never an inferred zero tax.
+        [$manifest, $chunks] = self::bundle(['co-a' => self::taxed('20000', [])]);
+        $mapped = $this->build($manifest, $chunks, 'co-a');
+        self::assertContains('bill_lines/tl/tax_evidence', self::codes($mapped, 'unqualified_field'));
+        self::assertSame([], self::sourceIds($mapped, 'bills'));
+        // A rule that is itself unqualified (no explicit rate) is withheld and so is its reference.
+        $bad = self::taxRule('vat10');
+        unset($bad['fields']['observed']['rate_bps']);
+        [$manifest, $chunks] = self::bundle(['co-a' => self::taxed('22000', ['vat10'], [], [], [$bad])]);
+        $mapped = $this->build($manifest, $chunks, 'co-a');
+        self::assertContains('tax_rules/vat10/rate_bps', self::codes($mapped, 'unqualified_field'));
+        self::assertContains('bill_lines/tl/tax_rule', self::codes($mapped, 'unresolved_reference'));
+        self::assertSame([], self::sourceIds($mapped, 'taxRules'));
+        self::assertSame(['verified' => 1, 'mapped' => 0, 'withheld' => 1], $mapped['records']['tax_rules']);
+    }
+
+    public function testRuleOutsideJurisdictionOrValidityWithholdsTheBill(): void {
+        foreach (['not_effective' => ['valid_from' => '2026-02-01'], 'expired' => ['valid_through' => '2026-01-04'],
+            'jurisdiction' => ['country' => 'PT']] as $case => $over) {
+            [$manifest, $chunks] = self::bundle(['co-a' => self::taxed('22000', ['vat10'], [], [],
+                [self::taxRule('vat10', $over)])]);
+            $mapped = $this->build($manifest, $chunks, 'co-a');
+            self::assertSame([], self::sourceIds($mapped, 'bills'), $case);
+            self::assertContains('bills/tb/tax_rule', self::codes($mapped, 'incompatible_bill_layout'), $case);
+        }
+    }
+
+    public function testInvalidOrAmbiguousTaxRulesAreWithheld(): void {
+        $rules = [
+            self::taxRule('wh-incl', ['kind' => 'withholding', 'inclusive' => true]),
+            self::taxRule('no-from', ['valid_from' => null]),
+            self::taxRule('str-rate', ['rate_bps' => '1000']),
+            self::taxRule('no-incl', ['inclusive' => null]),
+            self::taxRule('rev-a', ['code' => 'REV', 'valid_through' => '2026-06-30']),
+            self::taxRule('rev-b', ['code' => 'REV', 'valid_from' => '2026-06-30']),
+            self::taxRule('rev-c', ['code' => 'REV2', 'valid_from' => '2026-07-01']),
+            self::taxRule('rev-d', ['code' => 'REV2', 'valid_from' => '2025-01-01', 'valid_through' => '2026-06-30']),
+        ];
+        [$manifest, $chunks] = self::bundle(['co-a' => ['tax_rules' => $rules]]);
+        $mapped = $this->build($manifest, $chunks, 'co-a');
+        self::assertSame(['rev-c', 'rev-d'], self::sourceIds($mapped, 'taxRules'),
+            'adjacent revisions stay; only the overlapping revisions are withheld');
+        $unqualified = self::codes($mapped, 'unqualified_field');
+        foreach (['wh-incl/inclusive', 'no-from/valid_from', 'str-rate/rate_bps', 'no-incl/inclusive'] as $key) {
+            self::assertContains('tax_rules/' . $key, $unqualified);
+        }
+        self::assertSame(['tax_rules/rev-a/code', 'tax_rules/rev-b/code'], self::codes($mapped, 'duplicate_destination_key'));
+    }
+
+    public function testUntaxedBundleKeepsItsBatchesAndControls(): void {
+        [$manifest, $chunks] = self::bundle(['co-a' => self::company('co-a')]);
+        $mapped = $this->build($manifest, $chunks, 'co-a');
+        self::assertSame(['verified' => 0, 'mapped' => 0, 'withheld' => 0], $mapped['records']['tax_rules']);
+        self::assertSame(['bills_total', 'accounts_current_balance'], array_column($mapped['controls'], 'control'));
+        self::assertStringNotContainsString('taxRules', $mapped['batches'][0]['json']);
+    }
 }

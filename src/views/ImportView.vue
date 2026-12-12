@@ -862,6 +862,12 @@ function neutralStateLabel(state) {
             </tr>
           </tbody>
         </table>
+        <h3 v-if="neutralReview.controls && neutralReview.controls.length">{{ t('librefinance', 'Control totals (minor units)') }}</h3>
+        <ul v-if="neutralReview.controls && neutralReview.controls.length" class="lf-muted" data-testid="lf-neutral-controls">
+          <li v-for="control in neutralReview.controls" :key="control.control + control.currency + control.scale">
+            {{control.control}} · {{control.currency}} (10^-{{control.scale}}): {{control.minor}}
+          </li>
+        </ul>
         <h3>{{ t('librefinance', 'Items not imported') }}</h3>
         <p v-if="!neutralReview.diagnostics.length" class="lf-muted">{{ t('librefinance', 'No unavailable, unsupported or unqualified items were found.') }}</p>
         <ul v-else class="lf-muted" data-testid="lf-neutral-diagnostics">

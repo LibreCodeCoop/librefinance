@@ -725,7 +725,19 @@ record and is returned as its own diagnostic. Absent money is never zero.
 | accounts (layout records carry `enabled` as a required explicit boolean `fields.enabled`; an explicit `false` is valid and preserved, and an absent value is withheld as `layout_unqualified` with `field_missing:enabled`, never derived from `state`) | `code`, `name`, `kind` (bank, cash), `enabled` (bool), `balance_as_of` (YYYY-MM-DD); optional `bank_name`, `number` | `opening_balance`, `current_balance` (signed), scale must equal the currency scale | none |
 | items (layout records carry `enabled` the same way: required explicit boolean `fields.enabled`, `false` valid and preserved, absence withheld as `layout_unqualified` with `field_missing:enabled`, never derived from `state`) | `sku`, `name`, `kind` (product, service), `enabled` (bool); optional `description`, `unit_code`, `unit_label` | `unit_price`; optional `sale_price`, `purchase_price` | none |
 | bills | `number`, `issue_on`, `due_on` (YYYY-MM-DD), `status`, `country`; optional `region`, `reference` | `total`; optional `subtotal`, `tax`, `paid` | `reference` role `contact` (resource contacts) = supplier |
-| bill_lines | `description`, `quantity`, `tax_evidence` explicitly `none`; at most 20 per bill | `unit_price`, `discount` (an explicit zero is valid, an absent discount withholds the line; same currency and scale as the bill) | exactly one `parent` role `bill` (resource bills); a `tax_rule` reference or `tax_evidence` `rules` withholds the line and its bill (tax cannot be carried); an absent or unrecognized `tax_evidence` withholds it too (tax is never inferred as zero) |
+| tax_rules (optional collection; an untaxed bundle never declares it and keeps its coverage, diagnostics and mapping hash unchanged) | `code`, `label`, `country`, `kind` (vat, sales, withholding, other), `rate_bps` 0-100000, `inclusive` (explicit bool), `valid_from`; optional `region`, `valid_through`, `source_ref` | none | none |
+| bill_lines | `description`, `quantity`, `tax_evidence` explicitly `none` or `rules`; at most 20 per bill | `unit_price`, `discount` (an explicit zero is valid, an absent discount withholds the line; same currency and scale as the bill) | exactly one `parent` role `bill` (resource bills); with `tax_evidence` `rules`, 1-10 `tax_rule` references (role `tax_rule`, resource tax_rules, same source workspace) to mapped rules; `tax_evidence` `none` with a `tax_rule` reference, an unresolved, cross-workspace, duplicated or withheld rule, or `rules` without any rule withholds the line and its bill (tax is never inferred as zero); an absent or unrecognized `tax_evidence` withholds it too |
+
+Taxed bills are checked against `TaxCalculator::calculateComponents` (the same authority
+as `TaxService`): each rule must match the bill country and region and be effective on
+`issue_on` (`tax_jurisdiction_mismatch`, `tax_rule_not_effective`), and the expected
+total, and any explicit `subtotal` or `tax`, must equal the calculated amounts exactly
+(`total_mismatch_tax_rules`). A source value is only compared, never corrected or
+completed. Revisions of one rule `code` with overlapping validity are withheld
+(`duplicate_destination_key`, `tax_period_overlap`). The review adds the explicit
+`bills_tax_total` control only for taxed bundles whose bills all carry `tax`. Rule
+source identity (`sourceId`, `sourceRef`) is preserved and replay stays idempotent
+through the existing binding, plan hash and `import_mapping_stale` check.
 
 A record of kind `source_only` is preserved in the bundle but never mapped: it is reported as `record_kind_unsupported` and absent from every batch.
 
@@ -751,7 +763,7 @@ resource are `unsupported`; declared-unavailable or not-declared collections are
 `bill_lines` collection (`incompatible_bill_layout` otherwise) and their supplier
 must be mapped by an earlier batch, so bills always start a new batch. Records are
 ordered by dependency (accounts, contacts, categories with parents first, items,
-bills) and origin ID, so batches (at most 100 records and 128 KiB) and the
+tax rules, bills) and origin ID, so batches (at most 100 records and 128 KiB) and the
 `mappingHash` do not depend on the chunk partition. Each confirmation is bound to
 the manifest hash, the explicit source workspace (the source company ID), the
 mapping hash, the destination space and the batch, through the plan hash. Replay

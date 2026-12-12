@@ -4024,6 +4024,100 @@ if ($nbJournalsAfter !== $nbJournalsBefore) {
     throw new \RuntimeException('The neutral import posted journal entries.');
 }
 
+// Neutral tax rules (#399): qualified rules and line references map through the same confirmed
+// import. Expected amounts are computed by hand (2 x 10000 at 10 percent exclusive = 2000 tax,
+// total 22000), independent of TaxCalculator. Synthetic data only; no posting.
+$ntWs = 'nt-' . $tag;
+$ntBundle = static function (string $total, string $taxMinor, string $ruleId = 'vat10')
+    use ($hrEncode, $hrRecord, $ntWs): array {
+    $money = static fn(string $role, string $minor): array => ['role' => $role, 'minor' => $minor,
+        'currency' => 'BRL', 'scale' => 2];
+    $ref = static fn(string $resource, string $id, string $role, string $type): array => [
+        'workspaceId' => $ntWs, 'resource' => $resource, 'id' => $id, 'role' => $role, 'type' => $type];
+    $groups = [
+        'contacts' => [$hrRecord('vendor-1', 'master_data', [], [], ['name' => 'Synthetic tax vendor', 'kind' => 'vendor'])],
+        'tax_rules' => [$hrRecord('vat10', 'master_data', [], [], ['code' => 'VAT10', 'label' => 'Synthetic VAT 10',
+            'country' => 'BR', 'kind' => 'vat', 'rate_bps' => 1000, 'inclusive' => false,
+            'valid_from' => '2026-01-01', 'source_ref' => 'synthetic-vat10'])],
+        'bills' => [$hrRecord('bill-1', 'commercial_document',
+            [$money('total', $total), $money('subtotal', '20000'), $money('tax', $taxMinor), $money('paid', '0')],
+            [$ref('contacts', 'vendor-1', 'contact', 'reference')],
+            ['number' => 'NT-' . strtoupper(substr(md5($ntWs), 0, 6)), 'issue_on' => '2026-01-05',
+                'due_on' => '2026-02-05', 'status' => 'open', 'country' => 'BR'])],
+        'bill_lines' => [$hrRecord('line-1', 'commercial_document', [$money('unit_price', '10000'), $money('discount', '0')],
+            [$ref('bills', 'bill-1', 'bill', 'parent'), $ref('tax_rules', $ruleId, 'tax_rule', 'reference')],
+            ['description' => 'Synthetic taxed line', 'quantity' => 2, 'tax_evidence' => 'rules'])],
+    ];
+    $resources = [];
+    $descriptors = [];
+    $texts = [];
+    foreach ($groups as $resource => $records) {
+        $resources[] = ['resource' => $resource, 'status' => 'complete', 'count' => count($records)];
+        $id = 'nt-' . (count($descriptors) + 1);
+        $text = $hrEncode(['format' => 'librefinance.interchange.chunk.v1', 'id' => $id,
+            'workspaceId' => $ntWs, 'resource' => $resource, 'records' => $records]);
+        $texts[$id] = $text;
+        $descriptors[] = ['id' => $id, 'workspaceId' => $ntWs, 'resource' => $resource,
+            'count' => count($records), 'bytes' => strlen($text), 'sha256' => hash('sha256', $text)];
+    }
+    $manifest = $hrEncode(['format' => 'librefinance.interchange.v1',
+        'source' => ['system' => 'generic', 'instanceId' => 'nt-inst', 'version' => '1'],
+        'snapshotId' => 'nt-snap', 'cutoff' => '2026-01-31T00:00:00Z',
+        'workspaces' => [['id' => $ntWs, 'resources' => $resources]],
+        'chunks' => $descriptors, 'artifacts' => []]);
+    return ['manifest' => $manifest, 'bundleJson' => $hrEncode(['manifest' => $manifest, 'chunks' => $texts])];
+};
+$ntGood = $ntBundle('22000', '2000');
+$ntWrong = $ntBundle('21000', '2000');
+$ntDangling = $ntBundle('22000', '2000', 'vat-missing');
+$ntRequest = static fn(array $bundle, array $extra = []): array => ['bundleJson' => $bundle['bundleJson'],
+    'sourceWorkspaceId' => $ntWs] + $extra;
+$t->checkModule('the source instance of the taxed bundle is bound explicitly', $a, $app, 'POST',
+    $nbBase . '/source-bindings', $ntRequest($ntGood) + ['sourceCompanyId' => $ntWs,
+        'evidenceDigest' => hash('sha256', $ntGood['manifest']), 'expectedRevision' => 0], 200);
+$t->checkModule('a taxed bundle is not bound in another workspace (cross-workspace denial)', $a, $app, 'POST',
+    '/spaces/' . (int)$nbOther['id'] . '/neutral-import/review', $ntRequest($ntGood), 422);
+$t->checkModule('a total that contradicts the tax rules is withheld, never corrected', $a, $app, 'POST',
+    $nbBase . '/neutral-import/review', $ntRequest($ntWrong), 200,
+    static fn(array $v): bool => $v['records']['bills']['mapped'] === 0
+        && count(array_filter($v['diagnostics'], static fn(array $d): bool =>
+            $d['code'] === 'incompatible_bill_layout')) >= 1);
+// A reference to a rule absent from a complete collection fails closed already in the bundle
+// validator (interchange_missing_reference): nothing is mapped, planned or written. A reference to
+// a present but withheld rule is covered by the unit test of the mapper.
+$t->checkModule('an unresolved tax rule reference is refused before any mapping', $a, $app, 'POST',
+    $nbBase . '/neutral-import/review', $ntRequest($ntDangling), 422);
+$ntReview = $t->checkModule('the taxed review maps the rule, the bill and the explicit tax control', $a, $app, 'POST',
+    $nbBase . '/neutral-import/review', $ntRequest($ntGood), 200,
+    static fn(array $v): bool => $v['records']['tax_rules'] === ['verified' => 1, 'mapped' => 1, 'withheld' => 0]
+        && $v['records']['bills']['mapped'] === 1
+        && in_array(['control' => 'bills_tax_total', 'currency' => 'BRL', 'scale' => 2, 'minor' => '2000'],
+            $v['controls'], true)
+        && in_array(['control' => 'bills_total', 'currency' => 'BRL', 'scale' => 2, 'minor' => '22000'],
+            $v['controls'], true));
+$ntLast = count($ntReview['batches']) - 1;
+foreach ($ntReview['batches'] as $ntBatch) {
+    $ntIndex = (int)$ntBatch['index'];
+    $ntBinding = $ntRequest($ntGood, ['batchIndex' => $ntIndex, 'mappingHash' => $ntReview['mappingHash']]);
+    $ntPlan = $t->checkModule('the taxed batch ' . $ntIndex . ' plans in dependency order', $a, $app, 'POST',
+        $nbBase . '/neutral-import/plan', $ntBinding, 200,
+        static fn(array $v): bool => $v['plan']['writes'] === false
+            && ($ntIndex < $ntLast ? $v['plan']['ready'] === true : true));
+    $ntApply = $ntBinding + ['planHash' => $ntPlan['plan']['planHash'], 'confirmed' => true, 'limit' => 100];
+    $t->checkModule('a stale mapping hash is refused for the taxed batch ' . $ntIndex, $a, $app, 'POST',
+        $nbBase . '/neutral-import/apply', ['mappingHash' => str_repeat('0', 64)] + $ntApply, 409);
+    $t->checkModule('the confirmed taxed batch ' . $ntIndex . ' applies', $a, $app, 'POST',
+        $nbBase . '/neutral-import/apply', $ntApply, 200,
+        static fn(array $v): bool => $v['complete'] === true);
+    $t->checkModule('the taxed batch ' . $ntIndex . ' replays without duplicates', $a, $app, 'POST',
+        $nbBase . '/neutral-import/apply', $ntApply, 200,
+        static fn(array $v): bool => $v['created'] === 0 && $v['complete'] === true);
+}
+$ntJournalsAfter = $t->check('journals after the taxed neutral import', $a, 'GET', $nbBase . '/journals', null, 200);
+if ($ntJournalsAfter !== $nbJournalsBefore) {
+    throw new \RuntimeException('The taxed neutral import posted journal entries.');
+}
+
 // Paired transfer, unpaired leg, conflicting allocation and missing document target.
 $hrLeg = static fn(string $id, string $type, string $minor, string $account, array $refs, string $reference): array =>
     $hrRecord($id, 'settlement', $hrMoney($minor),

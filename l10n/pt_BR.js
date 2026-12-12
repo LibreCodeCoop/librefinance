@@ -1236,6 +1236,7 @@ OC.L10N.register(
     "Batch {number} has conflicts or missing relations and was not applied. Resolve them and run again." : "O lote {number} tem conflitos ou relações ausentes e não foi aplicado. Resolva-os e execute novamente.",
     "Neutral bundle import" : "Importação de pacote neutro",
     "Import verified catalog records and historical purchase bills from a neutral interchange bundle, in confirmed batches. The source instance of the selected company must be confirmed first. Settlements, payments and tax are never inferred or posted." : "Importe cadastros verificados e faturas de compra históricas de um pacote neutro de intercâmbio, em lotes confirmados. A instância de origem da empresa selecionada deve ser confirmada antes. Liquidações, pagamentos e impostos nunca são inferidos nem lançados.",
+    "Control totals (minor units)" : "Totais de controle (unidades menores)",
     "Neutral bundle" : "Pacote neutro",
     "Neutral bundle (JSON)" : "Pacote neutro (JSON)",
     "Select neutral bundle" : "Selecionar pacote neutro",
