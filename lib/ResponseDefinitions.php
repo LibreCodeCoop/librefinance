@@ -582,6 +582,7 @@ namespace OCA\LibreFinance;
  *     id: int,
  *     kind: string,
  *     date: string,
+ *     issueOn: ?string,
  *     currency: string,
  *     direction: string,
  *     evidence: string,

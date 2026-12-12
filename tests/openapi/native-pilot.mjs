@@ -253,7 +253,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       ['asOf', 'direction', 'partyId', 'currencyFilter', 'items', 'nextAfterId'],
       [['spaceId', true], ['asOf', true], ['direction', true], ['partyId', false], ['currency', false],
         ['afterId', false], ['limit', false]], null],
-    'librefinance.report.financialsummary': ['200', ['403', '404', '422', '429'],
+    'librefinance.report.financialsummary': ['200', ['403', '404', '409', '422', '429'],
       ['report', 'source', 'basis', 'from', 'through', 'equivalence', 'limited', 'limitations', 'currencies',
         'breakdown', 'snapshot'],
       [['spaceId', true], ['report', true], ['from', true], ['through', true], ['basis', false], ['source', false],

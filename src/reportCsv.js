@@ -27,7 +27,7 @@ export function financialSummaryCsv(rows, scope) {
   if (!validDate(scope.from) || !validDate(scope.through) || scope.from > scope.through) {
     throw new Error('Invalid canonical date format');
   }
-  const header = ['id', 'kind', 'date', 'currency', 'direction', 'evidence', 'unavailable_reason',
+  const header = ['id', 'kind', 'date', 'issue_on', 'currency', 'direction', 'evidence', 'unavailable_reason',
     'amount_minor', 'discount_minor', 'tax_minor', 'withheld_minor', 'total_minor', 'settled_minor',
     'journal_id', 'account_code', 'category_id', 'document_number', 'document_status', 'contact_id',
     'memo'];
@@ -42,7 +42,7 @@ export function financialSummaryCsv(rows, scope) {
         throw new Error('Invalid summary amount');
       }
     }
-    lines.push([row.id, row.kind, row.date, row.currency, row.direction, row.evidence, row.unavailableReason,
+    lines.push([row.id, row.kind, row.date, row.issueOn, row.currency, row.direction, row.evidence, row.unavailableReason,
       row.amountMinor, row.discountMinor, row.taxMinor, row.withheldMinor, row.totalMinor, row.settledMinor,
       row.journalId, row.accountCode, row.categoryId, row.documentNumber, row.documentStatus, row.contactId,
       row.memo].map(summaryCell).join(','));

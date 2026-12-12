@@ -191,7 +191,8 @@ final class FinancialSummaryServiceTest extends TestCase {
     public function testCurrencyWithoutVerifiedContributionOmitsAmountsInsteadOfZero(): void {
         // A single historically part-paid bill on cash basis: evidence unavailable.
         $result = FinancialSummaryService::present(self::scope('expense', 'invoices', 'cash'),
-            ['BRL' => self::aggregate(['rows' => 1, 'unavailable' => 1])], []);
+            ['BRL' => self::aggregate(['rows' => 1, 'unavailable' => 1,
+                'dirRows' => ['income' => 0, 'expense' => 1], 'dirUnverified' => ['income' => 0, 'expense' => 1]])], []);
         $c = $result['currencies'][0];
         foreach (['expenseMinor', 'settledMinor', 'discountMinor', 'taxMinor', 'withheldMinor', 'totalMinor'] as $key) {
             self::assertArrayNotHasKey($key, $c);
@@ -202,6 +203,13 @@ final class FinancialSummaryServiceTest extends TestCase {
             ['BRL' => self::aggregate(['rows' => 1, 'unavailable' => 1])], [])['currencies'][0];
         self::assertArrayNotHasKey('netTaxMinor', $tax);
         self::assertArrayNotHasKey('taxLines', $tax);
+        // Per direction: a verified sale must not turn an unavailable bill into a published zero.
+        $mixed = FinancialSummaryService::present(self::scope('income_expense', 'invoices', 'cash'),
+            ['BRL' => self::aggregate(['income' => 9000, 'rows' => 2, 'unavailable' => 1,
+                'dirRows' => ['income' => 1, 'expense' => 1], 'dirUnverified' => ['income' => 0, 'expense' => 1]])], [])['currencies'][0];
+        self::assertSame('9000', $mixed['incomeMinor']);
+        self::assertArrayNotHasKey('expenseMinor', $mixed);
+        self::assertArrayNotHasKey('resultMinor', $mixed);
         // Control: a verified document that nets to zero still prints "0".
         $zero = FinancialSummaryService::present(self::scope('expense', 'invoices', 'cash'),
             ['BRL' => self::aggregate(['rows' => 2, 'unavailable' => 1, 'settled' => 0])], [])['currencies'][0];

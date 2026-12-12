@@ -11737,6 +11737,7 @@
                     "id",
                     "kind",
                     "date",
+                    "issueOn",
                     "currency",
                     "direction",
                     "evidence",
@@ -11768,6 +11769,10 @@
                     },
                     "date": {
                         "type": "string"
+                    },
+                    "issueOn": {
+                        "type": "string",
+                        "nullable": true
                     },
                     "currency": {
                         "type": "string"
@@ -37155,6 +37160,16 @@
                     },
                     "404": {
                         "description": "Workspace, module, category or contact not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "The records changed while the report was being read; retry",
                         "content": {
                             "application/json": {
                                 "schema": {

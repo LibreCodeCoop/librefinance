@@ -7,7 +7,7 @@ import { cashFlowCsv, financialSummaryCsv } from '../../src/reportCsv.js';
 
 const summaryScope = { report: 'income', basis: 'accrual', source: 'invoices', from: '2026-01-01', through: '2026-03-31' };
 const summaryRow = {
-  id: 7, kind: 'invoice', date: '2026-02-10', currency: 'BRL', direction: 'income', evidence: 'complete',
+  id: 7, kind: 'invoice', date: '2026-02-10', issueOn: '2026-02-10', currency: 'BRL', direction: 'income', evidence: 'complete',
   unavailableReason: null, amountMinor: '9000', discountMinor: '1000', taxMinor: '900', withheldMinor: '100',
   totalMinor: '9800', settledMinor: null, journalId: null, accountCode: null, categoryId: null,
   documentNumber: 'INV-1', documentStatus: 'issued', contactId: 3, memo: null,
@@ -19,8 +19,8 @@ test('summary CSV keeps exact amounts, empty cells for unavailable values and a 
     withheldMinor: null, totalMinor: null };
   const csv = financialSummaryCsv([summaryRow, unavailable], summaryScope);
   const lines = csv.split('\r\n');
-  assert.equal(lines[1], '"7","invoice","2026-02-10","BRL","income","complete","","9000","1000","900","100","9800","","","","","INV-1","issued","3",""');
-  assert.equal(lines[2], '"8","invoice","2026-02-10","BRL","income","evidence_unavailable","line_evidence_mismatch","","","","","","","","","","INV-1","issued","3",""');
+  assert.equal(lines[1], '"7","invoice","2026-02-10","2026-02-10","BRL","income","complete","","9000","1000","900","100","9800","","","","","INV-1","issued","3",""');
+  assert.equal(lines[2], '"8","invoice","2026-02-10","2026-02-10","BRL","income","evidence_unavailable","line_evidence_mismatch","","","","","","","","","","INV-1","issued","3",""');
   assert.match(lines[3], /equivalence=not_claimed/);
   assert.ok(csv.endsWith('\r\n'));
 });

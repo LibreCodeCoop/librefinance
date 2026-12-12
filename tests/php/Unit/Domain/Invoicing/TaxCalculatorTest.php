@@ -416,7 +416,23 @@ final class TaxCalculatorTest extends TestCase {
             'untaxed line with tax' => [['tax_snapshot' => null]],
             'component taxable base differs from line base' => [$component(0, ['taxableBaseMinor' => 1])],
             'withholding component taxable base differs' => [$component(1, ['taxableBaseMinor' => 8999])],
+            'negative stored rate' => [$component(0, ['rateBps' => -1])],
+            'rate above the writer maximum' => [$component(0, ['rateBps' => 100001])],
+            'inclusive withholding component' => [$component(1, ['inclusive' => true])],
+            // Legacy withholding snapshot: every other check passes, only total >= 0 rejects it.
+            'negative stored total' => [['quantity' => 1, 'unit_price_minor' => 100, 'base_minor' => 100,
+                'tax_minor' => 0, 'withheld_minor' => 110, 'total_minor' => -10,
+                'tax_snapshot' => ['id' => 3, 'code' => 'WHT', 'kind' => 'withholding', 'rate_bps' => 1000,
+                    'inclusive' => false]]],
         ];
+    }
+
+    public function testReconcileLineAcceptsSameShapeWithNonNegativeTotal(): void {
+        $result = TaxCalculator::reconcileLine(['quantity' => 1, 'unit_price_minor' => 200, 'base_minor' => 200,
+            'tax_minor' => 0, 'withheld_minor' => 110, 'total_minor' => 90,
+            'tax_snapshot' => ['id' => 3, 'code' => 'WHT', 'kind' => 'withholding', 'rate_bps' => 1000,
+                'inclusive' => false]]);
+        $this->assertSame(110, $result['components'][0]['amountMinor']);
     }
 
     public function testReconcileLineAcceptsComponentBaseEqualToLineBase(): void {

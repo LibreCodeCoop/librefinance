@@ -175,9 +175,18 @@ $pay(2500, '2026-03-20', 'first');
 $t->checkModule('cash basis partial settlement reports only exact cash and omits components', $a, $app, 'GET',
     $iq('income', '&basis=cash'), null, 200, static function (array $v): bool {
         $c = $v['currencies'][0];
-        return $c['settledMinor'] === '2500' && $c['partialCount'] === 1 && $c['incomeMinor'] === '0'
-            && $c['taxMinor'] === '0' && $v['limited'] === true
+        // The only document is partially settled: its exact cash is known, its components are not.
+        // Unavailable components are omitted, never published as zero.
+        return $c['settledMinor'] === '2500' && $c['partialCount'] === 1 && !array_key_exists('incomeMinor', $c)
+            && !array_key_exists('taxMinor', $c) && $v['limited'] === true
             && in_array('partial_settlement_components_omitted', $v['limitations'], true);
+    });
+$t->checkModule('cash partial drill-down row dates by the in-period settlement and keeps the issue date', $a, $app, 'GET',
+    $ib . '/financial-summary/detail?report=income&source=invoices&basis=cash&from=2026-03-01&through=2026-03-31', null, 200,
+    static function (array $v): bool {
+        $r = $v['rows'][0] ?? null;
+        return count($v['rows']) === 1 && $r['date'] === '2026-03-20' && $r['settledMinor'] === '2500'
+            && is_string($r['issueOn']) && $r['evidence'] === 'partial_settlement';
     });
 $pay(7850, '2026-04-05', 'second');
 $t->checkModule('cash basis recognizes the document when the completing settlement is in the period', $a, $app, 'GET',

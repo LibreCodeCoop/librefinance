@@ -193,7 +193,8 @@ final class TaxCalculator {
         $withheld=(int)$line['withheld_minor'];
         $total=(int)$line['total_minor'];
         if ($quantity<1 || $quantity>100000 || $unit<0 || $unit>intdiv(self::MAX_MINOR,$quantity)
-            || $base<0 || $tax<0 || $withheld<0 || $total!==$base+$tax-$withheld) {
+            || $base<0 || $tax<0 || $withheld<0 || $total!==$base+$tax-$withheld
+            || $total<0 || $total>self::MAX_MINOR) {
             return null;
         }
         $gross=$quantity*$unit;
@@ -226,7 +227,9 @@ final class TaxCalculator {
                     || !is_int($component['taxableBaseMinor']??null) || !is_int($component['rateBps']??null)
                     || !is_string($component['kind']??null) || !is_bool($component['inclusive']??null)
                     || !in_array($component['kind'],['vat','sales','withholding','other'],true)
-                    || $component['amountMinor']<0 || $component['taxableBaseMinor']!==$base) {
+                    || $component['amountMinor']<0 || $component['taxableBaseMinor']!==$base
+                    || $component['rateBps']<0 || $component['rateBps']>100000
+                    || ($component['kind']==='withholding' && $component['inclusive'])) {
                     return null;
                 }
                 $component['kind']==='withholding'
@@ -242,10 +245,20 @@ final class TaxCalculator {
             }
             // Discounted net = base plus any inclusive tax extracted from it.
             $inclusiveTax=0;
+            $inclusiveCount=0;
+            $taxCount=0;
             foreach ($components as $component) {
+                if ($component['kind']!=='withholding') {
+                    ++$taxCount;
+                }
                 if ($component['inclusive'] && $component['kind']!=='withholding') {
                     $inclusiveTax+=$component['amountMinor'];
+                    ++$inclusiveCount;
                 }
+            }
+            // The writer allows one inclusive tax alone, never several or mixed with exclusive taxes.
+            if ($inclusiveCount>1 || ($inclusiveCount===1 && $taxCount!==1)) {
+                return null;
             }
             return $base+$inclusiveTax===$gross-$discount
                 ? ['discountMinor'=>$discount,'components'=>$components] : null;
@@ -255,6 +268,9 @@ final class TaxCalculator {
         $rate=$snapshot['rate_bps']??null;
         if (!is_string($kind) || !in_array($kind,['vat','sales','withholding','other'],true)
             || !(is_int($rate) || (is_string($rate) && preg_match('/^\d{1,9}$/D',$rate)===1))) {
+            return null;
+        }
+        if ((int)$rate<0 || (int)$rate>100000) {
             return null;
         }
         $inclusive=(bool)($snapshot['inclusive']??false);

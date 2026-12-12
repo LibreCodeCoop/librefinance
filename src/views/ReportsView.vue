@@ -237,6 +237,12 @@ function resetSummary() {
 async function applySummary() {
   if (summaryBusy.value) return
   resetSummary()
+  const categoryText = String(summaryCategoryId.value ?? '').trim()
+  const ledgerScope = summaryReport.value !== 'tax' && summarySource.value === 'ledger'
+  if (ledgerScope && categoryText !== '' && !/^[1-9][0-9]{0,14}$/.test(categoryText)) {
+    summaryError.value = t('librefinance', 'Enter a valid category number or leave it blank.')
+    return
+  }
   const token = summaryGeneration
   const spaceId = Number(activeId.value)
   const scope = summaryScope()
@@ -244,6 +250,8 @@ async function applySummary() {
   try {
     // Sequential: concurrent reads of one workspace compete for the report budget.
     const data = await financialSummary(spaceId, scope)
+    // A changed scope while the overview was pending must not spend another report slot.
+    if (token !== summaryGeneration) return
     const page = await financialSummaryDetail(spaceId, scope, data.snapshot)
     if (token !== summaryGeneration) return
     summaryApplied = { spaceId, scope, snapshot: data.snapshot }
@@ -717,6 +725,7 @@ onBeforeUnmount(() => { ++generation; resetAgeing() })
               <div v-if="entry.netTaxMinor !== undefined"><span>{{ t('librefinance', 'Net tax') }}</span><strong>{{ summaryAmount(entry.netTaxMinor, entry.currency) }}</strong></div>
               <div v-if="entry.withholdingOnSalesMinor !== undefined"><span>{{ t('librefinance', 'Withheld on sales') }}</span><strong>{{ summaryAmount(entry.withholdingOnSalesMinor, entry.currency) }}</strong></div>
               <div v-if="entry.withholdingOnPurchasesMinor !== undefined"><span>{{ t('librefinance', 'Withheld on purchases') }}</span><strong>{{ summaryAmount(entry.withholdingOnPurchasesMinor, entry.currency) }}</strong></div>
+              <div v-if="entry.settledMinor !== undefined"><span>{{ t('librefinance', 'Settled in the period') }}</span><strong>{{ summaryAmount(entry.settledMinor, entry.currency) }}</strong></div>
               <div v-if="entry.unavailableCount"><span>{{ t('librefinance', 'Evidence unavailable') }}</span><strong>{{ entry.unavailableCount }}</strong></div>
               <div v-if="entry.partialCount"><span>{{ t('librefinance', 'Partially settled') }}</span><strong>{{ entry.partialCount }}</strong></div>
             </div>

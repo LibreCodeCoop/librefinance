@@ -353,7 +353,8 @@ final class FinancialSummaryService {
             $ok = $item['evidence'] === 'complete';
             $rows[] = self::row([
                 'id' => $item['id'], 'kind' => $item['documentKind'],
-                'date' => $item['recognizedOn'] ?? $item['issueOn'], 'currency' => $item['currency'],
+                'date' => $item['recognizedOn'] ?? $item['settledOn'] ?? $item['issueOn'],
+                'issueOn' => $item['issueOn'], 'currency' => $item['currency'],
                 'direction' => $item['direction'], 'evidence' => $item['evidence'],
                 'unavailableReason' => $item['reason'],
                 'amountMinor' => $ok ? (string)$item['base'] : null,
@@ -391,7 +392,7 @@ final class FinancialSummaryService {
                 'direction' => $doc['kind'] === 'invoice' ? 'income' : 'expense',
                 'status' => (string)$doc['status'], 'contactId' => $doc['contact_id'] === null ? null : (int)$doc['contact_id'],
                 'currency' => (string)$doc['currency'], 'issueOn' => (string)$doc['issue_on'],
-                'recognizedOn' => null, 'evidence' => 'complete', 'reason' => null,
+                'recognizedOn' => null, 'settledOn' => null, 'evidence' => 'complete', 'reason' => null,
                 'discount' => 0, 'base' => 0, 'tax' => 0, 'withheld' => 0, 'total' => 0,
                 'settled' => null, 'components' => [], 'sales' => $doc['kind'] === 'invoice',
             ];
@@ -432,6 +433,7 @@ final class FinancialSummaryService {
         $sum = 0;
         $inPeriod = 0;
         $completed = '';
+        $settledOn = null;
         foreach ($allocations as $allocation) {
             if ($allocation['reversed']) {
                 return self::unavailable($item, 'settlement_reversed');
@@ -439,6 +441,7 @@ final class FinancialSummaryService {
             $sum = self::add($sum, $allocation['amount']);
             if ($allocation['date'] >= $scope['from'] && $allocation['date'] <= $scope['through']) {
                 $inPeriod = self::add($inPeriod, $allocation['amount']);
+                $settledOn = $settledOn === null ? $allocation['date'] : max($settledOn, $allocation['date']);
             }
             $completed = max($completed, $allocation['date']);
         }
@@ -446,6 +449,7 @@ final class FinancialSummaryService {
             return self::unavailable($item, 'settlement_evidence_incomplete');
         }
         $item['settled'] = $inPeriod;
+        $item['settledOn'] = $settledOn;
         if ($sum === (int)$doc['total_minor'] && $completed >= $scope['from'] && $completed <= $scope['through']) {
             $item['recognizedOn'] = $completed;
             return $item;
@@ -582,13 +586,16 @@ final class FinancialSummaryService {
             return;
         }
         ++$a['rows'];
+        ++$a['dirRows'][$item['direction']];
         if ($item['evidence'] === 'evidence_unavailable') {
             ++$a['unavailable'];
+            ++$a['dirUnverified'][$item['direction']];
             return;
         }
         $a['settled'] = self::add($a['settled'], (int)($item['settled'] ?? 0));
         if ($item['evidence'] === 'partial_settlement') {
             ++$a['partial'];
+            ++$a['dirUnverified'][$item['direction']];
             return;
         }
         $a[$item['direction']] = self::add($a[$item['direction']], $item['base']);
@@ -647,13 +654,19 @@ final class FinancialSummaryService {
             $out = ['currency' => $currency, 'currencyPrecision' => CurrencyMetadata::precision($currency),
                 'rowCount' => $a['rows']];
             if ($report !== 'tax' && $verified) {
-                if ($report !== 'expense') {
+                // Evidence is judged per direction: a direction whose only records are
+                // unavailable or partial is omitted, while a direction with no records is a true zero.
+                $directionOk = static fn(string $d): bool => $ledger || $a['dirRows'][$d] === 0
+                    || $a['dirRows'][$d] - $a['dirUnverified'][$d] > 0;
+                $incomeOk = $directionOk('income');
+                $expenseOk = $directionOk('expense');
+                if ($report !== 'expense' && $incomeOk) {
                     $out['incomeMinor'] = (string)$a['income'];
                 }
-                if ($report !== 'income') {
+                if ($report !== 'income' && $expenseOk) {
                     $out['expenseMinor'] = (string)$a['expense'];
                 }
-                if ($report === 'income_expense' || $report === 'profit_loss') {
+                if (($report === 'income_expense' || $report === 'profit_loss') && $incomeOk && $expenseOk) {
                     $out['resultMinor'] = (string)self::add($a['income'], self::negate($a['expense']));
                 }
             }
@@ -737,6 +750,7 @@ final class FinancialSummaryService {
     private static function emptyAggregate(): array {
         return ['income' => 0, 'expense' => 0, 'rows' => 0, 'reversalRows' => 0, 'discount' => 0, 'tax' => 0,
             'withheld' => 0, 'total' => 0, 'settled' => 0, 'partial' => 0, 'unavailable' => 0, 'cancelled' => 0,
+            'dirRows' => ['income' => 0, 'expense' => 0], 'dirUnverified' => ['income' => 0, 'expense' => 0],
             'taxLines' => []];
     }
 
@@ -757,7 +771,7 @@ final class FinancialSummaryService {
      * @return array<string,mixed>
      */
     private static function row(array $values): array {
-        return $values + ['unavailableReason' => null, 'amountMinor' => null, 'discountMinor' => null,
+        return $values + ['issueOn' => null, 'unavailableReason' => null, 'amountMinor' => null, 'discountMinor' => null,
             'taxMinor' => null, 'withheldMinor' => null, 'totalMinor' => null, 'settledMinor' => null,
             'journalId' => null, 'accountId' => null, 'accountCode' => null, 'categoryId' => null, 'memo' => null,
             'reversedJournalId' => null, 'documentNumber' => null, 'documentStatus' => null,

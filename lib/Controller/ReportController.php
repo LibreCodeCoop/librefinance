@@ -353,11 +353,12 @@ final class ReportController extends Controller {
      * @param int $categoryId Optional ledger category filter (0 means all)
      * @param string $currency Optional ISO currency filter (empty means all)
      * @param int $partyId Optional contact filter for invoices (0 means all)
-     * @return JSONResponse<Http::STATUS_OK, LibreFinanceFinancialSummary, array{}>|JSONResponse<Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>|JSONResponse<Http::STATUS_TOO_MANY_REQUESTS, LibreFinanceError, array{'Retry-After': string}>
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceFinancialSummary, array{}>|JSONResponse<Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>|JSONResponse<Http::STATUS_TOO_MANY_REQUESTS, LibreFinanceError, array{'Retry-After': string}>
      *
      * 200: Exact totals per currency with explicit limitations
      * 403: Capability reports.read or invoice.read denied, or module disabled
      * 404: Workspace, module, category or contact not found
+     * 409: The records changed while the report was being read; retry
      * 422: Invalid report, basis, source, date, currency, filter or oversized scope
      * 429: Report budget exhausted, retry after the Retry-After seconds
      */
