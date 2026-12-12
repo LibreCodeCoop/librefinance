@@ -148,4 +148,51 @@ final class MigrationControlTotalsServiceTest extends TestCase {
         self::assertSame('unverified', $result['status']);
         self::assertSame('missing_control', $result['diagnostics'][0]['code']);
     }
+
+    public function testLedgerBackedBankClosingBalanceIsAControlAndCanBeNegative(): void {
+        $cutoff = '2026-03-31T00:00:00Z';
+        $bank = ['currency' => 'BRL', 'precision' => 2, 'minor' => '-1250', 'reason' => null];
+        $shape = MigrationControlTotalsService::shape('7', $cutoff, [
+            'receivable_outstanding' => ['BRL' => $this->scan('25000')],
+            'payable_outstanding' => ['BRL' => $this->scan('7000')],
+        ], $bank);
+        self::assertSame([], $shape['diagnostics']);
+        self::assertSame([
+            ['name' => 'receivable_outstanding', 'minor' => '25000'],
+            ['name' => 'payable_outstanding', 'minor' => '7000'],
+            ['name' => 'bank_closing_balance', 'minor' => '-1250'],
+        ], $shape['scopes'][0]['controls']);
+
+        $plan = [['sourceWorkspaceId' => 'src', 'destinationWorkspaceId' => '7', 'currency' => 'BRL', 'scale' => 2,
+            'requiredControls' => ['receivable_outstanding', 'payable_outstanding', 'bank_closing_balance']]];
+        $source = fn(string $minor): array => ['cutoff' => $cutoff, 'scopes' => [
+            ['workspaceId' => 'src', 'currency' => 'BRL', 'scale' => 2, 'controls' => [
+                ['name' => 'receivable_outstanding', 'minor' => '25000'],
+                ['name' => 'payable_outstanding', 'minor' => '7000'],
+                ['name' => 'bank_closing_balance', 'minor' => $minor]]]]];
+        $destination = ['cutoff' => $shape['cutoff'], 'scopes' => $shape['scopes']];
+        $comparator = new ControlTotalComparator();
+        self::assertSame('matched', $comparator->compare($cutoff, $plan, $source('-1250'), $destination)['status']);
+        self::assertSame('different', $comparator->compare($cutoff, $plan, $source('1250'), $destination)['status']);
+    }
+
+    public function testUnavailableBankClosingBalanceIsOmittedWithDiagnosticNotZero(): void {
+        $shape = MigrationControlTotalsService::shape('7', '2026-03-31T00:00:00Z', [
+            'receivable_outstanding' => ['BRL' => $this->scan('0', 0)],
+            'payable_outstanding' => ['BRL' => $this->scan('0', 0)],
+        ], ['currency' => 'BRL', 'precision' => 2, 'minor' => null, 'reason' => 'ledger_currency_mismatch']);
+        foreach ($shape['scopes'][0]['controls'] as $control) {
+            self::assertNotSame('bank_closing_balance', $control['name']);
+        }
+        self::assertSame([['code' => 'unverified_control', 'control' => 'bank_closing_balance', 'currency' => 'BRL',
+            'scale' => 2, 'reason' => 'ledger_currency_mismatch', 'count' => 0, 'obligationIds' => []]],
+            $shape['diagnostics']);
+    }
+
+    public function testBankClosingBalanceInAScanFreeCurrencyStillCreatesItsOwnScope(): void {
+        $shape = MigrationControlTotalsService::shape('7', '2026-03-31T00:00:00Z', [],
+            ['currency' => 'BRL', 'precision' => 2, 'minor' => '0', 'reason' => null]);
+        self::assertSame('0', $shape['scopes'][0]['controls'][2]['minor']);
+        self::assertSame('bank_closing_balance', $shape['scopes'][0]['controls'][2]['name']);
+    }
 }

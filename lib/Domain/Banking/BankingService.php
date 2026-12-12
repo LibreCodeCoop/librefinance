@@ -1089,18 +1089,25 @@ class BankingService {
     }
 
     /** @return array<string,mixed> */
-    public function match(int $spaceId, int $transactionId, int $journalId): array {
+    public function match(int $spaceId, int $transactionId, int $journalId, bool $idempotent = false): array {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'bank.reconcile');
         $this->db->beginTransaction();
         try {
             $q = $this->db->getQueryBuilder();
-            $q->select('id', 'bank_account_id', 'amount_minor', 'status')
+            $q->select('id', 'bank_account_id', 'amount_minor', 'status', 'matched_journal_id')
                 ->from('lfb_transactions')
                 ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
                 ->andWhere($q->expr()->eq('id', $q->createNamedParameter($transactionId, IQueryBuilder::PARAM_INT)));
             $transaction = $q->executeQuery()->fetchAssociative();
             if (!$transaction) {
                 throw new DomainException('bank_transaction_not_found');
+            }
+            if ($idempotent && $transaction['status'] === 'matched'
+                && (int)$transaction['matched_journal_id'] === $journalId) {
+                // Exact replay (reconciliation origin): the original match, no second claim or audit.
+                $this->db->commit();
+                return ['id' => $transactionId, 'status' => 'matched', 'journalId' => $journalId,
+                    'replayed' => true];
             }
             if ($transaction['status'] !== 'pending') {
                 throw new DomainException('bank_transaction_matched');

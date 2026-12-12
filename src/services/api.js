@@ -278,6 +278,18 @@ export function neutralImportApply(spaceId, { bundleJson, sourceWorkspaceId, bat
       confirmed: true, cutoff, limit: Number(limit), offset: Number(offset) })
 }
 
+/** Read-only plan of the neutral financial effects (movements, transfers, settlements, reconciliations). */
+export function neutralEffectsPlan(spaceId, { bundleJson, sourceWorkspaceId, mappingHash = '' }) {
+  return financeApi('librefinance', spaceId, '/neutral-import/effects-plan', 'POST',
+    { bundleJson, sourceWorkspaceId, mappingHash })
+}
+
+/** Confirmed, effects-hash-bound apply; an exact replay never repeats a financial effect. */
+export function neutralEffectsApply(spaceId, { bundleJson, sourceWorkspaceId, mappingHash, effectsHash }) {
+  return financeApi('librefinance', spaceId, '/neutral-import/effects-apply', 'POST',
+    { bundleJson, sourceWorkspaceId, mappingHash, effectsHash, confirmed: true })
+}
+
 function ageingQuery(scope, extra = {}) {
   const query = new URLSearchParams({
     asOf: scope.asOf, direction: scope.direction,

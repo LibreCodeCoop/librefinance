@@ -85,6 +85,7 @@ final class NeutralRecordLayoutValidator {
             }
             if ($local[$key]['reasons'] === []) $local[$key]['values']['lineCount'] = count($mine);
         }
+        $this->crossEffects($entries, $local);
         $items = [];
         $qualified = 0;
         foreach ($entries as $key => $e) {
@@ -164,6 +165,10 @@ final class NeutralRecordLayoutValidator {
             }
             $values[$name] = $fields[$name];
         }
+        // The origin identity of a financial-effect record is its own record ID, exactly.
+        if (isset($values['origin_id']) && $values['origin_id'] !== (string)$record['id']) {
+            $reasons[] = 'field_invalid:origin_id';
+        }
         if (isset($values['valid_from'], $values['valid_through'])
             && $values['valid_through'] < $values['valid_from']) {
             $reasons[] = 'field_invalid:valid_through';
@@ -181,7 +186,8 @@ final class NeutralRecordLayoutValidator {
         foreach ($layout['money'] as $role => $spec) {
             if (!isset($rows[$role])) {
                 if ($spec['required']) $reasons[] = 'money_missing:' . $role;
-            } elseif (!$this->amountOk($rows[$role]['minor'], $spec['signed'])) {
+            } elseif (!$this->amountOk($rows[$role]['minor'], $spec['signed'])
+                || (($spec['positive'] ?? false) && $rows[$role]['minor'] === '0')) {
                 $reasons[] = 'money_invalid:' . $role;
             }
         }
@@ -243,6 +249,131 @@ final class NeutralRecordLayoutValidator {
             }
         }
         return ['reasons' => $reasons, 'values' => $values];
+    }
+
+    /**
+     * Cross-record facts of the financial-effect layouts. Nothing is inferred or
+     * repaired: a record that cannot be paired, bounded or evidenced is
+     * unqualified with an explicit reason and is never applied.
+     *
+     * @param array<string,array<string,mixed>> $entries
+     * @param array<string,array<string,mixed>> $local
+     */
+    private function crossEffects(array $entries, array &$local): void {
+        $ok = static fn(string $k): bool => isset($local[$k]) && $local[$k]['layout'] !== null
+            && $local[$k]['reasons'] === [];
+        $target = function (string $k, string $role) use ($entries): ?string {
+            foreach ($entries[$k]['record']['references'] as $r) {
+                if ($r['role'] === $role) return $this->id($r);
+            }
+            return null;
+        };
+        $money = static function (string $k, string $role) use ($entries): ?array {
+            foreach ($entries[$k]['record']['money'] as $m) {
+                if ($m['role'] === $role) return $m;
+            }
+            return null;
+        };
+        $same = static fn(?array $a, ?array $b): bool => $a !== null && $b !== null
+            && $a['minor'] === $b['minor'] && $a['currency'] === $b['currency'] && $a['scale'] === $b['scale'];
+        $reject = [];
+        $by = static function (string $resource) use ($entries, $ok): array {
+            $keys = [];
+            foreach ($entries as $k => $e) {
+                if ($e['resource'] === $resource && $ok($k)) $keys[] = $k;
+            }
+            return $keys;
+        };
+        // Transfer legs: reciprocal, opposite, same date and amount, different accounts.
+        foreach ($by('transfer_legs') as $k) {
+            $b = $target($k, 'counterpart');
+            if ($b === null || !isset($entries[$b]) || !$ok($b)) {
+                $reject[$k][] = 'transfer_pair_unqualified';
+                continue;
+            }
+            $va = $local[$k]['values'];
+            $vb = $local[$b]['values'];
+            if ($target($b, 'counterpart') !== $k || $va['direction'] === $vb['direction']
+                || $va['date'] !== $vb['date'] || !$same($money($k, 'amount'), $money($b, 'amount'))
+                || $target($k, 'account') === $target($b, 'account')) {
+                $reject[$k][] = 'transfer_pair_conflict';
+            }
+        }
+        // A posted journal backs one payment and one reconciliation only.
+        $journals = [];
+        foreach ($by('payments') as $k) $journals[$entries[$k]['workspaceId'] . '/' . $local[$k]['values']['posted_journal_id']][] = $k;
+        foreach ($journals as $keys) {
+            if (count($keys) > 1) foreach ($keys as $k) $reject[$k][] = 'duplicate_posted_journal';
+        }
+        $payments = array_diff($by('payments'), array_keys($reject));
+        $perPayment = [];
+        $perDocument = [];
+        $settlements = $by('settlements');
+        foreach ($settlements as $k) {
+            $p = $target($k, 'payment');
+            $d = $target($k, 'document');
+            $perPayment[(string)$p][] = $k;
+            $perDocument[(string)$d][] = $k;
+        }
+        foreach ($settlements as $k) {
+            $p = $target($k, 'payment');
+            $d = $target($k, 'document');
+            if ($p === null || !in_array($p, $payments, true)) {
+                $reject[$k][] = 'payment_unqualified';
+                continue;
+            }
+            if ($d === null || !isset($entries[$d]) || !$ok($d)) {
+                $reject[$k][] = 'document_unqualified';
+                continue;
+            }
+            $amount = $money($k, 'amount');
+            $total = $money($d, 'total');
+            if ($amount['currency'] !== $total['currency'] || $amount['scale'] !== $total['scale']
+                || $amount['currency'] !== $money($p, 'amount')['currency']
+                || $amount['scale'] !== $money($p, 'amount')['scale']) {
+                $reject[$k][] = 'currency_mismatch_document';
+                continue;
+            }
+            // The posted journal moves the payment amount; a settlement is that whole amount.
+            if (!$same($amount, $money($p, 'amount'))) $reject[$k][] = 'settlement_payment_amount_conflict';
+            if (count($perPayment[$p]) > 1) $reject[$k][] = 'payment_multiple_settlements';
+            $sum = 0;
+            foreach ($perDocument[$d] as $other) $sum += (int)$money($other, 'amount')['minor'];
+            $paid = $money($d, 'paid');
+            if ($sum > (int)$total['minor'] - (int)($paid['minor'] ?? '0')) $reject[$k][] = 'document_overapplied';
+        }
+        // Reconciliations: one per movement and per posted journal, evidenced by an equal amount.
+        $perMovement = [];
+        $perJournal = [];
+        $recs = $by('reconciliations');
+        foreach ($recs as $k) {
+            $perMovement[(string)$target($k, 'movement')][] = $k;
+            $perJournal[$entries[$k]['workspaceId'] . '/' . $local[$k]['values']['posted_journal_id']][] = $k;
+        }
+        foreach ($recs as $k) {
+            $mv = $target($k, 'movement');
+            if ($mv === null || !isset($entries[$mv]) || !$ok($mv)) {
+                $reject[$k][] = 'movement_unqualified';
+                continue;
+            }
+            if (!$same($money($k, 'amount'), $money($mv, 'amount'))) $reject[$k][] = 'reconciliation_amount_conflict';
+            if (count($perMovement[$mv]) > 1) $reject[$k][] = 'duplicate_reconciliation';
+            if (count($perJournal[$entries[$k]['workspaceId'] . '/' . $local[$k]['values']['posted_journal_id']]) > 1) {
+                $reject[$k][] = 'duplicate_posted_journal';
+            }
+            $p = $target($k, 'payment');
+            if ($p !== null) {
+                if (!isset($entries[$p]) || !$ok($p)
+                    || $local[$p]['values']['posted_journal_id'] !== $local[$k]['values']['posted_journal_id']
+                    || $target($p, 'account') !== $target($mv, 'account')) {
+                    $reject[$k][] = 'payment_journal_conflict';
+                }
+            }
+        }
+        foreach ($reject as $k => $reasons) {
+            foreach ($reasons as $reason) $local[$k]['reasons'][] = $reason;
+            $local[$k]['values'] = [];
+        }
     }
 
     /** @param array<string,mixed> $spec */

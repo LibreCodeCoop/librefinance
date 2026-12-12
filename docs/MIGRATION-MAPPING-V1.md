@@ -658,6 +658,44 @@ required in canonical form (upper-case; the bill `status` lower-case).
 | tax_rules | `librefinance.neutral.tax_rule.v1` | `taxRules[]` | `code`, `label`, `country`, `tax_kind`, `rate_bps` 0-100000, `inclusive`, `valid_from`, `source_ref`; optional `region`, `valid_through` |
 | bills | `librefinance.neutral.bill.v1` | `bills[]` | `number`, `issue_on`, `due_on` (calendar dates), `status`, `country`; money `total`, `subtotal`, `tax`, `paid`; exactly one `supplier` reference to contacts; at least one and at most 20 lines |
 | bill_lines | `librefinance.neutral.bill_line.v1` | `bills[].lines[]` | `description`, `quantity` (positive decimal text, never rounded), `tax_evidence` none/rules; money `unit_price`, `discount`; one parent `bill` reference; `tax_rule` references (0-10) that must be present exactly when `tax_evidence` is `rules` |
+| movements | `librefinance.neutral.movement.v1` | `librefinance.transactions.v1` via `MovementImportService` | `origin_id` (must equal the record ID), `date`, `direction` in/out, `description`; money `amount` (positive); one `account` reference |
+| transfer_legs | `librefinance.neutral.transfer_leg.v1` | `librefinance.transfers.v1` via `TransferImportService` | `origin_id`, `date`, `direction`, `description`; money `amount` (positive); one `account` and one reciprocal `counterpart` reference; applied only as a fully paired out/in couple with equal date, amount and currency and different accounts |
+| payments | `librefinance.neutral.payment.v1` | posted-journal reference (no write) | `origin_id`, `date`, explicit `counteraccount` and explicit `posted_journal_id`; money `amount`; one `account` reference. Never inferred |
+| settlements | `librefinance.neutral.settlement.v1` | `InvoiceService::allocate` | `origin_id`, `date`; money `amount`; one `document` (bill) and one `payment` reference. The amount equals the payment, one settlement per payment (one claim per journal) and the sum per document never exceeds `total - paid` |
+| reconciliations | `librefinance.neutral.reconciliation.v1` | `BankingService::match` | `origin_id`, `date`, `posted_journal_id`, `evidence`; money `amount`; one `movement` reference and an optional `payment` reference that must carry the same journal and account; one reconciliation per movement and per journal |
+
+Financial effects are planned with `NeutralBundleImportService::effectsPlan` (read-only; returns
+the effects hash bound to manifest, workspace, mapping hash and space) and applied with
+`effectsApply` (explicit confirmation, same hash). Order: movements, paired transfers,
+settlements, reconciliations. Each settlement uses an operation key derived from its source
+identity, so a replay or a rerun after an interruption returns the existing allocation or
+match (`replayed`) and never repeats the effect; a missing destination (account, bill or
+bank entry) leaves the record unresolved. Qualified settlements are also reported as the
+independent `settlement_net` control. Records that are unqualified, unpaired, over-bound or
+unreferenced are returned as `layout_unqualified` diagnostics and `effects.unresolved`.
+
+Native routes: `POST /spaces/{spaceId}/neutral-import/effects-plan` (`imports.read`, read-only,
+returns `effectsHash`) and `POST /spaces/{spaceId}/neutral-import/effects-apply`
+(`imports.apply`, requires `confirmed: true`, the reviewed `mappingHash` and the plan's
+`effectsHash`; a changed bundle, mapping, workspace or destination answers 409
+`import_mapping_stale`, a bundle without effects answers 422 `no_financial_effects`). The
+Import view offers the plan and a separately confirmed apply. The whole apply runs in one outer
+database transaction, so any failure rolls back every effect and an interrupted run leaves
+nothing half applied. Inside it each effect keeps an idempotent claim (movements and transfers
+through their staging services, settlements through `InvoiceService::allocate` keyed by the
+source identity, reconciliations through `BankingService::match` with the idempotent replay
+path), so an exact replay or a rerun after an interruption never duplicates an effect.
+
+Expected bank closing balance: `FinanceApi::bankClosingBalance` sums the posted postings of
+bank-flagged accounts up to the inclusive cutoff day, in the functional currency only (mixed
+currencies or unknown scale make it unavailable, never zero). `MigrationControlTotalsService::controls`
+includes it by default (`includeBankClosing = true`, which is also what the
+`report-migration-control-totals` endpoint uses): a space with posted bank postings returns an
+additional `bank_closing_balance` control (or an `unverified_control` diagnostic when it cannot
+be verified), and a space without posted bank postings up to the cutoff returns the
+receivable/payable controls unchanged. Calling `controls(..., includeBankClosing: false)`
+returns the legacy receivable/payable-only shape. The `ControlTotalComparator` accepts the
+control, signed.
 
 Money roles are `{role, minor, currency, scale}` with exact decimal-string minor
 units, non-negative and at most 9,000,000,000,000 (signed only for account

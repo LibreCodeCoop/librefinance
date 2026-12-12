@@ -37,6 +37,8 @@ use OCP\IRequest;
  * @psalm-import-type LibreFinanceSourceBinding from ResponseDefinitions
  * @psalm-import-type LibreFinanceNeutralImportReview from ResponseDefinitions
  * @psalm-import-type LibreFinanceNeutralImportPlan from ResponseDefinitions
+ * @psalm-import-type LibreFinanceNeutralEffectsPlan from ResponseDefinitions
+ * @psalm-import-type LibreFinanceNeutralEffectsApplied from ResponseDefinitions
  */
 final class ImportController extends Controller {
     public function __construct(string $appName, IRequest $request,
@@ -383,6 +385,58 @@ final class ImportController extends Controller {
         return $this->respond(fn(): array => $this->neutral->apply($spaceId, $bundleJson,
             $sourceWorkspaceId, $batchIndex, $mappingHash, $planHash, $confirmed,
             $cutoff, $limit, $offset));
+    }
+
+    /**
+     * Read-only plan of the neutral financial effects: movements, transfer pairs, settlements and reconciliations (writes nothing)
+     *
+     * @param int $spaceId Destination workspace identifier
+     * @param string $bundleJson JSON object with the manifest text, the chunk texts by identifier and optional artifacts
+     * @param string $sourceWorkspaceId Explicitly selected source workspace (company) identifier: 1 to 64 characters from A-Z a-z 0-9 _ . : - and it must have a verified source binding
+     * @param string $mappingHash Mapping hash returned by the review (empty to skip the check)
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceNeutralEffectsPlan, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Effects plan with the effects hash and every unresolved record
+     * 401: Authentication required
+     * 403: Capability imports.read denied or module disabled
+     * 404: Workspace or module not found
+     * 409: The mapping changed since the review or the source binding conflicts
+     * 422: Invalid bundle or source workspace
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/neutral-import/effects-plan')]
+    public function effectsPlan(int $spaceId, string $bundleJson, string $sourceWorkspaceId,
+        string $mappingHash = ''): JSONResponse {
+        return $this->respond(fn(): array =>
+            $this->neutral->effectsPlan($spaceId, $bundleJson, $sourceWorkspaceId, $mappingHash));
+    }
+
+    /**
+     * Apply the confirmed neutral financial effects bound to the effects hash; an exact replay never repeats an effect
+     *
+     * @param int $spaceId Destination workspace identifier
+     * @param string $bundleJson JSON object with the manifest text, the chunk texts by identifier and optional artifacts
+     * @param string $sourceWorkspaceId Explicitly selected source workspace (company) identifier: 1 to 64 characters from A-Z a-z 0-9 _ . : - and it must have a verified source binding
+     * @param string $mappingHash Mapping hash returned by the review
+     * @param string $effectsHash Effects hash returned by the effects plan
+     * @param bool $confirmed Deliberate confirmation, must be true
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceNeutralEffectsApplied, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Per-effect counts, replays and unresolved records
+     * 401: Authentication required
+     * 403: Capability imports.apply denied or module disabled
+     * 404: Workspace or module not found
+     * 409: Stale plan, conflict or concurrent change
+     * 422: Missing confirmation, invalid bundle or plan binding
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/neutral-import/effects-apply')]
+    public function effectsApply(int $spaceId, string $bundleJson, string $sourceWorkspaceId,
+        string $mappingHash, string $effectsHash, bool $confirmed = false): JSONResponse {
+        return $this->respond(fn(): array => $this->neutral->effectsApply($spaceId, $bundleJson,
+            $sourceWorkspaceId, $mappingHash, $effectsHash, $confirmed));
     }
 
     private function respond(callable $work): JSONResponse {

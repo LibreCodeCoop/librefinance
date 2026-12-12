@@ -38,6 +38,9 @@ final class NeutralBundleImportService {
     private const BILL_STATUSES = ['open', 'partial', 'paid'];
     private const MAX_DIAGNOSTICS = 2000;
     private const SUPPORTED = ['accounts', 'contacts', 'categories', 'items', 'tax_rules', 'bills', 'bill_lines'];
+    /** Financial-effect layouts: applied only by effectsApply, never through the normalized batches. */
+    public const EFFECTS = ['movements', 'transfer_legs', 'settlements', 'payments', 'reconciliations'];
+    public const EFFECTS_FORMAT = 'librefinance.neutral-effects.v1';
     /** Dependency order of the normalized sections: tax rules always precede bills. */
     private const SECTIONS = ['accounts' => 0, 'contacts' => 1, 'categories' => 2, 'items' => 3,
         'taxRules' => 4, 'bills' => 5];
@@ -66,7 +69,45 @@ final class NeutralBundleImportService {
         private SourceInstanceBindingService $bindings,
         private ImportService $import,
         private BundleValidator $validator = new BundleValidator(),
+        private ?MovementImportService $movements = null,
+        private ?TransferImportService $transfers = null,
+        private ?object $invoices = null,
+        private ?object $banking = null,
+        private ?\OCP\IDBConnection $db = null,
     ) {}
+
+    private function db(): \OCP\IDBConnection {
+        return $this->db ??= \OCP\Server::get(\OCP\IDBConnection::class);
+    }
+
+    private function movements(): MovementImportService {
+        return $this->movements ??= \OCP\Server::get(MovementImportService::class);
+    }
+
+    private function transfers(): TransferImportService {
+        return $this->transfers ??= \OCP\Server::get(TransferImportService::class);
+    }
+
+    /** Native invoicing and banking modules stay optional: their absence is module_not_found. */
+    private function invoices(): \OCA\LibreFinance\Domain\Invoicing\InvoiceService {
+        if ($this->invoices === null) {
+            if (!class_exists(\OCA\LibreFinance\Domain\Invoicing\InvoiceService::class)) {
+                throw new DomainException('module_not_found');
+            }
+            $this->invoices = \OCP\Server::get(\OCA\LibreFinance\Domain\Invoicing\InvoiceService::class);
+        }
+        return $this->invoices;
+    }
+
+    private function banking(): \OCA\LibreFinance\Domain\Banking\BankingService {
+        if ($this->banking === null) {
+            if (!class_exists(\OCA\LibreFinance\Domain\Banking\BankingService::class)) {
+                throw new DomainException('module_not_found');
+            }
+            $this->banking = \OCP\Server::get(\OCA\LibreFinance\Domain\Banking\BankingService::class);
+        }
+        return $this->banking;
+    }
 
     /**
      * Read-only coverage review: validated bundle, verified source binding, every
@@ -263,6 +304,7 @@ final class NeutralBundleImportService {
 
         $rows = $this->mapRecords($byResource, $usable, $diag, $workspaceId);
         $batches = $this->batches($rows, $system, $workspaceId, $diag);
+        $effects = $this->mapEffects($report, $workspaceId, $coverage, $diag);
         usort($diag, static fn(array $a, array $b): int => strcmp(
             implode("\0", [$a['resource'], $a['recordId'] ?? '', $a['code'], $a['field'] ?? '', $a['detail'] ?? '']),
             implode("\0", [$b['resource'], $b['recordId'] ?? '', $b['code'], $b['field'] ?? '', $b['detail'] ?? ''])));
@@ -312,17 +354,303 @@ final class NeutralBundleImportService {
                     'minor' => (string)$sum];
             }
         }
-        $mappingHash = hash('sha256', self::encode(['librefinance.neutral-mapping.v1',
+        $hashed = ['librefinance.neutral-mapping.v1',
             $system, $instance, $workspaceId,
             array_map(static fn(array $b): string => $b['sha256'], $batches),
-            $coverage, $diag]));
+            $coverage, $diag];
+        if ($effects !== []) {
+            // Bundles without financial-effect records keep their previous mapping hash.
+            $hashed[] = $effects;
+        }
+        $mappingHash = hash('sha256', self::encode($hashed));
+        if ($effects !== []) {
+            $controls = array_merge($controls, $effects['controls']);
+        }
         return [
             'system' => $system, 'instanceId' => $instance, 'workspaceId' => $workspaceId,
             'manifestSha256' => hash('sha256', $manifestText),
             'bundleStatus' => (string)$report['status'],
             'coverage' => $coverage, 'records' => $totals, 'controls' => $controls,
             'diagnostics' => $diag, 'batches' => $batches, 'mappingHash' => $mappingHash,
+            'effects' => $effects,
         ];
+    }
+
+    /**
+     * Financial-effect layouts (movements, transfer legs, settlements, payments,
+     * reconciliations) qualified together with their documents. Every record that
+     * is unqualified, unpaired, unbounded or unreferenced is returned unresolved;
+     * nothing is inferred and only fully qualified records become effects.
+     *
+     * @param array<string,mixed> $report
+     * @param list<array<string,mixed>> $coverage
+     * @param list<array<string,mixed>> $diag
+     * @return array<string,mixed> Empty when the workspace delivers no effect record.
+     */
+    private function mapEffects(array $report, string $workspaceId, array $coverage, array &$diag): array {
+        $usable = [];
+        $states = [];
+        $incomplete = [];
+        foreach ($coverage as $row) {
+            $usable[$row['resource']] = in_array($row['state'], ['mapped', 'verified_empty'], true);
+            $scope = $workspaceId . '/' . $row['resource'];
+            $states[$scope] = (string)$row['status'];
+            if ($row['state'] === 'unavailable') {
+                $incomplete[$scope] = true;
+            }
+        }
+        $entries = [];
+        $any = false;
+        foreach ($report['verifiedRecords'] as $record) {
+            $resource = (string)$record['resource'];
+            if ($record['workspaceId'] !== $workspaceId || !($usable[$resource] ?? false)
+                || !(in_array($resource, self::SUPPORTED, true) || in_array($resource, self::EFFECTS, true))) {
+                continue;
+            }
+            $any = $any || in_array($resource, self::EFFECTS, true);
+            $entries[$workspaceId . '/' . $resource . '/' . $record['id']] = [
+                'workspaceId' => $workspaceId, 'resource' => $resource, 'id' => (string)$record['id'],
+                'version' => $record['version'], 'sha256' => $record['sha256'], 'state' => $record['state'],
+                'record' => ['id' => $record['id'], 'version' => $record['version'], 'kind' => $record['kind'],
+                    'state' => $record['state'], 'createdAt' => $record['createdAt'],
+                    'updatedAt' => $record['updatedAt'], 'money' => $record['money'],
+                    'references' => $record['references'], 'artifacts' => [], 'fields' => $record['fields']],
+            ];
+        }
+        if (!$any) {
+            return [];
+        }
+        $qualified = (new NeutralRecordLayoutValidator())->qualify($entries, $states, $incomplete);
+        $good = [];
+        $unresolved = [];
+        foreach ($qualified['items'] as $item) {
+            if (!in_array($item['resource'], self::EFFECTS, true)) {
+                continue;
+            }
+            if ($item['qualified']) {
+                $good[$item['resource']][(string)$item['id']] = $item['values'];
+                continue;
+            }
+            $unresolved[] = ['resource' => (string)$item['resource'], 'recordId' => (string)$item['id'],
+                'reasons' => $item['reasons']];
+            foreach ($item['reasons'] as $reason) {
+                $diag[] = self::diagnostic('layout_unqualified', (string)$item['resource'], (string)$item['id'],
+                    null, (string)$reason);
+            }
+        }
+        $ref = static function (array $v, string $role): ?string {
+            foreach ($v['references'] ?? [] as $r) {
+                if ($r['role'] === $role) {
+                    return (string)$r['id'];
+                }
+            }
+            return null;
+        };
+        $amount = static function (array $v): array {
+            foreach ($v['money'] as $m) {
+                if ($m['role'] === 'amount') {
+                    return $m;
+                }
+            }
+            throw new DomainException('invalid_import_bundle');
+        };
+        $out = ['format' => self::EFFECTS_FORMAT, 'movements' => [], 'transfers' => [], 'settlements' => [],
+            'reconciliations' => [], 'unresolved' => [], 'controls' => []];
+        foreach ($good['movements'] ?? [] as $id => $v) {
+            $m = $amount($v);
+            $out['movements'][] = ['sourceId' => (string)$id, 'accountSourceId' => (string)$ref($v, 'account'),
+                'type' => $v['direction'] === 'in' ? 'income' : 'expense', 'bookingDate' => $v['date'],
+                'amountMinor' => (int)$m['minor'], 'currency' => $m['currency'], 'description' => $v['description']];
+        }
+        foreach ($good['transfer_legs'] ?? [] as $id => $v) {
+            if ($v['direction'] !== 'out') {
+                continue;
+            }
+            $in = $good['transfer_legs'][(string)$ref($v, 'counterpart')] ?? null;
+            if ($in === null) {
+                continue;
+            }
+            $m = $amount($v);
+            $out['transfers'][] = ['sourceId' => (string)$id, 'fromAccountSourceId' => (string)$ref($v, 'account'),
+                'toAccountSourceId' => (string)$ref($in, 'account'), 'bookingDate' => $v['date'],
+                'amountMinor' => (int)$m['minor'], 'currency' => $m['currency'], 'description' => $v['description']];
+        }
+        $referenced = [];
+        $net = [];
+        foreach ($good['settlements'] ?? [] as $id => $v) {
+            $paymentId = (string)$ref($v, 'payment');
+            $p = $good['payments'][$paymentId] ?? null;
+            if ($p === null) {
+                continue;
+            }
+            $referenced[$paymentId] = true;
+            $m = $amount($v);
+            $out['settlements'][] = ['sourceId' => (string)$id, 'documentSourceId' => (string)$ref($v, 'document'),
+                'paymentSourceId' => $paymentId, 'accountSourceId' => (string)$ref($p, 'account'),
+                'journalId' => (int)$p['posted_journal_id'], 'counteraccount' => $p['counteraccount'],
+                'bookingDate' => $v['date'], 'amountMinor' => (int)$m['minor'], 'currency' => $m['currency'],
+                'scale' => (int)$m['scale']];
+            $k = $m['currency'] . "\0" . $m['scale'];
+            $net[$k] = ($net[$k] ?? 0) + (int)$m['minor'];
+        }
+        foreach ($good['reconciliations'] ?? [] as $id => $v) {
+            $m = $amount($v);
+            $paymentId = $ref($v, 'payment');
+            if ($paymentId !== null) {
+                $referenced[$paymentId] = true;
+            }
+            $out['reconciliations'][] = ['sourceId' => (string)$id, 'movementSourceId' => (string)$ref($v, 'movement'),
+                'journalId' => (int)$v['posted_journal_id'], 'evidence' => $v['evidence'],
+                'bookingDate' => $v['date'], 'amountMinor' => (int)$m['minor'], 'currency' => $m['currency']];
+        }
+        foreach (array_keys($good['payments'] ?? []) as $id) {
+            if (!isset($referenced[(string)$id])) {
+                $unresolved[] = ['resource' => 'payments', 'recordId' => (string)$id,
+                    'reasons' => ['payment_unreferenced']];
+                $diag[] = self::diagnostic('layout_unqualified', 'payments', (string)$id, null, 'payment_unreferenced');
+            }
+        }
+        foreach (['movements', 'transfers', 'settlements', 'reconciliations'] as $section) {
+            usort($out[$section], static fn(array $a, array $b): int => strcmp($a['sourceId'], $b['sourceId']));
+        }
+        usort($unresolved, static fn(array $a, array $b): int => strcmp(
+            $a['resource'] . "\0" . $a['recordId'], $b['resource'] . "\0" . $b['recordId']));
+        $out['unresolved'] = $unresolved;
+        ksort($net, SORT_STRING);
+        foreach ($net as $k => $sum) {
+            [$currency, $scale] = explode("\0", (string)$k, 2);
+            $out['controls'][] = ['control' => 'settlement_net', 'currency' => $currency, 'scale' => (int)$scale,
+                'minor' => (string)$sum];
+        }
+        return $out;
+    }
+
+    /**
+     * Read-only plan of the financial effects, bound to the manifest, workspace,
+     * mapping hash and space through the effects hash.
+     *
+     * @return array<string,mixed>
+     */
+    public function effectsPlan(int $spaceId, string $bundleJson, string $sourceWorkspaceId,
+        string $mappingHash = ''): array {
+        $this->finance->requireModuleCapability($spaceId, self::MODULE, 'imports.read');
+        $m = $this->mapping($spaceId, $bundleJson, $sourceWorkspaceId);
+        $this->assertMapping($m, $mappingHash, false);
+        $fx = $m['effects'];
+        return ['format' => self::EFFECTS_FORMAT, 'mappingHash' => $m['mappingHash'],
+            'effectsHash' => $this->effectsHash($spaceId, $m),
+            'effects' => $fx === [] ? null : array_diff_key($fx, ['format' => 1]), 'writes' => false];
+    }
+
+    /**
+     * Confirmed apply of the financial effects, in order: standalone movements, paired
+     * transfers, settlements (InvoiceService::allocate keyed by the origin identity) and
+     * reconciliations (BankingService::match). Every effect is its own atomic claim:
+     * an exact replay or a rerun after an interruption returns the existing result and
+     * never repeats a financial effect. A missing destination leaves the record unresolved.
+     *
+     * @return array<string,mixed>
+     */
+    public function effectsApply(int $spaceId, string $bundleJson, string $sourceWorkspaceId,
+        string $mappingHash, string $effectsHash, bool $confirmed): array {
+        $this->finance->requireModuleCapability($spaceId, self::MODULE, 'imports.apply');
+        if (!$confirmed) {
+            throw new DomainException('import_confirmation_required');
+        }
+        if (preg_match('/^[0-9a-f]{64}$/D', $effectsHash) !== 1) {
+            throw new DomainException('invalid_import_plan_binding');
+        }
+        $this->finance->requireModuleCapability($spaceId, self::MODULE, 'imports.read');
+        $m = $this->mapping($spaceId, $bundleJson, $sourceWorkspaceId);
+        $this->assertMapping($m, $mappingHash, true);
+        $fx = $m['effects'];
+        if ($fx === []) {
+            throw new DomainException('no_financial_effects');
+        }
+        if (!hash_equals($this->effectsHash($spaceId, $m), $effectsHash)) {
+            throw new DomainException('import_mapping_stale');
+        }
+        // One transaction for the whole run: any failure rolls back every effect, so an
+        // interrupted run leaves nothing half applied and the rerun repeats nothing. The
+        // per-effect claims below remain the idempotency guard for exact replays.
+        $this->db()->beginTransaction();
+        try {
+            $out = $this->runEffects($spaceId, $m, $fx, $effectsHash);
+            $this->db()->commit();
+            return $out;
+        } catch (\Throwable $e) {
+            $this->db()->rollBack();
+            throw $e;
+        }
+    }
+
+    /**
+     * @param array<string,mixed> $m
+     * @param array<string,mixed> $fx
+     * @return array<string,mixed>
+     */
+    private function runEffects(int $spaceId, array $m, array $fx, string $effectsHash): array {
+        $system = $m['system'];
+        $company = $m['workspaceId'];
+        $source = ['system' => $system, 'companyId' => $company];
+        $result = ['movements' => ['created' => 0, 'skipped' => 0], 'transfers' => ['created' => 0, 'skipped' => 0],
+            'settlements' => ['applied' => 0, 'replayed' => 0, 'unresolved' => []],
+            'reconciliations' => ['applied' => 0, 'replayed' => 0, 'unresolved' => []]];
+        foreach (array_chunk($fx['movements'], self::MAX_RECORDS) as $chunk) {
+            $json = self::encode(['format' => 'librefinance.transactions.v1', 'source' => $source,
+                'transactions' => $chunk]);
+            $hash = (string)$this->movements()->preview($spaceId, $json)['previewHash'];
+            $r = $this->movements()->apply($spaceId, $json, $hash, true);
+            $result['movements']['created'] += (int)$r['created'];
+            $result['movements']['skipped'] += (int)$r['skipped'];
+        }
+        foreach (array_chunk($fx['transfers'], self::MAX_RECORDS) as $chunk) {
+            $json = self::encode(['format' => 'librefinance.transfers.v1', 'source' => $source,
+                'transfers' => $chunk]);
+            $hash = (string)$this->transfers()->preview($spaceId, $json)['previewHash'];
+            $r = $this->transfers()->apply($spaceId, $json, $hash, true);
+            $result['transfers']['created'] += (int)$r['created'];
+            $result['transfers']['skipped'] += (int)$r['skipped'];
+        }
+        $accounts = $this->movements()->targets($spaceId, $system, $company, 'account', array_merge(
+            array_column($fx['settlements'], 'accountSourceId')));
+        $bills = $this->movements()->targets($spaceId, $system, $company, 'bill',
+            array_column($fx['settlements'], 'documentSourceId'));
+        foreach ($fx['settlements'] as $s) {
+            $invoiceId = $bills[$s['documentSourceId']] ?? null;
+            $accountId = $accounts[$s['accountSourceId']] ?? null;
+            if ($invoiceId === null || $accountId === null) {
+                $result['settlements']['unresolved'][] = ['sourceId' => $s['sourceId'], 'reason' => 'target_missing'];
+                continue;
+            }
+            // The operation key IS the explicit origin identity of the settlement: an exact
+            // retry returns the original allocation, a different payload is a conflict.
+            $key = 'neutral:' . substr(hash('sha256', self::encode(['settlement', $system, $m['instanceId'],
+                $company, $s['sourceId']])), 0, 40);
+            $r = $this->invoices()->allocate($spaceId, $invoiceId, $accountId, (int)$s['journalId'],
+                (int)$s['amountMinor'], $key);
+            $result['settlements'][$r['replayed'] ? 'replayed' : 'applied']++;
+        }
+        $txs = $this->movements()->targets($spaceId, $system, $company, 'transaction',
+            array_column($fx['reconciliations'], 'movementSourceId'));
+        foreach ($fx['reconciliations'] as $rec) {
+            $txId = $txs[$rec['movementSourceId']] ?? null;
+            if ($txId === null) {
+                $result['reconciliations']['unresolved'][] = ['sourceId' => $rec['sourceId'], 'reason' => 'target_missing'];
+                continue;
+            }
+            $r = $this->banking()->match($spaceId, $txId, (int)$rec['journalId'], true);
+            $result['reconciliations'][($r['replayed'] ?? false) ? 'replayed' : 'applied']++;
+        }
+        return ['format' => self::EFFECTS_FORMAT, 'mappingHash' => $m['mappingHash'], 'effectsHash' => $effectsHash,
+            'result' => $result, 'unresolved' => $fx['unresolved']];
+    }
+
+    /** @param array<string,mixed> $m */
+    private function effectsHash(int $spaceId, array $m): string {
+        return hash('sha256', self::encode(['librefinance.neutral-effects-binding.v1',
+            $m['manifestSha256'], $spaceId, $m['system'], $m['instanceId'], $m['workspaceId'],
+            $m['mappingHash'], $m['effects']]));
     }
 
     /**
@@ -476,7 +804,7 @@ final class NeutralBundleImportService {
             } elseif (!in_array($status, ['complete', 'empty'], true)) {
                 $state = 'unavailable';
                 $reason = $status;
-            } elseif (!in_array($resource, self::SUPPORTED, true)) {
+            } elseif (!in_array($resource, self::SUPPORTED, true) && !in_array($resource, self::EFFECTS, true)) {
                 $state = 'unsupported';
                 $reason = 'no_destination_mapper';
             } else {

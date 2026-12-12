@@ -409,6 +409,16 @@ nunca é interpretado. O espaço de destino é o `{spaceId}` da rota.
   mapeamento, espaço de origem ou destino alterado resulta em 409
   `import_mapping_stale` sem escrita. Não há empresa de destino: o destino é o
   espaço da rota.
+- `POST /spaces/{spaceId}/neutral-import/effects-plan` (`imports.read`): plano
+  somente leitura dos efeitos financeiros (movimentos, transferências pareadas,
+  baixas e conciliações) com `effectsHash`; registros não qualificados voltam em
+  `effects.unresolved`. Não grava nada.
+- `POST /spaces/{spaceId}/neutral-import/effects-apply` (`imports.apply`): exige
+  `confirmed`, `mappingHash` e `effectsHash`. Cada efeito é aplicado em uma
+  reivindicação atômica; repetir a chamada, ou retomar após interrupção, devolve
+  `replayed` e nunca duplica o efeito. Pacote ou mapeamento alterado resulta em
+  409 `import_mapping_stale`; pacote sem efeitos resulta em 422
+  `no_financial_effects`.
 
 Os lotes têm no máximo 100 registros e 128 KiB, em ordem de dependência
 (contas, contatos, categorias com pais primeiro, itens, regras de imposto

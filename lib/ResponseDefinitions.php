@@ -1052,6 +1052,40 @@ namespace OCA\LibreFinance;
  *     plan: LibreFinanceImportMappingPlan,
  * }
  *
+ * @psalm-type LibreFinanceNeutralEffectUnresolved = array{
+ *     resource: string,
+ *     recordId: string,
+ *     reasons: list<string>,
+ * }
+ *
+ * @psalm-type LibreFinanceNeutralEffectsPlan = array{
+ *     format: string,
+ *     mappingHash: string,
+ *     effectsHash: string,
+ *     effects: ?array{
+ *         movements: list<array{sourceId: string, accountSourceId: string, type: string, bookingDate: string, amountMinor: int, currency: string, description: string}>,
+ *         transfers: list<array{sourceId: string, fromAccountSourceId: string, toAccountSourceId: string, bookingDate: string, amountMinor: int, currency: string, description: string}>,
+ *         settlements: list<array{sourceId: string, documentSourceId: string, paymentSourceId: string, accountSourceId: string, journalId: int, counteraccount: string, bookingDate: string, amountMinor: int, currency: string, scale: int}>,
+ *         reconciliations: list<array{sourceId: string, movementSourceId: string, journalId: int, evidence: string, bookingDate: string, amountMinor: int, currency: string}>,
+ *         unresolved: list<LibreFinanceNeutralEffectUnresolved>,
+ *         controls: list<array{control: string, currency: string, scale: int, minor: string}>,
+ *     },
+ *     writes: bool,
+ * }
+ *
+ * @psalm-type LibreFinanceNeutralEffectsApplied = array{
+ *     format: string,
+ *     mappingHash: string,
+ *     effectsHash: string,
+ *     result: array{
+ *         movements: array{created: int, skipped: int},
+ *         transfers: array{created: int, skipped: int},
+ *         settlements: array{applied: int, replayed: int, unresolved: list<array{sourceId: string, reason: string}>},
+ *         reconciliations: array{applied: int, replayed: int, unresolved: list<array{sourceId: string, reason: string}>},
+ *     },
+ *     unresolved: list<LibreFinanceNeutralEffectUnresolved>,
+ * }
+ *
  * @psalm-type LibreFinanceInventoryResource = array{
  *     resource: string,
  *     sourceCount: int,

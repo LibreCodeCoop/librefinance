@@ -816,6 +816,65 @@ class FinanceApi {
         $this->requireModuleCapability($spaceId, 'librefinance_obligations', 'obligations.read');
     }
 
+    /**
+     * Independent, ledger-backed expected bank closing balance at an inclusive
+     * effective date: the signed (debit-positive) sum of the postings of every
+     * bank-flagged account in posted journals only. It is read from the ledger,
+     * never from statement rows or imported balances. Mixed currencies, a value
+     * that is not an exact integer or an unknown scale make it unavailable
+     * (null), never zero. Nothing is converted, inferred or written.
+     *
+     * @return array{currency:string,precision:?int,minor:?string,reason:?string,postings:int}
+     */
+    public function bankClosingBalance(int $spaceId, string $effectiveOn): array {
+        $this->requireMigrationControlRead($spaceId);
+        if (preg_match('/\A(?!0000)[0-9]{4}-[0-9]{2}-[0-9]{2}\z/', $effectiveOn) !== 1) {
+            throw new DomainException('invalid_date');
+        }
+        $scope = $this->ledgerControlScope($spaceId, 'librefinance_reports');
+        $currency = $scope['currency'];
+        $q = $this->db->getQueryBuilder();
+        $q->selectAlias($q->createFunction('SUM(p.amount_minor)'), 'total_minor')
+            ->selectAlias($q->createFunction('COUNT(p.id)'), 'row_count')
+            ->selectAlias($q->createFunction('MIN(p.currency)'), 'min_currency')
+            ->selectAlias($q->createFunction('MAX(p.currency)'), 'max_currency')
+            ->from('lf_postings', 'p')
+            ->innerJoin('p', 'lf_journals', 'j', 'j.id = p.journal_id AND j.space_id = p.space_id')
+            ->innerJoin('p', 'lf_accounts', 'a', 'a.id = p.account_id AND a.space_id = p.space_id')
+            ->where($q->expr()->eq('p.space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('a.is_bank', $q->createNamedParameter(true, IQueryBuilder::PARAM_BOOL)))
+            ->andWhere($q->expr()->eq('j.status', $q->createNamedParameter('posted')))
+            ->andWhere($q->expr()->lte('j.effective_on', $q->createNamedParameter($effectiveOn)));
+        $row = $q->executeQuery()->fetchAssociative();
+        $result = ['currency' => $currency, 'precision' => $scope['currencyPrecision'],
+            'minor' => null, 'reason' => null,
+            'postings' => $row === false ? 0 : (int)$row['row_count']];
+        if ($result['postings'] === 0) {
+            // No posted bank postings at the cutoff: no ledger evidence, so no control (never a guessed zero).
+            $result['minor'] = '0';
+            return $result;
+        }
+        if ($scope['currencyPrecision'] === null) {
+            $result['reason'] = 'unknown_currency_precision';
+            return $result;
+        }
+        if ($row === false || (int)$row['row_count'] === 0) {
+            $result['minor'] = '0';
+            return $result;
+        }
+        if ($row['min_currency'] !== $currency || $row['max_currency'] !== $currency) {
+            $result['reason'] = 'ledger_currency_mismatch';
+            return $result;
+        }
+        $total = is_int($row['total_minor']) ? (string)$row['total_minor'] : $row['total_minor'];
+        if (!is_string($total) || preg_match('/^(?:0|-?[1-9][0-9]{0,37})$/D', $total) !== 1) {
+            $result['reason'] = 'unavailable';
+            return $result;
+        }
+        $result['minor'] = $total;
+        return $result;
+    }
+
     /** Returns net revenue and expenses for a period. Amounts use integer minor units. */
     public function profitLoss(int $spaceId, string $moduleId, string $from, string $through): array {
         $this->requireModuleCapability($spaceId, $moduleId, 'reports.read');

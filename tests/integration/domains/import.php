@@ -4024,6 +4024,378 @@ if ($nbJournalsAfter !== $nbJournalsBefore) {
     throw new \RuntimeException('The neutral import posted journal entries.');
 }
 
+// Neutral financial effects (#401): typed plan and confirmed, hash-bound apply routes. A bundle
+// without effect layouts has nothing to plan or apply; the guards below never write.
+$nfBinding = $nbRequest($nbA, ['mappingHash' => $nbReview['mappingHash']]);
+$nfPlan = $t->checkModule('the effects plan of a bundle without effect records is empty and writes nothing', $a, $app,
+    'POST', $nbBase . '/neutral-import/effects-plan', $nfBinding, 200,
+    static fn(array $v): bool => $v['writes'] === false && $v['effects'] === null
+        && $v['mappingHash'] === $nbReview['mappingHash'] && preg_match('/^[0-9a-f]{64}$/D', $v['effectsHash']) === 1);
+$nfApply = $nfBinding + ['effectsHash' => $nfPlan['effectsHash']];
+$t->checkModule('effects apply without confirmation is refused', $a, $app, 'POST',
+    $nbBase . '/neutral-import/effects-apply', $nfApply, 422);
+$t->checkModule('effects apply with a malformed effects hash is refused', $a, $app, 'POST',
+    $nbBase . '/neutral-import/effects-apply', ['effectsHash' => 'not-a-hash', 'confirmed' => true] + $nfApply, 422);
+$t->checkModule('effects apply with nothing to apply is refused, never an empty success', $a, $app, 'POST',
+    $nbBase . '/neutral-import/effects-apply', ['confirmed' => true] + $nfApply, 422);
+$t->checkModule('a stale mapping hash is refused by the effects plan', $a, $app, 'POST',
+    $nbBase . '/neutral-import/effects-plan', ['mappingHash' => str_repeat('0', 64)] + $nfBinding, 409);
+$t->checkModule('a source workspace of another binding is refused by the effects plan', $a, $app, 'POST',
+    '/spaces/' . (int)$nbOther['id'] . '/neutral-import/effects-plan', $nfBinding, 422);
+$t->check('viewer B added for the effects routes', $a, 'POST', $nbBase . '/members',
+    ['uid' => $b, 'role' => 'viewer'], 200);
+$t->checkModule('a viewer cannot apply neutral financial effects', $b, $app, 'POST',
+    $nbBase . '/neutral-import/effects-apply', ['confirmed' => true] + $nfApply, 403);
+$t->check('viewer B removed after the effects routes', $a, 'DELETE', $nbBase . '/members/' . $b, null, 200);
+$t->checkModule('an outside user cannot plan effects in a foreign workspace', $b, $app, 'POST',
+    $nbBase . '/neutral-import/effects-plan', $nfBinding, 404);
+$nfJournalsAfter = $t->check('journals after the effects guards', $a, 'GET', $nbBase . '/journals', null, 200);
+if ($nfJournalsAfter !== $nbJournalsBefore) {
+    throw new \RuntimeException('The neutral effects guards posted journal entries.');
+}
+
+// Neutral financial effects applied end to end (#401): standalone movement and transfer pair resolve
+// their accounts through the verified origin mappings, apply in one transaction, are idempotent on
+// replay and are refused once the confirmed plan is stale. Amounts are hand-set (7000 and 1500).
+// Settlements and reconciliations need a posted journal and stay covered by the unit and banking and
+// invoicing suites; a payment without journal evidence remains unresolved, never inferred.
+$neSpace = $t->check('create workspace for the neutral effects apply', $a, 'POST', '/spaces',
+    ['name' => 'Synthetic neutral effects', 'kind' => 'organization', 'currency' => 'BRL'], 201);
+$neBase = '/spaces/' . (int)$neSpace['id'];
+$neWs = 'ne-' . $tag;
+$neRec = static fn(string $id, string $kind, string $layout, array $fields, array $money, array $refs): array => [
+    'id' => $id, 'version' => 'v1', 'kind' => $kind, 'state' => 'active', 'createdAt' => null,
+    'updatedAt' => null, 'money' => $money, 'references' => $refs, 'artifacts' => [],
+    'fields' => ['layout' => $layout] + $fields];
+$neBrl = static fn(string $role, string $minor): array => ['role' => $role, 'minor' => $minor,
+    'currency' => 'BRL', 'scale' => 2];
+$neRef = static fn(string $resource, string $id, string $role): array => ['workspaceId' => $neWs,
+    'resource' => $resource, 'id' => $id, 'role' => $role, 'type' => 'reference'];
+$neAccount = static fn(string $id, string $code) => $neRec($id, 'master_data', 'librefinance.neutral.account.v1',
+    ['code' => $code, 'name' => 'Synthetic ' . $id, 'account_kind' => 'bank', 'enabled' => true,
+        'balance_as_of' => '2026-01-31'], [$neBrl('opening_balance', '0'), $neBrl('current_balance', '0')], []);
+$neLeg = static fn(string $id, string $acc, string $other, string $dir) => $neRec($id, 'bank_evidence',
+    'librefinance.neutral.transfer_leg.v1', ['origin_id' => $id, 'date' => '2026-01-10', 'direction' => $dir,
+        'description' => 'Synthetic transfer'], [$neBrl('amount', '1500')],
+    [$neRef('accounts', $acc, 'account'), $neRef('transfer_legs', $other, 'counterpart')]);
+$neGroups = [
+    'accounts' => [$neAccount('cash', 'CX'), $neAccount('bank2', 'B2')],
+    'movements' => [$neRec('mv1', 'bank_evidence', 'librefinance.neutral.movement.v1', ['origin_id' => 'mv1',
+        'date' => '2026-01-12', 'direction' => 'out', 'description' => 'Synthetic payment'],
+        [$neBrl('amount', '7000')], [$neRef('accounts', 'cash', 'account')])],
+    'transfer_legs' => [$neLeg('tl-out', 'cash', 'tl-in', 'out'), $neLeg('tl-in', 'bank2', 'tl-out', 'in')],
+];
+$neResources = [];
+$neDescriptors = [];
+$neTexts = [];
+foreach ($neGroups as $resource => $records) {
+    $neResources[] = ['resource' => $resource, 'status' => 'complete', 'count' => count($records)];
+    $id = 'ne-c' . (count($neDescriptors) + 1);
+    $text = $hrEncode(['format' => 'librefinance.interchange.chunk.v1', 'id' => $id, 'workspaceId' => $neWs,
+        'resource' => $resource, 'records' => $records]);
+    $neTexts[$id] = $text;
+    $neDescriptors[] = ['id' => $id, 'workspaceId' => $neWs, 'resource' => $resource,
+        'count' => count($records), 'bytes' => strlen($text), 'sha256' => hash('sha256', $text)];
+}
+$neManifest = $hrEncode(['format' => 'librefinance.interchange.v1',
+    'source' => ['system' => 'generic', 'instanceId' => 'ne-inst', 'version' => '1'],
+    'snapshotId' => 'ne-snap', 'cutoff' => '2026-01-31T00:00:00Z',
+    'workspaces' => [['id' => $neWs, 'resources' => $neResources]],
+    'chunks' => $neDescriptors, 'artifacts' => []]);
+$neBundleJson = $hrEncode(['manifest' => $neManifest, 'chunks' => $neTexts]);
+$neReq = ['bundleJson' => $neBundleJson, 'sourceWorkspaceId' => $neWs];
+$t->checkModule('the effects source instance is bound explicitly', $a, $app, 'POST', $neBase . '/source-bindings',
+    $neReq + ['sourceCompanyId' => $neWs, 'evidenceDigest' => hash('sha256', $neManifest),
+        'expectedRevision' => 0], 200);
+$neReview = $t->checkModule('the effects bundle review lists the catalog batch', $a, $app, 'POST',
+    $neBase . '/neutral-import/review', $neReq, 200,
+    static fn(array $v): bool => $v['writes'] === false && count($v['batches']) >= 1);
+$neBind = $neReq + ['mappingHash' => $neReview['mappingHash']];
+$nePlan0 = $t->checkModule('the account batch is ready', $a, $app, 'POST', $neBase . '/neutral-import/plan',
+    $neBind + ['batchIndex' => 0], 200, static fn(array $v): bool => $v['plan']['ready'] === true);
+$t->checkModule('the accounts the effects refer to are applied first', $a, $app, 'POST',
+    $neBase . '/neutral-import/apply', $neBind + ['batchIndex' => 0, 'planHash' => $nePlan0['plan']['planHash'],
+        'confirmed' => true, 'limit' => 100], 200, static fn(array $v): bool => $v['complete'] === true);
+$neFxPlan = $t->checkModule('the effects plan lists one movement and one transfer and writes nothing', $a, $app,
+    'POST', $neBase . '/neutral-import/effects-plan', $neBind, 200,
+    static fn(array $v): bool => $v['writes'] === false && $v['effects'] !== null
+        && count($v['effects']['movements']) === 1 && count($v['effects']['transfers']) === 1
+        && $v['effects']['movements'][0]['amountMinor'] === 7000
+        && $v['effects']['transfers'][0]['amountMinor'] === 1500);
+$neJournalsBefore = $t->check('journals before the effects apply', $a, 'GET', $neBase . '/journals', null, 200);
+$neApply = $neBind + ['effectsHash' => $neFxPlan['effectsHash'], 'confirmed' => true];
+$t->checkModule('a stale effects hash is refused and writes nothing', $a, $app, 'POST',
+    $neBase . '/neutral-import/effects-apply',
+    ['effectsHash' => ($neFxPlan['effectsHash'][0] === '0' ? '1' : '0') . substr($neFxPlan['effectsHash'], 1)] + $neApply,
+    409);
+$t->checkModule('the confirmed effects apply creates the movement and the transfer once', $a, $app, 'POST',
+    $neBase . '/neutral-import/effects-apply', $neApply, 200,
+    static fn(array $v): bool => $v['result']['movements']['created'] === 1
+        && $v['result']['transfers']['created'] === 1
+        && $v['result']['settlements']['applied'] === 0 && $v['result']['reconciliations']['applied'] === 0);
+$t->checkModule('an exact replay of the effects apply creates nothing', $a, $app, 'POST',
+    $neBase . '/neutral-import/effects-apply', $neApply, 200,
+    static fn(array $v): bool => $v['result']['movements']['created'] === 0
+        && $v['result']['movements']['skipped'] === 1 && $v['result']['transfers']['created'] === 0
+        && $v['result']['transfers']['skipped'] === 1);
+$neJournalsAfter = $t->check('journals after the effects apply', $a, 'GET', $neBase . '/journals', null, 200);
+if ($neJournalsAfter !== $neJournalsBefore) {
+    throw new \RuntimeException('Staging neutral movements and transfers posted journal entries.');
+}
+
+// Late failure rolls back every earlier effect of the run (#401). The first bundle carries a valid
+// movement and transfer pair plus a reconciliation whose posted journal does not exist: the
+// reconciliation fails last, so the movement and the transfer created before it must disappear with
+// it. A later run of the corrected bundle must then create each of them exactly once.
+$nfSpace = $t->check('create workspace for the effects rollback', $a, 'POST', '/spaces',
+    ['name' => 'Synthetic neutral rollback', 'kind' => 'organization', 'currency' => 'BRL'], 201);
+$nfBase = '/spaces/' . (int)$nfSpace['id'];
+$nfWs = 'nf-' . $tag;
+$nfRef = static fn(string $resource, string $id, string $role): array => ['workspaceId' => $nfWs,
+    'resource' => $resource, 'id' => $id, 'role' => $role, 'type' => 'reference'];
+$nfLeg = static fn(string $id, string $acc, string $other, string $dir) => $neRec($id, 'bank_evidence',
+    'librefinance.neutral.transfer_leg.v1', ['origin_id' => $id, 'date' => '2026-01-10', 'direction' => $dir,
+        'description' => 'Synthetic transfer'], [$neBrl('amount', '1500')],
+    [$nfRef('accounts', $acc, 'account'), $nfRef('transfer_legs', $other, 'counterpart')]);
+$nfGood = [
+    'accounts' => [$neAccount('cash', 'CX'), $neAccount('bank2', 'B2')],
+    'movements' => [$neRec('mv1', 'bank_evidence', 'librefinance.neutral.movement.v1', ['origin_id' => 'mv1',
+        'date' => '2026-01-12', 'direction' => 'out', 'description' => 'Synthetic payment'],
+        [$neBrl('amount', '7000')], [$nfRef('accounts', 'cash', 'account')])],
+    'transfer_legs' => [$nfLeg('tl-out', 'cash', 'tl-in', 'out'), $nfLeg('tl-in', 'bank2', 'tl-out', 'in')],
+];
+$nfBad = $nfGood + ['reconciliations' => [$neRec('r1', 'bank_evidence', 'librefinance.neutral.reconciliation.v1',
+    ['origin_id' => 'r1', 'date' => '2026-01-12', 'posted_journal_id' => 2000000000,
+        'evidence' => 'Synthetic statement line'], [$neBrl('amount', '7000')],
+    [$nfRef('movements', 'mv1', 'movement')])]];
+$nfBundle = static function (array $groups) use ($hrEncode, $nfWs): array {
+    $resources = [];
+    $descriptors = [];
+    $texts = [];
+    foreach ($groups as $resource => $records) {
+        $resources[] = ['resource' => $resource, 'status' => 'complete', 'count' => count($records)];
+        $id = 'nf-c' . (count($descriptors) + 1);
+        $text = $hrEncode(['format' => 'librefinance.interchange.chunk.v1', 'id' => $id,
+            'workspaceId' => $nfWs, 'resource' => $resource, 'records' => $records]);
+        $texts[$id] = $text;
+        $descriptors[] = ['id' => $id, 'workspaceId' => $nfWs, 'resource' => $resource,
+            'count' => count($records), 'bytes' => strlen($text), 'sha256' => hash('sha256', $text)];
+    }
+    $manifest = $hrEncode(['format' => 'librefinance.interchange.v1',
+        'source' => ['system' => 'generic', 'instanceId' => 'nf-inst', 'version' => '1'],
+        'snapshotId' => 'nf-snap', 'cutoff' => '2026-01-31T00:00:00Z',
+        'workspaces' => [['id' => $nfWs, 'resources' => $resources]],
+        'chunks' => $descriptors, 'artifacts' => []]);
+    return ['manifest' => $manifest, 'req' => ['bundleJson' => $hrEncode(['manifest' => $manifest,
+        'chunks' => $texts]), 'sourceWorkspaceId' => $nfWs]];
+};
+$nfB = $nfBundle($nfBad);
+$nfG = $nfBundle($nfGood);
+$t->checkModule('the rollback source instance is bound explicitly', $a, $app, 'POST', $nfBase . '/source-bindings',
+    $nfB['req'] + ['sourceCompanyId' => $nfWs, 'evidenceDigest' => hash('sha256', $nfB['manifest']),
+        'expectedRevision' => 0], 200);
+$nfBadReview = $t->checkModule('the failing bundle reviews cleanly', $a, $app, 'POST',
+    $nfBase . '/neutral-import/review', $nfB['req'], 200, static fn(array $v): bool => $v['writes'] === false);
+$nfBadBind = $nfB['req'] + ['mappingHash' => $nfBadReview['mappingHash']];
+$nfPlan0 = $t->checkModule('the rollback account batch is ready', $a, $app, 'POST',
+    $nfBase . '/neutral-import/plan', $nfBadBind + ['batchIndex' => 0], 200,
+    static fn(array $v): bool => $v['plan']['ready'] === true);
+$t->checkModule('the rollback accounts are applied first', $a, $app, 'POST', $nfBase . '/neutral-import/apply',
+    $nfBadBind + ['batchIndex' => 0, 'planHash' => $nfPlan0['plan']['planHash'], 'confirmed' => true,
+        'limit' => 100], 200, static fn(array $v): bool => $v['complete'] === true);
+$nfBadPlan = $t->checkModule('the failing bundle plans one reconciliation', $a, $app, 'POST',
+    $nfBase . '/neutral-import/effects-plan', $nfBadBind, 200,
+    static fn(array $v): bool => count($v['effects']['reconciliations']) === 1
+        && count($v['effects']['movements']) === 1);
+$nfJournalsBefore = $t->check('journals before the failing run', $a, 'GET', $nfBase . '/journals', null, 200);
+$t->checkModule('the run fails late on the missing posted journal and is refused', $a, $app, 'POST',
+    $nfBase . '/neutral-import/effects-apply', $nfBadBind + ['effectsHash' => $nfBadPlan['effectsHash'],
+        'confirmed' => true], 422);
+$nfGoodReview = $t->checkModule('the corrected bundle reviews cleanly', $a, $app, 'POST',
+    $nfBase . '/neutral-import/review', $nfG['req'], 200, static fn(array $v): bool => $v['writes'] === false);
+$nfGoodBind = $nfG['req'] + ['mappingHash' => $nfGoodReview['mappingHash']];
+$nfGoodPlan = $t->checkModule('the corrected bundle plans no reconciliation', $a, $app, 'POST',
+    $nfBase . '/neutral-import/effects-plan', $nfGoodBind, 200,
+    static fn(array $v): bool => count($v['effects']['movements']) === 1 && count($v['effects']['transfers']) === 1
+        && !isset($v['effects']['reconciliations'][0]));
+$t->checkModule('the confirmation of the failing bundle is stale for the corrected bundle', $a, $app, 'POST',
+    $nfBase . '/neutral-import/effects-apply', $nfGoodBind + ['effectsHash' => $nfBadPlan['effectsHash'],
+        'confirmed' => true], 409);
+$t->checkModule('the retry creates the rolled back movement and transfer exactly once', $a, $app, 'POST',
+    $nfBase . '/neutral-import/effects-apply', $nfGoodBind + ['effectsHash' => $nfGoodPlan['effectsHash'],
+        'confirmed' => true], 200,
+    static fn(array $v): bool => $v['result']['movements']['created'] === 1
+        && $v['result']['movements']['skipped'] === 0 && $v['result']['transfers']['created'] === 1
+        && $v['result']['transfers']['skipped'] === 0);
+$t->checkModule('a second retry repeats nothing', $a, $app, 'POST', $nfBase . '/neutral-import/effects-apply',
+    $nfGoodBind + ['effectsHash' => $nfGoodPlan['effectsHash'], 'confirmed' => true], 200,
+    static fn(array $v): bool => $v['result']['movements']['created'] === 0
+        && $v['result']['movements']['skipped'] === 1 && $v['result']['transfers']['created'] === 0
+        && $v['result']['transfers']['skipped'] === 1);
+if ($t->check('journals after the failed run and its retries', $a, 'GET', $nfBase . '/journals', null, 200)
+    !== $nfJournalsBefore) {
+    throw new \RuntimeException('The failed run or its retries posted journal entries.');
+}
+
+// Applied settlement and bank reconciliation against one real posted journal (#401). The bill is
+// imported first, then a real journal credits the imported bank account by 7000, then the effects
+// settle the bill (InvoiceService::allocate) and reconcile the imported movement (BankingService::match).
+// Expected values are hand-set: bill 7000, journal credit -7000, one allocation, one matched row.
+$nsSpace = $t->check('create workspace for the settlement and reconciliation apply', $a, 'POST', '/spaces',
+    ['name' => 'Synthetic neutral settlement', 'kind' => 'organization', 'currency' => 'BRL'], 201);
+$nsBase = '/spaces/' . (int)$nsSpace['id'];
+$nsWs = 'ns-' . $tag;
+$nsRef = static fn(string $resource, string $id, string $role, string $type = 'reference'): array => [
+    'workspaceId' => $nsWs, 'resource' => $resource, 'id' => $id, 'role' => $role, 'type' => $type];
+$nsBase1 = [
+    'accounts' => [$neAccount('cash', 'CX')],
+    'contacts' => [$neRec('vendor-1', 'master_data', 'librefinance.neutral.contact.v1',
+        ['name' => 'Synthetic settlement vendor', 'contact_kind' => 'vendor'], [], [])],
+    'bills' => [$neRec('b1', 'commercial_document', 'librefinance.neutral.bill.v1',
+        ['number' => 'NS-' . strtoupper(substr(md5($nsWs), 0, 6)), 'issue_on' => '2026-01-05',
+            'due_on' => '2026-02-05', 'status' => 'open', 'country' => 'BR'],
+        [$neBrl('total', '7000'), $neBrl('subtotal', '7000'), $neBrl('tax', '0'), $neBrl('paid', '0')],
+        [$nsRef('contacts', 'vendor-1', 'supplier')])],
+    'bill_lines' => [$neRec('l1', 'commercial_document', 'librefinance.neutral.bill_line.v1',
+        ['description' => 'Synthetic settled line', 'quantity' => '1', 'tax_evidence' => 'none'],
+        [$neBrl('unit_price', '7000'), $neBrl('discount', '0')], [$nsRef('bills', 'b1', 'bill', 'parent')])],
+];
+$nsBundle = static function (array $groups) use ($hrEncode, $nsWs): array {
+    $resources = [];
+    $descriptors = [];
+    $texts = [];
+    foreach ($groups as $resource => $records) {
+        $resources[] = ['resource' => $resource, 'status' => 'complete', 'count' => count($records)];
+        $id = 'ns-c' . (count($descriptors) + 1);
+        $text = $hrEncode(['format' => 'librefinance.interchange.chunk.v1', 'id' => $id,
+            'workspaceId' => $nsWs, 'resource' => $resource, 'records' => $records]);
+        $texts[$id] = $text;
+        $descriptors[] = ['id' => $id, 'workspaceId' => $nsWs, 'resource' => $resource,
+            'count' => count($records), 'bytes' => strlen($text), 'sha256' => hash('sha256', $text)];
+    }
+    $manifest = $hrEncode(['format' => 'librefinance.interchange.v1',
+        'source' => ['system' => 'generic', 'instanceId' => 'ns-inst', 'version' => '1'],
+        'snapshotId' => 'ns-snap', 'cutoff' => '2026-01-31T00:00:00Z',
+        'workspaces' => [['id' => $nsWs, 'resources' => $resources]],
+        'chunks' => $descriptors, 'artifacts' => []]);
+    return ['manifest' => $manifest, 'req' => ['bundleJson' => $hrEncode(['manifest' => $manifest,
+        'chunks' => $texts]), 'sourceWorkspaceId' => $nsWs]];
+};
+$ns1 = $nsBundle($nsBase1);
+$t->checkModule('the settlement source instance is bound explicitly', $a, $app, 'POST',
+    $nsBase . '/source-bindings', $ns1['req'] + ['sourceCompanyId' => $nsWs,
+        'evidenceDigest' => hash('sha256', $ns1['manifest']), 'expectedRevision' => 0], 200);
+$ns1Review = $t->checkModule('the catalog and bill batches review cleanly', $a, $app, 'POST',
+    $nsBase . '/neutral-import/review', $ns1['req'], 200,
+    static fn(array $v): bool => $v['writes'] === false && count($v['batches']) === 2);
+$ns1Bind = $ns1['req'] + ['mappingHash' => $ns1Review['mappingHash']];
+foreach ([0, 1] as $nsIndex) {
+    $nsPlan = $t->checkModule('settlement batch ' . $nsIndex . ' is ready', $a, $app, 'POST',
+        $nsBase . '/neutral-import/plan', $ns1Bind + ['batchIndex' => $nsIndex], 200,
+        static fn(array $v): bool => $v['plan']['ready'] === true);
+    $t->checkModule('settlement batch ' . $nsIndex . ' applies', $a, $app, 'POST',
+        $nsBase . '/neutral-import/apply', $ns1Bind + ['batchIndex' => $nsIndex,
+            'planHash' => $nsPlan['plan']['planHash'], 'confirmed' => true, 'limit' => 100], 200,
+        static fn(array $v): bool => $v['complete'] === true);
+}
+$nsChart = $t->check('read the settlement chart', $a, 'GET', $nsBase . '/accounts', null, 200);
+$nsCash = null;
+foreach ($nsChart['accounts'] as $nsAccount) {
+    if ($nsAccount['name'] === 'Synthetic cash') {
+        $nsCash = (int)$nsAccount['id'];
+    }
+}
+$nsExpense = (int)array_column($nsChart['accounts'], 'id', 'code')['5000'];
+if ($nsCash === null) {
+    throw new \RuntimeException('The imported bank account was not found by its origin name.');
+}
+$nsJournal = $t->check('post the real payment journal crediting the imported bank account', $a, 'POST',
+    $nsBase . '/journals', ['debitId' => $nsExpense, 'creditId' => $nsCash, 'amountMinor' => 7000,
+        'date' => '2026-01-12', 'memo' => 'Synthetic settlement payment', 'externalKey' => 'ns:' . $tag], 201);
+$nsJournalId = (int)$nsJournal['id'];
+$nsFull = $nsBase1 + [
+    'movements' => [$neRec('mv1', 'bank_evidence', 'librefinance.neutral.movement.v1', ['origin_id' => 'mv1',
+        'date' => '2026-01-12', 'direction' => 'out', 'description' => 'Synthetic payment'],
+        [$neBrl('amount', '7000')], [$nsRef('accounts', 'cash', 'account')])],
+    'payments' => [$neRec('p1', 'settlement', 'librefinance.neutral.payment.v1', ['origin_id' => 'p1',
+        'date' => '2026-01-12', 'counteraccount' => 'AP-1', 'posted_journal_id' => $nsJournalId],
+        [$neBrl('amount', '7000')], [$nsRef('accounts', 'cash', 'account')])],
+    'settlements' => [$neRec('s1', 'settlement', 'librefinance.neutral.settlement.v1',
+        ['origin_id' => 's1', 'date' => '2026-01-12'], [$neBrl('amount', '7000')],
+        [$nsRef('bills', 'b1', 'document'), $nsRef('payments', 'p1', 'payment')])],
+    'reconciliations' => [$neRec('r1', 'bank_evidence', 'librefinance.neutral.reconciliation.v1',
+        ['origin_id' => 'r1', 'date' => '2026-01-12', 'posted_journal_id' => $nsJournalId,
+            'evidence' => 'Synthetic statement line'], [$neBrl('amount', '7000')],
+        [$nsRef('movements', 'mv1', 'movement'), $nsRef('payments', 'p1', 'payment')])],
+];
+$ns2 = $nsBundle($nsFull);
+$ns2Review = $t->checkModule('the full bundle reviews with the same batches', $a, $app, 'POST',
+    $nsBase . '/neutral-import/review', $ns2['req'], 200, static fn(array $v): bool => $v['writes'] === false);
+$ns2Bind = $ns2['req'] + ['mappingHash' => $ns2Review['mappingHash']];
+$ns2Plan = $t->checkModule('the effects plan lists the settlement and the reconciliation', $a, $app, 'POST',
+    $nsBase . '/neutral-import/effects-plan', $ns2Bind, 200,
+    static fn(array $v): bool => $v['writes'] === false && count($v['effects']['settlements']) === 1
+        && $v['effects']['settlements'][0]['journalId'] === $nsJournalId
+        && $v['effects']['settlements'][0]['amountMinor'] === 7000
+        && count($v['effects']['reconciliations']) === 1 && count($v['effects']['movements']) === 1);
+$nsApply = $ns2Bind + ['effectsHash' => $ns2Plan['effectsHash'], 'confirmed' => true];
+$nsCount = static function (string $table, array $ints, array $strings = []) use ($scaleDb): int {
+    $q = $scaleDb->getQueryBuilder();
+    $q->select($q->createFunction('COUNT(*)'))->from($table);
+    $first = true;
+    foreach ($ints as $column => $value) {
+        $cond = $q->expr()->eq($column, $q->createNamedParameter($value, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT));
+        $first ? $q->where($cond) : $q->andWhere($cond);
+        $first = false;
+    }
+    foreach ($strings as $column => $value) {
+        $q->andWhere($q->expr()->eq($column, $q->createNamedParameter($value)));
+    }
+    return (int)$q->executeQuery()->fetchOne();
+};
+$nsSpaceId = (int)$nsSpace['id'];
+$nsJournalsBefore = $t->check('journals before the settlement apply', $a, 'GET', $nsBase . '/journals', null, 200);
+$t->checkModule('the settlement scope cannot be applied in another workspace', $a, $app, 'POST',
+    '/spaces/' . (int)$nbOther['id'] . '/neutral-import/effects-apply', $nsApply, 422);
+$t->checkModule('the confirmed apply settles the bill and reconciles the movement', $a, $app, 'POST',
+    $nsBase . '/neutral-import/effects-apply', $nsApply, 200,
+    static fn(array $v): bool => $v['result']['movements']['created'] === 1
+        && $v['result']['settlements']['applied'] === 1 && $v['result']['settlements']['replayed'] === 0
+        && $v['result']['settlements']['unresolved'] === []
+        && $v['result']['reconciliations']['applied'] === 1 && $v['result']['reconciliations']['replayed'] === 0
+        && $v['result']['reconciliations']['unresolved'] === []);
+if ($nsCount('lfi_allocations', ['space_id' => $nsSpaceId, 'journal_id' => $nsJournalId, 'amount_minor' => 7000]) !== 1
+    || $nsCount('lfb_transactions', ['space_id' => $nsSpaceId, 'matched_journal_id' => $nsJournalId],
+        ['status' => 'matched']) !== 1) {
+    throw new \RuntimeException('The applied effects did not leave exactly one allocation and one matched row.');
+}
+$t->checkModule('an exact replay repeats nothing and reports both effects as replayed', $a, $app, 'POST',
+    $nsBase . '/neutral-import/effects-apply', $nsApply, 200,
+    static fn(array $v): bool => $v['result']['movements']['created'] === 0
+        && $v['result']['settlements']['applied'] === 0 && $v['result']['settlements']['replayed'] === 1
+        && $v['result']['reconciliations']['applied'] === 0 && $v['result']['reconciliations']['replayed'] === 1);
+if ($nsCount('lfi_allocations', ['space_id' => $nsSpaceId, 'journal_id' => $nsJournalId]) !== 1
+    || $nsCount('lfb_transactions', ['space_id' => $nsSpaceId, 'matched_journal_id' => $nsJournalId]) !== 1
+    || $nsCount('lf_journal_claims', ['space_id' => $nsSpaceId, 'journal_id' => $nsJournalId]) !== 2) {
+    throw new \RuntimeException('The replay duplicated an allocation, a match or a journal claim.');
+}
+if ($t->check('journals after the settlement apply and replay', $a, 'GET', $nsBase . '/journals', null, 200)
+    !== $nsJournalsBefore) {
+    throw new \RuntimeException('The settlement apply or its replay posted another journal.');
+}
+$t->checkModule('the independent ledger bank closing equals the posted payment at the same cutoff', $a,
+    'librefinance_reports', 'GET', $nsBase . '/migration-control-totals?cutoff=2026-01-31T00:00:00Z', null, 200,
+    static function (array $v): bool {
+        foreach ($v['scopes'] as $s) {
+            foreach ($s['controls'] as $c) {
+                if ($s['currency'] === 'BRL' && $c['name'] === 'bank_closing_balance') {
+                    return $c['minor'] === '-7000';
+                }
+            }
+        }
+        return false;
+    });
+
 // Neutral tax rules (#399): qualified rules and line references map through the same confirmed
 // import. Expected amounts are computed by hand (2 x 10000 at 10 percent exclusive = 2000 tax,
 // total 22000), independent of TaxCalculator. Synthetic data only; no posting.

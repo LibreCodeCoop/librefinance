@@ -193,6 +193,100 @@ final class NeutralBundleImportServiceTest extends TestCase {
         }
     }
 
+    /** @return array<string,mixed> */
+    private static function lrec(string $id, string $kind, string $layout, array $fields, array $money = [],
+        array $refs = []): array {
+        return ['id' => $id, 'version' => 'v1', 'kind' => $kind, 'state' => 'active', 'createdAt' => null,
+            'updatedAt' => null, 'money' => $money, 'references' => $refs, 'artifacts' => [],
+            'fields' => ['layout' => $layout] + $fields];
+    }
+
+    /**
+     * Hand-calculated: bill b1 total 11000, paid 4000, so 7000 is outstanding; payment p1 (posted
+     * journal 5) of 7000 settles it exactly; transfer of 1500 moves cash to bank2.
+     *
+     * @return array<string,list<array<string,mixed>>>
+     */
+    private static function effectCompany(string $ws): array {
+        $acct = static fn(string $id, string $code): array => self::lrec($id, 'master_data',
+            'librefinance.neutral.account.v1', ['code' => $code, 'name' => 'Synthetic ' . $id,
+                'account_kind' => 'bank', 'enabled' => true, 'balance_as_of' => '2026-01-31'],
+            [self::brl('opening_balance', '0'), self::brl('current_balance', '0')]);
+        $account = static fn(string $id): array => self::ref($ws, 'accounts', $id, 'account');
+        $leg = static fn(string $id, string $acc, string $other, string $dir): array => self::lrec($id,
+            'bank_evidence', 'librefinance.neutral.transfer_leg.v1', ['origin_id' => $id, 'date' => '2026-01-10',
+                'direction' => $dir, 'description' => 'Synthetic transfer'], [self::brl('amount', '1500')],
+            [$account($acc), self::ref($ws, 'transfer_legs', $other, 'counterpart')]);
+        return [
+            'accounts' => [$acct('cash', 'CX'), $acct('bank2', 'B2')],
+            'contacts' => [self::lrec('vendor-1', 'master_data', 'librefinance.neutral.contact.v1',
+                ['name' => 'Synthetic vendor', 'contact_kind' => 'vendor'])],
+            'bills' => [self::lrec('b1', 'commercial_document', 'librefinance.neutral.bill.v1',
+                ['number' => 'B-1', 'issue_on' => '2026-01-05', 'due_on' => '2026-02-05', 'status' => 'partial',
+                    'country' => 'BR'], [self::brl('total', '11000'), self::brl('subtotal', '10000'),
+                    self::brl('tax', '1000'), self::brl('paid', '4000')],
+                [self::ref($ws, 'contacts', 'vendor-1', 'supplier')])],
+            'bill_lines' => [self::lrec('l1', 'commercial_document', 'librefinance.neutral.bill_line.v1',
+                ['description' => 'Synthetic line', 'quantity' => '1', 'tax_evidence' => 'none'],
+                [self::brl('unit_price', '10000'), self::brl('discount', '0')],
+                [self::ref($ws, 'bills', 'b1', 'bill', 'parent')])],
+            'movements' => [self::lrec('mv1', 'bank_evidence', 'librefinance.neutral.movement.v1',
+                ['origin_id' => 'mv1', 'date' => '2026-01-12', 'direction' => 'out', 'description' => 'Synthetic payment'],
+                [self::brl('amount', '7000')], [$account('cash')])],
+            'transfer_legs' => [$leg('tl-out', 'cash', 'tl-in', 'out'), $leg('tl-in', 'bank2', 'tl-out', 'in')],
+            'payments' => [
+                self::lrec('p1', 'settlement', 'librefinance.neutral.payment.v1', ['origin_id' => 'p1',
+                    'date' => '2026-01-12', 'counteraccount' => 'AP-1', 'posted_journal_id' => 5],
+                    [self::brl('amount', '7000')], [$account('cash')]),
+                self::lrec('p2', 'settlement', 'librefinance.neutral.payment.v1', ['origin_id' => 'p2',
+                    'date' => '2026-01-13', 'counteraccount' => 'AP-1', 'posted_journal_id' => 6],
+                    [self::brl('amount', '100')], [$account('cash')]),
+            ],
+            'settlements' => [self::lrec('s1', 'settlement', 'librefinance.neutral.settlement.v1',
+                ['origin_id' => 's1', 'date' => '2026-01-12'], [self::brl('amount', '7000')],
+                [self::ref($ws, 'bills', 'b1', 'document'), self::ref($ws, 'payments', 'p1', 'payment')])],
+            'reconciliations' => [self::lrec('r1', 'bank_evidence', 'librefinance.neutral.reconciliation.v1',
+                ['origin_id' => 'r1', 'date' => '2026-01-12', 'posted_journal_id' => 5, 'evidence' => 'Statement line 1'],
+                [self::brl('amount', '7000')], [self::ref($ws, 'movements', 'mv1', 'movement'),
+                    self::ref($ws, 'payments', 'p1', 'payment')])],
+        ];
+    }
+
+    public function testMapsFinancialEffectLayoutsWithExplicitOriginsAndLeavesUnreferencedPaymentsUnresolved(): void {
+        [$manifest, $chunks] = self::bundle(['co-a' => self::effectCompany('co-a')]);
+        $mapped = $this->build($manifest, $chunks, 'co-a');
+        $fx = $mapped['effects'];
+        self::assertSame([['sourceId' => 'mv1', 'accountSourceId' => 'cash', 'type' => 'expense',
+            'bookingDate' => '2026-01-12', 'amountMinor' => 7000, 'currency' => 'BRL',
+            'description' => 'Synthetic payment']], $fx['movements']);
+        self::assertSame([['sourceId' => 'tl-out', 'fromAccountSourceId' => 'cash', 'toAccountSourceId' => 'bank2',
+            'bookingDate' => '2026-01-10', 'amountMinor' => 1500, 'currency' => 'BRL',
+            'description' => 'Synthetic transfer']], $fx['transfers']);
+        self::assertSame([['sourceId' => 's1', 'documentSourceId' => 'b1', 'paymentSourceId' => 'p1',
+            'accountSourceId' => 'cash', 'journalId' => 5, 'counteraccount' => 'AP-1', 'bookingDate' => '2026-01-12',
+            'amountMinor' => 7000, 'currency' => 'BRL', 'scale' => 2]], $fx['settlements']);
+        self::assertSame([['sourceId' => 'r1', 'movementSourceId' => 'mv1', 'journalId' => 5,
+            'evidence' => 'Statement line 1', 'bookingDate' => '2026-01-12', 'amountMinor' => 7000,
+            'currency' => 'BRL']], $fx['reconciliations']);
+        self::assertSame([['resource' => 'payments', 'recordId' => 'p2', 'reasons' => ['payment_unreferenced']]],
+            $fx['unresolved']);
+        self::assertContains(['control' => 'settlement_net', 'currency' => 'BRL', 'scale' => 2, 'minor' => '7000'],
+            $mapped['controls']);
+        self::assertSame(['payments/p2/-'], self::codes($mapped, 'layout_unqualified'));
+        // Replay of the same bundle yields the same mapping hash (idempotent binding).
+        self::assertSame($mapped['mappingHash'], $this->build($manifest, $chunks, 'co-a')['mappingHash']);
+    }
+
+    public function testSettlementBeyondTheOutstandingDocumentIsNeverMapped(): void {
+        $resources = self::effectCompany('co-a');
+        $resources['payments'][0]['money'] = [self::brl('amount', '7001')];
+        $resources['settlements'][0]['money'] = [self::brl('amount', '7001')];
+        [$manifest, $chunks] = self::bundle(['co-a' => $resources]);
+        $mapped = $this->build($manifest, $chunks, 'co-a');
+        self::assertSame([], $mapped['effects']['settlements']);
+        self::assertContains('settlements/s1/-', self::codes($mapped, 'layout_unqualified'));
+    }
+
     public function testIdenticalBatchesAndMappingHashAfterRepartition(): void {
         $outputs = [];
         foreach ([250, 3, 1] as $per) {
@@ -519,6 +613,29 @@ final class NeutralBundleImportServiceTest extends TestCase {
             [1, [...$base, 'mappingHash' => str_repeat('f', 64)], 0],
             [1, [...$base, 'instanceId' => 'inst-2'], 0]] as [$space, $mapping, $index]) {
             self::assertNotSame($reference, $binding->invoke($service, $space, $mapping, $index));
+        }
+    }
+
+    public function testEffectsHashBindsManifestWorkspaceMappingSpaceAndEveryEffectSoAStalePlanIsRejected(): void {
+        $service = (new ReflectionClass(NeutralBundleImportService::class))->newInstanceWithoutConstructor();
+        $hash = new ReflectionMethod(NeutralBundleImportService::class, 'effectsHash');
+        $effects = ['movements' => [['sourceId' => 'mv1', 'amountMinor' => 7000]], 'transfers' => [],
+            'settlements' => [], 'reconciliations' => [], 'unresolved' => [], 'controls' => []];
+        $base = ['manifestSha256' => str_repeat('a', 64), 'system' => 'generic', 'instanceId' => 'inst-1',
+            'workspaceId' => 'co-a', 'mappingHash' => str_repeat('b', 64), 'effects' => $effects];
+        $reference = $hash->invoke($service, 1, $base);
+        self::assertMatchesRegularExpression('/^[0-9a-f]{64}$/D', $reference);
+        self::assertSame($reference, $hash->invoke($service, 1, $base), 'a replay keeps the same hash');
+        $changedAmount = $effects;
+        $changedAmount['movements'][0]['amountMinor'] = 7001;
+        foreach ([[2, $base],
+            [1, [...$base, 'manifestSha256' => str_repeat('e', 64)]],
+            [1, [...$base, 'workspaceId' => 'co-b']],
+            [1, [...$base, 'mappingHash' => str_repeat('f', 64)]],
+            [1, [...$base, 'instanceId' => 'inst-2']],
+            [1, [...$base, 'effects' => $changedAmount]],
+        ] as [$space, $mapping]) {
+            self::assertNotSame($reference, $hash->invoke($service, $space, $mapping));
         }
     }
 

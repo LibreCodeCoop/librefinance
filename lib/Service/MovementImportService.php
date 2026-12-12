@@ -190,6 +190,26 @@ final class MovementImportService {
         ];
     }
 
+    /**
+     * Applied destination of verified source records (read-only). Used by the
+     * neutral financial-effect workflow to resolve accounts, bills and bank
+     * entries that earlier confirmed batches created; nothing is inferred.
+     *
+     * @param list<string> $sourceIds
+     * @return array<string,int> Destination ID by source record ID.
+     */
+    public function targets(int $spaceId, string $sourceSystem, string $sourceCompanyId,
+        string $kind, array $sourceIds): array {
+        $this->finance->requireModuleCapability($spaceId, self::MODULE, 'imports.read');
+        self::requireSource($sourceSystem, $sourceCompanyId);
+        $out = [];
+        foreach ($this->lookup($spaceId, ['system' => $sourceSystem, 'companyId' => $sourceCompanyId],
+            $kind, array_values(array_unique($sourceIds))) as $id => $row) {
+            $out[(string)$id] = (int)$row['target_id'];
+        }
+        return $out;
+    }
+
     /** @return array<string,mixed> */
     private function inspect(int $spaceId, array $batch): array {
         $source = $batch['source'];
