@@ -804,7 +804,9 @@ final class AuditInconsistenciesService {
 
     /** @return array<string,mixed> */
     private function facts(int $spaceId, string $currency, array $readable): array {
-        // One read transaction per scan, so cross-table pairs come from one snapshot where supported.
+        // A read transaction is only best effort (READ COMMITTED gives each statement its own
+        // snapshot): pairs that must agree, such as an invoice header and its line sums, are read
+        // by a single statement, and the double scan plus fingerprint detects other changes.
         $own = !$this->db->inTransaction();
         if ($own) {
             $this->db->beginTransaction();
@@ -858,20 +860,36 @@ final class AuditInconsistenciesService {
             ->orderBy('j.id');
         $this->load('journalCategories', $q, $facts, $un);
 
+        // Header and line sums come from ONE statement, so a committed draft edit can never be
+        // observed half-applied (a header from one version and lines from another).
         $q = $b();
-        $q->select('id', 'kind', 'status', 'subtotal_minor', 'tax_minor', 'withheld_minor', 'total_minor', 'paid_minor')
-            ->from('lfi_invoices')->where($this->sp($q, 'space_id', $spaceId))->orderBy('id');
+        $q->select('i.id', 'i.kind', 'i.status', 'i.subtotal_minor', 'i.tax_minor', 'i.withheld_minor', 'i.total_minor', 'i.paid_minor')
+            ->selectAlias($q->createFunction('COUNT(l.invoice_id)'), 'line_count')
+            ->selectAlias($q->createFunction('SUM(l.base_minor)'), 'line_base')
+            ->selectAlias($q->createFunction('SUM(l.tax_minor)'), 'line_tax')
+            ->selectAlias($q->createFunction('SUM(l.withheld_minor)'), 'line_withheld')
+            ->selectAlias($q->createFunction('SUM(l.total_minor)'), 'line_total')
+            ->from('lfi_invoices', 'i')
+            ->leftJoin('i', 'lfi_invoice_lines', 'l', 'l.invoice_id = i.id AND l.space_id = i.space_id')
+            ->where($this->sp($q, 'i.space_id', $spaceId))
+            ->groupBy('i.id', 'i.kind', 'i.status', 'i.subtotal_minor', 'i.tax_minor', 'i.withheld_minor', 'i.total_minor', 'i.paid_minor')
+            ->orderBy('i.id');
         $this->load('invoices', $q, $facts, $un);
-
-        $q = $b();
-        $q->select('invoice_id')
-            ->selectAlias($q->createFunction('SUM(base_minor)'), 'base')
-            ->selectAlias($q->createFunction('SUM(tax_minor)'), 'tax')
-            ->selectAlias($q->createFunction('SUM(withheld_minor)'), 'withheld')
-            ->selectAlias($q->createFunction('SUM(total_minor)'), 'total')
-            ->from('lfi_invoice_lines')->where($this->sp($q, 'space_id', $spaceId))
-            ->groupBy('invoice_id')->orderBy('invoice_id');
-        $this->load('invoiceLines', $q, $facts, $un);
+        $invoiceRows = [];
+        $lineRows = [];
+        foreach ($facts['invoices'] as $row) {
+            if ((int)$row['line_count'] > 0) {
+                $lineRows[] = ['invoice_id' => $row['id'], 'base' => $row['line_base'], 'tax' => $row['line_tax'],
+                    'withheld' => $row['line_withheld'], 'total' => $row['line_total']];
+            }
+            unset($row['line_count'], $row['line_base'], $row['line_tax'], $row['line_withheld'], $row['line_total']);
+            $invoiceRows[] = $row;
+        }
+        $facts['invoices'] = $invoiceRows;
+        $facts['invoiceLines'] = $lineRows;
+        if (isset($un['invoices'])) {
+            $un['invoiceLines'] = $un['invoices'];
+        }
 
         $q = $b();
         $q->select('id', 'invoice_id', 'amount_minor')->from('lfi_allocations')
