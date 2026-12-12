@@ -21,7 +21,7 @@ use OCP\Migration\SimpleMigrationStep;
  * every historical posting stays unattributed (reported as unresolved) until
  * explicit evidence is recorded.
  */
-final class Version004200Date20261212143656 extends SimpleMigrationStep {
+final class Version004200Date20261212174500 extends SimpleMigrationStep {
     public function changeSchema(IOutput $output, Closure $schemaClosure, array $options): ?ISchemaWrapper {
         $schema = $schemaClosure();
         if ($schema->hasTable('lf_member_equity')) {
