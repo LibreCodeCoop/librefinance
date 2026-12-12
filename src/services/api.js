@@ -305,6 +305,35 @@ export function ageingExportPage(spaceId, scope, afterId = 0, limit = 250) {
     '/ageing-report/export?' + ageingQuery(scope, { afterId, limit }))
 }
 
+function summaryQuery(scope, extra = {}) {
+  const query = new URLSearchParams({
+    report: scope.report, from: scope.from, through: scope.through, basis: scope.basis,
+  })
+  if (scope.source) query.set('source', scope.source)
+  if (Number(scope.categoryId) > 0) query.set('categoryId', String(Number(scope.categoryId)))
+  if (Number(scope.partyId) > 0) query.set('partyId', String(Number(scope.partyId)))
+  if (scope.currency) query.set('currency', scope.currency)
+  for (const [name, value] of Object.entries(extra)) query.set(name, String(value))
+  return query.toString()
+}
+
+/** Income, expense, income/expense, profit-and-loss or tax summary (exact decimal strings). */
+export function financialSummary(spaceId, scope) {
+  return financeApi('librefinance_reports', spaceId, '/financial-summary?' + summaryQuery(scope))
+}
+
+/** One keyset page of the rows contributing to the summary (drill-down). */
+export function financialSummaryDetail(spaceId, scope, snapshot = '', afterId = 0, limit = 50) {
+  return financeApi('librefinance_reports', spaceId,
+    '/financial-summary/detail?' + summaryQuery(scope, { snapshot, afterId, limit }))
+}
+
+/** One export page; the snapshot of the totals is required so a changed ledger is refused. */
+export function financialSummaryExportPage(spaceId, scope, snapshot, afterId = 0, limit = 250) {
+  return financeApi('librefinance_reports', spaceId,
+    '/financial-summary/export?' + summaryQuery(scope, { snapshot, afterId, limit }))
+}
+
 const recurrenceModule = 'librefinance_obligations'
 
 /** Recurrence templates of the workspace with created/pending/blocked/cancelled counts. */

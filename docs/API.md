@@ -539,6 +539,36 @@ pelo servidor em cada leitura, inclusive no detalhamento. O contato
 - `GET /spaces/{spaceId}/ageing-report/export` usa o mesmo construtor de
   escopo e corte, com páginas de até 250 títulos.
 
+### Resumos de receitas, despesas, resultado e impostos (#402)
+
+Somente leitura, módulo `librefinance_reports`.
+
+- `GET /spaces/{spaceId}/financial-summary?report=&from=&through=` com
+  `report` em `income`, `expense`, `income_expense`, `profit_loss` ou `tax`;
+  filtros opcionais `basis` (`accrual`, padrão, ou `cash`), `source`
+  (`ledger`, padrão, ou `invoices`; `tax` só aceita `invoices`), `categoryId`
+  (só `ledger`), `partyId` (só `invoices`) e `currency`.
+- `GET /spaces/{spaceId}/financial-summary/detail` usa os mesmos filtros mais
+  `snapshot`, `afterId` e `limit` (1 a 50) e lista as linhas que compõem os
+  totais (detalhamento), por ID crescente.
+- `GET /spaces/{spaceId}/financial-summary/export` exige `snapshot` e a
+  capacidade `reports.export`, com páginas de até 250 linhas do mesmo escopo;
+  um `snapshot` de totais anteriores a uma mudança responde 409.
+
+Capacidades: `reports.read` em cada leitura (inclusive o detalhamento) e
+`reports.export` na exportação; a fonte `invoices` exige também `invoice.read`.
+Erros: 403 (capacidade ou módulo), 404 (gestão, categoria ou contato), 409
+(snapshot defasado), 422 (relatório, regime, fonte, data, moeda, filtro, cursor
+ou limite inválidos, ou escopo grande demais) e 429 (orçamento de leitura).
+
+Valores são strings decimais em unidades menores, por moeda, sem conversão e
+sem soma entre moedas. As fontes `ledger` (lançamentos contabilizados de
+receita/despesa) e `invoices` (faturas e contas a pagar emitidas) nunca são
+somadas, para não contar duas vezes uma venda faturada e recebida. Um estorno
+contabilizado tem sinal oposto e já está no líquido. Quando a evidência é
+incompleta o valor é omitido (`null` na linha, contado em `unavailableCount`) e
+`limited` e `limitations` o declaram; `equivalence` é sempre `not_claimed`.
+
 Regras: entram só títulos emitidos até `asOf` (inclusive). O saldo em aberto
 é o valor original menos apenas as baixas com `paid_on` até `asOf`; o
 `paid_minor` atual nunca é usado como saldo histórico (serve apenas para

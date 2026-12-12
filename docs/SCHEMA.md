@@ -142,6 +142,20 @@ confirmação explícita.
 
 Não misturar entidades jurídicas, organizações, espaços, grupos e identidades bancárias. Não permitir colunas de id soltas sem escopo. Uma conta bancária pode aparecer em várias visões, mas o registro contábil nunca pertence a dois espaços independentes.
 
+## Resumos financeiros: registros lidos (#402)
+
+Sem migração e sem novas tabelas: `FinancialSummaryService` apenas lê
+`lf_postings`, `lf_journals` (`status = posted`, `effective_on`,
+`reversed_journal_id`, `category_id`), `lf_accounts` (`class`, `is_bank`),
+`lfi_invoices`, `lfi_invoice_lines` (`tax_snapshot` imutável, conferido por
+`TaxCalculator::reconcileLine`), `lfi_allocations` (baixas datadas e
+estornadas) e `lfi_bill_origins` (`source_paid_minor`: baixa histórica sem data).
+Limites da evidência: o razão não guarda desconto, imposto ou retenção; não há
+data efetiva de cancelamento nem de estorno de baixa de fatura, então
+documentos cancelados são excluídos e uma baixa estornada torna o valor
+indisponível; baixas históricas importadas não têm data e ficam fora do regime
+de caixa. Valor indisponível é omitido, nunca zero.
+
 ## Estratégia de evolução
 
 ### Consolidação pré-publicação

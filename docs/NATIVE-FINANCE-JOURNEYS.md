@@ -340,6 +340,16 @@ open balance), a later day means the title was still open at the cutoff, and no
 date is inferred. The result
 feeds the ControlTotalComparator; it writes nothing.
 
+#### C.1 Income, expense and tax summaries (#402)
+
+In Reports, "Income, expense and tax summaries" lets a reader choose the
+summary, period, basis (accrual or cash), source (posted ledger or invoices and
+bills), currency and, for the ledger, category. Totals appear per currency with
+the explicit limitation notes; "Contributing records" is the permission-checked
+drill-down with a "More records" cursor, and "Export CSV" (requires
+`reports.export`) streams the same snapshot. Omitted values show "—" and an
+evidence status, never zero; equivalence with another product is not claimed.
+
 ### D. Workspace administration and instance policy
 
 ```text

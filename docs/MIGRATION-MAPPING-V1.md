@@ -439,6 +439,20 @@ The independent synthetic fixture in
 These are transport fixtures, not claims that the destination already
 implements these economic functions.
 
+## Financial summaries versus the Akaunting reference (#402)
+
+The native `financial-summary` reports (income, expense, income/expense,
+profit-and-loss, tax) are a comparison aid after migration, not a claim of
+equivalence. Differences: the reference merges documents and unlinked
+transactions into one basis and reflects recurring templates; the native report
+keeps the posted ledger and the issued documents as two sources that are never
+added. No category is invented for documents, withholding and tax are read from
+the stored line snapshot, cancelled documents are excluded, and no currency is
+converted. Historical evidence that is incomplete (undated settlements of
+imported bills, unreconciled lines, reversed settlements) is omitted with an
+explicit limitation, so a mismatch against the reference must be explained by
+those limits and never by a silent zero.
+
 ## Scoped control-total comparison
 
 The offline ControlTotalComparator compares independently computed, already

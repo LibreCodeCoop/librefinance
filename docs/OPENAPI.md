@@ -311,6 +311,21 @@ exclusivamente pelo extrator oficial (`composer openapi`); nunca edite o JSON.
 estiver desatualizada e verifica que o descritor de provedor não tem campo de
 escrita, credencial ou URL.
 
+## Resumos financeiros (#402)
+
+As operações financialSummary, financialSummaryDetail e financialSummaryExport
+de ReportController usam os tipos LibreFinanceFinancialSummary*,
+LibreFinanceSummary* de lib/ResponseDefinitions.php e os atributos do
+controller como única fonte do contrato; o extrator oficial gera o JSON e
+nenhum arquivo gerado é editado à mão. Totais são strings decimais inteiras
+(`incomeMinor`, `expenseMinor`, `resultMinor`, `outputTaxMinor`, …), campos
+que não se aplicam ao relatório são omitidos, os valores de uma linha cuja
+evidência é indisponível são `null`, e `limited`/`limitations`/`equivalence`
+declaram os limites. As rotas respondem 403, 404, 409 (detalhe e exportação),
+422 e 429 (com `Retry-After`). tests/openapi/native-pilot.mjs verifica o
+contrato e inclui verificações negativas de especificação desatualizada; as
+rotas estão em tests/ci/routes-expected.json.
+
 ## Aging de contas a pagar e a receber
 
 As operações ageing, ageingDetail e ageingExport de ReportController usam os
