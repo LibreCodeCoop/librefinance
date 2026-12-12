@@ -547,16 +547,29 @@ final class NeutralBundleImportService {
         }
         // Revisions of one tax code may not overlap: the applicable rate would be ambiguous.
         $overlapping = [];
+        $byCode = [];
         foreach ($out['taxRules'] as $idA => $a) {
-            foreach ($out['taxRules'] as $idB => $b) {
-                if ((string)$idA < (string)$idB && $a['code'] === $b['code']
-                    && $a['validFrom'] <= ($b['validThrough'] ?? '9999-12-31')
-                    && $b['validFrom'] <= ($a['validThrough'] ?? '9999-12-31')) {
-                    $overlapping[(string)$idA] = true;
-                    $overlapping[(string)$idB] = true;
+            $byCode[(string)$a['code']][] = [(string)$idA, $a['validFrom'], $a['validThrough'] ?? '9999-12-31'];
+        }
+        foreach ($byCode as $group) {
+            if (count($group) < 2) {
+                continue;
+            }
+            usort($group, static fn(array $x, array $y): int => [$x[1], $x[0]] <=> [$y[1], $y[0]]);
+            $maxEnd = null;
+            $maxId = null;
+            foreach ($group as [$gid, $from, $through]) {
+                if ($maxEnd !== null && $from <= $maxEnd) {
+                    $overlapping[$gid] = true;
+                    $overlapping[(string)$maxId] = true;
+                }
+                if ($maxEnd === null || $through > $maxEnd) {
+                    $maxEnd = $through;
+                    $maxId = $gid;
                 }
             }
         }
+        ksort($overlapping, SORT_STRING);
         foreach (array_keys($overlapping) as $id) {
             unset($out['taxRules'][$id]);
             $diag[] = self::diagnostic('duplicate_destination_key', 'tax_rules', (string)$id, 'code', 'tax_period_overlap');
@@ -865,6 +878,7 @@ final class NeutralBundleImportService {
             $base = 0;
             $taxSum = 0;
             $expected = 0;
+            $withheldSum = 0;
             foreach ($lineRows as $lr) {
                 $snapshots = [];
                 foreach ($lr['taxRuleSourceIds'] as $ruleId) {
@@ -896,6 +910,14 @@ final class NeutralBundleImportService {
                 $base += $calc['baseMinor'];
                 $taxSum += $calc['taxMinor'];
                 $expected += $calc['totalMinor'];
+                $withheldSum += $calc['withheldMinor'];
+                foreach ([$base, $taxSum, $withheldSum, $expected] as $component) {
+                    if ($component > \OCA\LibreFinance\Domain\Invoicing\TaxCalculator::MAX_MINOR) {
+                        $ok = false;
+                        $d('incompatible_bill_layout', 'total', 'invalid_invoice_total');
+                        break 2;
+                    }
+                }
             }
             if ($ok && ($expected !== $total
                 || (($money['subtotal'] ?? null) !== null && $money['subtotal'] !== $base)
@@ -1564,6 +1586,10 @@ final class NeutralBundleImportService {
         $skeleton = ['format' => self::NORMALIZED,
             'source' => ['system' => $system, 'companyId' => $workspaceId]];
         foreach (array_keys(self::SECTIONS) as $section) {
+            // An untaxed bundle never emits taxRules: keep the legacy byte budget.
+            if ($section === 'taxRules' && $rows['taxRules'] === []) {
+                continue;
+            }
             $skeleton[$section] = [];
         }
         $base = strlen(self::encode($skeleton));

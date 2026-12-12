@@ -1011,4 +1011,118 @@ final class NeutralBundleImportServiceTest extends TestCase {
         self::assertSame(['bills_total', 'accounts_current_balance'], array_column($mapped['controls'], 'control'));
         self::assertStringNotContainsString('taxRules', $mapped['batches'][0]['json']);
     }
+
+    public function testSameCodeRevisionsWithNumericLookingIdsStillOverlap(): void {
+        [$manifest, $chunks] = self::bundle(['co-a' => ['tax_rules' => [
+            self::taxRule('1', ['code' => 'SAME']), self::taxRule('01', ['code' => 'SAME'])]]]);
+        $mapped = $this->build($manifest, $chunks, 'co-a');
+        self::assertSame([], self::sourceIds($mapped, 'taxRules'));
+        self::assertEqualsCanonicalizing(['tax_rules/1/code', 'tax_rules/01/code'],
+            self::codes($mapped, 'duplicate_destination_key'));
+        // Control: non-overlapping revisions with the same ids both stay mapped.
+        [$manifest, $chunks] = self::bundle(['co-a' => ['tax_rules' => [
+            self::taxRule('1', ['code' => 'SAME', 'valid_through' => '2026-12-31']),
+            self::taxRule('01', ['code' => 'SAME', 'valid_from' => '2027-01-01'])]]]);
+        $mapped = $this->build($manifest, $chunks, 'co-a');
+        $kept = self::sourceIds($mapped, 'taxRules');
+        sort($kept, SORT_STRING);
+        self::assertSame(['01', '1'], $kept);
+        self::assertEqualsCanonicalizing([], self::codes($mapped, 'duplicate_destination_key'));
+    }
+
+    public function testThreeWayOverlapAndDistinctCodesAtScale(): void {
+        $rules = [
+            self::taxRule('a', ['code' => 'TRI', 'valid_through' => '2026-12-31']),
+            self::taxRule('b', ['code' => 'TRI', 'valid_from' => '2026-06-01', 'valid_through' => '2026-08-31']),
+            self::taxRule('c', ['code' => 'TRI', 'valid_from' => '2026-07-01']),
+            self::taxRule('d', ['code' => 'ADJ', 'valid_through' => '2026-06-30']),
+            self::taxRule('e', ['code' => 'ADJ', 'valid_from' => '2026-07-01']),
+        ];
+        for ($i = 0; $i < 300; ++$i) {
+            $rules[] = self::taxRule(sprintf('u-%04d', $i), ['code' => sprintf('U%04d', $i)]);
+        }
+        [$manifest, $chunks] = self::bundle(['co-a' => ['tax_rules' => $rules]]);
+        $mapped = $this->build($manifest, $chunks, 'co-a');
+        self::assertEqualsCanonicalizing(['tax_rules/a/code', 'tax_rules/b/code', 'tax_rules/c/code'],
+            self::codes($mapped, 'duplicate_destination_key'));
+        $ids = self::sourceIds($mapped, 'taxRules');
+        self::assertContains('d', $ids);
+        self::assertContains('e', $ids);
+        self::assertNotContains('a', $ids);
+        self::assertCount(302, $ids);
+    }
+
+    public function testAccumulatedTaxComponentAboveNativeLimitWithholdsOnlyThatBill(): void {
+        $rule = self::taxRule('wh50', ['kind' => 'withholding', 'rate_bps' => 5000, 'code' => 'WH50']);
+        $build = function (int $lines): array {
+            $rows = [];
+            $refs = [self::ref('co-a', 'tax_rules', 'wh50', 'tax_rule')];
+            for ($i = 1; $i <= $lines; ++$i) {
+                $line = self::line('co-a', 'tl' . $i, 'tb', '6000000000000', ['quantity' => 1, 'tax_evidence' => 'rules']);
+                $line['references'] = [...$line['references'], ...$refs];
+                $rows[] = $line;
+            }
+            return $rows;
+        };
+        // Two lines: base 12e12 exceeds the native limit although the total (6e12) does not.
+        [$manifest, $chunks] = self::bundle(['co-a' => [
+            'contacts' => [self::contact('vendor-1')], 'tax_rules' => [$rule],
+            'bills' => [self::bill('co-a', 'tb', 'tb-1', '6000000000000', 'vendor-1')],
+            'bill_lines' => $build(2)]]);
+        $mapped = $this->build($manifest, $chunks, 'co-a');
+        self::assertSame([], self::sourceIds($mapped, 'bills'));
+        self::assertContains('bills/tb/total', self::codes($mapped, 'incompatible_bill_layout'));
+        // Control: one line with the same price and rule stays valid (total 3e12).
+        [$manifest, $chunks] = self::bundle(['co-a' => [
+            'contacts' => [self::contact('vendor-1')], 'tax_rules' => [$rule],
+            'bills' => [self::bill('co-a', 'tb', 'tb-1', '3000000000000', 'vendor-1')],
+            'bill_lines' => $build(1)]]);
+        self::assertSame(['tb'], self::sourceIds($this->build($manifest, $chunks, 'co-a'), 'bills'));
+    }
+
+    public function testUntaxedBundleNearTheByteLimitKeepsTheLegacyBudget(): void {
+        // Pad the last record so the batch is exactly MAX_BYTES - 1: it fits the legacy budget
+        // only if the empty taxRules key is not reserved.
+        $make = static function (int $full, int $last): array {
+            $items = [];
+            for ($i = 1; $i <= $full; ++$i) {
+                $items[] = self::rec(sprintf('i-%03d', $i), 'master_data', ['sku' => sprintf('S%03d', $i),
+                    'name' => 'Item ' . $i, 'kind' => 'product', 'enabled' => true,
+                    'description' => str_repeat('D', 4000)], [self::brl('unit_price', '100')]);
+            }
+            $items[] = self::rec('i-999', 'master_data', ['sku' => 'S999', 'name' => 'Item last',
+                'kind' => 'product', 'enabled' => true, 'description' => str_repeat('D', $last)],
+                [self::brl('unit_price', '100')]);
+            return $items;
+        };
+        $flags = JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES;
+        // The legacy budget: skeleton with the legacy empty sections (no taxRules) plus rows + 1.
+        $legacy = static function (array $doc) use ($flags): int {
+            $size = strlen(json_encode(['format' => $doc['format'], 'source' => $doc['source'],
+                'accounts' => [], 'contacts' => [], 'categories' => [], 'items' => [], 'bills' => []], $flags));
+            foreach ($doc['items'] as $row) {
+                $size += strlen(json_encode($row, $flags)) + 1;
+            }
+            return $size;
+        };
+        for ($full = 25; $full <= 33; ++$full) {
+            [$manifest, $chunks] = self::bundle(['co-a' => ['items' => $make($full, 1)]]);
+            $probe = $this->build($manifest, $chunks, 'co-a');
+            if (count($probe['batches']) !== 1) {
+                continue;
+            }
+            $pad = 131072 - $legacy(json_decode($probe['batches'][0]['json'], true));
+            if ($pad < 0 || $pad > 3990) {
+                continue;
+            }
+            [$manifest, $chunks] = self::bundle(['co-a' => ['items' => $make($full, 1 + $pad)]]);
+            $mapped = $this->build($manifest, $chunks, 'co-a');
+            self::assertSame(131072, $legacy(json_decode($mapped['batches'][0]['json'], true)));
+            self::assertSame([], self::codes($mapped, 'record_too_large'));
+            self::assertCount(1, $mapped['batches']);
+            self::assertCount($full + 1, self::sourceIds($mapped, 'items'));
+            return;
+        }
+        self::fail('no boundary layout found');
+    }
 }
