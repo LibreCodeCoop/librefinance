@@ -411,8 +411,11 @@ nunca é interpretado. O espaço de destino é o `{spaceId}` da rota.
   espaço da rota.
 
 Os lotes têm no máximo 100 registros e 128 KiB, em ordem de dependência
-(contas, contatos, categorias com pais primeiro, itens e, por último, faturas de
-compra) e ordenados pelo ID de origem, independentemente da partição das partes.
+(contas, contatos, categorias com pais primeiro, itens, regras de imposto
+`tax_rules` — sempre antes das faturas — e, por último, faturas de compra; uma
+referência de regra não resolvida, de outro espaço de origem ou um total
+inconsistente com `TaxCalculator` retém a fatura, nunca é corrigido nem inferido,
+e o controle `bills_tax_total` aparece só em pacotes com imposto explícito) e ordenados pelo ID de origem, independentemente da partição das partes.
 Valores ausentes não viram zero, e status, pagamento e imposto nunca são
 inferidos. Nenhum lançamento, pagamento, liquidação ou transmissão fiscal é criado.
 

@@ -435,6 +435,54 @@ final class AuditInconsistenciesServiceTest extends TestCase {
         self::assertContains('obligation_paid_settlement_mismatch', self::codes(self::build($facts(600)), 'settlements'));
     }
 
+    public function testImportedPaidPlusNativeObligationPaymentIsReconciled(): void {
+        $facts = static fn(int $obligationPaid): array => [
+            'invoices' => [self::invoice(5, 300, 1000)],
+            'invoiceLinks' => [['invoice_id' => 5, 'obligation_id' => 5]],
+            'obligations' => [['id' => 5, 'amount_minor' => 1000, 'paid_minor' => $obligationPaid]],
+            'settlements' => [['id' => 1, 'obligation_id' => 5, 'amount_minor' => 200, 'journal_id' => 9]],
+        ];
+        self::assertNotContains('obligation_paid_settlement_mismatch', self::codes(self::build($facts(500)), 'settlements'));
+        self::assertContains('obligation_paid_settlement_mismatch', self::codes(self::build($facts(600)), 'settlements'));
+    }
+
+    public function testLinkedImportedObligationWithNativeSettlementAndInvoiceWithoutGap(): void {
+        // Imported paid 300 (obligation only), native allocation 200: invoice paid 200 == allocated 200.
+        $facts = static fn(array $link, int $settled): array => [
+            'invoices' => [self::invoice(5, $settled, 1000)],
+            'invoiceLinks' => $link,
+            'allocations' => [['id' => 1, 'invoice_id' => 5, 'amount_minor' => $settled]],
+            'obligations' => [['id' => 5, 'amount_minor' => 1000, 'paid_minor' => 500]],
+            'settlements' => [['id' => 1, 'obligation_id' => 5, 'amount_minor' => $settled, 'journal_id' => 9]],
+        ];
+        $link = [['invoice_id' => 5, 'obligation_id' => 5]];
+        self::assertNotContains('obligation_paid_settlement_mismatch', self::codes(self::build($facts($link, 200)), 'settlements'));
+        // Controls: an unlinked obligation has no historical evidence, so the gap is still an error.
+        self::assertContains('obligation_paid_settlement_mismatch', self::codes(self::build($facts([], 200)), 'settlements'));
+        self::assertContains('obligation_paid_settlement_mismatch', self::codes(self::build($facts([], 150)), 'settlements'));
+    }
+
+    public function testHiddenInvoiceNeverCreatesOrSuppressesAnObligationFinding(): void {
+        $facts = static fn(int $invoicePaid): array => [
+            'invoices' => [self::invoice(5, $invoicePaid, 1000)],
+            'invoiceLinks' => [['invoice_id' => 5, 'obligation_id' => 5]],
+            'allocations' => [['id' => 1, 'invoice_id' => 5, 'amount_minor' => 200]],
+            'obligations' => [['id' => 5, 'amount_minor' => 1000, 'paid_minor' => 500]],
+            'settlements' => [['id' => 1, 'obligation_id' => 5, 'amount_minor' => 200, 'journal_id' => 9,
+                'operation_key' => 'invoice:5:journal:9']],
+            'claims' => [['journal_id' => 9, 'module_id' => 'librefinance_invoicing', 'reference' => 'invoice:5']],
+        ];
+        // Control: with invoice readable the allowance depends on the invoice, as before.
+        self::assertNotContains('obligation_paid_settlement_mismatch', self::codes(self::build($facts(500)), 'settlements'));
+        self::assertContains('obligation_paid_settlement_mismatch', self::codes(self::build($facts(600)), 'settlements'));
+        $hidden = array_merge(self::READ_ALL, ['invoice' => false]);
+        $a = self::build($facts(500), $hidden);
+        $b = self::build($facts(600), $hidden);
+        self::assertSame($a['fingerprint'], $b['fingerprint']);
+        self::assertSame($a['summary'], $b['summary']);
+        self::assertSame(self::codes($a, 'settlements'), self::codes($b, 'settlements'));
+    }
+
     public function testPerEntityOverflowNeverPublishesPartialTotals(): void {
         $result = self::build([
             'invoices' => [self::invoice(1, PHP_INT_MAX, PHP_INT_MAX), self::invoice(2, 100)],

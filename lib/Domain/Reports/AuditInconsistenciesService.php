@@ -156,7 +156,7 @@ final class AuditInconsistenciesService {
         $all = [
             'categories' => self::categories($facts, $scale),
             'documents' => self::documents($facts, $scale, $readable),
-            'settlements' => self::settlements($facts, $scale, $overflow),
+            'settlements' => self::settlements($facts, $scale, $overflow, $readable),
             'fiscal_periods' => self::fiscal($facts, $scale),
             'bank_lines' => self::bank($facts, $scale, $overflow),
         ];
@@ -424,7 +424,8 @@ final class AuditInconsistenciesService {
     }
 
     /** @return list<array<string,mixed>> */
-    private static function settlements(array $facts, ?int $scale, array &$overflow): array {
+    private static function settlements(array $facts, ?int $scale, array &$overflow, array $readable = []): array {
+        $invoiceReadable = ($readable['invoice'] ?? false) === true;
         $out = [];
         $allocated = [];
         $allocOverflow = [];
@@ -464,6 +465,9 @@ final class AuditInconsistenciesService {
         $settleOverflow = [];
         $invoiceBacked = [];
         $linkedInvoices = [];
+        foreach ($facts['invoiceLinks'] ?? [] as $l) {
+            $linkedInvoices[(int)$l['obligation_id']][(int)$l['invoice_id']] = true;
+        }
         foreach ($facts['settlements'] ?? [] as $s) {
             $oid = (int)$s['obligation_id'];
             if ($s['journal_id'] !== null) {
@@ -499,15 +503,32 @@ final class AuditInconsistenciesService {
                 }
                 $out[] = self::finding('settlements', 'obligation_over_settled', 'error', 'obligation', $id,
                     $amounts, [], $scale);
-            } elseif (!$over && !isset(($facts['_unavailable'] ?? [])['settlements'])) {
+            } elseif (!$over && !isset(($facts['_unavailable'] ?? [])['settlements'])
+                && !isset(($facts['_unavailable'] ?? [])['invoiceLinks'])) {
                 // Historical paid evidence of imported invoices has no settlement row: the
                 // gap is accepted only when it equals the linked invoices' own unallocated paid.
                 $baseline = 0;
-                foreach (array_keys($linkedInvoices[$id] ?? []) as $linked) {
-                    $baseline += max(0, $invoiceGap[$linked] ?? 0);
+                // Hidden invoice amounts must neither create nor suppress an obligation finding:
+                // without invoice read access the allowance is unknowable, so a linked obligation
+                // is not judged on the paid-versus-settled gap.
+                $hiddenLink = !$invoiceReadable && ($linkedInvoices[$id] ?? []) !== [];
+                if ($invoiceReadable) {
+                    foreach (array_keys($linkedInvoices[$id] ?? []) as $linked) {
+                        $baseline += max(0, $invoiceGap[$linked] ?? 0);
+                    }
                 }
                 $gap = $paid - $total;
-                if ($total > 0 && $total !== $paid && !($gap > 0 && $gap === $baseline)) {
+                // linkIssuedInvoice() records historical paid evidence on the obligation only (the
+                // invoice is issued with paid 0), so a linked obligation whose invoice carries no
+                // unallocated paid has nothing to compare the positive gap with: it is accepted as
+                // the imported historical portion. Unlinked obligations are always native (paid
+                // starts at 0 and only settlements move it), so any gap there stays an error.
+                if ($invoiceReadable && $baseline === 0 && $gap > 0 && ($linkedInvoices[$id] ?? []) !== []) {
+                    $baseline = $gap;
+                }
+                if ($hiddenLink && $total > 0) {
+                    // Intentionally neither reported nor suppressed from hidden evidence.
+                } elseif ($total > 0 && $total !== $paid && !($gap > 0 && $gap === $baseline)) {
                     $out[] = self::finding('settlements', 'obligation_paid_settlement_mismatch', 'error', 'obligation',
                         $id, ['paid' => $paid, 'settled' => $total], [], $scale);
                 } elseif ($total === 0 && $paid > 0) {
@@ -755,6 +776,11 @@ final class AuditInconsistenciesService {
         $q->select('id', 'amount_minor', 'paid_minor')->from('lfob_obligations')
             ->where($this->sp($q, 'space_id', $spaceId))->orderBy('id');
         $this->load('obligations', $q, $facts, $un);
+
+        $q = $b();
+        $q->select('invoice_id', 'obligation_id')->from('lf_invoice_obligation_links')
+            ->where($this->sp($q, 'space_id', $spaceId))->orderBy('id');
+        $this->load('invoiceLinks', $q, $facts, $un);
 
         $q = $b();
         $q->select('id', 'obligation_id', 'amount_minor', 'journal_id', 'operation_key')->from('lfob_settlements')
