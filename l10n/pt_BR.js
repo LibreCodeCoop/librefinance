@@ -2133,6 +2133,7 @@ OC.L10N.register(
     "Run audit" : "Executar auditoria",
     "Check" : "Verificação",
     "Only the first findings are shown; the list is incomplete." : "Somente os primeiros achados são exibidos; a lista está incompleta.",
+    "Omitted findings" : "Achados omitidos",
     "No findings in the checks that could be verified" : "Nenhum achado nas verificações que puderam ser feitas",
     "Severity" : "Severidade",
     "Affected record" : "Registro afetado",

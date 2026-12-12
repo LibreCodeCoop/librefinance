@@ -585,11 +585,13 @@ onBeforeUnmount(() => { ++generation; resetAgeing(); resetAudit() })
                 <th>{{ t('librefinance', 'Check') }}</th>
                 <th>{{ t('librefinance', 'Status') }}</th>
                 <th>{{ t('librefinance', 'Reason') }}</th>
+                <th>{{ t('librefinance', 'Omitted findings') }}</th>
               </tr></thead>
               <tbody><tr v-for="check in auditData.checks" :key="check.check" :data-check="check.check" :data-status="check.status">
                 <td>{{ auditCheckLabels[check.check] ?? check.check }}</td>
                 <td>{{ auditStatusLabels[check.status] ?? check.status }}</td>
                 <td>{{ check.reason ? (auditReasonLabels[check.reason] ?? check.reason) : '—' }}</td>
+                <td>{{ check.omitted ?? 0 }}</td>
               </tr></tbody>
             </table></div>
             <NcNoteCard v-if="auditData.findingsTruncated" type="warning">{{ t('librefinance', 'Only the first findings are shown; the list is incomplete.') }}</NcNoteCard>

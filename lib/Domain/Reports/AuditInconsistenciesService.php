@@ -225,10 +225,19 @@ final class AuditInconsistenciesService {
                 $b['entity']['type'], $b['entity']['id']];
         });
         $truncated = count($findings) > self::MAX_FINDINGS;
-        $findings = array_slice($findings, 0, self::MAX_FINDINGS);
+        // The summary covers every finding before the response cap, so dropped errors stay visible.
         $summary = ['error' => 0, 'warning' => 0, 'info' => 0];
         foreach ($findings as $finding) {
             ++$summary[$finding['severity']];
+        }
+        $kept = array_slice($findings, 0, self::MAX_FINDINGS);
+        $omitted = [];
+        foreach (array_slice($findings, self::MAX_FINDINGS) as $finding) {
+            $omitted[$finding['check']] = ($omitted[$finding['check']] ?? 0) + 1;
+        }
+        $findings = $kept;
+        foreach ($checks as $i => $entry) {
+            $checks[$i]['omitted'] = $omitted[$entry['check']] ?? 0;
         }
         $core = ['basis' => 'authoritative_records', 'currency' => $currency, 'currencyPrecision' => $scale,
             'checks' => $checks, 'summary' => $summary, 'findingsTruncated' => $truncated, 'findings' => $findings,
@@ -297,7 +306,10 @@ final class AuditInconsistenciesService {
         foreach ($byId as $id => $c) {
             $parent = $c['parent_id'] === null ? null : (int)$c['parent_id'];
             if ($parent !== null && !isset($byId[$parent])) {
-                $out[] = self::finding('categories', 'category_parent_missing', 'error', 'category', $id, [], [], $scale);
+                // A truncated category set cannot prove the parent is absent.
+                if (!isset(($facts['_unavailable'] ?? [])['categories'])) {
+                    $out[] = self::finding('categories', 'category_parent_missing', 'error', 'category', $id, [], [], $scale);
+                }
             } elseif ($parent !== null) {
                 $seen = [$id => true];
                 for ($cursor = $parent; $cursor !== null && isset($byId[$cursor]); ) {
@@ -412,6 +424,11 @@ final class AuditInconsistenciesService {
             }
         }
         foreach ($facts['orphanClaims'] ?? [] as $c) {
+            // A claim of a module the caller cannot read must not disclose its journal id.
+            $owner = $targets[$c['module_id'] ?? ''] ?? null;
+            if ($owner === null || !($readable[$owner[3]] ?? false)) {
+                continue;
+            }
             $out[] = self::finding('documents', 'claim_journal_missing', 'error', 'journal', (int)$c['journal_id'],
                 [], [], $scale);
         }
@@ -499,9 +516,10 @@ final class AuditInconsistenciesService {
             $settled[$oid] = $sum;
         }
         // Recorded historical paid evidence per obligation (import origins); absent means no history.
+        // Origins are Invoicing evidence: without invoice read access they are ignored entirely.
         $historical = [];
         $histOverflow = [];
-        foreach ($facts['billOrigins'] ?? [] as $origin) {
+        foreach ($invoiceReadable ? ($facts['billOrigins'] ?? []) : [] as $origin) {
             if ($origin['obligation_id'] === null) {
                 continue;
             }
@@ -536,9 +554,9 @@ final class AuditInconsistenciesService {
                     $amounts, [], $scale);
             } elseif (!$over && !isset(($facts['_unavailable'] ?? [])['settlements'])
                 && !isset(($facts['_unavailable'] ?? [])['invoiceLinks'])
-                && !isset(($facts['_unavailable'] ?? [])['billOrigins'])) {
+                && (!$invoiceReadable || !isset(($facts['_unavailable'] ?? [])['billOrigins']))) {
                 $gap = $paid - $total;
-                if (isset($historical[$id])) {
+                if ($invoiceReadable && isset($historical[$id])) {
                     // Recorded historical paid evidence (import origin) is authoritative: paid must be
                     // exactly that evidence plus the native settlements. Without invoice read access
                     // the origin is hidden state, so the obligation is neither reported nor suppressed.
@@ -630,7 +648,12 @@ final class AuditInconsistenciesService {
             }
             $maxEnd = $maxEnd === null || (string)$p['ends_on'] > $maxEnd ? (string)$p['ends_on'] : $maxEnd;
         }
+        $lateSeen = [];
         foreach ($facts['lateJournals'] ?? [] as $j) {
+            if (isset($lateSeen[(int)$j['id']])) {
+                continue; // a journal inside overlapping closed periods is reported once
+            }
+            $lateSeen[(int)$j['id']] = true;
             $out[] = self::finding('fiscal_periods', 'journal_posted_into_closed_period', 'error', 'journal',
                 (int)$j['id'], [], [], $scale);
         }
@@ -653,8 +676,9 @@ final class AuditInconsistenciesService {
         foreach ($facts['bankLines'] ?? [] as $t) {
             $id = (int)$t['id'];
             $matched = $t['matched_journal_id'] !== null;
-            $key = json_encode([(int)$t['bank_account_id'], (string)$t['booking_date'],
-                (string)$t['amount_minor'], (string)$t['description']], JSON_THROW_ON_ERROR);
+            // Byte-safe key: the raw description may hold invalid UTF-8.
+            $key = (int)$t['bank_account_id'] . '|' . (string)$t['booking_date'] . '|'
+                . (string)$t['amount_minor'] . '|' . hash('sha256', (string)$t['description']);
             $groups[$key][] = $id;
             if (((string)$t['status'] === 'matched') !== $matched) {
                 $out[] = self::finding('bank_lines', 'bank_line_match_state_mismatch', 'error', 'bank_transaction',
@@ -798,7 +822,7 @@ final class AuditInconsistenciesService {
             ->selectAlias('j.id', 'journal_row')->selectAlias('j.status', 'journal_status')
             ->selectAlias($q->createFunction('COUNT(p.id)'), 'bank_postings')
             ->selectAlias($q->createFunction('SUM(CASE WHEN p.amount_minor = a.amount_minor THEN 1 ELSE 0 END)'), 'bank_pos_match')
-            ->selectAlias($q->createFunction('SUM(CASE WHEN p.amount_minor + a.amount_minor = 0 THEN 1 ELSE 0 END)'), 'bank_neg_match')
+            ->selectAlias($q->createFunction('SUM(CASE WHEN CAST(p.amount_minor AS DECIMAL(20,0)) + CAST(a.amount_minor AS DECIMAL(20,0)) = 0 THEN 1 ELSE 0 END)'), 'bank_neg_match')
             ->from('lfi_allocations', 'a')
             ->leftJoin('a', 'lf_journals', 'j', 'j.id = a.journal_id AND j.space_id = a.space_id')
             ->leftJoin('a', 'lf_postings', 'p',
@@ -813,7 +837,7 @@ final class AuditInconsistenciesService {
         $this->load('claims', $q, $facts, $un);
 
         $q = $b();
-        $q->select('c.journal_id')->from('lf_journal_claims', 'c')
+        $q->select('c.journal_id', 'c.module_id')->from('lf_journal_claims', 'c')
             ->leftJoin('c', 'lf_journals', 'j', 'j.id = c.journal_id AND j.space_id = c.space_id')
             ->where($this->sp($q, 'c.space_id', $spaceId))->andWhere($q->expr()->isNull('j.id'))->orderBy('c.id');
         $this->load('orphanClaims', $q, $facts, $un);
@@ -873,7 +897,7 @@ final class AuditInconsistenciesService {
             ->where($this->sp($q, 'j.space_id', $spaceId))
             ->andWhere($q->expr()->eq('fp.status', $q->createNamedParameter('closed')))
             ->andWhere($q->expr()->isNotNull('fp.closed_at'))
-            ->andWhere($q->expr()->gt('j.created_at', 'fp.closed_at'))->orderBy('j.id');
+            ->andWhere($q->expr()->gt('j.created_at', 'fp.closed_at'))->groupBy('j.id')->orderBy('j.id');
         $this->load('lateJournals', $q, $facts, $un);
 
         $q = $b();
@@ -905,7 +929,10 @@ final class AuditInconsistenciesService {
 
         $q = $b();
         $q->selectAlias($q->createFunction('COUNT(p.id)'), 'n')->selectAlias($q->createFunction('MAX(p.id)'), 'max_id')
-            ->from('lf_postings', 'p')->where($this->sp($q, 'p.space_id', $spaceId));
+            ->from('lf_postings', 'p')
+            ->innerJoin('p', 'lf_journals', 'j', 'j.id = p.journal_id AND j.space_id = p.space_id')
+            ->where($this->sp($q, 'p.space_id', $spaceId))
+            ->andWhere($q->expr()->eq('j.status', $q->createNamedParameter('posted')));
         $facts['ledgerState'] = [$q->executeQuery()->fetchAssociative() ?: []];
 
         $facts['_unavailable'] = $un;

@@ -166,4 +166,40 @@ $t->checkModule('a seeded orphan claim is reported as an error without a drill-d
     static fn(array $v): bool => $orphan($v) && $stateDigest((int)$bad['id']) === $badBefore);
 $t->checkModule('the clean control space reports no orphan claim', $a, $app, 'GET', $path, null, 200,
     static fn(array $v): bool => !$orphan($v));
+// Fiscal: overlapping closed periods must report a late journal exactly once; controls cover a single
+// period and a journal created before the lock. An orphan posting must not count as a posted posting.
+$fis = $t->check('create workspace for fiscal audit cases', $a, 'POST', '/spaces',
+    ['name' => 'Synthetic fiscal audit ' . $tag, 'kind' => 'organization', 'currency' => 'BRL'], 201);
+$fid = (int)$fis['id'];
+$period = static fn(string $key, string $from, string $to): array => ['space_id' => $fid, 'year_id' => 1,
+    'public_key' => $key . $tag, 'label' => $key, 'starts_on' => $from, 'ends_on' => $to, 'revision' => 1,
+    'created_by' => $a, 'created_at' => 1, 'updated_by' => $a, 'updated_at' => 1, 'status' => 'closed',
+    'closed_at' => 1000, 'closed_by' => $a, 'close_reason' => 'synthetic', 'close_revision' => 1, 'cutoff' => $to];
+$seed('lf_fiscal_periods', $period('p1', '2024-01-01', '2024-06-30'));
+$seed('lf_fiscal_periods', $period('p2', '2024-06-01', '2024-12-31'));
+$journal = static fn(string $key, string $on, int $created): array => ['space_id' => $fid, 'effective_on' => $on,
+    'memo' => 'Synthetic', 'external_key' => $key . $tag, 'request_hash' => str_repeat('b', 64),
+    'status' => 'posted', 'created_by' => $a, 'created_at' => $created];
+$overlap = $seed('lf_journals', $journal('overlap', '2024-06-15', 2000));
+$early = $seed('lf_journals', $journal('early', '2024-06-16', 500));
+$single = $seed('lf_journals', $journal('single', '2024-02-10', 2000));
+$post = static fn(int $journalId, int $account, int $amount): array => ['space_id' => $fid,
+    'journal_id' => $journalId, 'account_id' => $account, 'amount_minor' => $amount, 'currency' => 'BRL'];
+foreach ([$overlap, $early, $single] as $journalId) {
+    $seed('lf_postings', $post($journalId, $cash, 100));
+    $seed('lf_postings', $post($journalId, $income, -100));
+}
+$orphanPosting = $seed('lf_postings', $post(2000000002, $cash, 7));
+$fiscalCount = static fn(array $v, int $id): int => count(array_filter($v['findings'],
+    static fn(array $f): bool => $f['code'] === 'journal_posted_into_closed_period'
+        && $f['entity'] === ['type' => 'journal', 'id' => $id]));
+$fiscalBefore = $stateDigest($fid);
+$t->checkModule('late journals are reported once; locked-before journals are not; orphan postings are not counted', $a, $app,
+    'GET', '/spaces/' . $fid . '/audit-inconsistencies', null, 200,
+    static fn(array $v): bool => $fiscalCount($v, $overlap) === 1 && $fiscalCount($v, $single) === 1
+        && $fiscalCount($v, $early) === 0
+        && $v['ledger']['postedPostings'] === '6' && (int)$v['ledger']['maxPostingId'] < $orphanPosting
+        && count(array_filter($v['findings'], static fn(array $f): bool => $f['code'] === 'posting_journal_missing'
+            && $f['entity'] === ['type' => 'journal', 'id' => 2000000002])) === 1
+        && $stateDigest($fid) === $fiscalBefore);
 $t->finish();

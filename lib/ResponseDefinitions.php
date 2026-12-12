@@ -524,6 +524,7 @@ namespace OCA\LibreFinance;
  *     check: string,
  *     status: string,
  *     reason: ?string,
+ *     omitted?: int,
  * }
  *
  * @psalm-type LibreFinanceAuditEntity = array{

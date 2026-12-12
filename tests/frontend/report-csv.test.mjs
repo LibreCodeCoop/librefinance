@@ -209,6 +209,13 @@ test('audit CSV neutralizes formulas, quotes separators and rejects malformed in
   assert.throws(() => auditInconsistenciesCsv({ ...auditResult, findings: 'x' }), /Invalid audit result structure/);
 });
 
+test('audit CSV exports the per-check omitted count', () => {
+  const csv = auditInconsistenciesCsv({
+    ...auditResult, checks: [{ check: 'documents', status: 'checked', reason: null, omitted: 1 }],
+  }).split('\r\n');
+  assert.equal(csv[1], 'check,documents,checked,,,,,,omitted=1,,' + 'a'.repeat(64));
+});
+
 test('audit CSV of a clean report lists every check and no findings', () => {
   const csv = auditInconsistenciesCsv({ ...auditResult, findings: [] });
   assert.equal(csv.split('\r\n').length, 6);

@@ -165,7 +165,8 @@ export function auditInconsistenciesCsv(result) {
   }
   const rows = ['kind,check,status,reason,code,severity,entityType,entityId,amounts,relatedRecords,fingerprint'];
   for (const c of result.checks) {
-    rows.push(['check', c.check, c.status, c.reason, '', '', '', '', '', '', result.fingerprint].map(auditCsvCell).join(','));
+    rows.push(['check', c.check, c.status, c.reason, '', '', '', '', Number.isInteger(c.omitted) ? 'omitted=' + c.omitted : '', '',
+      result.fingerprint].map(auditCsvCell).join(','));
   }
   rows.push(['meta', '', result.findingsTruncated === true ? 'truncated' : 'complete', '', 'findings_truncated',
     '', '', '', 'findingsTruncated=' + (result.findingsTruncated === true ? 'true' : 'false'), '',

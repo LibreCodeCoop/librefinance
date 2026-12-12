@@ -1106,6 +1106,10 @@
                     "reason": {
                         "type": "string",
                         "nullable": true
+                    },
+                    "omitted": {
+                        "type": "integer",
+                        "format": "int64"
                     }
                 }
             },

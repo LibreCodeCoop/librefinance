@@ -62,7 +62,7 @@ final class AuditInconsistenciesServiceTest extends TestCase {
             'bank_statement_balance' => 'no_persisted_statement_balance',
             'member_capital' => 'no_member_capital_source',
             'annual_reserve' => 'no_annual_reserve_source'] as $check => $reason) {
-            self::assertSame(['check' => $check, 'status' => 'unsupported', 'reason' => $reason],
+            self::assertSame(['check' => $check, 'status' => 'unsupported', 'reason' => $reason, 'omitted' => 0],
                 self::entry($result, $check));
         }
         foreach (['categories', 'documents', 'settlements', 'fiscal_periods', 'bank_lines'] as $check) {
@@ -129,7 +129,7 @@ final class AuditInconsistenciesServiceTest extends TestCase {
             'allocationJournals' => [['id' => 1, 'invoice_id' => 1, 'journal_id' => 9, 'amount_minor' => 500,
                 'journal_row' => null, 'journal_status' => null, 'bank_postings' => 0, 'bank_pos_match' => null, 'bank_neg_match' => null]],
             'claims' => [['journal_id' => 40, 'module_id' => 'librefinance_invoicing', 'reference' => 'invoice:99']],
-            'orphanClaims' => [['journal_id' => 41]],
+            'orphanClaims' => [['journal_id' => 41, 'module_id' => 'librefinance_invoicing']],
             'unbalanced' => [['journal_id' => 42, 'total' => 100]],
             'orphanPostings' => [['journal_id' => 43]],
             'emptyJournals' => [['id' => 44]],
@@ -199,7 +199,7 @@ final class AuditInconsistenciesServiceTest extends TestCase {
             'allocations' => [['id' => 1, 'invoice_id' => 1, 'amount_minor' => PHP_INT_MAX],
                 ['id' => 2, 'invoice_id' => 1, 'amount_minor' => 1]],
         ]);
-        self::assertSame(['check' => 'settlements', 'status' => 'unverified', 'reason' => 'money_overflow'],
+        self::assertSame(['check' => 'settlements', 'status' => 'unverified', 'reason' => 'money_overflow', 'omitted' => 0],
             self::entry($result, 'settlements'));
     }
 
@@ -282,7 +282,7 @@ final class AuditInconsistenciesServiceTest extends TestCase {
 
     public function testUnavailableEvidenceIsUnverifiedNotClean(): void {
         $result = self::build(['_unavailable' => ['bankLines' => 'scope_too_large']]);
-        self::assertSame(['check' => 'bank_lines', 'status' => 'unverified', 'reason' => 'scope_too_large'],
+        self::assertSame(['check' => 'bank_lines', 'status' => 'unverified', 'reason' => 'scope_too_large', 'omitted' => 0],
             self::entry($result, 'bank_lines'));
         $unknown = AuditInconsistenciesService::build('BRL', null, [], self::READ_ALL);
         self::assertSame('unknown_currency_precision', self::entry($unknown, 'documents')['reason']);
@@ -336,7 +336,7 @@ final class AuditInconsistenciesServiceTest extends TestCase {
     public function testBankUnmatchedOverflowIsStickyPerAccount(): void {
         $result = self::build(['bankLines' => [self::bankLine(1, PHP_INT_MAX), self::bankLine(2, 1),
             self::bankLine(3, 5), self::bankLine(4, 7, 2)]]);
-        self::assertSame(['check' => 'bank_lines', 'status' => 'unverified', 'reason' => 'money_overflow'],
+        self::assertSame(['check' => 'bank_lines', 'status' => 'unverified', 'reason' => 'money_overflow', 'omitted' => 0],
             self::entry($result, 'bank_lines'));
         $byAccount = [];
         foreach ($result['findings'] as $f) {
@@ -590,7 +590,7 @@ final class AuditInconsistenciesServiceTest extends TestCase {
     }
 
     public function testOrphanJournalFindingsKeepTheIdButOfferNoDrilldown(): void {
-        $result = self::build(['orphanClaims' => [['journal_id' => 41]], 'orphanPostings' => [['journal_id' => 42]],
+        $result = self::build(['orphanClaims' => [['journal_id' => 41, 'module_id' => 'librefinance_invoicing']], 'orphanPostings' => [['journal_id' => 42]],
             'emptyJournals' => [['id' => 43]]]);
         $byCode = [];
         foreach ($result['findings'] as $f) {
@@ -602,6 +602,79 @@ final class AuditInconsistenciesServiceTest extends TestCase {
         }
         // Control: an existing journal keeps its drill-down.
         self::assertArrayNotHasKey('available', $byCode['journal_without_postings']['drilldown']);
+    }
+
+    public function testOrphanClaimOfUnreadableModuleIsNotDisclosed(): void {
+        $facts = ['orphanClaims' => [['journal_id' => 41, 'module_id' => 'librefinance_invoicing']]];
+        self::assertContains('claim_journal_missing', self::codes(self::build($facts), 'documents'));
+        $hidden = array_merge(self::READ_ALL, ['invoice' => false]);
+        self::assertNotContains('claim_journal_missing', self::codes(self::build($facts, $hidden), 'documents'));
+        self::assertStringNotContainsString('41', json_encode(self::build($facts, $hidden)['findings']));
+    }
+
+    public function testHiddenOriginDoesNotChangeObligationOutputWhenInvoicesAreUnreadable(): void {
+        $facts = static fn(array $origins): array => [
+            'obligations' => [['id' => 5, 'amount_minor' => 1000, 'paid_minor' => 500]],
+            'billOrigins' => $origins, 'settlements' => [],
+        ];
+        $origin = [['invoice_id' => 5, 'obligation_id' => 5, 'source_paid_minor' => 500]];
+        $hidden = array_merge(self::READ_ALL, ['invoice' => false]);
+        $with = self::build($facts($origin), $hidden);
+        $without = self::build($facts([]), $hidden);
+        self::assertSame($without['findings'], $with['findings']);
+        self::assertSame($without['fingerprint'], $with['fingerprint']);
+        // Control: readable invoices still reconcile the origin-backed obligation.
+        self::assertSame([], self::codes(self::build($facts($origin)), 'settlements'));
+        self::assertContains('obligation_paid_without_settlements', self::codes(self::build($facts([])), 'settlements'));
+    }
+
+    public function testLateJournalInOverlappingClosedPeriodsIsReportedOnce(): void {
+        $result = self::build(['lateJournals' => [['id' => 8], ['id' => 8], ['id' => 9]]]);
+        $codes = self::codes($result, 'fiscal_periods');
+        self::assertSame(['journal_posted_into_closed_period', 'journal_posted_into_closed_period'], $codes);
+    }
+
+    public function testOmittedCountsAndFullSummarySurviveTheResponseCap(): void {
+        $categories = [];
+        for ($i = 1; $i <= 501; ++$i) {
+            $categories[] = ['id' => $i, 'parent_id' => 99999, 'account_id' => null, 'active' => true];
+        }
+        $facts = ['categories' => $categories, 'accounts' => [],
+            'invoices' => [self::invoice(1, 0, 1100)], 'invoiceLines' => [self::lines(1, 999)]];
+        $result = self::build($facts);
+        self::assertTrue($result['findingsTruncated']);
+        self::assertCount(AuditInconsistenciesService::MAX_FINDINGS, $result['findings']);
+        self::assertSame(502 - 0, $result['summary']['error']);
+        self::assertSame(2, array_sum(array_column($result['checks'], 'omitted')));
+        self::assertSame(2, self::entry($result, 'documents')['omitted'] + self::entry($result, 'categories')['omitted']);
+        $clean = self::build([]);
+        self::assertFalse($clean['findingsTruncated']);
+        self::assertSame(array_fill(0, count($clean['checks']), 0), array_column($clean['checks'], 'omitted'));
+    }
+
+    public function testTruncatedCategoriesNeverInventAMissingParent(): void {
+        $facts = ['categories' => [['id' => 1, 'parent_id' => 77, 'account_id' => null, 'active' => true]],
+            'accounts' => []];
+        self::assertContains('category_parent_missing', self::codes(self::build($facts), 'categories'));
+        $truncated = self::build($facts + ['_unavailable' => ['categories' => 'scope_too_large']]);
+        self::assertNotContains('category_parent_missing', self::codes($truncated, 'categories'));
+        self::assertSame('unverified', self::entry($truncated, 'categories')['status']);
+        $cycle = ['categories' => [['id' => 1, 'parent_id' => 2, 'account_id' => null, 'active' => true],
+            ['id' => 2, 'parent_id' => 1, 'account_id' => null, 'active' => true]], 'accounts' => [],
+            '_unavailable' => ['categories' => 'scope_too_large']];
+        self::assertContains('category_parent_cycle', self::codes(self::build($cycle), 'categories'));
+    }
+
+    public function testInvalidUtf8BankDescriptionStillGroupsDuplicates(): void {
+        $facts = ['bankLines' => [
+            self::line(1, 'unmatched', null, 900, '2026-01-04', "bad\xFF"),
+            self::line(2, 'unmatched', null, 900, '2026-01-04', "bad\xFF"),
+            self::line(3, 'unmatched', null, 900, '2026-01-04', 'other'),
+        ]];
+        $result = self::build($facts);
+        $dups = array_filter($result['findings'], static fn(array $f): bool => $f['code'] === 'bank_line_duplicate');
+        self::assertNotEmpty($dups);
+        self::assertSame(0, count(array_filter($dups, static fn(array $f): bool => $f['entity']['id'] === 3)));
     }
 
     public function testDecimalStringsAreExact(): void {
