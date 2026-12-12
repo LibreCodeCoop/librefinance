@@ -53,7 +53,7 @@ final class FinancialSummaryService {
     public function summary(int $spaceId, string $report, string $from, string $through, string $basis = 'accrual',
         string $source = '', int $categoryId = 0, string $currency = '', int $partyId = 0): array {
         $scope = $this->scope($spaceId, $report, $from, $through, $basis, $source, $categoryId, $currency, $partyId, false);
-        return $this->budget->run($spaceId, fn(): array => $this->readSummary($scope));
+        return $this->budget->run($spaceId, fn(): array => $this->stableSummary($scope));
     }
 
     /** @return array<string,mixed> */
@@ -77,6 +77,13 @@ final class FinancialSummaryService {
             [$rows, $next] = $scope['source'] === 'ledger'
                 ? $this->ledgerRows($scope, $afterId, $limit)
                 : $this->documentRows($scope, $afterId, $limit);
+            // Re-read after the page: every provider (including SQLite, where the
+            // budget opens no read transaction) must describe one database state.
+            $after = $this->readSummary($scope);
+            if (!hash_equals((string)$summary['snapshot'], (string)$after['snapshot'])
+                || $summary['rowCount'] !== $after['rowCount']) {
+                throw new DomainException('ledger_report_changed');
+            }
             $this->authorize($scope);
             return [
                 'report' => $scope['report'], 'source' => $scope['source'], 'basis' => $scope['basis'],
@@ -152,7 +159,25 @@ final class FinancialSummaryService {
     private function readSummary(array $scope): array {
         $state = $scope['source'] === 'ledger' ? $this->ledgerState($scope) : $this->documentState($scope);
         $this->authorize($scope);
-        return self::present($scope, $state['agg'], $state['buckets']);
+        return self::present($scope, $state['agg'], $state['buckets'], $state['fingerprint'] ?? '');
+    }
+
+    /**
+     * Two consecutive reads must agree: a settlement committed between the invoice
+     * header read and the allocation read cannot surface as a mixed report.
+     *
+     * @return array<string,mixed>
+     */
+    private function stableSummary(array $scope): array {
+        $previous = $this->readSummary($scope);
+        for ($attempt = 0; $attempt < 2; ++$attempt) {
+            $next = $this->readSummary($scope);
+            if (hash_equals((string)$previous['snapshot'], (string)$next['snapshot'])) {
+                return $next;
+            }
+            $previous = $next;
+        }
+        throw new DomainException('ledger_report_changed');
     }
 
     /** @return array{agg:array<string,array<string,mixed>>,buckets:array<string,array<string,int>>} */
@@ -260,6 +285,7 @@ final class FinancialSummaryService {
         $buckets = [];
         $afterId = 0;
         $scanned = 0;
+        $hash = hash_init('sha256');
         do {
             $rows = $this->documentQuery($scope, $afterId, self::CHUNK, true)->executeQuery()->fetchAllAssociative();
             $scanned += count($rows);
@@ -267,6 +293,7 @@ final class FinancialSummaryService {
                 throw new DomainException('summary_scope_too_large');
             }
             foreach ($this->classify($rows, $scope) as $item) {
+                hash_update($hash, json_encode($item, JSON_THROW_ON_ERROR) . "\n");
                 $this->accumulate($agg, $buckets, $item);
             }
             if (count($buckets) > self::MAX_GROUPS * 4) {
@@ -276,7 +303,7 @@ final class FinancialSummaryService {
                 $afterId = (int)end($rows)['id'];
             }
         } while (count($rows) === self::CHUNK);
-        return ['agg' => $agg, 'buckets' => $buckets];
+        return ['agg' => $agg, 'buckets' => $buckets, 'fingerprint' => hash_final($hash)];
     }
 
     private function documentQuery(array $scope, int $afterId, int $limit, bool $withCancelled): IQueryBuilder {
@@ -571,13 +598,18 @@ final class FinancialSummaryService {
         self::bucket($buckets, $currency, substr((string)$item['recognizedOn'], 0, 7), 0,
             $item['direction'], $item['base'], 1);
         $direction = $item['sales'] ? 'sales' : 'purchases';
+        $counted = [];
         foreach ($item['components'] as $component) {
             $key = implode('|', [$direction, $component['kind'], $component['code'] ?? '',
                 $component['rateBps'], $component['inclusive'] ? 1 : 0]);
             $a['taxLines'][$key] ??= ['direction' => $direction, 'kind' => $component['kind'],
                 'code' => $component['code'], 'rateBps' => $component['rateBps'],
                 'inclusive' => $component['inclusive'], 'count' => 0, 'taxableBaseMinor' => 0, 'amountMinor' => 0];
-            ++$a['taxLines'][$key]['count'];
+            if (!isset($counted[$key])) {
+                // One contributing document counts once per tax group.
+                $counted[$key] = true;
+                ++$a['taxLines'][$key]['count'];
+            }
             $a['taxLines'][$key]['taxableBaseMinor'] = self::add(
                 $a['taxLines'][$key]['taxableBaseMinor'], $component['taxableBaseMinor']);
             $a['taxLines'][$key]['amountMinor'] = self::add(
@@ -595,7 +627,7 @@ final class FinancialSummaryService {
      * @param array<string,array<string,int>> $buckets
      * @return array<string,mixed>
      */
-    public static function present(array $scope, array $agg, array $buckets): array {
+    public static function present(array $scope, array $agg, array $buckets, string $fingerprint = ''): array {
         ksort($agg);
         $report = $scope['report'];
         $ledger = $scope['source'] === 'ledger';
@@ -608,9 +640,13 @@ final class FinancialSummaryService {
         }
         foreach ($agg as $currency => $a) {
             $rowCount += $a['rows'];
+            // Unavailable evidence is not zero: amounts exist only when at least one
+            // document contributed verified values (a verified net zero still prints "0").
+            $verified = $ledger || ($a['rows'] - $a['unavailable'] - $a['partial']) > 0;
+            $settledKnown = ($a['rows'] - $a['unavailable']) > 0;
             $out = ['currency' => $currency, 'currencyPrecision' => CurrencyMetadata::precision($currency),
                 'rowCount' => $a['rows']];
-            if ($report !== 'tax') {
+            if ($report !== 'tax' && $verified) {
                 if ($report !== 'expense') {
                     $out['incomeMinor'] = (string)$a['income'];
                 }
@@ -624,13 +660,15 @@ final class FinancialSummaryService {
             if ($ledger) {
                 $out['reversalRowCount'] = $a['reversalRows'];
             } else {
-                foreach (['discount', 'tax', 'withheld', 'total'] as $key) {
-                    $out[$key . 'Minor'] = (string)$a[$key];
+                if ($verified) {
+                    foreach (['discount', 'tax', 'withheld', 'total'] as $key) {
+                        $out[$key . 'Minor'] = (string)$a[$key];
+                    }
                 }
                 $out['partialCount'] = $a['partial'];
                 $out['unavailableCount'] = $a['unavailable'];
                 $out['excludedCancelledCount'] = $a['cancelled'];
-                if ($scope['basis'] === 'cash') {
+                if ($scope['basis'] === 'cash' && $settledKnown) {
                     $out['settledMinor'] = (string)$a['settled'];
                 }
                 foreach (['partial' => 'partial_settlement_components_omitted',
@@ -641,7 +679,7 @@ final class FinancialSummaryService {
                     }
                 }
             }
-            if ($report === 'tax') {
+            if ($report === 'tax' && $verified) {
                 $lines = $a['taxLines'];
                 ksort($lines);
                 $sums = ['salesTax' => 0, 'purchaseTax' => 0, 'salesWht' => 0, 'purchaseWht' => 0];
@@ -685,8 +723,13 @@ final class FinancialSummaryService {
             'equivalence' => 'not_claimed', 'limited' => $limitations !== [], 'limitations' => $limitations,
             'rowCount' => $rowCount, 'currencies' => $currencies, 'breakdown' => $breakdown,
         ];
-        $result['snapshot'] = hash('sha256', json_encode(['version' => 1, 'spaceId' => $scope['spaceId'],
-            'summary' => $result], JSON_THROW_ON_ERROR));
+        // The row fingerprint covers every field a drill-down page or export row can
+        // carry (status, number, contact, evidence), so a change between pages is a 409.
+        $payload = ['version' => 1, 'spaceId' => $scope['spaceId'], 'summary' => $result];
+        if ($fingerprint !== '') {
+            $payload['rows'] = $fingerprint;
+        }
+        $result['snapshot'] = hash('sha256', json_encode($payload, JSON_THROW_ON_ERROR));
         return $result;
     }
 

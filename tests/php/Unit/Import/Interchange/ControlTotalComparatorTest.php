@@ -77,6 +77,25 @@ final class ControlTotalComparatorTest extends TestCase {
         self::assertSame(['status' => 'matched', 'diagnostics' => []], $result);
     }
 
+    public function testTaxAndWithholdingTotalsAreComparedExactlyAndAbsenceIsNotZero(): void {
+        // Independent synthetic expectation: 20000 at 10 percent = 2000 tax; 5 percent withholding = 1000.
+        $plan = [$this->cash + ['requiredControls' => ['document_tax_total', 'document_withheld_total']]];
+        $side = static fn(string $ws, string $tax): array => ['cutoff' => '2025-02-01T00:00:00Z', 'scopes' => [
+            ['workspaceId' => $ws, 'currency' => 'BRL', 'scale' => 2, 'controls' => [
+                ['name' => 'document_tax_total', 'minor' => $tax],
+                ['name' => 'document_withheld_total', 'minor' => '1000']]]]];
+        self::assertSame(['status' => 'matched', 'diagnostics' => []],
+            $this->comparator->compare($this->cutoff, $plan, $side('book-a', '2000'), $side('ledger-a', '2000')));
+        $different = $this->comparator->compare($this->cutoff, $plan, $side('book-a', '2000'), $side('ledger-a', '2001'));
+        self::assertSame('different', $different['status']);
+        self::assertSame([['code' => 'changed_control', 'scope' => $this->cash, 'control' => 'document_tax_total']],
+            $different['diagnostics']);
+        $absent = $side('ledger-a', '2000');
+        array_pop($absent['scopes'][0]['controls']);
+        self::assertSame('unverified',
+            $this->comparator->compare($this->cutoff, $plan, $side('book-a', '2000'), $absent)['status']);
+    }
+
     public function testMissingRecordDiffersFromZero(): void {
         $missing = $this->destination;
         array_pop($missing['scopes'][3]['controls']);

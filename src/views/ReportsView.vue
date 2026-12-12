@@ -19,6 +19,7 @@ import LfDateField from '../components/LfDateField.vue'
 import LfSelect from '../components/LfSelect.vue'
 import GeneralLedgerReport from '../components/GeneralLedgerReport.vue'
 import { formatLedgerDate } from '../date.js'
+import { formatGeneralLedgerAmount, retryLedgerExportPage } from '../generalLedger.js'
 import { cashFlowCsv, financialSummaryCsv } from '../reportCsv.js'
 import { ageingDetail, ageingExportPage, ageingSummary, financeApi, financeError,
   financialSummary, financialSummaryDetail, financialSummaryExportPage } from '../services/api.js'
@@ -203,11 +204,25 @@ const summaryExporting = ref(false)
 const summaryError = ref('')
 let summaryGeneration = 0
 let summaryApplied = null
-const summaryAmount = (minor, currency) => minor === null || minor === undefined ? '—' : money(minor, { currency })
+// Exact BigInt-safe formatting from the string, using each currency's own precision
+// from the response (works above 2^53 and for currencies other than the workspace's).
+function summaryAmount(minor, currency) {
+  if (minor === null || minor === undefined) return '—'
+  const precision = (summaryData.value?.currencies ?? []).find(entry => entry.currency === currency)?.currencyPrecision
+  try {
+    return formatGeneralLedgerAmount(String(minor), currency, precision)
+  } catch {
+    // Never print an approximated value: fall back to the exact digits.
+    return currency + ' ' + String(minor)
+  }
+}
 function summaryScope() {
+  const source = summaryReport.value === 'tax' ? 'invoices' : summarySource.value
+  // The category control exists only for ledger scopes; a hidden stale value must not be sent.
   return { report: summaryReport.value, from: from.value, through: through.value, basis: summaryBasis.value,
-    source: summaryReport.value === 'tax' ? 'invoices' : summarySource.value,
-    categoryId: Number(summaryCategoryId.value) || 0, currency: summaryCurrency.value.trim().toUpperCase() }
+    source,
+    categoryId: source === 'ledger' ? Number(summaryCategoryId.value) || 0 : 0,
+    currency: summaryCurrency.value.trim().toUpperCase() }
 }
 function resetSummary() {
   summaryGeneration++
@@ -242,6 +257,7 @@ async function moreSummary() {
   if (!summaryApplied || !summaryNext.value || summaryBusy.value || summaryApplied.spaceId !== Number(activeId.value)) return
   const token = summaryGeneration
   summaryBusy.value = true
+  summaryError.value = ''
   try {
     const page = await financialSummaryDetail(summaryApplied.spaceId, summaryApplied.scope, summaryApplied.snapshot, summaryNext.value)
     if (token !== summaryGeneration) return
@@ -260,8 +276,11 @@ async function exportSummary() {
     const all = []
     let next = 0
     do {
-      const page = await financialSummaryExportPage(spaceId, scope, snapshot, next)
-      if (token !== summaryGeneration) return
+      // Same cursor and snapshot on a busy workspace; 409 and 403 are never retried.
+      const page = await retryLedgerExportPage(
+        () => financialSummaryExportPage(spaceId, scope, snapshot, next),
+        () => token === summaryGeneration)
+      if (!page || token !== summaryGeneration) return
       all.push(...page.rows)
       next = page.nextAfterId
     } while (next !== null)

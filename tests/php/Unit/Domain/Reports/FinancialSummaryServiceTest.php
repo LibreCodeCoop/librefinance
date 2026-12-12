@@ -158,6 +158,70 @@ final class FinancialSummaryServiceTest extends TestCase {
         }
     }
 
+    /** @return array<string,array<string,mixed>> */
+    private static function accumulateDocuments(int $documents, int $linesPerDocument): array {
+        $service = (new \ReflectionClass(FinancialSummaryService::class))->newInstanceWithoutConstructor();
+        $method = new \ReflectionMethod(FinancialSummaryService::class, 'accumulate');
+        $agg = [];
+        $buckets = [];
+        $component = ['kind' => 'vat', 'code' => 'VAT', 'ruleId' => 1, 'rateBps' => 2000, 'inclusive' => false,
+            'taxableBaseMinor' => 1000, 'amountMinor' => 200];
+        for ($i = 0; $i < $documents; ++$i) {
+            $item = ['id' => $i + 1, 'currency' => 'BRL', 'evidence' => 'complete', 'settled' => null,
+                'direction' => 'income', 'base' => 1000 * $linesPerDocument, 'discount' => 0,
+                'tax' => 200 * $linesPerDocument, 'withheld' => 0, 'total' => 1200 * $linesPerDocument,
+                'recognizedOn' => '2026-02-01', 'sales' => true,
+                'components' => array_fill(0, $linesPerDocument, $component)];
+            $method->invokeArgs($service, [&$agg, &$buckets, $item]);
+        }
+        return $agg;
+    }
+
+    public function testTaxGroupCountsEachDocumentOnceWhileSummingEveryLine(): void {
+        $one = self::accumulateDocuments(1, 2)['BRL']['taxLines']['sales|vat|VAT|2000|0'];
+        self::assertSame(1, $one['count']);
+        self::assertSame(2000, $one['taxableBaseMinor']);
+        self::assertSame(400, $one['amountMinor']);
+        $two = self::accumulateDocuments(2, 2)['BRL']['taxLines']['sales|vat|VAT|2000|0'];
+        self::assertSame(2, $two['count']);
+        self::assertSame(4000, $two['taxableBaseMinor']);
+        self::assertSame(800, $two['amountMinor']);
+    }
+
+    public function testCurrencyWithoutVerifiedContributionOmitsAmountsInsteadOfZero(): void {
+        // A single historically part-paid bill on cash basis: evidence unavailable.
+        $result = FinancialSummaryService::present(self::scope('expense', 'invoices', 'cash'),
+            ['BRL' => self::aggregate(['rows' => 1, 'unavailable' => 1])], []);
+        $c = $result['currencies'][0];
+        foreach (['expenseMinor', 'settledMinor', 'discountMinor', 'taxMinor', 'withheldMinor', 'totalMinor'] as $key) {
+            self::assertArrayNotHasKey($key, $c);
+        }
+        self::assertSame(1, $c['unavailableCount']);
+        self::assertContains('evidence_unavailable_values_omitted', $result['limitations']);
+        $tax = FinancialSummaryService::present(self::scope('tax', 'invoices'),
+            ['BRL' => self::aggregate(['rows' => 1, 'unavailable' => 1])], [])['currencies'][0];
+        self::assertArrayNotHasKey('netTaxMinor', $tax);
+        self::assertArrayNotHasKey('taxLines', $tax);
+        // Control: a verified document that nets to zero still prints "0".
+        $zero = FinancialSummaryService::present(self::scope('expense', 'invoices', 'cash'),
+            ['BRL' => self::aggregate(['rows' => 2, 'unavailable' => 1, 'settled' => 0])], [])['currencies'][0];
+        self::assertSame('0', $zero['expenseMinor']);
+        self::assertSame('0', $zero['settledMinor']);
+        self::assertSame('0', $zero['totalMinor']);
+    }
+
+    public function testSnapshotCoversRowFingerprintAndStaysStableWithoutOne(): void {
+        $agg = ['BRL' => self::aggregate(['income' => 100, 'rows' => 1])];
+        $scope = self::scope('income', 'invoices');
+        $plain = FinancialSummaryService::present($scope, $agg, [])['snapshot'];
+        $a = FinancialSummaryService::present($scope, $agg, [], str_repeat('a', 64))['snapshot'];
+        $b = FinancialSummaryService::present($scope, $agg, [], str_repeat('b', 64))['snapshot'];
+        self::assertNotSame($a, $b);
+        self::assertNotSame($plain, $a);
+        self::assertSame($a, FinancialSummaryService::present($scope, $agg, [], str_repeat('a', 64))['snapshot']);
+        self::assertSame($plain, FinancialSummaryService::present($scope, $agg, [])['snapshot']);
+    }
+
     public function testDatesAreCanonicalOrRejected(): void {
         self::call('date', '2028-02-29');
         foreach (['', '2026-1-01', '2027-02-29', '0000-01-01', "2026-01-01\n", '2026-01-01T00:00:00Z'] as $bad) {

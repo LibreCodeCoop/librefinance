@@ -226,7 +226,7 @@ final class TaxCalculator {
                     || !is_int($component['taxableBaseMinor']??null) || !is_int($component['rateBps']??null)
                     || !is_string($component['kind']??null) || !is_bool($component['inclusive']??null)
                     || !in_array($component['kind'],['vat','sales','withholding','other'],true)
-                    || $component['amountMinor']<0) {
+                    || $component['amountMinor']<0 || $component['taxableBaseMinor']!==$base) {
                     return null;
                 }
                 $component['kind']==='withholding'
@@ -259,7 +259,7 @@ final class TaxCalculator {
         }
         $inclusive=(bool)($snapshot['inclusive']??false);
         $amount=$kind==='withholding' ? $withheld : $tax;
-        if (($kind==='withholding' && $tax!==0) || ($kind!=='withholding' && $withheld!==0)
+        if (($kind==='withholding' && $inclusive) || ($kind==='withholding' && $tax!==0) || ($kind!=='withholding' && $withheld!==0)
             || $base!==($inclusive && $kind!=='withholding' ? $gross-$tax : $gross)) {
             return null;
         }

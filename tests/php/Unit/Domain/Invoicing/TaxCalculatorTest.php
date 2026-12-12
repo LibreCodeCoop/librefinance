@@ -414,6 +414,25 @@ final class TaxCalculatorTest extends TestCase {
             'missing amount field' => [['base_minor' => null]],
             'snapshot is not an object' => [['tax_snapshot' => 'not-json']],
             'untaxed line with tax' => [['tax_snapshot' => null]],
+            'component taxable base differs from line base' => [$component(0, ['taxableBaseMinor' => 1])],
+            'withholding component taxable base differs' => [$component(1, ['taxableBaseMinor' => 8999])],
         ];
+    }
+
+    public function testReconcileLineAcceptsComponentBaseEqualToLineBase(): void {
+        $result = TaxCalculator::reconcileLine(self::storedLine());
+        $this->assertSame([9000, 9000], array_column($result['components'], 'taxableBaseMinor'));
+    }
+
+    public function testReconcileLineRejectsInclusiveLegacyWithholding(): void {
+        $line = static fn (bool $inclusive): array => ['quantity' => 1, 'unit_price_minor' => 100,
+            'base_minor' => 100, 'tax_minor' => 0, 'withheld_minor' => 10, 'total_minor' => 90,
+            'tax_snapshot' => ['id' => 3, 'code' => 'WHT', 'kind' => 'withholding', 'rate_bps' => 1000,
+                'inclusive' => $inclusive]];
+        $this->assertNull(TaxCalculator::reconcileLine($line(true)));
+        $result = TaxCalculator::reconcileLine($line(false));
+        $this->assertCount(1, $result['components']);
+        $this->assertFalse($result['components'][0]['inclusive']);
+        $this->assertSame(10, $result['components'][0]['amountMinor']);
     }
 }
