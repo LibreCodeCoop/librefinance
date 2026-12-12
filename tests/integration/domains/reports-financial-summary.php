@@ -201,6 +201,21 @@ $t->checkModule('cash basis keeps the earlier period partial after completion', 
 $t->checkModule('unsettled bill is absent on cash basis', $a, $app, 'GET', $iq('expense', '&basis=cash'), null, 200,
     static fn(array $v): bool => $v['currencies'] === []);
 
+// Document snapshots are validated by constant-size revision queries: continuation pages keep the
+// snapshot, row count and limitations of the first page, and any document change is a 409.
+$docDetail = $ib . '/financial-summary/detail?report=income_expense&source=invoices&from=2026-03-01&through=2026-03-31';
+$first = $t->checkModule('document drill-down first page', $a, $app, 'GET', $docDetail . '&limit=1', null, 200,
+    static fn(array $v): bool => count($v['rows']) === 1 && $v['nextAfterId'] !== null && $v['rowCount'] === 2);
+$t->checkModule('document continuation keeps snapshot, count and limitations', $a, $app, 'GET',
+    $docDetail . '&limit=1&afterId=' . $first['nextAfterId'] . '&snapshot=' . $first['snapshot'], null, 200,
+    static fn(array $v): bool => $v['snapshot'] === $first['snapshot'] && $v['rowCount'] === $first['rowCount']
+        && $v['limitations'] === $first['limitations'] && $v['limited'] === $first['limited']);
+$t->checkModule('a forged document snapshot is refused', $a, $app, 'GET',
+    $docDetail . '&limit=1&afterId=' . $first['nextAfterId'] . '&snapshot=' . str_repeat('0', 64), null, 409);
+$t->checkModule('issue the draft between pages', $a, $inv, 'POST', $ib . '/invoices/' . $draft['id'] . '/issue', [], 200);
+$t->checkModule('a document change between pages is refused', $a, $app, 'GET',
+    $docDetail . '&limit=1&afterId=' . $first['nextAfterId'] . '&snapshot=' . $first['snapshot'], null, 409);
+
 // Invoice permissions: outsider 404; the invoice source also needs invoice.read.
 $t->checkModule('outsider cannot read the invoice summary', $b, $app, 'GET', $iq('income'), null, 404);
 $t->check('disable invoicing', $a, 'PUT', $ib . '/modules/' . $inv, ['enabled' => false], 200);

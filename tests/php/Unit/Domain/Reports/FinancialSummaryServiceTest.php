@@ -218,6 +218,35 @@ final class FinancialSummaryServiceTest extends TestCase {
         self::assertSame('0', $zero['totalMinor']);
     }
 
+    public function testTaxTotalsAreOmittedPerDirectionWithoutVerifiedEvidence(): void {
+        $line = ['direction' => 'sales', 'kind' => 'vat', 'code' => null, 'rateBps' => 2000, 'inclusive' => false,
+            'count' => 1, 'taxableBaseMinor' => 9000, 'amountMinor' => 1800];
+        $tax = ['sales|vat||2000|0' => $line];
+        // Paid sale + partially paid bill: purchase side and net are omitted.
+        $c = FinancialSummaryService::present(self::scope('tax', 'invoices', 'cash'),
+            ['BRL' => self::aggregate(['rows' => 2, 'partial' => 1, 'taxLines' => $tax,
+                'dirRows' => ['income' => 1, 'expense' => 1], 'dirUnverified' => ['income' => 0, 'expense' => 1]])], [])['currencies'][0];
+        self::assertSame('1800', $c['outputTaxMinor']);
+        self::assertSame('0', $c['withholdingOnSalesMinor']);
+        foreach (['inputTaxMinor', 'withholdingOnPurchasesMinor', 'netTaxMinor'] as $key) {
+            self::assertArrayNotHasKey($key, $c);
+        }
+        // Mirror: partial sale + paid bill.
+        $m = FinancialSummaryService::present(self::scope('tax', 'invoices', 'cash'),
+            ['BRL' => self::aggregate(['rows' => 2, 'partial' => 1,
+                'dirRows' => ['income' => 1, 'expense' => 1], 'dirUnverified' => ['income' => 1, 'expense' => 0]])], [])['currencies'][0];
+        self::assertSame('0', $m['inputTaxMinor']);
+        foreach (['outputTaxMinor', 'withholdingOnSalesMinor', 'netTaxMinor'] as $key) {
+            self::assertArrayNotHasKey($key, $m);
+        }
+        // Control: both verified, and a sale with no bills prints a true zero input.
+        $ok = FinancialSummaryService::present(self::scope('tax', 'invoices', 'cash'),
+            ['BRL' => self::aggregate(['rows' => 1, 'taxLines' => $tax,
+                'dirRows' => ['income' => 1, 'expense' => 0]])], [])['currencies'][0];
+        self::assertSame('0', $ok['inputTaxMinor']);
+        self::assertSame('1800', $ok['netTaxMinor']);
+    }
+
     public function testSnapshotCoversRowFingerprintAndStaysStableWithoutOne(): void {
         $agg = ['BRL' => self::aggregate(['income' => 100, 'rows' => 1])];
         $scope = self::scope('income', 'invoices');

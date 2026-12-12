@@ -70,19 +70,26 @@ final class FinancialSummaryService {
             throw new DomainException('invalid_limit');
         }
         return $this->budget->run($spaceId, function () use ($scope, $snapshot, $afterId, $limit): array {
-            $summary = $this->readSummary($scope);
-            if ($snapshot !== '' && !hash_equals((string)$summary['snapshot'], $snapshot)) {
-                throw new DomainException('ledger_report_changed');
-            }
-            [$rows, $next] = $scope['source'] === 'ledger'
-                ? $this->ledgerRows($scope, $afterId, $limit)
-                : $this->documentRows($scope, $afterId, $limit);
-            // Re-read after the page: every provider (including SQLite, where the
-            // budget opens no read transaction) must describe one database state.
-            $after = $this->readSummary($scope);
-            if (!hash_equals((string)$summary['snapshot'], (string)$after['snapshot'])
-                || $summary['rowCount'] !== $after['rowCount']) {
-                throw new DomainException('ledger_report_changed');
+            if ($scope['source'] === 'invoices') {
+                // Documents: one full classification at most (the first page); a continuation
+                // is validated by a constant number of aggregate revision queries, so the cost of
+                // an export is pages x page-size, not pages x scope.
+                $summary = $snapshot === '' ? $this->readSummary($scope) : $this->tokenSummary($scope, $snapshot);
+                [$rows, $next] = $this->documentRows($scope, $afterId, $limit);
+                $this->verifyToken($scope, (string)$summary['snapshot']);
+            } else {
+                $summary = $this->readSummary($scope);
+                if ($snapshot !== '' && !hash_equals((string)$summary['snapshot'], $snapshot)) {
+                    throw new DomainException('ledger_report_changed');
+                }
+                [$rows, $next] = $this->ledgerRows($scope, $afterId, $limit);
+                // Re-read after the page: every provider (including SQLite, where the
+                // budget opens no read transaction) must describe one database state.
+                $after = $this->readSummary($scope);
+                if (!hash_equals((string)$summary['snapshot'], (string)$after['snapshot'])
+                    || $summary['rowCount'] !== $after['rowCount']) {
+                    throw new DomainException('ledger_report_changed');
+                }
             }
             $this->authorize($scope);
             return [
@@ -157,18 +164,35 @@ final class FinancialSummaryService {
 
     /** @return array<string,mixed> */
     private function readSummary(array $scope): array {
-        $state = $scope['source'] === 'ledger' ? $this->ledgerState($scope) : $this->documentState($scope);
+        if ($scope['source'] === 'ledger') {
+            $state = $this->ledgerState($scope);
+            $this->authorize($scope);
+            return self::present($scope, $state['agg'], $state['buckets']);
+        }
+        // A settlement committed between the header read and the allocation read changes the
+        // revision, so a mixed state is retried and never reported.
+        for ($attempt = 0;; ++$attempt) {
+            $before = $this->revision($scope);
+            $state = $this->documentState($scope);
+            $after = $this->revision($scope);
+            if (hash_equals($before, $after)) {
+                break;
+            }
+            if ($attempt >= 2) {
+                throw new DomainException('ledger_report_changed');
+            }
+        }
         $this->authorize($scope);
-        return self::present($scope, $state['agg'], $state['buckets'], $state['fingerprint'] ?? '');
+        $summary = self::present($scope, $state['agg'], $state['buckets']);
+        $summary['snapshot'] = self::token($scope, $after, (int)$summary['rowCount'], self::flags($state['agg']));
+        return $summary;
     }
 
-    /**
-     * Two consecutive reads must agree: a settlement committed between the invoice
-     * header read and the allocation read cannot surface as a mixed report.
-     *
-     * @return array<string,mixed>
-     */
+    /** @return array<string,mixed> */
     private function stableSummary(array $scope): array {
+        if ($scope['source'] === 'invoices') {
+            return $this->readSummary($scope);
+        }
         $previous = $this->readSummary($scope);
         for ($attempt = 0; $attempt < 2; ++$attempt) {
             $next = $this->readSummary($scope);
@@ -178,6 +202,86 @@ final class FinancialSummaryService {
             $previous = $next;
         }
         throw new DomainException('ledger_report_changed');
+    }
+
+    /**
+     * Opaque document snapshot: a digest of the scope and of constant-size aggregates of every
+     * input a row can depend on, followed by the row count and limitation flags it was issued for.
+     *
+     * @param array<string,mixed> $scope
+     */
+    private static function token(array $scope, string $revision, int $rowCount, int $flags): string {
+        $payload = sprintf('%08x%01x', $rowCount, $flags);
+        $digest = substr(hash('sha256', json_encode(['v' => 2, $scope['spaceId'], $scope['report'], $scope['source'],
+            $scope['basis'], $scope['from'], $scope['through'], $scope['currency'], $scope['partyId'],
+            $revision, $payload], JSON_THROW_ON_ERROR)), 0, 55);
+        return $digest . $payload;
+    }
+
+    /** @param array<string,array<string,mixed>> $agg */
+    private static function flags(array $agg): int {
+        $flags = 0;
+        foreach ($agg as $a) {
+            $flags |= ($a['partial'] > 0 ? 1 : 0) | ($a['unavailable'] > 0 ? 2 : 0) | ($a['cancelled'] > 0 ? 4 : 0);
+        }
+        return $flags;
+    }
+
+    /** @return array<string,mixed> */
+    private function tokenSummary(array $scope, string $token): array {
+        $this->verifyToken($scope, $token);
+        $rowCount = (int)hexdec(substr($token, 55, 8));
+        $flags = (int)hexdec(substr($token, 63, 1));
+        $limitations = $scope['basis'] === 'cash' ? ['undated_historical_settlements_not_included'] : [];
+        foreach ([1 => 'partial_settlement_components_omitted', 2 => 'evidence_unavailable_values_omitted',
+            4 => 'cancelled_documents_excluded'] as $bit => $code) {
+            if (($flags & $bit) !== 0) {
+                $limitations[] = $code;
+            }
+        }
+        sort($limitations);
+        return ['snapshot' => $token, 'rowCount' => $rowCount, 'limited' => $limitations !== [],
+            'limitations' => $limitations];
+    }
+
+    private function verifyToken(array $scope, string $token): void {
+        $rowCount = (int)hexdec(substr($token, 55, 8));
+        $flags = (int)hexdec(substr($token, 63, 1));
+        if (!hash_equals(self::token($scope, $this->revision($scope), $rowCount, $flags), $token)) {
+            throw new DomainException('ledger_report_changed');
+        }
+    }
+
+    /**
+     * Constant number of aggregate statements, independent of the scope size: document count,
+     * identities, optimistic versions and statuses; settlement allocations and their journal
+     * states; posted reversal journals. Any settlement, reversal or status change alters it.
+     */
+    private function revision(array $scope): string {
+        $q = $this->db->getQueryBuilder();
+        $q->select($q->createFunction('COUNT(i.id) AS c'), $q->createFunction('COALESCE(SUM(i.id), 0) AS s'),
+            $q->createFunction('COALESCE(SUM(i.version), 0) AS v'),
+            $q->createFunction("COALESCE(SUM(CASE WHEN i.status = 'issued' THEN i.id ELSE 0 END), 0) AS s1"),
+            $q->createFunction("COALESCE(SUM(CASE WHEN i.status = 'partially_paid' THEN i.id ELSE 0 END), 0) AS s2"),
+            $q->createFunction("COALESCE(SUM(CASE WHEN i.status = 'paid' THEN i.id ELSE 0 END), 0) AS s3"),
+            $q->createFunction("COALESCE(SUM(CASE WHEN i.status = 'cancelled' THEN i.id ELSE 0 END), 0) AS s4"));
+        $this->documentFilter($q, $scope, 0, true);
+        $docs = $q->executeQuery()->fetchAssociative();
+        $a = $this->db->getQueryBuilder();
+        $a->select($a->createFunction('COUNT(al.id) AS c'), $a->createFunction('COALESCE(SUM(al.id), 0) AS s'),
+            $a->createFunction("COALESCE(SUM(CASE WHEN aj.status = 'posted' THEN 1 ELSE 0 END), 0) AS p"))
+            ->from('lfi_allocations', 'al')
+            ->innerJoin('al', 'lf_journals', 'aj', 'aj.id = al.journal_id AND aj.space_id = al.space_id')
+            ->where($a->expr()->eq('al.space_id', $a->createNamedParameter($scope['spaceId'], IQueryBuilder::PARAM_INT)));
+        $allocations = $a->executeQuery()->fetchAssociative();
+        $r = $this->db->getQueryBuilder();
+        $r->select($r->createFunction('COUNT(id) AS c'), $r->createFunction('COALESCE(SUM(id), 0) AS s'))
+            ->from('lf_journals')
+            ->where($r->expr()->eq('space_id', $r->createNamedParameter($scope['spaceId'], IQueryBuilder::PARAM_INT)))
+            ->andWhere($r->expr()->eq('status', $r->createNamedParameter('posted')))
+            ->andWhere($r->expr()->isNotNull('reversed_journal_id'));
+        $reversals = $r->executeQuery()->fetchAssociative();
+        return hash('sha256', json_encode([$docs, $allocations, $reversals], JSON_THROW_ON_ERROR));
     }
 
     /** @return array{agg:array<string,array<string,mixed>>,buckets:array<string,array<string,int>>} */
@@ -285,7 +389,6 @@ final class FinancialSummaryService {
         $buckets = [];
         $afterId = 0;
         $scanned = 0;
-        $hash = hash_init('sha256');
         do {
             $rows = $this->documentQuery($scope, $afterId, self::CHUNK, true)->executeQuery()->fetchAllAssociative();
             $scanned += count($rows);
@@ -293,7 +396,6 @@ final class FinancialSummaryService {
                 throw new DomainException('summary_scope_too_large');
             }
             foreach ($this->classify($rows, $scope) as $item) {
-                hash_update($hash, json_encode($item, JSON_THROW_ON_ERROR) . "\n");
                 $this->accumulate($agg, $buckets, $item);
             }
             if (count($buckets) > self::MAX_GROUPS * 4) {
@@ -303,18 +405,23 @@ final class FinancialSummaryService {
                 $afterId = (int)end($rows)['id'];
             }
         } while (count($rows) === self::CHUNK);
-        return ['agg' => $agg, 'buckets' => $buckets, 'fingerprint' => hash_final($hash)];
+        return ['agg' => $agg, 'buckets' => $buckets];
     }
 
     private function documentQuery(array $scope, int $afterId, int $limit, bool $withCancelled): IQueryBuilder {
         $q = $this->db->getQueryBuilder();
+        $q->select('i.id', 'i.number', 'i.kind', 'i.status', 'i.contact_id', 'i.currency', 'i.issue_on',
+            'i.subtotal_minor', 'i.tax_minor', 'i.withheld_minor', 'i.total_minor', 'i.paid_minor');
+        $this->documentFilter($q, $scope, $afterId, $withCancelled);
+        return $q->orderBy('i.id', 'ASC')->setMaxResults($limit);
+    }
+
+    private function documentFilter(IQueryBuilder $q, array $scope, int $afterId, bool $withCancelled): void {
         $statuses = ['issued', 'partially_paid', 'paid'];
         if ($withCancelled && $scope['basis'] === 'accrual') {
             $statuses[] = 'cancelled';
         }
-        $q->select('i.id', 'i.number', 'i.kind', 'i.status', 'i.contact_id', 'i.currency', 'i.issue_on',
-            'i.subtotal_minor', 'i.tax_minor', 'i.withheld_minor', 'i.total_minor', 'i.paid_minor')
-            ->from('lfi_invoices', 'i')
+        $q->from('lfi_invoices', 'i')
             ->where($q->expr()->eq('i.space_id', $q->createNamedParameter($scope['spaceId'], IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->gt('i.id', $q->createNamedParameter($afterId, IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->in('i.status', $q->createNamedParameter($statuses, IQueryBuilder::PARAM_STR_ARRAY)))
@@ -340,7 +447,6 @@ final class FinancialSummaryService {
                 . $q->createNamedParameter($scope['from']) . ' AND aj.effective_on <= '
                 . $q->createNamedParameter($scope['through']) . ')');
         }
-        return $q->orderBy('i.id', 'ASC')->setMaxResults($limit);
     }
 
     /** @return array{0:list<array<string,mixed>>,1:?int} */
@@ -707,11 +813,23 @@ final class FinancialSummaryService {
                         'taxableBaseMinor' => (string)$line['taxableBaseMinor'],
                         'amountMinor' => (string)$line['amountMinor']];
                 }
-                $out['outputTaxMinor'] = (string)$sums['salesTax'];
-                $out['inputTaxMinor'] = (string)$sums['purchaseTax'];
-                $out['netTaxMinor'] = (string)self::add($sums['salesTax'], self::negate($sums['purchaseTax']));
-                $out['withholdingOnSalesMinor'] = (string)$sums['salesWht'];
-                $out['withholdingOnPurchasesMinor'] = (string)$sums['purchaseWht'];
+                // Evidence is judged per direction: totals of a direction whose records are
+                // all unavailable or partial are omitted; a direction without records is a true zero.
+                $salesOk = $ledger || $a['dirRows']['income'] === 0
+                    || $a['dirRows']['income'] - $a['dirUnverified']['income'] > 0;
+                $purchasesOk = $ledger || $a['dirRows']['expense'] === 0
+                    || $a['dirRows']['expense'] - $a['dirUnverified']['expense'] > 0;
+                if ($salesOk) {
+                    $out['outputTaxMinor'] = (string)$sums['salesTax'];
+                    $out['withholdingOnSalesMinor'] = (string)$sums['salesWht'];
+                }
+                if ($purchasesOk) {
+                    $out['inputTaxMinor'] = (string)$sums['purchaseTax'];
+                    $out['withholdingOnPurchasesMinor'] = (string)$sums['purchaseWht'];
+                }
+                if ($salesOk && $purchasesOk) {
+                    $out['netTaxMinor'] = (string)self::add($sums['salesTax'], self::negate($sums['purchaseTax']));
+                }
             }
             $currencies[] = $out;
         }
