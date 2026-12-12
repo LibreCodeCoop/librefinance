@@ -570,7 +570,12 @@ receita/despesa) e `invoices` (faturas e contas a pagar emitidas) nunca são
 somadas, para não contar duas vezes uma venda faturada e recebida. Um estorno
 contabilizado tem sinal oposto e já está no líquido. Quando a evidência é
 incompleta o valor é omitido (`null` na linha, contado em `unavailableCount`) e
-`limited` e `limitations` o declaram; `equivalence` é sempre `not_claimed`.
+`limited` e `limitations` o declaram; `equivalence` é sempre `not_claimed`
+(também onde a evidência histórica é incompleta; o status permanece Parcial).
+Evidência de navegador (escrita, não resultado de execução):
+[tests/e2e/general-ledger.spec.mjs](../tests/e2e/general-ledger.spec.mjs) cobre
+filtros, detalhamento paginado, exportação CSV do proprietário, 403 do leitor
+na exportação e descarte de respostas atrasadas.
 Nas linhas de fatura/conta a pagar, `issueOn` é sempre a data de emissão e
 `date` é a data de reconhecimento na base de competência; na base de caixa é a
 data da baixa que completa o título quando ele fica quitado no período, ou a
