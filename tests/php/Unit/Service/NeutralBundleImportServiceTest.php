@@ -1485,6 +1485,33 @@ final class NeutralBundleImportServiceTest extends TestCase {
         self::assertSame(['a1' => 'inconsistent', 'a2' => 'inconsistent'], self::bundleClasses($conflict));
     }
 
+    public function testCurrencyInventoryReportsVerifiedScaleNineAndItsResourceConflict(): void {
+        $conflict = $this->inventoryOf([
+            self::moneyBill('c1', [['total', 'USD', 2]]),
+            self::moneyBill('c2', [['total', 'USD', 9]]),
+        ]);
+        self::assertSame(['c1' => 'inconsistent', 'c2' => 'inconsistent'], self::bundleClasses($conflict));
+        $details = [];
+        foreach ($conflict['rows'] as $row) {
+            if ($row['source'] === 'bundle' && $row['resource'] === 'bills') {
+                $details[$row['recordId']] = $row['detail'];
+            }
+        }
+        self::assertSame(['c1' => 'resource_scale_conflict', 'c2' => 'resource_scale_conflict'], $details);
+        $byKey = [];
+        foreach ($conflict['counts'] as $c) {
+            if ($c['source'] === 'bundle' && $c['resource'] === 'bills') {
+                $byKey[$c['currency'] . '/' . $c['scale'] . '/' . $c['classification']] = $c['entries'];
+            }
+        }
+        self::assertSame(['USD/2/inconsistent' => 1, 'USD/9/inconsistent' => 1], $byKey);
+        $alone = $this->inventoryOf([self::moneyBill('c3', [['total', 'USD', 9]])]);
+        self::assertSame(['c3' => 'scale_mismatch'], self::bundleClasses($alone));
+        // Control: USD/2 only stays unchanged.
+        $control = $this->inventoryOf([self::moneyBill('c4', [['total', 'USD', 2]])]);
+        self::assertSame(['c4' => 'supported_rate_only'], self::bundleClasses($control));
+    }
+
     public function testLargeCapturesSpanPagesWithExactTotalsAndNoSilentTruncation(): void {
         $bills = [];
         for ($i = 0; $i < 620; $i++) {

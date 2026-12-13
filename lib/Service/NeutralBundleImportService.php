@@ -41,6 +41,8 @@ final class NeutralBundleImportService {
     private const IMPORT_MAX_BYTES = 131072;
     private const MAX_BYTES = 131072;
     private const MAX_SCALE = 8;
+    /** Largest scale BundleValidator accepts as verified transport evidence (inventory only). */
+    private const MAX_DECLARED_SCALE = 9;
     /** Statuses the destination plan recognizes; any other value is withheld, never mapped. */
     private const BILL_STATUSES = ['open', 'partial', 'paid'];
     private const MAX_DIAGNOSTICS = 2000;
@@ -214,7 +216,7 @@ final class NeutralBundleImportService {
             }
         }
         $valid = static fn(mixed $c, mixed $s): bool => is_string($c) && preg_match('/^[A-Z]{3}$/D', $c) === 1
-            && is_int($s) && $s >= 0 && $s <= self::MAX_SCALE;
+            && is_int($s) && $s >= 0 && $s <= self::MAX_DECLARED_SCALE;
         // Scales declared per currency within one resource: several are incompatible.
         $scalesOf = [];
         foreach ($records as $r) {
@@ -246,6 +248,11 @@ final class NeutralBundleImportService {
             $entryClasses = [];
             foreach ($r['pairs'] as [$c, $s]) {
                 $class = CurrencyMetadata::classify($c, $s);
+                if ($class === 'unresolved' && $valid($c, $s)) {
+                    // Verified scale above the native registry bound (9): never "malformed".
+                    $class = CurrencyMetadata::classify($c, 0) === 'unsupported_currency'
+                        ? 'unsupported_currency' : 'scale_mismatch';
+                }
                 $entryDetail = $detail;
                 if ($entryDetail === null && $valid($c, $s)
                     && count($scalesOf[$r['source'] . "\0" . $r['resource'] . "\0" . $c]) > 1) {
@@ -259,7 +266,7 @@ final class NeutralBundleImportService {
                 }
                 $entryClasses[$class] = true;
                 $normalizedCurrency = is_string($c) && preg_match('/^[A-Z]{3}$/D', $c) === 1 ? $c : null;
-                $normalizedScale = is_int($s) && $s >= 0 && $s <= self::MAX_SCALE ? $s : null;
+                $normalizedScale = is_int($s) && $s >= 0 && $s <= self::MAX_DECLARED_SCALE ? $s : null;
                 $countKey = implode("\0", [$r['source'], $r['resource'], (string)$normalizedCurrency,
                     $normalizedScale === null ? '' : (string)$normalizedScale, $class]);
                 $counts[$countKey] ??= ['source' => $r['source'], 'resource' => $r['resource'],
