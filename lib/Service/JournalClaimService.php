@@ -124,6 +124,71 @@ final class JournalClaimService {
     }
 
     /**
+     * Delete only the claim of one module reference on one journal, inside the
+     * caller's transaction. Lock order matches claim(): fiscal period, journal
+     * row, then the claim row. Never touches journal, posting or balance rows.
+     *
+     * @return array{id:int,module_id:string,reference:string}
+     */
+    public function release(int $spaceId, int $journalId, string $moduleId, string $reference): array {
+        $this->access->requireFinancialCapability($spaceId, 'ledger.post');
+        if (!preg_match('/^librefinance_[a-z][a-z0-9_]{2,40}$/', $moduleId)
+            || !preg_match('/^[A-Za-z0-9_.:-]{4,64}$/', $reference)) {
+            throw new DomainException('invalid_journal_claim');
+        }
+        $d = $this->db->getQueryBuilder();
+        $d->select('effective_on')->from('lf_journals')
+            ->where($d->expr()->eq('space_id', $d->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($d->expr()->eq('id', $d->createNamedParameter($journalId, IQueryBuilder::PARAM_INT)));
+        $effectiveOn = $d->executeQuery()->fetchOne();
+        if ($effectiveOn === false) {
+            throw new DomainException('journal_not_found');
+        }
+        if ($this->periods->lockPeriodClosed($spaceId, (string)$effectiveOn)) {
+            throw new DomainException('fiscal_period_closed');
+        }
+        try {
+            $this->journal($spaceId, $journalId);
+            $q = $this->db->getQueryBuilder();
+            $q->select('id', 'module_id', 'reference')->from('lf_journal_claims')
+                ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('journal_id', $q->createNamedParameter($journalId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('module_id', $q->createNamedParameter($moduleId)));
+            if ($this->db->getDatabaseProvider() !== IDBConnection::PLATFORM_SQLITE) {
+                $q->forUpdate();
+            }
+            $claim = $q->executeQuery()->fetchAssociative();
+            if ($claim === false) {
+                // Distinguish a claim owned by another module from a missing one.
+                $o = $this->db->getQueryBuilder();
+                $o->select('id')->from('lf_journal_claims')
+                    ->where($o->expr()->eq('space_id', $o->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                    ->andWhere($o->expr()->eq('journal_id', $o->createNamedParameter($journalId, IQueryBuilder::PARAM_INT)));
+                if ($o->executeQuery()->fetchOne() !== false) {
+                    throw new DomainException('journal_claim_owner_mismatch');
+                }
+                throw new DomainException('journal_claim_not_found');
+            }
+        } catch (\OCP\DB\Exception $e) {
+            throw $this->concurrentModification($e);
+        }
+        if ((string)$claim['reference'] !== $reference) {
+            throw new DomainException('journal_claim_owner_mismatch');
+        }
+        $x = $this->db->getQueryBuilder();
+        $x->delete('lf_journal_claims')
+            ->where($x->expr()->eq('id', $x->createNamedParameter((int)$claim['id'], IQueryBuilder::PARAM_INT)))
+            ->andWhere($x->expr()->eq('space_id', $x->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($x->expr()->eq('journal_id', $x->createNamedParameter($journalId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($x->expr()->eq('module_id', $x->createNamedParameter($moduleId)))
+            ->andWhere($x->expr()->eq('reference', $x->createNamedParameter($reference)));
+        if ($x->executeStatement() !== 1) {
+            throw new DomainException('journal_claim_not_found');
+        }
+        return ['id' => (int)$claim['id'], 'module_id' => $moduleId, 'reference' => $reference];
+    }
+
+    /**
      * MariaDB with snapshot isolation (error 1020, "record has changed since
      * last read") rejects a locking read of a row another connection changed
      * after this transaction's snapshot. The journal was modified concurrently,

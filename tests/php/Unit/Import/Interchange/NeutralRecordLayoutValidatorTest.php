@@ -692,6 +692,51 @@ final class NeutralRecordLayoutValidatorTest extends TestCase {
         self::assertContains('duplicate_reconciliation', self::item($result, 'A/reconciliations/r2')['reasons']);
     }
 
+    /** @return array<string,mixed> effect resources whose payment and reconciliation are source-only */
+    private static function sourceOnlyEffects(string $movementMinor): array {
+        $e = self::effectResources();
+        $p = (array)$e['payments'][0]['fields'];
+        unset($p['posted_journal_id']);
+        $e['payments'][0]['fields'] = (object)$p;
+        $r = (array)$e['reconciliations'][0]['fields'];
+        unset($r['posted_journal_id']);
+        $e['reconciliations'][0]['fields'] = (object)$r;
+        $e['movements'][0]['money'] = [self::m('amount', $movementMinor)];
+        $e['reconciliations'][0]['money'] = [self::m('amount', $movementMinor)];
+        return $e;
+    }
+
+    public function testSourceOnlyReconciliationMustMatchThePaymentAmountAndTheSettlementStillQualifies(): void {
+        $result = self::goEffects(self::sourceOnlyEffects('6999'));
+        $rec = self::item($result, 'A/reconciliations/r1');
+        self::assertFalse($rec['qualified']);
+        self::assertContains('reconciliation_payment_amount_conflict', $rec['reasons']);
+        self::assertTrue(self::item($result, 'A/settlements/s1')['qualified']);
+        // Control: the exact 7,000 outflow stays qualified.
+        $control = self::item(self::goEffects(self::sourceOnlyEffects('7000')), 'A/reconciliations/r1');
+        self::assertTrue($control['qualified'], json_encode($control['reasons']));
+    }
+
+    public function testReconciliationFollowsItsPaymentWhenThePaymentIsDeferred(): void {
+        $result = self::inspectWithStatus('settlements');
+        self::assertContains('collection_incomplete', self::item($result, 'A/payments/p1')['reasons']);
+        $rec = self::item($result, 'A/reconciliations/r1');
+        self::assertFalse($rec['qualified']);
+        self::assertContains('collection_incomplete', $rec['reasons']);
+    }
+
+    public function testTruncatedTransferLegsDeferTheirPairWhileACompleteCollectionQualifies(): void {
+        $result = self::inspectWithStatus('transfer_legs');
+        foreach (['A/transfer_legs/tl-out', 'A/transfer_legs/tl-in'] as $key) {
+            $item = self::item($result, $key);
+            self::assertFalse($item['qualified']);
+            self::assertContains('collection_incomplete', $item['reasons']);
+        }
+        $complete = self::goEffects(self::effectResources());
+        self::assertTrue(self::item($complete, 'A/transfer_legs/tl-out')['qualified']);
+        self::assertTrue(self::item($complete, 'A/transfer_legs/tl-in')['qualified']);
+    }
+
     public function testOriginIdMustEqualTheRecordIdAndZeroAmountsAreRefused(): void {
         $e = self::effectResources();
         $fields = (array)$e['movements'][0]['fields'];

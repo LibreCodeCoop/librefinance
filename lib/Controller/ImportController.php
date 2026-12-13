@@ -444,20 +444,7 @@ final class ImportController extends Controller {
             return new JSONResponse($work(), 200);
         } catch (DomainException $e) {
             $name = $e->getMessage();
-            return new JSONResponse(['error' => $name], match ($name) {
-                'space_not_found', 'module_not_found', 'import_source_not_found',
-                    'destination_company_not_found' => 404,
-                'module_disabled', 'permission_denied' => 403,
-                'authentication_required' => 401,
-                'import_conflict', 'import_preview_changed',
-                    'account_reference_busy', 'import_concurrent_change', 'category_code_conflict',
-                    'company_tax_id_conflict', 'import_mapping_stale',
-                    'import_bill_total_mismatch', 'import_bill_status_review',
-                    'import_source_unavailable', 'source_binding_conflict',
-                    'source_binding_stale', 'bank_transaction_matched',
-                    'journal_already_claimed', 'fiscal_period_closed' => 409,
-                default => 422,
-            });
+            return new JSONResponse(['error' => $name], NeutralBundleImportService::httpStatus($name));
         }
     }
 }

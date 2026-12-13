@@ -386,6 +386,11 @@
       "route": "librefinance.banking.match"
     },
     {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/transactions/{transactionId}/release-match",
+      "request": "POST",
+      "route": "librefinance.banking.releasematch"
+    },
+    {
       "path": "/apps/librefinance/api/spaces/{spaceId}/statement-balance",
       "request": "POST",
       "route": "librefinance.banking.statementbalance"
@@ -514,6 +519,36 @@
       "path": "/apps/librefinance/api/spaces/{spaceId}/invoice-origin-identities",
       "request": "GET",
       "route": "librefinance.invoice.originidentities"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/invoice-recurring-templates",
+      "request": "GET",
+      "route": "librefinance.invoice.recurringindex"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/invoice-recurring-templates/preview",
+      "request": "POST",
+      "route": "librefinance.invoice.recurringpreview"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/invoice-recurring-templates",
+      "request": "POST",
+      "route": "librefinance.invoice.recurringapprove"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/invoice-recurring-templates/{templateId}/pause",
+      "request": "POST",
+      "route": "librefinance.invoice.recurringpause"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/invoice-recurring-templates/{templateId}/resume",
+      "request": "POST",
+      "route": "librefinance.invoice.recurringresume"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/invoice-recurring-templates/{templateId}/stop",
+      "request": "POST",
+      "route": "librefinance.invoice.recurringstop"
     },
     {
       "path": "/apps/librefinance/api/spaces/{spaceId}/obligations",

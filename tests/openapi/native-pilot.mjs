@@ -31,6 +31,8 @@ const ledgerGroupKeys = new Set(JSON.parse(readFileSync('tests/ci/routes-expecte
 const invoicingPath = path => /\/(invoices|invoice-duplicate-candidates|invoice-origin-identities|obligations|tax-rules)(\/|$)/.test(path)
 // Recurrence lifecycle routes (#176) live beside, not inside, the original invoicing path filter.
 const recurrenceLifecyclePath = path => /\/recurrence-templates(\/|$)/.test(path)
+// Approved recurring invoice and bill templates (#418), also kept outside the original filter.
+const recurringInvoicePath = path => /\/invoice-recurring-templates(\/|$)/.test(path)
 const methods = ['get', 'post', 'put', 'patch', 'delete', 'head', 'options', 'trace']
 const operationKeys = (spec, prefix = /^\/index\.php/) => Object.entries(spec.paths).flatMap(([path, item]) =>
   methods.filter(method => item[method]).map(method => method.toUpperCase() + ' ' + path.replace(prefix, '')))
@@ -154,7 +156,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       [method.toUpperCase() + ' ' + path.replace(/^\/index\.php/, ''), item[method]]))
     .filter(([key]) => bankKeys.has(key)))
   const keyOf = route => route.request + ' ' + route.path
-  assert.equal(routes.length, 55) // includes financial summary, drill-down and export (#402), neutral financial effects plan and apply (#401), member capital and reserve summary, drill-down and export (#403), migration control totals (#371), bank connections (#332), auto-sync opt-in (#372), sync status and trigger (#361), import-sources list and preview (#331), historical relationships (#360), source bindings (#368), ledger controls (#377) and neutral-bundle import review, plan and apply (#369)
+  assert.equal(routes.length, 56) // includes bank match release (#419), financial summary, drill-down and export (#402), neutral financial effects plan and apply (#401), member capital and reserve summary, drill-down and export (#403), migration control totals (#371), bank connections (#332), auto-sync opt-in (#372), sync status and trigger (#361), import-sources list and preview (#331), historical relationships (#360), source bindings (#368), ledger controls (#377) and neutral-bundle import review, plan and apply (#369)
   assert.deepEqual([...operations.keys()].sort(), routes.map(keyOf).sort())
   {
     const key = exportRoute.request + ' ' + exportRoute.path
@@ -219,6 +221,9 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
         ['sourceFileId', false], ['supersedesSourceId', false]]],
     'librefinance.banking.match': ['200', ['401', '403', '404', '409', '422'], ['id', 'status', 'journalId'],
       [['spaceId', true], ['transactionId', true]], [['journalId', true]]],
+    'librefinance.banking.releasematch': ['200', ['401', '403', '404', '409', '422'],
+      ['id', 'status', 'releasedJournalId', 'claimId'],
+      [['spaceId', true], ['transactionId', true]], [['reason', false], ['expectedJournalId', false]]],
     'librefinance.banking.statementbalance': ['200', ['401', '403', '404', '422'],
       ['accountId', 'cutoff', 'status', 'statementBalanceMinor', 'ledgerBalanceMinor', 'unresolvedDifferenceMinor',
         'pending', 'certified', 'readOnly'],
@@ -1785,10 +1790,11 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   const keyOf = route => route.request + ' ' + route.path
   const operations = new Map(Object.entries(native.paths)
     .filter(([path]) => invoicingPath(path.replace(/^\/index\.php/, ''))
-      || recurrenceLifecyclePath(path.replace(/^\/index\.php/, ''))).flatMap(([path, item]) =>
+      || recurrenceLifecyclePath(path.replace(/^\/index\.php/, ''))
+      || recurringInvoicePath(path.replace(/^\/index\.php/, ''))).flatMap(([path, item]) =>
     methods.filter(method => item[method]).map(method =>
       [method.toUpperCase() + ' ' + path.replace(/^\/index\.php/, ''), item[method]])))
-  assert.equal(routes.length, 30)
+  assert.equal(routes.length, 36)
   assert.deepEqual([...operations.keys()].sort(), routes.map(keyOf).sort())
 
   // [success status, other statuses, required response fields,
@@ -1834,6 +1840,28 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       [['spaceId', true], ['invoiceId', true]], [['expectedVersion', false]]],
     'librefinance.invoice.allocate': ['201', write, ['id', 'invoiceId', 'status', 'paidMinor', 'ledgerJournalId', 'replayed'],
       [['spaceId', true], ['invoiceId', true]], [['bankAccountId', true], ['journalId', true], ['amountMinor', true], ['operationKey', false]]],
+    // Approved recurring invoice and bill templates (#418): drafts only.
+    'librefinance.invoice.recurringindex': ['200', read, ['templates', 'nextAfterId'],
+      [['spaceId', true], ['afterId', false]], null],
+    'librefinance.invoice.recurringpreview': ['200', read, ['kind', 'currency', 'occurrences', 'totalMinor'],
+      [['spaceId', true]], [['kind', true], ['contactId', true], ['country', true], ['lines', true],
+        ['startOn', true], ['count', true], ['stepMonths', false], ['endOfMonth', false], ['dueDays', false],
+        ['numberPrefix', false], ['region', false]]],
+    'librefinance.invoice.recurringapprove': ['201', write,
+      ['id', 'kind', 'status', 'approvedBy', 'approvedAt', 'occurrences'],
+      [['spaceId', true]], [['requestKey', true], ['kind', true], ['contactId', true], ['country', true],
+        ['lines', true], ['startOn', true], ['count', true], ['approvedIssueOn', true],
+        ['approvedTotalsMinor', true], ['stepMonths', false], ['endOfMonth', false], ['dueDays', false],
+        ['numberPrefix', false], ['region', false]]],
+    'librefinance.invoice.recurringpause': ['200', ['401', '403', '404', '409'],
+      ['id', 'kind', 'status', 'approvedBy', 'approvedAt', 'occurrences'],
+      [['spaceId', true], ['templateId', true]], null],
+    'librefinance.invoice.recurringresume': ['200', ['401', '403', '404', '409'],
+      ['id', 'kind', 'status', 'approvedBy', 'approvedAt', 'occurrences'],
+      [['spaceId', true], ['templateId', true]], null],
+    'librefinance.invoice.recurringstop': ['200', ['401', '403', '404', '409'],
+      ['id', 'kind', 'status', 'approvedBy', 'approvedAt', 'occurrences'],
+      [['spaceId', true], ['templateId', true]], null],
     'librefinance.obligation.index': ['200', read, ['obligations', 'nextAfterId'],
       [['spaceId', true], ['afterId', false], ['status', false], ['kind', false], ['dueRange', false],
         ['search', false], ['sortBy', false], ['sortDirection', false], ['referenceDate', false]], null],

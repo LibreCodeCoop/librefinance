@@ -4257,6 +4257,25 @@ $t->checkModule('reusing an applied inbound leg for another outbound leg stays u
         && count($v['result']['transfers']['unresolved']) === 1
         && $v['result']['transfers']['unresolved'][0]['sourceId'] === 'tl-out2'
         && $v['result']['transfers']['unresolved'][0]['reason'] === 'transfer_leg_conflict');
+// Remaining collision directions (#401): same outbound leg with a different inbound partner (A to C
+// after A to B) and the reverse direction (B to A after A to B). Each stays unresolved, creates nothing.
+$nfCollide = static function (string $label, array $legs) use ($t, $a, $app, $nfBundle, $nfGood, $nfBase): void {
+    $b = $nfBundle(['accounts' => $nfGood['accounts'], 'transfer_legs' => $legs]);
+    $review = $t->checkModule('the ' . $label . ' snapshot reviews', $a, $app, 'POST',
+        $nfBase . '/neutral-import/review', $b['req'], 200, static fn(array $v): bool => $v['writes'] === false);
+    $bind = $b['req'] + ['mappingHash' => $review['mappingHash']];
+    $plan = $t->checkModule('the ' . $label . ' snapshot plans one transfer', $a, $app, 'POST',
+        $nfBase . '/neutral-import/effects-plan', $bind, 200, static fn(array $v): bool => count($v['effects']['transfers']) === 1);
+    $t->checkModule('the ' . $label . ' collision stays unresolved', $a, $app, 'POST',
+        $nfBase . '/neutral-import/effects-apply', $bind + ['effectsHash' => $plan['effectsHash'], 'confirmed' => true], 200,
+        static fn(array $v): bool => $v['result']['transfers']['created'] === 0
+            && count($v['result']['transfers']['unresolved']) === 1
+            && $v['result']['transfers']['unresolved'][0]['reason'] === 'transfer_leg_conflict');
+};
+$nfCollide('same outbound leg with another inbound partner', [
+    $nfLeg('tl-out', 'cash', 'tl-in3', 'out'), $nfLeg('tl-in3', 'bank2', 'tl-out', 'in')]);
+$nfCollide('reversed direction', [
+    $nfLeg('tl-in', 'bank2', 'tl-out', 'out'), $nfLeg('tl-out', 'cash', 'tl-in', 'in')]);
 $t->checkModule('the original pair still replays as skipped after the refused reuse', $a, $app, 'POST',
     $nfBase . '/neutral-import/effects-apply', $nfGoodBind + ['effectsHash' => $nfGoodPlan['effectsHash'],
         'confirmed' => true], 200,
@@ -4265,6 +4284,60 @@ $t->checkModule('the original pair still replays as skipped after the refused re
 if ($t->check('journals after the failed run and its retries', $a, 'GET', $nfBase . '/journals', null, 200)
     !== $nfJournalsBefore) {
     throw new \RuntimeException('The failed run or its retries posted journal entries.');
+}
+
+// Settlement-only bundle without the banking module (#401): conflictingInboundLegs() requires banking
+// and bank.manage, so it must only be consulted when transfers exist. Positive control: the same
+// bundle on the banking-enabled workspace answers 200. Negative: with banking disabled it still
+// answers 200 and reports the settlement unresolved, never module_disabled or permission_denied.
+$nsLine = static fn(string $id, string $code) => $neRec($id, 'master_data', 'librefinance.neutral.account.v1',
+    ['code' => $code, 'name' => 'Synthetic ' . $id, 'account_kind' => 'bank', 'enabled' => true,
+        'balance_as_of' => '2026-01-31'], [$neBrl('opening_balance', '0'), $neBrl('current_balance', '0')], []);
+$nsGroups = [
+    'accounts' => [$nsLine('cash', 'CX')],
+    'contacts' => [$neRec('vendor-1', 'master_data', 'librefinance.neutral.contact.v1',
+        ['name' => 'Synthetic vendor', 'contact_kind' => 'vendor'], [], [])],
+    'bills' => [$neRec('b1', 'commercial_document', 'librefinance.neutral.bill.v1',
+        ['number' => 'B-1', 'issue_on' => '2026-01-05', 'due_on' => '2026-02-05', 'status' => 'partial',
+            'country' => 'BR'], [$neBrl('total', '11000'), $neBrl('subtotal', '11000'), $neBrl('tax', '0'),
+            $neBrl('paid', '4000')], [$nfRef('contacts', 'vendor-1', 'supplier')])],
+    'bill_lines' => [$neRec('l1', 'commercial_document', 'librefinance.neutral.bill_line.v1',
+        ['description' => 'Synthetic line', 'quantity' => '1', 'tax_evidence' => 'none'],
+        [$neBrl('unit_price', '11000'), $neBrl('discount', '0')], [['workspaceId' => $nfWs, 'resource' => 'bills',
+            'id' => 'b1', 'role' => 'bill', 'type' => 'parent']])],
+    'payments' => [$neRec('p1', 'settlement', 'librefinance.neutral.payment.v1', ['origin_id' => 'p1',
+        'date' => '2026-01-12', 'counteraccount' => 'AP-1', 'posted_journal_id' => 5],
+        [$neBrl('amount', '7000')], [$nfRef('accounts', 'cash', 'account')])],
+    'settlements' => [$neRec('s1', 'settlement', 'librefinance.neutral.settlement.v1',
+        ['origin_id' => 's1', 'date' => '2026-01-12'], [$neBrl('amount', '7000')],
+        [$nfRef('bills', 'b1', 'document'), $nfRef('payments', 'p1', 'payment')])],
+];
+$nsB = $nfBundle($nsGroups);
+foreach (['enabled' => true, 'disabled' => false] as $nsLabel => $nsBanking) {
+    $nsSpace = $t->check('create workspace for the settlement-only effects (' . $nsLabel . ')', $a, 'POST', '/spaces',
+        ['name' => 'Synthetic settlement only ' . $nsLabel, 'kind' => 'organization', 'currency' => 'BRL'], 201);
+    $nsBase = '/spaces/' . (int)$nsSpace['id'];
+    if (!$nsBanking) {
+        $t->check('banking is disabled for the settlement-only workspace', $a, 'PUT',
+            $nsBase . '/modules/librefinance_banking', ['enabled' => false], 200);
+    }
+    $t->checkModule('the settlement-only source instance is bound (' . $nsLabel . ')', $a, $app, 'POST',
+        $nsBase . '/source-bindings', $nsB['req'] + ['sourceCompanyId' => $nfWs,
+            'evidenceDigest' => hash('sha256', $nsB['manifest']), 'expectedRevision' => 0], 200);
+    $nsReview = $t->checkModule('the settlement-only bundle reviews (' . $nsLabel . ')', $a, $app, 'POST',
+        $nsBase . '/neutral-import/review', $nsB['req'], 200, static fn(array $v): bool => $v['writes'] === false);
+    $nsBind = $nsB['req'] + ['mappingHash' => $nsReview['mappingHash']];
+    $nsPlan = $t->checkModule('the settlement-only plan carries one settlement (' . $nsLabel . ')', $a, $app, 'POST',
+        $nsBase . '/neutral-import/effects-plan', $nsBind, 200,
+        static fn(array $v): bool => count($v['effects']['settlements']) === 1
+            && count($v['effects']['transfers'] ?? []) === 0);
+    $t->checkModule('the settlement-only apply answers 200 and reports it unresolved (' . $nsLabel . ')', $a, $app,
+        'POST', $nsBase . '/neutral-import/effects-apply', $nsBind + ['effectsHash' => $nsPlan['effectsHash'],
+            'confirmed' => true], 200,
+        static fn(array $v): bool => $v['result']['settlements']['applied'] === 0
+            && count($v['result']['settlements']['unresolved']) === 1
+            && $v['result']['settlements']['unresolved'][0]['reason'] === 'target_missing'
+            && $v['result']['transfers']['created'] === 0 && $v['result']['movements']['created'] === 0);
 }
 
 // A movement and a transfer whose mapped account is disabled are reported unresolved (account_inactive)
@@ -4499,16 +4572,25 @@ $npDisabled = $npPlanApply($npBase1 + [
     'payments' => [$npPayOff, $npPay('p4', '2026-01-12', '5000', '1500')],
     'settlements' => [$npSet('s3', 'b3', 'p3', '2026-01-12', '2000'), $npSet('s4', 'b4', 'p4', '2026-01-12', '1500')],
 ], 'the source-only disabled-account variant');
-$npJournals2 = $t->check('journals before the disabled-account run', $a, 'GET', $npBase . '/journals', null, 200);
+$npJournalIds = static fn(array $v): array => array_map(static fn(array $j): int => (int)$j['id'], $v['journals'] ?? []);
+$npIdsBefore = $npJournalIds($t->check('journals before the disabled-account run', $a, 'GET', $npBase . '/journals', null, 200));
 $t->checkModule('a settlement on a disabled bank account is unresolved and its enabled peer applies', $a, $app,
     'POST', $npBase . '/neutral-import/effects-apply', $npDisabled, 200,
     static fn(array $v): bool => $v['result']['settlements']['applied'] === 1
         && count($v['result']['settlements']['unresolved']) === 1
         && $v['result']['settlements']['unresolved'][0]['sourceId'] === 's3'
         && $v['result']['settlements']['unresolved'][0]['reason'] === 'account_inactive');
-if ($npCount('lfi_allocations') !== 3
-    || $t->check('journals after the disabled-account run', $a, 'GET', $npBase . '/journals', null, 200)
-    === $npJournals2) {
+$npIdsAfter = $npJournalIds($t->check('journals after the disabled-account run', $a, 'GET', $npBase . '/journals', null, 200));
+$npNewJournals = array_values(array_diff($npIdsAfter, $npIdsBefore));
+// Exactly one journal is new, and it is the enabled peer's: the allocation of 1,500 (the outflow of p4) points
+// at it. An extra journal posted for the disabled s3 (2,000) would add a second id and fail here.
+$npPeer = $scaleDb->getQueryBuilder();
+$npPeer->select('journal_id')->from('lfi_allocations')
+    ->where($npPeer->expr()->eq('space_id', $npPeer->createNamedParameter($npSpaceId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+    ->andWhere($npPeer->expr()->eq('amount_minor', $npPeer->createNamedParameter(1500, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)));
+$npPeerJournal = (int)$npPeer->executeQuery()->fetchOne();
+if ($npCount('lfi_allocations') !== 3 || count($npNewJournals) !== 1
+    || $npNewJournals[0] !== $npPeerJournal || $npPeerJournal <= 0) {
     throw new \RuntimeException('The disabled-account run must post exactly the peer journal and allocation.');
 }
 

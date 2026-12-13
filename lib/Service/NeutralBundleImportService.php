@@ -573,6 +573,25 @@ final class NeutralBundleImportService {
         return $out;
     }
 
+    /** HTTP status of an import domain error; destination-state conflicts are 409, invalid input 422. */
+    public static function httpStatus(string $name): int {
+        return match ($name) {
+            'space_not_found', 'module_not_found', 'import_source_not_found',
+                'destination_company_not_found' => 404,
+            'module_disabled', 'permission_denied' => 403,
+            'authentication_required' => 401,
+            'import_conflict', 'import_preview_changed',
+                'account_reference_busy', 'import_concurrent_change', 'category_code_conflict',
+                'company_tax_id_conflict', 'import_mapping_stale',
+                'import_bill_total_mismatch', 'import_bill_status_review',
+                'import_source_unavailable', 'source_binding_conflict',
+                'source_binding_stale', 'bank_transaction_matched',
+                'journal_already_claimed', 'fiscal_period_closed', 'invoice_overpayment',
+                'invoice_not_issued', 'invoice_concurrent_change', 'idempotency_conflict' => 409,
+            default => 422,
+        };
+    }
+
     /**
      * Read-only plan of the financial effects, bound to the manifest, workspace,
      * mapping hash and space through the effects hash.
@@ -587,7 +606,7 @@ final class NeutralBundleImportService {
         $fx = $m['effects'];
         return ['format' => self::EFFECTS_FORMAT, 'mappingHash' => $m['mappingHash'],
             'effectsHash' => $this->effectsHash($spaceId, $m),
-            'effects' => $fx === [] ? null : array_diff_key($fx, ['format' => 1]), 'writes' => false];
+            'effects' => $fx === [] ? null : array_diff_key($fx, ['format' => 1, 'transferLegs' => 1]), 'writes' => false];
     }
 
     /**
@@ -766,12 +785,29 @@ final class NeutralBundleImportService {
             }
             // Both explicit-journal and source-only settlements need an active bank account;
             // otherwise allocate() would throw and roll back every valid peer.
+            // The operation key IS the explicit origin identity of the settlement.
+            $key = 'neutral:' . substr(hash('sha256', self::encode(['settlement', $system, $m['instanceId'],
+                $company, $s['sourceId']])), 0, 40);
+            // An allocation already recorded under this identity is resolved first: its replay (or
+            // idempotency_conflict) needs no new posting, so a since-deactivated bank account must
+            // not turn a recovery or replay into account_inactive. The active-bank requirement
+            // stays for a new posting or allocation.
+            $priorJournal = $this->priorAllocationJournal($spaceId, $key);
             $payAccount = $settlementAccounts[$s['accountSourceId']] ?? null;
-            if ($payAccount === null || !$payAccount['is_bank'] || !$payAccount['active']) {
+            if ($priorJournal === null
+                && ($payAccount === null || !$payAccount['is_bank'] || !$payAccount['active'])) {
                 $result['settlements']['unresolved'][] = ['sourceId' => $s['sourceId'], 'reason' => 'account_inactive'];
                 continue;
             }
             $journalId = $s['journalId'] ?? null;
+            if ($journalId === null && $priorJournal !== null) {
+                if (isset($s['paymentDate'])
+                    && substr((string)$s['paymentDate'], 0, 10) !== substr((string)$s['bookingDate'], 0, 10)) {
+                    $result['settlements']['unresolved'][] = ['sourceId' => $s['sourceId'], 'reason' => 'settlement_date_mismatch'];
+                    continue;
+                }
+                $journalId = $priorJournal;
+            }
             if ($journalId === null) {
                 // Source-only payment: its destination journal is created only now, after the
                 // authorized confirmation, through the normal ledger posting boundary and under
@@ -808,10 +844,7 @@ final class NeutralBundleImportService {
                 $result['settlements']['unresolved'][] = ['sourceId' => $s['sourceId'], 'reason' => 'settlement_date_mismatch'];
                 continue;
             }
-            // The operation key IS the explicit origin identity of the settlement: an exact
-            // retry returns the original allocation, a different payload is a conflict.
-            $key = 'neutral:' . substr(hash('sha256', self::encode(['settlement', $system, $m['instanceId'],
-                $company, $s['sourceId']])), 0, 40);
+            // An exact retry returns the original allocation, a different payload is a conflict.
             $r = $this->invoices()->allocate($spaceId, $invoiceId, $accountId, $journalId,
                 (int)$s['amountMinor'], $key);
             $paymentJournals[(string)$s['paymentSourceId']] = $journalId;
@@ -849,6 +882,16 @@ final class NeutralBundleImportService {
         }
         return ['format' => self::EFFECTS_FORMAT, 'mappingHash' => $m['mappingHash'], 'effectsHash' => $effectsHash,
             'result' => $result, 'unresolved' => $fx['unresolved']];
+    }
+
+    /** Journal of the allocation already recorded under this settlement identity key, if any. */
+    private function priorAllocationJournal(int $spaceId, string $key): ?int {
+        $q = $this->db()->getQueryBuilder();
+        $q->select('journal_id')->from('lfi_allocations')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('operation_key', $q->createNamedParameter($key)));
+        $id = $q->executeQuery()->fetchOne();
+        return $id === false || $id === null ? null : (int)$id;
     }
 
     private function journalDateMismatch(int $spaceId, int $journalId, string $bookingDate): bool {

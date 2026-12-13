@@ -71,7 +71,23 @@ $conns = new BankConnectionService(\OC::$server->get(\OCA\LibreFinance\PublicAPI
     \OC::$server->get(\OCP\BackgroundJob\IJobList::class), \OC::$server->get(\OCP\IGroupManager::class));
 $clock = new class extends \OC\AppFramework\Utility\TimeFactory {
     public int $offset = 0;
-    public function getTime(): int { return parent::getTime() + $this->offset; }
+    /** Call-count hook: a no-op unless set. Runs after the time is computed, so the current caller sees it. */
+    public ?\Closure $onCall = null;
+    public int $calls = 0;
+    private bool $inHook = false;
+    public function getTime(): int {
+        $time = parent::getTime() + $this->offset;
+        ++$this->calls;
+        if ($this->onCall !== null && !$this->inHook) {
+            $this->inHook = true;
+            try {
+                ($this->onCall)($this->calls);
+            } finally {
+                $this->inHook = false;
+            }
+        }
+        return $time;
+    }
 };
 $svc = new BankSyncCheckpointService($db, $conns, $clock);
 $expect = static function (string $name, callable $operation, string $code) use ($t): void {
@@ -583,6 +599,91 @@ $t->record('the stale worker staged nothing and did not advance the checkpoint',
 if ($staleTaken !== null) {
     $svc->release($spId, $cid2, 'concurrent-worker', (int)$staleTaken['fence']);
 }
+$rewindTo($limitNow());
+$feed = [];
+
+// Mid-batch stale worker (#417): the lease is taken over between chunks of a 250-entry window. The test
+// clock hook runs on a getTime() call made by the checkpoint renew (the feed is fully collected before staging).
+$midNonPending = static function () use ($db, $ids, $spId): int {
+    $q = $db->getQueryBuilder();
+    $q->select($q->func()->count('*', 'n'))->from('lfb_transactions')
+        ->where($q->expr()->eq('space_id', $q->createNamedParameter($spId, $ids)))
+        ->andWhere($q->expr()->neq('status', $q->createNamedParameter('pending')));
+    return (int)$q->executeQuery()->fetchOne();
+};
+$midBalances = static fn(): array => $t->check('mid-batch balance snapshot', $a, 'GET', '/spaces/' . $spId . '/accounts', null, 200);
+$midEntries = static function (string $prefix) use ($entry, $multiStart): array {
+    $out = [];
+    for ($i = 0; $i < 250; ++$i) {
+        $out[] = $entry($prefix . sprintf('%04d', $i), $multiStart, 10 + $i, 'Mid batch');
+    }
+    return $out;
+};
+$rewindTo($multiStart);
+$feed = $midEntries('midstale');
+$midTx = $txCount($spId);
+$midNonPendingBefore = $midNonPending();
+$midBalancesBefore = $midBalances();
+$midEndBefore = $svc->status($spId, $cid2)['windowEnd'];
+$midArmed = false;
+$midTaken = null;
+$clock->onCall = static function () use (&$midArmed, &$midTaken, $clock, $svc, $spId, $cid2, $txCount, $midTx): void {
+    if ($midTaken !== null) {
+        return;
+    }
+    if (!$midArmed) {
+        // Armed by the first chunk's post-chunk renew; fires on the next clock read (the following renew).
+        $midArmed = $txCount($spId) >= $midTx + 100;
+        return;
+    }
+    $clock->offset += BankSynchronizationService::LEASE_TTL + 1;
+    $midTaken = $svc->acquire($spId, $cid2, 'concurrent-worker', 60);
+};
+try {
+    $expect('a worker whose lease is taken over between chunks is rejected', static fn() => $sync->run($spId, $cid2), 'sync_lease_stale');
+} finally {
+    $clock->onCall = null;
+}
+$t->record('the mid-batch stale worker kept exactly the first chunk and did not advance the checkpoint',
+    $midTaken !== null && $txCount($spId) === $midTx + 100
+    && $svc->status($spId, $cid2)['windowEnd'] === $midEndBefore, 'mid-batch stale');
+$t->record('the mid-batch stale worker created no accounting entries and left balances unchanged',
+    $midNonPending() === $midNonPendingBefore && $midBalances() === $midBalancesBefore, 'mid-batch ledger');
+if ($midTaken !== null) {
+    $svc->release($spId, $cid2, 'concurrent-worker', (int)$midTaken['fence']);
+}
+
+// Long run kept alive: each gap is below LEASE_TTL, the total elapsed time exceeds it; renewals keep the lease.
+$rewindTo($multiStart);
+$feed = $midEntries('midlive');
+$liveTx = $txCount($spId);
+$liveRevision = $svc->status($spId, $cid2)['revision'];
+$liveSeen = 0;
+$liveExpiries = [];
+$clock->onCall = static function () use (&$liveSeen, &$liveExpiries, $clock, $svc, $spId, $cid2, $txCount, $liveTx): void {
+    $chunks = intdiv($txCount($spId) - $liveTx + 99, 100);
+    if ($chunks > $liveSeen) {
+        $liveSeen = $chunks;
+        $liveExpiries[] = $svc->status($spId, $cid2)['leaseExpiresAt'];
+        $clock->offset += BankSynchronizationService::LEASE_TTL - 60;
+    }
+};
+$liveStart = $clock->getTime();
+try {
+    $liveRun = $sync->run($spId, $cid2);
+} finally {
+    $clock->onCall = null;
+}
+$liveElapsed = $clock->getTime() - $liveStart;
+$increasing = count($liveExpiries) >= 3;
+for ($i = 1; $i < count($liveExpiries); ++$i) {
+    $increasing = $increasing && $liveExpiries[$i] > $liveExpiries[$i - 1];
+}
+$t->record('a run longer than the lease TTL completes because the lease is renewed between chunks',
+    $liveElapsed > BankSynchronizationService::LEASE_TTL && $increasing
+    && $liveRun['status'] === 'completed' && $liveRun['entries'] === 250 && $liveRun['created'] === 250
+    && $txCount($spId) === $liveTx + 250 && $svc->status($spId, $cid2)['windowEnd'] === $limitNow()
+    && $svc->status($spId, $cid2)['revision'] === $liveRevision + 1, 'mid-batch live', $liveRun);
 $rewindTo($limitNow());
 $feed = [];
 

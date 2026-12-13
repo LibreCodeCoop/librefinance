@@ -403,6 +403,12 @@ final class NeutralRecordLayoutValidator {
                     || ($local[$p]['values']['posted_journal_id'] ?? null) !== ($local[$k]['values']['posted_journal_id'] ?? null)
                     || $target($p, 'account') !== $target($mv, 'account')) {
                     $reject[$k][] = 'payment_journal_conflict';
+                } elseif (($local[$k]['values']['posted_journal_id'] ?? null) === null
+                    && (!$same($money($p, 'amount'), $money($mv, 'amount'))
+                        || ($local[$mv]['values']['direction'] ?? null) !== 'out')) {
+                    // The journal posted from the payment moves the payment amount outward;
+                    // the movement must be exactly that outflow (amount, currency and scale).
+                    $reject[$k][] = 'reconciliation_payment_amount_conflict';
                 }
             }
         }
@@ -412,7 +418,7 @@ final class NeutralRecordLayoutValidator {
         // payments, a reconciliation on reconciliations and payments, a payment on both
         // payments and settlements. An unrelated incomplete collection never withholds it.
         $partial = [];
-        $watched = ['settlements', 'payments', 'reconciliations'];
+        $watched = ['settlements', 'payments', 'reconciliations', 'transfer_legs'];
         foreach ($entries as $e) {
             foreach ($watched as $resource) {
                 if (isset($incompleteScopes[$e['workspaceId'] . '/' . $resource])) {
@@ -437,6 +443,7 @@ final class NeutralRecordLayoutValidator {
                 'settlements' => ['settlements', 'payments'],
                 'payments' => ['payments', 'settlements'],
                 'reconciliations' => ['reconciliations', 'payments'],
+                'transfer_legs' => ['transfer_legs'],
             ];
             foreach ($watched as $resource) {
                 foreach ($by($resource) as $k) {
@@ -448,6 +455,17 @@ final class NeutralRecordLayoutValidator {
                     }
                 }
             }
+        }
+        // A reconciliation is evaluated against the FINAL qualification of its payment: a
+        // payment withheld above (for any reason) never leaves its reconciliation planned.
+        foreach ($recs as $k) {
+            $p = $target($k, 'payment');
+            if ($p === null || !isset($reject[$p]) || in_array('payment_unqualified', $reject[$k] ?? [], true)
+                || in_array('collection_incomplete', $reject[$k] ?? [], true)) {
+                continue;
+            }
+            $reject[$k][] = in_array('collection_incomplete', $reject[$p], true)
+                ? 'collection_incomplete' : 'payment_unqualified';
         }
         foreach ($reject as $k => $reasons) {
             foreach ($reasons as $reason) $local[$k]['reasons'][] = $reason;

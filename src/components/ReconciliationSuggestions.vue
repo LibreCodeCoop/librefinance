@@ -16,8 +16,10 @@ const props = defineProps({
   transactionId: { type: Number, required: true },
   disabled: { type: Boolean, default: false },
   batchable: { type: Boolean, default: false },
+  // A matched movement offers only the explicit release of its match.
+  matched: { type: Boolean, default: false },
 })
-const emit = defineEmits(['choose', 'invalidate', 'queue'])
+const emit = defineEmits(['choose', 'invalidate', 'queue', 'release'])
 const w = inject('lfWorkspace')
 const open = ref(false)
 const windowDays = ref(3)
@@ -136,7 +138,12 @@ function choose(candidate) {
 }
 </script>
 <template>
-  <section v-if="active" class="lf-reconciliation-suggestions" :aria-label="t('librefinance', 'Reconciliation suggestions')">
+  <NcButton v-if="active && matched" variant="tertiary" type="button" :disabled="disabled"
+    :aria-label="t('librefinance', 'Release reconciliation of movement {id}', { id: transactionId }, { escape: false, sanitize: false })"
+    @click="emit('release', transactionId)">
+    {{ t('librefinance', 'Release reconciliation') }}
+  </NcButton>
+  <section v-else-if="active" class="lf-reconciliation-suggestions" :aria-label="t('librefinance', 'Reconciliation suggestions')">
     <NcButton variant="secondary" type="button" :aria-expanded="open" :disabled="disabled" @click="toggle">
       {{ t('librefinance', 'Find reconciliation suggestions') }}
     </NcButton>

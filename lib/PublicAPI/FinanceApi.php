@@ -55,6 +55,21 @@ class FinanceApi {
     }
 
     /**
+     * Release only this module's claim with this reference, inside the caller's
+     * transaction. Requires the module's ledger.post capability.
+     *
+     * @return array{id:int,module_id:string,reference:string}
+     */
+    public function releaseJournalClaim(int $spaceId, string $moduleId, int $journalId,
+        string $reference): array {
+        $this->requireModuleCapability($spaceId, $moduleId, 'ledger.post');
+        if (!$this->db->inTransaction()) {
+            throw new \LogicException('journal_claim_release_requires_transaction');
+        }
+        return $this->claims->release($spaceId, $journalId, $moduleId, $reference);
+    }
+
+    /**
      * Take the lock of the fiscal period covering a posted journal's date.
      * Callers that reserve accounts and then claim a journal call this FIRST,
      * inside their open transaction, so they follow the one lock order shared
