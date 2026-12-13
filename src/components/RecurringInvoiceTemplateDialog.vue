@@ -35,6 +35,8 @@ const error = ref('')
 const busy = ref(false)
 // One key per reviewed preview: a retried approval returns the stored template.
 const requestKey = ref('')
+// Snapshot of the specification that was sent for the displayed preview.
+let reviewedSpec = null
 
 const kinds = computed(() => [
   { value: 'invoice', label: t('librefinance', 'Sale') },
@@ -75,7 +77,9 @@ async function review() {
   }
   busy.value = true
   try {
-    preview.value = await previewRecurringInvoice(props.spaceId, spec())
+    const submitted = spec()
+    preview.value = await previewRecurringInvoice(props.spaceId, submitted)
+    reviewedSpec = submitted
     requestKey.value = 'rec-' + (globalThis.crypto?.randomUUID?.() ?? String(Date.now()) + Math.random().toString(16).slice(2))
     step.value = 'preview'
   } catch (e) {
@@ -89,7 +93,8 @@ async function approve() {
   error.value = ''
   busy.value = true
   try {
-    const template = await approveRecurringInvoice(props.spaceId, requestKey.value, spec(), preview.value)
+    // Approve exactly the specification that produced the reviewed preview.
+    const template = await approveRecurringInvoice(props.spaceId, requestKey.value, reviewedSpec, preview.value)
     emit('approved', template)
   } catch (e) {
     error.value = recurringInvoiceError(e)

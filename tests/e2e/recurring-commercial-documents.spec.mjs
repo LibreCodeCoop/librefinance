@@ -55,8 +55,12 @@ test('approved recurring invoice drafts: preview, approval, lifecycle and unchan
   // Explicit approval creates only the schedule: no draft, journal or obligation.
   await dialog.getByRole('button', { name: 'Aprovar recorrência' }).click()
   await expect(page.getByTestId('recurrence-status')).toContainText('Recorrência aprovada')
-  const item = panel.locator('[data-testid^="recurrence-"]').filter({ hasText: 'Ativo' }).first()
+  // Locate the item by its stable template id, never by a state label that changes.
+  const approvedList = await request('GET', '/invoice-recurring-templates', 200)
+  expect(approvedList.templates).toHaveLength(1)
+  const item = panel.getByTestId('recurrence-' + approvedList.templates[0].id)
   await expect(item).toBeVisible()
+  await expect(item).toContainText('Ativo')
   await expect(item.getByRole('row')).toHaveCount(4)
   expect(await snapshot()).toEqual(before)
 

@@ -828,7 +828,7 @@ function openLinkedObligation() {
       <div v-if="invoiceNext" class="lf-table-footer">
         <NcButton :disabled="busy" @click="more('invoice')">{{ t('librefinance', 'Load more') }}</NcButton>
       </div>
-      <InvoiceRecurrence v-if="!embedded" :key="'rec-' + activeId" :space-id="Number(activeId)"
+      <InvoiceRecurrence :key="'rec-' + activeId" :space-id="Number(activeId)"
         :contacts="contactsChoices" :taxes="taxChoices" :can-write="Boolean(writable)"
         :parse-money="w.parseMoney" :format-money="(minor, doc) => money(minor, doc)"
         @changed="load()" />

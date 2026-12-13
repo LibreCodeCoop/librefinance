@@ -86,16 +86,17 @@ class RecurringInvoiceTemplateService {
             throw new DomainException('invalid_request_key');
         }
         $uid = $this->uid();
+        // A retry of a stored approval resolves before any mutable input (party, taxes) is revalidated.
+        $existing = $this->findByRequestKey($spaceId, $requestKey);
+        if ($existing !== null) {
+            return $this->present($existing);
+        }
         $spec = self::normalize($spec);
         $preview = $this->preview($spaceId, $spec);
         $issue = array_map(static fn(array $o): string => $o['issueOn'], $preview['occurrences']);
         $totals = array_map(static fn(array $o): int => $o['totalMinor'], $preview['occurrences']);
         if (array_values($approvedIssueOn) !== $issue || array_values($approvedTotalsMinor) !== $totals) {
             throw new DomainException('preview_changed');
-        }
-        $existing = $this->findByRequestKey($spaceId, $requestKey);
-        if ($existing !== null) {
-            return $this->present($existing);
         }
         $now = time();
         $this->db->beginTransaction();
@@ -213,7 +214,7 @@ class RecurringInvoiceTemplateService {
                 throw new DomainException('recurrence_stopped');
             }
             if ($to === 'stopped') {
-                $this->moveOccurrences($templateId, ['pending', 'blocked'], 'cancelled', $now);
+                $this->moveOccurrences($templateId, ['pending', 'blocked', 'claimed'], 'cancelled', $now);
             } elseif ($to === 'active') {
                 $this->moveOccurrences($templateId, ['blocked'], 'pending', $now);
             }
@@ -336,7 +337,7 @@ class RecurringInvoiceTemplateService {
     /**
      * @param array<string,mixed> $occ
      * @param array<string,mixed> $tpl
-     * @return 'created'|'blocked'|'failed'
+     * @return 'created'|'blocked'|'failed'|'skipped'
      */
     private function createDraft(array $occ, array $tpl, string $approver): string {
         $spaceId = (int)$occ['space_id'];
@@ -353,6 +354,15 @@ class RecurringInvoiceTemplateService {
             if ((int)$totals['totalMinor'] !== (int)$occ['expected_total_minor']) {
                 throw new DomainException('amount_changed');
             }
+            // A Stop or pause that committed after the claim wins: no draft is written for it.
+            $live = $this->findTemplate((int)$tpl['id']);
+            $q = $this->db->getQueryBuilder();
+            $q->select('status')->from(self::OCCURRENCES)
+                ->where($q->expr()->eq('id', $q->createNamedParameter($id, IQueryBuilder::PARAM_INT)));
+            if ($live === null || $live['status'] !== 'active' || $q->executeQuery()->fetchOne() !== 'claimed') {
+                $this->release($id);
+                return 'skipped';
+            }
             $key = $this->key((int)$tpl['id'], (int)$occ['occurrence_index'], (string)$tpl['kind']);
             $invoiceId = $this->identityInvoice($spaceId, $key);
             if ($invoiceId === null) {
@@ -368,9 +378,7 @@ class RecurringInvoiceTemplateService {
                     }
                     // A crashed earlier attempt may have created this exact draft before
                     // recording the identity: adopt it. Anything else is a real conflict.
-                    $invoiceId = $this->adoptable($spaceId, $number, (string)$tpl['kind'], $approver,
-                        (int)$tpl['contact_id'], (string)$occ['issue_on'], (string)$occ['due_on'],
-                        (int)$occ['expected_total_minor']);
+                    $invoiceId = $this->adoptable($spaceId, $number, $occ, $tpl, $lines, $approver);
                     if ($invoiceId === null) {
                         throw $e;
                     }
@@ -386,7 +394,8 @@ class RecurringInvoiceTemplateService {
                 ->where($q->expr()->eq('id', $q->createNamedParameter($id, IQueryBuilder::PARAM_INT)))
                 ->andWhere($q->expr()->eq('status', $q->createNamedParameter('claimed')))
                 ->executeStatement();
-            return $done === 1 ? 'created' : 'failed';
+            // A Stop that cancelled this claimed date meanwhile keeps the already generated draft.
+            return $done === 1 ? 'created' : 'skipped';
         } catch (DomainException $e) {
             return $this->block($id, $e->getMessage());
         } catch (\Throwable $e) {
@@ -418,24 +427,55 @@ class RecurringInvoiceTemplateService {
 
     /**
      * Crash recovery only: a draft that matches the occurrence exactly (number, kind, approver,
-     * party, dates and total) and carries no origin identity at all. Any other document that
-     * happens to use the number is a real conflict and is never adopted.
+     * party, dates, total, currency, jurisdiction and every stored line) and carries no origin
+     * identity at all. Any other document that happens to use the number is a real conflict and
+     * is never adopted. Multi-component tax lines cannot be compared exactly, so they never adopt.
+     *
+     * @param array<string,mixed> $occ
+     * @param array<string,mixed> $tpl
+     * @param list<array<string,mixed>> $lines
      */
-    private function adoptable(int $spaceId, string $number, string $kind, string $approver,
-        int $contactId, string $issueOn, string $dueOn, int $totalMinor): ?int {
+    private function adoptable(int $spaceId, string $number, array $occ, array $tpl, array $lines,
+        string $approver): ?int {
         $q = $this->db->getQueryBuilder();
         $q->select('id')->from('lfi_invoices')
             ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->eq('number', $q->createNamedParameter($number)))
-            ->andWhere($q->expr()->eq('kind', $q->createNamedParameter($kind)))
+            ->andWhere($q->expr()->eq('kind', $q->createNamedParameter((string)$tpl['kind'])))
             ->andWhere($q->expr()->eq('status', $q->createNamedParameter('draft')))
             ->andWhere($q->expr()->eq('created_by', $q->createNamedParameter($approver)))
-            ->andWhere($q->expr()->eq('contact_id', $q->createNamedParameter($contactId, IQueryBuilder::PARAM_INT)))
-            ->andWhere($q->expr()->eq('issue_on', $q->createNamedParameter($issueOn)))
-            ->andWhere($q->expr()->eq('due_on', $q->createNamedParameter($dueOn)))
-            ->andWhere($q->expr()->eq('total_minor', $q->createNamedParameter($totalMinor, IQueryBuilder::PARAM_INT)));
+            ->andWhere($q->expr()->eq('contact_id', $q->createNamedParameter((int)$tpl['contact_id'], IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('currency', $q->createNamedParameter((string)$tpl['currency'])))
+            ->andWhere($q->expr()->eq('country', $q->createNamedParameter((string)$tpl['country'])))
+            ->andWhere($q->expr()->eq('issue_on', $q->createNamedParameter((string)$occ['issue_on'])))
+            ->andWhere($q->expr()->eq('due_on', $q->createNamedParameter((string)$occ['due_on'])))
+            ->andWhere($q->expr()->eq('total_minor', $q->createNamedParameter((int)$occ['expected_total_minor'], IQueryBuilder::PARAM_INT)));
+        if ($tpl['region'] === null) {
+            $q->andWhere($q->expr()->isNull('region'));
+        } else {
+            $q->andWhere($q->expr()->eq('region', $q->createNamedParameter((string)$tpl['region'])));
+        }
         $id = $q->executeQuery()->fetchOne();
         if ($id === false) {
+            return null;
+        }
+        $expected = [];
+        foreach ($lines as $line) {
+            if (isset($line['taxRuleIds']) || isset($line['discountMinor'])) {
+                return null;
+            }
+            $expected[] = [trim((string)$line['description']), (int)$line['quantity'],
+                (int)$line['unitPriceMinor'], isset($line['taxRuleId']) ? (int)$line['taxRuleId'] : null];
+        }
+        $q = $this->db->getQueryBuilder();
+        $q->select('description', 'quantity', 'unit_price_minor', 'tax_rule_id')->from('lfi_invoice_lines')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('invoice_id', $q->createNamedParameter((int)$id, IQueryBuilder::PARAM_INT)))
+            ->orderBy('line_no', 'ASC');
+        $stored = array_map(static fn(array $r): array => [(string)$r['description'], (int)$r['quantity'],
+            (int)$r['unit_price_minor'], $r['tax_rule_id'] === null ? null : (int)$r['tax_rule_id']],
+            $q->executeQuery()->fetchAllAssociative());
+        if ($stored !== $expected) {
             return null;
         }
         $q = $this->db->getQueryBuilder();
