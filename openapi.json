@@ -16165,18 +16165,17 @@
                     }
                 ],
                 "requestBody": {
-                    "required": true,
+                    "required": false,
                     "content": {
                         "application/json": {
                             "schema": {
                                 "type": "object",
-                                "required": [
-                                    "reason"
-                                ],
                                 "properties": {
                                     "reason": {
                                         "type": "string",
-                                        "description": "Required explanation of why the match is released"
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "Required non-empty explanation (up to 500 characters) of why the match is released; a missing or blank value is rejected with 422"
                                     }
                                 }
                             }

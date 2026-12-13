@@ -186,12 +186,17 @@ composes the existing services and adds no parallel facility:
    stored `window_end`, initial from `historyDays` (default 90, max 366) back.
    Windows are whole UTC days, at most 31 days, ending at the last completed UTC
    day. `hasMore` tells the caller to run again to catch up.
-4. The registered provider returns at most 100 entries (`MAX_ENTRIES`); more,
-   an entry outside the half-open window, a non-entry value or any exception
-   is a failure.
-5. `ProviderStatementIngestionService::accept` stages PENDING evidence under the
-   stable batch key `sync-c{connection}-{start}-{end}`; stable entry identities
-   make a replay idempotent.
+4. The registered provider returns at most 1000 entries per window
+   (`MAX_WINDOW_ENTRIES`); more (`sync_result_too_large`), a duplicate entry
+   identity, an entry outside the half-open window, a non-entry value or any
+   exception is a failure.
+5. `BankSyncBatchPlanner` orders the entries by (date, provider entry identity)
+   and splits them into chunks of at most 100 (`MAX_ENTRIES`).
+   `ProviderStatementIngestionService::accept` stages each chunk as PENDING
+   evidence under the batch key `sync-c{connection}-{start}-{end}-{fingerprint}`;
+   identities come only from the provider entry id, so a replay is idempotent
+   even when a late entry changes the chunk boundaries. The lease is renewed
+   before and after every chunk; a stale worker fails with `sync_lease_stale`.
 6. `BankSyncCheckpointService::complete` advances the checkpoint and writes the
    safe status only after staging was verified. The lease is renewed before each
    step and released in `finally`.
@@ -203,7 +208,9 @@ paused, disabled or expired connections are rejected before any write and their
 records are preserved.
 
 Operational limits: one window per call; one run per connection at a time
-(`sync_lease_held`); 100 entries and 31 days per window; an empty result is
+(`sync_lease_held`); 100 entries per batch, 1000 entries and 31 days per window; a failure in any
+batch records only the safe code, keeps the pending evidence already staged and does not advance the
+checkpoint (the retry re-ingests idempotently, creating no accounting entries or balance changes); an empty result is
 treated as a complete empty window; periodic execution exists only through the
 opt-in `BankSynchronizationJob` (Scheduled catch-up (#372)); no live bank request, payment, Pix, posting
 or reconciliation. Tests use a synthetic injected provider only.

@@ -51,7 +51,7 @@ async function confirm() {
 </script>
 <template>
   <NcDialog size="normal" content-classes="lf-finance-dialog-content" :open="open"
-    :name="t('librefinance', 'Release reconciliation')"
+    :name="t('librefinance', 'Release reconciliation')" :no-close="busy"
     @update:open="!$event && emit('close')">
     <form class="lf-dialog-form" data-test="bank-match-release-dialog" @submit.prevent="confirm">
       <p>{{ t('librefinance', 'The movement returns to pending so it can be matched to the correct journal entry. No journal entry, amount or balance is changed.') }}</p>

@@ -197,7 +197,7 @@ final class BankingController extends Controller {
      *
      * @param int $spaceId Workspace identifier
      * @param int $transactionId Bank transaction identifier
-     * @param string $reason Required explanation of why the match is released
+     * @param ?string $reason Required non-empty explanation (up to 500 characters) of why the match is released; a missing or blank value is rejected with 422
      * @return JSONResponse<Http::STATUS_OK, LibreFinanceBankMatchRelease, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
      *
      * 200: Claim released and the transaction is pending again
@@ -210,8 +210,9 @@ final class BankingController extends Controller {
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/transactions/{transactionId}/release-match')]
-    public function releaseMatch(int $spaceId, int $transactionId, string $reason): JSONResponse {
-        return $this->respond(fn() => $this->service->releaseMatch($spaceId, $transactionId, $reason));
+    public function releaseMatch(int $spaceId, int $transactionId, ?string $reason = null): JSONResponse {
+        // A missing or null reason reaches the domain rule: 422 invalid_release_reason.
+        return $this->respond(fn() => $this->service->releaseMatch($spaceId, $transactionId, $reason ?? ''));
     }
 
     /**

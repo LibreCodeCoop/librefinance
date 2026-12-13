@@ -84,6 +84,8 @@ final class BankSynchronizationServiceTest extends TestCase {
 
     public function testEntryLimitMatchesTheIngestionBatchLimit(): void {
         $this->assertSame(100, BankSynchronizationService::MAX_ENTRIES);
+        $this->assertSame(1000, BankSynchronizationService::MAX_WINDOW_ENTRIES);
+        $this->assertSame('sync-c7-1-2-abc', BankSynchronizationService::batchKey(7, 1, 2, 'abc'));
         $this->assertLessThan(BankSyncCheckpointService::MAX_TTL, BankSynchronizationService::LEASE_TTL + 1);
     }
 

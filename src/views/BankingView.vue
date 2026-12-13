@@ -276,6 +276,7 @@ function closeRelease() {
 }
 async function matchReleased() {
   closeRelease()
+  invalidateReview()
   error.value = ''
   success.value = t('librefinance', 'Reconciliation released. The movement is pending again.')
   await load()
