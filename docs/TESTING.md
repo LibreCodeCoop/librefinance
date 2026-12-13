@@ -82,6 +82,36 @@ isoladas não podem ser executadas contra uma produção sem adaptar o
 script. O fluxo recomendado é `bash tests/ci/smoke.sh` em instalações
 descartáveis com os checkouts Nextcloud 35 e 36 fixados e extensões instaladas. A matriz integrada testa também os provedores Akaunting e Sicoob habilitados e desabilitados. O runtime fiscal instala SOAP; nenhuma dependência é ignorada. Nos testes históricos de NC35, apenas a declaração de versão do fixture antigo, originalmente exclusivo de NC36, é adaptada para criar os dados sintéticos.
 
+### Shards da integração PHP
+
+`tests/ci/smoke.sh` continua executando toda a integração em ordem quando
+`LF_INTEGRATION_SHARD` não é informado (`all`). A CI distribui a mesma
+cobertura em quatro grupos independentes, por versão do Nextcloud e banco:
+
+| Seletor | Cobertura |
+| --- | --- |
+| `core` | API, autorização, contabilidade, cadastros, catálogo e concorrência do núcleo |
+| `finance` | Bancos, provedores, obrigações, faturamento e pagamentos |
+| `reports-import` | Relatórios, importação, reconciliação, identidade de extratos e orçamento do ledger |
+| `governance` | Políticas e ciclo SaaS, Behat, integrações opcionais e regressões de política |
+
+Por exemplo, `LF_INTEGRATION_SHARD=reports-import bash tests/ci/smoke.sh`
+executa apenas esse grupo em um laboratório descartável. O script rejeita
+seletores desconhecidos e combinações com execução de navegador antes de
+iniciar o ambiente. Cada job tem uma instalação e volumes próprios; para
+executar shards simultaneamente no mesmo host, use também checkouts e
+árvores de servidor independentes. Não compartilhe estado financeiro entre
+jobs. O fragmento `banking-provider-staging.php` é executado e verificado
+dentro de `banking.php`, sem uma segunda execução do teste bancário inteiro.
+
+Os logs registram `LF_INTEGRATION_SHARD_START/PASS` e
+`LF_INTEGRATION_SUITE_START/PASS` com o caminho e a contagem positiva de
+asserções observadas. O término de uma suíte exige exit status zero e um
+único marcador de conclusão; ausência, duplicidade ou falha impedem a
+aprovação. A validação `tests/ci/test-integration-shards.py` confere a
+matriz, a seleção e a cobertura das suítes. Os marcadores são evidência de
+execução, não certificação de comportamento financeiro ou de dados reais.
+
 ## Playwright: Chromium com navegação nativa real
 
 ```sh
@@ -508,12 +538,15 @@ instala o núcleo e a NFS-e; jobs separados verificam instalação apenas
 do núcleo e preservação do esquema histórico de Importação. A matriz
 integrada mantém testes HTTP/PHP, autorização, concorrência e
 Behat em SQLite, PostgreSQL e MariaDB, **sem instalar Node/Chromium**.
+Os quatro shards PHP executam em cada célula da matriz; a instalação sem
+módulos também é dividida nesses mesmos grupos.
 Em paralelo, a matriz Playwright distribui os mesmos testes de navegador
 por três jobs PostgreSQL isolados; cada um instala Nextcloud e executa
 seu próprio shard, sem depender dos dados dos testes PHP. Não se perde
 nenhum cenário de navegador ou banco. O check obrigatório
-`LibreFinance integrated CI` exige sucesso de **contratos, três bancos,
-todos os shards de navegador, instalação sem módulos e upgrade histórico**; resultados ausentes, cancelados, ignorados
+`LibreFinance integrated CI` exige sucesso de **contratos, todos os shards PHP
+em todos os bancos, todos os shards de navegador, instalação sem módulos
+e upgrade histórico**; resultados ausentes, cancelados, ignorados
 ou com falha impedem o merge. Os workflows organizacionais de lint e
 build continuam independentes. O workflow deve ser validado em execução remota no mesmo SHA
 antes de servir como requisito de merge.
