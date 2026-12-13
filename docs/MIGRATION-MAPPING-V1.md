@@ -672,6 +672,18 @@ required in canonical form (upper-case; the bill `status` lower-case).
 | tax_rules | `librefinance.neutral.tax_rule.v1` | `taxRules[]` | `code`, `label`, `country`, `tax_kind`, `rate_bps` 0-100000, `inclusive`, `valid_from`, `source_ref`; optional `region`, `valid_through` |
 | bills | `librefinance.neutral.bill.v1` | `bills[]` | `number`, `issue_on`, `due_on` (calendar dates), `status`, `country`; money `total`, `subtotal`, `tax`, `paid`; exactly one `supplier` reference to contacts; at least one and at most 20 lines |
 | bill_lines | `librefinance.neutral.bill_line.v1` | `bills[].lines[]` | `description`, `quantity` (positive decimal text, never rounded), `tax_evidence` none/rules; money `unit_price`, `discount`; one parent `bill` reference; `tax_rule` references (0-10) that must be present exactly when `tax_evidence` is `rules` |
+| invoices | `librefinance.neutral.invoice.v1` | `salesInvoices[]` | Same fields and money roles as `bills`; exactly one `customer` reference to a contact of kind `customer` or `both` (a vendor-only contact is reported `contact_not_customer`, never guessed); `status` `open` (paid 0), `partial` (0 < paid < total) or `paid` (paid = total, evidence only); outstanding = total - paid; at least one and at most 20 lines |
+| invoice_lines | `librefinance.neutral.invoice_line.v1` | `salesInvoices[].lines[]` | Same as `bill_lines`; one parent `invoice` reference; `tax_rule` references use the tax-rule import contract |
+
+Invoices and invoice_lines are optional collections: a bundle without them keeps
+its previous coverage, records, controls and mapping hash. They are applied
+through the existing confirmed `salesInvoices` section (own batch after contacts
+and tax rules, idempotent replay by source identity). Inconsistent records are
+reported as `incompatible_invoice_layout`, `bill_payment_review_required` or
+`unresolved_reference`; no payment, settlement, journal or fiscal document is
+created and no amount or status is inferred. Review controls added:
+`invoices_total` and `invoices_outstanding` (exact minor units per currency
+and scale), comparable with the `receivable_outstanding` control.
 
 Money roles are `{role, minor, currency, scale}` with exact decimal-string minor
 units, non-negative and at most 9,000,000,000,000 (signed only for account

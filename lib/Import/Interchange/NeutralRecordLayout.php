@@ -37,7 +37,7 @@ final class NeutralRecordLayout {
      * layout. Records in them (and in any resource without a layout) are never
      * qualified. Listed explicitly so the gap is visible, not silent.
      */
-    public const UNSUPPORTED = ['invoices', 'invoice_lines', 'taxes', 'transfers',
+    public const UNSUPPORTED = ['taxes', 'transfers',
         'reconciliations', 'settlements', 'payments', 'journal_entries', 'journal_lines',
         'bank_statements', 'bank_statement_lines', 'obligations', 'fiscal_authorizations',
         'documents', 'workforce', 'companies'];
@@ -151,6 +151,38 @@ final class NeutralRecordLayout {
                 'money' => ['unit_price' => $amount(true), 'discount' => $amount(true)],
                 'references' => [
                     'bill' => $ref('bills', 'parent', 1, 1),
+                    'tax_rule' => $ref('tax_rules', 'reference', 0, 10),
+                ],
+            ],
+            // Sales side: same evidence contract as the bill, with the customer in place of the
+            // supplier; `paid` is the evidenced settled amount (outstanding = total - paid), never inferred.
+            'invoices' => [
+                'id' => 'librefinance.neutral.invoice.v1', 'kind' => 'commercial_document',
+                'destination' => 'normalized salesInvoices[]', 'states' => ['active'],
+                'fields' => [
+                    'number' => $text(true, 80, '~^[A-Z0-9_./:-]{2,80}$~D'),
+                    'issue_on' => $date(true),
+                    'due_on' => $date(true),
+                    'status' => $text(true, 32, '/^[a-z0-9_ -]{1,32}$/D'),
+                    'country' => $text(true, 2, '/^[A-Z]{2}$/D'),
+                    'region' => $text(false, 32, '/^[A-Z0-9-]{1,32}$/D'),
+                    'reference' => $text(false, 80),
+                ],
+                'money' => ['total' => $amount(true), 'subtotal' => $amount(true),
+                    'tax' => $amount(true), 'paid' => $amount(true)],
+                'references' => ['customer' => $ref('contacts', 'reference', 1, 1)],
+            ],
+            'invoice_lines' => [
+                'id' => 'librefinance.neutral.invoice_line.v1', 'kind' => 'commercial_document',
+                'destination' => 'normalized salesInvoices[].lines[]', 'states' => ['active'],
+                'fields' => [
+                    'description' => $text(true, 255),
+                    'quantity' => ['type' => 'decimal', 'required' => true],
+                    'tax_evidence' => $enum(['none', 'rules']),
+                ],
+                'money' => ['unit_price' => $amount(true), 'discount' => $amount(true)],
+                'references' => [
+                    'invoice' => $ref('invoices', 'parent', 1, 1),
                     'tax_rule' => $ref('tax_rules', 'reference', 0, 10),
                 ],
             ],

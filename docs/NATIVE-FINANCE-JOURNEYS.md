@@ -266,6 +266,12 @@ again: each batch is re-planned from the recomputed source, already mapped batch
 are shown as applied and replays are idempotent by source identity. A changed
 bundle, mapping, source workspace or destination clears the confirmation. A missing
 source-instance binding blocks the review. Nothing is posted, paid or settled.
+Sales invoices and their lines (#400) appear as `invoices` and `invoice_lines`
+in the same review: the controls `invoices_total` and `invoices_outstanding`
+(total minus the evidenced paid amount) are shown in minor units, a customer that
+is only a vendor, a paid status without matching evidence or a total that
+contradicts the tax rules is listed as an individual diagnostic and withheld, and
+the invoice batch is planned and applied after contacts and tax rules.
 A review response holds at most 2000 diagnostics; `diagnosticTotal` is the full
 count and `diagnosticsTruncated` is true while more remain. Repeat the review with
 `diagnosticOffset` set to the previous offset plus `diagnostics.length` (same bundle
