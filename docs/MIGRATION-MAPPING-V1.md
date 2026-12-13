@@ -700,6 +700,62 @@ created and no amount or status is inferred. Review controls added:
 `invoices_total` and `invoices_outstanding` (exact minor units per currency
 and scale), comparable with the `receivable_outstanding` control.
 
+| Neutral resource | Layout ID | Destination row | Required facts |
+| --- | --- | --- | --- |
+| movements | `librefinance.neutral.movement.v1` | `librefinance.transactions.v1` via `MovementImportService` | `origin_id` (must equal the record ID), `date`, `direction` in/out, `description`; money `amount` (positive); one `account` reference |
+| transfer_legs | `librefinance.neutral.transfer_leg.v1` | `librefinance.transfers.v1` via `TransferImportService` | `origin_id`, `date`, `direction`, `description`; money `amount` (positive); one `account` and one reciprocal `counterpart` reference; applied only as a fully paired out/in couple with equal date, amount and currency and different accounts |
+| payments | `librefinance.neutral.payment.v1` | posted-journal reference (no write) | `origin_id`, `date`, explicit `counteraccount` and explicit `posted_journal_id`; money `amount`; one `account` reference. Never inferred. `counteraccount` is unverified source evidence: apply does not check it against the posted journal (only the bank leg and sign are checked by the native allocation). Apply also compares each settlement's currency and scale with the native bill, bank account and workspace; a mismatch is reported unresolved as `currency_mismatch` and `allocate` is not called |
+| settlements | `librefinance.neutral.settlement.v1` | `InvoiceService::allocate` | `origin_id`, `date`; money `amount`; one `document` (bill) and one `payment` reference. The amount equals the payment, one settlement per payment (one claim per journal) and the sum per document never exceeds `total - paid` |
+| reconciliations | `librefinance.neutral.reconciliation.v1` | `BankingService::match` | `origin_id`, `date`, `posted_journal_id`, `evidence`; money `amount`; one `movement` reference and an optional `payment` reference that must carry the same journal and account; one reconciliation per movement and per journal |
+
+`posted_journal_id` is optional (the explicit destination-journal path is unchanged). A source-only
+payment omits it: after the authorized, hash-bound confirmation the destination journal is posted
+through `LedgerService::postJournal` (`FinanceApi::postImportedPaymentJournal`) from the verified
+bank-account mapping and the explicit, existing and active `counteraccount` code, under a key bound
+to the source payment identity, so a replay returns the same journal. A missing or unusable
+counteraccount (unknown, inactive or non-postable group account) leaves the settlement unresolved
+(`counteraccount_unresolved`). The payment's own `date` must equal its settlement date; otherwise the
+settlement stays unresolved (`settlement_date_mismatch`) and no journal is posted. A source-only
+reconciliation uses only the journal of its referenced, applied payment; otherwise it stays
+unresolved (`journal_unresolved`). Settlements target bills (payables) only: receivable
+(sales-invoice) settlement is not applied: sales invoices are imported as evidence only and a settlement
+cannot reference an `invoices` record, so receivable settlements stay unresolved.
+
+Financial effects are planned with `NeutralBundleImportService::effectsPlan` (read-only; returns
+the effects hash bound to manifest, workspace, mapping hash and space) and applied with
+`effectsApply` (explicit confirmation, same hash). Order: movements, paired transfers,
+settlements, reconciliations. Each settlement uses an operation key derived from its source
+identity, so a replay or a rerun after an interruption returns the existing allocation or
+match (`replayed`) and never repeats the effect; a missing destination (account, bill or
+bank entry) leaves the record unresolved. Qualified settlements are also reported as the
+independent `settlement_net` control. Records that are unqualified, unpaired, over-bound or
+unreferenced are returned as `layout_unqualified` diagnostics and `effects.unresolved`.
+
+Native routes: `POST /spaces/{spaceId}/neutral-import/effects-plan` (`imports.read`, read-only,
+returns `effectsHash`) and `POST /spaces/{spaceId}/neutral-import/effects-apply`
+(`imports.apply`, requires `confirmed: true`, the reviewed `mappingHash` and the plan's
+`effectsHash`; a changed bundle, mapping, workspace or destination answers 409
+`import_mapping_stale`, a bundle without effects answers 422 `no_financial_effects`). The
+Import view offers the plan and a separately confirmed apply. The whole apply runs in one outer
+database transaction, so any failure rolls back every effect and an interrupted run leaves
+nothing half applied. Inside it each effect keeps an idempotent claim (movements and transfers
+through their staging services, settlements through `InvoiceService::allocate` keyed by the
+source identity, reconciliations through `BankingService::match` with the idempotent replay
+path), so an exact replay or a rerun after an interruption never duplicates an effect.
+
+Expected bank closing balance: `FinanceApi::bankClosingBalance` sums the posted postings of
+bank-flagged accounts up to the inclusive cutoff day, in the functional currency only (mixed
+currencies or unknown scale make it unavailable, never zero). The
+`report-migration-control-totals` endpoint keeps its legacy receivable/payable-only response by
+default, even when bank postings exist, so a plan that requires only those two controls stays
+verified. The optional boolean query parameter `includeBankClosing=true` (default `false`) passes
+`includeBankClosing` to `MigrationControlTotalsService::controls` and adds the independent
+`bank_closing_balance` control (or an `unverified_control` diagnostic when it cannot be verified);
+a space without posted bank postings up to the cutoff returns the receivable/payable controls
+unchanged. The strict `ControlTotalComparator` is not relaxed: a plan must require
+`bank_closing_balance` to receive it, otherwise it is reported as an unexpected control. The
+comparator accepts the control, signed.
+
 Money roles are `{role, minor, currency, scale}` with exact decimal-string minor
 units, non-negative and at most 9,000,000,000,000 (signed only for account
 balances). All money rows of one record share one currency and scale; the scale

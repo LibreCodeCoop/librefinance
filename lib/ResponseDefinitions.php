@@ -527,6 +527,53 @@ namespace OCA\LibreFinance;
  *     evidenceId: string,
  * }
  *
+ * @psalm-type LibreFinanceAuditCheck = array{
+ *     check: string,
+ *     status: string,
+ *     reason: ?string,
+ *     omitted?: int,
+ * }
+ *
+ * @psalm-type LibreFinanceAuditEntity = array{
+ *     type: string,
+ *     id: int,
+ * }
+ *
+ * @psalm-type LibreFinanceAuditDrilldown = array{
+ *     type: string,
+ *     id: int,
+ *     capability: string,
+ *     available?: bool,
+ *     reason?: string,
+ * }
+ *
+ * @psalm-type LibreFinanceAuditEvidence = array{
+ *     amounts: array<string, LibreFinanceNullableString>,
+ *     records: list<LibreFinanceAuditEntity>,
+ * }
+ *
+ * @psalm-type LibreFinanceAuditFinding = array{
+ *     code: string,
+ *     check: string,
+ *     severity: string,
+ *     entity: LibreFinanceAuditEntity,
+ *     evidence: LibreFinanceAuditEvidence,
+ *     drilldown: LibreFinanceAuditDrilldown,
+ * }
+ *
+ * @psalm-type LibreFinanceAuditInconsistencies = array{
+ *     basis: string,
+ *     currency: string,
+ *     currencyPrecision: ?int,
+ *     checks: list<LibreFinanceAuditCheck>,
+ *     summary: array{error: int, warning: int, info: int},
+ *     findingsTruncated: bool,
+ *     findings: list<LibreFinanceAuditFinding>,
+ *     ledger: array{postedPostings: string, maxPostingId: string},
+ *     fingerprint: string,
+ * }
+ *
+ *
  * @psalm-type LibreFinanceAgeingBucketBoundary = array{
  *     key: string,
  *     fromDays: ?int,
@@ -1194,6 +1241,40 @@ namespace OCA\LibreFinance;
  *     mappingHash: string,
  *     binding: string,
  *     plan: LibreFinanceImportMappingPlan,
+ * }
+ *
+ * @psalm-type LibreFinanceNeutralEffectUnresolved = array{
+ *     resource: string,
+ *     recordId: string,
+ *     reasons: list<string>,
+ * }
+ *
+ * @psalm-type LibreFinanceNeutralEffectsPlan = array{
+ *     format: string,
+ *     mappingHash: string,
+ *     effectsHash: string,
+ *     effects: ?array{
+ *         movements: list<array{sourceId: string, accountSourceId: string, type: string, bookingDate: string, amountMinor: int, currency: string, description: string}>,
+ *         transfers: list<array{sourceId: string, fromAccountSourceId: string, toAccountSourceId: string, bookingDate: string, amountMinor: int, currency: string, description: string}>,
+ *         settlements: list<array{sourceId: string, documentSourceId: string, paymentSourceId: string, accountSourceId: string, journalId: ?int, counteraccount: string, bookingDate: string, amountMinor: int, currency: string, scale: int, paymentDate?: string}>,
+ *         reconciliations: list<array{sourceId: string, movementSourceId: string, journalId: ?int, evidence: string, bookingDate: string, amountMinor: int, currency: string, paymentSourceId?: string}>,
+ *         unresolved: list<LibreFinanceNeutralEffectUnresolved>,
+ *         controls: list<array{control: string, currency: string, scale: int, minor: string}>,
+ *     },
+ *     writes: bool,
+ * }
+ *
+ * @psalm-type LibreFinanceNeutralEffectsApplied = array{
+ *     format: string,
+ *     mappingHash: string,
+ *     effectsHash: string,
+ *     result: array{
+ *         movements: array{created: int, skipped: int, unresolved: list<array{sourceId: string, reason: string}>},
+ *         transfers: array{created: int, skipped: int, unresolved: list<array{sourceId: string, reason: string}>},
+ *         settlements: array{applied: int, replayed: int, unresolved: list<array{sourceId: string, reason: string}>},
+ *         reconciliations: array{applied: int, replayed: int, unresolved: list<array{sourceId: string, reason: string}>},
+ *     },
+ *     unresolved: list<LibreFinanceNeutralEffectUnresolved>,
  * }
  *
  * @psalm-type LibreFinanceInventoryResource = array{

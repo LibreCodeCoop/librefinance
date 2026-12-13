@@ -88,6 +88,7 @@ final class NeutralRecordLayoutValidator {
                 if ($local[$key]['reasons'] === []) $local[$key]['values']['lineCount'] = count($mine);
             }
         }
+        $this->crossEffects($entries, $local, $incompleteScopes, $resources);
         $items = [];
         $qualified = 0;
         foreach ($entries as $key => $e) {
@@ -167,6 +168,10 @@ final class NeutralRecordLayoutValidator {
             }
             $values[$name] = $fields[$name];
         }
+        // The origin identity of a financial-effect record is its own record ID, exactly.
+        if (isset($values['origin_id']) && $values['origin_id'] !== (string)$record['id']) {
+            $reasons[] = 'field_invalid:origin_id';
+        }
         if (isset($values['valid_from'], $values['valid_through'])
             && $values['valid_through'] < $values['valid_from']) {
             $reasons[] = 'field_invalid:valid_through';
@@ -184,7 +189,8 @@ final class NeutralRecordLayoutValidator {
         foreach ($layout['money'] as $role => $spec) {
             if (!isset($rows[$role])) {
                 if ($spec['required']) $reasons[] = 'money_missing:' . $role;
-            } elseif (!$this->amountOk($rows[$role]['minor'], $spec['signed'])) {
+            } elseif (!$this->amountOk($rows[$role]['minor'], $spec['signed'])
+                || (($spec['positive'] ?? false) && $rows[$role]['minor'] === '0')) {
                 $reasons[] = 'money_invalid:' . $role;
             }
         }
@@ -249,6 +255,230 @@ final class NeutralRecordLayoutValidator {
             }
         }
         return ['reasons' => $reasons, 'values' => $values];
+    }
+
+    /**
+     * Cross-record facts of the financial-effect layouts. Nothing is inferred or
+     * repaired: a record that cannot be paired, bounded or evidenced is
+     * unqualified with an explicit reason and is never applied.
+     *
+     * @param array<string,array<string,mixed>> $entries
+     * @param array<string,array<string,mixed>> $local
+     */
+    private function crossEffects(array $entries, array &$local, array $incompleteScopes = [],
+        array $resources = []): void {
+        $ok = static fn(string $k): bool => isset($local[$k]) && $local[$k]['layout'] !== null
+            && $local[$k]['reasons'] === [];
+        $target = function (string $k, string $role) use ($entries): ?string {
+            foreach ($entries[$k]['record']['references'] as $r) {
+                if ($r['role'] === $role) return $this->id($r);
+            }
+            return null;
+        };
+        $money = static function (string $k, string $role) use ($entries): ?array {
+            foreach ($entries[$k]['record']['money'] as $m) {
+                if ($m['role'] === $role) return $m;
+            }
+            return null;
+        };
+        $same = static fn(?array $a, ?array $b): bool => $a !== null && $b !== null
+            && $a['minor'] === $b['minor'] && $a['currency'] === $b['currency'] && $a['scale'] === $b['scale'];
+        $reject = [];
+        $by = static function (string $resource) use ($entries, $ok): array {
+            $keys = [];
+            foreach ($entries as $k => $e) {
+                if ($e['resource'] === $resource && $ok($k)) $keys[] = $k;
+            }
+            return $keys;
+        };
+        // Transfer legs: reciprocal, opposite, same date and amount, different accounts.
+        foreach ($by('transfer_legs') as $k) {
+            $b = $target($k, 'counterpart');
+            if ($b === null || !isset($entries[$b]) || !$ok($b)) {
+                $reject[$k][] = 'transfer_pair_unqualified';
+                continue;
+            }
+            $va = $local[$k]['values'];
+            $vb = $local[$b]['values'];
+            if ($target($b, 'counterpart') !== $k || $va['direction'] === $vb['direction']
+                || $va['date'] !== $vb['date'] || !$same($money($k, 'amount'), $money($b, 'amount'))
+                || $target($k, 'account') === $target($b, 'account')) {
+                $reject[$k][] = 'transfer_pair_conflict';
+            }
+        }
+        // A posted journal backs one payment and one reconciliation only.
+        $journals = [];
+        // A source-only payment carries no destination journal: it is resolved or posted only
+        // after confirmed apply, so only explicit destination journals can collide here.
+        foreach ($by('payments') as $k) {
+            if (($local[$k]['values']['posted_journal_id'] ?? null) !== null) {
+                $journals[$entries[$k]['workspaceId'] . '/' . $local[$k]['values']['posted_journal_id']][] = $k;
+            }
+        }
+        foreach ($journals as $keys) {
+            if (count($keys) > 1) foreach ($keys as $k) $reject[$k][] = 'duplicate_posted_journal';
+        }
+        $payments = array_diff($by('payments'), array_keys($reject));
+        // Payments that survive the duplicate-journal check, indexed once.
+        $paymentSet = array_flip($payments);
+        $perPayment = [];
+        $settlements = $by('settlements');
+        // Pass 1: only settlements whose payment, document and currency all qualify count
+        // against a document balance; each document subtotal is computed once.
+        $eligible = [];
+        $docSum = [];
+        foreach ($settlements as $k) {
+            $p = $target($k, 'payment');
+            $d = $target($k, 'document');
+            $perPayment[(string)$p][] = $k;
+            if ($p === null || !isset($paymentSet[$p])) {
+                $reject[$k][] = 'payment_unqualified';
+                continue;
+            }
+            if ($d === null || !isset($entries[$d]) || !$ok($d)) {
+                $reject[$k][] = 'document_unqualified';
+                continue;
+            }
+            $amount = $money($k, 'amount');
+            $total = $money($d, 'total');
+            if ($amount['currency'] !== $total['currency'] || $amount['scale'] !== $total['scale']
+                || $amount['currency'] !== $money($p, 'amount')['currency']
+                || $amount['scale'] !== $money($p, 'amount')['scale']) {
+                $reject[$k][] = 'currency_mismatch_document';
+                continue;
+            }
+            // The posted journal moves the payment amount; a settlement is that whole amount.
+            // A conflicting row is excluded here so it never counts against its peers.
+            if (!$same($amount, $money($p, 'amount'))) {
+                $reject[$k][] = 'settlement_payment_amount_conflict';
+                continue;
+            }
+            $eligible[$k] = [$p, $d];
+        }
+        // A payment backs one settlement: every settlement sharing a payment is rejected and
+        // never counts against its document, so it cannot withhold a valid peer.
+        foreach ($eligible as $k => [$p, $d]) {
+            if (count($perPayment[$p]) > 1) continue;
+            $docSum[$d] = ($docSum[$d] ?? 0) + (int)$money($k, 'amount')['minor'];
+        }
+        foreach ($eligible as $k => [$p, $d]) {
+            $total = $money($d, 'total');
+            if (count($perPayment[$p]) > 1) {
+                $reject[$k][] = 'payment_multiple_settlements';
+                continue;
+            }
+            $paid = $money($d, 'paid');
+            if ($docSum[$d] > (int)$total['minor'] - (int)($paid['minor'] ?? '0')) $reject[$k][] = 'document_overapplied';
+        }
+        // Reconciliations: one per movement and per posted journal, evidenced by an equal amount.
+        $perMovement = [];
+        $perJournal = [];
+        $perPaymentRec = [];
+        $recs = $by('reconciliations');
+        foreach ($recs as $k) {
+            $perMovement[(string)$target($k, 'movement')][] = $k;
+            if (($local[$k]['values']['posted_journal_id'] ?? null) !== null) {
+                $perJournal[$entries[$k]['workspaceId'] . '/' . $local[$k]['values']['posted_journal_id']][] = $k;
+            } elseif (($pp = $target($k, 'payment')) !== null) {
+                // Source-only: the journal is created from the payment, so the payment is the key.
+                $perPaymentRec[$entries[$k]['workspaceId'] . '/' . $pp][] = $k;
+            }
+        }
+        foreach ($recs as $k) {
+            $mv = $target($k, 'movement');
+            if ($mv === null || !isset($entries[$mv]) || !$ok($mv)) {
+                $reject[$k][] = 'movement_unqualified';
+                continue;
+            }
+            if (!$same($money($k, 'amount'), $money($mv, 'amount'))) $reject[$k][] = 'reconciliation_amount_conflict';
+            if (count($perMovement[$mv]) > 1) $reject[$k][] = 'duplicate_reconciliation';
+            if (($local[$k]['values']['posted_journal_id'] ?? null) !== null
+                && count($perJournal[$entries[$k]['workspaceId'] . '/' . $local[$k]['values']['posted_journal_id']]) > 1) {
+                $reject[$k][] = 'duplicate_posted_journal';
+            }
+            $p = $target($k, 'payment');
+            if ($p === null && ($local[$k]['values']['posted_journal_id'] ?? null) === null) {
+                // Neither journal nor payment evidence: apply could never resolve the journal.
+                $reject[$k][] = 'reconciliation_evidence_missing';
+            }
+            if ($p !== null && ($local[$k]['values']['posted_journal_id'] ?? null) === null
+                && count($perPaymentRec[$entries[$k]['workspaceId'] . '/' . $p] ?? []) > 1) {
+                $reject[$k][] = 'duplicate_payment_reconciliation';
+            }
+            if ($p !== null) {
+                if (!isset($entries[$p]) || !isset($paymentSet[$p])
+                    || ($local[$p]['values']['posted_journal_id'] ?? null) !== ($local[$k]['values']['posted_journal_id'] ?? null)
+                    || $target($p, 'account') !== $target($mv, 'account')) {
+                    $reject[$k][] = 'payment_journal_conflict';
+                } elseif (($local[$k]['values']['posted_journal_id'] ?? null) === null
+                    && (!$same($money($p, 'amount'), $money($mv, 'amount'))
+                        || ($local[$mv]['values']['direction'] ?? null) !== 'out')) {
+                    // The journal posted from the payment moves the payment amount outward;
+                    // the movement must be exactly that outflow (amount, currency and scale).
+                    $reject[$k][] = 'reconciliation_payment_amount_conflict';
+                }
+            }
+        }
+        // Aggregate and uniqueness facts need the whole collection: while a relevant
+        // collection of the workspace is incomplete, qualification is deferred explicitly.
+        // Incompleteness is tracked per resource: a settlement depends on settlements and
+        // payments, a reconciliation on reconciliations and payments, a payment on both
+        // payments and settlements. An unrelated incomplete collection never withholds it.
+        $partial = [];
+        $watched = ['settlements', 'payments', 'reconciliations', 'transfer_legs', 'movements'];
+        foreach ($entries as $e) {
+            foreach ($watched as $resource) {
+                if (isset($incompleteScopes[$e['workspaceId'] . '/' . $resource])) {
+                    $partial[$e['workspaceId']][$resource] = true;
+                }
+            }
+        }
+        foreach ($incompleteScopes as $scope => $_) {
+            [$w, $r] = explode('/', (string)$scope, 2);
+            if (in_array($r, $watched, true)) $partial[$w][$r] = true;
+        }
+        // A collection the source declares truncated (or otherwise not complete/empty) is
+        // incomplete even when every declared chunk was delivered.
+        foreach ($resources as $scope => $status) {
+            [$w, $r] = explode('/', (string)$scope, 2);
+            if (in_array($r, $watched, true) && !in_array($status, self::KNOWN, true)) {
+                $partial[$w][$r] = true;
+            }
+        }
+        if ($partial !== []) {
+            $depends = [
+                'settlements' => ['settlements', 'payments'],
+                'payments' => ['payments', 'settlements'],
+                'reconciliations' => ['reconciliations', 'payments', 'movements'],
+                'transfer_legs' => ['transfer_legs'],
+                'movements' => [],
+            ];
+            foreach ($watched as $resource) {
+                foreach ($by($resource) as $k) {
+                    foreach ($depends[$resource] as $dep) {
+                        if (isset($partial[$entries[$k]['workspaceId']][$dep])) {
+                            $reject[$k][] = 'collection_incomplete';
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        // A reconciliation is evaluated against the FINAL qualification of its payment: a
+        // payment withheld above (for any reason) never leaves its reconciliation planned.
+        foreach ($recs as $k) {
+            $p = $target($k, 'payment');
+            if ($p === null || !isset($reject[$p]) || in_array('payment_unqualified', $reject[$k] ?? [], true)
+                || in_array('collection_incomplete', $reject[$k] ?? [], true)) {
+                continue;
+            }
+            $reject[$k][] = in_array('collection_incomplete', $reject[$p], true)
+                ? 'collection_incomplete' : 'payment_unqualified';
+        }
+        foreach ($reject as $k => $reasons) {
+            foreach ($reasons as $reason) $local[$k]['reasons'][] = $reason;
+            $local[$k]['values'] = [];
+        }
     }
 
     /** @param array<string,mixed> $spec */

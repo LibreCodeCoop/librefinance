@@ -359,6 +359,47 @@ $t->checkModule('stale continuation is rejected after a relevant ledger change',
 $t->checkModule('fresh controls include the new posting exactly', $a, $app, 'GET', $ctl('2099-12-31'), null, 200,
     static fn(array $v): bool => $totals($v) === ['ledger_debit_total' => '12763', 'ledger_credit_total' => '12763']
         && $v['fingerprint'] !== $first['fingerprint']);
+// Migration control totals expose the independent, ledger-backed bank closing balance by default
+// (posted bank postings up to the inclusive cutoff day), next to the receivable and payable controls.
+$bankControl = static function(array $v): ?string {
+    foreach ($v['scopes'] as $s) {
+        if ($s['currency'] === 'BRL') {
+            foreach ($s['controls'] as $c) {
+                if ($c['name'] === 'bank_closing_balance') {
+                    return $c['minor'];
+                }
+            }
+        }
+    }
+    return null;
+};
+$plainControlsAt = static fn(string $day): string => $base . '/migration-control-totals?cutoff=' . $day . 'T00:00:00Z';
+$controlsAt = static fn(string $day): string => $plainControlsAt($day) . '&includeBankClosing=true';
+$controlNames = static function(array $v): array {
+    $names = [];
+    foreach ($v['scopes'] as $s) {
+        foreach ($s['controls'] as $c) {
+            $names[] = $c['name'];
+        }
+    }
+    return $names;
+};
+$t->checkModule('the default migration controls stay receivable and payable only despite bank postings',
+    $a, $app, 'GET', $plainControlsAt('2099-12-31'), null, 200,
+    static fn(array $v): bool => $bankControl($v) === null && !in_array('bank_closing_balance', $controlNames($v), true));
+$t->checkModule('an explicit false keeps the default receivable and payable only', $a, $app, 'GET',
+    $plainControlsAt('2099-12-31') . '&includeBankClosing=false', null, 200,
+    static fn(array $v): bool => $bankControl($v) === null);
+$t->checkModule('migration controls carry the posted bank closing balance, equal to the ledger closing',
+    $a, $app, 'GET', $controlsAt('2099-12-31'), null, 200,
+    static fn(array $v): bool => $bankControl($v) === '11508');
+$t->checkModule('the bank closing control stops at the inclusive cutoff day, before later postings',
+    $a, $app, 'GET', $controlsAt('2025-12-31'), null, 200,
+    static fn(array $v): bool => $bankControl($v) === '10009');
+$t->checkModule('a cutoff after the far-future journal includes it exactly', $a, $app, 'GET',
+    $controlsAt('2100-01-01'), null, 200, static fn(array $v): bool => $bankControl($v) === '12285');
+$t->checkModule('a cutoff before any posting has no ledger evidence and no bank control', $a, $app, 'GET',
+    $controlsAt('2020-01-01'), null, 200, static fn(array $v): bool => $bankControl($v) === null);
 // No built-in role lacks reports.read, so (as in reports-cash-flow.php) a member
 // without a usable capability is a member of a workspace whose reports module is
 // disabled: the repository contract is 403 for that member (404 is for outsiders).

@@ -19,7 +19,7 @@ test -s "$root/appinfo/info.xml"
 
 export LF_TEST_DATABASE="${LF_TEST_DATABASE:-pgsql}"
 case "$LF_TEST_DATABASE" in
-  pgsql|sqlite|mariadb) ;;
+  pgsql|sqlite|mariadb|mysql) ;;
   *) echo 'Unsupported upgrade database engine' >&2; exit 2 ;;
 esac
 export LF_TEST_PASSWORD="$(openssl rand -hex 20)"
@@ -63,8 +63,8 @@ fi
 export LF_UPGRADE_SCHEMA_SOURCE="$root/tests/ci/legacy-import-schema.php"
 
 compose() {
-  if [ "$LF_TEST_DATABASE" = 'mariadb' ]; then
-    docker compose --profile mariadb -f tests/ci/compose.yml -f tests/ci/compose-upgrade-import.yml "$@"
+  if [[ "$LF_TEST_DATABASE" = mariadb || "$LF_TEST_DATABASE" = mysql ]]; then
+    docker compose --profile "$LF_TEST_DATABASE" -f tests/ci/compose.yml -f tests/ci/compose-upgrade-import.yml "$@"
   else
     docker compose -f tests/ci/compose.yml -f tests/ci/compose-upgrade-import.yml "$@"
   fi
@@ -146,9 +146,9 @@ if [ "$LF_TEST_DATABASE" = 'pgsql' ]; then
     --database-user nextcloud --database-pass "$LF_TEST_PASSWORD" \
     --admin-user synthetictestadmin --admin-pass "$LF_TEST_ADMIN_PASSWORD" \
     --data-dir /var/www/html/data
-elif [ "$LF_TEST_DATABASE" = 'mariadb' ]; then
+elif [[ "$LF_TEST_DATABASE" = mariadb || "$LF_TEST_DATABASE" = mysql ]]; then
   compose exec -T --user www-data nextcloud php occ maintenance:install \
-    --database mysql --database-host mariadb --database-name nextcloud \
+    --database mysql --database-host "$LF_TEST_DATABASE" --database-name nextcloud \
     --database-user nextcloud --database-pass "$LF_TEST_PASSWORD" \
     --admin-user synthetictestadmin --admin-pass "$LF_TEST_ADMIN_PASSWORD" \
     --data-dir /var/www/html/data
@@ -157,6 +157,12 @@ else
     --database sqlite --database-name nextcloud \
     --admin-user synthetictestadmin --admin-pass "$LF_TEST_ADMIN_PASSWORD" \
     --data-dir /var/www/html/data
+fi
+
+if [ "$LF_TEST_DATABASE" = mysql ]; then
+  IFS=$'\t' read -r engine_version engine_isolation engine_binlog < <(compose exec -T -e MYSQL_PWD="$LF_TEST_PASSWORD" mysql mysql -u nextcloud -D nextcloud -N -B -e 'SELECT VERSION(), @@transaction_isolation, @@binlog_format')
+  [[ "$engine_version" = 8.4.* && "$engine_isolation" = READ-COMMITTED && "$engine_binlog" = ROW ]]
+  printf 'PASS: verified MySQL %s (%s, %s)\n' "$engine_version" "$engine_isolation" "$engine_binlog"
 fi
 
 compose exec -T --user www-data nextcloud php -r '
@@ -237,6 +243,66 @@ if [ "$saas_flow" = yes ]; then
   printf '%s\n' "$verify_out" | grep -Fxq 'PASS: administrator sees review requirement, not inferred SaaS ownership'
   test "$after" = "$(snapshot_saas after)"
   echo 'ALL CHECKS PASSED: SaaS legacy upgrade, exact rows, classification and unchanged permissions'
+
+  # ---- post-SaaS restart/idempotency rehearsal (same source, no version transition) ----
+  # Starts from the SaaS schema revision the first upgrade just installed. The second occ upgrade
+  # runs on the same core source (LF_UPGRADE_CORE_SOURCE is unchanged), so this is NOT a version
+  # upgrade: no post-SaaS source revision or migration exists. The legacy assertions
+  # above are unchanged: this phase only adds synthetic suspended, recovered, group-deleted and
+  # pending-expired-invitation environments owned by dedicated synthetic accounts, re-runs
+  # occ upgrade and requires the dumped SaaS rows to be byte-equal. LF_UPGRADE_POST_SAAS skips only the
+  # snapshot's three-table emptiness guard; the legacy-only snapshots above never set it.
+  post_saas=no
+  post_snapshot() {
+    compose exec -T -e LF_SYNTHETIC_SAAS_UPGRADE=yes -e LF_UPGRADE_POST_SAAS=yes -e LF_UPGRADE_PHASE=after \
+      nextcloud php /tmp/upgrade-import-snapshot.php
+  }
+  post_action() { # postseed|postverify: sets post_out, requires every check to pass
+    # Runs as www-data: this action writes through the app services (SQLite files must stay owned by it).
+    if ! post_out="$(compose exec -T --user www-data -e LF_SYNTHETIC_SAAS_UPGRADE=yes -e LF_UPGRADE_ACTION="$1" \
+      -e LF_TEST_USER_PASS="$LF_TEST_USER_PASS" -e LF_TEST_ADMIN_PASSWORD="$LF_TEST_ADMIN_PASSWORD" \
+      -e LF_BASE_URL="http://127.0.0.1/index.php/apps/librefinance/api" nextcloud php /tmp/upgrade-import-seed.php 2>&1)"; then
+      printf '%s\n' "$post_out" >&2
+      exit 1
+    fi
+    printf '%s\n' "$post_out"
+    printf '%s\n' "$post_out" | grep -Eq '^ALL CHECKS PASSED: [1-9][0-9]*$'
+  }
+  compose exec -T -e OC_PASS="$LF_TEST_USER_PASS" --user www-data nextcloud php occ user:add --password-from-env lfpostsaasP
+  compose exec -T -e OC_PASS="$LF_TEST_USER_PASS" --user www-data nextcloud php occ user:add --password-from-env lfpostsaasQ
+  post_action postseed
+  post_before="$(post_snapshot)"
+  test "$(printf '%s\n' "$post_before" | grep -c '^post_saas:lf_environments|')" -eq 3
+  test "$(printf '%s\n' "$post_before" | grep -c '^post_saas:lf_environment_groups|')" -eq 3
+  test "$(printf '%s\n' "$post_before" | grep -c '^post_saas:lf_environment_spaces|')" -eq 3
+  test "$(printf '%s\n' "$post_before" | grep -c '^post_saas:lf_saas_external_grants|')" -eq 1
+  test "$(printf '%s\n' "$post_before" | grep -c '^post_saas:lf_saas_external_audit|')" -eq 1
+  printf '%s\n' "$post_before" | grep -q '^post_saas:lf_environment_audit|'
+  compose up -d --no-deps --force-recreate nextcloud
+  upgraded=no
+  for attempt in 1 2 3 4 5 6; do
+    compose exec -T --user www-data nextcloud php occ maintenance:mode --off || true
+    compose exec -T --user www-data nextcloud php occ config:system:set maintenance --value=false --type=boolean || true
+    if compose exec -T --user www-data nextcloud php occ upgrade; then upgraded=yes; break; fi
+    echo "post-SaaS occ upgrade attempt $attempt did not complete; retrying after the container settles" >&2
+    sleep 10
+  done
+  test "$upgraded" = yes
+  compose exec -T --user www-data nextcloud php occ maintenance:mode --off || true
+  post_after="$(post_snapshot)"
+  if [ "$post_before" != "$post_after" ]; then
+    echo 'FAIL: post-SaaS environments, invitations, grants or audit rows changed across the second upgrade' >&2
+    diff -u <(printf '%s\n' "$post_before") <(printf '%s\n' "$post_after") || true
+    exit 1
+  fi
+  echo 'PASS: byte-equal post-SaaS rows across the same-source restart/idempotency rehearsal (no version transition)'
+  post_action postverify
+  printf '%s\n' "$post_out" | grep -Fxq 'RESULT|upgrade-saas-seed-postverify|status=passed'
+  echo "RESULT|upgrade-post-saas-summary|engine=${LF_TEST_DATABASE:-unknown}|phases=postseed,byte-equal-post_saas-snapshot,postverify|marker=RESULT|upgrade-saas-seed-postverify|status=passed"
+  echo 'ALL CHECKS PASSED: post-SaaS restart/idempotency rehearsal (same source, no version transition), suspension, recovery, group deletion and invitation expiry'
+  # The restore rehearsal compares the (now post-SaaS) instance with its restored copy.
+  post_saas=yes
+  after="$(post_snapshot)"
   if [ "$restore_rehearsal" != yes ]; then exit; fi
 
   # ---- LF_UPGRADE_SCENARIO=restore: disposable backup and separate-instance restore rehearsal ----
@@ -266,7 +332,7 @@ if [ "$saas_flow" = yes ]; then
     printf '%s\n' "$seed_out" | grep -Eq '^ALL CHECKS PASSED: [1-9][0-9]*$'
   }
   snapshot_on() { # runner
-    "$1" exec -T -e LF_SYNTHETIC_SAAS_UPGRADE=yes -e LF_UPGRADE_PHASE=after nextcloud php /tmp/upgrade-import-snapshot.php
+    "$1" exec -T -e LF_SYNTHETIC_SAAS_UPGRADE=yes -e LF_UPGRADE_POST_SAAS="$post_saas" -e LF_UPGRADE_PHASE=after nextcloud php /tmp/upgrade-import-snapshot.php
   }
   # Independent constants: cents, invoice, tax, obligation, logo digest and journal counts.
   assert_evidence() {
@@ -300,6 +366,8 @@ if [ "$saas_flow" = yes ]; then
       compose exec -T db sh -c 'command -v pg_dump >/dev/null && command -v psql >/dev/null || exit 42' ;;
     mariadb) probe_tools 'mariadb-dump/mariadb not available in the mariadb service' \
       compose exec -T mariadb sh -c 'command -v mariadb-dump >/dev/null && command -v mariadb >/dev/null || exit 42' ;;
+    mysql) probe_tools 'mysqldump/mysql not available in the mysql service' \
+      compose exec -T mysql sh -c 'command -v mysqldump >/dev/null && command -v mysql >/dev/null || exit 42' ;;
     sqlite) probe_tools 'SQLite database file not found in the nextcloud service' \
       compose exec -T nextcloud sh -c 'test -s /var/www/html/data/nextcloud.db || exit 42' ;;
   esac
@@ -310,6 +378,7 @@ if [ "$saas_flow" = yes ]; then
   case "$LF_TEST_DATABASE" in
     pgsql) engine_version="$(compose exec -T db pg_dump --version 2>/dev/null | head -n1 | tr -d '\r')" || engine_version='' ;;
     mariadb) engine_version="$(compose exec -T mariadb mariadb-dump --version 2>/dev/null | head -n1 | tr -d '\r')" || engine_version='' ;;
+    mysql) engine_version="$(compose exec -T mysql mysqldump --version 2>/dev/null | head -n1 | tr -d '\r')" || engine_version='' ;;
     sqlite) engine_version="$(compose exec -T nextcloud sqlite3 --version 2>/dev/null | head -n1 | tr -d '\r')" || engine_version=''
       if [ -z "$engine_version" ]; then
         engine_version="sqlite $(compose exec -T nextcloud php -r 'echo SQLite3::version()["versionString"];' 2>/dev/null | tr -d '\r')" || engine_version=''
@@ -337,6 +406,8 @@ if [ "$saas_flow" = yes ]; then
       --no-owner --no-privileges > "$restore_scratch/db.sql" ;;
     mariadb) compose exec -T -e MYSQL_PWD="$LF_TEST_PASSWORD" mariadb mariadb-dump -u nextcloud \
       --single-transaction nextcloud > "$restore_scratch/db.sql" ;;
+    mysql) compose exec -T -e MYSQL_PWD="$LF_TEST_PASSWORD" mysql mysqldump -u nextcloud \
+      --single-transaction --no-tablespaces --set-gtid-purged=OFF --column-statistics=0 nextcloud > "$restore_scratch/db.sql" ;;
     sqlite) compose exec -T nextcloud cat /var/www/html/data/nextcloud.db > "$restore_scratch/nextcloud.db" ;;
   esac
   compose exec -T --user root nextcloud tar -C /var/www/html -cf - data > "$restore_scratch/data.tar"
@@ -371,6 +442,8 @@ if [ "$saas_flow" = yes ]; then
       -v ON_ERROR_STOP=1 < "$restore_scratch/db.sql" ;;
     mariadb) compose_restore exec -T -e MYSQL_PWD="$restore_password" mariadb mariadb -u nextcloud nextcloud \
       < "$restore_scratch/db.sql" ;;
+    mysql) compose_restore exec -T -e MYSQL_PWD="$restore_password" mysql mysql -u nextcloud nextcloud \
+      < "$restore_scratch/db.sql" ;;
     sqlite) compose_restore exec -T --user root nextcloud sh -c 'cat > /var/www/html/data/nextcloud.db' \
       < "$restore_scratch/nextcloud.db" ;;
   esac
@@ -385,7 +458,7 @@ $CONFIG["dbname"] = "nextcloud";
 $CONFIG["maintenance"] = false;
 $engine = getenv("RESTORE_DB_ENGINE");
 if ($engine === "pgsql") { $CONFIG["dbhost"] = "db"; }
-if ($engine === "mariadb") { $CONFIG["dbhost"] = "mariadb"; }
+if (in_array($engine, ["mariadb", "mysql"], true)) { $CONFIG["dbhost"] = $engine; }
 if ($engine !== "sqlite") {
     // Same role name the isolated database service creates; the password is a fresh secret of the copy.
     $CONFIG["dbuser"] = "nextcloud";
@@ -401,6 +474,8 @@ file_put_contents("/var/www/html/config/config.php",
       | compose_restore exec -T -e PGPASSWORD="$restore_password" db psql -q -o /dev/null -U nextcloud -d nextcloud -v ON_ERROR_STOP=1 ;;
     mariadb) printf "ALTER USER 'nextcloud'@'%%' IDENTIFIED BY '%s';\nFLUSH PRIVILEGES;\n" "$restore_password" \
       | compose_restore exec -T -e MYSQL_PWD="$restore_root_password" mariadb mariadb -u root ;;
+    mysql) printf "ALTER USER 'nextcloud'@'%%' IDENTIFIED BY '%s';\nFLUSH PRIVILEGES;\n" "$restore_password" \
+      | compose_restore exec -T -e MYSQL_PWD="$restore_root_password" mysql mysql -u root ;;
   esac
   if [ "$LF_TEST_DATABASE" != sqlite ]; then
     restore_db_ok=no
@@ -408,7 +483,7 @@ file_put_contents("/var/www/html/config/config.php",
       if compose_restore exec -T --user www-data -e RESTORE_DB_ENGINE="$LF_TEST_DATABASE" \
         -e RESTORE_DB_PASSWORD="$restore_password" nextcloud php -r '
 $e = getenv("RESTORE_DB_ENGINE");
-$dsn = $e === "pgsql" ? "pgsql:host=db;dbname=nextcloud" : "mysql:host=mariadb;dbname=nextcloud";
+$dsn = $e === "pgsql" ? "pgsql:host=db;dbname=nextcloud" : "mysql:host=" . $e . ";dbname=nextcloud";
 try { new PDO($dsn, "nextcloud", getenv("RESTORE_DB_PASSWORD"), [PDO::ATTR_TIMEOUT => 5]); exit(0); }
 catch (Throwable $t) { fwrite(STDERR, "authenticated connection failed (SQLSTATE " . $t->getCode() . ")\n"); exit(1); }'; then
         restore_db_ok=yes; break

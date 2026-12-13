@@ -180,7 +180,12 @@ inactive one, and the logo are preserved; the ambiguous book stays
 `pending_review`; and the post-upgrade SaaS tables stay empty, so no ownership
 is inferred and nothing is split or reassigned. A post-SaaS historical upgrade
 would need a concrete supported source revision and a later migration; none is
-identified or allocated.
+identified or allocated. The post-SaaS phase of `tests/ci/upgrade-import.sh`
+(`postseed`, byte-equal `post_saas:` snapshot, `postverify` with the
+`RESULT|upgrade-saas-seed-postverify|status=passed` marker) runs a second
+`occ upgrade` on the same source: a restart/idempotency rehearsal, not a version
+upgrade. Because no post-SaaS migration exists, a chained post-SaaS version
+upgrade remains an open gap.
 
 Multi-workspace evidence reviewers should read (not repeated elsewhere):
 `saas-access.php` "A grants B operator in A2 while B remains viewer in A1",
@@ -355,6 +360,37 @@ explicitly:
 | 3 | Suspension, group removal/recovery, invitation expiry/revocation, stale context, cross-workspace denial for reads, writes, imports, reports and optional fiscal drafts | verified in source (server-side named cases); frontend and fiscal draft cases wired with job-level success only in run 47011184385; the browser stale-context case is verified with CI attribution (`Chromium browser / 2/3`, job 143929157313) | `saas-native-subadmin.php`: suspension and recovery cases; `saas-access.php`: "stale A context: revoked A2 read is concealed", "stale A context: revoked A2 legal identity list is concealed", "same owner cannot resolve A2 legal identity image through sibling book A1"; fiscal draft cases run only with `LF_WITH_EXTENSIONS=1` and the optional app | A run without the optional app does not cover the fiscal draft cases (the suite prints `SKIP (NOT RUN)`); the e2e stale-context case (`tests/e2e/saas-finance-request-context.spec.mjs:7`) is attributed to the executed list of `Chromium browser / 2/3` (job 143929157313, run 47011184385); its separate local Chromium pass is recorded above and is not CI evidence. `tests/frontend/finance-request-context.test.mjs` is run by `npm test` in the `Core API and frontend contracts` job; no per-test result was observed beyond that job's success. Fiscal cases: server-side named cases are wired in the installed jobs with job-level success; per-case lines were not observed |
 | 4 | Fresh and historical upgrades preserve IDs, ownership, grants, balances and review flags; ambiguity is review-only | verified in source for the named verify/snapshot checks; wired in the Preserve historic Import app data jobs on sqlite, mariadb and pgsql (pgsql 143929156886, sqlite 143929157373, mariadb 143929157399; job-level success in run 47011184385) | `tests/ci/upgrade-saas-seed.php` verify step (space ID, viewer member, group viewer grant, balances 12345 and 6789, `pending_review` vs `not_required`); `tests/ci/upgrade-saas-snapshot.php` (row identity before/after, no inferred environment, binding or workspace row) | The pinned pre-SaaS source `192bfb0b` has no SaaS rows, so no populated SaaS rows are required |
 | 5 | Versioned handoff of invariants; concrete remaining defects | verified (handoff published) | Invariants below; `governance-handoff.v1` | Closure depends on the open points below |
+
+Post-SaaS qualification (issue #420, authored; not an execution record):
+
+- Post-SaaS restart/idempotency rehearsal (same source, no version transition): after the legacy
+  SaaS upgrade assertions, `tests/ci/upgrade-import.sh` runs
+  `postseed` (`tests/ci/upgrade-saas-seed.php`: suspended, suspended-then-recovered,
+  Nextcloud-group-deleted and pending-expired-invitation environments, owned by dedicated
+  synthetic accounts), a second `occ upgrade` on the same core source (`LF_UPGRADE_CORE_SOURCE`
+  is unchanged, so this is not a version upgrade), requires the `post_saas:` rows of
+  `tests/ci/upgrade-saas-snapshot.php` to be byte-equal, then runs `postverify` (states, audit
+  history, authorization boundaries). The legacy-only run keeps the empty-table ownership guard;
+  only `LF_UPGRADE_POST_SAAS=yes` skips that three-table check.
+- Invitation expiry before acceptance: `saas-access.php` ("expired pending invitation cannot be
+  accepted", recipient-list omission, owner revocation still allowed, no role granted).
+- Provisioning concurrency (`saas-lifecycle.php`: parallel activation leaves one active
+  environment, one `environment.activated` audit entry and no implicit environment-spaces row,
+  since those rows exist only after workspace creation), suspension/recovery
+  (`saas-lifecycle.php`) and group deletion (`saas-group-delete.php`) are not duplicated.
+- Chained post-SaaS version upgrade: open gap (no post-SaaS migration exists). No manual
+  accessibility approval was performed or is claimed.
+
+| Revision (SHA) | Engine | PASS | FAIL |
+| --- | --- | --- | --- |
+| not executed | SQLite | not executed | not executed |
+| not executed | MariaDB | not executed | not executed |
+| not executed | PostgreSQL | not executed | not executed |
+
+Remaining gaps: no post-SaaS source revision or migration exists, so a post-SaaS version upgrade
+is not verified (the second `occ upgrade` is only a same-source restart/idempotency check); no run of the new phase or case on SQLite, MariaDB or PostgreSQL is recorded here
+(the coordinator must fill the matrix from real CI runs); no manual accessibility approval was
+performed and none is claimed; only synthetic data is used.
 
 Open points (recorded, not resolved by this change; owned by the coordinator):
 independent review, REUSE/SPDX result, signed DCO on the new commit, and closure

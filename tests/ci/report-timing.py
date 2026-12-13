@@ -11,7 +11,9 @@ from collections import defaultdict
 
 WORK_STEPS = {
     "Run complete synthetic core and external-app integration",
+    "Run synthetic core and external-app integration shard",
     "Install and test core, including built-in importer",
+    "Install and test selected core-only shard",
     "Run isolated browser shard against installed Nextcloud",
     "Verify original source IDs, references and balances survive",
     "Verify legacy accounting rows and grants survive SaaS upgrade",

@@ -190,6 +190,133 @@ final class MovementImportService {
         ];
     }
 
+    /**
+     * Applied destination of verified source records (read-only). Used by the
+     * neutral financial-effect workflow to resolve accounts, bills and bank
+     * entries that earlier confirmed batches created; nothing is inferred.
+     *
+     * @param list<string> $sourceIds
+     * @return array<string,int> Destination ID by source record ID.
+     */
+    public function targets(int $spaceId, string $sourceSystem, string $sourceCompanyId,
+        string $kind, array $sourceIds): array {
+        $this->finance->requireModuleCapability($spaceId, self::MODULE, 'imports.read');
+        self::requireSource($sourceSystem, $sourceCompanyId);
+        $out = [];
+        // Chunked well below the 999 host-parameter limit of older SQLite builds.
+        foreach (self::lookupChunks($sourceIds) as $chunk) {
+            foreach ($this->lookup($spaceId, ['system' => $sourceSystem, 'companyId' => $sourceCompanyId],
+                $kind, $chunk) as $id => $row) {
+                $out[(string)$id] = (int)$row['target_id'];
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * Binds one neutral reconciliation origin to its exact movement and journal inside the
+     * caller's transaction. An exact replay is 'replayed'; the same origin ID with a different
+     * movement or journal is 'conflict' and nothing is written; a first sight is recorded
+     * ('new'). A concurrent insert violates the unique identity and surfaces as an exception
+     * that rolls the whole run back.
+     *
+     * @return 'new'|'replayed'|'conflict'
+     */
+    public function claimReconciliation(int $spaceId, string $sourceSystem, string $sourceCompanyId,
+        string $sourceId, int $transactionId, int $journalId): string {
+        $this->finance->requireModuleCapability($spaceId, self::MODULE, 'imports.apply');
+        self::requireSource($sourceSystem, $sourceCompanyId);
+        $binding = hash('sha256', json_encode([$transactionId, $journalId], JSON_THROW_ON_ERROR));
+        $q = $this->db->getQueryBuilder();
+        $q->select('payload_hash')->from('lfm_records')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('source_system', $q->createNamedParameter($sourceSystem)))
+            ->andWhere($q->expr()->eq('source_company_id', $q->createNamedParameter($sourceCompanyId)))
+            ->andWhere($q->expr()->eq('record_kind', $q->createNamedParameter('reconciliation')))
+            ->andWhere($q->expr()->eq('source_record_id', $q->createNamedParameter($sourceId)));
+        $existing = $q->executeQuery()->fetchOne();
+        if ($existing !== false) {
+            return hash_equals((string)$existing, $binding) ? 'replayed' : 'conflict';
+        }
+        try {
+            $this->insert('lfm_records', [
+                'space_id' => $spaceId, 'source_system' => $sourceSystem,
+                'source_company_id' => $sourceCompanyId, 'record_kind' => 'reconciliation',
+                'source_record_id' => $sourceId, 'target_id' => 0, 'payload_hash' => $binding,
+                'created_by' => $this->uid(), 'created_at' => time(),
+            ]);
+        } catch (\OCP\DB\Exception $e) {
+            // A concurrent apply won the origin claim: retryable conflict; the caller's outer
+            // rollback stands and a fresh retry reads the stored claim.
+            if ($e->getReason() === \OCP\DB\Exception::REASON_UNIQUE_CONSTRAINT_VIOLATION) {
+                throw new DomainException('import_conflict', previous: $e);
+            }
+            throw $e;
+        }
+        return 'new';
+    }
+
+    /**
+     * Removes a reconciliation origin binding that was first recorded in the caller's own
+     * transaction but whose outcome is not entitled to own the origin (for example a match
+     * the operator had released). Only call it after claimReconciliation() returned 'new'.
+     */
+    public function discardReconciliationClaim(int $spaceId, string $sourceSystem, string $sourceCompanyId,
+        string $sourceId, int $transactionId, int $journalId): void {
+        $this->finance->requireModuleCapability($spaceId, self::MODULE, 'imports.apply');
+        self::requireSource($sourceSystem, $sourceCompanyId);
+        $binding = hash('sha256', json_encode([$transactionId, $journalId], JSON_THROW_ON_ERROR));
+        $q = $this->db->getQueryBuilder();
+        $q->delete('lfm_records')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('source_system', $q->createNamedParameter($sourceSystem)))
+            ->andWhere($q->expr()->eq('source_company_id', $q->createNamedParameter($sourceCompanyId)))
+            ->andWhere($q->expr()->eq('record_kind', $q->createNamedParameter('reconciliation')))
+            ->andWhere($q->expr()->eq('source_record_id', $q->createNamedParameter($sourceId)))
+            ->andWhere($q->expr()->eq('payload_hash', $q->createNamedParameter($binding)));
+        $q->executeStatement();
+    }
+
+    /**
+     * Read-only account eligibility with the same predicates the movement and transfer
+     * inspections apply, so the neutral effect workflow can leave ineligible rows
+     * unresolved instead of failing the whole confirmed batch.
+     *
+     * @param list<string> $sourceIds
+     * @return array<string,array{target_id:int,active:bool,is_bank:bool,currency:?string,snapshot_id:?int,code:?string}>
+     */
+    public function accountEligibility(int $spaceId, string $sourceSystem, string $sourceCompanyId,
+        array $sourceIds): array {
+        $this->finance->requireModuleCapability($spaceId, self::MODULE, 'imports.read');
+        self::requireSource($sourceSystem, $sourceCompanyId);
+        $out = [];
+        foreach (self::lookupChunks($sourceIds) as $chunk) {
+            foreach ($this->lookup($spaceId, ['system' => $sourceSystem, 'companyId' => $sourceCompanyId],
+                'account', $chunk, true) as $id => $row) {
+                $out[(string)$id] = [
+                    'target_id' => (int)$row['target_id'],
+                    'active' => (bool)$row['active'],
+                    'is_bank' => (bool)$row['is_bank'],
+                    'currency' => $row['currency'] === null ? null : (string)$row['currency'],
+                    'snapshot_id' => $row['snapshot_id'] === null ? null : (int)$row['snapshot_id'],
+                    'code' => $row['code'] === null ? null : (string)$row['code'],
+                ];
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * Distinct source IDs split for the IN lookup: each query binds at most 500 IDs
+     * plus a few scalars, far below the 999 host parameters of older SQLite builds.
+     *
+     * @param list<string> $sourceIds
+     * @return list<list<string>>
+     */
+    public static function lookupChunks(array $sourceIds): array {
+        return array_chunk(array_values(array_unique($sourceIds)), 500);
+    }
+
     /** @return array<string,mixed> */
     private function inspect(int $spaceId, array $batch): array {
         $source = $batch['source'];

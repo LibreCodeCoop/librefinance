@@ -34,6 +34,18 @@ const recurrenceLifecyclePath = path => /\/recurrence-templates(\/|$)/.test(path
 // Approved recurring invoice and bill templates (#418), also kept outside the original filter.
 const recurringInvoicePath = path => /\/invoice-recurring-templates(\/|$)/.test(path)
 const methods = ['get', 'post', 'put', 'patch', 'delete', 'head', 'options', 'trace']
+// The dispatcher answers some malformed requests with a 400 that has no body.
+// Accept only no content at all, or the sentinel the locked extractor emits for
+// JSONResponse<400, list<empty>, array{}>: a bare array schema.
+const assertBodiless400 = (response, label) => {
+  assert(response, label + ': 400 is declared')
+  const content = response.content
+  if (content === undefined) return
+  const mediaTypes = Object.keys(content)
+  assert.deepEqual(mediaTypes, ['application/json'], label + ': 400 is bodiless')
+  // The locked extractor emits the empty schema {} for list<empty>/array{}.
+  assert.deepEqual(content['application/json'], { schema: {} }, label + ': 400 is bodiless')
+}
 const operationKeys = (spec, prefix = /^\/index\.php/) => Object.entries(spec.paths).flatMap(([path, item]) =>
   methods.filter(method => item[method]).map(method => method.toUpperCase() + ' ' + path.replace(prefix, '')))
 const declaredRoutes = JSON.parse(readFileSync('tests/ci/routes-expected.json', 'utf8')).librefinance
@@ -156,7 +168,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       [method.toUpperCase() + ' ' + path.replace(/^\/index\.php/, ''), item[method]]))
     .filter(([key]) => bankKeys.has(key)))
   const keyOf = route => route.request + ' ' + route.path
-  assert.equal(routes.length, 55) // includes cutover reconciliation (#416), bank match release (#419), financial summary, drill-down and export (#402), member capital and reserve summary, drill-down and export (#403), migration control totals (#371), bank connections (#332), auto-sync opt-in (#372), sync status and trigger (#361), import-sources list and preview (#331), historical relationships (#360), source bindings (#368), ledger controls (#377) and neutral-bundle import review, plan and apply (#369)
+  assert.equal(routes.length, 58) // includes cutover reconciliation (#416), bank match release (#419), audit of inconsistencies (#404), financial summary, drill-down and export (#402), neutral financial effects plan and apply (#401), member capital and reserve summary, drill-down and export (#403), migration control totals (#371), bank connections (#332), auto-sync opt-in (#372), sync status and trigger (#361), import-sources list and preview (#331), historical relationships (#360), source bindings (#368), ledger controls (#377) and neutral-bundle import review, plan and apply (#369)
   assert.deepEqual([...operations.keys()].sort(), routes.map(keyOf).sort())
   {
     const key = exportRoute.request + ' ' + exportRoute.path
@@ -247,6 +259,9 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     'librefinance.report.ledgercontrols': ['200', ['403', '404', '409', '422', '429'],
       ['cutoff', 'fingerprint', 'destination', 'unavailable', 'accounts', 'nextContinuation'],
       [['spaceId', true], ['effectiveOn', true], ['cutoff', false], ['continuation', false]], null],
+    'librefinance.report.auditinconsistencies': ['200', ['400', '403', '404', '409', '422', '429'],
+      ['basis', 'currency', 'currencyPrecision', 'checks', 'summary', 'findingsTruncated', 'findings', 'ledger', 'fingerprint'],
+      [['spaceId', true], ['snapshot', false]], null],
     'librefinance.report.ageing': ['200', ['403', '404', '422', '429'],
       ['asOf', 'direction', 'partyId', 'currencyFilter', 'basis', 'bucketBoundaries', 'currencies'],
       [['spaceId', true], ['asOf', true], ['direction', true], ['partyId', false], ['currency', false]], null],
@@ -275,7 +290,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
         ['limit', false]], null],
     'librefinance.report.migrationcontroltotals': ['200', ['403', '404', '422', '429'],
       ['cutoff', 'scopes', 'diagnostics', 'diagnosticsTruncated'],
-      [['spaceId', true], ['cutoff', true]], null],
+      [['spaceId', true], ['cutoff', true], ['includeBankClosing', false]], null],
     'librefinance.report.cutoverreconciliation': ['200', ['403', '404', '409', '422', '429'],
       ['cutoff', 'sourceWorkspaceId', 'destinationWorkspaceId', 'currency', 'scale', 'status', 'controls',
         'diagnostics', 'limitations'],
@@ -370,6 +385,14 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       [['spaceId', true]], [['bundleJson', true], ['sourceWorkspaceId', true], ['batchIndex', true],
         ['mappingHash', true], ['planHash', true], ['confirmed', false],
         ['cutoff', false], ['limit', false], ['offset', false]]],
+    // Neutral financial effects (#401): read-only plan and confirmed, effects-hash-bound apply.
+    'librefinance.import.effectsplan': ['200', ['401', '403', '404', '409', '422'],
+      ['format', 'mappingHash', 'effectsHash', 'effects', 'writes'],
+      [['spaceId', true]], [['bundleJson', true], ['sourceWorkspaceId', true], ['mappingHash', false]]],
+    'librefinance.import.effectsapply': ['200', ['401', '403', '404', '409', '422'],
+      ['format', 'mappingHash', 'effectsHash', 'result', 'unresolved'],
+      [['spaceId', true]], [['bundleJson', true], ['sourceWorkspaceId', true], ['mappingHash', true],
+        ['effectsHash', true], ['confirmed', false]]],
     'librefinance.inventory.preview': ['200', ['401', '403', '404', '422'],
       ['format', 'source', 'manifestHash', 'resources', 'summary', 'readOnly', 'notes'],
       [['spaceId', true]], [['inventoryJson', true]]],
@@ -413,6 +436,12 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       assert(ok.required.includes(field) && ok.properties[field], key + ': ' + field)
     }
     for (const status of errors) {
+      if (route.route === 'librefinance.report.auditinconsistencies' && status === '400') {
+        // The request dispatcher rejects a non-string snapshot with a bodiless
+        // 400; the LibreFinanceError envelope must not be advertised for it.
+        assertBodiless400(op.responses[status], key)
+        continue
+      }
       const error = op.responses[status].content?.['application/json']?.schema
       assert(error, key + ': ' + status + ' has a JSON body schema')
       // The extractor may compose a schema (allOf/oneOf/anyOf); flatten it
@@ -539,6 +568,32 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   delete staleNeutralNextApply.responses['200'].content['application/json'].schema.properties.nextOffset
   staleNeutralNext.set('POST ' + base + 'neutral-import/apply', staleNeutralNextApply)
   assert.throws(() => assertNeutralImport(staleNeutralNext), /neutral apply response lacks nextOffset/)
+
+  // Neutral financial effects (#401): the apply is bound to the mapping and effects hashes.
+  const assertNeutralEffects = specOperations => {
+    const apply = specOperations.get('POST ' + base + 'neutral-import/effects-apply')
+    assert(apply, 'neutral effects apply route')
+    const request = apply.requestBody.content['application/json'].schema
+    for (const field of ['sourceWorkspaceId', 'mappingHash', 'effectsHash']) {
+      assert(request.properties[field], 'neutral effects apply request lacks ' + field)
+      assert((request.required ?? []).includes(field), 'neutral effects apply ' + field + ' is required')
+    }
+    const plan = specOperations.get('POST ' + base + 'neutral-import/effects-plan')
+    assert(plan, 'neutral effects plan route')
+    const planned = plan.responses['200'].content['application/json'].schema
+    for (const field of ['effectsHash', 'effects', 'writes']) {
+      assert(planned.properties[field], 'neutral effects plan response lacks ' + field)
+    }
+  }
+  assertNeutralEffects(operations)
+  const staleEffects = new Map(operations)
+  const staleEffectsApply = structuredClone(operations.get('POST ' + base + 'neutral-import/effects-apply'))
+  delete staleEffectsApply.requestBody.content['application/json'].schema.properties.effectsHash
+  staleEffects.set('POST ' + base + 'neutral-import/effects-apply', staleEffectsApply)
+  assert.throws(() => assertNeutralEffects(staleEffects), /neutral effects apply request lacks effectsHash/)
+  const staleEffectsPlan = new Map(operations)
+  staleEffectsPlan.delete('POST ' + base + 'neutral-import/effects-plan')
+  assert.throws(() => assertNeutralEffects(staleEffectsPlan), /neutral effects plan route/)
 
   // Historical sales invoices (#359) reuse the purchase-bill contract: coverage and the
   // identity report must expose the salesInvoice kind and its unsupported source fields.
@@ -878,6 +933,51 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   delete staleMemberEquityOperation.responses['200'].content['application/json'].schema.properties.unresolved
   staleMemberEquity.set('GET ' + base + 'member-equity', staleMemberEquityOperation)
   assert.throws(() => assertMemberEquity(staleMemberEquity), /member-equity lacks unresolved/)
+  // Audit of inconsistencies (#404): read-only, statuses visible per check, exact
+  // decimal-string evidence. A stale spec must be rejected.
+  const assertAuditInconsistencies = specOperations => {
+    const operation = specOperations.get('GET ' + base + 'audit-inconsistencies')
+    assert(operation, 'audit-inconsistencies route')
+    const parameters = operation.parameters.map(parameter => parameter.name)
+    assert(parameters.includes('snapshot'), 'audit-inconsistencies lacks parameter snapshot')
+    const result = operation.responses['200'].content['application/json'].schema
+    for (const field of ['checks', 'summary', 'findings', 'findingsTruncated', 'fingerprint']) {
+      assert(result.properties[field] && result.required.includes(field), 'audit-inconsistencies lacks ' + field)
+    }
+    assert.equal(result.properties.currencyPrecision.nullable, true, 'audit-inconsistencies unknown precision is null')
+    const check = result.properties.checks.items
+    for (const field of ['check', 'status', 'reason']) {
+      assert(check.properties[field], 'audit-inconsistencies check lacks ' + field)
+    }
+    const finding = result.properties.findings.items
+    for (const field of ['code', 'severity', 'evidence', 'drilldown']) {
+      assert(finding.properties[field] && finding.required.includes(field), 'audit-inconsistencies finding lacks ' + field)
+    }
+    for (const status of ['400', '403', '404', '409', '422', '429']) {
+      assert(operation.responses[status], 'audit-inconsistencies lacks response ' + status)
+    }
+    assertBodiless400(operation.responses['400'], 'audit-inconsistencies')
+    assert(operation.responses['422'].content, 'audit-inconsistencies 422 has a JSON error body')
+  }
+  assertAuditInconsistencies(operations)
+  const missingAudit = new Map(operations)
+  missingAudit.delete('GET ' + base + 'audit-inconsistencies')
+  assert.throws(() => assertAuditInconsistencies(missingAudit), /audit-inconsistencies route/)
+  const staleAuditShape = new Map(operations)
+  const staleAuditOperation = structuredClone(operations.get('GET ' + base + 'audit-inconsistencies'))
+  delete staleAuditOperation.responses['200'].content['application/json'].schema.properties.fingerprint
+  staleAuditShape.set('GET ' + base + 'audit-inconsistencies', staleAuditOperation)
+  assert.throws(() => assertAuditInconsistencies(staleAuditShape), /audit-inconsistencies lacks fingerprint/)
+  assertBodiless400({}, 'control')
+  assertBodiless400({ content: { 'application/json': { schema: {} } } }, 'control')
+  for (const bad of [{ type: 'string' }, { type: 'array', items: {} }, { type: 'object', properties: { error: { type: 'string' } } },
+    { allOf: [{ type: 'object' }] }]) {
+    const mutated = new Map(operations)
+    const mutatedOperation = structuredClone(operations.get('GET ' + base + 'audit-inconsistencies'))
+    mutatedOperation.responses['400'] = { description: 'Bad request', content: { 'application/json': { schema: bad } } }
+    mutated.set('GET ' + base + 'audit-inconsistencies', mutatedOperation)
+    assert.throws(() => assertAuditInconsistencies(mutated), /400 is bodiless/)
+  }
   assert(operations.get('POST ' + base + 'imports').responses['201'])
   assert(!operations.get('POST ' + base + 'imports').responses['200'])
   assert(operations.get('POST ' + base + 'saved-reports').responses['201'])

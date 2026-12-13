@@ -337,6 +337,18 @@ export function neutralImportApply(spaceId, { bundleJson, sourceWorkspaceId, bat
       confirmed: true, cutoff, limit: Number(limit), offset: Number(offset) })
 }
 
+/** Read-only plan of the neutral financial effects (movements, transfers, settlements, reconciliations). */
+export function neutralEffectsPlan(spaceId, { bundleJson, sourceWorkspaceId, mappingHash = '' }) {
+  return financeApi('librefinance', spaceId, '/neutral-import/effects-plan', 'POST',
+    { bundleJson, sourceWorkspaceId, mappingHash })
+}
+
+/** Confirmed, effects-hash-bound apply; an exact replay never repeats a financial effect. */
+export function neutralEffectsApply(spaceId, { bundleJson, sourceWorkspaceId, mappingHash, effectsHash }) {
+  return financeApi('librefinance', spaceId, '/neutral-import/effects-apply', 'POST',
+    { bundleJson, sourceWorkspaceId, mappingHash, effectsHash, confirmed: true })
+}
+
 function ageingQuery(scope, extra = {}) {
   const query = new URLSearchParams({
     asOf: scope.asOf, direction: scope.direction,
@@ -418,6 +430,12 @@ export function financialSummaryDetail(spaceId, scope, snapshot = '', afterId = 
 export function financialSummaryExportPage(spaceId, scope, snapshot, afterId = 0, limit = 250) {
   return financeApi('librefinance_reports', spaceId,
     '/financial-summary/export?' + summaryQuery(scope, { snapshot, afterId, limit }))
+}
+
+/** Read-only audit of inconsistencies; a snapshot fingerprint pins a repeat read (409 when records changed). */
+export function auditInconsistencies(spaceId, snapshot = '') {
+  const query = snapshot ? '?snapshot=' + encodeURIComponent(snapshot) : ''
+  return financeApi('librefinance_reports', spaceId, '/audit-inconsistencies' + query)
 }
 
 const recurrenceModule = 'librefinance_obligations'

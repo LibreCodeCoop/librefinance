@@ -415,6 +415,21 @@ nunca é interpretado. O espaço de destino é o `{spaceId}` da rota.
   mapeamento, espaço de origem ou destino alterado resulta em 409
   `import_mapping_stale` sem escrita. Não há empresa de destino: o destino é o
   espaço da rota.
+- `POST /spaces/{spaceId}/neutral-import/effects-plan` (`imports.read`): plano
+  somente leitura dos efeitos financeiros (movimentos, transferências pareadas,
+  baixas e conciliações) com `effectsHash`; registros não qualificados voltam em
+  `effects.unresolved`. Não grava nada.
+- `POST /spaces/{spaceId}/neutral-import/effects-apply` (`imports.apply`): exige
+  `confirmed`, `mappingHash` e `effectsHash`. Toda a execução ocorre em **uma
+  única transação**: qualquer falha desfaz todos os efeitos, e repetir a chamada,
+  ou retomar após interrupção, devolve `replayed` e nunca duplica o efeito
+  (a reivindicação por efeito é a guarda de idempotência). Uma perna de entrada de
+  transferência já vinculada a outra perna de saída fica não resolvida
+  (`transfer_leg_conflict`); uma conciliação cujo movimento foi retido nesta
+  execução fica não resolvida (`movement_unresolved`). Um diário já reivindicado
+  retorna 409 `journal_already_claimed`. Pacote ou mapeamento alterado resulta em
+  409 `import_mapping_stale`; pacote sem efeitos resulta em 422
+  `no_financial_effects`.
 
 Os lotes têm no máximo 100 registros e 128 KiB, em ordem de dependência
 (contas, contatos, categorias com pais primeiro, itens, regras de imposto
@@ -634,7 +649,16 @@ controles de destino no formato consumido pelo `ControlTotalComparator`:
 `cutoff`, `scopes` (`workspaceId` como texto, `currency`, `scale` e `controls`
 com `name` e `minor`), `diagnostics` (limitado a 100 itens, ordenado por moeda,
 controle e motivo; `obligationIds` traz no máximo os 20 menores IDs não
-verificados) e `diagnosticsTruncated`. Ao comparar, entregue ao comparador
+verificados) e `diagnosticsTruncated`. O parâmetro opcional booleano
+`includeBankClosing` (padrão `false`) acrescenta o controle independente
+`bank_closing_balance` (saldo de fechamento bancário do razão, com sinal); sem ele
+a resposta traz apenas recebível e pagável, mesmo havendo lançamentos bancários.
+Com o parâmetro, `bank_closing_balance` é omitido em dois casos: quando o razão não
+tem lançamentos bancários postados até o corte, e quando a evidência não é verificável
+(moedas misturadas, escala desconhecida ou total que excede o limite exato), caso em
+que um diagnóstico `unverified_control` traz o `reason`. A ausência significa
+não verificado, nunca zero.
+Ao comparar, entregue ao comparador
 apenas `cutoff` e `scopes` (os demais campos são diagnóstico). Exige `reports.read` e
 `obligations.read` da própria gestão (403 sem elas, 404 fora da gestão), usa o
 orçamento de leitura (429 com `Retry-After`) e o limite de varredura (422
@@ -772,6 +796,56 @@ quem não é membro do workspace; 409 (`ledger_report_changed`) para
 continuação obsoleta; 422 para data inválida, `cutoff` incompatível ou
 continuação malformada/de outro workspace ou corte; 429
 (`ledger_report_busy`) quando o `LedgerQueryBudget` do workspace se esgota.
+
+`GET /spaces/{spaceId}/audit-inconsistencies[?snapshot=<fingerprint>]` é a
+auditoria somente leitura de inconsistências entre registros autoritativos.
+Exige `reports.read`, respeita o isolamento do workspace e consome o
+`LedgerQueryBudget` (429 com `Retry-After`). Nunca escreve, repara nem
+oculta um achado. A resposta traz `checks` (uma entrada por verificação, com
+`status` `checked`, `unverified` ou `unsupported` e um `reason`), `summary`
+(contagem por severidade `error`, `warning` e `info`), `findings`
+(até 500; `findingsTruncated` indica lista incompleta), `ledger` e o
+`fingerprint` do resultado visível ao chamador. Cada achado tem `code`
+estável, `severity`, `check`, `entity`, `evidence` (`amounts` como textos
+decimais exatos na escala da moeda e `records` com tipo e id) e `drilldown`
+(tipo, id e a capacidade exigida). Somente `checked` sem achado significa
+ausência de achado: evidência truncada (`scope_too_large`), com estouro
+(`money_overflow`), sem escala de moeda conhecida
+(`unknown_currency_precision`), vínculo de obrigação com fatura ausente
+das faturas carregadas (`dangling_invoice_link`) ou de tipos que o chamador
+não pode ler (`permission_restricted`) torna a verificação `unverified`, nunca limpa.
+
+Verificações com fonte autoritativa: `categories` (categoria pai ausente ou
+em ciclo, conta ausente, lançamento com categoria ausente ou inativa),
+`documents` (totais da fatura contra as linhas, alocação contra lançamento,
+claim e posting bancário, claims e lançamentos órfãos, lançamento
+desbalanceado ou sem postings), `settlements` (pagamento acima do total,
+alocações e baixas contra o valor pago, baixa sem lançamento),
+`fiscal_periods` (intervalo inválido, sobreposição, fechamento sem
+`closed_at`/`cutoff`, lançamento criado após o fechamento) e `bank_lines`
+(estado de conciliação, linha sem lançamento, claim ou valor divergente,
+linhas duplicadas e não conciliadas). Evidência não suportada, informada
+como `unsupported` e nunca como limpa: `fiscal_tax_postings`
+(`no_tax_posting_policy`: o repositório não define política de tributos
+contra postings), `bank_statement_balance`
+(`no_persisted_statement_balance`: o `StatementBalanceDiagnostic` compara
+apenas evidência fornecida na requisição; não há saldo de extrato
+persistido para auditar), `member_capital` (`no_member_capital_source`) e
+`annual_reserve` (`no_annual_reserve_source`): a tabela `lf_member_equity` e
+o relatório de patrimônio de associados existem, mas esta auditoria não os
+reconcilia com os lançamentos nem com política de reserva anual.
+
+Achados cuja entidade principal o chamador não pode ler são omitidos, a
+verificação vira `unverified` com `permission_restricted` e o `fingerprint`
+não muda por registros ocultos, de modo que nem contagem nem id vazam a
+existência. Com `snapshot` (o `fingerprint` anterior), mudança no resultado
+visível retorna 409 (`ledger_report_changed`); `snapshot` string malformado retorna
+422 (`invalid_cursor`) e um `snapshot` que não é string (por exemplo
+`snapshot[]=x`) é rejeitado com 400 pelo despachante antes do serviço; 403 sem `reports.read`; 404 para quem não é membro.
+O detalhamento de um lançamento usa a rota
+`general-ledger/journals/{journalId}`, que revalida as permissões. A
+exportação CSV do cliente (`auditInconsistenciesCsv`) lista todas as
+verificações com seu status e cada achado, com valores decimais exatos.
 
 `GET /spaces/{spaceId}/general-ledger/journals/{journalId}` revalida
 as permissões de leitura e retorna o lançamento efetivado e seus lados

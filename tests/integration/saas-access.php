@@ -941,6 +941,63 @@ try {
             ($r['effectiveValue'] ?? null) === false
             && ($r['inherited'] ?? null) === true);
 
+    // A pending (status invited, never accepted) invitation that expires before
+    // acceptance. The accepted-grant expiry above does not cover this state.
+    instanceCheck('re-enable external sharing for pending-expiry fixture',
+        'PUT', '/saas/v1/admin/policies/externalSharing.enabled',
+        ['valueJson' => 'true', 'expectedRevision' => 8], 200,
+        static fn(array $r): bool => ($r['effectiveValue'] ?? null) === true);
+    $pending = $t->check('owner re-invites recipient for the pending-expiry fixture',
+        $a, 'POST', $invitationPath,
+        ['recipientUid' => $recipientUid, 'role' => 'viewer',
+            'expiresAt' => time() + 3600, 'expectedRevision' => 8], 201,
+        static fn(array $r): bool => ($r['status'] ?? null) === 'invited'
+            && ($r['revision'] ?? null) === 9 && ($r['id'] ?? null) === $inviteId);
+    instanceCheck('pending invitation is listed for the recipient before expiry',
+        'GET', '/saas/v1/invitations', null, 200,
+        static fn(array $r): bool => count($r['invitations'] ?? []) === 1
+            && ($r['invitations'][0]['status'] ?? null) === 'invited');
+    // Expire only this never-accepted synthetic invitation without sleeping or
+    // touching a shared clock.
+    $q = \OC::$server->get(\OCP\IDBConnection::class)->getQueryBuilder();
+    $changed = $q->update('lf_saas_external_grants')
+        ->set('expires_at', $q->createNamedParameter(time() - 1, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT))
+        ->where($q->expr()->eq('id', $q->createNamedParameter($inviteId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+        ->andWhere($q->expr()->eq('space_id', $q->createNamedParameter($spaceA, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+        ->andWhere($q->expr()->eq('recipient_uid', $q->createNamedParameter($recipientUid)))
+        ->andWhere($q->expr()->eq('status', $q->createNamedParameter('invited')))
+        ->andWhere($q->expr()->eq('revision', $q->createNamedParameter(9, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+        ->executeStatement();
+    saasCheck('exactly one synthetic pending invitation expired before acceptance', $changed === 1);
+    instanceCheck('EXPIRY-01 expired pending invitation cannot be accepted: 409 invitation_expired',
+        'POST', $recipientAcceptPath, ['expectedRevision' => 9], 409,
+        static fn(array $r): bool => ($r['error'] ?? null) === 'invitation_expired');
+    instanceCheck('EXPIRY-02 expired pending invitation grants no journal access',
+        'GET', '/spaces/' . $spaceA . '/journals', null, 404);
+    instanceCheck('EXPIRY-03 expired pending invitation is absent from the recipient list',
+        'GET', '/saas/v1/invitations', null, 200,
+        static fn(array $r): bool => ($r['invitations'] ?? null) === []);
+    instanceCheck('EXPIRY-04 expired pending invitation grants no workspace role',
+        'GET', '/spaces', null, 200,
+        static fn(array $r): bool =>
+            !in_array($spaceA, array_column($r['spaces'] ?? [], 'id'), true));
+    $t->check('EXPIRY-05 owner still sees the expired pending invitation unaccepted',
+        $a, 'GET', $invitationPath, null, 200,
+        static fn(array $r): bool => count($r['invitations'] ?? []) === 1
+            && ($r['invitations'][0]['status'] ?? '') === 'invited'
+            && ($r['invitations'][0]['revision'] ?? null) === 9);
+    $t->check('EXPIRY-06 expired pending invitation is still revocable by the owner',
+        $a, 'DELETE', $invitationPath . '/' . $inviteId . '?expectedRevision=9',
+        null, 200, static fn(array $r): bool =>
+            ($r['status'] ?? null) === 'revoked' && ($r['revision'] ?? null) === 10);
+    instanceCheck('revoked expired invitation still grants no journal access',
+        'GET', '/spaces/' . $spaceA . '/journals', null, 404);
+    instanceCheck('restore default-deny after pending-expiry fixture',
+        'DELETE', '/saas/v1/admin/policies/externalSharing.enabled?expectedRevision=9',
+        null, 200, static fn(array $r): bool =>
+            ($r['effectiveValue'] ?? null) === false
+            && ($r['inherited'] ?? null) === true);
+
     $accounts = $t->check('A can list its ledger accounts', $a, 'GET',
         '/spaces/' . $spaceA . '/accounts', null, 200,
         static fn(array $r): bool => count($r['accounts'] ?? []) === 4

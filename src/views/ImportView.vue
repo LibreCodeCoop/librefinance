@@ -14,7 +14,7 @@ import NcEmptyContent from '@nextcloud/vue/components/NcEmptyContent'
 import NcIconSvgWrapper from '@nextcloud/vue/components/NcIconSvgWrapper'
 import { mdiFileUploadOutline, mdiCheckCircleOutline, mdiAlertCircleOutline } from '@mdi/js'
 import LfPageHeader from '../components/LfPageHeader.vue'
-import { confirmSourceBinding, financeApi, financeError, inspectBindingEvidence, neutralImportApply, neutralImportPlan, neutralImportReview, previewImportSource } from '../services/api.js'
+import { confirmSourceBinding, financeApi, financeError, inspectBindingEvidence, neutralEffectsApply, neutralEffectsPlan, neutralImportApply, neutralImportPlan, neutralImportReview, previewImportSource } from '../services/api.js'
 
 const workspace = inject('lfWorkspace')
 const { activeId, manager, companies } = workspace
@@ -510,11 +510,28 @@ const neutralProgress = ref([])
 const neutralDone = ref(false)
 const neutralError = ref('')
 const neutralBusy = ref(false)
+// Financial effects (#401): read-only plan, then a separately confirmed, hash-bound apply.
+const effectsPlan = ref(null)
+const effectsConfirmed = ref(false)
+const effectsResult = ref(null)
+// Application-time unresolved records (missing destination targets) across every effect kind.
+const effectsUnresolved = computed(() => {
+  const result = effectsResult.value?.result
+  if (!result) return []
+  return ['movements', 'transfers', 'settlements', 'reconciliations'].flatMap(kind =>
+    (result[kind]?.unresolved || []).map(item => ({ kind, sourceId: item.sourceId, reason: item.reason })))
+})
+function clearEffects() {
+  effectsPlan.value = null
+  effectsConfirmed.value = false
+  effectsResult.value = null
+}
 let neutralGeneration = 0
 // Leaving the view stops later neutral requests; a request already sent is not cancelled.
 onBeforeUnmount(() => { ++neutralGeneration })
 function resetNeutral(keepBundle = true) {
   ++neutralGeneration
+  clearEffects()
   neutralEvidence.value = null
   neutralReview.value = null
   neutralConfirmed.value = false
@@ -528,6 +545,7 @@ watch(activeId, () => { resetNeutral(); neutralWorkspace.value = '' })
 watch(neutralWorkspace, () => {
   if (neutralBusy.value) return
   ++neutralGeneration
+  clearEffects()
   neutralReview.value = null
   neutralConfirmed.value = false
   neutralProgress.value = []
@@ -584,6 +602,50 @@ async function neutralRun() {
     neutralProgress.value = data.batches.map(batch => ({ index: batch.index, state: 'pending', offset: 0, total: batch.records }))
   } catch (cause) {
     if (token === neutralGeneration) neutralError.value = neutralMessage(cause)
+  } finally {
+    if (token === neutralGeneration) neutralBusy.value = false
+  }
+}
+async function effectsLoadPlan() {
+  const review = neutralReview.value
+  if (!review || neutralBusy.value) return
+  const token = ++neutralGeneration
+  neutralBusy.value = true
+  neutralError.value = ''
+  clearEffects()
+  try {
+    const data = await neutralEffectsPlan(activeId.value, {
+      bundleJson: neutralBundle.value, sourceWorkspaceId: neutralWorkspace.value,
+      mappingHash: review.mappingHash,
+    })
+    if (token === neutralGeneration) effectsPlan.value = data
+  } catch (cause) {
+    if (token === neutralGeneration) neutralError.value = neutralMessage(cause)
+  } finally {
+    if (token === neutralGeneration) neutralBusy.value = false
+  }
+}
+async function effectsRun() {
+  const review = neutralReview.value
+  const plan = effectsPlan.value
+  if (!review || !plan?.effects || !effectsConfirmed.value || neutralBusy.value) return
+  const token = ++neutralGeneration
+  neutralBusy.value = true
+  neutralError.value = ''
+  try {
+    const data = await neutralEffectsApply(activeId.value, {
+      bundleJson: neutralBundle.value, sourceWorkspaceId: neutralWorkspace.value,
+      mappingHash: review.mappingHash, effectsHash: plan.effectsHash,
+    })
+    if (token === neutralGeneration) {
+      effectsResult.value = data
+      effectsConfirmed.value = false
+    }
+  } catch (cause) {
+    if (token === neutralGeneration) {
+      neutralError.value = neutralMessage(cause)
+      effectsConfirmed.value = false
+    }
   } finally {
     if (token === neutralGeneration) neutralBusy.value = false
   }
@@ -913,6 +975,53 @@ function neutralStateLabel(state) {
         </div>
         <NcNoteCard v-if="neutralDone" type="success" role="status" data-testid="lf-neutral-done">
           {{ t('librefinance', 'Neutral import completed. No journal entry, payment or settlement was created.') }}
+        </NcNoteCard>
+        <h3>{{ t('librefinance', 'Financial effects') }}</h3>
+        <div class="lf-form-actions">
+          <NcButton variant="secondary" data-testid="lf-effects-plan" :disabled="neutralBusy" @click="effectsLoadPlan">
+            {{ t('librefinance', 'Plan financial effects') }}
+          </NcButton>
+        </div>
+        <div v-if="effectsPlan" data-testid="lf-effects-plan-result">
+          <p v-if="!effectsPlan.effects" class="lf-muted">{{ t('librefinance', 'This bundle has no financial effects to apply.') }}</p>
+          <template v-else>
+            <p class="lf-muted">
+              {{ t('librefinance', '{movements} movements, {transfers} transfers, {settlements} settlements, {reconciliations} reconciliations, {unresolved} unresolved.', {
+                movements: effectsPlan.effects.movements.length, transfers: effectsPlan.effects.transfers.length,
+                settlements: effectsPlan.effects.settlements.length, reconciliations: effectsPlan.effects.reconciliations.length,
+                unresolved: effectsPlan.effects.unresolved.length }) }}
+            </p>
+            <ul v-if="effectsPlan.effects.unresolved.length" class="lf-muted" data-testid="lf-effects-unresolved">
+              <li v-for="item in effectsPlan.effects.unresolved" :key="item.resource + ':' + item.recordId">
+                <span class="lf-code">{{item.recordId}}</span> — {{item.reasons.join(', ')}}
+              </li>
+            </ul>
+            <NcCheckboxRadioSwitch v-if="!effectsResult" v-model="effectsConfirmed" type="checkbox" :disabled="neutralBusy">
+              {{ t('librefinance', 'I confirm these financial effects. Unresolved records are not applied and a replay never repeats an effect.') }}
+            </NcCheckboxRadioSwitch>
+            <div v-if="!effectsResult" class="lf-form-actions">
+              <NcButton variant="primary" data-testid="lf-effects-apply"
+                :disabled="neutralBusy || !effectsConfirmed" @click="effectsRun">
+                {{ t('librefinance', 'Apply confirmed financial effects') }}
+              </NcButton>
+            </div>
+          </template>
+        </div>
+        <NcNoteCard v-if="effectsResult" type="success" role="status" data-testid="lf-effects-done">
+          {{ t('librefinance', 'Financial effects applied: {created} movements and transfers created, {settled} settlements and {reconciled} reconciliations applied, {replayed} replayed.', {
+            created: effectsResult.result.movements.created + effectsResult.result.transfers.created,
+            settled: effectsResult.result.settlements.applied, reconciled: effectsResult.result.reconciliations.applied,
+            replayed: effectsResult.result.movements.skipped + effectsResult.result.transfers.skipped
+              + effectsResult.result.settlements.replayed + effectsResult.result.reconciliations.replayed }) }}
+        </NcNoteCard>
+        <NcNoteCard v-if="effectsResult && effectsUnresolved.length > 0" type="warning" role="status"
+          data-testid="lf-effects-unresolved">
+          {{ t('librefinance', 'Some effects stayed unresolved because their destination account, bill or bank entry is missing. Import or map the targets, then plan and apply again.') }}
+          <ul>
+            <li v-for="item in effectsUnresolved" :key="item.kind + ':' + item.sourceId">
+              {{ item.kind }} {{ item.sourceId }}: {{ item.reason }}
+            </li>
+          </ul>
         </NcNoteCard>
       </div>
     </section>

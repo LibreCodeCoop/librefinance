@@ -82,6 +82,39 @@ isoladas não podem ser executadas contra uma produção sem adaptar o
 script. O fluxo recomendado é `bash tests/ci/smoke.sh` em instalações
 descartáveis com os checkouts Nextcloud 35 e 36 fixados e extensões instaladas. A matriz integrada testa também os provedores Akaunting e Sicoob habilitados e desabilitados. O runtime fiscal instala SOAP; nenhuma dependência é ignorada. Nos testes históricos de NC35, apenas a declaração de versão do fixture antigo, originalmente exclusivo de NC36, é adaptada para criar os dados sintéticos.
 
+### Shards da integração PHP
+
+`tests/ci/smoke.sh` continua executando toda a integração em ordem quando
+`LF_INTEGRATION_SHARD` não é informado (`all`). A CI distribui a mesma
+cobertura em quatro grupos independentes, por versão do Nextcloud e banco:
+
+| Seletor | Cobertura |
+| --- | --- |
+| `core` | API, autorização, contabilidade, cadastros, catálogo e concorrência do núcleo |
+| `finance` | Bancos, provedores, obrigações, faturamento e pagamentos |
+| `reports-import` | Relatórios, importação, reconciliação, identidade de extratos e orçamento do ledger |
+| `governance` | Políticas e ciclo SaaS, Behat, integrações opcionais e regressões de política |
+
+Por exemplo, `LF_INTEGRATION_SHARD=reports-import bash tests/ci/smoke.sh`
+executa apenas esse grupo em um laboratório descartável. O script rejeita
+seletores desconhecidos e combinações com execução de navegador antes de
+iniciar o ambiente. Cada job tem uma instalação e volumes próprios; para
+executar shards simultaneamente no mesmo host, use também checkouts e
+árvores de servidor independentes. Não compartilhe estado financeiro entre
+jobs. O lock do checkout e a inspeção de mounts impedem reutilizar a
+configuração de um container sobrevivente, inclusive após interrupção ou
+falha no teardown. Nesse caso, identifique e remova apenas o projeto
+descartável anterior antes de tentar novamente. O fragmento `banking-provider-staging.php` é executado e verificado
+dentro de `banking.php`, sem uma segunda execução do teste bancário inteiro.
+
+Os logs registram `LF_INTEGRATION_SHARD_START/PASS` e
+`LF_INTEGRATION_SUITE_START/PASS` com o caminho e a contagem positiva de
+asserções observadas. O término de uma suíte exige exit status zero e um
+único marcador de conclusão; ausência, duplicidade ou falha impedem a
+aprovação. A validação `tests/ci/test-integration-shards.py` confere a
+matriz, a seleção e a cobertura das suítes. Os marcadores são evidência de
+execução, não certificação de comportamento financeiro ou de dados reais.
+
 ## Playwright: Chromium com navegação nativa real
 
 ```sh
@@ -368,6 +401,70 @@ encerrar, o script confere o próprio bloco de evidência (marcadores BEGIN/END,
 valores independentes não vazios, sem linha `UNSUPPORTED`) e reprova se
 estiver incompleto.
 
+Ensaio pós-SaaS de reinício/idempotência (mesma fonte, sem transição de versão;
+issue #420): depois das asserções legadas do cenário
+`saas` (que permanecem inalteradas), `tests/ci/upgrade-import.sh` executa, na
+mesma instância descartável e a partir da revisão de esquema SaaS que o
+primeiro upgrade acabou de instalar, a sequência (o segundo `occ upgrade` usa a
+mesma fonte, pois `LF_UPGRADE_CORE_SOURCE` não muda; não é um upgrade de versão): (1) `postseed` em
+`tests/ci/upgrade-saas-seed.php` cria, pelos serviços existentes e com contas
+sintéticas dedicadas (`lfpostsaasP`, `lfpostsaasQ`), um ambiente suspenso, um
+suspenso e recuperado (motivo tipado `group_admin_restored`), um com grupo
+Nextcloud realmente excluído e um convite pendente cujo prazo é vencido antes
+da aceitação; (2) um snapshot `post`; (3) segundo `--force-recreate` e
+`occ upgrade` com o mesmo laço de tentativas; (4) novo snapshot, que deve ser
+idêntico byte a byte; (5) `postverify`, que confirma estados, histórico de
+auditoria e fronteiras de autorização (proprietário e leitor legados sem acesso,
+delegado sem acesso financeiro implícito, convite expirado recusado e fora da
+lista do destinatário, nenhuma função concedida). Concorrência de provisionamento,
+suspensão/recuperação e exclusão de grupo não foram duplicadas: seguem em
+`saas-lifecycle.php` e `saas-group-delete.php`.
+
+Guarda escopada: `tests/ci/upgrade-saas-snapshot.php` mantém a verificação de
+tabelas vazias (`lf_environment_spaces`, `lf_saas_company_workspaces`,
+`lf_environments`) na execução somente-legada, que continua provando que
+nenhuma propriedade é inferida. Somente `LF_UPGRADE_POST_SAAS=yes` a dispensa e,
+nesse caso, o snapshot emite também linhas `post_saas:<tabela>|...` ordenadas
+por id (ambientes, grupos, espaços, delegados, convites/concessões, auditoria e
+políticas). Como o ensaio de restauração encadeado compara a instância já com
+esses dados, o script passa o mesmo sinalizador ao snapshot da cópia restaurada.
+
+Caso de regressão de expiração: `tests/integration/saas-access.php` cobre agora
+um convite pendente (`invited`) que expira antes da aceitação: a aceitação é
+recusada (409 `invitation_expired`), o convite some da lista do destinatário, o
+proprietário ainda pode revogá-lo e nenhum papel é concedido. O caso anterior
+(concessão aceita expirada) permanece inalterado.
+
+Teste executor por critério (issue #420): suspensão, recuperação e exclusão de
+grupo: `tests/integration/saas-lifecycle.php` e
+`tests/integration/saas-group-delete.php`; concorrência de provisionamento:
+`saas-lifecycle.php` (asserção de um ambiente ativo, uma entrada de auditoria
+`environment.activated` e nenhuma linha implícita de espaços, pois essas linhas só
+existem após a criação de um workspace); fase `postseed`/`postverify` e expiração de convite
+(rótulos `EXPIRY-01` a `EXPIRY-06`): `tests/integration/saas-access.php` e
+`tests/ci/upgrade-import.sh` (linha `RESULT|upgrade-post-saas-summary|engine=...`
+por motor). Um upgrade de versão pós-SaaS encadeado segue como lacuna aberta (não
+há migração pós-SaaS). Nenhuma aprovação manual de acessibilidade foi realizada
+nem é afirmada.
+
+Matriz de execução (revisão × motor × PASS/FAIL contados). Nenhuma execução
+desta fase foi realizada por esta alteração; as linhas abaixo só devem ser
+preenchidas pelo coordenador com execuções reais do CI:
+
+| Revisão (SHA) | Motor | PASS | FAIL |
+| --- | --- | --- | --- |
+| não executado | SQLite | não executado | não executado |
+| não executado | MariaDB | não executado | não executado |
+| não executado | PostgreSQL | não executado | não executado |
+
+Lacunas remanescentes, declaradas: não existe revisão de código-fonte nem
+migração pós-SaaS, portanto um upgrade de versão pós-SaaS não está verificado
+(o segundo `occ upgrade` é apenas um ensaio de reinício/idempotência); nenhuma execução real nos três motores foi
+registrada para a fase encadeada nem para o novo caso de expiração; a
+aprovação manual de acessibilidade não foi realizada e não é alegada; o
+ensaio de restauração só cobre o estado pós-SaaS se o segundo upgrade e a
+verificação forem concluídos antes dele; dados de produção não são usados.
+
 Escopo dos registros de mapeamento de importação: no seed `saas` eles aparecem
 apenas como correspondências de extrato; não há outro mapeamento de importação
 no ensaio.
@@ -444,12 +541,15 @@ instala o núcleo e a NFS-e; jobs separados verificam instalação apenas
 do núcleo e preservação do esquema histórico de Importação. A matriz
 integrada mantém testes HTTP/PHP, autorização, concorrência e
 Behat em SQLite, PostgreSQL e MariaDB, **sem instalar Node/Chromium**.
+Os quatro shards PHP executam em cada célula da matriz; a instalação sem
+módulos também é dividida nesses mesmos grupos.
 Em paralelo, a matriz Playwright distribui os mesmos testes de navegador
 por três jobs PostgreSQL isolados; cada um instala Nextcloud e executa
 seu próprio shard, sem depender dos dados dos testes PHP. Não se perde
 nenhum cenário de navegador ou banco. O check obrigatório
-`LibreFinance integrated CI` exige sucesso de **contratos, três bancos,
-todos os shards de navegador, instalação sem módulos e upgrade histórico**; resultados ausentes, cancelados, ignorados
+`LibreFinance integrated CI` exige sucesso de **contratos, todos os shards PHP
+em todos os bancos, todos os shards de navegador, instalação sem módulos
+e upgrade histórico**; resultados ausentes, cancelados, ignorados
 ou com falha impedem o merge. Os workflows organizacionais de lint e
 build continuam independentes. O workflow deve ser validado em execução remota no mesmo SHA
 antes de servir como requisito de merge.

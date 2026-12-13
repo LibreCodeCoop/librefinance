@@ -798,6 +798,85 @@ class FinanceApi {
         }
     }
 
+    private function journalKeyExists(int $spaceId, string $externalKey): bool {
+        $q = $this->db->getQueryBuilder();
+        $q->select('id')->from('lf_journals')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('external_key', $q->createNamedParameter($externalKey)));
+        return $q->executeQuery()->fetchOne() !== false;
+    }
+
+    /**
+     * Post the two-leg journal of a confirmed, source-only neutral payment through the normal
+     * ledger posting boundary (ledger.post authorization, period lock, replay by key). The
+     * bank leg is debited for an inflow and credited for an outflow; the counteraccount is the
+     * explicit, verified code of the bundle and is never inferred. Returns the journal ID; an
+     * exact retry under the same key returns the original journal.
+     *
+     * @return array{journalId:int,replayed:bool}
+     */
+    public function postImportedPaymentJournal(int $spaceId, string $moduleId, string $date, string $memo,
+        string $externalKey, int $bankAccountId, string $counteraccountCode, int $amountMinor, bool $inflow): array {
+        $this->requireModuleCapability($spaceId, $moduleId, 'imports.apply');
+        if ($this->journalKeyExists($spaceId, $externalKey)) {
+            // An exact retry replays the original journal: the capability is still required and
+            // the account must be a bank account of this space, but it may have been deactivated
+            // since. A NEW journal always needs an active bank account.
+            $this->requireModuleCapability($spaceId, $moduleId, 'bank.use');
+            $q = $this->db->getQueryBuilder();
+            $q->select('id')->from('lf_accounts')
+                ->where($q->expr()->eq('id', $q->createNamedParameter($bankAccountId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('is_bank', $q->createNamedParameter(true, IQueryBuilder::PARAM_BOOL)));
+            if ($q->executeQuery()->fetchOne() === false) {
+                throw new DomainException('bank_account_not_found');
+            }
+        } else {
+            $this->requireBankAccount($spaceId, $moduleId, $bankAccountId);
+        }
+        try {
+            $counterId = $this->accountIdByCode($spaceId, $moduleId, $counteraccountCode);
+        } catch (DomainException $e) {
+            // The active-account rule applies only when a NEW journal would be posted: an
+            // exact retry of an already posted payment (same key) must still replay, even
+            // when the zero-balance counteraccount was deactivated afterwards.
+            if ($e->getMessage() !== 'account_not_found' || !$this->journalKeyExists($spaceId, $externalKey)) {
+                throw $e;
+            }
+            $q = $this->db->getQueryBuilder();
+            $q->select('id')->from('lf_accounts')
+                ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('code', $q->createNamedParameter(strtoupper($counteraccountCode))));
+            $row = $q->executeQuery()->fetchOne();
+            if ($row === false) {
+                throw $e;
+            }
+            $counterId = (int)$row;
+        }
+        if ($counterId === $bankAccountId || $amountMinor <= 0) {
+            throw new DomainException('invalid_allocation');
+        }
+        // Groups never receive postings. Rejecting one here, before the ledger opens its own
+        // (nested) transaction, keeps the caller's outer transaction free of a nested rollback
+        // that could otherwise mark it rollback-only. A same-key replay is never denied.
+        if (!$this->journalKeyExists($spaceId, $externalKey)) {
+            $q = $this->db->getQueryBuilder();
+            $q->select('kind')->from('lf_accounts')
+                ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('id', $q->createNamedParameter($counterId, IQueryBuilder::PARAM_INT)));
+            $kind = $q->executeQuery()->fetchOne();
+            if ($kind !== false && (string)$kind !== \OCA\LibreFinance\Domain\Accounting\AccountHierarchy::KIND_LEAF) {
+                throw new DomainException('account_not_postable');
+            }
+        }
+        $signed = $inflow ? $amountMinor : -$amountMinor;
+        $result = $this->ledger->postJournal($spaceId, $date, $memo, $externalKey, [
+            ['accountId' => $bankAccountId, 'functionalMinor' => $signed, 'kind' => 'conversion'],
+            ['accountId' => $counterId, 'functionalMinor' => -$signed, 'kind' => 'conversion'],
+        ]);
+        return ['journalId' => (int)$result['id'], 'replayed' => (bool)$result['replayed']];
+    }
+
     /**
      * Dimension allocations of one posting (keyset page). Contract for migration, reports and
      * budgets: signed integer minor units, immutable value snapshot, reversal link. Grants no
@@ -829,6 +908,103 @@ class FinanceApi {
     public function requireMigrationControlRead(int $spaceId): void {
         $this->requireModuleCapability($spaceId, 'librefinance_reports', 'reports.read');
         $this->requireModuleCapability($spaceId, 'librefinance_obligations', 'obligations.read');
+    }
+
+    /**
+     * Independent, ledger-backed expected bank closing balance at an inclusive
+     * effective date: the signed (debit-positive) sum of the postings of every
+     * bank-flagged account in posted journals only. It is read from the ledger,
+     * never from statement rows or imported balances. Mixed currencies, a value
+     * that is not an exact integer or an unknown scale make it unavailable
+     * (null), never zero. Nothing is converted, inferred or written.
+     *
+     * @return array{currency:string,precision:?int,minor:?string,reason:?string,postings:int}
+     */
+    public function bankClosingBalance(int $spaceId, string $effectiveOn): array {
+        $this->requireMigrationControlRead($spaceId);
+        if (preg_match('/\A(?!0000)[0-9]{4}-[0-9]{2}-[0-9]{2}\z/', $effectiveOn) !== 1) {
+            throw new DomainException('invalid_date');
+        }
+        self::date($effectiveOn);
+        $scope = $this->ledgerControlScope($spaceId, 'librefinance_reports');
+        $currency = $scope['currency'];
+        $q = $this->db->getQueryBuilder();
+        // SQLite raises on an intermediate int64 overflow of SUM even when the final total is
+        // representable, so it is aggregated exactly as two split sums (quotient and remainder by
+        // 2^32, each far from overflow) and recombined in PHP. Other databases sum directly.
+        $split = $this->db->getDatabaseProvider() === IDBConnection::PLATFORM_SQLITE;
+        if ($split) {
+            $q->selectAlias($q->createFunction('SUM(p.amount_minor / 4294967296)'), 'hi_minor')
+                ->selectAlias($q->createFunction('SUM(p.amount_minor % 4294967296)'), 'lo_minor');
+        } else {
+            $q->selectAlias($q->createFunction('SUM(p.amount_minor)'), 'total_minor');
+        }
+        $q->selectAlias($q->createFunction('COUNT(p.id)'), 'row_count')
+            ->selectAlias($q->createFunction('MIN(p.currency)'), 'min_currency')
+            ->selectAlias($q->createFunction('MAX(p.currency)'), 'max_currency')
+            ->from('lf_postings', 'p')
+            ->innerJoin('p', 'lf_journals', 'j', 'j.id = p.journal_id AND j.space_id = p.space_id')
+            ->innerJoin('p', 'lf_accounts', 'a', 'a.id = p.account_id AND a.space_id = p.space_id')
+            ->where($q->expr()->eq('p.space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('a.is_bank', $q->createNamedParameter(true, IQueryBuilder::PARAM_BOOL)))
+            ->andWhere($q->expr()->eq('j.status', $q->createNamedParameter('posted')))
+            ->andWhere($q->expr()->lte('j.effective_on', $q->createNamedParameter($effectiveOn)));
+        // Any database failure propagates: it is never reported as an overflow.
+        $row = $q->executeQuery()->fetchAssociative();
+        $overflow = false;
+        if ($split && $row !== false && (int)$row['row_count'] > 0) {
+            $row['total_minor'] = self::combineSplitTotal((int)$row['hi_minor'], (int)$row['lo_minor']);
+            $overflow = $row['total_minor'] === null;
+        }
+        $result = ['currency' => $currency, 'precision' => $scope['currencyPrecision'],
+            'minor' => null, 'reason' => null,
+            'postings' => $row === false ? 0 : (int)$row['row_count']];
+        if ($result['postings'] === 0) {
+            // No posted bank postings at the cutoff: no ledger evidence, so no control (never a guessed zero).
+            return $result;
+        }
+        if ($scope['currencyPrecision'] === null) {
+            $result['reason'] = 'unknown_currency_precision';
+            return $result;
+        }
+        if ($row === false || (int)$row['row_count'] === 0) {
+            $result['minor'] = '0';
+            return $result;
+        }
+        if ($row['min_currency'] !== $currency || $row['max_currency'] !== $currency) {
+            $result['reason'] = 'ledger_currency_mismatch';
+            return $result;
+        }
+        if ($overflow) {
+            $result['reason'] = 'total_overflow';
+            return $result;
+        }
+        $total = is_int($row['total_minor']) ? (string)$row['total_minor'] : $row['total_minor'];
+        if (!is_string($total) || preg_match('/^(?:0|-?[1-9][0-9]{0,37})$/D', $total) !== 1) {
+            $result['reason'] = 'unavailable';
+            return $result;
+        }
+        $result['minor'] = $total;
+        return $result;
+    }
+
+    /**
+     * Recombine the split SQLite aggregate (sum of quotients and sum of remainders by 2^32) into
+     * the exact signed 64-bit total, or null when that total is not representable.
+     */
+    public static function combineSplitTotal(int $hi, int $lo): ?string {
+        $base = 4294967296;
+        $carry = intdiv($lo, $base);
+        $rest = $lo - $carry * $base;
+        if ($rest < 0) {
+            $rest += $base;
+            $carry--;
+        }
+        $high = $hi + $carry;
+        if (!is_int($high) || $high < -2147483648 || $high > 2147483647) {
+            return null;
+        }
+        return (string)($high * $base + $rest);
     }
 
     /** Returns net revenue and expenses for a period. Amounts use integer minor units. */
