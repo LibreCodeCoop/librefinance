@@ -684,6 +684,38 @@ final class AuditInconsistenciesServiceTest extends TestCase {
         self::assertArrayNotHasKey('available', $byCode['journal_without_postings']['drilldown']);
     }
 
+    public function testMixedCurrencyJournalBeyondTheForeignScanCapHasNoDrilldown(): void {
+        // The bounded per-journal lookup (foreignAmong) is independent of the capped foreignPostings scan.
+        $categoryRows = [['id' => 900, 'category_id' => 3, 'category_row' => 3],
+            ['id' => 901, 'category_id' => 3, 'category_row' => 3]];
+        $result = self::build(['journalCategories' => $categoryRows, 'foreignAmong' => [['journal_id' => 900]],
+            '_unavailable' => ['foreignPostings' => 'scope_too_large']]);
+        $byId = [];
+        foreach ($result['findings'] as $f) {
+            if ($f['code'] === 'journal_category_inactive') {
+                $byId[$f['entity']['id']] = $f;
+            }
+        }
+        self::assertFalse($byId[900]['drilldown']['available']);
+        self::assertSame('ledger_currency_mismatch', $byId[900]['drilldown']['reason']);
+        // Control: a single-currency journal keeps its drill-down.
+        self::assertArrayNotHasKey('available', $byId[901]['drilldown']);
+    }
+
+    public function testNegativePaidAgainstZeroNativeSettlementsIsAMismatch(): void {
+        $facts = static fn(int $paid, array $extra = []): array => $extra + [
+            'obligations' => [['id' => 5, 'amount_minor' => 1000, 'paid_minor' => $paid]],
+            'settlements' => [],
+        ];
+        $negative = self::build($facts(-1));
+        self::assertContains('obligation_paid_settlement_mismatch', self::codes($negative, 'settlements'));
+        $linksUnavailable = self::build($facts(-1, ['_unavailable' => ['invoiceLinks' => 'scope_too_large']]));
+        self::assertContains('obligation_paid_settlement_mismatch', self::codes($linksUnavailable, 'settlements'));
+        // Control: paid 0 with no settlements stays clean.
+        $codes = self::codes(self::build($facts(0)), 'settlements');
+        self::assertSame([], array_filter($codes, static fn(string $c): bool => str_starts_with($c, 'obligation_paid')));
+    }
+
     public function testOrphanClaimOfUnreadableModuleIsNotDisclosed(): void {
         $facts = ['orphanClaims' => [['journal_id' => 41, 'module_id' => 'librefinance_invoicing']]];
         self::assertContains('claim_journal_missing', self::codes(self::build($facts), 'documents'));

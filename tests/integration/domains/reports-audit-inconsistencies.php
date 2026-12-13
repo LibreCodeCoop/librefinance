@@ -189,6 +189,8 @@ $journal = static fn(string $key, string $on, int $created): array => ['space_id
 $overlap = $seed('lf_journals', $journal('overlap', '2024-06-15', 2000));
 $early = $seed('lf_journals', $journal('early', '2024-06-16', 500));
 $single = $seed('lf_journals', $journal('single', '2024-02-10', 2000));
+// Non-posted control: the detail endpoint only serves posted journals, so a late draft is never reported.
+$draft = $seed('lf_journals', ['status' => 'draft'] + $journal('draft', '2024-02-11', 2000));
 $post = static fn(int $journalId, int $account, int $amount): array => ['space_id' => $fid,
     'journal_id' => $journalId, 'account_id' => $account, 'amount_minor' => $amount, 'currency' => 'BRL'];
 foreach ([$overlap, $early, $single] as $journalId) {
@@ -203,7 +205,7 @@ $fiscalBefore = $stateDigest($fid);
 $t->checkModule('late journals are reported once; locked-before journals are not; orphan postings are not counted', $a, $app,
     'GET', '/spaces/' . $fid . '/audit-inconsistencies', null, 200,
     static fn(array $v): bool => $fiscalCount($v, $overlap) === 1 && $fiscalCount($v, $single) === 1
-        && $fiscalCount($v, $early) === 0
+        && $fiscalCount($v, $early) === 0 && $fiscalCount($v, $draft) === 0
         && $v['ledger']['postedPostings'] === '6' && (int)$v['ledger']['maxPostingId'] < $orphanPosting
         && count(array_filter($v['findings'], static fn(array $f): bool => $f['code'] === 'posting_journal_missing'
             && $f['entity'] === ['type' => 'journal', 'id' => 2000000002])) === 1
@@ -225,8 +227,18 @@ $seed('lf_postings', $curPost($mixed, (int)$curAccounts['1000'], 100, 'BRL'));
 $seed('lf_postings', $curPost($mixed, (int)$curAccounts['4000'], -100, 'JPY'));
 $seed('lf_postings', $curPost($sameCur, (int)$curAccounts['1000'], 100, 'BRL'));
 $seed('lf_postings', $curPost($sameCur, (int)$curAccounts['4000'], -100, 'BRL'));
+// Missing category: a posted journal is reported with a working drill-down; a non-posted one is not
+// reported at all, because the ledger detail endpoint would refuse to open it.
+$catPosted = $seed('lf_journals', ['category_id' => 987654] + $curJournal('catposted'));
+$catDraft = $seed('lf_journals', ['category_id' => 987654, 'status' => 'draft'] + $curJournal('catdraft'));
 $curCount = static fn(array $v, string $code, int $id): int => count(array_filter($v['findings'],
     static fn(array $f): bool => $f['code'] === $code && $f['entity'] === ['type' => 'journal', 'id' => $id]));
+$t->checkModule('a missing journal category is reported only for posted journals', $a, $app, 'GET',
+    '/spaces/' . $cid . '/audit-inconsistencies', null, 200,
+    static fn(array $v): bool => $curCount($v, 'journal_category_missing', $catPosted) === 1
+        && $curCount($v, 'journal_category_missing', $catDraft) === 0
+        && count(array_filter($v['findings'], static fn(array $f): bool => $f['entity'] === ['type' => 'journal', 'id' => $catPosted]
+            && ($f['drilldown']['available'] ?? true) === false)) === 0);
 $t->checkModule('a zero-sum mixed-currency journal is reported; the same-currency control is not', $a, $app, 'GET',
     '/spaces/' . $cid . '/audit-inconsistencies', null, 200,
     static fn(array $v): bool => $curCount($v, 'journal_currency_mismatch', $mixed) === 1

@@ -179,7 +179,7 @@ final class AuditInconsistenciesService {
         // drill-down, even when it comes from an independently capped scan (e.g. journalCategories).
         // Journals beyond a truncated foreignPostings scan cannot be ruled out; the check is then
         // unverified (scope_too_large) and their drill-down is kept, the detail endpoint refusing safely.
-        foreach ($facts['foreignPostings'] ?? [] as $j) {
+        foreach (array_merge($facts['foreignPostings'] ?? [], $facts['foreignAmong'] ?? []) as $j) {
             $journalGone[(int)$j['journal_id']] = 'ledger_currency_mismatch';
         }
         foreach ($all as $list) {
@@ -640,7 +640,7 @@ final class AuditInconsistenciesService {
                 if ($hiddenLink && $total <= $paid) {
                     // Positive-gap comparisons need invoice evidence: neither reported nor suppressed.
                     // Paid below native settlements needs none, so it falls through to the error branch.
-                } elseif ($total > 0 && $total > $paid) {
+                } elseif ($total > $paid) {
                     $out[] = self::finding('settlements', 'obligation_paid_settlement_mismatch', 'error', 'obligation',
                         $id, ['paid' => $paid, 'settled' => $total], [], $scale);
                 } elseif ($baselineUnknown) {
@@ -893,11 +893,29 @@ final class AuditInconsistenciesService {
             ->from('lf_journals', 'j')
             ->leftJoin('j', 'lf_categories', 'c', 'c.id = j.category_id AND c.space_id = j.space_id')
             ->where($this->sp($q, 'j.space_id', $spaceId))
+            // Only posted journals have a readable detail; the ledger refuses any other status.
+            ->andWhere($q->expr()->eq('j.status', $q->createNamedParameter('posted')))
             ->andWhere($q->expr()->isNotNull('j.category_id'))
             ->andWhere($q->expr()->orX($q->expr()->isNull('c.id'),
                 $q->expr()->eq('c.active', $q->createNamedParameter(false, IQueryBuilder::PARAM_BOOL))))
             ->orderBy('j.id');
         $this->load('journalCategories', $q, $facts, $un);
+
+        // Bounded drill-down lookup for the retained journal-category findings: whether a journal
+        // is mixed-currency must not depend on the capped foreignPostings scan.
+        $facts['foreignAmong'] = [];
+        $categoryJournalIds = array_map(static fn(array $r): int => (int)$r['id'], $facts['journalCategories']);
+        foreach (array_chunk($categoryJournalIds, 500) as $chunk) {
+            $q = $b();
+            $q->select('p.journal_id')->from('lf_postings', 'p')
+                ->where($this->sp($q, 'p.space_id', $spaceId))
+                ->andWhere($q->expr()->in('p.journal_id', $q->createNamedParameter($chunk, IQueryBuilder::PARAM_INT_ARRAY)))
+                ->andWhere($q->expr()->neq('p.currency', $q->createNamedParameter($currency)))
+                ->groupBy('p.journal_id');
+            foreach ($q->executeQuery()->fetchAllAssociative() as $row) {
+                $facts['foreignAmong'][] = ['journal_id' => (int)$row['journal_id']];
+            }
+        }
 
         // Header and line sums come from ONE statement, so a committed draft edit can never be
         // observed half-applied (a header from one version and lines from another).
@@ -1031,6 +1049,7 @@ final class AuditInconsistenciesService {
         $q->select('j.id')->from('lf_journals', 'j')
             ->innerJoin('j', 'lf_fiscal_periods', 'fp', 'fp.space_id = j.space_id AND j.effective_on >= fp.starts_on AND j.effective_on <= fp.ends_on')
             ->where($this->sp($q, 'j.space_id', $spaceId))
+            ->andWhere($q->expr()->eq('j.status', $q->createNamedParameter('posted')))
             ->andWhere($q->expr()->eq('fp.status', $q->createNamedParameter('closed')))
             ->andWhere($q->expr()->isNotNull('fp.closed_at'))
             ->andWhere($q->expr()->gt('j.created_at', 'fp.closed_at'))->groupBy('j.id')->orderBy('j.id');

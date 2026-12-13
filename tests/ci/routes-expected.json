@@ -651,6 +651,11 @@
       "route": "librefinance.report.migrationcontroltotals"
     },
     {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/cutover-reconciliation",
+      "request": "POST",
+      "route": "librefinance.report.cutoverreconciliation"
+    },
+    {
       "path": "/apps/librefinance/api/spaces/{spaceId}/member-equity",
       "request": "GET",
       "route": "librefinance.report.memberequity"
