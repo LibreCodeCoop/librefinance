@@ -1544,6 +1544,64 @@ final class NeutralBundleImportServiceTest extends TestCase {
         self::assertFalse($past['truncated']);
     }
 
+    public function testInventoryExposesUnavailableCoverageForMissingChunkAndKeepsVerifiedDistinct(): void {
+        $inventory = static fn(array $mapped): array => (new ReflectionMethod(NeutralBundleImportService::class, 'inventory'))
+            ->invoke(null, 7, $mapped, 0);
+        $resources = ['contacts' => [self::contact('s1')],
+            'bills' => [self::moneyBill('b1', [['total', 'USD', 2]]), self::moneyBill('b2', [['total', 'USD', 2]])]];
+        [$manifest, $chunks] = self::bundle(['co-a' => $resources], 1);
+        $complete = $inventory($this->build($manifest, $chunks, 'co-a'));
+        $states = array_column($complete['coverage'], 'state', 'resource');
+        self::assertSame('mapped', $states['bills']);
+        self::assertNotContains('bills', $complete['unavailableResources']);
+
+        foreach (json_decode($manifest, true)['chunks'] as $d) {
+            if ($d['resource'] === 'bills') {
+                unset($chunks[$d['id']]);
+            }
+        }
+        $mapped = $this->build($manifest, $chunks, 'co-a');
+        $missing = $inventory($mapped);
+        $coverage = array_column($missing['coverage'], null, 'resource');
+        self::assertSame('unavailable', $coverage['bills']['state']);
+        self::assertSame('chunk_unverified', $coverage['bills']['reason']);
+        self::assertSame($mapped['coverage'], $missing['coverage']);
+        self::assertContains('bills', $missing['unavailableResources']);
+        self::assertFalse($missing['evidenceComplete']);
+        self::assertSame([], self::bundleClasses($missing));
+        self::assertNotSame($complete['inventoryHash'], $missing['inventoryHash']);
+    }
+
+    public function testStagedAccountWithoutDeclaredScaleIsUnresolvedNotOmitted(): void {
+        [$manifest, $chunks] = self::bundle(['co-a' => ['accounts' => [self::rec('cash', 'master_data',
+            ['code' => 'cx', 'name' => 'Cash', 'kind' => 'cash', 'enabled' => true, 'balance_as_of' => '2026-01-31'],
+            [self::brl('opening_balance', '10000'), self::brl('current_balance', '-250')])],
+            'contacts' => [self::contact('s1')], 'bills' => [self::moneyBill('b1', [['total', 'USD', 2]])]]]);
+        $inventory = (new ReflectionMethod(NeutralBundleImportService::class, 'inventory'))
+            ->invoke(null, 7, $this->build($manifest, $chunks, 'co-a'), 0);
+        $staged = array_values(array_filter($inventory['rows'],
+            static fn(array $r): bool => $r['source'] === 'staged' && $r['resource'] === 'accounts'));
+        self::assertCount(1, $staged);
+        self::assertSame('cash', $staged[0]['recordId']);
+        self::assertSame('unresolved', $staged[0]['classification']);
+        self::assertSame('scale_missing_or_malformed', $staged[0]['detail']);
+        $accountCounts = array_values(array_filter($inventory['counts'],
+            static fn(array $c): bool => $c['source'] === 'staged' && $c['resource'] === 'accounts'));
+        self::assertCount(1, $accountCounts);
+        self::assertSame('BRL', $accountCounts[0]['currency']);
+        self::assertNull($accountCounts[0]['scale']);
+        self::assertSame('unresolved', $accountCounts[0]['classification']);
+        self::assertGreaterThan(0, $inventory['classes']['unresolved']);
+        self::assertSame($inventory['classes']['unresolved'] + array_sum(array_diff_key($inventory['classes'],
+            ['unresolved' => 0])), $inventory['totals']['entries']);
+        // Negative control: staged bills keep their previous classification.
+        $bills = array_values(array_filter($inventory['rows'],
+            static fn(array $r): bool => $r['source'] === 'staged' && $r['resource'] === 'bills'));
+        foreach ($bills as $b) {
+            self::assertNotSame('unresolved', $b['classification']);
+        }
+    }
+
     public function testRepeatedInventoriesAreIdenticalAndWriteNothing(): void {
         $bills = [self::moneyBill('b1', [['total', 'BRL', 2]]), self::moneyBill('b2', [['total', 'EUR', 2]])];
         $one = $this->inventoryOf($bills);

@@ -377,8 +377,8 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       [['spaceId', true]], [['bundleJson', true], ['sourceWorkspaceId', true], ['diagnosticOffset', false]]],
     // Read-only currency and monetary scale inventory (#436).
     'librefinance.import.currencyinventory': ['200', ['401', '403', '404', '409', '422'],
-      ['format', 'source', 'destination', 'manifestSha256', 'mappingHash', 'registryVersion', 'totals',
-        'classes', 'counts', 'total', 'returned', 'offset', 'nextOffset', 'truncated', 'rows',
+      ['format', 'source', 'destination', 'manifestSha256', 'mappingHash', 'registryVersion', 'coverage',
+        'evidenceComplete', 'unavailableResources', 'totals', 'classes', 'counts', 'total', 'returned', 'offset', 'nextOffset', 'truncated', 'rows',
         'inventoryHash', 'writes'],
       [['spaceId', true]], [['bundleJson', true], ['sourceWorkspaceId', true], ['offset', false]]],
     'librefinance.import.neutralplan': ['200', ['401', '403', '404', '409', '422'],
@@ -586,7 +586,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     }
     assert(request.properties.offset, 'currency inventory request lacks offset')
     const body = inventory.responses['200'].content['application/json'].schema
-    for (const field of ['total', 'returned', 'nextOffset', 'truncated', 'registryVersion', 'writes', 'inventoryHash', 'counts', 'rows']) {
+    for (const field of ['total', 'returned', 'nextOffset', 'truncated', 'registryVersion', 'writes', 'inventoryHash', 'counts', 'rows', 'coverage', 'evidenceComplete', 'unavailableResources']) {
       assert(body.properties[field], 'currency inventory response lacks ' + field)
     }
   }

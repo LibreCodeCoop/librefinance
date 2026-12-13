@@ -203,14 +203,15 @@ final class NeutralBundleImportService {
                         $stage[] = [$line];
                     }
                     foreach ($stage as [$item]) {
-                        if (!is_array($item) || !array_key_exists('currency', $item)
-                            || !array_key_exists('currencyScale', $item)) {
+                        // A staged item that names a currency is evidence even when it declares
+                        // no scale (accounts): the missing scale is recorded as null (unresolved).
+                        if (!is_array($item) || !array_key_exists('currency', $item)) {
                             continue;
                         }
                         $key = 'staged' . "\0" . $section . "\0" . $id;
                         $records[$key] ??= ['source' => 'staged', 'resource' => (string)$section,
                             'recordId' => $id, 'pairs' => []];
-                        $records[$key]['pairs'][] = [$item['currency'], $item['currencyScale']];
+                        $records[$key]['pairs'][] = [$item['currency'], $item['currencyScale'] ?? null];
                     }
                 }
             }
@@ -307,8 +308,16 @@ final class NeutralBundleImportService {
         $next = $offset + count($page);
         $truncated = $next < $total;
         $totals = ['records' => $total, 'entries' => $entries];
+        $coverage = array_values($m['coverage']);
+        $unavailable = [];
+        foreach ($coverage as $c) {
+            if (($c['state'] ?? null) === 'unavailable') {
+                $unavailable[] = (string)$c['resource'];
+            }
+        }
         $hash = hash('sha256', self::encode(['librefinance.currency-inventory.v1', CurrencyMetadata::VERSION,
-            $m['manifestSha256'], $m['mappingHash'], $totals, $classes, $counts, $rows]));
+            $m['manifestSha256'], $m['mappingHash'], $totals, $classes, $counts, $rows,
+            $coverage, $unavailable]));
         return [
             'format' => self::INVENTORY_FORMAT,
             'source' => ['system' => $m['system'], 'instanceId' => $m['instanceId'],
@@ -317,6 +326,9 @@ final class NeutralBundleImportService {
             'manifestSha256' => $m['manifestSha256'],
             'mappingHash' => $m['mappingHash'],
             'registryVersion' => CurrencyMetadata::VERSION,
+            'coverage' => $coverage,
+            'evidenceComplete' => $unavailable === [],
+            'unavailableResources' => $unavailable,
             'totals' => $totals,
             'classes' => $classes,
             'counts' => $counts,

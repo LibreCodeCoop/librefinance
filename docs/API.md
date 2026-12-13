@@ -419,6 +419,12 @@ nunca é interpretado. O espaço de destino é o `{spaceId}` da rota.
   `scale_mismatch` (escala declarada difere da do registro), `inconsistent`
   (várias moedas ou escalas em um registro, ou a mesma moeda com escalas diferentes
   no mesmo recurso) e `unresolved` (moeda ou escala ausente ou malformada).
+  A resposta repete a `coverage` do mapeamento (a mesma da revisão), com
+  `evidenceComplete` e `unavailableResources`: um recurso indisponível (por exemplo
+  com um chunk ausente) não contribui com nenhuma evidência e nunca deve ser lido
+  como ausência de exposição cambial; um recurso verificado e vazio permanece
+  distinguível (`state` diferente de `unavailable`). A cobertura entra no
+  `inventoryHash`.
   Limitações: capturas em estágio só são cobertas pelos lotes gerados pelo
   mapeamento do pacote neutro verificado (não há fonte independente de captura);
   não converte, reavalia nem lança moeda estrangeira; `counts` não é paginado.

@@ -55,7 +55,8 @@ valida o contrato.
 O inventário somente leitura de moedas e escalas (#436) é
 `ImportController::currencyInventory` (`POST /api/spaces/{spaceId}/neutral-import/currency-inventory`),
 com o tipo `LibreFinanceNeutralCurrencyInventory` em `lib/ResponseDefinitions.php`
-(`total`, `returned`, `nextOffset`, `truncated`, `registryVersion`, `inventoryHash` e `writes`);
+(`total`, `returned`, `nextOffset`, `truncated`, `registryVersion`, `coverage`, `evidenceComplete`, `unavailableResources`, `inventoryHash` e `writes`;
+recursos indisponíveis, como um chunk ausente, aparecem em `coverage` e nunca como ausência de evidência);
 `tests/openapi/native-pilot.mjs` valida o contrato e rejeita deliberadamente uma
 especificação desatualizada. Os três JSON oficiais são regenerados apenas pelo extrator.
 

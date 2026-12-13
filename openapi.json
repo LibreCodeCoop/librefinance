@@ -9242,6 +9242,9 @@
                     "manifestSha256",
                     "mappingHash",
                     "registryVersion",
+                    "coverage",
+                    "evidenceComplete",
+                    "unavailableResources",
                     "totals",
                     "classes",
                     "counts",
@@ -9302,6 +9305,21 @@
                     "registryVersion": {
                         "type": "integer",
                         "format": "int64"
+                    },
+                    "coverage": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/NeutralImportCoverage"
+                        }
+                    },
+                    "evidenceComplete": {
+                        "type": "boolean"
+                    },
+                    "unavailableResources": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
                     },
                     "totals": {
                         "type": "object",
