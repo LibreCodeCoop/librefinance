@@ -210,8 +210,31 @@ if (count($member) !== 1 || count($grant) !== 1 || (int)$member[0]['id'] < 1 || 
 }
 echo 'legacy_grant_ids|', json_encode(['member' => (int)$member[0]['id'], 'group' => (int)$grant[0]['id'],
     'space' => (int)$member[0]['space_id']], JSON_THROW_ON_ERROR), PHP_EOL;
+// Chained post-SaaS run only (explicit opt-in): the SaaS rows were created on purpose by the
+// synthetic 'postseed' action, so dump them in a deterministic order (by id, sorted keys) for a
+// byte-equality comparison across a second upgrade. The legacy-only run never sets this flag.
+$postSaas = getenv('LF_UPGRADE_POST_SAAS') === 'yes';
+if ($postSaas) {
+    if (getenv('LF_UPGRADE_PHASE') !== 'after') {
+        throw new RuntimeException('The post-SaaS snapshot requires the migrated phase');
+    }
+    foreach (['lf_environments', 'lf_environment_groups', 'lf_environment_spaces',
+        'lf_saas_company_workspaces', 'lf_saas_space_claims', 'lf_governance_delegates',
+        'lf_saas_external_grants', 'lf_saas_external_audit', 'lf_environment_audit',
+        'lf_saas_policy_values', 'lf_saas_policy_audit'] as $table) {
+        $qb = $db->getQueryBuilder();
+        $result = $qb->select('*')->from($table)->orderBy('id', 'ASC')->executeQuery();
+        while (($row = $result->fetchAssociative()) !== false) {
+            ksort($row, SORT_STRING);
+            echo 'post_saas:', $table, '|', json_encode($row, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES), PHP_EOL;
+        }
+        $result->closeCursor();
+    }
+}
 if (getenv('LF_UPGRADE_PHASE') === 'after') {
-    foreach (['lf_environment_spaces','lf_saas_company_workspaces','lf_environments'] as $table) {
+    // The legacy-only run keeps this guard: no ownership may be inferred. Only the explicit
+    // post-SaaS flag skips these three emptiness checks.
+    foreach ($postSaas ? [] : ['lf_environment_spaces','lf_saas_company_workspaces','lf_environments'] as $table) {
         $qb = $db->getQueryBuilder();
         $count = $qb->selectAlias($qb->func()->count('*'),'count')->from($table)->executeQuery()->fetchOne();
         if ((int)$count !== 0) throw new RuntimeException('Upgrade inferred new SaaS ownership');

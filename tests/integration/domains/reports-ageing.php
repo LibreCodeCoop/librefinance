@@ -182,6 +182,4 @@ $t->checkModule('viewer cannot read the unshared book', $b, $reportApp, 'GET', $
 $t->check('revoke B on book 1', $a, 'DELETE', $one['base'] . '/members/' . $b, null, 200);
 $t->checkModule('revoked member is denied', $b, $reportApp, 'GET', $path($one, '2026-03-31'), null, 404);
 
-// The cutover suite shares this harness and emits the sole completion marker.
-// An exception or fatal error in either suite must leave no success marker.
-require __DIR__ . '/reports-cutover-reconciliation.php';
+$t->finish();

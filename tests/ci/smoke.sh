@@ -393,6 +393,7 @@ echo "PASS: Native PHP authorization, ledger, group access and concurrency tests
 for domain_test in banking banking-candidates banking-provider-staging banking-sync-checkpoints obligations invoicing payments reports-ageing reports-cash-flow reports-general-ledger reports-audit-inconsistencies reports-financial-summary reports-saved import; do
   assert_integration_complete "/var/www/html/custom_apps/librefinance/tests/integration/domains/$domain_test.php"
 done
+assert_integration_complete "/var/www/html/custom_apps/librefinance/tests/integration/domains/reports-cutover-reconciliation.php"
 assert_integration_complete "/var/www/html/custom_apps/librefinance/tests/ci/check-statement-id-equivalence.php" -e LF_SYNTHETIC_STATEMENT_IDS=yes
 assert_integration_complete "/var/www/html/custom_apps/librefinance/tests/ci/check-ledger-budget.php" --user www-data -e LF_SYNTHETIC_LEDGER_BUDGET=yes
 echo "PASS: Native banking, obligations, invoicing, reporting and core-import integration suites."

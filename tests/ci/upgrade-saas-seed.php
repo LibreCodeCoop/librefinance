@@ -153,6 +153,264 @@ if ($action === 'seed') {
     $t->finish();
     exit;
 }
+// Chained post-SaaS phase (tests/ci/upgrade-import.sh). 'postseed' runs on the schema the first
+// upgrade installed and creates synthetic suspended, recovered, group-deleted and pending-expired
+// invitation environments through the existing services (same calls as saas-lifecycle.php and
+// saas-group-delete.php). 'postverify' runs after a second upgrade and asserts that those states, their
+// audit history and the authorization boundaries survive. Dedicated synthetic accounts own and
+// administer them, so no legacy lfmaintestA/B ownership, grant or membership is touched.
+if ($action === 'postseed' || $action === 'postverify') {
+    // Bootstrap Nextcloud before any further output (its CLI startup rejects a sent output stream).
+    require_once '/var/www/html/lib/base.php';
+    \OC_App::loadApp('librefinance');
+    $users = \OC::$server->get(\OCP\IUserManager::class);
+    $groups = \OC::$server->get(\OCP\IGroupManager::class);
+    $session = \OC::$server->get(\OCP\IUserSession::class);
+    $db = \OC::$server->get(\OCP\IDBConnection::class);
+    $governance = \OC::$server->get(\OCA\LibreFinance\Service\GovernanceService::class);
+    $environments = \OC::$server->get(\OCA\LibreFinance\Service\EnvironmentService::class);
+    $workspaces = \OC::$server->get(\OCA\LibreFinance\Service\SaasWorkspaceService::class);
+    $access = \OC::$server->get(\OCA\LibreFinance\Service\AccessService::class);
+    $invitations = \OC::$server->get(\OCA\LibreFinance\Service\SaasExternalInvitationService::class);
+    $policies = \OC::$server->get(\OCA\LibreFinance\Service\SaasPolicyService::class);
+    $admin = $users->get('synthetictestadmin');
+    $owner = $users->get('lfpostsaasP');
+    $delegate = $users->get('lfpostsaasQ');
+    if ($admin === null || $owner === null || $delegate === null) {
+        throw new RuntimeException('Synthetic post-SaaS identities are not installed');
+    }
+    $recipient = 'synthetictestadmin';
+    $policyKey = 'externalSharing.enabled';
+    $gidSuspended = 'lf_synth_post_suspended';
+    $gidRecovered = 'lf_synth_post_recovered';
+    $gidDeleted = 'lf_synth_post_deleted';
+    $assert = static function (string $name, bool $pass) use ($t): void {
+        $t->record($name, $pass, $pass ? 'verified' : 'failed');
+    };
+    $refused = static function (callable $call, array $errors): bool {
+        try {
+            $call();
+        } catch (\DomainException $e) {
+            return in_array($e->getMessage(), $errors, true);
+        }
+        return false;
+    };
+    $int = \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT;
+    $environmentOf = static function (string $gid) use ($db): array {
+        $q = $db->getQueryBuilder();
+        $q->select('e.id', 'e.public_id', 'e.status', 'e.revision', 'g.state')
+            ->from('lf_environments', 'e')
+            ->innerJoin('e', 'lf_environment_groups', 'g', 'g.environment_id = e.id')
+            ->where($q->expr()->eq('g.group_gid', $q->createNamedParameter($gid)));
+        $row = $q->executeQuery()->fetchAssociative();
+        if ($row === false) {
+            throw new RuntimeException('Missing synthetic environment for ' . $gid);
+        }
+        return $row;
+    };
+    $spaceOf = static function (int $environmentId) use ($db, $int): int {
+        $q = $db->getQueryBuilder();
+        $q->select('space_id')->from('lf_environment_spaces')
+            ->where($q->expr()->eq('environment_id', $q->createNamedParameter($environmentId, $int)));
+        return (int)$q->executeQuery()->fetchOne();
+    };
+    $auditOf = static function (int $environmentId) use ($db, $int): array {
+        $q = $db->getQueryBuilder();
+        $q->select('id', 'actor_uid', 'action', 'subject_type', 'subject_id')->from('lf_environment_audit')
+            ->where($q->expr()->eq('environment_id', $q->createNamedParameter($environmentId, $int)))
+            ->orderBy('id', 'ASC');
+        return $q->executeQuery()->fetchAllAssociative();
+    };
+    $wasManaged = $governance->enabled();
+    $session->setUser($admin);
+    if (!$wasManaged) {
+        $governance->configure(true);
+    }
+    try {
+        if ($action === 'postseed') {
+            $make = static function (string $gid, string $key) use ($groups, $owner, $delegate, $governance,
+                $environments, $workspaces, $session, $admin, $assert): array {
+                if ($groups->get($gid) !== null) {
+                    throw new RuntimeException('Synthetic group already exists: ' . $gid);
+                }
+                $group = $groups->createGroup($gid);
+                if ($group === null) {
+                    throw new RuntimeException('Could not create synthetic group ' . $gid);
+                }
+                $group->addUser($owner);
+                $group->addUser($delegate);
+                $session->setUser($admin);
+                $uuid = (string)$environments->enableGroup($gid)['id'];
+                $governance->grantDelegate($gid, $delegate->getUID());
+                $session->setUser($delegate);
+                $assert('post-SaaS delegate activates ' . $gid, ($environments->activate($uuid)['state'] ?? null) === 'active');
+                $workspace = $workspaces->create($uuid, 'Synthetic post-SaaS ledger ' . $gid, 'collective', 'BRL',
+                    $owner->getUID(), $key);
+                $assert('post-SaaS ledger exists for ' . $gid, (int)$workspace['id'] > 0);
+                $session->setUser($admin);
+                return ['uuid' => $uuid, 'space' => (int)$workspace['id']];
+            };
+            $make($gidSuspended, 'post-saas-suspended-001');
+            $recovered = $make($gidRecovered, 'post-saas-recovered-001');
+            $make($gidDeleted, 'post-saas-deleted-001');
+
+            // 1. Suspended and left suspended.
+            $assert('instance admin suspends the first environment without deleting data',
+                ($environments->suspendGroup($gidSuspended)['state'] ?? null) === 'suspended');
+            // 2. Suspended, then explicitly recovered and reactivated by its delegate.
+            $assert('instance admin suspends the second environment',
+                ($environments->suspendGroup($gidRecovered)['state'] ?? null) === 'suspended');
+            $assert('audited recovery keeps the original environment identity',
+                ($environments->recoverGroup($gidRecovered, 'group_admin_restored')['id'] ?? null) === $recovered['uuid']);
+            $session->setUser($delegate);
+            $assert('qualified delegate reactivates the recovered environment',
+                ($environments->activate($recovered['uuid'])['state'] ?? null) === 'active');
+            $session->setUser($admin);
+            // 3. A pending invitation that is then forced past its expiry. Instance policy
+            // stays explicitly enabled so that 'postverify' proves expiry (not default-deny).
+            $revision = (int)$policies->getInstance($policyKey)['revision'];
+            $policies->writeInstance($policyKey, true, $revision);
+            $session->setUser($owner);
+            $invite = $invitations->create($recovered['space'], $recipient, 'viewer', time() + 3600, 0);
+            $assert('owner creates a pending invitation', ($invite['status'] ?? null) === 'invited');
+            $q = $db->getQueryBuilder();
+            $changed = $q->update('lf_saas_external_grants')
+                ->set('expires_at', $q->createNamedParameter(time() - 1, $int))
+                ->where($q->expr()->eq('id', $q->createNamedParameter((int)$invite['id'], $int)))
+                ->andWhere($q->expr()->eq('space_id', $q->createNamedParameter($recovered['space'], $int)))
+                ->andWhere($q->expr()->eq('recipient_uid', $q->createNamedParameter($recipient)))
+                ->andWhere($q->expr()->eq('status', $q->createNamedParameter('invited')))
+                ->executeStatement();
+            $assert('exactly one synthetic pending invitation expired before acceptance', $changed === 1);
+            // 4. Real Nextcloud group deletion (never recreated here).
+            $session->setUser($admin);
+            $assert('Nextcloud deletes the third synthetic group', $groups->get($gidDeleted)?->delete() === true);
+            $assert('group deletion suspends its environment',
+                $environmentOf($gidDeleted)['status'] === 'suspended');
+            $t->finish();
+        } else {
+        // ---- postverify ----
+        $suspended = $environmentOf($gidSuspended);
+        $recovered = $environmentOf($gidRecovered);
+        $deleted = $environmentOf($gidDeleted);
+        $spaces = ['suspended' => $spaceOf((int)$suspended['id']), 'recovered' => $spaceOf((int)$recovered['id']),
+            'deleted' => $spaceOf((int)$deleted['id'])];
+        $assert('every post-SaaS environment kept its financial ledger', !in_array(0, $spaces, true)
+            && count(array_unique($spaces)) === 3);
+        $assert('suspended environment stays suspended with the same binding',
+            $suspended['status'] === 'suspended' && $suspended['state'] === 'suspended');
+        $assert('recovered environment stays active with its original identity',
+            $recovered['status'] === 'active' && $recovered['state'] === 'active'
+            && preg_match('/^[0-9a-f-]{36}$/', (string)$recovered['public_id']) === 1);
+        $assert('group-deleted environment stays suspended', $deleted['status'] === 'suspended'
+            && $deleted['state'] === 'suspended' && $groups->get($gidDeleted) === null);
+        $q = $db->getQueryBuilder();
+        $q->select('id', 'owner_uid')->from('lf_spaces')
+            ->where($q->expr()->in('id', $q->createNamedParameter(array_values($spaces),
+                \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT_ARRAY)));
+        $owners = array_column($q->executeQuery()->fetchAllAssociative(), 'owner_uid', 'id');
+        $assert('financial ownership of every post-SaaS ledger is unchanged', count($owners) === 3
+            && array_unique(array_values($owners)) === [$owner->getUID()]);
+        $q = $db->getQueryBuilder();
+        $q->select($q->func()->count('*'))->from('lf_governance_delegates')
+            ->where($q->expr()->eq('group_gid', $q->createNamedParameter($gidDeleted)));
+        $assert('deleted group stays without administrative delegates', (int)$q->executeQuery()->fetchOne() === 0);
+
+        // Append-only audit history: attributable actors and ordered events.
+        $actions = static fn(array $rows): array => array_column($rows, 'action');
+        $auditSuspended = $auditOf((int)$suspended['id']);
+        $auditRecovered = $auditOf((int)$recovered['id']);
+        $auditDeleted = $auditOf((int)$deleted['id']);
+        $find = static function (array $rows, string $action): ?array {
+            foreach ($rows as $row) {
+                if ($row['action'] === $action) {
+                    return $row;
+                }
+            }
+            return null;
+        };
+        $assert('suspension is an attributable audit event',
+            ($find($auditSuspended, 'environment.suspended')['actor_uid'] ?? null) === $admin->getUID());
+        $recoveredEvent = $find($auditRecovered, 'environment.recovered');
+        $assert('recovery keeps its actor, typed reason and order after suspension',
+            ($recoveredEvent['actor_uid'] ?? null) === $admin->getUID()
+            && ($recoveredEvent['subject_type'] ?? null) === 'recovery_reason'
+            && ($recoveredEvent['subject_id'] ?? null) === 'group_admin_restored'
+            && (int)($find($auditRecovered, 'environment.suspended')['id'] ?? PHP_INT_MAX) < (int)$recoveredEvent['id']);
+        $assert('group deletion keeps its attributable audit event',
+            ($find($auditDeleted, 'environment.group_deleted')['actor_uid'] ?? null) === $admin->getUID());
+        $assert('audit history is not shared across environments',
+            $find($auditSuspended, 'environment.recovered') === null
+            && $find($auditSuspended, 'environment.group_deleted') === null
+            && $find($auditRecovered, 'environment.group_deleted') === null);
+
+        // Authorization boundaries after the second upgrade.
+        $session->setUser($delegate);
+        $assert('suspended environment still refuses activation',
+            $refused(static fn() => $environments->activate((string)$suspended['public_id']), ['environment_suspended']));
+        $assert('group-deleted environment still refuses its former delegate',
+            $refused(static fn() => $environments->activate((string)$deleted['public_id']),
+                ['environment_not_found', 'environment_suspended']));
+        $assert('group administrator gains no implicit ledger access',
+            $refused(static fn() => $access->requireFinancialCapability($spaces['recovered'], 'ledger.read'),
+                ['space_not_found']));
+        $session->setUser($owner);
+        $assert('financial owner still resumes the recovered ledger',
+            $access->requireFinancialCapability($spaces['recovered'], 'ledger.read') === 'owner');
+        foreach ($spaces as $label => $spaceId) {
+            $t->check('legacy owner has no access to the ' . $label . ' post-SaaS ledger', $a, 'GET',
+                '/spaces/' . $spaceId . '/journals', null, 404);
+            $t->check('legacy viewer has no access to the ' . $label . ' post-SaaS ledger', $b, 'GET',
+                '/spaces/' . $spaceId . '/journals', null, 404);
+        }
+        $t->check('legacy owner still has no inferred environment', $a, 'GET', '/saas/v1/environments', null, 200,
+            static fn(array $v): bool => ($v['environments'] ?? null) === []);
+
+        // The pending invitation expired before acceptance and never granted anything.
+        $q = $db->getQueryBuilder();
+        $q->select('*')->from('lf_saas_external_grants')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaces['recovered'], $int)));
+        $grants = $q->executeQuery()->fetchAllAssociative();
+        $assert('the expired invitation is still the only, never-accepted record', count($grants) === 1
+            && $grants[0]['status'] === 'invited' && $grants[0]['recipient_uid'] === $recipient
+            && $grants[0]['role'] === 'viewer' && $grants[0]['accepted_at'] === null
+            && (int)$grants[0]['expires_at'] <= time() && $grants[0]['created_by'] === $owner->getUID());
+        $q = $db->getQueryBuilder();
+        $q->select('actor_uid', 'action', 'new_status')->from('lf_saas_external_audit')
+            ->where($q->expr()->eq('grant_id', $q->createNamedParameter((int)$grants[0]['id'], $int)))
+            ->orderBy('id', 'ASC');
+        $grantAudit = $q->executeQuery()->fetchAllAssociative();
+        $assert('invitation audit keeps only the attributable creation event', count($grantAudit) === 1
+            && $grantAudit[0]['action'] === 'invited' && $grantAudit[0]['actor_uid'] === $owner->getUID());
+        $session->setUser($admin);
+        $policyBefore = $policies->getInstance($policyKey);
+        $assert('instance policy still explicitly allows external sharing',
+            ($policyBefore['effectiveValue'] ?? null) === true);
+        $assert('expired invitation is omitted from the recipient list',
+            $invitations->listForRecipient()['invitations'] === []);
+        $assert('expired invitation cannot be accepted after the upgrade',
+            $refused(static fn() => $invitations->accept($spaces['recovered'], (int)$grants[0]['id'],
+                (int)$grants[0]['revision']), ['invitation_expired']));
+        $q = $db->getQueryBuilder();
+        $q->select($q->func()->count('*'))->from('lf_members')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaces['recovered'], $int)))
+            ->andWhere($q->expr()->eq('uid', $q->createNamedParameter($recipient)));
+        $assert('refused acceptance granted no financial role', (int)$q->executeQuery()->fetchOne() === 0);
+        // Return the instance policy to its default-deny state.
+        $policies->clearInstance($policyKey, (int)$policyBefore['revision']);
+        $t->finish();
+        // The seed verifier has no direct database handle; the CI matrix job prints this line.
+        echo 'RESULT|upgrade-saas-seed-postverify|status=passed', PHP_EOL;
+        }
+    } finally {
+        // exit would skip this block, so the script exits only after the governance mode is restored.
+        $session->setUser($admin);
+        if (!$wasManaged) {
+            $governance->configure(false);
+        }
+    }
+    exit;
+}
 // Restore rehearsal helpers (LF_UPGRADE_SCENARIO=restore). They only read, replay
 // already-seeded idempotency keys, or revoke the synthetic viewer; 'verify' is unchanged.
 if (in_array($action, ['evidence', 'replay', 'revoke'], true)) {
