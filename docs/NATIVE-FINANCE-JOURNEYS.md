@@ -105,6 +105,14 @@ most 10 connections and 3 windows per connection per run, as the service actor w
 It only stages pending evidence; nothing is posted, matched or paid, and a paused,
 revoked or mismatched connection is skipped. A real provider app is still required.
 
+### Recurring invoice and bill drafts (#418)
+
+1. In Invoices, **Recurring invoices and bills** lists approved schedules with their occurrences; **New recurrence** opens a dialog (Nextcloud Vue) for the party, first issue date, count, interval, month-end rule, due days and lines.
+2. **Preview dates and amounts** shows a table of issue date, due date, tax and exact total per occurrence (month-end clamp and leap years included) and writes nothing.
+3. **Approve recurrence** stores exactly the reviewed preview; a changed preview is refused with an announced error and the user returns to the form.
+4. Generation by the background job creates drafts only, once per occurrence; revoked permission, party, currency or tax changes block the occurrence with a stated reason, and number conflicts block instead of duplicating.
+5. **Pause**, **Resume** and **Stop** (with a confirmation dialog) update the schedule; results and errors are announced through `role="status"` and `role="alert"` regions. Journals, obligations and balances stay unchanged (browser evidence: [recurring-commercial-documents.spec.mjs](../tests/e2e/recurring-commercial-documents.spec.mjs)).
+
 ## Scope and observed baseline
 
 The 2026-11-24 synthetic browser review exercised the current navigation

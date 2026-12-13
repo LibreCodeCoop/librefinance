@@ -19,7 +19,7 @@ use OCP\Migration\SimpleMigrationStep;
  * them. The unique claim key makes retries and concurrent releases safe: a
  * claim can be released and recorded at most once.
  */
-final class Version004300Date20261213043717 extends SimpleMigrationStep {
+final class Version004400Date20261213054028 extends SimpleMigrationStep {
     public function changeSchema(IOutput $output, Closure $schemaClosure, array $options): ?ISchemaWrapper {
         $schema = $schemaClosure();
         if ($schema->hasTable('lfb_match_releases')) {

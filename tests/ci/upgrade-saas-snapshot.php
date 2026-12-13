@@ -228,6 +228,28 @@ if (getenv('LF_UPGRADE_PHASE') === 'after') {
         $count = $qb->selectAlias($qb->func()->count('*'), 'count')->from($table)->executeQuery()->fetchOne();
         if ((int)$count !== 0) throw new RuntimeException('Upgrade invented recurrence data in ' . $table);
     }
+    // Approved recurring invoice/bill templates (#418) are additive: both tables exist, are empty
+    // (no schedule or draft is inferred from historical invoices), the occurrence identity is unique
+    // per template, and historical invoices keep their counts and statuses.
+    foreach (['lfi_rec_templates', 'lfi_rec_occurrences'] as $table) {
+        $qb = $db->getQueryBuilder();
+        $count = $qb->selectAlias($qb->func()->count('*'), 'count')->from($table)->executeQuery()->fetchOne();
+        if ((int)$count !== 0) throw new RuntimeException('Upgrade invented recurring commercial data in ' . $table);
+    }
+    $recPrefix = (string)\OC::$server->get(\OCP\IConfig::class)->getSystemValueString('dbtableprefix', 'oc_');
+    $recSchema = $db->createSchema();
+    $recUnique = [];
+    foreach ($recSchema->getTable($recPrefix . 'lfi_rec_occurrences')->getIndexes() as $index) {
+        if ($index->isUnique() && !$index->isPrimary()) $recUnique[] = $index->getColumns();
+    }
+    if (!in_array(['template_id', 'occurrence_index'], $recUnique, true)) {
+        throw new RuntimeException('Missing recurring occurrence identity unique key');
+    }
+    $qb = $db->getQueryBuilder();
+    $qb->select('id')->from('lfi_invoices')->where($qb->expr()->like('number', $qb->createNamedParameter('REC-%')));
+    if ($qb->setMaxResults(1)->executeQuery()->fetchOne() !== false) {
+        throw new RuntimeException('Upgrade generated a recurring draft');
+    }
     // Bank connections (#332) are additive: both tables exist and the upgrade never infers a
     // provider binding, credential reference or lifecycle event from historical bank rows.
     foreach (['lfb_connections', 'lfb_connection_events'] as $table) {
