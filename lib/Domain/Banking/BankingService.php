@@ -821,6 +821,19 @@ class BankingService {
 
     /** Cheap change detector for the rows the statement diagnostic reads. */
     private function statementReadFingerprint(int $spaceId, int $bankAccountId): string {
+        // The append-only release history is read FIRST: a release (and any rematch)
+        // that commits after this read but before the later aggregates changes
+        // the history count on the next fingerprint, so mixed reads force a retry.
+        // A release followed by a rematch can leave every other aggregate unchanged
+        // (the same journal reused), so the history is part of the fingerprint.
+        $r = $this->db->getQueryBuilder();
+        $r->selectAlias($r->createFunction('COUNT(*)'), 'n')
+            ->selectAlias($r->createFunction('MAX(r.id)'), 'last')
+            ->from('lfb_match_releases', 'r')
+            ->innerJoin('r', 'lfb_transactions', 't', 't.id = r.transaction_id AND t.space_id = r.space_id')
+            ->where($r->expr()->eq('r.space_id', $r->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($r->expr()->eq('t.bank_account_id', $r->createNamedParameter($bankAccountId, IQueryBuilder::PARAM_INT)));
+        $released = $r->executeQuery()->fetchAssociative();
         $b = $this->db->getQueryBuilder();
         $b->selectAlias($b->createFunction('COUNT(*)'), 'n')
             ->selectAlias($b->createFunction('SUM(id)'), 'ids')
@@ -836,16 +849,6 @@ class BankingService {
             ->where($p->expr()->eq('space_id', $p->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
             ->andWhere($p->expr()->eq('account_id', $p->createNamedParameter($bankAccountId, IQueryBuilder::PARAM_INT)));
         $post = $p->executeQuery()->fetchAssociative();
-        // A release followed by a rematch can leave every aggregate above unchanged
-        // (the same journal reused), so the append-only release history is part of the fingerprint.
-        $r = $this->db->getQueryBuilder();
-        $r->selectAlias($r->createFunction('COUNT(*)'), 'n')
-            ->selectAlias($r->createFunction('MAX(r.id)'), 'last')
-            ->from('lfb_match_releases', 'r')
-            ->innerJoin('r', 'lfb_transactions', 't', 't.id = r.transaction_id AND t.space_id = r.space_id')
-            ->where($r->expr()->eq('r.space_id', $r->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
-            ->andWhere($r->expr()->eq('t.bank_account_id', $r->createNamedParameter($bankAccountId, IQueryBuilder::PARAM_INT)));
-        $released = $r->executeQuery()->fetchAssociative();
         return implode('|', [(int)$bank['n'], (int)$bank['ids'], (int)$bank['mj'], (int)$post['n'], (int)$post['last'],
             (int)$released['n'], (int)$released['last']]);
     }

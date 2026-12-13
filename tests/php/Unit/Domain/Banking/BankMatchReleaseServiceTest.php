@@ -90,4 +90,16 @@ final class BankMatchReleaseServiceTest extends TestCase {
         $this->assertStringContainsString('MAX(r.id)', $source);
         $this->assertStringContainsString("(int)\$released['n']", $source);
     }
+
+    public function testReleaseHistoryIsReadBeforeTheMutableAggregates(): void {
+        $source = $this->source(BankingService::class, 'statementReadFingerprint');
+        $history = strpos($source, "'lfb_match_releases'");
+        $bank = strpos($source, "->from('lfb_transactions')");
+        $postings = strpos($source, "->from('lf_postings')");
+        $this->assertNotFalse($history);
+        $this->assertNotFalse($bank);
+        $this->assertNotFalse($postings);
+        $this->assertLessThan($bank, $history);
+        $this->assertLessThan($postings, $history);
+    }
 }
