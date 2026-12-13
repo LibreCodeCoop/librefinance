@@ -15,11 +15,8 @@ use OCP\DB\QueryBuilder\IQueryBuilder;
 // synthetic records below and typed here; it is never read back from the
 // destination. The database-agnostic query builder runs on SQLite, MariaDB and
 // PostgreSQL alike.
-// Standalone invocation owns a harness; inclusion from reports-ageing retains
-// its completed check count. Only finish after every assertion has executed.
-if (!isset($t) || !$t instanceof TestHarness) {
-    $t = new TestHarness();
-}
+// Standalone suite: require its own completion marker in the native matrix.
+$t = new TestHarness();
 $a = 'lfmaintestA';
 $b = 'lfmaintestB';
 $app = 'librefinance_reports';
