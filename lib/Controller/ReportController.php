@@ -17,6 +17,7 @@ use OCA\LibreFinance\Domain\Reports\CutoverReconciliationService;
 use OCA\LibreFinance\Domain\Reports\MigrationControlTotalsService;
 use OCA\LibreFinance\Domain\Reports\LedgerControlService;
 use OCA\LibreFinance\Domain\Reports\MemberEquityReportService;
+use OCA\LibreFinance\Domain\Reports\AuditInconsistenciesService;
 use OCA\LibreFinance\ResponseDefinitions;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http;
@@ -33,6 +34,7 @@ use OCP\IRequest;
  * @psalm-import-type LibreFinanceLedgerPage from ResponseDefinitions
  * @psalm-import-type LibreFinanceLedgerJournal from ResponseDefinitions
  * @psalm-import-type LibreFinanceLedgerControls from ResponseDefinitions
+ * @psalm-import-type LibreFinanceAuditInconsistencies from ResponseDefinitions
  * @psalm-import-type LibreFinanceAgeingSummary from ResponseDefinitions
  * @psalm-import-type LibreFinanceAgeingDetail from ResponseDefinitions
  * @psalm-import-type LibreFinanceMigrationControlTotals from ResponseDefinitions
@@ -48,7 +50,8 @@ final class ReportController extends Controller {
         private GeneralLedgerService $generalLedger, private AgeingReportService $ageing,
         private MigrationControlTotalsService $controlTotals,
         private LedgerControlService $ledgerControls, private MemberEquityReportService $memberEquity,
-        private FinancialSummaryService $summaries, private CutoverReconciliationService $cutover) {
+        private FinancialSummaryService $summaries, private CutoverReconciliationService $cutover,
+        private AuditInconsistenciesService $auditInconsistencies) {
         parent::__construct($appName, $request);
     }
 
@@ -124,6 +127,36 @@ final class ReportController extends Controller {
     public function ledgerControls(int $spaceId, string $effectiveOn, string $cutoff = '',
         string $continuation = ''): JSONResponse {
         return $this->respond(fn() => $this->ledgerControls->controls($spaceId, $effectiveOn, $cutoff, $continuation));
+    }
+
+    /**
+     * Audit authoritative records for inconsistencies (read-only)
+     *
+     * Checks categories, documents, settlements, fiscal periods and bank lines
+     * against authoritative records. Tax postings, statement balances, member
+     * capital and the annual reserve are reported as unsupported because the
+     * repository defines no source or policy for them. A check whose evidence is
+     * truncated, overflowing or not readable by the caller is unverified, never
+     * clean. Findings on entities the caller cannot read are omitted. Nothing is
+     * written or repaired.
+     *
+     * @param int $spaceId Workspace identifier
+     * @param string $snapshot Fingerprint of a previous result, empty for none
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceAuditInconsistencies, array{}>|JSONResponse<Http::STATUS_BAD_REQUEST, list<empty>, array{}>|JSONResponse<Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>|JSONResponse<Http::STATUS_TOO_MANY_REQUESTS, LibreFinanceError, array{'Retry-After': string}>
+     *
+     * 200: Checks, findings with evidence and permission-checked drill-down references
+     * 400: Non-string snapshot parameter rejected by the request dispatcher
+     * 403: Capability reports.read denied or module disabled
+     * 404: Workspace or module not found
+     * 409: The authoritative records changed since the snapshot was taken
+     * 422: Invalid snapshot fingerprint
+     * 429: Ledger report budget exhausted, retry after the Retry-After seconds
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/audit-inconsistencies')]
+    public function auditInconsistencies(int $spaceId, string $snapshot = ''): JSONResponse {
+        return $this->respond(fn() => $this->auditInconsistencies->report($spaceId, $snapshot));
     }
 
     /**
@@ -326,6 +359,7 @@ final class ReportController extends Controller {
      *
      * @param int $spaceId Workspace identifier
      * @param string $cutoff Comparator cutoff as UTC midnight (YYYY-MM-DDT00:00:00Z); the day is inclusive
+     * @param bool $includeBankClosing Also return the independent ledger bank_closing_balance control; the default false keeps receivable and payable only. The control is omitted when the ledger has no posted bank postings up to the cutoff, and when the evidence is unverified (an unverified_control diagnostic carries the reason); absence is never zero
      * @return JSONResponse<Http::STATUS_OK, LibreFinanceMigrationControlTotals, array{}>|JSONResponse<Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>|JSONResponse<Http::STATUS_TOO_MANY_REQUESTS, LibreFinanceError, array{'Retry-After': string}>
      *
      * 200: Exact control totals and bounded unverified diagnostics
@@ -337,8 +371,8 @@ final class ReportController extends Controller {
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/migration-control-totals')]
-    public function migrationControlTotals(int $spaceId, string $cutoff): JSONResponse {
-        return $this->respond(fn() => $this->controlTotals->controls($spaceId, $cutoff));
+    public function migrationControlTotals(int $spaceId, string $cutoff, bool $includeBankClosing = false): JSONResponse {
+        return $this->respond(fn() => $this->controlTotals->controls($spaceId, $cutoff, $includeBankClosing));
     }
 
     /**

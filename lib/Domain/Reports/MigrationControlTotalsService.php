@@ -37,7 +37,8 @@ class MigrationControlTotalsService {
     private const MAX_DIAGNOSTICS = 100;
     private const MAX_IDS = 20;
 
-    public function __construct(private FinanceApi $finance, private AgeingReportService $ageing) {}
+    public function __construct(private FinanceApi $finance, private AgeingReportService $ageing,
+        private LedgerQueryBudget $budget) {}
 
     /**
      * @return array{cutoff:string,scopes:list<array{workspaceId:string,currency:string,scale:int,
@@ -46,7 +47,7 @@ class MigrationControlTotalsService {
      *     reason:string,count:int,obligationIds:list<int>}>,
      *     diagnosticsTruncated:bool}
      */
-    public function controls(int $spaceId, string $cutoff): array {
+    public function controls(int $spaceId, string $cutoff, bool $includeBankClosing = false): array {
         $this->finance->requireMigrationControlRead($spaceId);
         // The comparator cutoff is a UTC timestamp, but obligation and
         // settlement evidence is day-granular: only an exact UTC midnight is
@@ -60,7 +61,21 @@ class MigrationControlTotalsService {
             // and rejects impossible calendar days (invalid_date).
             $scans[$control] = $this->ageing->controlScan($spaceId, $m[1], $direction, self::MAX_IDS);
         }
-        return self::shape((string)$spaceId, $cutoff, $scans);
+        // Independent ledger-backed expected bank closing balance (posted bank-account
+        // postings up to the inclusive cutoff day); never read from statements. Opt-in
+        // (default off, so internal cutover reconciliation keeps its four controls), additive to the receivable/payable controls, and absent when the ledger
+        // holds no posted bank postings; mixed or unknown evidence is a diagnostic.
+        // The full-ledger aggregate takes its own report-budget slot after the ageing scans
+        // released theirs; the slot is released on success and on failure.
+        $bank = $includeBankClosing
+            ? $this->budget->run($spaceId, fn(): array => $this->finance->bankClosingBalance($spaceId, $m[1]))
+            : null;
+        if ($bank !== null && ($bank['postings'] ?? 1) === 0) {
+            // No posted bank postings up to the cutoff: nothing independent to verify, so the
+            // control is absent (existing receivable/payable-only results stay unchanged).
+            $bank = null;
+        }
+        return self::shape((string)$spaceId, $cutoff, $scans, $bank);
     }
 
     /**
@@ -70,10 +85,15 @@ class MigrationControlTotalsService {
      *
      * @param array<string,array<string,array{outstanding:string,verified:int,verifiedCancelled?:int,
      *     unverified:array<string,int>,unverifiedIds:list<int>}>> $scans Keyed by control name.
+     * @param array{currency:string,precision?:?int,minor:?string,reason:?string}|null $bank Ledger-backed
+     *     expected bank closing balance in the functional currency; a null minor is unverified, never zero.
      * @return array<string,mixed>
      */
-    public static function shape(string $workspaceId, string $cutoff, array $scans): array {
+    public static function shape(string $workspaceId, string $cutoff, array $scans, ?array $bank = null): array {
         $currencies = [];
+        if ($bank !== null) {
+            $currencies[$bank['currency']] = true;
+        }
         foreach ($scans as $scan) {
             foreach (array_keys($scan) as $currency) {
                 $currencies[(string)$currency] = true;
@@ -107,6 +127,19 @@ class MigrationControlTotalsService {
                 }
                 if ($unverified === []) {
                     $controls[] = ['name' => $control, 'minor' => $entry['outstanding'] ?? '0'];
+                }
+            }
+            if ($bank !== null && $bank['currency'] === $currency) {
+                if ($scale === null) {
+                    $diagnostics[] = ['code' => 'unverified_control', 'control' => 'bank_closing_balance',
+                        'currency' => $currency, 'scale' => null, 'reason' => 'unsupported_currency_scale',
+                        'count' => 0, 'obligationIds' => []];
+                } elseif ($bank['minor'] === null) {
+                    $diagnostics[] = ['code' => 'unverified_control', 'control' => 'bank_closing_balance',
+                        'currency' => $currency, 'scale' => $scale, 'reason' => (string)($bank['reason'] ?? 'unavailable'),
+                        'count' => 0, 'obligationIds' => []];
+                } else {
+                    $controls[] = ['name' => 'bank_closing_balance', 'minor' => $bank['minor']];
                 }
             }
             if ($scale !== null) {

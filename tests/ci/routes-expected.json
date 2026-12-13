@@ -591,6 +591,11 @@
       "route": "librefinance.report.ledgercontrols"
     },
     {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/audit-inconsistencies",
+      "request": "GET",
+      "route": "librefinance.report.auditinconsistencies"
+    },
+    {
       "path": "/apps/librefinance/api/spaces/{spaceId}/cash-flow",
       "request": "GET",
       "route": "librefinance.report.cashflow"
@@ -759,6 +764,16 @@
       "path": "/apps/librefinance/api/spaces/{spaceId}/neutral-import/apply",
       "request": "POST",
       "route": "librefinance.import.neutralapply"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/neutral-import/effects-plan",
+      "request": "POST",
+      "route": "librefinance.import.effectsplan"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/neutral-import/effects-apply",
+      "request": "POST",
+      "route": "librefinance.import.effectsapply"
     },
     {
       "path": "/apps/librefinance/api/spaces/{spaceId}/movement-preview",
