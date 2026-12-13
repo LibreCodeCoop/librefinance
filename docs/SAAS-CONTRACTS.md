@@ -180,7 +180,12 @@ inactive one, and the logo are preserved; the ambiguous book stays
 `pending_review`; and the post-upgrade SaaS tables stay empty, so no ownership
 is inferred and nothing is split or reassigned. A post-SaaS historical upgrade
 would need a concrete supported source revision and a later migration; none is
-identified or allocated.
+identified or allocated. The post-SaaS phase of `tests/ci/upgrade-import.sh`
+(`postseed`, byte-equal `post_saas:` snapshot, `postverify` with the
+`RESULT|upgrade-saas-seed-postverify|status=passed` marker) runs a second
+`occ upgrade` on the same source: a restart/idempotency rehearsal, not a version
+upgrade. Because no post-SaaS migration exists, a chained post-SaaS version
+upgrade remains an open gap.
 
 Multi-workspace evidence reviewers should read (not repeated elsewhere):
 `saas-access.php` "A grants B operator in A2 while B remains viewer in A1",
@@ -369,8 +374,12 @@ Post-SaaS qualification (issue #420, authored; not an execution record):
   only `LF_UPGRADE_POST_SAAS=yes` skips that three-table check.
 - Invitation expiry before acceptance: `saas-access.php` ("expired pending invitation cannot be
   accepted", recipient-list omission, owner revocation still allowed, no role granted).
-- Provisioning concurrency (`saas-lifecycle.php`), suspension/recovery (`saas-lifecycle.php`) and
-  group deletion (`saas-group-delete.php`) are not duplicated.
+- Provisioning concurrency (`saas-lifecycle.php`: parallel activation leaves one active
+  environment, one `environment.activated` audit entry and no implicit environment-spaces row,
+  since those rows exist only after workspace creation), suspension/recovery
+  (`saas-lifecycle.php`) and group deletion (`saas-group-delete.php`) are not duplicated.
+- Chained post-SaaS version upgrade: open gap (no post-SaaS migration exists). No manual
+  accessibility approval was performed or is claimed.
 
 | Revision (SHA) | Engine | PASS | FAIL |
 | --- | --- | --- | --- |

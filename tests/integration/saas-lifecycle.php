@@ -204,6 +204,34 @@ try {
         && $parallel[0]['code'] === 200 && $parallel[1]['code'] === 200
         && ($parallel[0]['body']['environment']['id'] ?? null) === $id
         && ($parallel[1]['body']['environment']['id'] ?? null) === $id);
+    $pdb = \OC::$server->get(\OCP\IDBConnection::class);
+    $countRows = static function (string $table) use ($pdb, $id): int {
+        $cq = $pdb->getQueryBuilder();
+        $cq->select($cq->func()->count('*', 'c'))
+            ->from($table, 't')
+            ->innerJoin('t', 'lf_environments', 'e', 'e.id = t.environment_id')
+            ->where($cq->expr()->eq('e.public_id', $cq->createNamedParameter($id)));
+        if ($table === 'lf_environment_audit') {
+            $cq->andWhere($cq->expr()->eq('t.action', $cq->createNamedParameter('environment.activated')));
+        }
+        return (int)$cq->executeQuery()->fetchOne();
+    };
+    // Environment status lives on lf_environments.status; the group lifecycle
+    // state lives on lf_environment_groups.state. Both must be active.
+    $eq = $pdb->getQueryBuilder();
+    $eq->select($eq->func()->count('*', 'c'))->from('lf_environments', 'e')
+        ->innerJoin('e', 'lf_environment_groups', 'g', 'g.environment_id = e.id')
+        ->where($eq->expr()->eq('e.public_id', $eq->createNamedParameter($id)))
+        ->andWhere($eq->expr()->eq('e.status', $eq->createNamedParameter('active')))
+        ->andWhere($eq->expr()->eq('g.state', $eq->createNamedParameter('active')));
+    $activeEnvironments = (int)$eq->executeQuery()->fetchOne();
+    // Activation only moves group state and environment status and writes one
+    // audit row; lf_environment_spaces rows exist only after workspace creation
+    // (SaasWorkspaceService), so parallel activation must create none.
+    syntheticCheck('parallel provisioning leaves exactly one active environment, one environment.activated audit entry and no implicit environment-spaces row',
+        $activeEnvironments === 1
+        && $countRows('lf_environment_audit') === 1
+        && $countRows('lf_environment_spaces') === 0);
 
     $t->check('delegated administrator can discover own active environment', $b,
         'GET', '/saas/v1/environments', null, 200,
