@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
+import { createHash } from 'node:crypto'
 import { test, expect } from '@playwright/test'
-import { login, makeSpace } from './helpers.mjs'
+import { login, makeSpace, goToView } from './helpers.mjs'
 
 test('reconciliation suggestions find unloaded journals, ignore stale results and require manual confirmation', async ({ page }) => {
   test.setTimeout(120_000)
@@ -217,6 +218,210 @@ test('batch review confirms unique pairs and reports row-level outcomes without 
   expect(after.transactions.find(row => row.id === rowOne.id)).toMatchObject({ status: 'matched', matched_journal_id: one.id })
   expect(after.transactions.find(row => row.id === rowTwo.id)).toMatchObject({ status: 'matched', matched_journal_id: rival.id })
   expect(two.id).not.toBe(rival.id)
+  expect(await request('GET', '/journals', 200)).toEqual(journalsBefore)
+  expect(await request('GET', '/accounts', 200)).toEqual(accountsBefore)
+})
+
+// Synthetic neutral interchange bundle (never real data) with the financial-effect layouts
+// of librefinance.neutral.layouts.v1: one bank account, movements and a reconciliation.
+function effectsBundle(tag, { journalId = null } = {}) {
+  const workspace = 'neutral-' + tag
+  const date = '2026-11-20'
+  const brl = (minor) => [{ role: 'amount', minor: String(minor), currency: 'BRL', scale: 2 }]
+  const ref = (resource, id, role) => ({ workspaceId: workspace, resource, id, role, type: 'reference' })
+  const record = (id, kind, fields, money, references) => ({
+    id, version: 'v1', kind, state: 'active', createdAt: null, updatedAt: null,
+    money, references, artifacts: [], fields,
+  })
+  const chunk = (id, resource, records) => {
+    const text = JSON.stringify({ format: 'librefinance.interchange.chunk.v1', id, workspaceId: workspace, resource, records })
+    return {
+      text,
+      descriptor: {
+        id, workspaceId: workspace, resource, count: records.length,
+        bytes: Buffer.byteLength(text), sha256: createHash('sha256').update(text).digest('hex'),
+      },
+    }
+  }
+  const code = 'SB' + tag
+  const account = chunk('c-accounts', 'accounts', [record('acct-1', 'master_data', {
+    layout: 'librefinance.neutral.account.v1', code, name: 'Synthetic bank ' + tag, account_kind: 'bank',
+    enabled: true, balance_as_of: date,
+  }, [
+    { role: 'opening_balance', minor: '0', currency: 'BRL', scale: 2 },
+    { role: 'current_balance', minor: '0', currency: 'BRL', scale: 2 },
+  ], [])])
+  const movement = (id, direction, minor, description) => record(id, 'bank_evidence', {
+    layout: 'librefinance.neutral.movement.v1', origin_id: id, date, direction,
+    ...(description === null ? {} : { description }),
+  }, brl(minor), [ref('accounts', 'acct-1', 'account')])
+  const resources = [{ resource: 'accounts', status: 'complete', count: 1 }]
+  const chunks = [account]
+  let movements = null
+  let reconciliations = null
+  if (journalId !== null) {
+    movements = chunk('c-movements', 'movements', [
+      movement('mv-in', 'in', 3210, 'Synthetic qualified inflow'),
+      movement('mv-out', 'out', 1500, 'Synthetic qualified outflow'),
+      // No description: the layout leaves it unqualified, so it must stay unresolved.
+      movement('mv-bad', 'in', 777, null),
+    ])
+    reconciliations = chunk('c-reconciliations', 'reconciliations', [record('rec-in', 'bank_evidence', {
+      layout: 'librefinance.neutral.reconciliation.v1', origin_id: 'rec-in', date,
+      posted_journal_id: journalId, evidence: 'Synthetic statement evidence ' + tag,
+    }, brl(3210), [ref('movements', 'mv-in', 'movement')])])
+    resources.push({ resource: 'movements', status: 'complete', count: 3 },
+      { resource: 'reconciliations', status: 'complete', count: 1 })
+    chunks.push(movements, reconciliations)
+  }
+  const manifest = JSON.stringify({
+    format: 'librefinance.interchange.v1',
+    source: { system: 'generic', instanceId: 'inst-' + tag, version: '1' },
+    snapshotId: 'snap-' + (journalId === null ? 'a-' : 'b-') + tag, cutoff: '2026-11-30T00:00:00Z',
+    workspaces: [{ id: workspace, resources }],
+    chunks: chunks.map(c => c.descriptor), artifacts: [],
+  })
+  const texts = {}
+  for (const c of chunks) texts[c.descriptor.id] = c.text
+  return { workspace, code, json: JSON.stringify({ manifest, chunks: texts }) }
+}
+
+test('native historical effects: read-only plan, one movement reconciled to an existing journal, stale and unresolved never applied, replay creates nothing', async ({ page }) => {
+  test.setTimeout(300_000)
+  await login(page)
+  await makeSpace(page, 'organization')
+  const id = new URL(page.url()).searchParams.get('spaceId')
+  const api = '/index.php/apps/librefinance/api/spaces/' + id
+  const headers = { requesttoken: await page.evaluate(() => OC.requestToken) }
+  async function request(method, path, status, data) {
+    const response = await page.request.fetch(api + path, {
+      method, headers, ...(data === undefined ? {} : { data }),
+    })
+    expect(response.status(), method + ' ' + path).toBe(status)
+    return response.json()
+  }
+  const tag = Date.now().toString(36).toUpperCase()
+  const accountsBundle = effectsBundle(tag)
+  const workspace = accountsBundle.workspace
+  const neutral = page.locator('[data-testid="lf-neutral-import"]')
+  const review = neutral.locator('[data-testid="lf-neutral-review-result"]')
+  const confirmLabel = neutral.getByText('Confirmo o espaço de origem, o destino', { exact: false })
+
+  // Stage 1: bind the synthetic instance and import only the bank account through the UI.
+  await goToView(page, 'Migração de dados')
+  const binding = page.locator('[data-testid="lf-source-binding"]')
+  await binding.getByRole('textbox').fill(accountsBundle.json)
+  await binding.locator('[data-testid="lf-binding-inspect"]').click()
+  await binding.locator('[data-testid="lf-binding-company"]').selectOption(workspace)
+  await binding.getByText('Verifiquei que todo mapeamento existente', { exact: false }).click()
+  await binding.locator('[data-testid="lf-binding-confirm"]').click()
+  await expect(binding.locator('[data-testid="lf-binding-result"]')).toBeVisible()
+  await neutral.getByRole('textbox').fill(accountsBundle.json)
+  await neutral.locator('[data-testid="lf-neutral-inspect"]').click()
+  await neutral.locator('[data-testid="lf-neutral-workspace"]').selectOption(workspace)
+  await neutral.locator('[data-testid="lf-neutral-review"]').click()
+  await expect(review).toBeVisible()
+  await confirmLabel.click()
+  await neutral.locator('[data-testid="lf-neutral-apply"]').click()
+  await expect(neutral.locator('[data-testid="lf-neutral-done"]')).toBeVisible()
+
+  const chart = (await request('GET', '/accounts', 200)).accounts
+  const bank = chart.find(a => a.code === accountsBundle.code)
+  const income = chart.find(a => a.code === '4000')
+  expect(bank, 'imported synthetic bank account').toBeTruthy()
+  expect(income, 'income account').toBeTruthy()
+  // The existing journal the historical reconciliation points at: exactly 32.10 into the bank.
+  const journal = await request('POST', '/journals', 201, {
+    debitId: bank.id, creditId: income.id, amountMinor: 3210, memo: 'Synthetic existing journal',
+    date: '2026-11-20', externalKey: 'effects-' + tag,
+  })
+  const journalsBefore = await request('GET', '/journals', 200)
+  const accountsBefore = await request('GET', '/accounts', 200)
+  const statementBefore = await request('GET', '/transactions', 200)
+
+  // Stage 2: the effects bundle, reviewed against the already mapped account.
+  const effects = effectsBundle(tag, { journalId: journal.id })
+  await page.reload()
+  await goToView(page, 'Migração de dados')
+  await neutral.getByRole('textbox').fill(effects.json)
+  await neutral.locator('[data-testid="lf-neutral-inspect"]').click()
+  await neutral.locator('[data-testid="lf-neutral-workspace"]').selectOption(workspace)
+  await neutral.locator('[data-testid="lf-neutral-review"]').click()
+  await expect(review).toBeVisible()
+  const plan = neutral.locator('[data-testid="lf-effects-plan-result"]')
+  const unresolved = plan.locator('[data-testid="lf-effects-unresolved"]')
+  const applyEffects = neutral.locator('[data-testid="lf-effects-apply"]')
+  const confirmEffects = plan.getByText('Confirmo estes efeitos financeiros', { exact: false })
+  async function loadPlan() {
+    const planned = page.waitForResponse(r => r.url().endsWith('/neutral-import/effects-plan'))
+    await neutral.locator('[data-testid="lf-effects-plan"]').click()
+    expect((await planned).status()).toBe(200)
+    await expect(plan).toBeVisible()
+  }
+  await loadPlan()
+  // The plan is read-only and lists the unqualified movement as unresolved.
+  await expect(unresolved).toContainText('mv-bad')
+  await expect(unresolved).not.toContainText('mv-in')
+  await expect(applyEffects).toBeDisabled()
+  expect(await request('GET', '/transactions', 200)).toEqual(statementBefore)
+  expect(await request('GET', '/journals', 200)).toEqual(journalsBefore)
+  expect(await request('GET', '/accounts', 200)).toEqual(accountsBefore)
+
+  // A stale plan binding is refused by the real server and applies nothing.
+  await confirmEffects.click()
+  await expect(plan.getByRole('checkbox')).toBeChecked()
+  await expect(applyEffects).toBeEnabled()
+  const stale = async route => {
+    const body = route.request().postDataJSON()
+    await route.continue({ postData: JSON.stringify({ ...body, effectsHash: '0'.repeat(64) }) })
+  }
+  await page.route('**/neutral-import/effects-apply', stale)
+  try {
+    const refused = page.waitForResponse(r => r.url().endsWith('/neutral-import/effects-apply'))
+    await applyEffects.click()
+    expect((await refused).status()).toBe(409)
+  } finally {
+    await page.unroute('**/neutral-import/effects-apply', stale)
+  }
+  await expect(neutral.getByRole('alert')).toBeVisible()
+  await expect(neutral.locator('[data-testid="lf-effects-done"]')).toHaveCount(0)
+  await expect(applyEffects).toBeDisabled()
+  expect(await request('GET', '/transactions', 200)).toEqual(statementBefore)
+  expect(await request('GET', '/journals', 200)).toEqual(journalsBefore)
+  expect(await request('GET', '/accounts', 200)).toEqual(accountsBefore)
+
+  // Confirmed apply with the genuine plan: two qualified movements, one reconciliation.
+  await confirmEffects.click()
+  await expect(plan.getByRole('checkbox')).toBeChecked()
+  const applied = page.waitForResponse(r => r.url().endsWith('/neutral-import/effects-apply'))
+  await applyEffects.click()
+  expect((await applied).status()).toBe(200)
+  await expect(neutral.locator('[data-testid="lf-effects-done"]')).toBeVisible()
+  const statementAfter = await request('GET', '/transactions', 200)
+  expect(statementAfter.transactions).toHaveLength(statementBefore.transactions.length + 2)
+  const created = statementAfter.transactions.filter(row =>
+    !statementBefore.transactions.some(old => old.id === row.id))
+  const inflow = created.find(row => Number(row.amount_minor) === 3210)
+  const outflow = created.find(row => Number(row.amount_minor) === -1500)
+  expect(inflow, 'qualified inflow').toMatchObject({
+    bank_account_id: bank.id, status: 'matched', matched_journal_id: journal.id,
+  })
+  expect(outflow, 'qualified outflow').toMatchObject({ bank_account_id: bank.id, status: 'pending' })
+  expect(created.some(row => Math.abs(Number(row.amount_minor)) === 777)).toBe(false)
+  // Matching an existing journal posts nothing: ledger and balances are unchanged.
+  expect(await request('GET', '/journals', 200)).toEqual(journalsBefore)
+  expect(await request('GET', '/accounts', 200)).toEqual(accountsBefore)
+
+  // Replay: planning and applying the same bundle again repeats no effect.
+  await loadPlan()
+  await expect(unresolved).toContainText('mv-bad')
+  await confirmEffects.click()
+  await expect(plan.getByRole('checkbox')).toBeChecked()
+  const replayed = page.waitForResponse(r => r.url().endsWith('/neutral-import/effects-apply'))
+  await applyEffects.click()
+  expect((await replayed).status()).toBe(200)
+  await expect(neutral.locator('[data-testid="lf-effects-done"]')).toBeVisible()
+  expect(await request('GET', '/transactions', 200)).toEqual(statementAfter)
   expect(await request('GET', '/journals', 200)).toEqual(journalsBefore)
   expect(await request('GET', '/accounts', 200)).toEqual(accountsBefore)
 })
