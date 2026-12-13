@@ -207,6 +207,26 @@ Pending evidence staged by a run that failed before `complete` is kept. Revoked,
 paused, disabled or expired connections are rejected before any write and their
 records are preserved.
 
+Reconnect, identity and overlap: the `lfm:` identity of a staged entry is derived
+from provider id, bank account id and provider entry id, never from the
+connection id. The checkpoint, by contrast, is per connection. Revoking a
+connection and creating a new one for the same account therefore starts with an
+empty checkpoint (the revoked connection's checkpoint stays readable and
+untouched), re-reads the initial window, and deduplicates against earlier
+synchronizations and pending rows already stored under the same identifier:
+identical entries are skipped (same transaction ids, no new `lfb_transactions`,
+audit, journal or balance change); the same window replayed is idempotent. An
+entry whose amount, date or description differs from the stored evidence is a
+conflict (`bank_import_conflict` from the ingestion, surfaced by the run as
+`sync_evidence_conflict`) that rejects the whole batch and leaves the new
+checkpoint unadvanced. CSV/OFX statement rows and provider rows share the
+`lfb_transactions.external_id` space and its database identifier equality: a
+statement row whose id is the provider's `lfm:` identifier is the same evidence
+(replay when identical, `bank_import_conflict` when it differs), in either order.
+Otherwise the provider derivation (`bank_provider`, provider, account, entry id)
+never collides with the movement-import identity of
+`MovementImportService::externalId`.
+
 Operational limits: one window per call; one run per connection at a time
 (`sync_lease_held`); 100 entries per batch, 1000 entries and 31 days per window; a failure in any
 batch records only the safe code, keeps the pending evidence already staged and does not advance the

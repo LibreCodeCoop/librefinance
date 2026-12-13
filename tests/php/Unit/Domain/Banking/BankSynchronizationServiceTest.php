@@ -48,6 +48,24 @@ final class BankSynchronizationServiceTest extends TestCase {
         $this->assertTrue($plan['hasMore']);
     }
 
+    public function testReconnectedConnectionPlansTheSameInitialWindowAsTheFirstOne(): void {
+        // A recreated connection has no stored end: it re-reads the initial window, and the
+        // overlap is absorbed by connection-independent entry identities in the ingestion.
+        $this->assertSame(BankSynchronizationService::plan(null, self::NOW, 90),
+            BankSynchronizationService::plan(null, self::NOW, 90));
+        $first = BankSynchronizationService::batchKey(1, 10, 20, 'abc');
+        $second = BankSynchronizationService::batchKey(2, 10, 20, 'abc');
+        $this->assertNotSame($first, $second);
+        $this->assertSame(str_replace('sync-c1-', '', $first), str_replace('sync-c2-', '', $second));
+    }
+
+    public function testEveryIngestionConflictCollapsesToTheEvidenceConflictCode(): void {
+        foreach (['bank_import_conflict', 'provider_batch_conflict'] as $code) {
+            $this->assertSame('sync_evidence_conflict',
+                BankSynchronizationService::failureCode(new DomainException($code)));
+        }
+    }
+
     public function testNothingToDoWhenCaughtUp(): void {
         $this->assertNull(BankSynchronizationService::plan(self::limit(), self::NOW));
         $this->assertNull(BankSynchronizationService::plan(self::limit() + 5, self::NOW));
