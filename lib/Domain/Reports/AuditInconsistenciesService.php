@@ -631,7 +631,7 @@ final class AuditInconsistenciesService {
                 $out[] = self::finding('settlements', 'obligation_over_settled', 'error', 'obligation', $id,
                     $amounts, [], $scale);
             } elseif (!$over && !$histBad && !isset(($facts['_unavailable'] ?? [])['settlements'])
-                && !isset(($facts['_unavailable'] ?? [])['invoiceLinks'])
+                && (!$invoiceReadable || !isset(($facts['_unavailable'] ?? [])['invoiceLinks']))
                 && (!$invoiceReadable || !isset(($facts['_unavailable'] ?? [])['billOrigins']))) {
                 $gap = $paid - $total;
                 if ($invoiceReadable && isset($historical[$id])) {
@@ -648,7 +648,8 @@ final class AuditInconsistenciesService {
                 // No historical origin: the invoice-derived baseline is the only allowance, and
                 // hidden invoice amounts must neither create nor suppress an obligation finding.
                 $baseline = 0;
-                $hiddenLink = !$invoiceReadable && ($linkedInvoices[$id] ?? []) !== [];
+                // Invoice links are hidden state when invoices are unreadable: ignore them for every obligation.
+                $hiddenLink = !$invoiceReadable;
                 $baselineUnknown = false;
                 if ($invoiceReadable) {
                     // Truncated invoices only matter when this obligation has linked invoices to look up.

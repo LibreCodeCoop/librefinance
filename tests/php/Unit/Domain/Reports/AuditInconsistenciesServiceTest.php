@@ -587,6 +587,24 @@ final class AuditInconsistenciesServiceTest extends TestCase {
         self::assertSame(self::codes($a, 'settlements'), self::codes($b, 'settlements'));
     }
 
+    public function testHiddenInvoiceLinkPresenceIsIndistinguishableForLinkedAndUnlinkedObligations(): void {
+        $facts = static fn(bool $linked): array => [
+            'invoices' => $linked ? [self::invoice(5, 500, 1000)] : [],
+            'invoiceLinks' => $linked ? [['invoice_id' => 5, 'obligation_id' => 5]] : [],
+            'obligations' => [['id' => 5, 'amount_minor' => 1000, 'paid_minor' => 500]],
+            'settlements' => [['id' => 1, 'obligation_id' => 5, 'amount_minor' => 200, 'journal_id' => 9,
+                'operation_key' => 'obligation:5:journal:9']],
+            'claims' => [['journal_id' => 9, 'module_id' => 'librefinance_obligations', 'reference' => 'obligation:5']],
+        ];
+        $hidden = array_merge(self::READ_ALL, ['invoice' => false]);
+        $a = self::build($facts(true), $hidden);
+        $b = self::build($facts(false), $hidden);
+        self::assertSame(self::codes($a, 'settlements'), self::codes($b, 'settlements'));
+        self::assertNotContains('obligation_paid_without_settlements', self::codes($b, 'settlements'));
+        self::assertSame($a['summary'], $b['summary']);
+        self::assertSame($a['fingerprint'], $b['fingerprint']);
+    }
+
     public function testTruncatedAllocationsNeverInflateTheObligationBaseline(): void {
         $facts = [
             'invoices' => [self::invoice(1, 200, 1000)],
@@ -920,8 +938,10 @@ final class AuditInconsistenciesServiceTest extends TestCase {
         $linked0 = self::build($facts($link, 0), $hidden);
         self::assertSame([], $paidCodes($linked300));
         self::assertSame($linked0['findings'], $linked300['findings']);
-        // Controls: a standalone obligation and a readable invoice both keep the warning.
-        self::assertContains('obligation_paid_without_settlements', $paidCodes(self::build($facts([], 300), $hidden)));
+        // A standalone obligation is indistinguishable from a linked one when invoices are unreadable.
+        self::assertSame([], $paidCodes(self::build($facts([], 300), $hidden)));
+        self::assertSame($linked300['findings'], self::build($facts([], 300), $hidden)['findings']);
+        // Control: a readable invoice keeps the warning.
         self::assertContains('obligation_paid_without_settlements', $paidCodes(self::build($facts([], 300))));
     }
 
