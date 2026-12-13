@@ -368,6 +368,55 @@ encerrar, o script confere o próprio bloco de evidência (marcadores BEGIN/END,
 valores independentes não vazios, sem linha `UNSUPPORTED`) e reprova se
 estiver incompleto.
 
+Fase encadeada pós-SaaS (issue #420): depois das asserções legadas do cenário
+`saas` (que permanecem inalteradas), `tests/ci/upgrade-import.sh` executa, na
+mesma instância descartável e a partir da revisão de esquema SaaS que o
+primeiro upgrade acabou de instalar (o ponto de partida histórico continua
+sendo o caminho `LF_UPGRADE_CORE_SOURCE`), a sequência: (1) `postseed` em
+`tests/ci/upgrade-saas-seed.php` cria, pelos serviços existentes e com contas
+sintéticas dedicadas (`lfpostsaasP`, `lfpostsaasQ`), um ambiente suspenso, um
+suspenso e recuperado (motivo tipado `group_admin_restored`), um com grupo
+Nextcloud realmente excluído e um convite pendente cujo prazo é vencido antes
+da aceitação; (2) um snapshot `post`; (3) segundo `--force-recreate` e
+`occ upgrade` com o mesmo laço de tentativas; (4) novo snapshot, que deve ser
+idêntico byte a byte; (5) `postverify`, que confirma estados, histórico de
+auditoria e fronteiras de autorização (proprietário e leitor legados sem acesso,
+delegado sem acesso financeiro implícito, convite expirado recusado e fora da
+lista do destinatário, nenhuma função concedida). Concorrência de provisionamento,
+suspensão/recuperação e exclusão de grupo não foram duplicadas: seguem em
+`saas-lifecycle.php` e `saas-group-delete.php`.
+
+Guarda escopada: `tests/ci/upgrade-saas-snapshot.php` mantém a verificação de
+tabelas vazias (`lf_environment_spaces`, `lf_saas_company_workspaces`,
+`lf_environments`) na execução somente-legada, que continua provando que
+nenhuma propriedade é inferida. Somente `LF_UPGRADE_POST_SAAS=yes` a dispensa e,
+nesse caso, o snapshot emite também linhas `post_saas:<tabela>|...` ordenadas
+por id (ambientes, grupos, espaços, delegados, convites/concessões, auditoria e
+políticas). Como o ensaio de restauração encadeado compara a instância já com
+esses dados, o script passa o mesmo sinalizador ao snapshot da cópia restaurada.
+
+Caso de regressão de expiração: `tests/integration/saas-access.php` cobre agora
+um convite pendente (`invited`) que expira antes da aceitação: a aceitação é
+recusada (409 `invitation_expired`), o convite some da lista do destinatário, o
+proprietário ainda pode revogá-lo e nenhum papel é concedido. O caso anterior
+(concessão aceita expirada) permanece inalterado.
+
+Matriz de execução (revisão × motor × PASS/FAIL contados). Nenhuma execução
+desta fase foi realizada por esta alteração; as linhas abaixo só devem ser
+preenchidas pelo coordenador com execuções reais do CI:
+
+| Revisão (SHA) | Motor | PASS | FAIL |
+| --- | --- | --- | --- |
+| não executado | SQLite | não executado | não executado |
+| não executado | MariaDB | não executado | não executado |
+| não executado | PostgreSQL | não executado | não executado |
+
+Lacunas remanescentes, declaradas: nenhuma execução real nos três motores foi
+registrada para a fase encadeada nem para o novo caso de expiração; a
+aprovação manual de acessibilidade não foi realizada e não é alegada; o
+ensaio de restauração só cobre o estado pós-SaaS se o segundo upgrade e a
+verificação forem concluídos antes dele; dados de produção não são usados.
+
 Escopo dos registros de mapeamento de importação: no seed `saas` eles aparecem
 apenas como correspondências de extrato; não há outro mapeamento de importação
 no ensaio.

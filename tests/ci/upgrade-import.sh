@@ -237,6 +237,64 @@ if [ "$saas_flow" = yes ]; then
   printf '%s\n' "$verify_out" | grep -Fxq 'PASS: administrator sees review requirement, not inferred SaaS ownership'
   test "$after" = "$(snapshot_saas after)"
   echo 'ALL CHECKS PASSED: SaaS legacy upgrade, exact rows, classification and unchanged permissions'
+
+  # ---- chained post-SaaS phase ----
+  # Starts from the SaaS schema revision the first upgrade just installed (no older pinned revision
+  # is needed; the historical start is the LF_UPGRADE_CORE_SOURCE path above). The legacy assertions
+  # above are unchanged: this phase only adds synthetic suspended, recovered, group-deleted and
+  # pending-expired-invitation environments owned by dedicated synthetic accounts, upgrades a second
+  # time and requires the dumped SaaS rows to be byte-equal. LF_UPGRADE_POST_SAAS skips only the
+  # snapshot's three-table emptiness guard; the legacy-only snapshots above never set it.
+  post_saas=no
+  post_snapshot() {
+    compose exec -T -e LF_SYNTHETIC_SAAS_UPGRADE=yes -e LF_UPGRADE_POST_SAAS=yes -e LF_UPGRADE_PHASE=after \
+      nextcloud php /tmp/upgrade-import-snapshot.php
+  }
+  post_action() { # postseed|postverify: sets post_out, requires every check to pass
+    # Runs as www-data: this action writes through the app services (SQLite files must stay owned by it).
+    if ! post_out="$(compose exec -T --user www-data -e LF_SYNTHETIC_SAAS_UPGRADE=yes -e LF_UPGRADE_ACTION="$1" \
+      -e LF_TEST_USER_PASS="$LF_TEST_USER_PASS" -e LF_TEST_ADMIN_PASSWORD="$LF_TEST_ADMIN_PASSWORD" \
+      -e LF_BASE_URL="http://127.0.0.1/index.php/apps/librefinance/api" nextcloud php /tmp/upgrade-import-seed.php 2>&1)"; then
+      printf '%s\n' "$post_out" >&2
+      exit 1
+    fi
+    printf '%s\n' "$post_out"
+    printf '%s\n' "$post_out" | grep -Eq '^ALL CHECKS PASSED: [1-9][0-9]*$'
+  }
+  compose exec -T -e OC_PASS="$LF_TEST_USER_PASS" --user www-data nextcloud php occ user:add --password-from-env lfpostsaasP
+  compose exec -T -e OC_PASS="$LF_TEST_USER_PASS" --user www-data nextcloud php occ user:add --password-from-env lfpostsaasQ
+  post_action postseed
+  post_before="$(post_snapshot)"
+  test "$(printf '%s\n' "$post_before" | grep -c '^post_saas:lf_environments|')" -eq 3
+  test "$(printf '%s\n' "$post_before" | grep -c '^post_saas:lf_environment_groups|')" -eq 3
+  test "$(printf '%s\n' "$post_before" | grep -c '^post_saas:lf_environment_spaces|')" -eq 3
+  test "$(printf '%s\n' "$post_before" | grep -c '^post_saas:lf_saas_external_grants|')" -eq 1
+  test "$(printf '%s\n' "$post_before" | grep -c '^post_saas:lf_saas_external_audit|')" -eq 1
+  printf '%s\n' "$post_before" | grep -q '^post_saas:lf_environment_audit|'
+  compose up -d --no-deps --force-recreate nextcloud
+  upgraded=no
+  for attempt in 1 2 3 4 5 6; do
+    compose exec -T --user www-data nextcloud php occ maintenance:mode --off || true
+    compose exec -T --user www-data nextcloud php occ config:system:set maintenance --value=false --type=boolean || true
+    if compose exec -T --user www-data nextcloud php occ upgrade; then upgraded=yes; break; fi
+    echo "post-SaaS occ upgrade attempt $attempt did not complete; retrying after the container settles" >&2
+    sleep 10
+  done
+  test "$upgraded" = yes
+  compose exec -T --user www-data nextcloud php occ maintenance:mode --off || true
+  post_after="$(post_snapshot)"
+  if [ "$post_before" != "$post_after" ]; then
+    echo 'FAIL: post-SaaS environments, invitations, grants or audit rows changed across the second upgrade' >&2
+    diff -u <(printf '%s\n' "$post_before") <(printf '%s\n' "$post_after") || true
+    exit 1
+  fi
+  echo 'PASS: byte-equal post-SaaS rows across the chained second upgrade'
+  post_action postverify
+  printf '%s\n' "$post_out" | grep -Fxq 'RESULT|upgrade-saas-seed-postverify|status=passed'
+  echo 'ALL CHECKS PASSED: chained post-SaaS upgrade, suspension, recovery, group deletion and invitation expiry'
+  # The restore rehearsal compares the (now post-SaaS) instance with its restored copy.
+  post_saas=yes
+  after="$(post_snapshot)"
   if [ "$restore_rehearsal" != yes ]; then exit; fi
 
   # ---- LF_UPGRADE_SCENARIO=restore: disposable backup and separate-instance restore rehearsal ----
@@ -266,7 +324,7 @@ if [ "$saas_flow" = yes ]; then
     printf '%s\n' "$seed_out" | grep -Eq '^ALL CHECKS PASSED: [1-9][0-9]*$'
   }
   snapshot_on() { # runner
-    "$1" exec -T -e LF_SYNTHETIC_SAAS_UPGRADE=yes -e LF_UPGRADE_PHASE=after nextcloud php /tmp/upgrade-import-snapshot.php
+    "$1" exec -T -e LF_SYNTHETIC_SAAS_UPGRADE=yes -e LF_UPGRADE_POST_SAAS="$post_saas" -e LF_UPGRADE_PHASE=after nextcloud php /tmp/upgrade-import-snapshot.php
   }
   # Independent constants: cents, invoice, tax, obligation, logo digest and journal counts.
   assert_evidence() {
