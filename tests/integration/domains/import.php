@@ -4209,6 +4209,7 @@ $t->checkModule('the rollback accounts are applied first', $a, $app, 'POST', $nf
 $nfBadPlan = $t->checkModule('the failing bundle plans one reconciliation', $a, $app, 'POST',
     $nfBase . '/neutral-import/effects-plan', $nfBadBind, 200,
     static fn(array $v): bool => count($v['effects']['reconciliations']) === 1
+        && count($v['effects']['transfers']) === 1
         && count($v['effects']['movements']) === 1);
 $nfJournalsBefore = $t->check('journals before the failing run', $a, 'GET', $nfBase . '/journals', null, 200);
 $t->checkModule('the run fails late on the missing posted journal and is refused', $a, $app, 'POST',
@@ -4236,6 +4237,31 @@ $t->checkModule('a second retry repeats nothing', $a, $app, 'POST', $nfBase . '/
     static fn(array $v): bool => $v['result']['movements']['created'] === 0
         && $v['result']['movements']['skipped'] === 1 && $v['result']['transfers']['created'] === 0
         && $v['result']['transfers']['skipped'] === 1);
+// Duplicate-effect guard on the INBOUND leg (#401): tl-out/tl-in are applied. A later snapshot that
+// pairs the already-applied inbound leg tl-in with a NEW outbound leg tl-out2 is valid in its own
+// snapshot, yet would create a second pending transfer for the same inbound leg. It stays unresolved
+// (transfer_leg_conflict) and creates nothing; the original pair still replays as skipped.
+$nfReuse = $nfBundle(['accounts' => $nfGood['accounts'], 'transfer_legs' => [
+    $nfLeg('tl-out2', 'cash', 'tl-in', 'out'), $nfLeg('tl-in', 'bank2', 'tl-out2', 'in')]]);
+$nfReuseReview = $t->checkModule('the inbound-leg reuse snapshot reviews', $a, $app, 'POST',
+    $nfBase . '/neutral-import/review', $nfReuse['req'], 200, static fn(array $v): bool => $v['writes'] === false);
+$nfReuseBind = $nfReuse['req'] + ['mappingHash' => $nfReuseReview['mappingHash']];
+$nfReusePlan = $t->checkModule('the inbound-leg reuse snapshot plans one new transfer', $a, $app, 'POST',
+    $nfBase . '/neutral-import/effects-plan', $nfReuseBind, 200,
+    static fn(array $v): bool => count($v['effects']['transfers']) === 1
+        && $v['effects']['transfers'][0]['sourceId'] === 'tl-out2');
+$t->checkModule('reusing an applied inbound leg for another outbound leg stays unresolved', $a, $app, 'POST',
+    $nfBase . '/neutral-import/effects-apply', $nfReuseBind + ['effectsHash' => $nfReusePlan['effectsHash'],
+        'confirmed' => true], 200,
+    static fn(array $v): bool => $v['result']['transfers']['created'] === 0
+        && count($v['result']['transfers']['unresolved']) === 1
+        && $v['result']['transfers']['unresolved'][0]['sourceId'] === 'tl-out2'
+        && $v['result']['transfers']['unresolved'][0]['reason'] === 'transfer_leg_conflict');
+$t->checkModule('the original pair still replays as skipped after the refused reuse', $a, $app, 'POST',
+    $nfBase . '/neutral-import/effects-apply', $nfGoodBind + ['effectsHash' => $nfGoodPlan['effectsHash'],
+        'confirmed' => true], 200,
+    static fn(array $v): bool => $v['result']['transfers']['created'] === 0
+        && $v['result']['transfers']['skipped'] === 1 && $v['result']['transfers']['unresolved'] === []);
 if ($t->check('journals after the failed run and its retries', $a, 'GET', $nfBase . '/journals', null, 200)
     !== $nfJournalsBefore) {
     throw new \RuntimeException('The failed run or its retries posted journal entries.');
@@ -4581,6 +4607,60 @@ if ($nsCount('lfb_transactions', ['space_id' => $nsSpaceId, 'matched_journal_id'
     ['status' => 'matched']) !== 1
     || $nsCount('lfb_transactions', ['space_id' => $nsSpaceId, 'matched_journal_id' => (int)$nsJournalB['id']]) !== 0) {
     throw new \RuntimeException('The refused conflicting match changed the original match.');
+}
+// A second pending movement with the same account and amount cannot claim the already-claimed
+// journal: a conflict (409 journal_already_claimed), not an invalid input, and nothing is kept.
+$nsDup = $nsBundle($nsBase1 + [
+    'movements' => [$neRec('mv3', 'bank_evidence', 'librefinance.neutral.movement.v1', ['origin_id' => 'mv3',
+        'date' => '2026-01-12', 'direction' => 'out', 'description' => 'Synthetic twin payment'],
+        [$neBrl('amount', '7000')], [$nsRef('accounts', 'cash', 'account')])],
+    'reconciliations' => [$neRec('r3', 'bank_evidence', 'librefinance.neutral.reconciliation.v1',
+        ['origin_id' => 'r3', 'date' => '2026-01-12', 'posted_journal_id' => $nsJournalId,
+            'evidence' => 'Synthetic twin statement line'], [$neBrl('amount', '7000')],
+        [$nsRef('movements', 'mv3', 'movement')])],
+]);
+$nsDupReview = $t->checkModule('the twin-movement variant reviews', $a, $app, 'POST',
+    $nsBase . '/neutral-import/review', $nsDup['req'], 200, static fn(array $v): bool => $v['writes'] === false);
+$nsDupBind = $nsDup['req'] + ['mappingHash' => $nsDupReview['mappingHash']];
+$nsDupPlan = $t->checkModule('the twin-movement variant plans its reconciliation', $a, $app, 'POST',
+    $nsBase . '/neutral-import/effects-plan', $nsDupBind, 200,
+    static fn(array $v): bool => count($v['effects']['reconciliations']) === 1);
+$t->checkModule('matching a second movement to a claimed journal is a conflict', $a, $app, 'POST',
+    $nsBase . '/neutral-import/effects-apply', $nsDupBind + ['effectsHash' => $nsDupPlan['effectsHash'],
+        'confirmed' => true], 409,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'journal_already_claimed');
+if ($nsCount('lfb_transactions', ['space_id' => $nsSpaceId, 'matched_journal_id' => $nsJournalId]) !== 1) {
+    throw new \RuntimeException('The refused claimed-journal match changed the original match.');
+}
+// A confirmed movement withheld in this run (USD against the BRL bank account) must not let its
+// reconciliation match the OLDER mv1 row of the same source ID. Without the guard, matching that
+// older (already matched) row to the unmatched journal B would be a 409 conflict; with it the
+// reconciliation is unresolved (movement_unresolved) and nothing is matched to journal B.
+$nsStale = $nsBundle($nsBase1 + [
+    'movements' => [$neRec('mv1', 'bank_evidence', 'librefinance.neutral.movement.v1', ['origin_id' => 'mv1',
+        'date' => '2026-01-12', 'direction' => 'out', 'description' => 'Synthetic payment'],
+        [$nsBrl3('amount', '8000')], [$nsRef('accounts', 'cash', 'account')])],
+    'reconciliations' => [$neRec('r1', 'bank_evidence', 'librefinance.neutral.reconciliation.v1',
+        ['origin_id' => 'r1', 'date' => '2026-01-12', 'posted_journal_id' => (int)$nsJournalB['id'],
+            'evidence' => 'Synthetic statement line'], [$nsBrl3('amount', '8000')],
+        [$nsRef('movements', 'mv1', 'movement')])],
+]);
+$nsStaleReview = $t->checkModule('the withheld-movement variant reviews', $a, $app, 'POST',
+    $nsBase . '/neutral-import/review', $nsStale['req'], 200, static fn(array $v): bool => $v['writes'] === false);
+$nsStaleBind = $nsStale['req'] + ['mappingHash' => $nsStaleReview['mappingHash']];
+$nsStalePlan = $t->checkModule('the withheld-movement variant plans its reconciliation', $a, $app, 'POST',
+    $nsBase . '/neutral-import/effects-plan', $nsStaleBind, 200,
+    static fn(array $v): bool => count($v['effects']['reconciliations']) === 1);
+$t->checkModule('a reconciliation of a withheld movement is unresolved, never matched to an older row', $a, $app,
+    'POST', $nsBase . '/neutral-import/effects-apply', $nsStaleBind + ['effectsHash' => $nsStalePlan['effectsHash'],
+        'confirmed' => true], 200,
+    static fn(array $v): bool => count($v['result']['movements']['unresolved']) === 1
+        && $v['result']['movements']['unresolved'][0]['reason'] === 'currency_mismatch'
+        && $v['result']['reconciliations']['applied'] === 0
+        && count($v['result']['reconciliations']['unresolved']) === 1
+        && $v['result']['reconciliations']['unresolved'][0]['reason'] === 'movement_unresolved');
+if ($nsCount('lfb_transactions', ['space_id' => $nsSpaceId, 'matched_journal_id' => (int)$nsJournalB['id']]) !== 0) {
+    throw new \RuntimeException('A withheld movement was matched to a journal through an older row.');
 }
 $t->checkModule('the replay against the original journal still succeeds', $a, $app, 'POST',
     $nsBase . '/neutral-import/effects-apply', $nsApply, 200,

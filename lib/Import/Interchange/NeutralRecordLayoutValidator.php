@@ -85,7 +85,7 @@ final class NeutralRecordLayoutValidator {
             }
             if ($local[$key]['reasons'] === []) $local[$key]['values']['lineCount'] = count($mine);
         }
-        $this->crossEffects($entries, $local, $incompleteScopes);
+        $this->crossEffects($entries, $local, $incompleteScopes, $resources);
         $items = [];
         $qualified = 0;
         foreach ($entries as $key => $e) {
@@ -259,7 +259,8 @@ final class NeutralRecordLayoutValidator {
      * @param array<string,array<string,mixed>> $entries
      * @param array<string,array<string,mixed>> $local
      */
-    private function crossEffects(array $entries, array &$local, array $incompleteScopes = []): void {
+    private function crossEffects(array $entries, array &$local, array $incompleteScopes = [],
+        array $resources = []): void {
         $ok = static fn(string $k): bool => isset($local[$k]) && $local[$k]['layout'] !== null
             && $local[$k]['reasons'] === [];
         $target = function (string $k, string $role) use ($entries): ?string {
@@ -301,7 +302,13 @@ final class NeutralRecordLayoutValidator {
         }
         // A posted journal backs one payment and one reconciliation only.
         $journals = [];
-        foreach ($by('payments') as $k) $journals[$entries[$k]['workspaceId'] . '/' . $local[$k]['values']['posted_journal_id']][] = $k;
+        // A source-only payment carries no destination journal: it is resolved or posted only
+        // after confirmed apply, so only explicit destination journals can collide here.
+        foreach ($by('payments') as $k) {
+            if (($local[$k]['values']['posted_journal_id'] ?? null) !== null) {
+                $journals[$entries[$k]['workspaceId'] . '/' . $local[$k]['values']['posted_journal_id']][] = $k;
+            }
+        }
         foreach ($journals as $keys) {
             if (count($keys) > 1) foreach ($keys as $k) $reject[$k][] = 'duplicate_posted_journal';
         }
@@ -341,11 +348,19 @@ final class NeutralRecordLayoutValidator {
                 continue;
             }
             $eligible[$k] = [$p, $d];
-            $docSum[$d] = ($docSum[$d] ?? 0) + (int)$amount['minor'];
+        }
+        // A payment backs one settlement: every settlement sharing a payment is rejected and
+        // never counts against its document, so it cannot withhold a valid peer.
+        foreach ($eligible as $k => [$p, $d]) {
+            if (count($perPayment[$p]) > 1) continue;
+            $docSum[$d] = ($docSum[$d] ?? 0) + (int)$money($k, 'amount')['minor'];
         }
         foreach ($eligible as $k => [$p, $d]) {
             $total = $money($d, 'total');
-            if (count($perPayment[$p]) > 1) $reject[$k][] = 'payment_multiple_settlements';
+            if (count($perPayment[$p]) > 1) {
+                $reject[$k][] = 'payment_multiple_settlements';
+                continue;
+            }
             $paid = $money($d, 'paid');
             if ($docSum[$d] > (int)$total['minor'] - (int)($paid['minor'] ?? '0')) $reject[$k][] = 'document_overapplied';
         }
@@ -355,7 +370,9 @@ final class NeutralRecordLayoutValidator {
         $recs = $by('reconciliations');
         foreach ($recs as $k) {
             $perMovement[(string)$target($k, 'movement')][] = $k;
-            $perJournal[$entries[$k]['workspaceId'] . '/' . $local[$k]['values']['posted_journal_id']][] = $k;
+            if (($local[$k]['values']['posted_journal_id'] ?? null) !== null) {
+                $perJournal[$entries[$k]['workspaceId'] . '/' . $local[$k]['values']['posted_journal_id']][] = $k;
+            }
         }
         foreach ($recs as $k) {
             $mv = $target($k, 'movement');
@@ -365,13 +382,14 @@ final class NeutralRecordLayoutValidator {
             }
             if (!$same($money($k, 'amount'), $money($mv, 'amount'))) $reject[$k][] = 'reconciliation_amount_conflict';
             if (count($perMovement[$mv]) > 1) $reject[$k][] = 'duplicate_reconciliation';
-            if (count($perJournal[$entries[$k]['workspaceId'] . '/' . $local[$k]['values']['posted_journal_id']]) > 1) {
+            if (($local[$k]['values']['posted_journal_id'] ?? null) !== null
+                && count($perJournal[$entries[$k]['workspaceId'] . '/' . $local[$k]['values']['posted_journal_id']]) > 1) {
                 $reject[$k][] = 'duplicate_posted_journal';
             }
             $p = $target($k, 'payment');
             if ($p !== null) {
                 if (!isset($entries[$p]) || !isset($paymentSet[$p])
-                    || $local[$p]['values']['posted_journal_id'] !== $local[$k]['values']['posted_journal_id']
+                    || ($local[$p]['values']['posted_journal_id'] ?? null) !== ($local[$k]['values']['posted_journal_id'] ?? null)
                     || $target($p, 'account') !== $target($mv, 'account')) {
                     $reject[$k][] = 'payment_journal_conflict';
                 }
@@ -389,6 +407,15 @@ final class NeutralRecordLayoutValidator {
         foreach ($incompleteScopes as $scope => $_) {
             [$w, $r] = explode('/', (string)$scope, 2);
             if (in_array($r, ['settlements', 'payments', 'reconciliations'], true)) $partial[$w] = true;
+        }
+        // A collection the source declares truncated (or otherwise not complete/empty) is
+        // incomplete even when every declared chunk was delivered.
+        foreach ($resources as $scope => $status) {
+            [$w, $r] = explode('/', (string)$scope, 2);
+            if (in_array($r, ['settlements', 'payments', 'reconciliations'], true)
+                && !in_array($status, self::KNOWN, true)) {
+                $partial[$w] = true;
+            }
         }
         if ($partial !== []) {
             foreach (['settlements', 'payments', 'reconciliations'] as $resource) {

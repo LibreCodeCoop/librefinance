@@ -438,6 +438,83 @@ final class TransferImportService {
         }
     }
 
+    /**
+     * Outbound source IDs whose confirmed inbound leg is already bound to a DIFFERENT outbound
+     * leg. The native staging checks only the outbound identity, so the inbound identity is
+     * bound separately (record kind transfer_in) to stop one inbound leg creating a second
+     * pending transfer. An exact replay (same outbound leg) is not a conflict.
+     *
+     * @param array{system:string,companyId:string} $source
+     * @param array<string,string> $legs outbound sourceId => inbound sourceId
+     * @return list<string>
+     */
+    public function conflictingInboundLegs(int $spaceId, array $source, array $legs): array {
+        $this->requireModules($spaceId);
+        $bound = $this->boundInbound($spaceId, $source, array_values($legs));
+        $conflicts = [];
+        foreach ($legs as $out => $in) {
+            if (isset($bound[$in]) && !hash_equals($bound[$in], hash('sha256', (string)$out))) {
+                $conflicts[] = (string)$out;
+            }
+        }
+        return $conflicts;
+    }
+
+    /**
+     * Binds the inbound leg identity of applied transfers to their outbound leg and target
+     * transfer; idempotent, and never rebinds an inbound leg to another outbound leg.
+     *
+     * @param array{system:string,companyId:string} $source
+     * @param array<string,string> $legs outbound sourceId => inbound sourceId
+     * @param array<string,int> $targets outbound sourceId => pending transfer target id
+     */
+    public function bindInboundLegs(int $spaceId, array $source, array $legs, array $targets): void {
+        $this->requireModules($spaceId);
+        $bound = $this->boundInbound($spaceId, $source, array_values($legs));
+        foreach ($legs as $out => $in) {
+            $target = $targets[(string)$out] ?? null;
+            if ($target === null) {
+                continue;
+            }
+            $hash = hash('sha256', (string)$out);
+            if (isset($bound[$in])) {
+                if (!hash_equals($bound[$in], $hash)) {
+                    throw new DomainException('import_conflict');
+                }
+                continue;
+            }
+            $this->insert('lfm_records', [
+                'space_id' => $spaceId, 'source_system' => $source['system'],
+                'source_company_id' => $source['companyId'], 'record_kind' => 'transfer_in',
+                'source_record_id' => $in, 'target_id' => $target, 'payload_hash' => $hash,
+                'created_by' => $this->actor(), 'created_at' => time(),
+            ]);
+        }
+    }
+
+    /**
+     * @param array{system:string,companyId:string} $source
+     * @param list<string> $inboundIds
+     * @return array<string,string> inbound sourceId => payload hash of its bound outbound leg
+     */
+    private function boundInbound(int $spaceId, array $source, array $inboundIds): array {
+        $out = [];
+        foreach (array_chunk(array_values(array_unique($inboundIds)), 500) as $chunk) {
+            $q = $this->db->getQueryBuilder();
+            $q->select('source_record_id', 'payload_hash')->from('lfm_records')
+                ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('source_system', $q->createNamedParameter($source['system'])))
+                ->andWhere($q->expr()->eq('source_company_id', $q->createNamedParameter($source['companyId'])))
+                ->andWhere($q->expr()->eq('record_kind', $q->createNamedParameter('transfer_in')))
+                ->andWhere($q->expr()->in('source_record_id',
+                    $q->createNamedParameter($chunk, IQueryBuilder::PARAM_STR_ARRAY)));
+            foreach ($q->executeQuery()->fetchAllAssociative() as $row) {
+                $out[(string)$row['source_record_id']] = (string)$row['payload_hash'];
+            }
+        }
+        return $out;
+    }
+
     private static function identifier(mixed $value, int $max): bool {
         return is_string($value) && $value !== '' && strlen($value) <= $max
             && preg_match('/^[A-Za-z0-9_.:-]+$/D', $value) === 1;

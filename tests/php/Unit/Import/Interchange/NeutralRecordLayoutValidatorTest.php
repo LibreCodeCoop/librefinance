@@ -449,11 +449,54 @@ final class NeutralRecordLayoutValidatorTest extends TestCase {
         }
         $result = (new BundleValidator())->inspect($manifest, $chunks, [], null, null, self::OPTION);
         self::assertSame('incomplete', $result['status']);
-        foreach ($result['records']['items'] as $item) {
-            if ($item['resource'] === 'settlements') {
-                self::assertFalse($item['qualified'], $item['key']);
-                self::assertContains('collection_incomplete', $item['reasons']);
+        $delivered = self::item($result, 'A/settlements/s2');
+        self::assertFalse($delivered['qualified']);
+        self::assertContains('collection_incomplete', $delivered['reasons']);
+    }
+
+    public function testDeclaredTruncatedSettlementCollectionDefersEvenWhenEveryChunkIsDelivered(): void {
+        $r = self::resources();
+        $r['A'] = array_merge($r['A'], self::withConflictingPeer());
+        [$manifest, $chunks] = self::bundle($r, 1);
+        $decoded = json_decode($manifest, true);
+        foreach ($decoded['workspaces'] as &$w) {
+            foreach ($w['resources'] as &$res) {
+                if ($w['id'] === 'A' && $res['resource'] === 'settlements') {
+                    $res['status'] = 'truncated';
+                    $res['count'] = null;
+                }
             }
+            unset($res);
+        }
+        unset($w);
+        $result = (new BundleValidator())->inspect(self::wire($decoded), $chunks, [], null, null, self::OPTION);
+        $item = self::item($result, 'A/settlements/s2');
+        self::assertFalse($item['qualified']);
+        self::assertContains('collection_incomplete', $item['reasons']);
+        // Positive control: the same records in a complete collection are not deferred.
+        $control = self::item(self::goEffects(self::effectResources()), 'A/settlements/s1');
+        self::assertTrue($control['qualified'], json_encode($control['reasons']));
+    }
+
+    public function testSettlementsSharingAPaymentNeverWithholdAValidPeerOfTheSameBill(): void {
+        // bill-1 has 7000 outstanding: s1 pays 7000 through p1; s2 and s3 pay 1 each through p2.
+        $e = self::effectResources();
+        $e['payments'][] = self::rec('p2', 'settlement', 'librefinance.neutral.payment.v1',
+            ['origin_id' => 'p2', 'date' => '2024-04-02', 'counteraccount' => 'AP-1', 'posted_journal_id' => 6],
+            [self::m('amount', '1')], [self::ref('A', 'accounts', 'acc-1', 'account')]);
+        foreach (['s2', 's3'] as $id) {
+            $e['settlements'][] = self::rec($id, 'settlement', 'librefinance.neutral.settlement.v1',
+                ['origin_id' => $id, 'date' => '2024-04-02'], [self::m('amount', '1')],
+                [self::ref('A', 'bills', 'bill-1', 'document'), self::ref('A', 'payments', 'p2', 'payment')]);
+        }
+        $result = self::goEffects($e);
+        $valid = self::item($result, 'A/settlements/s1');
+        self::assertTrue($valid['qualified'], json_encode($valid['reasons']));
+        foreach (['s2', 's3'] as $id) {
+            $bad = self::item($result, 'A/settlements/' . $id);
+            self::assertFalse($bad['qualified']);
+            self::assertContains('payment_multiple_settlements', $bad['reasons']);
+            self::assertNotContains('document_overapplied', $bad['reasons']);
         }
     }
 
@@ -471,6 +514,29 @@ final class NeutralRecordLayoutValidatorTest extends TestCase {
         $e['payments'][0]['fields'] = (object)$fields;
         self::assertContains('field_invalid:posted_journal_id',
             self::item(self::goEffects($e), 'A/payments/p1')['reasons']);
+    }
+
+    public function testSourceOnlyPaymentAndReconciliationQualifyWithoutADestinationJournal(): void {
+        $e = self::effectResources();
+        $p = (array)$e['payments'][0]['fields'];
+        unset($p['posted_journal_id']);
+        $e['payments'][0]['fields'] = (object)$p;
+        $r = (array)$e['reconciliations'][0]['fields'];
+        unset($r['posted_journal_id']);
+        $e['reconciliations'][0]['fields'] = (object)$r;
+        $result = self::goEffects($e);
+        foreach (['payments/p1', 'settlements/s1', 'reconciliations/r1'] as $key) {
+            $item = self::item($result, 'A/' . $key);
+            self::assertTrue($item['qualified'], $key . ' ' . json_encode($item['reasons']));
+        }
+        self::assertArrayNotHasKey('posted_journal_id', self::item($result, 'A/payments/p1')['values']);
+        // Contradictory evidence: an explicit journal on one side only is never reconciled silently.
+        $e = self::effectResources();
+        $p = (array)$e['payments'][0]['fields'];
+        unset($p['posted_journal_id']);
+        $e['payments'][0]['fields'] = (object)$p;
+        self::assertContains('payment_journal_conflict',
+            self::item(self::goEffects($e), 'A/reconciliations/r1')['reasons']);
     }
 
     public function testOrphanedAndConflictingTransferLegsAreUnresolved(): void {

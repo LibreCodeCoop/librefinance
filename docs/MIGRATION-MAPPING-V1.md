@@ -678,6 +678,16 @@ required in canonical form (upper-case; the bill `status` lower-case).
 | settlements | `librefinance.neutral.settlement.v1` | `InvoiceService::allocate` | `origin_id`, `date`; money `amount`; one `document` (bill) and one `payment` reference. The amount equals the payment, one settlement per payment (one claim per journal) and the sum per document never exceeds `total - paid` |
 | reconciliations | `librefinance.neutral.reconciliation.v1` | `BankingService::match` | `origin_id`, `date`, `posted_journal_id`, `evidence`; money `amount`; one `movement` reference and an optional `payment` reference that must carry the same journal and account; one reconciliation per movement and per journal |
 
+`posted_journal_id` is optional (the explicit destination-journal path is unchanged). A source-only
+payment omits it: after the authorized, hash-bound confirmation the destination journal is posted
+through `LedgerService::postJournal` (`FinanceApi::postImportedPaymentJournal`) from the verified
+bank-account mapping and the explicit, existing and active `counteraccount` code, under a key bound
+to the source payment identity, so a replay returns the same journal. A missing or unusable
+counteraccount leaves the settlement unresolved (`counteraccount_unresolved`). A source-only
+reconciliation uses only the journal of its referenced, applied payment; otherwise it stays
+unresolved (`journal_unresolved`). Settlements target bills (payables) only: receivable
+(sales-invoice) settlement needs a sales-invoice staging layout that is not part of this change.
+
 Financial effects are planned with `NeutralBundleImportService::effectsPlan` (read-only; returns
 the effects hash bound to manifest, workspace, mapping hash and space) and applied with
 `effectsApply` (explicit confirmation, same hash). Order: movements, paired transfers,

@@ -454,7 +454,8 @@ final class ImportController extends Controller {
                     'company_tax_id_conflict', 'import_mapping_stale',
                     'import_bill_total_mismatch', 'import_bill_status_review',
                     'import_source_unavailable', 'source_binding_conflict',
-                    'source_binding_stale', 'bank_transaction_matched' => 409,
+                    'source_binding_stale', 'bank_transaction_matched',
+                    'journal_already_claimed' => 409,
                 default => 422,
             });
         }

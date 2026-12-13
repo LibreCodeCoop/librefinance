@@ -223,12 +223,12 @@ final class NeutralBundleImportServiceTest extends TestCase {
                 ['name' => 'Synthetic vendor', 'contact_kind' => 'vendor'])],
             'bills' => [self::lrec('b1', 'commercial_document', 'librefinance.neutral.bill.v1',
                 ['number' => 'B-1', 'issue_on' => '2026-01-05', 'due_on' => '2026-02-05', 'status' => 'partial',
-                    'country' => 'BR'], [self::brl('total', '11000'), self::brl('subtotal', '10000'),
-                    self::brl('tax', '1000'), self::brl('paid', '4000')],
+                    'country' => 'BR'], [self::brl('total', '11000'), self::brl('subtotal', '11000'),
+                    self::brl('tax', '0'), self::brl('paid', '4000')],
                 [self::ref($ws, 'contacts', 'vendor-1', 'supplier')])],
             'bill_lines' => [self::lrec('l1', 'commercial_document', 'librefinance.neutral.bill_line.v1',
                 ['description' => 'Synthetic line', 'quantity' => '1', 'tax_evidence' => 'none'],
-                [self::brl('unit_price', '10000'), self::brl('discount', '0')],
+                [self::brl('unit_price', '11000'), self::brl('discount', '0')],
                 [self::ref($ws, 'bills', 'b1', 'bill', 'parent')])],
             'movements' => [self::lrec('mv1', 'bank_evidence', 'librefinance.neutral.movement.v1',
                 ['origin_id' => 'mv1', 'date' => '2026-01-12', 'direction' => 'out', 'description' => 'Synthetic payment'],
@@ -270,9 +270,16 @@ final class NeutralBundleImportServiceTest extends TestCase {
             'currency' => 'BRL']], $fx['reconciliations']);
         self::assertSame([['resource' => 'payments', 'recordId' => 'p2', 'reasons' => ['payment_unreferenced']]],
             $fx['unresolved']);
-        self::assertContains(['control' => 'settlement_net', 'currency' => 'BRL', 'scale' => 2, 'minor' => '7000'],
+        self::assertContains(['control' => 'settlement_net', 'currency' => 'BRL', 'scale' => 2, 'minor' => '-7000'],
             $mapped['controls']);
+        // A bill settlement is an outflow: the signed net subtracts it, allocate() stays positive.
+        self::assertSame(7000, $fx['settlements'][0]['amountMinor']);
         self::assertSame(['payments/p2/-'], self::codes($mapped, 'layout_unqualified'));
+        // The settled document is importable: b1 is in the normalized bill batch (not withheld),
+        // so the 7000 settlement targets a bill that exists with 11000 - 4000 outstanding.
+        $bills = json_decode($mapped['batches'][1]['json'], true)['bills'];
+        self::assertSame(['b1'], array_column($bills, 'sourceId'));
+        self::assertSame($bills[0]['sourceId'], $fx['settlements'][0]['documentSourceId']);
         // Replay of the same bundle yields the same mapping hash (idempotent binding).
         self::assertSame($mapped['mappingHash'], $this->build($manifest, $chunks, 'co-a')['mappingHash']);
     }

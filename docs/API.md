@@ -414,9 +414,14 @@ nunca é interpretado. O espaço de destino é o `{spaceId}` da rota.
   baixas e conciliações) com `effectsHash`; registros não qualificados voltam em
   `effects.unresolved`. Não grava nada.
 - `POST /spaces/{spaceId}/neutral-import/effects-apply` (`imports.apply`): exige
-  `confirmed`, `mappingHash` e `effectsHash`. Cada efeito é aplicado em uma
-  reivindicação atômica; repetir a chamada, ou retomar após interrupção, devolve
-  `replayed` e nunca duplica o efeito. Pacote ou mapeamento alterado resulta em
+  `confirmed`, `mappingHash` e `effectsHash`. Toda a execução ocorre em **uma
+  única transação**: qualquer falha desfaz todos os efeitos, e repetir a chamada,
+  ou retomar após interrupção, devolve `replayed` e nunca duplica o efeito
+  (a reivindicação por efeito é a guarda de idempotência). Uma perna de entrada de
+  transferência já vinculada a outra perna de saída fica não resolvida
+  (`transfer_leg_conflict`); uma conciliação cujo movimento foi retido nesta
+  execução fica não resolvida (`movement_unresolved`). Um diário já reivindicado
+  retorna 409 `journal_already_claimed`. Pacote ou mapeamento alterado resulta em
   409 `import_mapping_stale`; pacote sem efeitos resulta em 422
   `no_financial_effects`.
 
@@ -642,6 +647,11 @@ verificados) e `diagnosticsTruncated`. O parâmetro opcional booleano
 `includeBankClosing` (padrão `false`) acrescenta o controle independente
 `bank_closing_balance` (saldo de fechamento bancário do razão, com sinal); sem ele
 a resposta traz apenas recebível e pagável, mesmo havendo lançamentos bancários.
+Com o parâmetro, `bank_closing_balance` é omitido em dois casos: quando o razão não
+tem lançamentos bancários postados até o corte, e quando a evidência não é verificável
+(moedas misturadas, escala desconhecida ou total que excede o limite exato), caso em
+que um diagnóstico `unverified_control` traz o `reason`. A ausência significa
+não verificado, nunca zero.
 Ao comparar, entregue ao comparador
 apenas `cutoff` e `scopes` (os demais campos são diagnóstico). Exige `reports.read` e
 `obligations.read` da própria gestão (403 sem elas, 404 fora da gestão), usa o

@@ -37871,7 +37871,7 @@
                     {
                         "name": "includeBankClosing",
                         "in": "query",
-                        "description": "Also return the independent ledger bank_closing_balance control; the default false keeps receivable and payable only",
+                        "description": "Also return the independent ledger bank_closing_balance control; the default false keeps receivable and payable only. The control is omitted when the ledger has no posted bank postings up to the cutoff, and when the evidence is unverified (an unverified_control diagnostic carries the reason); absence is never zero",
                         "schema": {
                             "type": "boolean",
                             "default": false

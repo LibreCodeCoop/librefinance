@@ -197,9 +197,10 @@ final class NeutralRecordLayout {
                 'destination' => 'posted journal reference', 'states' => ['active'],
                 'fields' => [
                     'origin_id' => $origin, 'date' => $date(true),
-                    // Explicit counteraccount and explicit posted journal: never inferred.
+                    // Explicit counteraccount code, never inferred. A destination journal ID is
+                    // optional: a source-only payment is posted (or resolved) at confirmed apply.
                     'counteraccount' => $text(true, 32, '/^[A-Z0-9._-]{1,32}$/D'),
-                    'posted_journal_id' => ['type' => 'int', 'required' => true, 'min' => 1, 'max' => 2147483647],
+                    'posted_journal_id' => ['type' => 'int', 'required' => false, 'min' => 1, 'max' => 2147483647],
                 ],
                 'money' => ['amount' => $amount(true, false, true)],
                 'references' => ['account' => $ref('accounts', 'reference', 1, 1)],
@@ -209,7 +210,7 @@ final class NeutralRecordLayout {
                 'destination' => 'BankingService::match', 'states' => ['active'],
                 'fields' => [
                     'origin_id' => $origin, 'date' => $date(true),
-                    'posted_journal_id' => ['type' => 'int', 'required' => true, 'min' => 1, 'max' => 2147483647],
+                    'posted_journal_id' => ['type' => 'int', 'required' => false, 'min' => 1, 'max' => 2147483647],
                     'evidence' => $text(true, 255, 'no_control'),
                 ],
                 'money' => ['amount' => $amount(true, false, true)],

@@ -489,6 +489,9 @@ final class NeutralBundleImportService {
             $out['transfers'][] = ['sourceId' => (string)$id, 'fromAccountSourceId' => (string)$ref($v, 'account'),
                 'toAccountSourceId' => (string)$ref($in, 'account'), 'bookingDate' => $v['date'],
                 'amountMinor' => (int)$m['minor'], 'currency' => $m['currency'], 'description' => $v['description']];
+            // The inbound leg identity stays bound to its outbound leg (native staging checks
+            // only the outbound one), so a later snapshot cannot reuse it for another transfer.
+            $out['transferLegs'][(string)$id] = (string)$ref($v, 'counterpart');
         }
         $referenced = [];
         $net = [];
@@ -502,11 +505,14 @@ final class NeutralBundleImportService {
             $m = $amount($v);
             $out['settlements'][] = ['sourceId' => (string)$id, 'documentSourceId' => (string)$ref($v, 'document'),
                 'paymentSourceId' => $paymentId, 'accountSourceId' => (string)$ref($p, 'account'),
-                'journalId' => (int)$p['posted_journal_id'], 'counteraccount' => $p['counteraccount'],
+                'journalId' => isset($p['posted_journal_id']) ? (int)$p['posted_journal_id'] : null,
+                'counteraccount' => $p['counteraccount'],
                 'bookingDate' => $v['date'], 'amountMinor' => (int)$m['minor'], 'currency' => $m['currency'],
                 'scale' => (int)$m['scale']];
             $k = $m['currency'] . "\0" . $m['scale'];
-            $net[$k] = ($net[$k] ?? 0) + (int)$m['minor'];
+            // Settlements target bills: the native allocation needs a credit (outflow) on the bank
+            // account, so the signed net (in minus out) subtracts them; allocate() stays positive.
+            $net[$k] = ($net[$k] ?? 0) - (int)$m['minor'];
         }
         foreach ($good['reconciliations'] ?? [] as $id => $v) {
             $m = $amount($v);
@@ -515,8 +521,13 @@ final class NeutralBundleImportService {
                 $referenced[$paymentId] = true;
             }
             $out['reconciliations'][] = ['sourceId' => (string)$id, 'movementSourceId' => (string)$ref($v, 'movement'),
-                'journalId' => (int)$v['posted_journal_id'], 'evidence' => $v['evidence'],
+                'journalId' => isset($v['posted_journal_id']) ? (int)$v['posted_journal_id'] : null,
+                'evidence' => $v['evidence'],
                 'bookingDate' => $v['date'], 'amountMinor' => (int)$m['minor'], 'currency' => $m['currency']];
+            if (!isset($v['posted_journal_id']) && $paymentId !== null) {
+                // Source-only: the journal is the one of the verified, applied payment.
+                $out['reconciliations'][array_key_last($out['reconciliations'])]['paymentSourceId'] = $paymentId;
+            }
         }
         foreach (array_keys($good['payments'] ?? []) as $id) {
             if (!isset($referenced[(string)$id])) {
@@ -560,7 +571,8 @@ final class NeutralBundleImportService {
     /**
      * Confirmed apply of the financial effects, in order: standalone movements, paired
      * transfers, settlements (InvoiceService::allocate keyed by the origin identity) and
-     * reconciliations (BankingService::match). Every effect is its own atomic claim:
+     * reconciliations (BankingService::match). The whole run is one transaction (any failure
+     * rolls back every effect) and each effect keeps its own claim as the idempotency guard:
      * an exact replay or a rerun after an interruption returns the existing result and
      * never repeats a financial effect. A missing destination leaves the record unresolved.
      *
@@ -630,10 +642,12 @@ final class NeutralBundleImportService {
             return $a['currency'] !== $currency ? 'currency_mismatch' : null;
         };
         $movementRows = [];
+        $withheld = [];
         foreach ($fx['movements'] as $row) {
             $reason = $accountReason($known[$row['accountSourceId']] ?? null, (string)$row['currency']);
             if ($reason !== null) {
                 $result['movements']['unresolved'][] = ['sourceId' => $row['sourceId'], 'reason' => $reason];
+                $withheld[(string)$row['sourceId']] = true;
                 continue;
             }
             $movementRows[] = $row;
@@ -659,6 +673,21 @@ final class NeutralBundleImportService {
             }
             $transferRows[] = $row;
         }
+        $legs = $fx['transferLegs'] ?? [];
+        $legConflicts = array_flip($this->transfers()->conflictingInboundLegs($spaceId, $source,
+            array_intersect_key($legs, array_flip(array_column($transferRows, 'sourceId')))));
+        if ($legConflicts !== []) {
+            $kept = [];
+            foreach ($transferRows as $row) {
+                if (isset($legConflicts[(string)$row['sourceId']])) {
+                    $result['transfers']['unresolved'][] = ['sourceId' => $row['sourceId'],
+                        'reason' => 'transfer_leg_conflict'];
+                    continue;
+                }
+                $kept[] = $row;
+            }
+            $transferRows = $kept;
+        }
         foreach ($this->effectBatches($transferRows, self::TRANSFER_BATCH_RECORDS, 'librefinance.transfers.v1',
             'transfers', $source) as $json) {
             $hash = (string)$this->transfers()->preview($spaceId, $json)['previewHash'];
@@ -666,10 +695,17 @@ final class NeutralBundleImportService {
             $result['transfers']['created'] += (int)$r['created'];
             $result['transfers']['skipped'] += (int)$r['skipped'];
         }
+        if ($transferRows !== []) {
+            $outIds = array_column($transferRows, 'sourceId');
+            $this->transfers()->bindInboundLegs($spaceId, $source,
+                array_intersect_key($legs, array_flip($outIds)),
+                $this->movements()->targets($spaceId, $system, $company, 'transfer', $outIds));
+        }
         $accounts = $this->movements()->targets($spaceId, $system, $company, 'account', array_merge(
             array_column($fx['settlements'], 'accountSourceId')));
         $bills = $this->movements()->targets($spaceId, $system, $company, 'bill',
             array_column($fx['settlements'], 'documentSourceId'));
+        $paymentJournals = [];
         foreach ($fx['settlements'] as $s) {
             $invoiceId = $bills[$s['documentSourceId']] ?? null;
             $accountId = $accounts[$s['accountSourceId']] ?? null;
@@ -683,10 +719,34 @@ final class NeutralBundleImportService {
                 $result['settlements']['unresolved'][] = ['sourceId' => $s['sourceId'], 'reason' => 'currency_mismatch'];
                 continue;
             }
+            $journalId = $s['journalId'] ?? null;
+            if ($journalId === null) {
+                // Source-only payment: its destination journal is created only now, after the
+                // authorized confirmation, through the normal ledger posting boundary and under
+                // a key bound to the explicit source payment identity (replay-safe). The bank
+                // account comes from the verified account mapping and the counteraccount from
+                // the explicit bundle code; neither is inferred. Bills are paid out of the bank.
+                $payKey = 'neutralpay:' . substr(hash('sha256', self::encode(['payment', $system,
+                    $m['instanceId'], $company, $s['paymentSourceId']])), 0, 40);
+                try {
+                    $posted = $this->finance->postImportedPaymentJournal($spaceId, self::MODULE,
+                        (string)$s['bookingDate'], 'Neutral import payment ' . substr($payKey, 11, 16), $payKey,
+                        (int)$accountId, (string)$s['counteraccount'], (int)$s['amountMinor'], false);
+                } catch (DomainException $e) {
+                    if (in_array($e->getMessage(), ['account_not_found', 'invalid_allocation'], true)) {
+                        $result['settlements']['unresolved'][] = ['sourceId' => $s['sourceId'],
+                            'reason' => 'counteraccount_unresolved'];
+                        continue;
+                    }
+                    throw $e;
+                }
+                $journalId = $posted['journalId'];
+            }
+            $journalId = (int)$journalId;
             // The native allocation records the posted journal's effective date as the payment
             // date, so a confirmed settlement date that differs stays unresolved. A missing
             // journal is left to allocate(), which reports journal_posting_not_found.
-            if ($this->journalDateMismatch($spaceId, (int)$s['journalId'], (string)$s['bookingDate'])) {
+            if ($this->journalDateMismatch($spaceId, $journalId, (string)$s['bookingDate'])) {
                 $result['settlements']['unresolved'][] = ['sourceId' => $s['sourceId'], 'reason' => 'settlement_date_mismatch'];
                 continue;
             }
@@ -694,19 +754,33 @@ final class NeutralBundleImportService {
             // retry returns the original allocation, a different payload is a conflict.
             $key = 'neutral:' . substr(hash('sha256', self::encode(['settlement', $system, $m['instanceId'],
                 $company, $s['sourceId']])), 0, 40);
-            $r = $this->invoices()->allocate($spaceId, $invoiceId, $accountId, (int)$s['journalId'],
+            $r = $this->invoices()->allocate($spaceId, $invoiceId, $accountId, $journalId,
                 (int)$s['amountMinor'], $key);
+            $paymentJournals[(string)$s['paymentSourceId']] = $journalId;
             $result['settlements'][$r['replayed'] ? 'replayed' : 'applied']++;
         }
         $txs = $this->movements()->targets($spaceId, $system, $company, 'transaction',
             array_column($fx['reconciliations'], 'movementSourceId'));
         foreach ($fx['reconciliations'] as $rec) {
             $txId = $txs[$rec['movementSourceId']] ?? null;
+            if (isset($withheld[(string)$rec['movementSourceId']])) {
+                // The confirmed movement was withheld in this run: an older row with the same
+                // source ID is not the evidence the reconciliation was confirmed against.
+                $result['reconciliations']['unresolved'][] = ['sourceId' => $rec['sourceId'], 'reason' => 'movement_unresolved'];
+                continue;
+            }
             if ($txId === null) {
                 $result['reconciliations']['unresolved'][] = ['sourceId' => $rec['sourceId'], 'reason' => 'target_missing'];
                 continue;
             }
-            $r = $this->banking()->match($spaceId, $txId, (int)$rec['journalId'], true);
+            // An explicit destination journal is used as given; otherwise only the journal of
+            // the referenced, verified and applied payment. No other association is accepted.
+            $journalId = $rec['journalId'] ?? ($paymentJournals[(string)($rec['paymentSourceId'] ?? '')] ?? null);
+            if ($journalId === null) {
+                $result['reconciliations']['unresolved'][] = ['sourceId' => $rec['sourceId'], 'reason' => 'journal_unresolved'];
+                continue;
+            }
+            $r = $this->banking()->match($spaceId, $txId, (int)$journalId, true);
             $result['reconciliations'][($r['replayed'] ?? false) ? 'replayed' : 'applied']++;
         }
         return ['format' => self::EFFECTS_FORMAT, 'mappingHash' => $m['mappingHash'], 'effectsHash' => $effectsHash,

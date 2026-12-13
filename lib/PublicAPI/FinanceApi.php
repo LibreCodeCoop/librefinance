@@ -784,6 +784,31 @@ class FinanceApi {
     }
 
     /**
+     * Post the two-leg journal of a confirmed, source-only neutral payment through the normal
+     * ledger posting boundary (ledger.post authorization, period lock, replay by key). The
+     * bank leg is debited for an inflow and credited for an outflow; the counteraccount is the
+     * explicit, verified code of the bundle and is never inferred. Returns the journal ID; an
+     * exact retry under the same key returns the original journal.
+     *
+     * @return array{journalId:int,replayed:bool}
+     */
+    public function postImportedPaymentJournal(int $spaceId, string $moduleId, string $date, string $memo,
+        string $externalKey, int $bankAccountId, string $counteraccountCode, int $amountMinor, bool $inflow): array {
+        $this->requireModuleCapability($spaceId, $moduleId, 'imports.apply');
+        $this->requireBankAccount($spaceId, $moduleId, $bankAccountId);
+        $counterId = $this->accountIdByCode($spaceId, $moduleId, $counteraccountCode);
+        if ($counterId === $bankAccountId || $amountMinor <= 0) {
+            throw new DomainException('invalid_allocation');
+        }
+        $signed = $inflow ? $amountMinor : -$amountMinor;
+        $result = $this->ledger->postJournal($spaceId, $date, $memo, $externalKey, [
+            ['accountId' => $bankAccountId, 'functionalMinor' => $signed, 'kind' => 'conversion'],
+            ['accountId' => $counterId, 'functionalMinor' => -$signed, 'kind' => 'conversion'],
+        ]);
+        return ['journalId' => (int)$result['id'], 'replayed' => (bool)$result['replayed']];
+    }
+
+    /**
      * Dimension allocations of one posting (keyset page). Contract for migration, reports and
      * budgets: signed integer minor units, immutable value snapshot, reversal link. Grants no
      * balance or access by dimension membership; the caller needs ledger.read in the space.
@@ -846,7 +871,23 @@ class FinanceApi {
             ->andWhere($q->expr()->eq('a.is_bank', $q->createNamedParameter(true, IQueryBuilder::PARAM_BOOL)))
             ->andWhere($q->expr()->eq('j.status', $q->createNamedParameter('posted')))
             ->andWhere($q->expr()->lte('j.effective_on', $q->createNamedParameter($effectiveOn)));
-        $row = $q->executeQuery()->fetchAssociative();
+        try {
+            $row = $q->executeQuery()->fetchAssociative();
+        } catch (\OCP\DB\Exception $e) {
+            // SQLite raises an integer overflow from SUM itself: the exact total is unavailable
+            // (never a wrapped or guessed value) and the optional control reports a reason.
+            $count = $this->db->getQueryBuilder();
+            $count->selectAlias($count->createFunction('COUNT(p.id)'), 'row_count')
+                ->from('lf_postings', 'p')
+                ->innerJoin('p', 'lf_journals', 'j', 'j.id = p.journal_id AND j.space_id = p.space_id')
+                ->innerJoin('p', 'lf_accounts', 'a', 'a.id = p.account_id AND a.space_id = p.space_id')
+                ->where($count->expr()->eq('p.space_id', $count->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($count->expr()->eq('a.is_bank', $count->createNamedParameter(true, IQueryBuilder::PARAM_BOOL)))
+                ->andWhere($count->expr()->eq('j.status', $count->createNamedParameter('posted')))
+                ->andWhere($count->expr()->lte('j.effective_on', $count->createNamedParameter($effectiveOn)));
+            return ['currency' => $currency, 'precision' => $scope['currencyPrecision'], 'minor' => null,
+                'reason' => 'total_overflow', 'postings' => max(1, (int)$count->executeQuery()->fetchOne())];
+        }
         $result = ['currency' => $currency, 'precision' => $scope['currencyPrecision'],
             'minor' => null, 'reason' => null,
             'postings' => $row === false ? 0 : (int)$row['row_count']];

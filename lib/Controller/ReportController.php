@@ -324,7 +324,7 @@ final class ReportController extends Controller {
      *
      * @param int $spaceId Workspace identifier
      * @param string $cutoff Comparator cutoff as UTC midnight (YYYY-MM-DDT00:00:00Z); the day is inclusive
-     * @param bool $includeBankClosing Also return the independent ledger bank_closing_balance control; the default false keeps receivable and payable only
+     * @param bool $includeBankClosing Also return the independent ledger bank_closing_balance control; the default false keeps receivable and payable only. The control is omitted when the ledger has no posted bank postings up to the cutoff, and when the evidence is unverified (an unverified_control diagnostic carries the reason); absence is never zero
      * @return JSONResponse<Http::STATUS_OK, LibreFinanceMigrationControlTotals, array{}>|JSONResponse<Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>|JSONResponse<Http::STATUS_TOO_MANY_REQUESTS, LibreFinanceError, array{'Retry-After': string}>
      *
      * 200: Exact control totals and bounded unverified diagnostics
