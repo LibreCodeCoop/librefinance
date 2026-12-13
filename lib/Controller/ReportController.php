@@ -324,6 +324,7 @@ final class ReportController extends Controller {
      *
      * @param int $spaceId Workspace identifier
      * @param string $cutoff Comparator cutoff as UTC midnight (YYYY-MM-DDT00:00:00Z); the day is inclusive
+     * @param bool $includeBankClosing Also return the independent ledger bank_closing_balance control; the default false keeps receivable and payable only
      * @return JSONResponse<Http::STATUS_OK, LibreFinanceMigrationControlTotals, array{}>|JSONResponse<Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>|JSONResponse<Http::STATUS_TOO_MANY_REQUESTS, LibreFinanceError, array{'Retry-After': string}>
      *
      * 200: Exact control totals and bounded unverified diagnostics
@@ -335,8 +336,8 @@ final class ReportController extends Controller {
     #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/migration-control-totals')]
-    public function migrationControlTotals(int $spaceId, string $cutoff): JSONResponse {
-        return $this->respond(fn() => $this->controlTotals->controls($spaceId, $cutoff));
+    public function migrationControlTotals(int $spaceId, string $cutoff, bool $includeBankClosing = false): JSONResponse {
+        return $this->respond(fn() => $this->controlTotals->controls($spaceId, $cutoff, $includeBankClosing));
     }
 
     /**

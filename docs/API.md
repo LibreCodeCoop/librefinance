@@ -580,7 +580,12 @@ receita/despesa) e `invoices` (faturas e contas a pagar emitidas) nunca são
 somadas, para não contar duas vezes uma venda faturada e recebida. Um estorno
 contabilizado tem sinal oposto e já está no líquido. Quando a evidência é
 incompleta o valor é omitido (`null` na linha, contado em `unavailableCount`) e
-`limited` e `limitations` o declaram; `equivalence` é sempre `not_claimed`.
+`limited` e `limitations` o declaram; `equivalence` é sempre `not_claimed`
+(também onde a evidência histórica é incompleta; o status permanece Parcial).
+Evidência de navegador (escrita, não resultado de execução):
+[tests/e2e/general-ledger.spec.mjs](../tests/e2e/general-ledger.spec.mjs) cobre
+filtros, detalhamento paginado, exportação CSV do proprietário, 403 do leitor
+na exportação e descarte de respostas atrasadas.
 Nas linhas de fatura/conta a pagar, `issueOn` é sempre a data de emissão e
 `date` é a data de reconhecimento na base de competência; na base de caixa é a
 data da baixa que completa o título quando ele fica quitado no período, ou a
@@ -633,7 +638,11 @@ controles de destino no formato consumido pelo `ControlTotalComparator`:
 `cutoff`, `scopes` (`workspaceId` como texto, `currency`, `scale` e `controls`
 com `name` e `minor`), `diagnostics` (limitado a 100 itens, ordenado por moeda,
 controle e motivo; `obligationIds` traz no máximo os 20 menores IDs não
-verificados) e `diagnosticsTruncated`. Ao comparar, entregue ao comparador
+verificados) e `diagnosticsTruncated`. O parâmetro opcional booleano
+`includeBankClosing` (padrão `false`) acrescenta o controle independente
+`bank_closing_balance` (saldo de fechamento bancário do razão, com sinal); sem ele
+a resposta traz apenas recebível e pagável, mesmo havendo lançamentos bancários.
+Ao comparar, entregue ao comparador
 apenas `cutoff` e `scopes` (os demais campos são diagnóstico). Exige `reports.read` e
 `obligations.read` da própria gestão (403 sem elas, 404 fora da gestão), usa o
 orçamento de leitura (429 com `Retry-After`) e o limite de varredura (422

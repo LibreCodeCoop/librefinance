@@ -406,6 +406,57 @@ final class NeutralRecordLayoutValidatorTest extends TestCase {
             self::item($partial, 'A/settlements/s1')['reasons']);
     }
 
+    /**
+     * Adds payment p2 (amount 2, journal 6) and settlement s2 of 1 against it and bill-1.
+     *
+     * @return array<string,list<array<string,mixed>>>
+     */
+    private static function withConflictingPeer(): array {
+        $e = self::effectResources();
+        $e['payments'][] = self::rec('p2', 'settlement', 'librefinance.neutral.payment.v1',
+            ['origin_id' => 'p2', 'date' => '2024-04-02', 'counteraccount' => 'AP-1', 'posted_journal_id' => 6],
+            [self::m('amount', '2')], [self::ref('A', 'accounts', 'acc-1', 'account')]);
+        $e['settlements'][] = self::rec('s2', 'settlement', 'librefinance.neutral.settlement.v1',
+            ['origin_id' => 's2', 'date' => '2024-04-02'], [self::m('amount', '1')],
+            [self::ref('A', 'bills', 'bill-1', 'document'), self::ref('A', 'payments', 'p2', 'payment')]);
+        return $e;
+    }
+
+    public function testConflictingSettlementDoesNotWithholdAValidPeer(): void {
+        $alone = self::goEffects(self::effectResources());
+        self::assertTrue(self::item($alone, 'A/settlements/s1')['qualified']);
+        $result = self::goEffects(self::withConflictingPeer());
+        $valid = self::item($result, 'A/settlements/s1');
+        self::assertTrue($valid['qualified'], json_encode($valid['reasons']));
+        $bad = self::item($result, 'A/settlements/s2');
+        self::assertFalse($bad['qualified']);
+        self::assertContains('settlement_payment_amount_conflict', $bad['reasons']);
+        self::assertNotContains('document_overapplied', $valid['reasons']);
+    }
+
+    public function testIncompleteSettlementCollectionDefersAggregateQualification(): void {
+        $e = self::withConflictingPeer();
+        // Equal amounts, so only the aggregate bound (7000 + 1 > 7000) would reject them.
+        $e['payments'][1]['money'] = [self::m('amount', '1')];
+        $r = self::resources();
+        $r['A'] = array_merge($r['A'], $e);
+        [$manifest, $chunks] = self::bundle($r, 1);
+        foreach (json_decode($manifest, true)['chunks'] as $d) {
+            if ($d['workspaceId'] === 'A' && $d['resource'] === 'settlements' && $d['id'] !== null) {
+                unset($chunks[$d['id']]);
+                break;
+            }
+        }
+        $result = (new BundleValidator())->inspect($manifest, $chunks, [], null, null, self::OPTION);
+        self::assertSame('incomplete', $result['status']);
+        foreach ($result['records']['items'] as $item) {
+            if ($item['resource'] === 'settlements') {
+                self::assertFalse($item['qualified'], $item['key']);
+                self::assertContains('collection_incomplete', $item['reasons']);
+            }
+        }
+    }
+
     public function testPaymentWithoutExplicitCounteraccountOrJournalIsNeverInferred(): void {
         $e = self::effectResources();
         $fields = (array)$e['payments'][0]['fields'];

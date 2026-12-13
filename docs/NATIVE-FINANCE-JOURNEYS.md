@@ -17,6 +17,14 @@ to the posting, journal and evidence reference and states whether each row is
 counted or superseded by a production source. "Export CSV" is offered only with
 `reports.export`, reauthorizes each page and neutralizes spreadsheet formulas.
 
+Reference equivalence: signs, production-over-annual precedence and cent-exact
+totals follow the AGPL CapitalSocial and FrraAnnual reports of akaunting-reports
+(revision `c4d68aeb`, with attribution). Intentional differences: attribution is
+explicit rather than inferred from descriptions, categories or item names; revoked
+evidence, a changed account class, currency or an unavailable contact make a row
+unresolved (`evidence_unavailable`, `not_equity_account`, `currency_mismatch`,
+`contact_unavailable`) with totals unchanged; exports carry exact minor units.
+
 ### Retrying an interrupted payment allocation
 
 In Invoices, "Link previously recorded movement" generates one operation key per
@@ -360,7 +368,14 @@ bills), currency and, for the ledger, category. Totals appear per currency with
 the explicit limitation notes; "Contributing records" is the permission-checked
 drill-down with a "More records" cursor, and "Export CSV" (requires
 `reports.export`) streams the same snapshot. Omitted values show "—" and an
-evidence status, never zero; equivalence with another product is not claimed.
+evidence status, never zero; equivalence with another product is not claimed,
+and it stays unclaimed where historical evidence is incomplete (status remains
+Partial). Browser evidence (authored, not an execution result):
+[financial summaries case](../tests/e2e/general-ledger.spec.mjs) covers the
+filters and hand-computed drill-down pages, the owner CSV (exact integers, empty
+cells for unavailable values, formula neutralization, `equivalence=not_claimed`
+footer), a viewer who reads but gets 403 on export with no download, and late
+summary or detail responses discarded after a filter change.
 
 ### D. Workspace administration and instance policy
 

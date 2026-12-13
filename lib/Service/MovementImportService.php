@@ -214,6 +214,35 @@ final class MovementImportService {
     }
 
     /**
+     * Read-only account eligibility with the same predicates the movement and transfer
+     * inspections apply, so the neutral effect workflow can leave ineligible rows
+     * unresolved instead of failing the whole confirmed batch.
+     *
+     * @param list<string> $sourceIds
+     * @return array<string,array{target_id:int,active:bool,is_bank:bool,currency:?string,snapshot_id:?int,code:?string}>
+     */
+    public function accountEligibility(int $spaceId, string $sourceSystem, string $sourceCompanyId,
+        array $sourceIds): array {
+        $this->finance->requireModuleCapability($spaceId, self::MODULE, 'imports.read');
+        self::requireSource($sourceSystem, $sourceCompanyId);
+        $out = [];
+        foreach (self::lookupChunks($sourceIds) as $chunk) {
+            foreach ($this->lookup($spaceId, ['system' => $sourceSystem, 'companyId' => $sourceCompanyId],
+                'account', $chunk, true) as $id => $row) {
+                $out[(string)$id] = [
+                    'target_id' => (int)$row['target_id'],
+                    'active' => (bool)$row['active'],
+                    'is_bank' => (bool)$row['is_bank'],
+                    'currency' => $row['currency'] === null ? null : (string)$row['currency'],
+                    'snapshot_id' => $row['snapshot_id'] === null ? null : (int)$row['snapshot_id'],
+                    'code' => $row['code'] === null ? null : (string)$row['code'],
+                ];
+            }
+        }
+        return $out;
+    }
+
+    /**
      * Distinct source IDs split for the IN lookup: each query binds at most 500 IDs
      * plus a few scalars, far below the 999 host parameters of older SQLite builds.
      *

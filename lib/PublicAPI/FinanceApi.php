@@ -831,6 +831,7 @@ class FinanceApi {
         if (preg_match('/\A(?!0000)[0-9]{4}-[0-9]{2}-[0-9]{2}\z/', $effectiveOn) !== 1) {
             throw new DomainException('invalid_date');
         }
+        self::date($effectiveOn);
         $scope = $this->ledgerControlScope($spaceId, 'librefinance_reports');
         $currency = $scope['currency'];
         $q = $this->db->getQueryBuilder();

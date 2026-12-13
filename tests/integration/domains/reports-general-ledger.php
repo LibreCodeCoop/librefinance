@@ -5,6 +5,7 @@
  */
 declare(strict_types=1);
 
+require_once dirname(__DIR__, 5) . '/lib/base.php';
 require_once dirname(__DIR__) . '/TestHarness.php';
 
 use LibreFinance\Tests\Integration\TestHarness;
@@ -372,7 +373,23 @@ $bankControl = static function(array $v): ?string {
     }
     return null;
 };
-$controlsAt = static fn(string $day): string => $base . '/migration-control-totals?cutoff=' . $day . 'T00:00:00Z';
+$plainControlsAt = static fn(string $day): string => $base . '/migration-control-totals?cutoff=' . $day . 'T00:00:00Z';
+$controlsAt = static fn(string $day): string => $plainControlsAt($day) . '&includeBankClosing=true';
+$controlNames = static function(array $v): array {
+    $names = [];
+    foreach ($v['scopes'] as $s) {
+        foreach ($s['controls'] as $c) {
+            $names[] = $c['name'];
+        }
+    }
+    return $names;
+};
+$t->checkModule('the default migration controls stay receivable and payable only despite bank postings',
+    $a, $app, 'GET', $plainControlsAt('2099-12-31'), null, 200,
+    static fn(array $v): bool => $bankControl($v) === null && !in_array('bank_closing_balance', $controlNames($v), true));
+$t->checkModule('an explicit false keeps the default receivable and payable only', $a, $app, 'GET',
+    $plainControlsAt('2099-12-31') . '&includeBankClosing=false', null, 200,
+    static fn(array $v): bool => $bankControl($v) === null);
 $t->checkModule('migration controls carry the posted bank closing balance, equal to the ledger closing',
     $a, $app, 'GET', $controlsAt('2099-12-31'), null, 200,
     static fn(array $v): bool => $bankControl($v) === '11508');
@@ -531,6 +548,111 @@ $t->checkModule('export returns the same rows', $a, $app, 'GET', $base . '/membe
 $t->checkModule('another workspace sees none of these attributions', $b, $app, 'GET',
     '/spaces/' . $other['id'] . '/member-equity?year=2026', null, 200,
     static fn(array $v): bool => $v['members'] === [] && $v['capitalMinor'] === '0');
+
+// A viewer holds reports.read but not reports.export: read and drill-down succeed, the export is denied
+// with 403 and its body carries no attributed row, evidence reference or amount.
+$t->check('grant viewer member equity access', $a, 'POST', $base . '/members', ['uid' => $b, 'role' => 'viewer'], 200);
+$t->checkModule('viewer can read member equity', $b, $app, 'GET', $me('?year=2026'), null, 200,
+    static fn(array $v): bool => $v['capitalMinor'] === '3800' && count($v['members']) === 1);
+$t->checkModule('viewer can drill down member equity', $b, $app, 'GET',
+    $base . '/member-equity/postings?year=2026', null, 200,
+    static fn(array $v): bool => array_column($v['items'], 'equityMinor') === ['5000', '700', '-1200']);
+$t->checkModule('viewer without reports.export is denied the member equity export with 403', $b, $app, 'GET',
+    $base . '/member-equity/export?year=2026', null, 403,
+    static fn(array $v): bool => !array_key_exists('items', $v) && !array_key_exists('nextAfterId', $v)
+        && !array_key_exists('members', $v) && !str_contains(json_encode($v) ?: '', $evidenceId));
+$t->check('revoke viewer member equity access', $a, 'DELETE', $base . '/members/' . $b, null, 200);
+
+// Unresolved reasons of explicit attributions (#403). Year 2027 keeps these postings apart from the exact
+// 2026 totals above. evidence_unavailable is reached through the real evidence revoke route; the
+// other three reasons cannot be created through the service's own guards (attribute() only accepts a
+// posted posting of an equity account in the workspace currency of an existing contact), so they are
+// seeded by direct DB mutation after attribution and restored afterwards.
+$ev2File = 'lf-member-equity-2-' . $tag . '.txt';
+$put2 = $t->davPut($a, $ev2File, 'synthetic evidence 2 ' . $tag, null, true);
+$t->record('second member equity evidence file created', $put2['code'] === 201, 'HTTP ' . $put2['code']);
+$evidence2 = $t->check('link second member equity evidence', $a, 'POST', '/evidence/v1/spaces/' . $space['id'] . '/evidence',
+    ['fileId' => $t->davIdentity($a, $ev2File)['fileId'], 'subjectType' => 'member.equity', 'subjectId' => 'me2-' . $tag], 201);
+$thirdMember = $t->check('create third synthetic member', $a, 'POST', $base . '/contacts',
+    ['name' => 'Synthetic third member ' . $tag, 'kind' => 'customer'], 201);
+foreach ([['a', '2027-01-01', 1000], ['b', '2027-01-02', 2000], ['c', '2027-01-03', 3000],
+    ['d', '2027-01-04', 4000], ['e', '2027-01-05', 500]] as [$sfx, $date, $amount]) {
+    $make('member-equity-2027-' . $sfx, $date, $cash, $equity, $amount);
+}
+$rows2027 = $t->checkModule('equity ledger rows of 2027', $a, $app, 'GET',
+    $base . '/general-ledger?accountId=' . $equity . '&from=2027-01-01&through=2027-12-31', null, 200)['rows'];
+$post2027 = array_column($rows2027, 'postingId', 'amountMinor');
+$t->record('2027 equity postings are credit-negative and complete', count($post2027) === 5
+    && isset($post2027['-1000'], $post2027['-2000'], $post2027['-3000'], $post2027['-4000'], $post2027['-500']),
+    'rows ' . count($post2027));
+$pa = (int)$post2027['-1000'];
+$pb = (int)$post2027['-2000'];
+$pc = (int)$post2027['-3000'];
+$pd = (int)$post2027['-4000'];
+$pe = (int)$post2027['-500'];
+$attr27 = static fn(int $posting, string $ev, ?int $contact = null): array => [
+    'postingId' => $posting, 'contactId' => $contact ?? (int)$member['id'], 'year' => 2027, 'month' => 1,
+    'classification' => 'capital', 'origin' => 'production', 'evidenceId' => $ev];
+$t->checkModule('attribute 2027 posting a with revocable evidence', $a, $app, 'POST', $attrPath, $attr27($pa, (string)$evidence2['evidenceId']), 200);
+$t->checkModule('attribute 2027 posting b', $a, $app, 'POST', $attrPath, $attr27($pb, $evidenceId), 200);
+$t->checkModule('attribute 2027 posting c', $a, $app, 'POST', $attrPath, $attr27($pc, $evidenceId), 200);
+$t->checkModule('attribute 2027 posting d to the third member', $a, $app, 'POST', $attrPath, $attr27($pd, $evidenceId, (int)$thirdMember['id']), 200);
+$t->checkModule('attribute 2027 posting e', $a, $app, 'POST', $attrPath, $attr27($pe, $evidenceId), 200);
+$me27 = $me('?year=2027');
+$t->checkModule('2027 totals count every verified attribution before any failure', $a, $app, 'GET', $me27, null, 200,
+    static fn(array $v): bool => $v['capitalMinor'] === '10500' && count($v['members']) === 2 && $v['unresolvedCount'] === 0);
+$t->check('revoke the evidence after attribution', $a, 'POST',
+    '/evidence/v1/spaces/' . $space['id'] . '/evidence/' . $evidence2['evidenceId'] . '/revoke', null, 200);
+$t->checkModule('revoked evidence leaves the row unresolved, uncounted and the totals reduced by exactly its amount', $a, $app, 'GET', $me27, null, 200,
+    static fn(array $v): bool => $v['capitalMinor'] === '9500' && $v['reserveMinor'] === '0'
+        && array_column($v['unresolved'], 'reason') === ['evidence_unavailable']
+        && array_column($v['unresolved'], 'amountMinor') === ['1000'] && $v['unresolvedCount'] === 1
+        && in_array(['control' => 'attribution', 'reason' => 'evidence_unavailable'], $v['unavailable'], true));
+
+$meDb = \OC::$server->get(\OCP\IDBConnection::class);
+$mutate = static function (string $table, int $id, array $set) use ($meDb): void {
+    $q = $meDb->getQueryBuilder();
+    $q->update($table);
+    foreach ($set as $column => $value) {
+        $q->set($column, $q->createNamedParameter($value, is_int($value)
+            ? \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT : \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_STR));
+    }
+    $q->where($q->expr()->eq('id', $q->createNamedParameter($id, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+        ->executeStatement();
+};
+$reasons27 = static fn(array $v): array => array_column($v['unresolved'], 'reason');
+$mutate('lf_postings', $pb, ['account_id' => $cash]);
+$t->checkModule('a posting moved off equity accounts is unresolved as not_equity_account', $a, $app, 'GET', $me27, null, 200,
+    static fn(array $v): bool => $v['capitalMinor'] === '7500'
+        && $reasons27($v) === ['evidence_unavailable', 'not_equity_account']);
+$mutate('lf_postings', $pc, ['currency' => 'USD']);
+$t->checkModule('a posting currency differing from the workspace is unresolved as currency_mismatch', $a, $app, 'GET', $me27, null, 200,
+    static fn(array $v): bool => $v['capitalMinor'] === '4500'
+        && $reasons27($v) === ['evidence_unavailable', 'not_equity_account', 'currency_mismatch']);
+$mutate('lf_contacts', (int)$thirdMember['id'], ['space_id' => (int)$other['id']]);
+$t->checkModule('an unavailable contact is unresolved as contact_unavailable, never zero', $a, $app, 'GET', $me27, null, 200,
+    static fn(array $v): bool => $v['capitalMinor'] === '500' && $v['reserveMinor'] === '0'
+        && count($v['members']) === 1 && $v['members'][0]['contactId'] === (int)$member['id']
+        && $v['members'][0]['capitalMinor'] === '500' && $v['unresolvedCount'] === 4
+        && $reasons27($v) === ['evidence_unavailable', 'not_equity_account', 'currency_mismatch', 'contact_unavailable']);
+$t->checkModule('drill-down reports every unresolved reason and counts only the verified row', $a, $app, 'GET',
+    $base . '/member-equity/postings?year=2027', null, 200, static fn(array $v): bool =>
+        array_column($v['items'], 'counted') === [false, false, false, false, true]
+        && array_column($v['items'], 'problem') === ['evidence_unavailable', 'not_equity_account',
+            'currency_mismatch', 'contact_unavailable', null]);
+$t->checkModule('export reports the same unresolved rows', $a, $app, 'GET',
+    $base . '/member-equity/export?year=2027', null, 200, static fn(array $v): bool =>
+        array_column($v['items'], 'counted') === [false, false, false, false, true]);
+$mutate('lf_contacts', (int)$thirdMember['id'], ['space_id' => (int)$space['id']]);
+$mutate('lf_postings', $pc, ['currency' => 'BRL']);
+$mutate('lf_postings', $pb, ['account_id' => $equity]);
+$t->checkModule('restoring the mutated rows resolves all but the revoked evidence', $a, $app, 'GET', $me27, null, 200,
+    static fn(array $v): bool => $v['capitalMinor'] === '9500' && $reasons27($v) === ['evidence_unavailable']);
+// attribute() against a concurrent evidence revoke relies on the evidence row lock taken as the first
+// statement of its transaction; a truly concurrent run is not asserted here (needs two processes).
+$t->checkModule('revoked evidence can no longer back a new attribution', $a, $app, 'POST', $attrPath,
+    $attr27($pe, (string)$evidence2['evidenceId']), 404);
+$t->davDelete($a, $ev2File);
 $t->davDelete($a, $evFile);
 
 // LedgerQueryBudget exhaustion (429 ledger_report_busy) is not asserted with a

@@ -702,14 +702,16 @@ path), so an exact replay or a rerun after an interruption never duplicates an e
 
 Expected bank closing balance: `FinanceApi::bankClosingBalance` sums the posted postings of
 bank-flagged accounts up to the inclusive cutoff day, in the functional currency only (mixed
-currencies or unknown scale make it unavailable, never zero). `MigrationControlTotalsService::controls`
-includes it by default (`includeBankClosing = true`, which is also what the
-`report-migration-control-totals` endpoint uses): a space with posted bank postings returns an
-additional `bank_closing_balance` control (or an `unverified_control` diagnostic when it cannot
-be verified), and a space without posted bank postings up to the cutoff returns the
-receivable/payable controls unchanged. Calling `controls(..., includeBankClosing: false)`
-returns the legacy receivable/payable-only shape. The `ControlTotalComparator` accepts the
-control, signed.
+currencies or unknown scale make it unavailable, never zero). The
+`report-migration-control-totals` endpoint keeps its legacy receivable/payable-only response by
+default, even when bank postings exist, so a plan that requires only those two controls stays
+verified. The optional boolean query parameter `includeBankClosing=true` (default `false`) passes
+`includeBankClosing` to `MigrationControlTotalsService::controls` and adds the independent
+`bank_closing_balance` control (or an `unverified_control` diagnostic when it cannot be verified);
+a space without posted bank postings up to the cutoff returns the receivable/payable controls
+unchanged. The strict `ControlTotalComparator` is not relaxed: a plan must require
+`bank_closing_balance` to receive it, otherwise it is reported as an unexpected control. The
+comparator accepts the control, signed.
 
 Money roles are `{role, minor, currency, scale}` with exact decimal-string minor
 units, non-negative and at most 9,000,000,000,000 (signed only for account

@@ -85,7 +85,7 @@ final class NeutralRecordLayoutValidator {
             }
             if ($local[$key]['reasons'] === []) $local[$key]['values']['lineCount'] = count($mine);
         }
-        $this->crossEffects($entries, $local);
+        $this->crossEffects($entries, $local, $incompleteScopes);
         $items = [];
         $qualified = 0;
         foreach ($entries as $key => $e) {
@@ -259,7 +259,7 @@ final class NeutralRecordLayoutValidator {
      * @param array<string,array<string,mixed>> $entries
      * @param array<string,array<string,mixed>> $local
      */
-    private function crossEffects(array $entries, array &$local): void {
+    private function crossEffects(array $entries, array &$local, array $incompleteScopes = []): void {
         $ok = static fn(string $k): bool => isset($local[$k]) && $local[$k]['layout'] !== null
             && $local[$k]['reasons'] === [];
         $target = function (string $k, string $role) use ($entries): ?string {
@@ -334,14 +334,17 @@ final class NeutralRecordLayoutValidator {
                 $reject[$k][] = 'currency_mismatch_document';
                 continue;
             }
+            // The posted journal moves the payment amount; a settlement is that whole amount.
+            // A conflicting row is excluded here so it never counts against its peers.
+            if (!$same($amount, $money($p, 'amount'))) {
+                $reject[$k][] = 'settlement_payment_amount_conflict';
+                continue;
+            }
             $eligible[$k] = [$p, $d];
             $docSum[$d] = ($docSum[$d] ?? 0) + (int)$amount['minor'];
         }
         foreach ($eligible as $k => [$p, $d]) {
-            $amount = $money($k, 'amount');
             $total = $money($d, 'total');
-            // The posted journal moves the payment amount; a settlement is that whole amount.
-            if (!$same($amount, $money($p, 'amount'))) $reject[$k][] = 'settlement_payment_amount_conflict';
             if (count($perPayment[$p]) > 1) $reject[$k][] = 'payment_multiple_settlements';
             $paid = $money($d, 'paid');
             if ($docSum[$d] > (int)$total['minor'] - (int)($paid['minor'] ?? '0')) $reject[$k][] = 'document_overapplied';
@@ -371,6 +374,26 @@ final class NeutralRecordLayoutValidator {
                     || $local[$p]['values']['posted_journal_id'] !== $local[$k]['values']['posted_journal_id']
                     || $target($p, 'account') !== $target($mv, 'account')) {
                     $reject[$k][] = 'payment_journal_conflict';
+                }
+            }
+        }
+        // Aggregate and uniqueness facts need the whole collection: while a relevant
+        // collection of the workspace is incomplete, qualification is deferred explicitly.
+        $partial = [];
+        foreach (['settlements', 'payments', 'reconciliations'] as $resource) {
+            foreach ($entries as $e) {
+                $scope = $e['workspaceId'] . '/' . $resource;
+                if (isset($incompleteScopes[$scope])) $partial[$e['workspaceId']] = true;
+            }
+        }
+        foreach ($incompleteScopes as $scope => $_) {
+            [$w, $r] = explode('/', (string)$scope, 2);
+            if (in_array($r, ['settlements', 'payments', 'reconciliations'], true)) $partial[$w] = true;
+        }
+        if ($partial !== []) {
+            foreach (['settlements', 'payments', 'reconciliations'] as $resource) {
+                foreach ($by($resource) as $k) {
+                    if (isset($partial[$entries[$k]['workspaceId']])) $reject[$k][] = 'collection_incomplete';
                 }
             }
         }

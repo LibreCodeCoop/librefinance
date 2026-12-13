@@ -405,8 +405,19 @@ final class NeutralBundleImportService {
         }
         $entries = [];
         $any = false;
+        $heldBack = [];
         foreach ($report['verifiedRecords'] as $record) {
             $resource = (string)$record['resource'];
+            if ($record['workspaceId'] === $workspaceId && in_array($resource, self::EFFECTS, true)
+                && !($usable[$resource] ?? false)) {
+                // A delivered record of an incomplete collection is never applied but stays visible.
+                $any = true;
+                $heldBack[] = ['resource' => $resource, 'recordId' => (string)$record['id'],
+                    'reasons' => ['collection_incomplete']];
+                $diag[] = self::diagnostic('layout_unqualified', $resource, (string)$record['id'], null,
+                    'collection_incomplete');
+                continue;
+            }
             if ($record['workspaceId'] !== $workspaceId || !($usable[$resource] ?? false)
                 || !(in_array($resource, self::SUPPORTED, true) || in_array($resource, self::EFFECTS, true))) {
                 continue;
@@ -426,7 +437,7 @@ final class NeutralBundleImportService {
         }
         $qualified = (new NeutralRecordLayoutValidator())->qualify($entries, $states, $incomplete);
         $good = [];
-        $unresolved = [];
+        $unresolved = $heldBack;
         foreach ($qualified['items'] as $item) {
             if (!in_array($item['resource'], self::EFFECTS, true)) {
                 continue;
@@ -604,14 +615,25 @@ final class NeutralBundleImportService {
         $result['transfers']['unresolved'] = [];
         // Rows whose destination account was never imported stay unresolved; they must not
         // block their valid peers (the native services reject a whole not-ready batch).
-        $known = $this->movements()->targets($spaceId, $system, $company, 'account', array_merge(
+        // The same predicates as the native inspections (imported, bank, active, currency).
+        $known = $this->movements()->accountEligibility($spaceId, $system, $company, array_merge(
             array_column($fx['movements'], 'accountSourceId'),
             array_column($fx['transfers'], 'fromAccountSourceId'),
             array_column($fx['transfers'], 'toAccountSourceId')));
+        $accountReason = static function (?array $a, string $currency): ?string {
+            if ($a === null || $a['snapshot_id'] === null || $a['code'] === null) {
+                return 'target_missing';
+            }
+            if (!$a['is_bank'] || !$a['active']) {
+                return 'account_inactive';
+            }
+            return $a['currency'] !== $currency ? 'currency_mismatch' : null;
+        };
         $movementRows = [];
         foreach ($fx['movements'] as $row) {
-            if (!isset($known[$row['accountSourceId']])) {
-                $result['movements']['unresolved'][] = ['sourceId' => $row['sourceId'], 'reason' => 'target_missing'];
+            $reason = $accountReason($known[$row['accountSourceId']] ?? null, (string)$row['currency']);
+            if ($reason !== null) {
+                $result['movements']['unresolved'][] = ['sourceId' => $row['sourceId'], 'reason' => $reason];
                 continue;
             }
             $movementRows[] = $row;
@@ -625,8 +647,14 @@ final class NeutralBundleImportService {
         }
         $transferRows = [];
         foreach ($fx['transfers'] as $row) {
-            if (!isset($known[$row['fromAccountSourceId']]) || !isset($known[$row['toAccountSourceId']])) {
-                $result['transfers']['unresolved'][] = ['sourceId' => $row['sourceId'], 'reason' => 'target_missing'];
+            $from = $known[$row['fromAccountSourceId']] ?? null;
+            $to = $known[$row['toAccountSourceId']] ?? null;
+            $reason = $accountReason($from, (string)$row['currency']) ?? $accountReason($to, (string)$row['currency']);
+            if ($reason === null && $from['target_id'] === $to['target_id']) {
+                $reason = 'same_target_account';
+            }
+            if ($reason !== null) {
+                $result['transfers']['unresolved'][] = ['sourceId' => $row['sourceId'], 'reason' => $reason];
                 continue;
             }
             $transferRows[] = $row;
@@ -655,6 +683,13 @@ final class NeutralBundleImportService {
                 $result['settlements']['unresolved'][] = ['sourceId' => $s['sourceId'], 'reason' => 'currency_mismatch'];
                 continue;
             }
+            // The native allocation records the posted journal's effective date as the payment
+            // date, so a confirmed settlement date that differs stays unresolved. A missing
+            // journal is left to allocate(), which reports journal_posting_not_found.
+            if ($this->journalDateMismatch($spaceId, (int)$s['journalId'], (string)$s['bookingDate'])) {
+                $result['settlements']['unresolved'][] = ['sourceId' => $s['sourceId'], 'reason' => 'settlement_date_mismatch'];
+                continue;
+            }
             // The operation key IS the explicit origin identity of the settlement: an exact
             // retry returns the original allocation, a different payload is a conflict.
             $key = 'neutral:' . substr(hash('sha256', self::encode(['settlement', $system, $m['instanceId'],
@@ -676,6 +711,15 @@ final class NeutralBundleImportService {
         }
         return ['format' => self::EFFECTS_FORMAT, 'mappingHash' => $m['mappingHash'], 'effectsHash' => $effectsHash,
             'result' => $result, 'unresolved' => $fx['unresolved']];
+    }
+
+    private function journalDateMismatch(int $spaceId, int $journalId, string $bookingDate): bool {
+        $q = $this->db()->getQueryBuilder();
+        $q->select('effective_on')->from('lf_journals')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('id', $q->createNamedParameter($journalId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)));
+        $on = $q->executeQuery()->fetchOne();
+        return $on !== false && substr((string)$on, 0, 10) !== substr($bookingDate, 0, 10);
     }
 
     /** @param array<string,mixed> $s */

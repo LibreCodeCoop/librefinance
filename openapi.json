@@ -37869,6 +37869,15 @@
                         }
                     },
                     {
+                        "name": "includeBankClosing",
+                        "in": "query",
+                        "description": "Also return the independent ledger bank_closing_balance control; the default false keeps receivable and payable only",
+                        "schema": {
+                            "type": "boolean",
+                            "default": false
+                        }
+                    },
+                    {
                         "name": "OCS-APIRequest",
                         "in": "header",
                         "description": "Required to be true for the API request to pass",

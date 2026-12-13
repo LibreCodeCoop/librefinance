@@ -277,6 +277,27 @@ final class NeutralBundleImportServiceTest extends TestCase {
         self::assertSame($mapped['mappingHash'], $this->build($manifest, $chunks, 'co-a')['mappingHash']);
     }
 
+    public function testDeliveredRecordsOfAnIncompleteEffectCollectionStayUnresolvedAndUnapplied(): void {
+        $full = self::effectCompany('co-a');
+        $mv2 = self::lrec('mv2', 'bank_evidence', 'librefinance.neutral.movement.v1',
+            ['origin_id' => 'mv2', 'date' => '2026-01-13', 'direction' => 'in', 'description' => 'Synthetic receipt'],
+            [self::brl('amount', '300')], [self::ref('co-a', 'accounts', 'cash', 'account')]);
+        $resources = ['accounts' => $full['accounts'], 'movements' => [$full['movements'][0], $mv2]];
+        [$manifest, $chunks] = self::bundle(['co-a' => $resources], 1);
+        foreach (json_decode($manifest, true)['chunks'] as $d) {
+            if ($d['resource'] === 'movements' && $d['count'] === 1) {
+                $last = $d['id'];
+            }
+        }
+        unset($chunks[$last]);
+        $mapped = $this->build($manifest, $chunks, 'co-a');
+        $fx = $mapped['effects'];
+        self::assertNotSame([], $fx, 'delivered records of an incomplete collection are never dropped silently');
+        self::assertSame([], $fx['movements']);
+        self::assertSame([['resource' => 'movements', 'recordId' => 'mv1', 'reasons' => ['collection_incomplete']]],
+            $fx['unresolved']);
+    }
+
     public function testSettlementBeyondTheOutstandingDocumentIsNeverMapped(): void {
         $resources = self::effectCompany('co-a');
         $resources['payments'][0]['money'] = [self::brl('amount', '7001')];

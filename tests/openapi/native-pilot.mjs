@@ -270,7 +270,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
         ['limit', false]], null],
     'librefinance.report.migrationcontroltotals': ['200', ['403', '404', '422', '429'],
       ['cutoff', 'scopes', 'diagnostics', 'diagnosticsTruncated'],
-      [['spaceId', true], ['cutoff', true]], null],
+      [['spaceId', true], ['cutoff', true], ['includeBankClosing', false]], null],
     'librefinance.report.memberequity': ['200', ['403', '404', '409', '422', '429'],
       ['basis', 'year', 'contactId', 'currency', 'currencyPrecision', 'members', 'months', 'capitalMinor', 'reserveMinor',
         'supersededAnnualCount', 'overlapDifferenceMinor', 'unresolvedCount', 'unresolved', 'unavailable'],
