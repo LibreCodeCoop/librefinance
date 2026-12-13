@@ -402,6 +402,18 @@ recusada (409 `invitation_expired`), o convite some da lista do destinatário, o
 proprietário ainda pode revogá-lo e nenhum papel é concedido. O caso anterior
 (concessão aceita expirada) permanece inalterado.
 
+Teste executor por critério (issue #420): suspensão, recuperação e exclusão de
+grupo: `tests/integration/saas-lifecycle.php` e
+`tests/integration/saas-group-delete.php`; concorrência de provisionamento:
+`saas-lifecycle.php` (asserção de um ambiente ativo, uma entrada de auditoria
+`environment.activated` e nenhuma linha implícita de espaços, pois essas linhas só
+existem após a criação de um workspace); fase `postseed`/`postverify` e expiração de convite
+(rótulos `EXPIRY-01` a `EXPIRY-06`): `tests/integration/saas-access.php` e
+`tests/ci/upgrade-import.sh` (linha `RESULT|upgrade-post-saas-summary|engine=...`
+por motor). Um upgrade de versão pós-SaaS encadeado segue como lacuna aberta (não
+há migração pós-SaaS). Nenhuma aprovação manual de acessibilidade foi realizada
+nem é afirmada.
+
 Matriz de execução (revisão × motor × PASS/FAIL contados). Nenhuma execução
 desta fase foi realizada por esta alteração; as linhas abaixo só devem ser
 preenchidas pelo coordenador com execuções reais do CI:
