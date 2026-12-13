@@ -29,7 +29,9 @@ use OCP\AppFramework\Utility\ITimeFactory;
  *
  * Windows are whole UTC days. The initial window starts a bounded number of
  * days back; an incremental window starts at the stored checkpoint end. A
- * window spans at most MAX_WINDOW_DAYS and holds at most MAX_ENTRIES entries.
+ * window spans at most MAX_WINDOW_DAYS and holds at most MAX_WINDOW_ENTRIES
+ * entries, staged in deterministic chunks of at most MAX_ENTRIES (see
+ * BankSyncBatchPlanner); the checkpoint advances only after every chunk.
  * An incomplete, conflicting or over-limit result never advances the
  * checkpoint, staged pending evidence is kept, and the next run resumes from
  * the durable checkpoint (an expired lease or restart needs no recovery step).
@@ -42,7 +44,10 @@ class BankSynchronizationService {
     public const MAX_WINDOW_DAYS = 31;
     public const DEFAULT_HISTORY_DAYS = 90;
     public const MAX_HISTORY_DAYS = 366;
+    /** Entries per ingestion batch (chunk). */
     public const MAX_ENTRIES = ProviderStatementIngestionService::MAX_ENTRIES;
+    /** Entries per whole window (processed in chunks of MAX_ENTRIES). */
+    public const MAX_WINDOW_ENTRIES = BankSyncBatchPlanner::WINDOW_LIMIT;
     public const LEASE_TTL = 300;
     public const CATCHUP_CONNECTIONS = 10;
     public const CATCHUP_WINDOWS = 3;
@@ -92,8 +97,9 @@ class BankSynchronizationService {
     }
 
     /** Pure rule: stable, bounded batch key for a window (a replay reuses it). */
-    public static function batchKey(int $connectionId, int $start, int $end): string {
-        return 'sync-c' . $connectionId . '-' . $start . '-' . $end;
+    public static function batchKey(int $connectionId, int $start, int $end, ?string $fingerprint = null): string {
+        return 'sync-c' . $connectionId . '-' . $start . '-' . $end
+            . ($fingerprint === null ? '' : '-' . $fingerprint);
     }
 
     /** Pure rule: the entry's UTC day overlaps the half-open window. */
@@ -183,19 +189,25 @@ class BankSynchronizationService {
                 // through, and the provider exception is deliberately not chained.
                 throw new DomainException(self::providerFailureCode($e));
             }
-            $this->checkpoints->renew($spaceId, $connectionId, $holder, $fence, self::LEASE_TTL);
             $staged = ['entries' => 0, 'created' => 0, 'skipped' => 0];
-            if ($entries !== []) {
+            // Deterministic chunks of at most BATCH_SIZE; the lease is renewed (and a
+            // stale worker rejected by the fence) before and after every chunk.
+            foreach (BankSyncBatchPlanner::plan($entries) as $chunk) {
+                $this->checkpoints->renew($spaceId, $connectionId, $holder, $fence, self::LEASE_TTL);
                 $result = $this->ingestion->accept($spaceId, $connectionId,
-                    self::batchKey($connectionId, $plan['start'], $plan['end']), $entries, $context->currency);
-                if ((int)$result['entries'] !== count($entries)
-                    || (int)$result['created'] + (int)$result['skipped'] !== count($entries)) {
+                    self::batchKey($connectionId, $plan['start'], $plan['end'], BankSyncBatchPlanner::fingerprint($chunk)),
+                    $chunk, $context->currency);
+                if ((int)$result['entries'] !== count($chunk)
+                    || (int)$result['created'] + (int)$result['skipped'] !== count($chunk)) {
                     throw new DomainException('sync_staging_unverified');
                 }
-                $staged = ['entries' => (int)$result['entries'], 'created' => (int)$result['created'],
-                    'skipped' => (int)$result['skipped']];
+                $staged['entries'] += (int)$result['entries'];
+                $staged['created'] += (int)$result['created'];
+                $staged['skipped'] += (int)$result['skipped'];
+                $this->checkpoints->renew($spaceId, $connectionId, $holder, $fence, self::LEASE_TTL);
             }
             $this->checkpoints->renew($spaceId, $connectionId, $holder, $fence, self::LEASE_TTL);
+            // Only after EVERY chunk was staged and verified.
             $this->checkpoints->complete($spaceId, $connectionId, $holder, $fence,
                 $plan['start'], $plan['end'], true, $staged['created']);
             $committed = true;
@@ -289,7 +301,7 @@ class BankSynchronizationService {
     }
 
     /**
-     * Read at most MAX_ENTRIES entries; anything unreadable, foreign to the
+     * Read at most MAX_WINDOW_ENTRIES entries; anything unreadable, foreign to the
      * window or over the limit means the result is not trustworthy.
      *
      * @param iterable<mixed> $result
@@ -301,7 +313,7 @@ class BankSynchronizationService {
             if (!($entry instanceof BankStatementEntry)) {
                 throw new DomainException('sync_result_invalid');
             }
-            if (count($entries) >= self::MAX_ENTRIES) {
+            if (count($entries) >= self::MAX_WINDOW_ENTRIES) {
                 throw new DomainException('sync_result_too_large');
             }
             if (!self::entryInWindow($entry->date, $start, $end)) {
