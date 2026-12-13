@@ -315,7 +315,8 @@ final class NeutralBundleImportService {
 
         $rows = $this->mapRecords($byResource, $usable, $diag, $workspaceId);
         $batches = $this->batches($rows, $system, $workspaceId, $diag);
-        $effects = $this->mapEffects($report, $workspaceId, $coverage, $diag);
+        $effects = $this->mapEffects($report, $workspaceId, $coverage, $diag,
+            array_flip(array_map(static fn(array $b): string => (string)$b['sourceId'], $rows['bills'])));
         usort($diag, static fn(array $a, array $b): int => strcmp(
             implode("\0", [$a['resource'], $a['recordId'] ?? '', $a['code'], $a['field'] ?? '', $a['detail'] ?? '']),
             implode("\0", [$b['resource'], $b['recordId'] ?? '', $b['code'], $b['field'] ?? '', $b['detail'] ?? ''])));
@@ -412,7 +413,8 @@ final class NeutralBundleImportService {
      * @param list<array<string,mixed>> $diag
      * @return array<string,mixed> Empty when the workspace delivers no effect record.
      */
-    private function mapEffects(array $report, string $workspaceId, array $coverage, array &$diag): array {
+    private function mapEffects(array $report, string $workspaceId, array $coverage, array &$diag,
+        array $mappedBills = []): array {
         $usable = [];
         $states = [];
         $incomplete = [];
@@ -515,6 +517,7 @@ final class NeutralBundleImportService {
             $out['transferLegs'][(string)$id] = (string)$ref($v, 'counterpart');
         }
         $referenced = [];
+        $settled = [];
         $net = [];
         foreach ($good['settlements'] ?? [] as $id => $v) {
             $paymentId = (string)$ref($v, 'payment');
@@ -523,6 +526,15 @@ final class NeutralBundleImportService {
                 continue;
             }
             $referenced[$paymentId] = true;
+            if (!isset($mappedBills[(string)$ref($v, 'document')])) {
+                // The referenced bill does not survive the current normalized mapping (withheld or
+                // absent): an older destination bill of the same source ID is never settled.
+                $unresolved[] = ['resource' => 'settlements', 'recordId' => (string)$id,
+                    'reasons' => ['document_unmapped']];
+                $diag[] = self::diagnostic('layout_unqualified', 'settlements', (string)$id, null, 'document_unmapped');
+                continue;
+            }
+            $settled[$paymentId] = true;
             $m = $amount($v);
             $out['settlements'][] = ['sourceId' => (string)$id, 'documentSourceId' => (string)$ref($v, 'document'),
                 'paymentSourceId' => $paymentId, 'accountSourceId' => (string)$ref($p, 'account'),
@@ -541,6 +553,13 @@ final class NeutralBundleImportService {
             $paymentId = $ref($v, 'payment');
             if ($paymentId !== null) {
                 $referenced[$paymentId] = true;
+            }
+            if (!isset($v['posted_journal_id']) && ($paymentId === null || !isset($settled[$paymentId]))) {
+                // Source-only: its journal exists only through a planned settlement of the payment.
+                $unresolved[] = ['resource' => 'reconciliations', 'recordId' => (string)$id,
+                    'reasons' => ['payment_unsettled']];
+                $diag[] = self::diagnostic('layout_unqualified', 'reconciliations', (string)$id, null, 'payment_unsettled');
+                continue;
             }
             $out['reconciliations'][] = ['sourceId' => (string)$id, 'movementSourceId' => (string)$ref($v, 'movement'),
                 'journalId' => isset($v['posted_journal_id']) ? (int)$v['posted_journal_id'] : null,
@@ -821,6 +840,12 @@ final class NeutralBundleImportService {
                     $result['settlements']['unresolved'][] = ['sourceId' => $s['sourceId'], 'reason' => 'payment_identity_mismatch'];
                     continue;
                 }
+                // The confirmed counteraccount must be the one the recorded journal posted to; an
+                // exact retry still replays even when that account was deactivated meanwhile.
+                if (!$this->journalPostsToCode($spaceId, $priorJournal, (string)$s['counteraccount'])) {
+                    $result['settlements']['unresolved'][] = ['sourceId' => $s['sourceId'], 'reason' => 'counteraccount_mismatch'];
+                    continue;
+                }
                 $journalId = $priorJournal;
             }
             if ($journalId === null) {
@@ -924,6 +949,18 @@ final class NeutralBundleImportService {
             ->andWhere($q->expr()->eq('operation_key', $q->createNamedParameter($key)));
         $id = $q->executeQuery()->fetchOne();
         return $id === false || $id === null ? null : (int)$id;
+    }
+
+    /** Whether a journal of this space has a posting on the account with this code (active or not). */
+    private function journalPostsToCode(int $spaceId, int $journalId, string $code): bool {
+        $q = $this->db()->getQueryBuilder();
+        $q->select('p.id')->from('lf_postings', 'p')
+            ->innerJoin('p', 'lf_accounts', 'a', 'a.id = p.account_id AND a.space_id = p.space_id')
+            ->where($q->expr()->eq('p.space_id', $q->createNamedParameter($spaceId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('p.journal_id', $q->createNamedParameter($journalId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('a.code', $q->createNamedParameter(strtoupper($code))))
+            ->setMaxResults(1);
+        return $q->executeQuery()->fetchOne() !== false;
     }
 
     /** Effective date of a journal of this space, or null when it does not exist. */

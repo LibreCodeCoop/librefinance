@@ -1132,7 +1132,9 @@ class BankingService {
                 return ['id' => $transactionId, 'status' => 'matched', 'journalId' => $journalId,
                     'replayed' => true];
             }
-            if ($idempotent && $transaction['status'] === 'pending' && $journalId > 0) {
+            if ($idempotent && $journalId > 0) {
+                // Still pending, or already rematched to ANOTHER journal: the release history of
+                // this exact transaction and journal decides whether this is a replayed release.
                 $rq = $this->db->getQueryBuilder();
                 $rq->select('id')->from('lfb_match_releases')
                     ->where($rq->expr()->eq('space_id', $rq->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
@@ -1140,9 +1142,10 @@ class BankingService {
                     ->andWhere($rq->expr()->eq('journal_id', $rq->createNamedParameter($journalId, IQueryBuilder::PARAM_INT)))
                     ->setMaxResults(1);
                 if ($rq->executeQuery()->fetchOne() !== false) {
-                    // The operator released this exact match: a replay must not reverse that decision.
+                    // The operator released this exact match: a replay must not reverse that decision
+                    // nor touch a newer match of the same movement.
                     $this->db->commit();
-                    return ['id' => $transactionId, 'status' => 'pending', 'journalId' => $journalId,
+                    return ['id' => $transactionId, 'status' => (string)$transaction['status'], 'journalId' => $journalId,
                         'replayed' => true, 'released' => true];
                 }
             }

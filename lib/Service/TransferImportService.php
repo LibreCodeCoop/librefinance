@@ -84,6 +84,25 @@ final class TransferImportService {
             if ($this->legConflicts($spaceId, $batch['source'], $batchLegs) !== []) {
                 throw new DomainException('import_conflict');
             }
+            if ($batchLegs === [] && $review['_newRows'] !== []) {
+                // Native route: a NEW outbound transfer may not reuse a leg identity that a neutral
+                // pair already claimed or bound, and it claims its own id in the same leg namespace
+                // (a concurrent neutral claim then hits the unique index). Replays are not new rows.
+                $newIds = array_map(static fn(array $e): string => (string)$e['sourceId'], $review['_newRows']);
+                if ($this->claimedLegIds($spaceId, $batch['source'], $newIds) !== []
+                    || $this->boundInbound($spaceId, $batch['source'], $newIds) !== []) {
+                    throw new DomainException('import_conflict');
+                }
+                foreach ($newIds as $id) {
+                    $this->insert('lfm_records', [
+                        'space_id' => $spaceId, 'source_system' => $batch['source']['system'],
+                        'source_company_id' => $batch['source']['companyId'], 'record_kind' => 'transfer_leg',
+                        'source_record_id' => $id, 'target_id' => 0,
+                        'payload_hash' => hash('sha256', json_encode(['native', $id], JSON_THROW_ON_ERROR)),
+                        'created_by' => $this->actor(), 'created_at' => time(),
+                    ]);
+                }
+            }
             $created = 0;
             $newTargets = [];
             if ($review['_newTransfers'] !== []) {

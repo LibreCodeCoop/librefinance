@@ -961,7 +961,6 @@ class FinanceApi {
             'postings' => $row === false ? 0 : (int)$row['row_count']];
         if ($result['postings'] === 0) {
             // No posted bank postings at the cutoff: no ledger evidence, so no control (never a guessed zero).
-            $result['minor'] = '0';
             return $result;
         }
         if ($scope['currencyPrecision'] === null) {

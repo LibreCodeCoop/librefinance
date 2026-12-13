@@ -5079,8 +5079,8 @@ if ($nsCount('lfb_transactions', ['space_id' => $nsSpaceId, 'matched_journal_id'
     throw new \RuntimeException('The refused claimed-journal match changed the original match.');
 }
 // All-or-nothing: the 409 rolled back the staged movement mv3 and the reconciliation origin r3.
-if ($nsCount('lfm_records', ['space_id' => $nsSpaceId, 'source_record_id' => 'mv3']) !== 0
-    || $nsCount('lfm_records', ['space_id' => $nsSpaceId, 'source_record_id' => 'r3']) !== 0) {
+if ($nsCount('lfm_records', ['space_id' => $nsSpaceId], ['source_record_id' => 'mv3']) !== 0
+    || $nsCount('lfm_records', ['space_id' => $nsSpaceId], ['source_record_id' => 'r3']) !== 0) {
     throw new \RuntimeException('The refused claimed-journal match left staged mv3 or origin r3 behind.');
 }
 // An origin is bound to its exact movement and journal: r1 (applied for mv1/journal A) reused for

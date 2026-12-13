@@ -238,12 +238,21 @@ final class MovementImportService {
         if ($existing !== false) {
             return hash_equals((string)$existing, $binding) ? 'replayed' : 'conflict';
         }
-        $this->insert('lfm_records', [
-            'space_id' => $spaceId, 'source_system' => $sourceSystem,
-            'source_company_id' => $sourceCompanyId, 'record_kind' => 'reconciliation',
-            'source_record_id' => $sourceId, 'target_id' => 0, 'payload_hash' => $binding,
-            'created_by' => $this->uid(), 'created_at' => time(),
-        ]);
+        try {
+            $this->insert('lfm_records', [
+                'space_id' => $spaceId, 'source_system' => $sourceSystem,
+                'source_company_id' => $sourceCompanyId, 'record_kind' => 'reconciliation',
+                'source_record_id' => $sourceId, 'target_id' => 0, 'payload_hash' => $binding,
+                'created_by' => $this->uid(), 'created_at' => time(),
+            ]);
+        } catch (\OCP\DB\Exception $e) {
+            // A concurrent apply won the origin claim: retryable conflict; the caller's outer
+            // rollback stands and a fresh retry reads the stored claim.
+            if ($e->getReason() === \OCP\DB\Exception::REASON_UNIQUE_CONSTRAINT_VIOLATION) {
+                throw new DomainException('import_conflict', previous: $e);
+            }
+            throw $e;
+        }
         return 'new';
     }
 
