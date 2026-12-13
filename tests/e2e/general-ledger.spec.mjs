@@ -127,6 +127,47 @@ test('member capital and reserve lists an unattributed equity posting as unresol
   expect(csv).toBe('year,month,contactId,contactName,classification,origin,postingId,journalId,date,memo,evidenceId,equityMinor,counted\r\n')
 })
 
+test('member capital and reserve exports populated synthetic attributed rows as exact CSV', async ({ page }) => {
+  test.setTimeout(120_000)
+  await login(page)
+  await makeSpace(page, 'personal')
+  const year = new Date().getFullYear()
+  const row = { year: 2026, month: 3, contactId: 7, contactName: 'Ana Silva', classification: 'reserve', origin: 'production',
+    postingId: 11, journalId: 5, date: '2026-03-31', memo: 'Retention', evidenceId: 'ev0001', equityMinor: '12345', counted: true }
+  const items = [
+    row,
+    { ...row, postingId: 12, classification: 'capital', equityMinor: '-500', counted: false },
+    { ...row, postingId: 13, equityMinor: null, counted: false },
+    { ...row, postingId: 14, equityMinor: '9007199254740993' },
+    { ...row, postingId: 15, contactName: '=HYPERLINK("x")' },
+  ]
+  // Only the export page is synthetic; the totals are the real (empty) report of the new space.
+  await page.route(/\/member-equity\/export\?/, route => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({ items, nextAfterId: null, snapshot: '0'.repeat(64) }),
+  }))
+  await goToView(page, 'Relatórios')
+  await page.getByRole('button', { name: /Capital e reserva dos associados/ }).click()
+  const view = page.getByRole('region', { name: 'Capital e reserva dos associados', exact: true })
+  await view.getByRole('button', { name: 'Aplicar ano' }).click()
+  await expect(view.getByText('Nenhuma movimentação atribuída a associados neste ano')).toBeVisible()
+  const download = page.waitForEvent('download')
+  await view.getByRole('button', { name: 'Exportar CSV', exact: true }).click()
+  const file = await download
+  expect(file.suggestedFilename()).toBe('librefinance-member-equity-' + year + '.csv')
+  const csv = await readFile(await file.path(), 'utf8')
+  const lines = csv.split('\r\n')
+  expect(lines[0]).toBe('year,month,contactId,contactName,classification,origin,postingId,journalId,date,memo,evidenceId,equityMinor,counted')
+  expect(lines[1]).toBe('2026,3,7,Ana Silva,reserve,production,11,5,2026-03-31,Retention,ev0001,12345,true')
+  expect(lines[2]).toBe('2026,3,7,Ana Silva,capital,production,12,5,2026-03-31,Retention,ev0001,-500,false')
+  expect(lines[3]).toBe('2026,3,7,Ana Silva,reserve,production,13,5,2026-03-31,Retention,ev0001,,false')
+  expect(lines[4]).toBe('2026,3,7,Ana Silva,reserve,production,14,5,2026-03-31,Retention,ev0001,9007199254740993,true')
+  expect(lines[5]).toContain('"\'=HYPERLINK(""x"")"')
+  expect(lines[5]).not.toContain(',=HYPERLINK')
+  expect(lines[6]).toBe('')
+  expect(lines).toHaveLength(7)
+})
+
 // Financial summaries (#402). Every expected value is hand-computed in minor units from the synthetic fixtures below.
 test('financial summaries drill down, export exact CSV, deny the viewer export and discard stale responses', async ({ page, browser }) => {
   test.setTimeout(240_000)

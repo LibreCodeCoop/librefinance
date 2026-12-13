@@ -508,6 +508,20 @@ $t->checkModule('another workspace sees none of these attributions', $b, $app, '
     '/spaces/' . $other['id'] . '/member-equity?year=2026', null, 200,
     static fn(array $v): bool => $v['members'] === [] && $v['capitalMinor'] === '0');
 
+// A viewer holds reports.read but not reports.export: read and drill-down succeed, the export is denied
+// with 403 and its body carries no attributed row, evidence reference or amount.
+$t->check('grant viewer member equity access', $a, 'POST', $base . '/members', ['uid' => $b, 'role' => 'viewer'], 200);
+$t->checkModule('viewer can read member equity', $b, $app, 'GET', $me('?year=2026'), null, 200,
+    static fn(array $v): bool => $v['capitalMinor'] === '3800' && count($v['members']) === 1);
+$t->checkModule('viewer can drill down member equity', $b, $app, 'GET',
+    $base . '/member-equity/postings?year=2026', null, 200,
+    static fn(array $v): bool => array_column($v['items'], 'equityMinor') === ['5000', '700', '-1200']);
+$t->checkModule('viewer without reports.export is denied the member equity export with 403', $b, $app, 'GET',
+    $base . '/member-equity/export?year=2026', null, 403,
+    static fn(array $v): bool => !array_key_exists('items', $v) && !array_key_exists('nextAfterId', $v)
+        && !array_key_exists('members', $v) && !str_contains(json_encode($v) ?: '', $evidenceId));
+$t->check('revoke viewer member equity access', $a, 'DELETE', $base . '/members/' . $b, null, 200);
+
 // Unresolved reasons of explicit attributions (#403). Year 2027 keeps these postings apart from the exact
 // 2026 totals above. evidence_unavailable is reached through the real evidence revoke route; the
 // other three reasons cannot be created through the service's own guards (attribute() only accepts a
