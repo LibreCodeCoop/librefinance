@@ -682,3 +682,38 @@ export function financeError(error) {
   }
   return t('librefinance', 'Financial operation failed')
 }
+
+/**
+ * Release an incorrect bank match. Only the claim of this bank transaction is
+ * released and the statement item returns to pending; no journal, posting or
+ * balance is changed. A non-empty reason is required.
+ */
+export async function releaseBankMatch(spaceId, transactionId, reason, expectedJournalId) {
+  const id = Number(transactionId)
+  const journal = Number(expectedJournalId)
+  const text = typeof reason === 'string' ? reason.trim() : ''
+  if (!Number.isSafeInteger(id) || id < 1 || !Number.isSafeInteger(journal) || journal < 1 || text === '') {
+    throw new Error(invalidRequestMessage())
+  }
+  return financeApi('librefinance_banking', spaceId,
+    '/transactions/' + id + '/release-match', 'POST', { reason: text, expectedJournalId: journal })
+}
+
+/** Closed mapping of release failures to localized messages; bodies are never echoed. */
+export function bankMatchReleaseError(error) {
+  const status = Number(error?.response?.status)
+  const code = error?.response?.data?.error
+  if (status === 409 && code === 'not_matched') {
+    return t('librefinance', 'This movement is no longer reconciled. Refresh the list.')
+  }
+  if (status === 409 && code === 'fiscal_period_closed') {
+    return t('librefinance', 'The fiscal period is closed. The match cannot be released.')
+  }
+  if (status === 409 && code === 'journal_claim_owner_mismatch') {
+    return t('librefinance', 'The journal entry link belongs to another module and cannot be released here.')
+  }
+  if (status === 422 && code === 'invalid_release_reason') {
+    return t('librefinance', 'Enter a reason of up to 500 characters.')
+  }
+  return financeError(error)
+}

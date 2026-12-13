@@ -338,6 +338,15 @@ changes; a per-pair denial leaves that row unchanged and the others continue.
 Concurrent claims are resolved by the unique journal claim: one batch wins and
 the other row reports a competing claim.
 
+An incorrect match can be undone from a reconciled row with **Release
+reconciliation**. A native dialog (NcDialog with a required reason in an
+NcTextArea) confirms the action; a blank reason is never sent. Only the claim of
+that bank movement is released and the movement returns to **Pending** with no
+journal entry, posting or balance changed. A closed fiscal period, a link owned
+by another module or an already released movement is refused with an
+actionable message and no second audit row. The movement can then be reconciled
+with the correct journal entry through the usual suggestions.
+
 Reports distinguish posted results from projections. Mixed currencies
 and unavailable dimensions cannot be silently aggregated.
 
