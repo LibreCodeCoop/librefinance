@@ -19,7 +19,7 @@ test -s "$root/appinfo/info.xml"
 
 export LF_TEST_DATABASE="${LF_TEST_DATABASE:-pgsql}"
 case "$LF_TEST_DATABASE" in
-  pgsql|sqlite|mariadb) ;;
+  pgsql|sqlite|mariadb|mysql) ;;
   *) echo 'Unsupported upgrade database engine' >&2; exit 2 ;;
 esac
 export LF_TEST_PASSWORD="$(openssl rand -hex 20)"
@@ -63,8 +63,8 @@ fi
 export LF_UPGRADE_SCHEMA_SOURCE="$root/tests/ci/legacy-import-schema.php"
 
 compose() {
-  if [ "$LF_TEST_DATABASE" = 'mariadb' ]; then
-    docker compose --profile mariadb -f tests/ci/compose.yml -f tests/ci/compose-upgrade-import.yml "$@"
+  if [[ "$LF_TEST_DATABASE" = mariadb || "$LF_TEST_DATABASE" = mysql ]]; then
+    docker compose --profile "$LF_TEST_DATABASE" -f tests/ci/compose.yml -f tests/ci/compose-upgrade-import.yml "$@"
   else
     docker compose -f tests/ci/compose.yml -f tests/ci/compose-upgrade-import.yml "$@"
   fi
@@ -146,9 +146,9 @@ if [ "$LF_TEST_DATABASE" = 'pgsql' ]; then
     --database-user nextcloud --database-pass "$LF_TEST_PASSWORD" \
     --admin-user synthetictestadmin --admin-pass "$LF_TEST_ADMIN_PASSWORD" \
     --data-dir /var/www/html/data
-elif [ "$LF_TEST_DATABASE" = 'mariadb' ]; then
+elif [[ "$LF_TEST_DATABASE" = mariadb || "$LF_TEST_DATABASE" = mysql ]]; then
   compose exec -T --user www-data nextcloud php occ maintenance:install \
-    --database mysql --database-host mariadb --database-name nextcloud \
+    --database mysql --database-host "$LF_TEST_DATABASE" --database-name nextcloud \
     --database-user nextcloud --database-pass "$LF_TEST_PASSWORD" \
     --admin-user synthetictestadmin --admin-pass "$LF_TEST_ADMIN_PASSWORD" \
     --data-dir /var/www/html/data
@@ -157,6 +157,12 @@ else
     --database sqlite --database-name nextcloud \
     --admin-user synthetictestadmin --admin-pass "$LF_TEST_ADMIN_PASSWORD" \
     --data-dir /var/www/html/data
+fi
+
+if [ "$LF_TEST_DATABASE" = mysql ]; then
+  IFS=$'\t' read -r engine_version engine_isolation engine_binlog < <(compose exec -T -e MYSQL_PWD="$LF_TEST_PASSWORD" mysql mysql -u nextcloud -D nextcloud -N -B -e 'SELECT VERSION(), @@transaction_isolation, @@binlog_format')
+  [[ "$engine_version" = 8.4.* && "$engine_isolation" = READ-COMMITTED && "$engine_binlog" = ROW ]]
+  printf 'PASS: verified MySQL %s (%s, %s)\n' "$engine_version" "$engine_isolation" "$engine_binlog"
 fi
 
 compose exec -T --user www-data nextcloud php -r '
@@ -300,6 +306,8 @@ if [ "$saas_flow" = yes ]; then
       compose exec -T db sh -c 'command -v pg_dump >/dev/null && command -v psql >/dev/null || exit 42' ;;
     mariadb) probe_tools 'mariadb-dump/mariadb not available in the mariadb service' \
       compose exec -T mariadb sh -c 'command -v mariadb-dump >/dev/null && command -v mariadb >/dev/null || exit 42' ;;
+    mysql) probe_tools 'mysqldump/mysql not available in the mysql service' \
+      compose exec -T mysql sh -c 'command -v mysqldump >/dev/null && command -v mysql >/dev/null || exit 42' ;;
     sqlite) probe_tools 'SQLite database file not found in the nextcloud service' \
       compose exec -T nextcloud sh -c 'test -s /var/www/html/data/nextcloud.db || exit 42' ;;
   esac
@@ -310,6 +318,7 @@ if [ "$saas_flow" = yes ]; then
   case "$LF_TEST_DATABASE" in
     pgsql) engine_version="$(compose exec -T db pg_dump --version 2>/dev/null | head -n1 | tr -d '\r')" || engine_version='' ;;
     mariadb) engine_version="$(compose exec -T mariadb mariadb-dump --version 2>/dev/null | head -n1 | tr -d '\r')" || engine_version='' ;;
+    mysql) engine_version="$(compose exec -T mysql mysqldump --version 2>/dev/null | head -n1 | tr -d '\r')" || engine_version='' ;;
     sqlite) engine_version="$(compose exec -T nextcloud sqlite3 --version 2>/dev/null | head -n1 | tr -d '\r')" || engine_version=''
       if [ -z "$engine_version" ]; then
         engine_version="sqlite $(compose exec -T nextcloud php -r 'echo SQLite3::version()["versionString"];' 2>/dev/null | tr -d '\r')" || engine_version=''
@@ -337,6 +346,8 @@ if [ "$saas_flow" = yes ]; then
       --no-owner --no-privileges > "$restore_scratch/db.sql" ;;
     mariadb) compose exec -T -e MYSQL_PWD="$LF_TEST_PASSWORD" mariadb mariadb-dump -u nextcloud \
       --single-transaction nextcloud > "$restore_scratch/db.sql" ;;
+    mysql) compose exec -T -e MYSQL_PWD="$LF_TEST_PASSWORD" mysql mysqldump -u nextcloud \
+      --single-transaction --no-tablespaces --set-gtid-purged=OFF --column-statistics=0 nextcloud > "$restore_scratch/db.sql" ;;
     sqlite) compose exec -T nextcloud cat /var/www/html/data/nextcloud.db > "$restore_scratch/nextcloud.db" ;;
   esac
   compose exec -T --user root nextcloud tar -C /var/www/html -cf - data > "$restore_scratch/data.tar"
@@ -371,6 +382,8 @@ if [ "$saas_flow" = yes ]; then
       -v ON_ERROR_STOP=1 < "$restore_scratch/db.sql" ;;
     mariadb) compose_restore exec -T -e MYSQL_PWD="$restore_password" mariadb mariadb -u nextcloud nextcloud \
       < "$restore_scratch/db.sql" ;;
+    mysql) compose_restore exec -T -e MYSQL_PWD="$restore_password" mysql mysql -u nextcloud nextcloud \
+      < "$restore_scratch/db.sql" ;;
     sqlite) compose_restore exec -T --user root nextcloud sh -c 'cat > /var/www/html/data/nextcloud.db' \
       < "$restore_scratch/nextcloud.db" ;;
   esac
@@ -385,7 +398,7 @@ $CONFIG["dbname"] = "nextcloud";
 $CONFIG["maintenance"] = false;
 $engine = getenv("RESTORE_DB_ENGINE");
 if ($engine === "pgsql") { $CONFIG["dbhost"] = "db"; }
-if ($engine === "mariadb") { $CONFIG["dbhost"] = "mariadb"; }
+if (in_array($engine, ["mariadb", "mysql"], true)) { $CONFIG["dbhost"] = $engine; }
 if ($engine !== "sqlite") {
     // Same role name the isolated database service creates; the password is a fresh secret of the copy.
     $CONFIG["dbuser"] = "nextcloud";
@@ -401,6 +414,8 @@ file_put_contents("/var/www/html/config/config.php",
       | compose_restore exec -T -e PGPASSWORD="$restore_password" db psql -q -o /dev/null -U nextcloud -d nextcloud -v ON_ERROR_STOP=1 ;;
     mariadb) printf "ALTER USER 'nextcloud'@'%%' IDENTIFIED BY '%s';\nFLUSH PRIVILEGES;\n" "$restore_password" \
       | compose_restore exec -T -e MYSQL_PWD="$restore_root_password" mariadb mariadb -u root ;;
+    mysql) printf "ALTER USER 'nextcloud'@'%%' IDENTIFIED BY '%s';\nFLUSH PRIVILEGES;\n" "$restore_password" \
+      | compose_restore exec -T -e MYSQL_PWD="$restore_root_password" mysql mysql -u root ;;
   esac
   if [ "$LF_TEST_DATABASE" != sqlite ]; then
     restore_db_ok=no
@@ -408,7 +423,7 @@ file_put_contents("/var/www/html/config/config.php",
       if compose_restore exec -T --user www-data -e RESTORE_DB_ENGINE="$LF_TEST_DATABASE" \
         -e RESTORE_DB_PASSWORD="$restore_password" nextcloud php -r '
 $e = getenv("RESTORE_DB_ENGINE");
-$dsn = $e === "pgsql" ? "pgsql:host=db;dbname=nextcloud" : "mysql:host=mariadb;dbname=nextcloud";
+$dsn = $e === "pgsql" ? "pgsql:host=db;dbname=nextcloud" : "mysql:host=" . $e . ";dbname=nextcloud";
 try { new PDO($dsn, "nextcloud", getenv("RESTORE_DB_PASSWORD"), [PDO::ATTR_TIMEOUT => 5]); exit(0); }
 catch (Throwable $t) { fwrite(STDERR, "authenticated connection failed (SQLSTATE " . $t->getCode() . ")\n"); exit(1); }'; then
         restore_db_ok=yes; break
