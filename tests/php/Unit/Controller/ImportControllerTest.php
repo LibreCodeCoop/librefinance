@@ -21,6 +21,7 @@ final class ImportControllerTest extends TestCase {
     public static function codes(): array {
         return [
             'overpayment after the plan' => ['invoice_overpayment', 409],
+            'journal reversed after the plan' => ['journal_not_available', 409],
             'bill not issued' => ['invoice_not_issued', 409],
             'concurrent allocation' => ['invoice_concurrent_change', 409],
             'idempotency conflict' => ['idempotency_conflict', 409],

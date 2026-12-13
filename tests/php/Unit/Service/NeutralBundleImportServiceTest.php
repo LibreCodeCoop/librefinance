@@ -184,6 +184,25 @@ final class NeutralBundleImportServiceTest extends TestCase {
         self::assertSame(['begin', 'rollback'], $db->calls);
     }
 
+    public function testFailedCommitReleasesTheDriverTransactionAndKeepsTheOriginalError(): void {
+        $db = new class {
+            /** @var list<string> */
+            public array $calls = [];
+            public function beginTransaction(): void { $this->calls[] = 'begin'; }
+            public function commit(): void { throw new DomainException('import_concurrent_change'); }
+            public function rollBack(): void { $this->calls[] = 'rollback'; throw new \LogicException('no active transaction'); }
+            public function inTransaction(): bool { return false; }
+            public function executeStatement(string $sql): int { $this->calls[] = $sql; return 0; }
+        };
+        try {
+            $this->atomically($db, static fn (): array => ['ok' => true]);
+            self::fail('commit failure swallowed');
+        } catch (DomainException $e) {
+            self::assertSame('import_concurrent_change', $e->getMessage());
+        }
+        self::assertSame(['begin', 'rollback', 'ROLLBACK'], $db->calls);
+    }
+
     public function testSuccessfulEffectsRunCommitsWithoutRollback(): void {
         $db = self::recorder();
         self::assertSame(['ok' => true], $this->atomically($db, static fn (): array => ['ok' => true]));

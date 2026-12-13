@@ -26,7 +26,7 @@ use OCP\IDBConnection;
  * unverified for ControlTotalComparator, never zero. Matching destination
  * totals alone do not prove source coverage or accounting equivalence.
  */
-final class LedgerControlService {
+class LedgerControlService {
     private const MODULE = 'librefinance_reports';
     private const PAGE_SIZE = 50;
     private const CANONICAL = '/^(?:0|[1-9][0-9]{0,37})$/D';

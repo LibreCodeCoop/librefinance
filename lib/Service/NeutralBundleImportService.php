@@ -586,7 +586,7 @@ final class NeutralBundleImportService {
                 'import_bill_total_mismatch', 'import_bill_status_review',
                 'import_source_unavailable', 'source_binding_conflict',
                 'source_binding_stale', 'bank_transaction_matched',
-                'journal_already_claimed', 'fiscal_period_closed', 'invoice_overpayment',
+                'journal_already_claimed', 'journal_not_available', 'fiscal_period_closed', 'invoice_overpayment',
                 'invoice_not_issued', 'invoice_concurrent_change', 'idempotency_conflict' => 409,
             default => 422,
         };
@@ -660,11 +660,18 @@ final class NeutralBundleImportService {
             return $out;
         } catch (\Throwable $e) {
             try {
-                if ($db->inTransaction()) {
-                    $db->rollBack();
-                }
+                // A failed COMMIT (e.g. SQLITE_BUSY) can leave DBAL at nesting level zero
+                // while the driver transaction stays open: roll back regardless and fall
+                // back to a direct driver ROLLBACK (as LedgerService::abortTransaction).
+                $db->rollBack();
             } catch (\Throwable) {
-                // A secondary rollback failure never replaces the original error.
+                try {
+                    if (method_exists($db, 'executeStatement')) {
+                        $db->executeStatement('ROLLBACK');
+                    }
+                } catch (\Throwable) {
+                    // No transaction left at the driver; never replaces the original error.
+                }
             }
             throw $e;
         }
@@ -753,7 +760,7 @@ final class NeutralBundleImportService {
         foreach ($this->effectBatches($transferRows, self::TRANSFER_BATCH_RECORDS, 'librefinance.transfers.v1',
             'transfers', $source) as $json) {
             $hash = (string)$this->transfers()->preview($spaceId, $json)['previewHash'];
-            $r = $this->transfers()->apply($spaceId, $json, $hash, true);
+            $r = $this->transfers()->apply($spaceId, $json, $hash, true, $activeLegs);
             $result['transfers']['created'] += (int)$r['created'];
             $result['transfers']['skipped'] += (int)$r['skipped'];
         }
@@ -800,10 +807,18 @@ final class NeutralBundleImportService {
                 continue;
             }
             $journalId = $s['journalId'] ?? null;
+            $payKey = 'neutralpay:' . substr(hash('sha256', self::encode(['payment', $system,
+                $m['instanceId'], $company, $s['paymentSourceId']])), 0, 40);
             if ($journalId === null && $priorJournal !== null) {
                 if (isset($s['paymentDate'])
                     && substr((string)$s['paymentDate'], 0, 10) !== substr((string)$s['bookingDate'], 0, 10)) {
                     $result['settlements']['unresolved'][] = ['sourceId' => $s['sourceId'], 'reason' => 'settlement_date_mismatch'];
+                    continue;
+                }
+                // The replay must still be the same payment: the prior journal has to be the one
+                // posted under the CURRENT payment identity, never another payment's journal.
+                if ($this->journalIdByKey($spaceId, $payKey) !== $priorJournal) {
+                    $result['settlements']['unresolved'][] = ['sourceId' => $s['sourceId'], 'reason' => 'payment_identity_mismatch'];
                     continue;
                 }
                 $journalId = $priorJournal;
@@ -820,8 +835,6 @@ final class NeutralBundleImportService {
                     $result['settlements']['unresolved'][] = ['sourceId' => $s['sourceId'], 'reason' => 'settlement_date_mismatch'];
                     continue;
                 }
-                $payKey = 'neutralpay:' . substr(hash('sha256', self::encode(['payment', $system,
-                    $m['instanceId'], $company, $s['paymentSourceId']])), 0, 40);
                 try {
                     $posted = $this->finance->postImportedPaymentJournal($spaceId, self::MODULE,
                         (string)$s['bookingDate'], 'Neutral import payment ' . substr($payKey, 11, 16), $payKey,
@@ -838,9 +851,14 @@ final class NeutralBundleImportService {
             }
             $journalId = (int)$journalId;
             // The native allocation records the posted journal's effective date as the payment
-            // date, so a confirmed settlement date that differs stays unresolved. A missing
-            // journal is left to allocate(), which reports journal_posting_not_found.
-            if ($this->journalDateMismatch($spaceId, $journalId, (string)$s['bookingDate'])) {
+            // date, so a confirmed settlement date that differs stays unresolved. A journal that
+            // does not exist in this space is unresolved too and never blocks its valid peers.
+            $journalDate = $this->journalDate($spaceId, $journalId);
+            if ($journalDate === null) {
+                $result['settlements']['unresolved'][] = ['sourceId' => $s['sourceId'], 'reason' => 'journal_unresolved'];
+                continue;
+            }
+            if (substr($journalDate, 0, 10) !== substr((string)$s['bookingDate'], 0, 10)) {
                 $result['settlements']['unresolved'][] = ['sourceId' => $s['sourceId'], 'reason' => 'settlement_date_mismatch'];
                 continue;
             }
@@ -878,6 +896,11 @@ final class NeutralBundleImportService {
             }
             $usedJournals[(int)$journalId] = true;
             $r = $this->banking()->match($spaceId, $txId, (int)$journalId, true);
+            if ($r['released'] ?? false) {
+                // The operator released this match: it is neither applied nor replayed.
+                $result['reconciliations']['unresolved'][] = ['sourceId' => $rec['sourceId'], 'reason' => 'match_released'];
+                continue;
+            }
             $result['reconciliations'][($r['replayed'] ?? false) ? 'replayed' : 'applied']++;
         }
         return ['format' => self::EFFECTS_FORMAT, 'mappingHash' => $m['mappingHash'], 'effectsHash' => $effectsHash,
@@ -894,13 +917,24 @@ final class NeutralBundleImportService {
         return $id === false || $id === null ? null : (int)$id;
     }
 
-    private function journalDateMismatch(int $spaceId, int $journalId, string $bookingDate): bool {
+    /** Effective date of a journal of this space, or null when it does not exist. */
+    private function journalDate(int $spaceId, int $journalId): ?string {
         $q = $this->db()->getQueryBuilder();
         $q->select('effective_on')->from('lf_journals')
             ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
             ->andWhere($q->expr()->eq('id', $q->createNamedParameter($journalId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)));
         $on = $q->executeQuery()->fetchOne();
-        return $on !== false && substr((string)$on, 0, 10) !== substr($bookingDate, 0, 10);
+        return $on === false || $on === null ? null : (string)$on;
+    }
+
+    /** Journal posted under an external key in this space, if any. */
+    private function journalIdByKey(int $spaceId, string $key): ?int {
+        $q = $this->db()->getQueryBuilder();
+        $q->select('id')->from('lf_journals')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('external_key', $q->createNamedParameter($key)));
+        $id = $q->executeQuery()->fetchOne();
+        return $id === false || $id === null ? null : (int)$id;
     }
 
     /** @param array<string,mixed> $s */

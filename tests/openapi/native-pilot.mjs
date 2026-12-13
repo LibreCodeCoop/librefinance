@@ -156,7 +156,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       [method.toUpperCase() + ' ' + path.replace(/^\/index\.php/, ''), item[method]]))
     .filter(([key]) => bankKeys.has(key)))
   const keyOf = route => route.request + ' ' + route.path
-  assert.equal(routes.length, 56) // includes bank match release (#419), financial summary, drill-down and export (#402), neutral financial effects plan and apply (#401), member capital and reserve summary, drill-down and export (#403), migration control totals (#371), bank connections (#332), auto-sync opt-in (#372), sync status and trigger (#361), import-sources list and preview (#331), historical relationships (#360), source bindings (#368), ledger controls (#377) and neutral-bundle import review, plan and apply (#369)
+  assert.equal(routes.length, 57) // includes cutover reconciliation (#416), bank match release (#419), financial summary, drill-down and export (#402), neutral financial effects plan and apply (#401), member capital and reserve summary, drill-down and export (#403), migration control totals (#371), bank connections (#332), auto-sync opt-in (#372), sync status and trigger (#361), import-sources list and preview (#331), historical relationships (#360), source bindings (#368), ledger controls (#377) and neutral-bundle import review, plan and apply (#369)
   assert.deepEqual([...operations.keys()].sort(), routes.map(keyOf).sort())
   {
     const key = exportRoute.request + ' ' + exportRoute.path
@@ -276,6 +276,11 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     'librefinance.report.migrationcontroltotals': ['200', ['403', '404', '422', '429'],
       ['cutoff', 'scopes', 'diagnostics', 'diagnosticsTruncated'],
       [['spaceId', true], ['cutoff', true], ['includeBankClosing', false]], null],
+    'librefinance.report.cutoverreconciliation': ['200', ['403', '404', '409', '422', '429'],
+      ['cutoff', 'sourceWorkspaceId', 'destinationWorkspaceId', 'currency', 'scale', 'status', 'controls',
+        'diagnostics', 'limitations'],
+      [['spaceId', true]], [['sourceWorkspaceId', false], ['currency', false], ['scale', false], ['cutoff', false],
+        ['sourceControls', false]]],
     'librefinance.report.memberequity': ['200', ['403', '404', '409', '422', '429'],
       ['basis', 'year', 'contactId', 'currency', 'currencyPrecision', 'members', 'months', 'capitalMinor', 'reserveMinor',
         'supersededAnnualCount', 'overlapDifferenceMinor', 'unresolvedCount', 'unresolved', 'unavailable'],
@@ -819,6 +824,28 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   const missingControls = new Map(operations)
   missingControls.delete(controlsName)
   assert.throws(() => assertControlTotals(missingControls), /migration control totals route/)
+  // Cutover reconciliation (#416): per-control matched/different/unverified result.
+  const cutoverName = 'POST ' + base + 'cutover-reconciliation'
+  const assertCutover = specOperations => {
+    const op = specOperations.get(cutoverName)
+    assert(op, 'cutover reconciliation route')
+    const result = op.responses['200'].content['application/json'].schema
+    for (const field of ['cutoff', 'sourceWorkspaceId', 'destinationWorkspaceId', 'currency', 'scale',
+      'status', 'controls', 'diagnostics', 'limitations']) {
+      assert(result.properties[field], 'cutover reconciliation lacks ' + field)
+    }
+    assert.deepEqual([...result.properties.status.enum].sort(), ['different', 'matched', 'unverified'],
+      'cutover status enumerates matched, different and unverified')
+    assert(result.properties.controls.items.properties.reason, 'cutover control lacks reason')
+    assert.equal(op.responses['429'].headers['Retry-After'].schema.type, 'string')
+    for (const code of ['403', '404', '422']) {
+      assert(op.responses[code], 'cutover reconciliation lacks ' + code)
+    }
+  }
+  assertCutover(operations)
+  const missingCutover = new Map(operations)
+  missingCutover.delete(cutoverName)
+  assert.throws(() => assertCutover(missingCutover), /cutover reconciliation route/)
   // Destination ledger controls (#377): additive, exact string totals in the
   // comparator shape, unknown precision nullable. A stale spec must be rejected.
   const assertLedgerControls = specOperations => {

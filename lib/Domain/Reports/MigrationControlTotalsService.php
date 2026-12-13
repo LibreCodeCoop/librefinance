@@ -31,7 +31,7 @@ use OCA\LibreFinance\PublicAPI\FinanceApi;
  * verified_zero and unverified; a later one is still open at the cutoff. No
  * evidence date is inferred and nothing is written.
  */
-final class MigrationControlTotalsService {
+class MigrationControlTotalsService {
     private const DIRECTIONS = ['receivable' => 'receivable_outstanding', 'payable' => 'payable_outstanding'];
     private const MAX_SCOPES = 256;
     private const MAX_DIAGNOSTICS = 100;

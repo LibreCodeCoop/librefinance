@@ -1132,6 +1132,20 @@ class BankingService {
                 return ['id' => $transactionId, 'status' => 'matched', 'journalId' => $journalId,
                     'replayed' => true];
             }
+            if ($idempotent && $transaction['status'] === 'pending' && $journalId > 0) {
+                $rq = $this->db->getQueryBuilder();
+                $rq->select('id')->from('lfb_match_releases')
+                    ->where($rq->expr()->eq('space_id', $rq->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                    ->andWhere($rq->expr()->eq('transaction_id', $rq->createNamedParameter($transactionId, IQueryBuilder::PARAM_INT)))
+                    ->andWhere($rq->expr()->eq('journal_id', $rq->createNamedParameter($journalId, IQueryBuilder::PARAM_INT)))
+                    ->setMaxResults(1);
+                if ($rq->executeQuery()->fetchOne() !== false) {
+                    // The operator released this exact match: a replay must not reverse that decision.
+                    $this->db->commit();
+                    return ['id' => $transactionId, 'status' => 'pending', 'journalId' => $journalId,
+                        'replayed' => true, 'released' => true];
+                }
+            }
             if ($transaction['status'] !== 'pending') {
                 throw new DomainException('bank_transaction_matched');
             }

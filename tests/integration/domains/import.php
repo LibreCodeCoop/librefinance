@@ -4281,6 +4281,38 @@ $t->checkModule('the original pair still replays as skipped after the refused re
         'confirmed' => true], 200,
     static fn(array $v): bool => $v['result']['transfers']['created'] === 0
         && $v['result']['transfers']['skipped'] === 1 && $v['result']['transfers']['unresolved'] === []);
+// Interleaving (#401): a concurrent request committed a direction-neutral claim for the same leg ids
+// with another pairing AFTER this plan passed its plain-read conflict check. The claim is seeded the
+// way the winner would have committed it; apply must refuse (409) and create no transfer, and the
+// identical-pair replay of the applied transfer must stay a skip.
+$nfRace = $nfBundle(['accounts' => $nfGood['accounts'], 'transfer_legs' => [
+    $nfLeg('tl-race-out', 'cash', 'tl-race-in', 'out'), $nfLeg('tl-race-in', 'bank2', 'tl-race-out', 'in')]]);
+$nfRaceReview = $t->checkModule('the interleaved snapshot reviews', $a, $app, 'POST',
+    $nfBase . '/neutral-import/review', $nfRace['req'], 200, static fn(array $v): bool => $v['writes'] === false);
+$nfRaceBind = $nfRace['req'] + ['mappingHash' => $nfRaceReview['mappingHash']];
+$nfRacePlan = $t->checkModule('the interleaved snapshot plans one transfer', $a, $app, 'POST',
+    $nfBase . '/neutral-import/effects-plan', $nfRaceBind, 200,
+    static fn(array $v): bool => count($v['effects']['transfers']) === 1);
+foreach (['tl-race-out', 'tl-race-in'] as $nfRaceLeg) {
+    $nfRq = $scaleDb->getQueryBuilder();
+    $nfRq->insert('lfm_records')->values([
+        'space_id' => $nfRq->createNamedParameter((int)$nfSpace['id'], \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT),
+        'source_system' => $nfRq->createNamedParameter('generic'),
+        'source_company_id' => $nfRq->createNamedParameter($nfWs),
+        'record_kind' => $nfRq->createNamedParameter('transfer_leg'),
+        'source_record_id' => $nfRq->createNamedParameter($nfRaceLeg),
+        'target_id' => $nfRq->createNamedParameter(0, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT),
+        'payload_hash' => $nfRq->createNamedParameter(str_repeat('c', 64)),
+        'created_by' => $nfRq->createNamedParameter('synthetic-race'),
+        'created_at' => $nfRq->createNamedParameter(1, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT),
+    ])->executeStatement();
+}
+$t->checkModule('a leg claimed by a concurrent pairing refuses the transfer', $a, $app, 'POST',
+    $nfBase . '/neutral-import/effects-apply', $nfRaceBind + ['effectsHash' => $nfRacePlan['effectsHash'],
+        'confirmed' => true], 409);
+$nfRd = $scaleDb->getQueryBuilder();
+$nfRd->delete('lfm_records')->where($nfRd->expr()->eq('created_by', $nfRd->createNamedParameter('synthetic-race')))
+    ->executeStatement();
 if ($t->check('journals after the failed run and its retries', $a, 'GET', $nfBase . '/journals', null, 200)
     !== $nfJournalsBefore) {
     throw new \RuntimeException('The failed run or its retries posted journal entries.');
@@ -4449,9 +4481,10 @@ $npBase1 = [
     'contacts' => [$neRec('vendor-1', 'master_data', 'librefinance.neutral.contact.v1',
         ['name' => 'Synthetic source-only vendor', 'contact_kind' => 'vendor'], [], [])],
     'bills' => [$npBill('b1', $npNum . '1', '7000'), $npBill('b2', $npNum . '2', '3000'),
-        $npBill('b3', $npNum . '3', '2000'), $npBill('b4', $npNum . '4', '1500')],
+        $npBill('b3', $npNum . '3', '2000'), $npBill('b4', $npNum . '4', '1500'),
+        $npBill('b5', $npNum . '5', '2500')],
     'bill_lines' => [$npLine('l1', 'b1', '7000'), $npLine('l2', 'b2', '3000'),
-        $npLine('l3', 'b3', '2000'), $npLine('l4', 'b4', '1500')],
+        $npLine('l3', 'b3', '2000'), $npLine('l4', 'b4', '1500'), $npLine('l5', 'b5', '2500')],
 ];
 $npBundle = static function (array $groups) use ($hrEncode, $npWs): array {
     $resources = [];
@@ -4592,6 +4625,28 @@ $npPeerJournal = (int)$npPeer->executeQuery()->fetchOne();
 if ($npCount('lfi_allocations') !== 3 || count($npNewJournals) !== 1
     || $npNewJournals[0] !== $npPeerJournal || $npPeerJournal <= 0) {
     throw new \RuntimeException('The disabled-account run must post exactly the peer journal and allocation.');
+}
+
+// Missing explicit journal (#401): s6 names a posted journal that does not exist in this workspace. It must be
+// unresolved (journal_unresolved) with a 200 response, never abort the run; the valid source-only peer s5 (b3,
+// 2000) applies, and exactly one allocation and one journal are added (the peer's). Positive control: s5.
+$npPayMissing = $neRec('p6', 'settlement', 'librefinance.neutral.payment.v1', ['origin_id' => 'p6',
+    'date' => '2026-01-12', 'counteraccount' => '5000', 'posted_journal_id' => 2000000000],
+    [$neBrl('amount', '1500')], [$npRef('accounts', 'cash', 'account')]);
+$npMissing = $npPlanApply($npBase1 + [
+    'payments' => [$npPay('p5', '2026-01-12', '5000', '2500'), $npPayMissing],
+    'settlements' => [$npSet('s5', 'b5', 'p5', '2026-01-12', '2500'), $npSet('s6', 'b4', 'p6', '2026-01-12', '1500')],
+], 'the missing-journal variant');
+$npIdsBeforeMissing = $npJournalIds($t->check('journals before the missing-journal run', $a, 'GET', $npBase . '/journals', null, 200));
+$t->checkModule('a settlement naming a missing journal is unresolved and its valid peer applies', $a, $app,
+    'POST', $npBase . '/neutral-import/effects-apply', $npMissing, 200,
+    static fn(array $v): bool => $v['result']['settlements']['applied'] === 1
+        && count($v['result']['settlements']['unresolved']) === 1
+        && $v['result']['settlements']['unresolved'][0]['sourceId'] === 's6'
+        && $v['result']['settlements']['unresolved'][0]['reason'] === 'journal_unresolved');
+$npIdsAfterMissing = $npJournalIds($t->check('journals after the missing-journal run', $a, 'GET', $npBase . '/journals', null, 200));
+if ($npCount('lfi_allocations') !== 4 || count(array_diff($npIdsAfterMissing, $npIdsBeforeMissing)) !== 1) {
+    throw new \RuntimeException('The missing-journal run must add exactly the peer journal and allocation.');
 }
 
 // Apply-time journal_conflict guard (#401). The journal of a source-only payment exists only once apply has
@@ -5038,6 +5093,39 @@ $t->checkModule('the replay against the original journal still succeeds', $a, $a
     $nsBase . '/neutral-import/effects-apply', $nsApply, 200,
     static fn(array $v): bool => $v['result']['reconciliations']['replayed'] === 1
         && $v['result']['settlements']['replayed'] === 1);
+
+// Released match (#401): after an operator releases an applied neutral reconciliation, an exact retry of the
+// confirmed apply must not reinstate it. The reconciliation stays unresolved (match_released), counted as
+// neither applied nor replayed; the transaction stays pending with no new claim and no new matched audit row.
+// Control: the settlement still replays, and the earlier still-matched replay stayed a replay (above).
+$nsTxQ = $scaleDb->getQueryBuilder();
+$nsTxQ->select('id')->from('lfb_transactions')
+    ->where($nsTxQ->expr()->eq('space_id', $nsTxQ->createNamedParameter($nsSpaceId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+    ->andWhere($nsTxQ->expr()->eq('matched_journal_id', $nsTxQ->createNamedParameter($nsJournalId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)));
+$nsTxId = (int)$nsTxQ->executeQuery()->fetchOne();
+$nsMatchedAudit = static fn(): int => $nsCount('lfb_audit', ['space_id' => $nsSpaceId, 'transaction_id' => $nsTxId],
+    ['action' => 'bank_transaction.matched']);
+$nsAuditBefore = $nsMatchedAudit();
+$nsClaimsBefore = $nsCount('lf_journal_claims', ['space_id' => $nsSpaceId, 'journal_id' => $nsJournalId]);
+$t->checkModule('the operator releases the neutral reconciliation match', $a, 'librefinance_banking', 'POST',
+    $nsBase . '/transactions/' . $nsTxId . '/release-match',
+    ['reason' => 'Synthetic neutral release', 'expectedJournalId' => $nsJournalId], 200,
+    static fn(array $v): bool => ($v['status'] ?? null) === 'pending');
+$nsClaimsReleased = $nsCount('lf_journal_claims', ['space_id' => $nsSpaceId, 'journal_id' => $nsJournalId]);
+$t->checkModule('an exact retry does not reinstate a released match', $a, $app, 'POST',
+    $nsBase . '/neutral-import/effects-apply', $nsApply, 200,
+    static fn(array $v): bool => $v['result']['reconciliations']['applied'] === 0
+        && $v['result']['reconciliations']['replayed'] === 0
+        && count($v['result']['reconciliations']['unresolved']) === 1
+        && $v['result']['reconciliations']['unresolved'][0]['reason'] === 'match_released'
+        && $v['result']['settlements']['replayed'] === 1);
+if ($nsCount('lfb_transactions', ['space_id' => $nsSpaceId, 'id' => $nsTxId], ['status' => 'pending']) !== 1
+    || $nsCount('lfb_transactions', ['space_id' => $nsSpaceId, 'matched_journal_id' => $nsJournalId]) !== 0
+    || $nsCount('lf_journal_claims', ['space_id' => $nsSpaceId, 'journal_id' => $nsJournalId]) !== $nsClaimsReleased
+    || $nsClaimsReleased >= $nsClaimsBefore
+    || $nsMatchedAudit() !== $nsAuditBefore) {
+    throw new \RuntimeException('A retried neutral apply reinstated a match the operator released.');
+}
 
 // Neutral tax rules (#399): qualified rules and line references map through the same confirmed
 // import. Expected amounts are computed by hand (2 x 10000 at 10 percent exclusive = 2000 tax,

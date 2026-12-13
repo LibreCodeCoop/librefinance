@@ -55,7 +55,7 @@ final class TransferImportService {
 
     /** @return array<string,mixed> */
     public function apply(int $spaceId, string $exportJson,
-        string $previewHash, bool $confirmed): array {
+        string $previewHash, bool $confirmed, array $legs = []): array {
         $this->requireModules($spaceId);
         if (!$confirmed) {
             throw new DomainException('import_confirmation_required');
@@ -71,7 +71,21 @@ final class TransferImportService {
             if (!$review['ready']) {
                 throw new DomainException('import_conflict');
             }
+            $batchLegs = [];
+            foreach ($batch['transfers'] as $row) {
+                if (isset($legs[$row['sourceId']])) {
+                    $batchLegs[$row['sourceId']] = (string)$legs[$row['sourceId']];
+                }
+            }
+            // Direction-neutral claim per leg id, written in this transaction: a concurrent
+            // opposite-direction or re-paired plan hits the unique index (import_conflict)
+            // instead of both passing the plain-read conflict check.
+            $this->claimLegs($spaceId, $batch['source'], $batchLegs);
+            if ($this->legConflicts($spaceId, $batch['source'], $batchLegs) !== []) {
+                throw new DomainException('import_conflict');
+            }
             $created = 0;
+            $newTargets = [];
             if ($review['_newTransfers'] !== []) {
                 $targets = $this->banking()->appendPending(
                     $spaceId, $review['_newTransfers']);
@@ -80,6 +94,7 @@ final class TransferImportService {
                     if (!is_int($targetId) || $targetId <= 0) {
                         throw new DomainException('transfer_target_missing');
                     }
+                    $newTargets[$entry['sourceId']] = $targetId;
                     $this->insert('lfm_records', [
                         'space_id' => $spaceId,
                         'source_system' => $batch['source']['system'],
@@ -95,6 +110,10 @@ final class TransferImportService {
                 }
             }
             $skipped = count($batch['transfers']) - $created;
+            if ($batchLegs !== []) {
+                // Inbound binding commits or rolls back together with the pending transfers.
+                $this->bindInboundLegs($spaceId, $batch['source'], $batchLegs, $newTargets);
+            }
             $this->insert('lfm_audit', [
                 'space_id' => $spaceId,
                 'source_system' => $batch['source']['system'],
@@ -502,6 +521,59 @@ final class TransferImportService {
             }
         }
         return $conflicts;
+    }
+
+    /**
+     * Claims every leg id (both directions) with the pairing it belongs to. An existing claim
+     * with the identical pairing is a replay; any other pairing is a conflict. A concurrent
+     * insert of the same leg id violates the unique index and surfaces as import_conflict.
+     *
+     * @param array{system:string,companyId:string} $source
+     * @param array<string,string> $legs outbound sourceId => inbound sourceId
+     */
+    private function claimLegs(int $spaceId, array $source, array $legs): void {
+        $claims = [];
+        foreach ($legs as $out => $in) {
+            $pair = hash('sha256', json_encode([(string)$out, (string)$in], JSON_THROW_ON_ERROR));
+            foreach ([(string)$out, (string)$in] as $id) {
+                if (isset($claims[$id]) && $claims[$id] !== $pair) {
+                    throw new DomainException('import_conflict');
+                }
+                $claims[$id] = $pair;
+            }
+        }
+        if ($claims === []) {
+            return;
+        }
+        $existing = [];
+        foreach (array_chunk(array_keys($claims), 500) as $chunk) {
+            $q = $this->db->getQueryBuilder();
+            $q->select('source_record_id', 'payload_hash')->from('lfm_records')
+                ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('source_system', $q->createNamedParameter($source['system'])))
+                ->andWhere($q->expr()->eq('source_company_id', $q->createNamedParameter($source['companyId'])))
+                ->andWhere($q->expr()->eq('record_kind', $q->createNamedParameter('transfer_leg')))
+                ->andWhere($q->expr()->in('source_record_id',
+                    $q->createNamedParameter(array_map('strval', $chunk), IQueryBuilder::PARAM_STR_ARRAY)));
+            foreach ($q->executeQuery()->fetchAllAssociative() as $row) {
+                $existing[(string)$row['source_record_id']] = (string)$row['payload_hash'];
+            }
+        }
+        foreach ($claims as $id => $pair) {
+            if (isset($existing[(string)$id])) {
+                if (!hash_equals($existing[(string)$id], $pair)) {
+                    throw new DomainException('import_conflict');
+                }
+                continue;
+            }
+            $this->insert('lfm_records', [
+                'space_id' => $spaceId, 'source_system' => $source['system'],
+                'source_company_id' => $source['companyId'], 'record_kind' => 'transfer_leg',
+                'source_record_id' => (string)$id, 'target_id' => 0,
+                'payload_hash' => $pair,
+                'created_by' => $this->actor(), 'created_at' => time(),
+            ]);
+        }
     }
 
     /**

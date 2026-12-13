@@ -678,6 +678,51 @@ verificado (um único evento de auditoria cujo dia UTC é até o corte) não é 
 em aberto; se o dia for posterior ao corte, o título conta como em aberto. Um
 título cancelado emitido após o corte não é varrido.
 
+### Reconciliação de virada (somente leitura)
+
+`POST /spaces/{spaceId}/cutover-reconciliation` compara totais de controle da
+origem, informados de forma independente, com os totais de destino da gestão
+`spaceId`. O POST só transporta os totais da origem; nada é escrito. Corpo:
+`sourceWorkspaceId` (identificador da gestão de origem), `currency`, `scale`
+(precisão), `cutoff` (UTC à meia-noite, `YYYY-MM-DDT00:00:00Z`; o dia civil é
+inclusivo para todos os controles) e `sourceControls` (no máximo 4 itens
+`{name, minor}`, `minor` em string inteira canônica não negativa, sem zeros à
+esquerda nem decimais). Todos os campos são obrigatórios: pareamento, moeda,
+precisão e corte nunca são deduzidos.
+
+Os quatro controles são `receivable_outstanding`, `payable_outstanding`
+(`MigrationControlTotalsService`), `ledger_debit_total` e `ledger_credit_total`
+(`LedgerControlService`, dia efetivo inclusivo; o rótulo `T23:59:59Z` é
+trocado pelo corte pedido, o mesmo dia). Uma única chamada do
+`ControlTotalComparator` exige os quatro. A resposta traz `status` geral
+(`matched`, `different` ou `unverified`, com a precedência do comparador),
+`controls` (por controle: `name`, `status` `matched`/`different`/`unverified` e
+`reason`), `diagnostics` (apenas `code`, `side` e `control`, sem valores
+monetários, no máximo 64) e `limitations`.
+
+Evidência ausente nunca vira zero: controle não informado, duplicado ou
+indisponível no destino (saldo importado sem baixas datadas, moeda sem
+obrigações varridas, total do razão indisponível) é `unverified`. Moeda
+diferente da moeda funcional registrada, ou precisão diferente da registrada,
+retorna 422 `incompatible_currency` / `incompatible_scale`. Outros 422:
+`invalid_date`, `invalid_currency`, `invalid_scale`, `invalid_source_workspace`,
+`invalid_source_controls`, `unsupported_source_control`. Exige `reports.read` e
+`obligations.read` (403 sem elas, 404 fora da gestão), usa o orçamento de
+leitura do razão (429 com `Retry-After`) e retorna 409 se o razão mudou durante
+a leitura.
+
+O razão é lido antes e novamente depois dos totais de recebíveis e pagáveis;
+se os dois resultados diferirem, a resposta é 409 `ledger_report_changed` e
+nada é comparado. Limitação residual: as leituras não compartilham uma única
+transação nem uma revisão única do destino. Uma mudança que altere só os totais
+de recebíveis/pagáveis, sem alterar o razão, durante a leitura não é detectada;
+repita a reconciliação com o destino quiescente.
+
+Limitações: a igualdade prova apenas os quatro controles declarados; não prova
+cobertura da origem, não atesta a origem e não prova equivalência contábil. Só
+a moeda funcional da gestão tem totais do razão, e a reconciliação cobre uma
+moeda e um corte por chamada.
+
 ## Razão contábil por conta
 
 `GET /spaces/{spaceId}/general-ledger?accountId=1&from=2026-01-01&through=2026-12-31`
