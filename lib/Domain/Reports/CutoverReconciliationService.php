@@ -52,7 +52,10 @@ final class CutoverReconciliationService {
         $ageing = $this->migration->controls($spaceId, $cutoff);
         // Re-read the ledger after the obligation totals: a journal posted
         // between the reads must not yield a vector that never existed.
-        if ($this->ledger->controls($spaceId, $day) !== $ledger) {
+        // Obligation totals can change without any journal, so they are
+        // read twice as well: both providers must be stable across the span.
+        if ($this->ledger->controls($spaceId, $day) !== $ledger
+            || $this->migration->controls($spaceId, $cutoff) !== $ageing) {
             throw new DomainException('ledger_report_changed');
         }
         return self::compose((string)$spaceId, $sourceWorkspaceId, $currency, $scale, $cutoff,

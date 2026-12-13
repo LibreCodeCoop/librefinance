@@ -51,7 +51,7 @@ $accountsOf = static function (array $book) use ($t, $a): array {
 };
 $request = static function (string $currency = 'BRL', int $scale = 2, string $cutoff = '2026-03-31T00:00:00Z',
     ?array $controls = null): array {
-    return ['sourceWorkspaceId' => 'legacy-1', 'currency' => $currency, 'scale' => $scale, 'cutoff' => $cutoff,
+    return ['sourceWorkspaceId' => 'legacy-1', 'currency' => $currency, 'scale' => (string)$scale, 'cutoff' => $cutoff,
         'sourceControls' => $controls ?? [
             ['name' => 'receivable_outstanding', 'minor' => '25000'],
             ['name' => 'payable_outstanding', 'minor' => '7000'],
@@ -154,7 +154,7 @@ $t->checkModule('unsupported source control is rejected', $a, $app, 'POST', $pat
     $request('BRL', 2, '2026-03-31T00:00:00Z', [['name' => 'bank_closing_balance', 'minor' => '1']]), 422);
 $t->checkModule('oversized source evidence is rejected', $a, $app, 'POST', $path($one),
     $request('BRL', 2, '2026-03-31T00:00:00Z', array_fill(0, 5, ['name' => 'payable_outstanding', 'minor' => '1'])), 422);
-foreach (['non-numeric' => 'abc', 'fractional' => 2.5, 'signed' => '-1', 'padded' => '02'] as $label => $badScale) {
+foreach (['non-numeric' => 'abc', 'fractional' => '2.5', 'signed' => '-1', 'padded' => '02'] as $label => $badScale) {
     $t->checkModule($label . ' precision is rejected, never coerced', $a, $app, 'POST', $path($one),
         ['scale' => $badScale] + $request(), 422, static fn(array $v): bool => $v['error'] === 'invalid_scale');
 }
