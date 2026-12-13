@@ -160,6 +160,22 @@ final class ImportServiceTest extends TestCase {
         self::assertSame(2, $rows[0]['lines'][0]['quantity']);
     }
 
+    public function testHistoricalDocumentNumbersKeepInternalSpacesAndRejectControls(): void {
+        $rows = $this->call('normalizeBills', [self::bill(['number' => ' Receipt 2026 / 12 '])]);
+        self::assertSame('RECEIPT 2026 / 12', $rows[0]['number']);
+        foreach (["Receipt\t12", "Receipt\n12", 'Receipt@12'] as $invalid) {
+            try {
+                $this->call('normalizeBills', [self::bill(['number' => $invalid])]);
+                self::fail('Expected rejection of invalid document number');
+            } catch (DomainException $e) {
+                self::assertSame('invalid_import_bill', $e->getMessage());
+            }
+        }
+        $this->expectExceptionMessage('duplicate_import_bill');
+        $this->call('normalizeBills', [self::bill(['number' => 'Receipt 12']),
+            self::bill(['sourceId' => 'bill-2', 'number' => ' receipt 12 '])]);
+    }
+
     public function testMissingPaymentEvidenceStaysNullAndIsNeverInferred(): void {
         $rows = $this->call('normalizeBills', [self::bill(['paidMinor' => null])]);
         self::assertNull($rows[0]['paidMinor']);

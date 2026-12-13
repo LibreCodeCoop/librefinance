@@ -403,8 +403,8 @@ class FinanceApi {
         } catch (\Throwable) {
             return 'bill_capability_unavailable';
         }
-        $number = strtoupper(trim($number));
-        if (!preg_match('~^[A-Z0-9_./:-]{2,80}$~', $number)) {
+        $number = strtoupper(trim($number, ' '));
+        if (!preg_match('~^[A-Z0-9_./: -]{2,80}$~D', $number)) {
             return 'bill_number_invalid';
         }
         $q = $this->db->getQueryBuilder();

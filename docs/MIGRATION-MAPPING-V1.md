@@ -953,3 +953,8 @@ archived records, unsupported layouts and withheld relationships remain in
 the capture, not financial postings. This internal service does not yet
 provide an operator UI, complete historical settlement application or
 cutover attestation.
+
+Historical commercial document numbers retain internal ASCII spaces within the
+native uppercase key grammar (2–80 characters). Outer spaces are normalized;
+control characters and ambiguous destination keys are rejected. The original
+source identifier remains in the capture evidence.

@@ -128,7 +128,7 @@ final class NeutralRecordLayout {
                 'id' => 'librefinance.neutral.bill.v1', 'kind' => 'commercial_document',
                 'destination' => 'normalized bills[]', 'states' => ['active'],
                 'fields' => [
-                    'number' => $text(true, 80, '~^[A-Z0-9_./:-]{2,80}$~D'),
+                    'number' => $text(true, 80, '~^[A-Z0-9_./: -]{2,80}$~D'),
                     'issue_on' => $date(true),
                     'due_on' => $date(true),
                     'status' => $text(true, 32, '/^[a-z0-9_ -]{1,32}$/D'),
@@ -160,7 +160,7 @@ final class NeutralRecordLayout {
                 'id' => 'librefinance.neutral.invoice.v1', 'kind' => 'commercial_document',
                 'destination' => 'normalized salesInvoices[]', 'states' => ['active'],
                 'fields' => [
-                    'number' => $text(true, 80, '~^[A-Z0-9_./:-]{2,80}$~D'),
+                    'number' => $text(true, 80, '~^[A-Z0-9_./: -]{2,80}$~D'),
                     'issue_on' => $date(true),
                     'due_on' => $date(true),
                     'status' => $text(true, 32, '/^[a-z0-9_ -]{1,32}$/D'),

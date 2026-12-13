@@ -83,21 +83,21 @@ $docMoney = [$money('total', '990'), $money('subtotal', '900'), $money('tax', '9
 $lineFields = ['description' => 'Synthetic two-unit service', 'quantity' => '2', 'tax_evidence' => 'rules'];
 $lineMoney = [$money('unit_price', '500'), $money('discount', '100')];
 $records['bills'] = [
-    $record('bills', 'bill-good', ['number' => 'STAGED-BILL'] + $docFields,
+    $record('bills', 'bill-good', ['number' => 'STAGED BILL'] + $docFields,
         [$ref('contacts', 'supplier', 'supplier')], $docMoney),
-    $record('bills', 'bill-paid', ['number' => 'STAGED-BILL-PAID', 'status' => 'paid'] + $docFields,
+    $record('bills', 'bill-paid', ['number' => 'STAGED BILL PAID', 'status' => 'paid'] + $docFields,
         [$ref('contacts', 'supplier', 'supplier')], array_replace($docMoney, [3 => $money('paid', '990')])),
     $record('bills', 'bill-bad-paid', ['number' => 'STAGED-BAD-PAID', 'status' => 'paid'] + $docFields,
         [$ref('contacts', 'supplier', 'supplier')], array_replace($docMoney, [3 => $money('paid', '989')])),
     $record('bills', 'bill-bad-child', ['number' => 'STAGED-BAD-CHILD'] + $docFields,
         [$ref('contacts', 'supplier', 'supplier')], $docMoney),
-    $record('bills', 'bill-dup-a', ['number' => 'STAGED-BILL-DUP'] + $docFields,
+    $record('bills', 'bill-dup-a', ['number' => 'STAGED BILL DUP'] + $docFields,
         [$ref('contacts', 'supplier', 'supplier')], $docMoney),
-    $record('bills', 'bill-dup-b', ['number' => 'STAGED-BILL-DUP'] + $docFields,
+    $record('bills', 'bill-dup-b', ['number' => 'STAGED BILL DUP'] + $docFields,
         [$ref('contacts', 'supplier', 'supplier')], $docMoney),
 ];
 $records['invoices'] = [
-    $record('invoices', 'invoice-good', ['number' => 'STAGED-INVOICE'] + $docFields,
+    $record('invoices', 'invoice-good', ['number' => 'STAGED INVOICE'] + $docFields,
         [$ref('contacts', 'customer', 'customer')], $docMoney),
 ];
 $records['bill_lines'] = [];
@@ -195,8 +195,8 @@ try {
             && (int)$doc['total_minor'] === 990 && (int)$doc['paid_minor'] === 0;
     }
     $t->record('staged purchase and sales documents preserve independently calculated tax and discount totals',
-        $exact && array_column($destination, 'number') === ['STAGED-BILL', 'STAGED-BILL-PAID', 'STAGED-INVOICE'], 'commercial totals');
-    $paidBill = array_values(array_filter($destination, static fn(array $doc): bool => $doc['number'] === 'STAGED-BILL-PAID'))[0] ?? [];
+        $exact && array_column($destination, 'number') === ['STAGED BILL', 'STAGED BILL PAID', 'STAGED INVOICE'], 'commercial totals');
+    $paidBill = array_values(array_filter($destination, static fn(array $doc): bool => $doc['number'] === 'STAGED BILL PAID'))[0] ?? [];
     $q = $db->getQueryBuilder();
     $evidence = $q->select('source_status', 'source_paid_minor', 'outstanding_minor', 'obligation_id')
         ->from('lfi_bill_origins')->where($q->expr()->eq('space_id', $q->createNamedParameter($space, IQueryBuilder::PARAM_INT)))

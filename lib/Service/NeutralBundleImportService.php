@@ -862,9 +862,11 @@ final class NeutralBundleImportService {
             $ok = false;
             $d('unqualified_field', $field, $detail);
         };
-        $number = self::text($o['number'] ?? null, 80);
+        $rawNumber = $o['number'] ?? null;
+        $number = is_string($rawNumber) && preg_match('/[\x00-\x1F\x7F]/', $rawNumber) === 0
+            ? self::text($rawNumber, 80) : null;
         $number = $number === null ? null : strtoupper($number);
-        if ($number === null || preg_match('~^[A-Z0-9_./:-]{2,80}$~D', $number) !== 1) {
+        if ($number === null || preg_match('~^[A-Z0-9_./: -]{2,80}$~D', $number) !== 1) {
             $bad('number');
             $number = null;
         }

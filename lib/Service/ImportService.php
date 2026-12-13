@@ -1716,11 +1716,11 @@ final class ImportService {
                 || $row['lines'] === [] || count($row['lines']) > 20) {
                 throw new DomainException('invalid_import_bill');
             }
-            $number = strtoupper(trim($row['number']));
+            $number = strtoupper(trim($row['number'], ' '));
             $currency = strtoupper(trim($row['currency']));
             $status = strtolower(trim($row['status']));
             $country = strtoupper(trim($row['country']));
-            if (!preg_match('~^[A-Z0-9_./:-]{2,80}$~D', $number)
+            if (!preg_match('~^[A-Z0-9_./: -]{2,80}$~D', $number)
                 || !preg_match('/^[A-Z]{3}$/D', $currency)
                 || !preg_match('/^[a-z0-9_ -]{1,32}$/D', $status)
                 || !preg_match('/^[A-Z]{2}$/D', $country)) {

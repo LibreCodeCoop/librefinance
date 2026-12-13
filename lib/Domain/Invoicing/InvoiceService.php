@@ -185,11 +185,11 @@ final class InvoiceService {
             }
         }
 
-        $reference = strtoupper(trim($reference));
+        $reference = strtoupper(trim($reference, ' '));
         if ($kind !== '' && !in_array($kind, ['invoice', 'bill'], true)) {
             throw new DomainException('invalid_invoice_kind');
         }
-        if ($reference !== '' && !preg_match('~^[A-Z0-9_./:-]{2,80}$~D', $reference)) {
+        if ($reference !== '' && !preg_match('~^[A-Z0-9_./: -]{2,80}$~D', $reference)) {
             throw new DomainException('invalid_duplicate_evidence');
         }
         $from = $through = null;
@@ -370,8 +370,8 @@ final class InvoiceService {
         string $issueOn,string $dueOn,array $lines,string $country,?string $region=null,
         array $customFields=[]):array {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'invoice.manage');
-        $number=strtoupper(trim($number));
-        if(!preg_match('~^[A-Z0-9_./:-]{2,80}$~',$number)){throw new DomainException('invalid_invoice_number');}
+        $number=strtoupper(trim($number, ' '));
+        if(!preg_match('~^[A-Z0-9_./: -]{2,80}$~D',$number)){throw new DomainException('invalid_invoice_number');}
         if(!in_array($kind,['invoice','bill'],true)){throw new DomainException('invalid_invoice_kind');}
         ['country'=>$country,'region'=>$region,'details'=>$details,'totals'=>$totals,
             'currency'=>$currency,'custom'=>$custom]=$this->prepareDraft($spaceId,$kind,0,true,
