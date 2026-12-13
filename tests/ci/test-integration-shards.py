@@ -37,6 +37,45 @@ lf_run_integration_shards "$1"
                     f"LF_INTEGRATION_SHARD_START {shard}",
                     f"SUITE {shard}", f"LF_INTEGRATION_SHARD_PASS {shard}")])
 
+    def test_governance_behat_loop_preserves_dispatcher_identity(self):
+        smoke = (ROOT / "tests/ci/smoke.sh").read_text()
+        block = re.search(r'^  if \[ "\$\{LF_RUN_BEHAT:-1\}" = 1 \]; then\n(.*?)^  fi$', smoke, re.M | re.S)[0]
+        code = "source tests/ci/integration-shards.sh\ncompose() { printf '%s\\n' \"BEHAT $*\"; }\ntest() { return 0; }\nexport LF_TEST_USER_PASS=synthetic\nlf_integration_governance() {\n" + block + "\n}\nlf_run_integration_shards governance"
+        # Stub only the Behat executable and command. The real shell block runs
+        # under the real dispatcher, including Bash's dynamic local scope.
+        for enabled in ("0", "1"):
+            result = bash("export LF_RUN_BEHAT=" + enabled + "\n" + code)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("LF_INTEGRATION_SHARD_PASS governance", result.stdout)
+            self.assertNotIn("LF_INTEGRATION_SHARD_PASS 2/2", result.stdout)
+            if enabled == "1":
+                self.assertIn("run-shards.sh 1/2", result.stdout)
+                self.assertIn("run-shards.sh 2/2", result.stdout)
+
+    def test_config_mount_guard_rejects_previous_container(self):
+        code = r"""
+source tests/ci/integration-shards.sh
+docker() {
+  case "$1" in
+    ps) [ "$SCENARIO" != list-error ] || return 1; printf '%s\n' fake ;;
+    inspect) [ "$SCENARIO" != inspect-error ] || return 1
+      case "$SCENARIO" in
+        same) printf '%s\n' "$TARGET" ;;
+        other) printf '%s\n' "$TARGET-other" ;;
+      esac ;;
+    *) return 99 ;;
+  esac
+}
+export TARGET="$PWD/tests/ci/.runtime-config"
+lf_require_unused_config "$TARGET"
+"""
+        for scenario, success in (("same", False), ("other", True), ("list-error", False), ("inspect-error", False)):
+            with self.subTest(scenario=scenario):
+                result = bash("export SCENARIO=" + scenario + "\n" + code)
+                self.assertEqual(result.returncode == 0, success, result.stderr)
+                if not success:
+                    self.assertNotEqual(result.returncode, 127, "guard function missing")
+
     def test_unknown_shard_fails_before_installation(self):
         result = bash('source tests/ci/integration-shards.sh; lf_run_integration_shards "$1"', "typo")
         self.assertEqual(result.returncode, 2)

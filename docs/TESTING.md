@@ -101,7 +101,10 @@ seletores desconhecidos e combinações com execução de navegador antes de
 iniciar o ambiente. Cada job tem uma instalação e volumes próprios; para
 executar shards simultaneamente no mesmo host, use também checkouts e
 árvores de servidor independentes. Não compartilhe estado financeiro entre
-jobs. O fragmento `banking-provider-staging.php` é executado e verificado
+jobs. O lock do checkout e a inspeção de mounts impedem reutilizar a
+configuração de um container sobrevivente, inclusive após interrupção ou
+falha no teardown. Nesse caso, identifique e remova apenas o projeto
+descartável anterior antes de tentar novamente. O fragmento `banking-provider-staging.php` é executado e verificado
 dentro de `banking.php`, sem uma segunda execução do teste bancário inteiro.
 
 Os logs registram `LF_INTEGRATION_SHARD_START/PASS` e

@@ -76,6 +76,9 @@ if ! flock -n 9; then
   echo 'LibreFinance smoke already running in this checkout; no containers were touched' >&2
   exit 75
 fi
+# The lock alone cannot detect an interrupted run with a surviving container.
+# Refuse before touching config, regardless of the previous shard or database.
+lf_require_unused_config "$(realpath tests/ci/.runtime-config)" || exit 75
 export LF_TEST_PASSWORD="$(openssl rand -hex 24)"
 export LF_TEST_ADMIN_PASSWORD="$(openssl rand -hex 24)"
 export LF_TEST_DB_ROOT_PASSWORD="$(openssl rand -hex 24)"
@@ -203,8 +206,12 @@ cleanup() {
   # Nextcloud runs as www-data inside the container. Restore host ownership
   # before removing the only mutable CI config file on the checkout.
   compose exec -T --user root nextcloud chown -R "$(id -u):$(id -g)" /var/www/html/config || true
-  compose down --volumes --remove-orphans || true
-  rm -f tests/ci/.runtime-config/config.php || true
+  if compose down --volumes --remove-orphans; then
+    rm -f tests/ci/.runtime-config/config.php || true
+  else
+    echo 'Disposable lab teardown failed; configuration retained for safe recovery.' >&2
+    if [ "$rc" -eq 0 ]; then rc=1; fi
+  fi
   if [ -n "${l10n_tmp:-}" ]; then rm -rf "$l10n_tmp" || true; fi
   exit "$rc"
 }
@@ -536,11 +543,12 @@ lf_integration_governance() {
       echo "Behat dependencies missing. Run composer install in tests/behat before the smoke suite." >&2
       exit 2
     }
-    for shard in 1/2 2/2; do
-      echo "Running real Behat API scenarios, shard $shard"
+    local behat_shard
+    for behat_shard in 1/2 2/2; do
+      echo "Running real Behat API scenarios, shard $behat_shard"
       compose exec -T -e LF_TEST_USER_PASS="$LF_TEST_USER_PASS" \
         -e LF_BASE_URL="http://127.0.0.1/index.php/apps/librefinance/api" nextcloud \
-        sh /var/www/html/custom_apps/librefinance/tests/behat/run-shards.sh "$shard"
+        sh /var/www/html/custom_apps/librefinance/tests/behat/run-shards.sh "$behat_shard"
     done
     echo "PASS: Both Behat API shards completed, without skipped scenarios."
   fi

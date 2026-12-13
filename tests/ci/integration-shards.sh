@@ -36,3 +36,25 @@ lf_run_integration_shards() {
     fi
   done
 }
+
+# An exited shell may have left a running or stopped Compose container with
+# this writable bind mount. A different shard must never reset its config.
+lf_require_unused_config() {
+  local target="$1" containers id mounts source
+  if ! containers="$(docker ps -aq)"; then
+    echo 'Cannot determine disposable lab config ownership' >&2
+    return 1
+  fi
+  for id in $containers; do
+    if ! mounts="$(docker inspect --format '{{range .Mounts}}{{if .RW}}{{println .Source}}{{end}}{{end}}' "$id")"; then
+      echo 'Cannot inspect disposable lab config ownership' >&2
+      return 1
+    fi
+    while IFS= read -r source; do
+      if [ "$source" = "$target" ]; then
+        echo "Existing container $id owns the writable lab config; remove its verified disposable project before retry." >&2
+        return 1
+      fi
+    done <<< "$mounts"
+  done
+}
