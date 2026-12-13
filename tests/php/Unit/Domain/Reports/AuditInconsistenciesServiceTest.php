@@ -193,6 +193,22 @@ final class AuditInconsistenciesServiceTest extends TestCase {
         self::assertSame([], self::codes($result, 'settlements'));
     }
 
+    public function testHistoricalPaidBoundsNativeAllocationsOnly(): void {
+        $origin = [['invoice_id' => 1, 'obligation_id' => 1, 'source_paid_minor' => 300]];
+        $facts = static fn(int $paid, int $alloc, array $extra = []): array => $extra + [
+            'invoices' => [self::invoice(1, $paid, 1000)],
+            'allocations' => [['id' => 1, 'invoice_id' => 1, 'amount_minor' => $alloc]],
+            'billOrigins' => $origin,
+        ];
+        // Positive control: fully paid, 300 historical + 700 native allocations is valid.
+        self::assertNotContains('invoice_over_settled', self::codes(self::build($facts(1000, 700)), 'settlements'));
+        // Negative: 800 native allocations exceed the 700 remaining payable amount.
+        self::assertContains('invoice_over_settled', self::codes(self::build($facts(800, 800)), 'settlements'));
+        // Incomplete origin scan: no historical inference.
+        self::assertNotContains('invoice_over_settled', self::codes(
+            self::build($facts(800, 800, ['_unavailable' => ['billOrigins' => 'scope_too_large']])), 'settlements'));
+    }
+
     public function testSettlementOverflowMakesTheCheckUnverifiedNotClean(): void {
         $result = self::build([
             'invoices' => [self::invoice(1)],
@@ -241,9 +257,9 @@ final class AuditInconsistenciesServiceTest extends TestCase {
         $result = self::build([
             'bankLines' => [
                 self::line(1, 'matched', null),
-                self::line(2, 'unmatched', null, 700, '2026-01-03', 'a'),
-                self::line(3, 'unmatched', null, 900, '2026-01-04', 'dup'),
-                self::line(4, 'unmatched', null, 900, '2026-01-04', 'dup'),
+                self::line(2, 'pending', null, 700, '2026-01-03', 'a'),
+                self::line(3, 'pending', null, 900, '2026-01-04', 'dup'),
+                self::line(4, 'pending', null, 900, '2026-01-04', 'dup'),
                 self::line(5, 'matched', 20),
                 self::line(6, 'matched', 21, 800, '2026-01-06', 'x'),
             ],
@@ -276,6 +292,16 @@ final class AuditInconsistenciesServiceTest extends TestCase {
         ]);
         self::assertSame([], self::codes($result, 'bank_lines'));
         self::assertSame('checked', self::entry($result, 'bank_lines')['status']);
+    }
+
+    public function testBankLineStatusJournalPairsAreStrict(): void {
+        $valid = self::build(['bankLines' => [self::line(1, 'pending', null, 700, '2026-01-03', 'a')]]);
+        self::assertNotContains('bank_line_match_state_mismatch', self::codes($valid, 'bank_lines'));
+        self::assertContains('bank_lines_unmatched', self::codes($valid, 'bank_lines'));
+        foreach ([[2, 'weird', null], [3, 'pending', 20], [4, 'unmatched', null]] as [$id, $status, $journal]) {
+            $bad = self::build(['bankLines' => [self::line($id, $status, $journal, 700, '2026-01-03', 'b')]]);
+            self::assertContains('bank_line_match_state_mismatch', self::codes($bad, 'bank_lines'), $status);
+        }
     }
 
     // ---- never clean without evidence; permissions; fingerprint ------------------------------
@@ -321,7 +347,7 @@ final class AuditInconsistenciesServiceTest extends TestCase {
 
     private static function bankLine(int $id, int $amount, int $account = 1): array {
         return ['id' => $id, 'bank_account_id' => $account, 'booking_date' => '2026-01-0' . $id, 'amount_minor' => $amount,
-            'description' => 'd' . $id, 'status' => 'unmatched', 'matched_journal_id' => null];
+            'description' => 'd' . $id, 'status' => 'pending', 'matched_journal_id' => null];
     }
 
     private static function finding(array $result, string $code): array {
@@ -806,9 +832,9 @@ final class AuditInconsistenciesServiceTest extends TestCase {
 
     public function testInvalidUtf8BankDescriptionStillGroupsDuplicates(): void {
         $facts = ['bankLines' => [
-            self::line(1, 'unmatched', null, 900, '2026-01-04', "bad\xFF"),
-            self::line(2, 'unmatched', null, 900, '2026-01-04', "bad\xFF"),
-            self::line(3, 'unmatched', null, 900, '2026-01-04', 'other'),
+            self::line(1, 'pending', null, 900, '2026-01-04', "bad\xFF"),
+            self::line(2, 'pending', null, 900, '2026-01-04', "bad\xFF"),
+            self::line(3, 'pending', null, 900, '2026-01-04', 'other'),
         ]];
         $result = self::build($facts);
         $dups = array_filter($result['findings'], static fn(array $f): bool => $f['code'] === 'bank_line_duplicate');

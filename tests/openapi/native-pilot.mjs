@@ -247,7 +247,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     'librefinance.report.ledgercontrols': ['200', ['403', '404', '409', '422', '429'],
       ['cutoff', 'fingerprint', 'destination', 'unavailable', 'accounts', 'nextContinuation'],
       [['spaceId', true], ['effectiveOn', true], ['cutoff', false], ['continuation', false]], null],
-    'librefinance.report.auditinconsistencies': ['200', ['403', '404', '409', '422', '429'],
+    'librefinance.report.auditinconsistencies': ['200', ['400', '403', '404', '409', '422', '429'],
       ['basis', 'currency', 'currencyPrecision', 'checks', 'summary', 'findingsTruncated', 'findings', 'ledger', 'fingerprint'],
       [['spaceId', true], ['snapshot', false]], null],
     'librefinance.report.ageing': ['200', ['403', '404', '422', '429'],

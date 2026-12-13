@@ -807,15 +807,17 @@ contra postings), `bank_statement_balance`
 (`no_persisted_statement_balance`: o `StatementBalanceDiagnostic` compara
 apenas evidência fornecida na requisição; não há saldo de extrato
 persistido para auditar), `member_capital` (`no_member_capital_source`) e
-`annual_reserve` (`no_annual_reserve_source`): não existe tabela ou serviço
-de capital de associados ou de reserva anual neste repositório.
+`annual_reserve` (`no_annual_reserve_source`): a tabela `lf_member_equity` e
+o relatório de patrimônio de associados existem, mas esta auditoria não os
+reconcilia com os lançamentos nem com política de reserva anual.
 
 Achados cuja entidade principal o chamador não pode ler são omitidos, a
 verificação vira `unverified` com `permission_restricted` e o `fingerprint`
 não muda por registros ocultos, de modo que nem contagem nem id vazam a
 existência. Com `snapshot` (o `fingerprint` anterior), mudança no resultado
-visível retorna 409 (`ledger_report_changed`); `snapshot` malformado retorna
-422 (`invalid_cursor`); 403 sem `reports.read`; 404 para quem não é membro.
+visível retorna 409 (`ledger_report_changed`); `snapshot` string malformado retorna
+422 (`invalid_cursor`) e um `snapshot` que não é string (por exemplo
+`snapshot[]=x`) é rejeitado com 400 pelo despachante antes do serviço; 403 sem `reports.read`; 404 para quem não é membro.
 O detalhamento de um lançamento usa a rota
 `general-ledger/journals/{journalId}`, que revalida as permissões. A
 exportação CSV do cliente (`auditInconsistenciesCsv`) lista todas as

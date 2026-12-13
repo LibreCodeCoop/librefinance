@@ -142,9 +142,10 @@ final class ReportController extends Controller {
      *
      * @param int $spaceId Workspace identifier
      * @param string $snapshot Fingerprint of a previous result, empty for none
-     * @return JSONResponse<Http::STATUS_OK, LibreFinanceAuditInconsistencies, array{}>|JSONResponse<Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>|JSONResponse<Http::STATUS_TOO_MANY_REQUESTS, LibreFinanceError, array{'Retry-After': string}>
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceAuditInconsistencies, array{}>|JSONResponse<Http::STATUS_BAD_REQUEST|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>|JSONResponse<Http::STATUS_TOO_MANY_REQUESTS, LibreFinanceError, array{'Retry-After': string}>
      *
      * 200: Checks, findings with evidence and permission-checked drill-down references
+     * 400: Non-string snapshot parameter rejected by the request dispatcher
      * 403: Capability reports.read denied or module disabled
      * 404: Workspace or module not found
      * 409: The authoritative records changed since the snapshot was taken

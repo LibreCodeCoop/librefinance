@@ -81,7 +81,6 @@ final class AuditInconsistenciesService {
     private const ORPHAN_JOURNAL_CODES = ['claim_journal_missing', 'posting_journal_missing'];
 
     /** Journals the general ledger detail rejects (ledger_currency_mismatch), so no detail can be opened. */
-    private const UNREADABLE_JOURNAL_CODES = ['journal_currency_mismatch'];
 
     private const SEVERITY = ['error' => 0, 'warning' => 1, 'info' => 2];
 
@@ -179,7 +178,12 @@ final class AuditInconsistenciesService {
         // drill-down, even when it comes from an independently capped scan (e.g. journalCategories).
         // Journals beyond a truncated foreignPostings scan cannot be ruled out; the check is then
         // unverified (scope_too_large) and their drill-down is kept, the detail endpoint refusing safely.
+        // The detail endpoint only reads postings whose account exists in the space: a foreign
+        // posting on a missing account does not make the detail unreadable (readable defaults to true).
         foreach (array_merge($facts['foreignPostings'] ?? [], $facts['foreignAmong'] ?? []) as $j) {
+            if (($j['readable'] ?? 1) === 0 || ($j['readable'] ?? 1) === '0') {
+                continue;
+            }
             $journalGone[(int)$j['journal_id']] = 'ledger_currency_mismatch';
         }
         foreach ($all as $list) {
@@ -189,8 +193,6 @@ final class AuditInconsistenciesService {
                 }
                 if (in_array($f['code'], self::ORPHAN_JOURNAL_CODES, true)) {
                     $journalGone[$f['entity']['id']] = 'journal_not_found';
-                } elseif (in_array($f['code'], self::UNREADABLE_JOURNAL_CODES, true)) {
-                    $journalGone[$f['entity']['id']] ??= 'ledger_currency_mismatch';
                 }
             }
         }
@@ -518,15 +520,41 @@ final class AuditInconsistenciesService {
             $allocated[$iid] = $sum;
         }
         $invoiceGap = [];
+        // Historical paid per invoice only from complete, readable origin evidence; never assume zero otherwise.
+        $invoiceHist = [];
+        if ($invoiceReadable && !isset(($facts['_unavailable'] ?? [])['billOrigins'])) {
+            $histBadInv = [];
+            foreach ($facts['billOrigins'] ?? [] as $origin) {
+                $iid = (int)($origin['invoice_id'] ?? 0);
+                if ($iid <= 0 || isset($histBadInv[$iid])) {
+                    continue;
+                }
+                $sum = self::add($invoiceHist[$iid] ?? 0, (int)$origin['source_paid_minor']);
+                if ($sum === null) {
+                    $histBadInv[$iid] = true;
+                    unset($invoiceHist[$iid]);
+                    continue;
+                }
+                $invoiceHist[$iid] = $sum;
+            }
+        }
         foreach ($facts['invoices'] ?? [] as $i) {
             $id = (int)$i['id'];
             $paid = (int)$i['paid_minor'];
             if (!isset($allocOverflow[$id]) && !isset(($facts['_unavailable'] ?? [])['allocations'])) {
                 $invoiceGap[$id] = $paid - ($allocated[$id] ?? 0);
             }
+            // Native allocations can only cover what is left after the imported historical paid amount.
+            $hist = $invoiceHist[$id] ?? 0;
             if ($paid > (int)$i['total_minor']) {
                 $out[] = self::finding('settlements', 'invoice_over_settled', 'error', 'invoice', $id,
                     ['paid' => $paid, 'total' => $i['total_minor']], [], $scale);
+            } elseif ($hist > 0 && !isset($allocOverflow[$id]) && !isset(($facts['_unavailable'] ?? [])['allocations'])
+                && ($allocated[$id] ?? 0) > (int)$i['total_minor'] - $hist) {
+                // Only native allocations are bounded by the remaining payable amount; paid_minor already includes history.
+                $out[] = self::finding('settlements', 'invoice_over_settled', 'error', 'invoice', $id,
+                    ['paid' => $paid, 'total' => $i['total_minor'], 'historical' => $hist,
+                        'allocated' => $allocated[$id] ?? 0], [], $scale);
             }
             if (!isset(($facts['_unavailable'] ?? [])['allocations']) && !isset($allocOverflow[$id])
                 && ($allocated[$id] ?? 0) !== $paid) {
@@ -750,7 +778,8 @@ final class AuditInconsistenciesService {
             $key = (int)$t['bank_account_id'] . '|' . (string)$t['booking_date'] . '|'
                 . (string)$t['amount_minor'] . '|' . hash('sha256', (string)$t['description']);
             $groups[$key][] = $id;
-            if (((string)$t['status'] === 'matched') !== $matched) {
+            $status = (string)$t['status'];
+            if (!(($status === 'matched' && $matched) || ($status === 'pending' && !$matched))) {
                 $out[] = self::finding('bank_lines', 'bank_line_match_state_mismatch', 'error', 'bank_transaction',
                     $id, ['statement' => $t['amount_minor']], [], $scale);
             } elseif (!$matched) {
@@ -908,6 +937,7 @@ final class AuditInconsistenciesService {
         foreach (array_chunk($categoryJournalIds, 500) as $chunk) {
             $q = $b();
             $q->select('p.journal_id')->from('lf_postings', 'p')
+                ->innerJoin('p', 'lf_accounts', 'a', 'a.id = p.account_id AND a.space_id = p.space_id')
                 ->where($this->sp($q, 'p.space_id', $spaceId))
                 ->andWhere($q->expr()->in('p.journal_id', $q->createNamedParameter($chunk, IQueryBuilder::PARAM_INT_ARRAY)))
                 ->andWhere($q->expr()->neq('p.currency', $q->createNamedParameter($currency)))
@@ -1071,8 +1101,10 @@ final class AuditInconsistenciesService {
         // Mixed-currency journal identity: no amount aggregation, so it is independent of overflow.
         $q = $b();
         $q->select('p.journal_id')
+            ->selectAlias($q->createFunction('MAX(CASE WHEN a.id IS NULL THEN 0 ELSE 1 END)'), 'readable')
             ->from('lf_postings', 'p')
             ->innerJoin('p', 'lf_journals', 'j', 'j.id = p.journal_id AND j.space_id = p.space_id')
+            ->leftJoin('p', 'lf_accounts', 'a', 'a.id = p.account_id AND a.space_id = p.space_id')
             ->where($this->sp($q, 'p.space_id', $spaceId))
             ->andWhere($q->expr()->eq('j.status', $q->createNamedParameter('posted')))
             ->andWhere($q->expr()->neq('p.currency', $q->createNamedParameter($currency)))

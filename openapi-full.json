@@ -37757,6 +37757,16 @@
                             }
                         }
                     },
+                    "400": {
+                        "description": "Non-string snapshot parameter rejected by the request dispatcher",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
                     "403": {
                         "description": "Capability reports.read denied or module disabled",
                         "content": {
