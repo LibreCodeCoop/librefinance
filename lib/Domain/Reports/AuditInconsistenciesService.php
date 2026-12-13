@@ -1085,6 +1085,24 @@ final class AuditInconsistenciesService {
             ->andWhere($q->expr()->gt('j.created_at', 'fp.closed_at'))->groupBy('j.id')->orderBy('j.id');
         $this->load('lateJournals', $q, $facts, $un);
 
+        // Late-posted journals also offer a drill-down, so their mixed-currency status must not
+        // depend on the capped foreignPostings scan either.
+        $lateJournalIds = array_map(static fn(array $r): int => (int)$r['id'], $facts['lateJournals'] ?? []);
+        foreach (array_chunk($lateJournalIds, 500) as $chunk) {
+            $q = $b();
+            $q->select('p.journal_id')->from('lf_postings', 'p')
+                ->innerJoin('p', 'lf_accounts', 'a', 'a.id = p.account_id AND a.space_id = p.space_id')
+                ->innerJoin('p', 'lf_journals', 'j', 'j.id = p.journal_id AND j.space_id = p.space_id')
+                ->where($this->sp($q, 'p.space_id', $spaceId))
+                ->andWhere($q->expr()->eq('j.status', $q->createNamedParameter('posted')))
+                ->andWhere($q->expr()->in('p.journal_id', $q->createNamedParameter($chunk, IQueryBuilder::PARAM_INT_ARRAY)))
+                ->andWhere($q->expr()->neq('p.currency', $q->createNamedParameter($currency)))
+                ->groupBy('p.journal_id');
+            foreach ($q->executeQuery()->fetchAllAssociative() as $row) {
+                $facts['foreignAmong'][] = ['journal_id' => (int)$row['journal_id']];
+            }
+        }
+
         // Amount sums only: a money overflow here must never hide the currency evidence below.
         $q = $b();
         $q->select('p.journal_id')->selectAlias($q->createFunction('SUM(p.amount_minor)'), 'total')

@@ -728,6 +728,22 @@ final class AuditInconsistenciesServiceTest extends TestCase {
         self::assertArrayNotHasKey('available', $byId[901]['drilldown']);
     }
 
+    public function testLateJournalBeyondTheForeignScanCapHasNoDrilldown(): void {
+        // foreignPostings is truncated before the late journal; the bounded lookup (foreignAmong) covers it.
+        $result = self::build(['lateJournals' => [['id' => 950], ['id' => 951]], 'foreignAmong' => [['journal_id' => 950]],
+            '_unavailable' => ['foreignPostings' => 'scope_too_large']]);
+        $byId = [];
+        foreach ($result['findings'] as $f) {
+            if ($f['code'] === 'journal_posted_into_closed_period') {
+                $byId[$f['entity']['id']] = $f;
+            }
+        }
+        self::assertFalse($byId[950]['drilldown']['available']);
+        self::assertSame('ledger_currency_mismatch', $byId[950]['drilldown']['reason']);
+        // Control: a single-currency late journal keeps its drill-down.
+        self::assertArrayNotHasKey('available', $byId[951]['drilldown']);
+    }
+
     public function testNegativePaidAgainstZeroNativeSettlementsIsAMismatch(): void {
         $facts = static fn(int $paid, array $extra = []): array => $extra + [
             'obligations' => [['id' => 5, 'amount_minor' => 1000, 'paid_minor' => $paid]],
