@@ -67,6 +67,54 @@ final class BundleValidator {
     }
 
     /**
+     * Verify one bounded page of a capture, independently of the total snapshot size.
+     * The returned objects are structurally verified only. A consumer must persist
+     * and verify the whole capture's identities, references, artifacts, coverage and
+     * cutoff before offering a mapping. This method grants no authority to apply.
+     *
+     * The same verification is used by the manifest inspector and the staged reader;
+     * no alternative record format or weaker per-page rules.
+     *
+     * @param array{id:string,workspaceId:string,resource:string,count:int,bytes:int,sha256:string} $descriptor
+     * @return list<stdClass>
+     */
+    public function verifyChunk(string $bytes, array $descriptor, string $cutoff): array {
+        $desc = (object)$descriptor;
+        $this->keys($desc, ['id','workspaceId','resource','count','bytes','sha256']);
+        if (!$this->id($desc->id) || !$this->id($desc->workspaceId) || !$this->resource($desc->resource)
+            || !$this->boundedInt($desc->count, 1, 250)
+            || !$this->boundedInt($desc->bytes, 1, self::MAX_CHUNK)
+            || !$this->digest($desc->sha256)) {
+            $this->fail('invalid_interchange_chunk_descriptor');
+        }
+        if (!$this->timestamp($cutoff)) {
+            $this->fail('invalid_interchange_source');
+        }
+        $this->verifyBytes($bytes, $desc);
+        $chunk = $this->decode($bytes, self::MAX_CHUNK);
+        $this->keys($chunk, ['format','id','workspaceId','resource','records']);
+        if ($chunk->format !== self::CHUNK_FORMAT || $chunk->id !== $desc->id
+            || $chunk->workspaceId !== $desc->workspaceId || $chunk->resource !== $desc->resource) {
+            $this->fail('interchange_chunk_scope_mismatch');
+        }
+        $records = $this->list($chunk->records, 250);
+        if (count($records) !== $desc->count) $this->fail('interchange_chunk_count_mismatch');
+        $identities = [];
+        foreach ($records as $record) {
+            $this->record($record, $desc, $cutoff);
+            if (isset($identities[$record->id])) $this->fail('interchange_duplicate_identity');
+            $identities[$record->id] = true;
+            foreach ($record->references as $ref) {
+                if ($ref->workspaceId !== $desc->workspaceId) $this->fail('interchange_reference_scope_mismatch');
+                if ($ref->type === 'parent' && $ref->resource === $desc->resource && $ref->id === $record->id) {
+                    $this->fail('interchange_parent_order');
+                }
+            }
+        }
+        return $records;
+    }
+
+    /**
      * @param array<string,string> $chunks
      * @param array<string,string> $artifacts
      * @param ?array<string,mixed> $checkpoint
@@ -204,18 +252,7 @@ final class BundleValidator {
                 $order += $desc->count;
                 continue;
             }
-            $bytes = $chunks[$id];
-            $this->verifyBytes($bytes, $desc);
-            $chunk = $this->decode($bytes, self::MAX_CHUNK);
-            $this->keys($chunk, ['format','id','workspaceId','resource','records']);
-            if ($chunk->format !== self::CHUNK_FORMAT || $chunk->id !== $desc->id
-                || $chunk->workspaceId !== $desc->workspaceId || $chunk->resource !== $desc->resource) {
-                $this->fail('interchange_chunk_scope_mismatch');
-            }
-            $records = $this->list($chunk->records, 250);
-            if (count($records) !== $desc->count) $this->fail('interchange_chunk_count_mismatch');
-            foreach ($records as $record) {
-                $this->record($record, $desc, $manifest->cutoff);
+            foreach ($this->verifyChunk($chunks[$id], (array)$desc, $manifest->cutoff) as $record) {
                 $key = $this->key($desc->workspaceId, $desc->resource, $record->id);
                 if (isset($index[$key])) $this->fail('interchange_duplicate_identity');
                 $index[$key] = ['workspaceId' => $desc->workspaceId, 'resource' => $desc->resource,
