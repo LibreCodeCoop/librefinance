@@ -703,6 +703,159 @@ $expect('a revoked connection cannot synchronize', static fn() => $sync->run($sp
 $t->record('revocation preserves staged evidence and the checkpoint',
     $txCount($spId) === $txKept && $svc->status($spId, $cid2) === $statusKept, 'revoked');
 
+// ---- Reconnect (#437): revoke and recreate a connection for the same account ----
+// Identity is derived from provider, account and external id (never the connection id), so the
+// recreated connection dedupes against everything staged before; only its checkpoint starts empty.
+$rcW = $limitNow() - BankSynchronizationService::DEFAULT_HISTORY_DAYS * $day;
+$rcSpaceIds = static function () use ($db, $ids, $spId): array {
+    $q = $db->getQueryBuilder();
+    $q->select('id')->from('lfb_transactions')
+        ->where($q->expr()->eq('space_id', $q->createNamedParameter($spId, $ids)))->orderBy('id', 'ASC');
+    return array_map('intval', $q->executeQuery()->fetchFirstColumn());
+};
+$rcLedger = static fn(): array => [
+    $t->check('reconnect reads journals', $a, 'GET', '/spaces/' . $spId . '/journals', null, 200),
+    $t->check('reconnect reads accounts', $a, 'GET', '/spaces/' . $spId . '/accounts', null, 200),
+];
+$rcE1 = $entry('rc1', $rcW + 2 * $day, 4200, 'Reconnect credit');
+$rcE2 = $entry('rc2', $rcW + 3 * $day, -1300, 'Reconnect debit');
+$rcE3 = $entry('rc3', $rcW + 4 * $day, 777, 'Earlier import');
+$rcE4 = $entry('rc4', $rcW + 5 * $day, 55, 'Reconnect new');
+// An earlier import left pending evidence under the same identifier space (same lfm: value).
+$rcSeed = $db->getQueryBuilder();
+$rcSeed->insert('lfb_transactions')->values([
+    'space_id' => $rcSeed->createNamedParameter($spId, $ids),
+    'bank_account_id' => $rcSeed->createNamedParameter($bank, $ids),
+    'external_id' => $rcSeed->createNamedParameter('lfm:' . hash('sha256', json_encode(
+        ['bank_provider', $provider, $bank, $rcE3->externalId], JSON_THROW_ON_ERROR))),
+    'booking_date' => $rcSeed->createNamedParameter($rcE3->date),
+    'amount_minor' => $rcSeed->createNamedParameter($rcE3->amountMinor, $ids),
+    'description' => $rcSeed->createNamedParameter($rcE3->description),
+    'status' => $rcSeed->createNamedParameter('pending'),
+    'matched_journal_id' => $rcSeed->createNamedParameter(null, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_NULL),
+    'created_by' => $rcSeed->createNamedParameter($a),
+    'created_at' => $rcSeed->createNamedParameter(time(), $ids),
+])->executeStatement();
+[$rcJournals0, $rcAccounts0] = $rcLedger();
+$rcTx0 = $txCount($spId);
+
+$rcA = $conns->create($spId, $bank, $provider, 'BRL', $ref($spId, $bank));
+$rcAId = (int)$rcA['id'];
+$feed = [$rcE1, $rcE2, $rcE3];
+$rcRunA = $sync->run($spId, $rcAId);
+$rcAStatus = $svc->status($spId, $rcAId);
+$t->record('first connection stages new evidence and dedupes against the earlier import row',
+    $rcRunA['status'] === 'completed' && $rcRunA['entries'] === 3 && $rcRunA['created'] === 2
+    && $rcRunA['skipped'] === 1 && $txCount($spId) === $rcTx0 + 2, 'first connection', $rcRunA);
+$rcIdsA = $rcSpaceIds();
+$conns->revoke($spId, $rcAId, (int)$conns->get($spId, $rcAId)['connection']['version']);
+
+$rcB = $conns->create($spId, $bank, $provider, 'BRL', $ref($spId, $bank));
+$rcBId = (int)$rcB['id'];
+$t->record('the recreated connection is new and starts without a checkpoint',
+    $rcBId !== $rcAId && $svc->status($spId, $rcBId)['windowEnd'] === null
+    && $svc->status($spId, $rcBId)['revision'] === 0, 'fresh checkpoint', $svc->status($spId, $rcBId));
+$feed = [$rcE1, $rcE2, $rcE3, $rcE4];
+$rcRunB = $sync->run($spId, $rcBId);
+$rcIdsB = $rcSpaceIds();
+$t->record('an overlapping window after reconnect stages only the new entry and reuses every earlier row',
+    $rcRunB['status'] === 'completed' && $rcRunB['windowStart'] === $rcW && $rcRunB['entries'] === 4
+    && $rcRunB['created'] === 1 && $rcRunB['skipped'] === 3 && $txCount($spId) === $rcTx0 + 3
+    && array_slice($rcIdsB, 0, count($rcIdsA)) === $rcIdsA && count($rcIdsB) === count($rcIdsA) + 1,
+    'overlap', $rcRunB);
+$t->record('the new connection checkpoint is independent of the revoked one',
+    $svc->status($spId, $rcBId)['windowEnd'] === $rcW + BankSynchronizationService::MAX_WINDOW_DAYS * $day
+    && $svc->status($spId, $rcAId) === $rcAStatus, 'checkpoints');
+// Replay of the same window (lost checkpoint write): same ids, nothing new.
+$rcRewind = static function () use ($db, $ids, $rcBId, $rcW): void {
+    $r = $db->getQueryBuilder();
+    $r->update('lfb_sync_checkpoints')->set('window_end', $r->createNamedParameter($rcW, $ids))
+        ->where($r->expr()->eq('connection_id', $r->createNamedParameter($rcBId, $ids)))->executeStatement();
+};
+$rcRewind();
+$rcReplay = $sync->run($spId, $rcBId);
+$t->record('replaying the window after reconnect creates no duplicate and keeps the same ids',
+    $rcReplay['created'] === 0 && $rcReplay['skipped'] === 4 && $rcSpaceIds() === $rcIdsB
+    && $txCount($spId) === $rcTx0 + 3, 'replay', $rcReplay);
+// Conflicting identity: amount, date and description are rejected and the checkpoint stays put.
+$rcRewind();
+$rcEnd = $svc->status($spId, $rcBId)['windowEnd'];
+$feed = [$rcE1, $entry('rc2', $rcW + 3 * $day, -1301, 'Reconnect debit')];
+$expect('a conflicting amount after reconnect is rejected', static fn() => $sync->run($spId, $rcBId), 'sync_evidence_conflict');
+$rcFailed = $svc->status($spId, $rcBId);
+$t->record('the conflict leaves the new checkpoint unadvanced and evidence unchanged',
+    $rcFailed['windowEnd'] === $rcEnd && $rcFailed['lastStatus'] === 'failed'
+    && $rcFailed['lastFailureCode'] === 'sync_evidence_conflict' && $rcFailed['leased'] === false
+    && $rcSpaceIds() === $rcIdsB, 'conflict', $rcFailed);
+foreach ([
+    'date' => new BankStatementEntry($rcE1->externalId, gmdate('Y-m-d', $rcW + 6 * $day), $rcE1->amountMinor, $rcE1->description),
+    'description' => new BankStatementEntry($rcE1->externalId, $rcE1->date, $rcE1->amountMinor, 'Changed description'),
+    'amount' => new BankStatementEntry($rcE1->externalId, $rcE1->date, $rcE1->amountMinor + 1, $rcE1->description),
+] as $rcWhat => $rcChanged) {
+    $expect('a conflicting ' . $rcWhat . ' is rejected by the ingestion after reconnect',
+        static fn() => $ingest->accept($spId, $rcBId, 'rc-conflict-' . $rcWhat . '-' . $tag, [$rcChanged], 'BRL'),
+        'bank_import_conflict');
+}
+$t->record('rejected conflicts wrote no evidence', $rcSpaceIds() === $rcIdsB && $txCount($spId) === $rcTx0 + 3, 'no rows');
+$t->record('reconnect never changes journals or account balances',
+    $rcLedger() === [$rcJournals0, $rcAccounts0], 'ledger');
+// Access control: revoked connection, foreign workspace, non-member.
+$conns->revoke($spId, $rcBId, (int)$conns->get($spId, $rcBId)['connection']['version']);
+$expect('a revoked recreated connection cannot synchronize', static fn() => $sync->run($spId, $rcBId), 'sync_connection_inactive');
+$expect('a revoked connection cannot stage a batch', static fn() => $ingest->accept($spId, $rcBId, 'rc-revoked-' . $tag,
+    [$rcE1], 'BRL'), 'connection_unavailable');
+$expect('a revoked connection cannot complete a lease', static fn() => $svc->complete($spId, $rcBId, 'rc-holder', 1,
+    $rcW, $rcW + $day), 'sync_connection_inactive');
+$expect('the connection is not found through another workspace', static fn() => $sync->run($otherId, $rcBId), 'connection_not_found');
+$rcDenied = false;
+try {
+    $actAs($b);
+    $conns->requireSyncTrigger($spId, $rcBId);
+} catch (\Throwable $e) {
+    $rcDenied = true;
+} finally {
+    $actAs($a);
+}
+$t->record('a non-member cannot trigger a synchronization after reconnect', $rcDenied, 'denied');
+$t->record('denied attempts left evidence and ledger unchanged',
+    $rcSpaceIds() === $rcIdsB && $rcLedger() === [$rcJournals0, $rcAccounts0], 'unchanged');
+
+// Real CSV import (BankingService) shares the lfb_transactions.external_id identity space: a
+// statement row whose id is the provider identifier is the same evidence as the provider entry.
+$banking = \OC::$server->get(\OCA\LibreFinance\Domain\Banking\BankingService::class);
+$rcProviderId = static fn(BankStatementEntry $e): string => 'lfm:' . hash('sha256', json_encode(
+    ['bank_provider', $provider, $bank, $e->externalId], JSON_THROW_ON_ERROR));
+$rcAmount = static fn(int $minor): string => ($minor < 0 ? '-' : '') . intdiv(abs($minor), 100) . '.' . sprintf('%02d', abs($minor) % 100);
+$rcCsv = static fn(BankStatementEntry $e): string => "id,date,amount,description\n"
+    . $rcProviderId($e) . ',' . $e->date . ',' . $rcAmount($e->amountMinor) . ',' . $e->description . "\n";
+$rcE5 = $entry('rc5', $rcW + 7 * $day, 500, 'CSV evidence');
+$rcCsvFirst = $banking->import($spId, $bank, $rcCsv($rcE5));
+$rcIdsCsv = $rcSpaceIds();
+$t->record('a CSV import under the provider identifier stages one new row',
+    $rcCsvFirst['imported'] === 1 && $rcCsvFirst['skipped'] === 0 && count($rcIdsCsv) === count($rcIdsB) + 1, 'csv first', $rcCsvFirst);
+$rcC = $conns->create($spId, $bank, $provider, 'BRL', $ref($spId, $bank));
+$rcCId = (int)$rcC['id'];
+$feed = [$rcE1, $rcE2, $rcE3, $rcE4, $rcE5];
+$rcRunC = $sync->run($spId, $rcCId);
+$t->record('a reconnect after a CSV import dedupes the provider entry against the CSV row',
+    $rcRunC['status'] === 'completed' && $rcRunC['entries'] === 5 && $rcRunC['created'] === 0
+    && $rcRunC['skipped'] === 5 && $rcSpaceIds() === $rcIdsCsv, 'csv dedup', $rcRunC);
+$rcCsvAgain = $banking->import($spId, $bank, $rcCsv($rcE5));
+$t->record('re-importing the CSV after the provider sync is a replay',
+    $rcCsvAgain['imported'] === 0 && $rcCsvAgain['skipped'] === 1 && $rcSpaceIds() === $rcIdsCsv, 'csv replay', $rcCsvAgain);
+$expect('a CSV row conflicting with provider evidence is rejected', static fn() => $banking->import($spId, $bank,
+    $rcCsv(new BankStatementEntry($rcE5->externalId, $rcE5->date, 501, $rcE5->description))), 'bank_import_conflict');
+$rewindC = $db->getQueryBuilder();
+$rewindC->update('lfb_sync_checkpoints')->set('window_end', $rewindC->createNamedParameter($rcW, $ids))
+    ->where($rewindC->expr()->eq('connection_id', $rewindC->createNamedParameter($rcCId, $ids)))->executeStatement();
+$feed = [$rcE1, new BankStatementEntry($rcE5->externalId, $rcE5->date, 501, $rcE5->description)];
+$expect('a provider entry conflicting with the CSV row is rejected', static fn() => $sync->run($spId, $rcCId), 'sync_evidence_conflict');
+$rcFailedC = $svc->status($spId, $rcCId);
+$t->record('the CSV conflict leaves the checkpoint, evidence and ledger unchanged',
+    $rcFailedC['windowEnd'] === $rcW && $rcFailedC['lastFailureCode'] === 'sync_evidence_conflict'
+    && $rcSpaceIds() === $rcIdsCsv && $rcLedger() === [$rcJournals0, $rcAccounts0], 'csv conflict', $rcFailedC);
+$conns->revoke($spId, $rcCId, (int)$conns->get($spId, $rcCId)['connection']['version']);
+
 // An unfinished initial window is fixed once: a retry after UTC midnight covers the same range.
 $conn3 = $conns->create($spId, $bank, $provider, 'BRL', $ref($spId, $bank));
 $cid3 = (int)$conn3['id'];

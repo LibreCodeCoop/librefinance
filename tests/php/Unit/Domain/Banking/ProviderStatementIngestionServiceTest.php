@@ -34,6 +34,37 @@ final class ProviderStatementIngestionServiceTest extends TestCase {
         self::assertLessThanOrEqual(64, strlen(ProviderStatementIngestionService::SERVICE_ACTOR));
     }
 
+    /** @return list<array{id:string,date:string,amountMinor:int,description:string}> */
+    private function rows(\OCA\LibreFinance\Domain\Banking\Providers\BankConnectionContext $context, string $id): array {
+        $method = new \ReflectionMethod(ProviderStatementIngestionService::class, 'rows');
+        return $method->invoke($this->service(), $context, [self::entry($id)]);
+    }
+
+    private static function context(int $account, string $provider = 'lfsynth'): \OCA\LibreFinance\Domain\Banking\Providers\BankConnectionContext {
+        return new \OCA\LibreFinance\Domain\Banking\Providers\BankConnectionContext(7, $account, $provider, 'BRL',
+            $provider . '/space-7/account-' . $account);
+    }
+
+    public function testIdentityIsStableForTheSameAccountAndDoesNotDependOnTheConnection(): void {
+        // The context carries no connection id: a revoked and a recreated connection of the
+        // same provider and account derive the same identity and therefore deduplicate.
+        $first = $this->rows(self::context(5), 'EXT-1');
+        $second = $this->rows(self::context(5), 'EXT-1');
+        self::assertSame($first, $second);
+        self::assertMatchesRegularExpression('/\Alfm:[0-9a-f]{64}\z/D', $first[0]['id']);
+        self::assertSame('lfm:' . hash('sha256', json_encode(['bank_provider', 'lfsynth', 5, 'EXT-1'])),
+            $first[0]['id']);
+    }
+
+    public function testIdentityDiffersByAccountProviderAndEntryAndFromTheMovementImportSpace(): void {
+        $base = $this->rows(self::context(5), 'EXT-1')[0]['id'];
+        self::assertNotSame($base, $this->rows(self::context(6), 'EXT-1')[0]['id']);
+        self::assertNotSame($base, $this->rows(self::context(5, 'lfother'), 'EXT-1')[0]['id']);
+        self::assertNotSame($base, $this->rows(self::context(5), 'EXT-2')[0]['id']);
+        self::assertNotSame($base, \OCA\LibreFinance\Service\MovementImportService::externalId(
+            ['system' => 'bank_provider', 'companyId' => 'lfsynth'], 'EXT-1'));
+    }
+
     public function testEntryExposesNoActorField(): void {
         self::assertSame(['externalId', 'date', 'amountMinor', 'description'],
             array_keys(get_object_vars(self::entry())));

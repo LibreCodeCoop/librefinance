@@ -256,6 +256,28 @@ $bcExpect('a revoked connection is rejected', static fn() => $psIngest->accept($
 
 // ---- workspace imports policy (a fresh active connection is needed after revoke) ----
 $psConn2 = $bcService->create($bcId, $bcBank, 'lfsynthbank', 'BRL', $bcRef($bcId, $bcBank));
+// ---- reconnect (#437): the identity ignores the connection, so the recreated one dedupes ----
+$psRcTx = $psCount('lfb_transactions');
+$psRcAudit = $psCount('lfb_audit');
+$psRcReplay = $psIngest->accept($bcId, (int)$psConn2['id'], "batch-reconnect-$psTag", [$psE1, $psE2], 'BRL');
+$t->record('a recreated connection for the same account reuses the earlier rows and ids',
+    $psRcReplay['replayed'] === false && $psRcReplay['created'] === 0 && $psRcReplay['skipped'] === 2
+    && $psRcReplay['transactionIds'] === $psOk['transactionIds']
+    && $psCount('lfb_transactions') === $psRcTx && $psCount('lfb_audit') === $psRcAudit, 'reconnect dedup', $psRcReplay);
+foreach ([
+    'amount' => new PsEntry("ps-1-$psTag", '2026-11-21', 12346, 'Provider credit'),
+    'date' => new PsEntry("ps-1-$psTag", '2026-11-20', 12345, 'Provider credit'),
+    'description' => new PsEntry("ps-1-$psTag", '2026-11-21', 12345, 'Provider credit changed'),
+] as $psWhat => $psChanged) {
+    $bcExpect("a conflicting $psWhat after reconnect rejects the whole batch", static fn() => $psIngest->accept($bcId,
+        (int)$psConn2['id'], "batch-reconnect-$psWhat-$psTag",
+        [new PsEntry("ps-new-$psWhat-$psTag", '2026-11-27', 1, 'Never staged'), $psChanged], 'BRL'), 'bank_import_conflict');
+}
+$t->record('rejected reconnect conflicts staged nothing and the ledger is unchanged',
+    $psCount('lfb_transactions') === $psRcTx && $psCount('lfb_audit') === $psRcAudit
+    && $psLedger() === [$psJournalsBefore, $psAccountsBefore], 'reconnect conflicts');
+$bcExpect('the revoked connection still cannot stage after reconnect', static fn() => $psIngest->accept($bcId, $psConn,
+    "batch-revoked-again-$psTag", [$psE1], 'BRL'), 'connection_unavailable');
 // This workspace is not bound to a SaaS environment, so the workspace policy route reports
 // unsupported_scope and only the instance layer applies. Persist the real instance-scope
 // policy row (the same storage the admin route writes), remove it in finally, never leave it.
@@ -364,7 +386,7 @@ $psManualRow->select('created_by')->from('lfb_transactions')
     ->andWhere($psManualRow->expr()->eq('description', $psManualRow->createNamedParameter('Synthetic manual after provider')));
 $t->record('the manual import actor is the session user', $psManualRow->executeQuery()->fetchOne() === $a, 'session actor');
 $t->record('provider batches accumulated only the accepted keys',
-    $psCount('lfb_provider_batches') === $psBatchesBefore + 7, 'seven accepted batches');
+    $psCount('lfb_provider_batches') === $psBatchesBefore + 7 + 1, 'seven accepted batches plus the reconnect batch (#437)');
 
 // ---- #417: a window above 100 entries is staged in several batches; identities are stable ----
 // Snapshot after the manual import above: only the multi-batch staging may happen between the two reads.
