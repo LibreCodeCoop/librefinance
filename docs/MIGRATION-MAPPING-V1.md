@@ -672,6 +672,21 @@ required in canonical form (upper-case; the bill `status` lower-case).
 | tax_rules | `librefinance.neutral.tax_rule.v1` | `taxRules[]` | `code`, `label`, `country`, `tax_kind`, `rate_bps` 0-100000, `inclusive`, `valid_from`, `source_ref`; optional `region`, `valid_through` |
 | bills | `librefinance.neutral.bill.v1` | `bills[]` | `number`, `issue_on`, `due_on` (calendar dates), `status`, `country`; money `total`, `subtotal`, `tax`, `paid`; exactly one `supplier` reference to contacts; at least one and at most 20 lines |
 | bill_lines | `librefinance.neutral.bill_line.v1` | `bills[].lines[]` | `description`, `quantity` (positive decimal text, never rounded), `tax_evidence` none/rules; money `unit_price`, `discount`; one parent `bill` reference; `tax_rule` references (0-10) that must be present exactly when `tax_evidence` is `rules` |
+| invoices | `librefinance.neutral.invoice.v1` | `salesInvoices[]` | Same fields and money roles as `bills`; exactly one `customer` reference to a contact of kind `customer` or `both` (a vendor-only contact is reported `contact_not_customer`, never guessed); `status` `open` (paid 0), `partial` (0 < paid < total) or `paid` (paid = total, evidence only); outstanding = total - paid; at least one and at most 20 lines |
+| invoice_lines | `librefinance.neutral.invoice_line.v1` | `salesInvoices[].lines[]` | Same as `bill_lines`; one parent `invoice` reference; `tax_rule` references use the tax-rule import contract |
+
+Invoices and invoice_lines are optional collections: a bundle without them keeps
+its previous coverage, records, controls and mapping hash. They are applied
+through the existing confirmed `salesInvoices` section (own batch after contacts
+and tax rules, idempotent replay by source identity). Inconsistent records are
+reported as `incompatible_invoice_layout`, `bill_payment_review_required` or
+`unresolved_reference`; no payment, settlement, journal or fiscal document is
+created and no amount or status is inferred. Review controls added:
+`invoices_total` and `invoices_outstanding` (exact minor units per currency
+and scale), comparable with the `receivable_outstanding` control.
+
+| Neutral resource | Layout ID | Destination row | Required facts |
+| --- | --- | --- | --- |
 | movements | `librefinance.neutral.movement.v1` | `librefinance.transactions.v1` via `MovementImportService` | `origin_id` (must equal the record ID), `date`, `direction` in/out, `description`; money `amount` (positive); one `account` reference |
 | transfer_legs | `librefinance.neutral.transfer_leg.v1` | `librefinance.transfers.v1` via `TransferImportService` | `origin_id`, `date`, `direction`, `description`; money `amount` (positive); one `account` and one reciprocal `counterpart` reference; applied only as a fully paired out/in couple with equal date, amount and currency and different accounts |
 | payments | `librefinance.neutral.payment.v1` | posted-journal reference (no write) | `origin_id`, `date`, explicit `counteraccount` and explicit `posted_journal_id`; money `amount`; one `account` reference. Never inferred. `counteraccount` is unverified source evidence: apply does not check it against the posted journal (only the bank leg and sign are checked by the native allocation). Apply also compares each settlement's currency and scale with the native bill, bank account and workspace; a mismatch is reported unresolved as `currency_mismatch` and `allocate` is not called |
@@ -683,10 +698,13 @@ payment omits it: after the authorized, hash-bound confirmation the destination 
 through `LedgerService::postJournal` (`FinanceApi::postImportedPaymentJournal`) from the verified
 bank-account mapping and the explicit, existing and active `counteraccount` code, under a key bound
 to the source payment identity, so a replay returns the same journal. A missing or unusable
-counteraccount leaves the settlement unresolved (`counteraccount_unresolved`). A source-only
+counteraccount (unknown, inactive or non-postable group account) leaves the settlement unresolved
+(`counteraccount_unresolved`). The payment's own `date` must equal its settlement date; otherwise the
+settlement stays unresolved (`settlement_date_mismatch`) and no journal is posted. A source-only
 reconciliation uses only the journal of its referenced, applied payment; otherwise it stays
 unresolved (`journal_unresolved`). Settlements target bills (payables) only: receivable
-(sales-invoice) settlement needs a sales-invoice staging layout that is not part of this change.
+(sales-invoice) settlement is not applied: sales invoices are imported as evidence only and a settlement
+cannot reference an `invoices` record, so receivable settlements stay unresolved.
 
 Financial effects are planned with `NeutralBundleImportService::effectsPlan` (read-only; returns
 the effects hash bound to manifest, workspace, mapping hash and space) and applied with

@@ -4341,6 +4341,151 @@ $t->checkModule('a disabled account leaves its movement and transfer unresolved 
         && count($v['result']['transfers']['unresolved']) === 1
         && $v['result']['transfers']['unresolved'][0]['reason'] === 'account_inactive');
 
+// Source-only payments (#401): no posted_journal_id, so the import itself posts the payment journal after
+// the confirmation. Hand-set values: bills b1 7000 and b2 3000. Negative controls: a payment dated
+// 2026-01-01 against a settlement dated 2026-01-12 is settlement_date_mismatch (no journal, no
+// allocation); an active GROUP counteraccount is counteraccount_unresolved with a 200 response and the
+// valid peer still applied. Positive control: valid payments apply once and an exact replay repeats nothing.
+$npSpace = $t->check('create workspace for the source-only payments', $a, 'POST', '/spaces',
+    ['name' => 'Synthetic neutral source-only', 'kind' => 'organization', 'currency' => 'BRL'], 201);
+$npBase = '/spaces/' . (int)$npSpace['id'];
+$npSpaceId = (int)$npSpace['id'];
+$npWs = 'np-' . $tag;
+$npRef = static fn(string $resource, string $id, string $role, string $type = 'reference'): array => [
+    'workspaceId' => $npWs, 'resource' => $resource, 'id' => $id, 'role' => $role, 'type' => $type];
+$npNum = 'NP-' . strtoupper(substr(md5($npWs), 0, 6));
+$npBill = static fn(string $id, string $number, string $minor) => $neRec($id, 'commercial_document',
+    'librefinance.neutral.bill.v1', ['number' => $number, 'issue_on' => '2026-01-05', 'due_on' => '2026-02-05',
+        'status' => 'open', 'country' => 'BR'],
+    [$neBrl('total', $minor), $neBrl('subtotal', $minor), $neBrl('tax', '0'), $neBrl('paid', '0')],
+    [$npRef('contacts', 'vendor-1', 'supplier')]);
+$npLine = static fn(string $id, string $bill, string $minor) => $neRec($id, 'commercial_document',
+    'librefinance.neutral.bill_line.v1', ['description' => 'Synthetic source-only line', 'quantity' => '1',
+        'tax_evidence' => 'none'], [$neBrl('unit_price', $minor), $neBrl('discount', '0')],
+    [$npRef('bills', $bill, 'bill', 'parent')]);
+$npPay = static fn(string $id, string $date, string $counter, string $minor) => $neRec($id, 'settlement',
+    'librefinance.neutral.payment.v1', ['origin_id' => $id, 'date' => $date, 'counteraccount' => $counter],
+    [$neBrl('amount', $minor)], [$npRef('accounts', 'cash', 'account')]);
+$npSet = static fn(string $id, string $bill, string $pay, string $date, string $minor) => $neRec($id, 'settlement',
+    'librefinance.neutral.settlement.v1', ['origin_id' => $id, 'date' => $date], [$neBrl('amount', $minor)],
+    [$npRef('bills', $bill, 'document'), $npRef('payments', $pay, 'payment')]);
+$npBase1 = [
+    'accounts' => [$neAccount('cash', 'CX')],
+    'contacts' => [$neRec('vendor-1', 'master_data', 'librefinance.neutral.contact.v1',
+        ['name' => 'Synthetic source-only vendor', 'contact_kind' => 'vendor'], [], [])],
+    'bills' => [$npBill('b1', $npNum . '1', '7000'), $npBill('b2', $npNum . '2', '3000')],
+    'bill_lines' => [$npLine('l1', 'b1', '7000'), $npLine('l2', 'b2', '3000')],
+];
+$npBundle = static function (array $groups) use ($hrEncode, $npWs): array {
+    $resources = [];
+    $descriptors = [];
+    $texts = [];
+    foreach ($groups as $resource => $records) {
+        $resources[] = ['resource' => $resource, 'status' => 'complete', 'count' => count($records)];
+        $id = 'np-c' . (count($descriptors) + 1);
+        $text = $hrEncode(['format' => 'librefinance.interchange.chunk.v1', 'id' => $id,
+            'workspaceId' => $npWs, 'resource' => $resource, 'records' => $records]);
+        $texts[$id] = $text;
+        $descriptors[] = ['id' => $id, 'workspaceId' => $npWs, 'resource' => $resource,
+            'count' => count($records), 'bytes' => strlen($text), 'sha256' => hash('sha256', $text)];
+    }
+    $manifest = $hrEncode(['format' => 'librefinance.interchange.v1',
+        'source' => ['system' => 'generic', 'instanceId' => 'np-inst', 'version' => '1'],
+        'snapshotId' => 'np-snap', 'cutoff' => '2026-01-31T00:00:00Z',
+        'workspaces' => [['id' => $npWs, 'resources' => $resources]],
+        'chunks' => $descriptors, 'artifacts' => []]);
+    return ['manifest' => $manifest, 'req' => ['bundleJson' => $hrEncode(['manifest' => $manifest,
+        'chunks' => $texts]), 'sourceWorkspaceId' => $npWs]];
+};
+$npCount = static function (string $table) use ($scaleDb, $npSpaceId): int {
+    $q = $scaleDb->getQueryBuilder();
+    $q->select($q->createFunction('COUNT(*)'))->from($table)
+        ->where($q->expr()->eq('space_id', $q->createNamedParameter($npSpaceId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)));
+    return (int)$q->executeQuery()->fetchOne();
+};
+$np1 = $npBundle($npBase1);
+$t->checkModule('the source-only source instance is bound explicitly', $a, $app, 'POST',
+    $npBase . '/source-bindings', $np1['req'] + ['sourceCompanyId' => $npWs,
+        'evidenceDigest' => hash('sha256', $np1['manifest']), 'expectedRevision' => 0], 200);
+$np1Review = $t->checkModule('the source-only catalog and bill batches review cleanly', $a, $app, 'POST',
+    $npBase . '/neutral-import/review', $np1['req'], 200,
+    static fn(array $v): bool => $v['writes'] === false && count($v['batches']) === 2);
+$np1Bind = $np1['req'] + ['mappingHash' => $np1Review['mappingHash']];
+foreach ([0, 1] as $npIndex) {
+    $npPlan = $t->checkModule('source-only batch ' . $npIndex . ' is ready', $a, $app, 'POST',
+        $npBase . '/neutral-import/plan', $np1Bind + ['batchIndex' => $npIndex], 200,
+        static fn(array $v): bool => $v['plan']['ready'] === true);
+    $t->checkModule('source-only batch ' . $npIndex . ' applies', $a, $app, 'POST',
+        $npBase . '/neutral-import/apply', $np1Bind + ['batchIndex' => $npIndex,
+            'planHash' => $npPlan['plan']['planHash'], 'confirmed' => true, 'limit' => 100], 200,
+        static fn(array $v): bool => $v['complete'] === true);
+}
+$npGroupCode = 'NPG' . strtoupper(substr(md5($npWs), 0, 6));
+$t->check('create an active group account to use as an unusable counteraccount', $a, 'POST',
+    $npBase . '/accounts', ['code' => $npGroupCode, 'name' => 'Synthetic source-only group',
+        'class' => 'expense', 'kind' => 'group'], 201);
+$npPlanApply = static function (array $groups, string $label) use ($t, $a, $app, $npBase, $npBundle): array {
+    $b = $npBundle($groups);
+    $review = $t->checkModule($label . ' reviews', $a, $app, 'POST', $npBase . '/neutral-import/review',
+        $b['req'], 200, static fn(array $v): bool => $v['writes'] === false);
+    $bind = $b['req'] + ['mappingHash' => $review['mappingHash']];
+    $plan = $t->checkModule($label . ' plans its settlements', $a, $app, 'POST',
+        $npBase . '/neutral-import/effects-plan', $bind, 200,
+        static fn(array $v): bool => $v['effects'] !== null && count($v['effects']['settlements']) >= 1);
+    return $bind + ['effectsHash' => $plan['effectsHash'], 'confirmed' => true];
+};
+$npJournals0 = $t->check('journals before the source-only runs', $a, 'GET', $npBase . '/journals', null, 200);
+// Negative control: the payment is dated 2026-01-01, its settlement 2026-01-12.
+$npDated = $npPlanApply($npBase1 + [
+    'payments' => [$npPay('p1', '2026-01-01', '5000', '7000')],
+    'settlements' => [$npSet('s1', 'b1', 'p1', '2026-01-12', '7000')],
+], 'the source-only date-mismatch variant');
+$t->checkModule('a source-only payment dated differently from its settlement is unresolved', $a, $app, 'POST',
+    $npBase . '/neutral-import/effects-apply', $npDated, 200,
+    static fn(array $v): bool => $v['result']['settlements']['applied'] === 0
+        && $v['result']['settlements']['replayed'] === 0
+        && count($v['result']['settlements']['unresolved']) === 1
+        && $v['result']['settlements']['unresolved'][0]['sourceId'] === 's1'
+        && $v['result']['settlements']['unresolved'][0]['reason'] === 'settlement_date_mismatch');
+if ($npCount('lfi_allocations') !== 0
+    || $t->check('journals after the date-mismatched source-only run', $a, 'GET', $npBase . '/journals', null, 200)
+    !== $npJournals0) {
+    throw new \RuntimeException('A date-mismatched source-only payment posted a journal or an allocation.');
+}
+// Negative control: s1 uses an active group account; the valid peer s2 (b2, 3000) still applies.
+$npGroup = $npPlanApply($npBase1 + [
+    'payments' => [$npPay('p1', '2026-01-12', $npGroupCode, '7000'), $npPay('p2', '2026-01-12', '5000', '3000')],
+    'settlements' => [$npSet('s1', 'b1', 'p1', '2026-01-12', '7000'), $npSet('s2', 'b2', 'p2', '2026-01-12', '3000')],
+], 'the source-only group-account variant');
+$t->checkModule('a group counteraccount leaves only its settlement unresolved and the peer applied', $a, $app,
+    'POST', $npBase . '/neutral-import/effects-apply', $npGroup, 200,
+    static fn(array $v): bool => $v['result']['settlements']['applied'] === 1
+        && count($v['result']['settlements']['unresolved']) === 1
+        && $v['result']['settlements']['unresolved'][0]['sourceId'] === 's1'
+        && $v['result']['settlements']['unresolved'][0]['reason'] === 'counteraccount_unresolved');
+if ($npCount('lfi_allocations') !== 1) {
+    throw new \RuntimeException('The group-account run did not leave exactly the peer allocation.');
+}
+// Positive control: both payments are usable; s2 replays and s1 applies once.
+$npValid = $npPlanApply($npBase1 + [
+    'payments' => [$npPay('p1', '2026-01-12', '5000', '7000'), $npPay('p2', '2026-01-12', '5000', '3000')],
+    'settlements' => [$npSet('s1', 'b1', 'p1', '2026-01-12', '7000'), $npSet('s2', 'b2', 'p2', '2026-01-12', '3000')],
+], 'the source-only valid variant');
+$t->checkModule('valid source-only payments apply once and the earlier peer replays', $a, $app, 'POST',
+    $npBase . '/neutral-import/effects-apply', $npValid, 200,
+    static fn(array $v): bool => $v['result']['settlements']['applied'] === 1
+        && $v['result']['settlements']['replayed'] === 1 && $v['result']['settlements']['unresolved'] === []);
+$npJournals1 = $t->check('journals after the valid source-only run', $a, 'GET', $npBase . '/journals', null, 200);
+$t->checkModule('an exact replay of the source-only run posts nothing and repeats nothing', $a, $app, 'POST',
+    $npBase . '/neutral-import/effects-apply', $npValid, 200,
+    static fn(array $v): bool => $v['result']['settlements']['applied'] === 0
+        && $v['result']['settlements']['replayed'] === 2 && $v['result']['settlements']['unresolved'] === []);
+if ($npCount('lfi_allocations') !== 2
+    || $t->check('journals after the source-only replay', $a, 'GET', $npBase . '/journals', null, 200)
+    !== $npJournals1 || $npJournals1 === $npJournals0) {
+    throw new \RuntimeException('The source-only replay duplicated a journal or an allocation, or none was posted.');
+}
+
 // Applied settlement and bank reconciliation against one real posted journal (#401). The bill is
 // imported first, then a real journal credits the imported bank account by 7000, then the effects
 // settle the bill (InvoiceService::allocate) and reconcile the imported movement (BankingService::match).
@@ -4759,6 +4904,105 @@ foreach ($ntReview['batches'] as $ntBatch) {
 $ntJournalsAfter = $t->check('journals after the taxed neutral import', $a, 'GET', $nbBase . '/journals', null, 200);
 if ($ntJournalsAfter !== $nbJournalsBefore) {
     throw new \RuntimeException('The taxed neutral import posted journal entries.');
+}
+
+// Neutral sales invoices (issue #400): invoices and invoice_lines reuse the confirmed salesInvoices
+// apply contract. Amounts are computed by hand: 2 x 10000 at 10 percent exclusive = 2000 tax, total
+// 22000, evidenced paid 5000, so the outstanding receivable is 17000. Synthetic data; nothing is posted.
+$niWs = 'ni-' . $tag;
+$niBundle = static function (string $total, string $customerKind = 'customer', string $status = 'partial',
+    string $paid = '5000') use ($hrEncode, $hrRecord, $niWs): array {
+    $money = static fn(string $role, string $minor): array => ['role' => $role, 'minor' => $minor,
+        'currency' => 'BRL', 'scale' => 2];
+    $ref = static fn(string $resource, string $id, string $role, string $type): array => [
+        'workspaceId' => $niWs, 'resource' => $resource, 'id' => $id, 'role' => $role, 'type' => $type];
+    $groups = [
+        'contacts' => [$hrRecord('cust-1', 'master_data', [], [], ['name' => 'Synthetic receivable customer',
+            'kind' => $customerKind])],
+        'tax_rules' => [$hrRecord('vat10', 'master_data', [], [], ['code' => 'VAT10S', 'label' => 'Synthetic VAT 10',
+            'country' => 'BR', 'kind' => 'vat', 'rate_bps' => 1000, 'inclusive' => false,
+            'valid_from' => '2026-01-01', 'source_ref' => 'synthetic-vat10-sales'])],
+        'invoices' => [$hrRecord('inv-1', 'commercial_document',
+            [$money('total', $total), $money('subtotal', '20000'), $money('tax', '2000'), $money('paid', $paid)],
+            [$ref('contacts', 'cust-1', 'contact', 'reference')],
+            ['number' => 'NI-' . strtoupper(substr(md5($niWs), 0, 6)), 'issue_on' => '2026-01-05',
+                'due_on' => '2026-02-05', 'status' => $status, 'country' => 'BR'])],
+        'invoice_lines' => [$hrRecord('iline-1', 'commercial_document',
+            [$money('unit_price', '10000'), $money('discount', '0')],
+            [$ref('invoices', 'inv-1', 'invoice', 'parent'), $ref('tax_rules', 'vat10', 'tax_rule', 'reference')],
+            ['description' => 'Synthetic taxed sales line', 'quantity' => 2, 'tax_evidence' => 'rules'])],
+    ];
+    $resources = [];
+    $descriptors = [];
+    $texts = [];
+    foreach ($groups as $resource => $records) {
+        $resources[] = ['resource' => $resource, 'status' => 'complete', 'count' => count($records)];
+        $id = 'ni-' . (count($descriptors) + 1);
+        $text = $hrEncode(['format' => 'librefinance.interchange.chunk.v1', 'id' => $id,
+            'workspaceId' => $niWs, 'resource' => $resource, 'records' => $records]);
+        $texts[$id] = $text;
+        $descriptors[] = ['id' => $id, 'workspaceId' => $niWs, 'resource' => $resource,
+            'count' => count($records), 'bytes' => strlen($text), 'sha256' => hash('sha256', $text)];
+    }
+    $manifest = $hrEncode(['format' => 'librefinance.interchange.v1',
+        'source' => ['system' => 'generic', 'instanceId' => 'ni-inst', 'version' => '1'],
+        'snapshotId' => 'ni-snap', 'cutoff' => '2026-01-31T00:00:00Z',
+        'workspaces' => [['id' => $niWs, 'resources' => $resources]],
+        'chunks' => $descriptors, 'artifacts' => []]);
+    return ['manifest' => $manifest, 'bundleJson' => $hrEncode(['manifest' => $manifest, 'chunks' => $texts])];
+};
+$niGood = $niBundle('22000');
+$niRequest = static fn(array $bundle, array $extra = []): array => ['bundleJson' => $bundle['bundleJson'],
+    'sourceWorkspaceId' => $niWs] + $extra;
+$t->checkModule('the source instance of the sales-invoice bundle is bound explicitly', $a, $app, 'POST',
+    $nbBase . '/source-bindings', $niRequest($niGood) + ['sourceCompanyId' => $niWs,
+        'evidenceDigest' => hash('sha256', $niGood['manifest']), 'expectedRevision' => 0], 200);
+$t->checkModule('a sales-invoice bundle is not bound in another workspace (cross-workspace denial)', $a, $app, 'POST',
+    '/spaces/' . (int)$nbOther['id'] . '/neutral-import/review', $niRequest($niGood), 422);
+$t->checkModule('an invoice total that contradicts its tax rules is withheld, never corrected', $a, $app, 'POST',
+    $nbBase . '/neutral-import/review', $niRequest($niBundle('21000')), 200,
+    static fn(array $v): bool => $v['records']['invoices']['mapped'] === 0
+        && count(array_filter($v['diagnostics'], static fn(array $d): bool =>
+            $d['code'] === 'incompatible_invoice_layout')) >= 1);
+$t->checkModule('a vendor-only contact is never guessed into a customer', $a, $app, 'POST',
+    $nbBase . '/neutral-import/review', $niRequest($niBundle('22000', 'vendor')), 200,
+    static fn(array $v): bool => $v['records']['invoices']['mapped'] === 0
+        && count(array_filter($v['diagnostics'], static fn(array $d): bool =>
+            $d['code'] === 'unresolved_reference' && $d['detail'] === 'contact_not_customer')) === 1);
+$t->checkModule('a paid status without matching paid evidence is withheld, never inferred', $a, $app, 'POST',
+    $nbBase . '/neutral-import/review', $niRequest($niBundle('22000', 'customer', 'paid', '5000')), 200,
+    static fn(array $v): bool => $v['records']['invoices']['mapped'] === 0
+        && count(array_filter($v['diagnostics'], static fn(array $d): bool =>
+            $d['code'] === 'bill_payment_review_required')) === 1);
+$niReview = $t->checkModule('the sales-invoice review maps the invoice with exact receivable controls', $a, $app, 'POST',
+    $nbBase . '/neutral-import/review', $niRequest($niGood), 200,
+    static fn(array $v): bool => $v['records']['invoices'] === ['verified' => 1, 'mapped' => 1, 'withheld' => 0]
+        && $v['records']['invoice_lines'] === ['verified' => 1, 'mapped' => 1, 'withheld' => 0]
+        && in_array(['control' => 'invoices_total', 'currency' => 'BRL', 'scale' => 2, 'minor' => '22000'],
+            $v['controls'], true)
+        && in_array(['control' => 'invoices_outstanding', 'currency' => 'BRL', 'scale' => 2, 'minor' => '17000'],
+            $v['controls'], true));
+$niLast = count($niReview['batches']) - 1;
+foreach ($niReview['batches'] as $niBatch) {
+    $niIndex = (int)$niBatch['index'];
+    $niBinding = $niRequest($niGood, ['batchIndex' => $niIndex, 'mappingHash' => $niReview['mappingHash']]);
+    $niPlan = $t->checkModule('the sales-invoice batch ' . $niIndex . ' plans in dependency order', $a, $app, 'POST',
+        $nbBase . '/neutral-import/plan', $niBinding, 200,
+        static fn(array $v): bool => $v['plan']['writes'] === false
+            && ($niIndex < $niLast ? $v['plan']['ready'] === true : true));
+    $niApply = $niBinding + ['planHash' => $niPlan['plan']['planHash'], 'confirmed' => true, 'limit' => 100];
+    $t->checkModule('a stale mapping hash is refused for the sales-invoice batch ' . $niIndex, $a, $app, 'POST',
+        $nbBase . '/neutral-import/apply', ['mappingHash' => str_repeat('0', 64)] + $niApply, 409);
+    $t->checkModule('the confirmed sales-invoice batch ' . $niIndex . ' applies', $a, $app, 'POST',
+        $nbBase . '/neutral-import/apply', $niApply, 200,
+        static fn(array $v): bool => $v['complete'] === true);
+    $t->checkModule('the sales-invoice batch ' . $niIndex . ' replays without duplicates', $a, $app, 'POST',
+        $nbBase . '/neutral-import/apply', $niApply, 200,
+        static fn(array $v): bool => $v['created'] === 0 && $v['complete'] === true);
+}
+$niJournalsAfter = $t->check('journals after the sales-invoice neutral import', $a, 'GET', $nbBase . '/journals', null, 200);
+if ($niJournalsAfter !== $nbJournalsBefore) {
+    throw new \RuntimeException('The sales-invoice neutral import posted journal entries.');
 }
 
 // Paired transfer, unpaired leg, conflicting allocation and missing document target.

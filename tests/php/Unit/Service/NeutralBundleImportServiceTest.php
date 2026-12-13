@@ -264,7 +264,7 @@ final class NeutralBundleImportServiceTest extends TestCase {
             'description' => 'Synthetic transfer']], $fx['transfers']);
         self::assertSame([['sourceId' => 's1', 'documentSourceId' => 'b1', 'paymentSourceId' => 'p1',
             'accountSourceId' => 'cash', 'journalId' => 5, 'counteraccount' => 'AP-1', 'bookingDate' => '2026-01-12',
-            'amountMinor' => 7000, 'currency' => 'BRL', 'scale' => 2]], $fx['settlements']);
+            'paymentDate' => '2026-01-12', 'amountMinor' => 7000, 'currency' => 'BRL', 'scale' => 2]], $fx['settlements']);
         self::assertSame([['sourceId' => 'r1', 'movementSourceId' => 'mv1', 'journalId' => 5,
             'evidence' => 'Statement line 1', 'bookingDate' => '2026-01-12', 'amountMinor' => 7000,
             'currency' => 'BRL']], $fx['reconciliations']);
@@ -332,14 +332,15 @@ final class NeutralBundleImportServiceTest extends TestCase {
 
     public function testUnavailableAndUnsupportedCollectionsStayIndividuallyVisibleNeverZero(): void {
         $resources = self::company('co-a');
-        $resources['invoices'] = [self::rec('inv-1', 'commercial_document', ['number' => 'S1'])];
+        // Invoices are mapped since issue #400; legacy taxes remain an unsupported resource.
+        $resources['taxes'] = [self::rec('inv-1', 'commercial_document', ['number' => 'S1'])];
         [$manifest, $chunks] = self::bundle(['co-a' => $resources],
             250, ['co-a' => ['settlements' => 'access_denied', 'payments' => 'unavailable']]);
         $mapped = $this->build($manifest, $chunks, 'co-a');
         self::assertSame(['payments/-/-', 'settlements/-/-'], self::codes($mapped, 'unavailable_collection'));
-        self::assertSame(['invoices/-/-'], self::codes($mapped, 'unsupported_resource'));
+        self::assertSame(['taxes/-/-'], self::codes($mapped, 'unsupported_resource'));
         $states = array_column($mapped['coverage'], 'state', 'resource');
-        self::assertSame('unsupported', $states['invoices']);
+        self::assertSame('unsupported', $states['taxes']);
         self::assertSame('unavailable', $states['settlements']);
         self::assertSame('mapped', $states['bills']);
         foreach ($mapped['coverage'] as $row) {
@@ -1269,6 +1270,97 @@ final class NeutralBundleImportServiceTest extends TestCase {
             return;
         }
         self::fail('no boundary layout found');
+    }
+
+    /** @return array<string,mixed> */
+    private static function invoice(string $ws, string $id, string $number, string $status, string $total,
+        ?string $paid, string $customer = 'cust-1', array $observed = []): array {
+        $money = [self::brl('total', $total)];
+        if ($paid !== null) {
+            $money[] = self::brl('paid', $paid);
+        }
+        return self::rec($id, 'commercial_document', [...['number' => $number, 'issue_on' => '2026-01-05',
+            'due_on' => '2026-02-05', 'status' => $status, 'country' => 'BR'], ...$observed], $money,
+            [self::ref($ws, 'contacts', $customer, 'contact')]);
+    }
+
+    /** @return array<string,mixed> */
+    private static function invoiceLine(string $ws, string $id, string $invoice, string $unit): array {
+        return self::rec($id, 'commercial_document', ['description' => 'Synthetic line ' . $id,
+            'quantity' => 1, 'tax_evidence' => 'none'], [self::brl('unit_price', $unit), self::brl('discount', '0')],
+            [self::ref($ws, 'invoices', $invoice, 'invoice', 'parent')]);
+    }
+
+    /** @return array<string,list<array<string,mixed>>> */
+    private static function salesCompany(string $ws): array {
+        return [
+            'contacts' => [self::contact('cust-1', ['kind' => 'customer']), self::contact('vendor-1')],
+            'invoices' => [
+                self::invoice($ws, 'i1', 'inv-1', 'open', '30000', '0'),
+                self::invoice($ws, 'i2', 'inv-2', 'partial', '1000', '400'),
+                self::invoice($ws, 'i3', 'inv-3', 'paid', '500', '500'),
+            ],
+            'invoice_lines' => [
+                self::invoiceLine($ws, 'l1', 'i1', '10000'), self::invoiceLine($ws, 'l2', 'i1', '20000'),
+                self::invoiceLine($ws, 'l3', 'i2', '1000'), self::invoiceLine($ws, 'l4', 'i3', '500'),
+            ],
+        ];
+    }
+
+    public function testMapsSalesInvoicesWithExactReceivableControlsAndNoSettlement(): void {
+        [$manifest, $chunks] = self::bundle(['co-a' => self::salesCompany('co-a')]);
+        $mapped = $this->build($manifest, $chunks, 'co-a');
+        self::assertCount(2, $mapped['batches'], 'contacts first, sales invoices in their own later batch');
+        $sales = json_decode($mapped['batches'][1]['json'], true);
+        self::assertSame(['format', 'salesInvoices', 'source'],
+            (static function (array $keys): array { sort($keys); return $keys; })(array_keys($sales)));
+        self::assertSame([30000, 1000, 500], array_column($sales['salesInvoices'], 'totalMinor'));
+        self::assertSame([0, 400, 500], array_column($sales['salesInvoices'], 'paidMinor'));
+        self::assertSame(['open', 'partial', 'paid'], array_column($sales['salesInvoices'], 'status'));
+        self::assertSame(['cust-1', 'cust-1', 'cust-1'], array_column($sales['salesInvoices'], 'customerSourceId'));
+        self::assertArrayNotHasKey('supplierSourceId', $sales['salesInvoices'][0]);
+        self::assertSame([10000, 20000], array_column($sales['salesInvoices'][0]['lines'], 'unitPriceMinor'));
+        self::assertSame(['verified' => 3, 'mapped' => 3, 'withheld' => 0], $mapped['records']['invoices']);
+        self::assertSame(['verified' => 4, 'mapped' => 4, 'withheld' => 0], $mapped['records']['invoice_lines']);
+        // Independent controls: 30000 + 1000 + 500 and (30000 - 0) + (1000 - 400) + (500 - 500).
+        self::assertSame([['control' => 'invoices_total', 'currency' => 'BRL', 'scale' => 2, 'minor' => '31500'],
+            ['control' => 'invoices_outstanding', 'currency' => 'BRL', 'scale' => 2, 'minor' => '30600']],
+            $mapped['controls']);
+        $this->assertNoPostingWords($mapped['batches'][1]['json']);
+    }
+
+    public function testSalesInvoiceRejectionsAreExplicitAndNeverInferred(): void {
+        $resources = self::salesCompany('co-a');
+        $resources['invoices'][] = self::invoice('co-a', 'i4', 'inv-4', 'open', '100', '0', 'vendor-1');
+        $resources['invoices'][] = self::invoice('co-a', 'i5', 'inv-5', 'paid', '500', '100');
+        $resources['invoices'][] = self::invoice('co-a', 'i6', 'inv-6', 'partial', '100', null);
+        $resources['invoices'][] = self::invoice('co-a', 'i7', 'inv-7', 'open', '999', '0');
+        $resources['invoices'][] = self::invoice('co-a', 'i8', 'inv-8', 'overdue', '100', '0');
+        foreach (['i4' => '100', 'i5' => '500', 'i6' => '100', 'i7' => '1000', 'i8' => '100'] as $id => $unit) {
+            $resources['invoice_lines'][] = self::invoiceLine('co-a', 'x' . $id, $id, $unit);
+        }
+        [$manifest, $chunks] = self::bundle(['co-a' => $resources]);
+        $mapped = $this->build($manifest, $chunks, 'co-a');
+        self::assertContains('invoices/i4/contact', self::codes($mapped, 'unresolved_reference'));
+        self::assertContains('invoices/i5/status', self::codes($mapped, 'bill_payment_review_required'));
+        self::assertContains('invoices/i6/status', self::codes($mapped, 'bill_payment_review_required'));
+        self::assertContains('invoices/i7/total', self::codes($mapped, 'incompatible_invoice_layout'));
+        self::assertContains('invoices/i8/status', self::codes($mapped, 'unqualified_field'));
+        self::assertSame([], self::codes($mapped, 'incompatible_bill_layout'));
+        $sales = json_decode($mapped['batches'][1]['json'], true);
+        self::assertSame(['i1', 'i2', 'i3'], array_column($sales['salesInvoices'], 'sourceId'));
+        self::assertSame(['verified' => 8, 'mapped' => 3, 'withheld' => 5], $mapped['records']['invoices']);
+    }
+
+    public function testBundlesWithoutSalesInvoicesKeepTheirPreviousShape(): void {
+        [$manifest, $chunks] = self::bundle(['co-a' => self::company('co-a')]);
+        $mapped = $this->build($manifest, $chunks, 'co-a');
+        self::assertArrayNotHasKey('invoices', $mapped['records']);
+        self::assertArrayNotHasKey('invoice_lines', $mapped['records']);
+        self::assertNotContains('invoices', array_column($mapped['coverage'], 'resource'));
+        foreach ($mapped['batches'] as $batch) {
+            self::assertArrayNotHasKey('salesInvoices', $batch['counts']);
+        }
     }
 
     public function testTargetLookupChunksStayBelowTheSqliteParameterLimitAndLoseNoId(): void {

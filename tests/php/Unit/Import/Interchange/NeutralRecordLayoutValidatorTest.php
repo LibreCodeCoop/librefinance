@@ -10,6 +10,7 @@ namespace OCA\LibreFinance\Tests\Unit\Import\Interchange;
 use DomainException;
 use OCA\LibreFinance\Import\Interchange\BundleValidator;
 use OCA\LibreFinance\Import\Interchange\NeutralRecordLayout;
+use OCA\LibreFinance\Import\Interchange\NeutralRecordLayoutValidator;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -232,16 +233,23 @@ final class NeutralRecordLayoutValidatorTest extends TestCase {
         $r = self::resources();
         unset($r['A']['contacts'][0]['fields']->layout);
         $r['A']['bill_lines'][1]['fields']->layout = 'librefinance.neutral.bill_line.v2';
-        $r['B']['invoices'] = [self::rec('inv-1', 'commercial_document', 'x', ['note' => 'synthetic'])];
+        // The original unsupported-resource journey, on a resource that is still unsupported
+        // (invoices gained a layout in issue #400, so they follow the contact path below).
+        $r['B']['taxes'] = [self::rec('inv-1', 'commercial_document', 'x', ['note' => 'synthetic'])];
+        $r['B']['invoices'] = [self::rec('inv-2', 'commercial_document', 'x', ['note' => 'synthetic'])];
         $result = self::go($r);
         self::assertSame('complete', $result['status']);
         self::assertSame(['layout_missing'], self::item($result, 'A/contacts/sup-1')['reasons']);
         self::assertSame(['layout_version_unsupported'], self::item($result, 'A/bill_lines/line-2')['reasons']);
-        self::assertSame(['layout_unsupported_resource'], self::item($result, 'B/invoices/inv-1')['reasons']);
-        self::assertSame([['workspaceId' => 'B', 'resource' => 'invoices', 'records' => 1]],
+        self::assertSame(['layout_unsupported_resource'], self::item($result, 'B/taxes/inv-1')['reasons']);
+        self::assertSame([['workspaceId' => 'B', 'resource' => 'taxes', 'records' => 1]],
             $result['records']['diagnostics']['unsupportedLayouts']);
         self::assertSame('librefinance.neutral.contact.v1', self::item($result, 'A/contacts/sup-1')['layout']);
-        self::assertNull(self::item($result, 'B/invoices/inv-1')['layout']);
+        self::assertNull(self::item($result, 'B/taxes/inv-1')['layout']);
+        // A legacy invoice that does not carry the current layout is transport only: never qualified.
+        self::assertFalse(self::item($result, 'B/invoices/inv-2')['qualified']);
+        self::assertContains('layout_version_unsupported', self::item($result, 'B/invoices/inv-2')['reasons']);
+        self::assertSame('librefinance.neutral.invoice.v1', self::item($result, 'B/invoices/inv-2')['layout']);
     }
 
     public function testEnvelopeKindMustMatchTheLayoutKind(): void {
@@ -333,12 +341,75 @@ final class NeutralRecordLayoutValidatorTest extends TestCase {
         $ids = array_column(NeutralRecordLayout::all(), 'id');
         self::assertSame(count($ids), count(array_unique($ids)));
         foreach ($ids as $id) self::assertMatchesRegularExpression('/^librefinance\.neutral\.[a-z_]+\.v1$/D', $id);
+        // Original layouts keep their position; issue #400 only appends the invoice layouts.
         self::assertSame(['accounts', 'contacts', 'categories', 'items', 'tax_rules', 'bills', 'bill_lines'],
             array_slice(NeutralRecordLayout::resources(), 0, 7));
-        self::assertSame(['movements', 'transfer_legs', 'settlements', 'payments', 'reconciliations'],
-            array_slice(NeutralRecordLayout::resources(), 7));
+        // Issue #401 appends the financial-effect layouts, so the original "everything after the
+        // seven master/bill layouts" check is applied to the resources without those effect layouts.
+        $effects = ['movements', 'transfer_legs', 'settlements', 'payments', 'reconciliations'];
+        $withoutEffects = array_values(array_diff(NeutralRecordLayout::resources(), $effects));
+        self::assertSame(['invoices', 'invoice_lines'], array_slice($withoutEffects, 7));
+        self::assertSame($effects, array_slice(NeutralRecordLayout::resources(), 9));
         self::assertSame([], array_intersect(NeutralRecordLayout::UNSUPPORTED, NeutralRecordLayout::resources()));
-        self::assertNull(NeutralRecordLayout::forResource('invoices'));
+        // invoices/invoice_lines left UNSUPPORTED on purpose (issue #400); every other listed resource stays unsupported.
+        self::assertNotContains('invoices', NeutralRecordLayout::UNSUPPORTED);
+        self::assertNotContains('invoice_lines', NeutralRecordLayout::UNSUPPORTED);
+        self::assertNull(NeutralRecordLayout::forResource('taxes'));
+        self::assertNull(NeutralRecordLayout::forResource('transfers'));
+        self::assertSame('librefinance.neutral.invoice.v1', NeutralRecordLayout::forResource('invoices')['id']);
+    }
+
+    public function testInvoiceAndInvoiceLineLayoutsQualifyAndRejectInconsistentRecords(): void {
+        $rec = static fn(string $id, array $fields, array $money, array $refs): array => [
+            'id' => $id, 'version' => 1, 'kind' => 'commercial_document', 'state' => 'active',
+            'createdAt' => '2026-01-01T00:00:00Z', 'updatedAt' => '2026-01-01T00:00:00Z',
+            'money' => $money, 'references' => $refs, 'artifacts' => [], 'fields' => $fields];
+        $m = static fn(string $role, string $minor): array => ['role' => $role, 'minor' => $minor,
+            'currency' => 'BRL', 'scale' => 2];
+        $ref = static fn(string $res, string $id, string $role, string $type): array => [
+            'workspaceId' => 'w', 'resource' => $res, 'id' => $id, 'role' => $role, 'type' => $type];
+        $entry = static fn(string $res, array $record): array => ['workspaceId' => 'w', 'resource' => $res,
+            'id' => $record['id'], 'version' => 1, 'sha256' => str_repeat('a', 64), 'state' => 'active',
+            'record' => $record];
+        $contact = $rec('c1', ['layout' => 'librefinance.neutral.contact.v1', 'name' => 'Cliente',
+            'contact_kind' => 'customer'], [], []);
+        $contact['kind'] = 'master_data';
+        $invoice = static fn(array $fields = [], ?array $money = null): array => $rec('i1', $fields + [
+            'layout' => 'librefinance.neutral.invoice.v1', 'number' => 'INV-1', 'issue_on' => '2026-01-10',
+            'due_on' => '2026-02-10', 'status' => 'partial', 'country' => 'BR'],
+            $money ?? [$m('total', '1000'), $m('subtotal', '1000'), $m('tax', '0'), $m('paid', '400')],
+            [$ref('contacts', 'c1', 'customer', 'reference')]);
+        $line = $rec('l1', ['layout' => 'librefinance.neutral.invoice_line.v1', 'description' => 'Servico',
+            'quantity' => '1', 'tax_evidence' => 'none'], [$m('unit_price', '1000'), $m('discount', '0')],
+            [$ref('invoices', 'i1', 'invoice', 'parent')]);
+        $states = ['w/contacts' => 'complete', 'w/invoices' => 'complete', 'w/invoice_lines' => 'complete'];
+        $run = static function (array $inv, array $ln) use ($entry, $contact, $states): array {
+            $out = [];
+            foreach ((new NeutralRecordLayoutValidator())->qualify([
+                'w/contacts/c1' => $entry('contacts', $contact), 'w/invoices/i1' => $entry('invoices', $inv),
+                'w/invoice_lines/l1' => $entry('invoice_lines', $ln)], $states, [])['items'] as $item) {
+                $out[$item['resource']] = $item;
+            }
+            return $out;
+        };
+        $ok = $run($invoice(), $line);
+        self::assertTrue($ok['invoices']['qualified'], implode(',', $ok['invoices']['reasons']));
+        self::assertTrue($ok['invoice_lines']['qualified']);
+        self::assertSame(1, $ok['invoices']['values']['lineCount']);
+        // A missing paid evidence is never an inferred zero.
+        $missing = $run($invoice(money: [$m('total', '1000'), $m('subtotal', '1000'), $m('tax', '0')]), $line);
+        self::assertContains('money_missing:paid', $missing['invoices']['reasons']);
+        // A line in another currency than its invoice is unqualified.
+        $usd = $line;
+        $usd['money'] = [['role' => 'unit_price', 'minor' => '1000', 'currency' => 'USD', 'scale' => 2],
+            ['role' => 'discount', 'minor' => '0', 'currency' => 'USD', 'scale' => 2]];
+        self::assertContains('currency_mismatch_parent', $run($invoice(), $usd)['invoice_lines']['reasons']);
+        // A bill-shaped reference role is rejected on an invoice.
+        $wrong = $invoice();
+        $wrong['references'][0]['role'] = 'supplier';
+        $rejected = $run($wrong, $line)['invoices'];
+        self::assertFalse($rejected['qualified']);
+        self::assertContains('reference_missing:customer', $rejected['reasons']);
     }
 
     /**

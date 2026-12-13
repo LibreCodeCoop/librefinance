@@ -397,7 +397,13 @@ nunca é interpretado. O espaço de destino é o `{spaceId}` da rota.
   `currency_mismatch`, `duplicate_destination_key`, `record_state_unsupported` e
   outros), controles exatos em unidades menores (por moeda e escala, nunca somados
   entre escalas), `manifestSha256`, `mappingHash` e os lotes
-  (`index`, `sha256`, `records`, `bytes`). Não grava nada.
+  (`index`, `sha256`, `records`, `bytes`). Faturas de venda neutras (`invoices` e
+  `invoice_lines`) entram na seção `salesInvoices` em lote próprio após contatos e
+  regras de imposto; os controles `invoices_total` e `invoices_outstanding`
+  (total menos o pago evidenciado) são exatos, e registros inconsistentes geram
+  `incompatible_invoice_layout`, `bill_payment_review_required` ou
+  `unresolved_reference`. Nenhum pagamento, liquidação ou documento fiscal é criado.
+  Não grava nada.
 - `POST /spaces/{spaceId}/neutral-import/plan` (`imports.read`): recalcula os lotes e
   devolve o plano do lote `batchIndex` pelo `ImportService`, com `binding`. O
   `planHash` inclui o vínculo (manifesto, espaço de origem, hash do mapeamento,
