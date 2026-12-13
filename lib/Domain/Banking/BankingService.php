@@ -682,7 +682,7 @@ class BankingService {
             try {
                 $before = $this->statementReadFingerprint($spaceId, $bankAccountId);
                 $candidate = $this->statementLedgerState($spaceId, $bankAccountId, $cutoff, $currency, $periodFrom, $ofxRows);
-                $after = $this->statementReadFingerprint($spaceId, $bankAccountId);
+                $after = $this->statementReadFingerprint($spaceId, $bankAccountId, false);
                 $this->db->commit();
             } catch (\Throwable $e) {
                 $this->db->rollBack();
@@ -820,20 +820,14 @@ class BankingService {
     }
 
     /** Cheap change detector for the rows the statement diagnostic reads. */
-    private function statementReadFingerprint(int $spaceId, int $bankAccountId): string {
-        // The append-only release history is read FIRST: a release (and any rematch)
-        // that commits after this read but before the later aggregates changes
-        // the history count on the next fingerprint, so mixed reads force a retry.
+    private function statementReadFingerprint(int $spaceId, int $bankAccountId, bool $historyFirst = true): string {
+        // The append-only release history brackets the diagnostic's reads: it is read
+        // FIRST in the initial fingerprint and LAST in the final one. A release (and
+        // any rematch) that commits between the two history reads is therefore
+        // always visible as a changed history count, so mixed reads force a retry.
         // A release followed by a rematch can leave every other aggregate unchanged
         // (the same journal reused), so the history is part of the fingerprint.
-        $r = $this->db->getQueryBuilder();
-        $r->selectAlias($r->createFunction('COUNT(*)'), 'n')
-            ->selectAlias($r->createFunction('MAX(r.id)'), 'last')
-            ->from('lfb_match_releases', 'r')
-            ->innerJoin('r', 'lfb_transactions', 't', 't.id = r.transaction_id AND t.space_id = r.space_id')
-            ->where($r->expr()->eq('r.space_id', $r->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
-            ->andWhere($r->expr()->eq('t.bank_account_id', $r->createNamedParameter($bankAccountId, IQueryBuilder::PARAM_INT)));
-        $released = $r->executeQuery()->fetchAssociative();
+        $released = $historyFirst ? $this->releaseHistoryRow($spaceId, $bankAccountId) : null;
         $b = $this->db->getQueryBuilder();
         $b->selectAlias($b->createFunction('COUNT(*)'), 'n')
             ->selectAlias($b->createFunction('SUM(id)'), 'ids')
@@ -849,8 +843,23 @@ class BankingService {
             ->where($p->expr()->eq('space_id', $p->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
             ->andWhere($p->expr()->eq('account_id', $p->createNamedParameter($bankAccountId, IQueryBuilder::PARAM_INT)));
         $post = $p->executeQuery()->fetchAssociative();
+        if ($released === null) {
+            $released = $this->releaseHistoryRow($spaceId, $bankAccountId);
+        }
         return implode('|', [(int)$bank['n'], (int)$bank['ids'], (int)$bank['mj'], (int)$post['n'], (int)$post['last'],
             (int)$released['n'], (int)$released['last']]);
+    }
+
+    /** @return array<string,mixed> */
+    private function releaseHistoryRow(int $spaceId, int $bankAccountId): array {
+        $r = $this->db->getQueryBuilder();
+        $r->selectAlias($r->createFunction('COUNT(*)'), 'n')
+            ->selectAlias($r->createFunction('MAX(r.id)'), 'last')
+            ->from('lfb_match_releases', 'r')
+            ->innerJoin('r', 'lfb_transactions', 't', 't.id = r.transaction_id AND t.space_id = r.space_id')
+            ->where($r->expr()->eq('r.space_id', $r->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($r->expr()->eq('t.bank_account_id', $r->createNamedParameter($bankAccountId, IQueryBuilder::PARAM_INT)));
+        return $r->executeQuery()->fetchAssociative();
     }
 
     /**

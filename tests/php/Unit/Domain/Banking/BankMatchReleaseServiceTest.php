@@ -85,21 +85,30 @@ final class BankMatchReleaseServiceTest extends TestCase {
     }
 
     public function testStatementFingerprintIncludesTheAppendOnlyReleaseHistory(): void {
-        $source = $this->source(BankingService::class, 'statementReadFingerprint');
+        $source = $this->source(BankingService::class, 'statementReadFingerprint')
+            . $this->source(BankingService::class, 'releaseHistoryRow');
         $this->assertStringContainsString("'lfb_match_releases'", $source);
         $this->assertStringContainsString('MAX(r.id)', $source);
         $this->assertStringContainsString("(int)\$released['n']", $source);
     }
 
-    public function testReleaseHistoryIsReadBeforeTheMutableAggregates(): void {
+    public function testReleaseHistoryBracketsTheMutableAggregates(): void {
         $source = $this->source(BankingService::class, 'statementReadFingerprint');
-        $history = strpos($source, "'lfb_match_releases'");
+        $first = strpos($source, '$historyFirst ? $this->releaseHistoryRow(');
         $bank = strpos($source, "->from('lfb_transactions')");
         $postings = strpos($source, "->from('lf_postings')");
-        $this->assertNotFalse($history);
+        $last = strpos($source, 'if ($released === null)');
+        $this->assertNotFalse($first);
         $this->assertNotFalse($bank);
         $this->assertNotFalse($postings);
-        $this->assertLessThan($bank, $history);
-        $this->assertLessThan($postings, $history);
+        $this->assertNotFalse($last);
+        // Initial fingerprint: history first. Final fingerprint: history last.
+        $this->assertLessThan($bank, $first);
+        $this->assertLessThan($postings, $first);
+        $this->assertGreaterThan($bank, $last);
+        $this->assertGreaterThan($postings, $last);
+        $caller = $this->source(BankingService::class, 'statementBalanceDiagnostic');
+        $this->assertStringContainsString('$before = $this->statementReadFingerprint($spaceId, $bankAccountId);', $caller);
+        $this->assertStringContainsString('$after = $this->statementReadFingerprint($spaceId, $bankAccountId, false);', $caller);
     }
 }
