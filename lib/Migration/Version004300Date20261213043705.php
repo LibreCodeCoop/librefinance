@@ -22,7 +22,7 @@ use OCP\Migration\SimpleMigrationStep;
  * a unique key, so retries and concurrent workers can never create a second
  * draft. No existing invoice, ledger or balance row is read or rewritten.
  */
-final class Version004300Date20261213033622 extends SimpleMigrationStep {
+final class Version004300Date20261213043705 extends SimpleMigrationStep {
     public function __construct(private IJobList $jobs) {}
 
     public function changeSchema(IOutput $output, Closure $schemaClosure, array $options): ?ISchemaWrapper {

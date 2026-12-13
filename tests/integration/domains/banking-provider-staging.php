@@ -366,6 +366,42 @@ $t->record('the manual import actor is the session user', $psManualRow->executeQ
 $t->record('provider batches accumulated only the accepted keys',
     $psCount('lfb_provider_batches') === $psBatchesBefore + 7, 'seven accepted batches');
 
+// ---- #417: a window above 100 entries is staged in several batches; identities are stable ----
+// Snapshot after the manual import above: only the multi-batch staging may happen between the two reads.
+[$psJournalsPreChunks, $psAccountsPreChunks] = $psLedger();
+$psChunkEntries = [];
+for ($i = 0; $i < 201; ++$i) {
+    $psChunkEntries[] = new PsEntry(sprintf('ps-chunk-%03d-%s', $i, $psTag), '2026-11-26', 100 + $i, 'Chunked window');
+}
+$psTxBeforeChunks = $psCount('lfb_transactions');
+$psChunkCreated = 0;
+foreach (array_chunk($psChunkEntries, 100) as $psIdx => $psChunk) {
+    $psRes = $psIngest->accept($bcId, (int)$psConn2['id'], "batch-chunk-a$psIdx-$psTag", $psChunk, 'BRL');
+    $psChunkCreated += $psRes['created'];
+}
+$t->record('three batches (100, 100, 1) stage every entry once',
+    $psChunkCreated === 201 && $psCount('lfb_transactions') === $psTxBeforeChunks + 201, 'chunks');
+// Retry with different boundaries (50-entry chunks): same identities, every entry skipped.
+$psSkipped = 0;
+foreach (array_chunk($psChunkEntries, 50) as $psIdx => $psChunk) {
+    $psRes = $psIngest->accept($bcId, (int)$psConn2['id'], "batch-chunk-b$psIdx-$psTag", $psChunk, 'BRL');
+    $psSkipped += $psRes['skipped'] + $psRes['created'] * 1000;
+}
+$t->record('a retry with different batch boundaries keeps identities and creates nothing',
+    $psSkipped === 201 && $psCount('lfb_transactions') === $psTxBeforeChunks + 201, 'different boundaries');
+// Conflicting evidence in a later batch rejects only that batch; earlier batches stay staged.
+$psConflictChunk = $psChunkEntries;
+$psConflictChunk[150] = new PsEntry(sprintf('ps-chunk-%03d-%s', 150, $psTag), '2026-11-26', 999999, 'Chunked window');
+$psTxBeforeConflict = $psCount('lfb_transactions');
+$bcExpect('conflicting evidence in a later batch is rejected', static fn() => $psIngest->accept($bcId, (int)$psConn2['id'],
+    "batch-chunk-c-$psTag", array_slice($psConflictChunk, 100, 100), 'BRL'), 'bank_import_conflict');
+$t->record('the rejected later batch left the staged evidence unchanged',
+    $psCount('lfb_transactions') === $psTxBeforeConflict, 'later conflict');
+[$psJournalsChunks, $psAccountsChunks] = $psLedger();
+$t->record('multi-batch staging does not change journals or account balances',
+    $psJournalsChunks === $psJournalsPreChunks && $psAccountsChunks === $psAccountsPreChunks
+    && $psJournalsChunks === $psJournalsBefore, 'chunk ledger');
+
 // ---- real overlap: separate PHP processes with their own database connections ----
 // $psRun starts the workers, waits (bounded by stream timeouts) until every one is READY,
 // releases them together with GO and collects one RESULT/ERROR line each.
