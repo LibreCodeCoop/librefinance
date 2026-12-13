@@ -75,6 +75,23 @@ final class BankSyncCheckpointServiceTest extends TestCase {
         }
     }
 
+    public function testANewConnectionCheckpointIsNotBoundByAPreviousConnectionEnd(): void {
+        // The checkpoint is per connection: a recreated connection has no stored end, so its first
+        // window may end before the revoked connection's end, while the same window is still
+        // rejected as backwards for a connection that already advanced.
+        BankSyncCheckpointService::validateWindow(100, 150, true, null);
+        $this->expectException(DomainException::class);
+        $this->expectExceptionMessage('sync_checkpoint_backwards');
+        BankSyncCheckpointService::validateWindow(100, 150, true, 200);
+    }
+
+    public function testAConflictCannotCompleteAWindow(): void {
+        // A conflict is never a complete window, so the checkpoint cannot advance.
+        $this->expectException(DomainException::class);
+        $this->expectExceptionMessage('sync_window_incomplete');
+        BankSyncCheckpointService::validateWindow(100, 200, false, null);
+    }
+
     public function testServiceActorCannotBeAUserUid(): void {
         $this->assertStringContainsString(':', BankSyncCheckpointService::SERVICE_ACTOR);
     }
