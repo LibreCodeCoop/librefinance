@@ -37,6 +37,7 @@ use OCP\IRequest;
  * @psalm-import-type LibreFinanceBankImportPreview from ResponseDefinitions
  * @psalm-import-type LibreFinanceBankImportResult from ResponseDefinitions
  * @psalm-import-type LibreFinanceBankMatch from ResponseDefinitions
+ * @psalm-import-type LibreFinanceBankMatchRelease from ResponseDefinitions
  * @psalm-import-type LibreFinanceBankStatementBalance from ResponseDefinitions
  */
 final class BankingController extends Controller {
@@ -189,6 +190,28 @@ final class BankingController extends Controller {
     #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/transactions/{transactionId}/match')]
     public function match(int $spaceId, int $transactionId, int $journalId): JSONResponse {
         return $this->respond(fn() => $this->service->match($spaceId, $transactionId, $journalId));
+    }
+
+    /**
+     * Release an incorrect bank match without changing any accounting entry
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $transactionId Bank transaction identifier
+     * @param string $reason Required explanation of why the match is released
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceBankMatchRelease, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Claim released and the transaction is pending again
+     * 401: Authentication required
+     * 403: Capability bank.reconcile or ledger.post denied or module disabled
+     * 404: Workspace or transaction not found
+     * 409: Transaction not matched or already released, closed fiscal period, or claim owned by another module
+     * 422: Missing or invalid reason
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/transactions/{transactionId}/release-match')]
+    public function releaseMatch(int $spaceId, int $transactionId, string $reason): JSONResponse {
+        return $this->respond(fn() => $this->service->releaseMatch($spaceId, $transactionId, $reason));
     }
 
     /**
@@ -501,6 +524,7 @@ final class BankingController extends Controller {
                 'permission_denied', 'module_disabled' => 403,
                 'bank_import_conflict', 'bank_import_preview_changed', 'journal_already_matched', 'bank_transaction_matched',
                 'journal_already_claimed', 'journal_not_available',
+                'not_matched', 'journal_claim_owner_mismatch',
                 'account_reference_busy', 'fiscal_period_closed',
                 'connection_duplicate_active', 'connection_version_conflict',
                 'connection_state_conflict', 'sync_lease_held', 'sync_lease_stale',

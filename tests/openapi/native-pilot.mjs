@@ -154,7 +154,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       [method.toUpperCase() + ' ' + path.replace(/^\/index\.php/, ''), item[method]]))
     .filter(([key]) => bankKeys.has(key)))
   const keyOf = route => route.request + ' ' + route.path
-  assert.equal(routes.length, 53) // includes financial summary, drill-down and export (#402), member capital and reserve summary, drill-down and export (#403), migration control totals (#371), bank connections (#332), auto-sync opt-in (#372), sync status and trigger (#361), import-sources list and preview (#331), historical relationships (#360), source bindings (#368), ledger controls (#377) and neutral-bundle import review, plan and apply (#369)
+  assert.equal(routes.length, 54) // includes bank match release (#419), financial summary, drill-down and export (#402), member capital and reserve summary, drill-down and export (#403), migration control totals (#371), bank connections (#332), auto-sync opt-in (#372), sync status and trigger (#361), import-sources list and preview (#331), historical relationships (#360), source bindings (#368), ledger controls (#377) and neutral-bundle import review, plan and apply (#369)
   assert.deepEqual([...operations.keys()].sort(), routes.map(keyOf).sort())
   {
     const key = exportRoute.request + ' ' + exportRoute.path
@@ -219,6 +219,9 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
         ['sourceFileId', false], ['supersedesSourceId', false]]],
     'librefinance.banking.match': ['200', ['401', '403', '404', '409', '422'], ['id', 'status', 'journalId'],
       [['spaceId', true], ['transactionId', true]], [['journalId', true]]],
+    'librefinance.banking.releasematch': ['200', ['401', '403', '404', '409', '422'],
+      ['id', 'status', 'releasedJournalId', 'claimId'],
+      [['spaceId', true], ['transactionId', true]], [['reason', true]]],
     'librefinance.banking.statementbalance': ['200', ['401', '403', '404', '422'],
       ['accountId', 'cutoff', 'status', 'statementBalanceMinor', 'ledgerBalanceMinor', 'unresolvedDifferenceMinor',
         'pending', 'certified', 'readOnly'],

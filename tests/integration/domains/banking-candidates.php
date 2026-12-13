@@ -70,6 +70,19 @@ $t->checkModule('negative evidence only suggests actual negative non-reversal ba
     $route('out'), null, 200, static fn(array $v): bool => $v['status'] === 'unique'
         && $v['candidates'][0]['journalId'] === $opposite['id'] && $v['candidates'][0]['amountMinor'] === -4200);
 $t->checkModule('already reconciled evidence refuses lookup', $a, $app, 'GET', $route('claimed'), null, 409);
+// Release (issue #419): the released journal becomes a candidate again and can be rematched.
+$releasePath = $base . '/transactions/' . $lines['claimed-' . $tag] . '/release-match';
+$t->checkModule('release without an explicit reason is rejected', $a, $app, 'POST', $releasePath,
+    ['reason' => ''], 422, static fn(array $v): bool => ($v['error'] ?? null) === 'invalid_release_reason');
+$t->checkModule('reconciled evidence is released with a reason', $a, $app, 'POST', $releasePath,
+    ['reason' => 'Matched to the wrong journal'], 200, static fn(array $v): bool => $v['status'] === 'pending'
+        && $v['releasedJournalId'] === $claimed['id']);
+$t->checkModule('a second release is rejected', $a, $app, 'POST', $releasePath,
+    ['reason' => 'Retry'], 409, static fn(array $v): bool => ($v['error'] ?? null) === 'not_matched');
+$t->checkModule('released journal is a candidate again', $a, $app, 'GET', $route('claimed'), null, 200,
+    static fn(array $v): bool => in_array($claimed['id'], array_column($v['candidates'], 'journalId'), true));
+$t->checkModule('released evidence is rematched to the correct journal', $a, $app, 'POST', $match('claimed'),
+    ['journalId' => $claimed['id']], 200, static fn(array $v): bool => $v['status'] === 'matched');
 $two = $make('boundary', $day->modify('+3 days')->format('Y-m-d'), $bank, $income, 4200);
 $t->checkModule('equal candidates remain ambiguous on inclusive window boundary', $a, $app, 'GET', $path,
     null, 200, static fn(array $v): bool => $v['status'] === 'ambiguous'

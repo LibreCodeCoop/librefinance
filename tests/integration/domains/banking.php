@@ -444,6 +444,81 @@ $t->checkModule('pending filter leaves only unmatched line', $a, $app, 'GET',
 $t->checkModule('matched filter returns two rows', $a, $app, 'GET',
     $base . '/transactions?status=matched', null, 200,
     static fn(array $v): bool => count($v['transactions'] ?? []) === 2);
+// Bank match release (issue #419): undo an incorrect match without touching the ledger.
+$mrDb = \OC::$server->get(\OCP\IDBConnection::class);
+$mrReleases = static function (int $transactionId) use ($mrDb): int {
+    $q = $mrDb->getQueryBuilder();
+    return (int)$q->selectAlias($q->func()->count('*'), 'n')->from('lfb_match_releases')
+        ->where($q->expr()->eq('transaction_id', $q->createNamedParameter($transactionId)))
+        ->executeQuery()->fetchOne();
+};
+$mrPath = static fn(int $id): string => $base . '/transactions/' . $id . '/release-match';
+$t->checkModule('release requires a non-empty reason', $a, $app, 'POST', $mrPath((int)$in['id']),
+    ['reason' => '   '], 422, static fn(array $v): bool => ($v['error'] ?? null) === 'invalid_release_reason');
+$t->checkModule('release of a pending transaction is not matched', $a, $app, 'POST', $mrPath((int)$extra['id']),
+    ['reason' => 'Synthetic pending release'], 409, static fn(array $v): bool => ($v['error'] ?? null) === 'not_matched');
+$t->checkModule('release of an unknown transaction is 404', $a, $app, 'POST', $mrPath(999999999),
+    ['reason' => 'Synthetic unknown release'], 404);
+$t->checkModule('a user outside the space cannot release', $b, $app, 'POST', $mrPath((int)$in['id']),
+    ['reason' => 'Synthetic outsider release'], 404);
+// A closed fiscal period denies the release and leaves match, claim and audit untouched.
+// The period was closed (revision N+1) and reopened (N+2) above; each transition adds one.
+$t->check('close the period before a release', $a, 'POST',
+    $base . '/fiscal-periods/' . $bankPeriod['id'] . '/close',
+    ['expectedRevision' => $bankPeriod['revision'] + 2, 'reason' => 'Synthetic release close'], 200);
+$t->checkModule('release in a closed period is denied', $a, $app, 'POST', $mrPath((int)$in['id']),
+    ['reason' => 'Synthetic closed release'], 409,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'fiscal_period_closed');
+$t->record('closed-period release wrote no audit row', $mrReleases((int)$in['id']) === 0, 'zero rows');
+$t->check('reopen the period after the closed release', $a, 'POST',
+    $base . '/fiscal-periods/' . $bankPeriod['id'] . '/reopen',
+    ['expectedRevision' => $bankPeriod['revision'] + 3, 'reason' => 'Synthetic release reopen'], 200);
+$t->checkModule('operator releases an incorrect match', $a, $app, 'POST', $mrPath((int)$in['id']),
+    ['reason' => 'Matched the wrong journal'], 200,
+    static fn(array $v): bool => ($v['status'] ?? null) === 'pending'
+        && $v['releasedJournalId'] === (int)$journalIncome['id'] && is_int($v['claimId']));
+$t->checkModule('released statement item is pending without a journal', $a, $app, 'GET',
+    $base . '/transactions?status=pending', null, 200,
+    static fn(array $v): bool => count(array_filter($v['transactions'],
+        static fn(array $row): bool => (int)$row['id'] === (int)$in['id']
+            && $row['status'] === 'pending' && $row['matched_journal_id'] === null)) === 1);
+$assertLedgerUnchanged('release does not change the ledger');
+$t->record('release wrote exactly one audit row', $mrReleases((int)$in['id']) === 1, 'one row');
+$t->checkModule('a repeated release is rejected', $a, $app, 'POST', $mrPath((int)$in['id']),
+    ['reason' => 'Retry after success'], 409, static fn(array $v): bool => ($v['error'] ?? null) === 'not_matched');
+$t->record('a repeated release wrote no second audit row', $mrReleases((int)$in['id']) === 1, 'still one row');
+// The released journal can be matched again, to the correct journal.
+$t->checkModule('released item can be rematched', $a, $app, 'POST',
+    $base . '/transactions/' . $in['id'] . '/match', ['journalId' => $journalIncome['id']], 200,
+    static fn(array $v): bool => ($v['status'] ?? null) === 'matched');
+$assertLedgerUnchanged('rematch does not change the ledger');
+// Concurrent releases of the same match: exactly one wins, one audit row.
+[$mrA, $mrB] = $t->parallel(
+    ['user' => $a, 'method' => 'POST', 'path' => $mrPath((int)$out['id']),
+        'data' => ['reason' => 'Concurrent release one'], 'module' => $app],
+    ['user' => $a, 'method' => 'POST', 'path' => $mrPath((int)$out['id']),
+        'data' => ['reason' => 'Concurrent release two'], 'module' => $app],
+);
+$mrCodes = [$mrA['code'], $mrB['code']];
+sort($mrCodes);
+$t->record('only one concurrent release succeeds', $mrCodes === [200, 409], 'codes ' . implode(',', $mrCodes));
+$t->record('concurrent releases wrote exactly one audit row', $mrReleases((int)$out['id']) === 1, 'one row');
+$t->checkModule('released outflow can be rematched', $a, $app, 'POST',
+    $base . '/transactions/' . $out['id'] . '/match', ['journalId' => $journalExpense['id']], 200);
+// A claim owned by another module is never released by the bank.
+$mrClaim = $mrDb->getQueryBuilder();
+$mrClaim->update('lf_journal_claims')->set('module_id', $mrClaim->createNamedParameter('librefinance_invoicing'))
+    ->where($mrClaim->expr()->eq('reference', $mrClaim->createNamedParameter('bank:' . $in['id'])))
+    ->executeStatement();
+$t->checkModule('a claim owned by another module is not released', $a, $app, 'POST', $mrPath((int)$in['id']),
+    ['reason' => 'Synthetic foreign claim'], 409,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'journal_claim_owner_mismatch');
+$mrClaim = $mrDb->getQueryBuilder();
+$mrClaim->update('lf_journal_claims')->set('module_id', $mrClaim->createNamedParameter($app))
+    ->where($mrClaim->expr()->eq('reference', $mrClaim->createNamedParameter('bank:' . $in['id'])))
+    ->executeStatement();
+$t->record('foreign claim left the audit history at one row', $mrReleases((int)$in['id']) === 1, 'one row');
+$assertLedgerUnchanged('release flow leaves the ledger unchanged');
 $t->check('disable bank extension in this space', $a, 'PUT',
     $base . '/modules/' . $app, ['enabled' => false], 200);
 $t->checkModule('disabled bank extension also denies preview', $a, $app, 'POST',
@@ -464,6 +539,8 @@ $t->checkModule('bank viewer cannot inspect upload evidence as an importer', $b,
 $t->checkModule('bank viewer cannot match', $b, $app, 'POST',
     $base . '/transactions/' . $extra['id'] . '/match',
     ['journalId' => $journalIncome['id']], 403);
+$t->checkModule('bank viewer cannot release a match', $b, $app, 'POST',
+    $base . '/transactions/' . $in['id'] . '/release-match', ['reason' => 'Synthetic viewer release'], 403);
 $t->check('revoke B', $a, 'DELETE', $base . '/members/' . $b, null, 200);
 $t->checkModule('revoked B denied bank lines', $b, $app, 'GET', $base . '/transactions', null, 404);
 // OFX uses the same account-scoped, idempotent bank evidence store as CSV.

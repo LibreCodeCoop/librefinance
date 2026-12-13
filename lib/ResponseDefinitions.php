@@ -258,6 +258,13 @@ namespace OCA\LibreFinance;
  *     journalId: int,
  * }
  *
+ * @psalm-type LibreFinanceBankMatchRelease = array{
+ *     id: int,
+ *     status: string,
+ *     releasedJournalId: int,
+ *     claimId: int,
+ * }
+ *
  * @psalm-type LibreFinanceBankStatementBalanceItem = array{
  *     id: string,
  *     amountMinor: int,

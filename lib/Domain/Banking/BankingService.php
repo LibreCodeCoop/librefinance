@@ -1138,6 +1138,16 @@ class BankingService {
         }
     }
 
+    /**
+     * Undo an incorrect match: release only this transaction's journal claim.
+     *
+     * @return array<string,mixed>
+     */
+    public function releaseMatch(int $spaceId, int $transactionId, string $reason): array {
+        return (new BankMatchReleaseService($this->finance, $this->db, $this->session))
+            ->release($spaceId, $transactionId, $reason);
+    }
+
     /** @return array<int,array{id:string,date:string,amount_minor:int,description:string}> */
     private static function parse(string $csv, int $precision = 2): array {
         $stream = fopen('php://temp', 'w+');

@@ -1109,6 +1109,22 @@ POST /transactions/{transactionId}/match, que revalida conta, valor,
 estado, autorização e reivindicação em transação. A revisão manual permanece
 disponível e a ausência de sugestões não autoriza criar um novo lançamento.
 
+### Desfazer uma conciliação incorreta
+
+POST /spaces/{spaceId}/transactions/{transactionId}/release-match com
+`{"reason":"..."}` libera somente a reivindicação (`lf_journal_claims`) do
+movimento bancário escolhido e devolve o item do extrato a `pending`, sem
+alterar lançamentos, partidas ou saldos. Exige bank.reconcile e ledger.post
+(403 sem elas) e um motivo obrigatório de até 500 caracteres
+(invalid_release_reason, 422). Respostas 409: not_matched (item pendente ou já
+liberado; uma repetição ou liberação concorrente não grava um segundo registro
+de auditoria), fiscal_period_closed (período do lançamento fechado) e
+journal_claim_owner_mismatch (a reivindicação pertence a outro módulo ou
+referência). A resposta 200 é `{id, status:"pending", releasedJournalId,
+claimId}`. Depois da liberação, o fluxo normal de candidatos e de
+`/match` pode conciliar o item com o lançamento correto. O histórico fica em
+`lfb_match_releases`, somente de acréscimo.
+
 ### Confirmação em lote de pares revisados
 
 POST /spaces/{spaceId}/reconciliation-matches/batch com
