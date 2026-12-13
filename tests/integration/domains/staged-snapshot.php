@@ -161,6 +161,42 @@ try {
     $t->record('indexed lookup resolves distant records without loading the collection',
         count($lookedUp) === 2 && $lookedUp['contact-11200']['record']->id === 'contact-11200'
         && $lookedUp['contact-1']['record']->id === 'contact-1', 'indexed lookup');
+    $t->record('sealed lookup returns ordinary absence for a nonexistent identity',
+        $service->lookup($spaceId, $id, 'contacts', ['absent']) === []
+        && $service->lookup($spaceId, $id, 'contacts', []) === [], 'lookup absence');
+    $large = $service->start($spaceId, 'generic', 'synthetic-stage', $workspace, $cutoff, ['contacts']);
+    $runIds[] = $large['id'];
+    for ($n = 1; $n <= 2; ++$n) {
+        $record = $make('large-' . $n);
+        $record['fields']['padding'] = array_fill(0, 3, array_fill(0, 50, str_repeat('z', 4096)));
+        $payload = $chunk('large-page-' . $n, [$record]);
+        if (strlen($payload[1]) <= 524288 || strlen($payload[1]) >= 1048576) {
+            throw new RuntimeException('invalid large lookup fixture');
+        }
+        $large = $service->append($spaceId, $large['id'], $n - 1, ...$payload);
+    }
+    $large = $service->finishCapture($spaceId, $large['id'], 2, $large['chainSha256'], ['contacts' => 2]);
+    while ($large['state'] === 'verifying') $large = $service->verifyNext($spaceId, $large['id']);
+    $reject('exact lookup refuses combined bodies above the page byte budget', 'capture_lookup_byte_limit',
+        fn() => $service->lookup($spaceId, $large['id'], 'contacts', ['large-1', 'large-2']));
+    $largeFirst = $service->lookup($spaceId, $large['id'], 'contacts', ['large-1']);
+    $largeSecond = $service->lookup($spaceId, $large['id'], 'contacts', ['large-2']);
+    $t->record('each individually bounded exact lookup preserves the entire record',
+        count($largeFirst) === 1 && count($largeSecond) === 1
+        && strlen($largeFirst['large-1']['record']->fields->padding[0][0]) === 4096
+        && strlen($largeSecond['large-2']['record']->fields->padding[2][49]) === 4096, 'lookup byte budget');
+    $firstPage = $service->read($spaceId, $large['id'], 'contacts');
+    $secondPage = $service->read($spaceId, $large['id'], 'contacts', $firstPage['nextAfter']);
+    $t->record('paged read stays byte bounded and complete',
+        count($firstPage['records']) === 1 && count($secondPage['records']) === 1
+        && $firstPage['nextAfter'] !== null && $secondPage['nextAfter'] === null, 'read byte budget');
+    $large = $service->discardNext($spaceId, $large['id']);
+    $reject('discarding capture cannot return an ordinary empty read', 'capture_state_conflict',
+        fn() => $service->read($spaceId, $large['id'], 'contacts', PHP_INT_MAX));
+    $reject('discarding capture cannot return an ordinary missing lookup', 'capture_state_conflict',
+        fn() => $service->lookup($spaceId, $large['id'], 'contacts', ['absent']));
+    $reject('discarding capture cannot return an ordinary empty lookup', 'capture_state_conflict',
+        fn() => $service->lookup($spaceId, $large['id'], 'contacts', []));
     $discarded = $service->discardNext($spaceId, $missing['id']);
     $t->record('discard fences an incomplete capture before removing its pages',
         $discarded['state'] === 'discarding', 'discard');

@@ -249,9 +249,13 @@ final class StagedSnapshotService {
         }
         $page = $this->rows($id, $after, $limit, $resource);
         $rows = $page['rows'];
-        return ['records' => array_map(fn(array $row): array => ['ordinal' => (int)$row['ordinal'],
-            'sha256' => $row['body_sha'], 'record' => $this->decodeRow($row)], $rows),
-            'nextAfter' => $page['more'] ? (int)end($rows)['ordinal'] : null, 'applyAuthorized' => false];
+        $records = array_map(fn(array $row): array => ['ordinal' => (int)$row['ordinal'],
+            'sha256' => $row['body_sha'], 'record' => $this->decodeRow($row)], $rows);
+        // A discard may have removed a whole page before the metadata query.
+        // Never report that as an ordinary end of a sealed capture.
+        $this->assertStillSealed($run);
+        return ['records' => $records, 'nextAfter' => $page['more'] ? (int)end($rows)['ordinal'] : null,
+            'applyAuthorized' => false];
     }
 
     /** Exact indexed lookup from the immutable, verified capture. */
@@ -263,21 +267,49 @@ final class StagedSnapshotService {
         foreach ($sourceIds as $sourceId) {
             if (!is_string($sourceId) || !$this->identity($sourceId, 128)) throw new DomainException('invalid_capture_scope');
         }
-        if ($sourceIds === []) return [];
+        if ($sourceIds === []) {
+            $this->assertStillSealed($run);
+            return [];
+        }
+        $keys = array_values(array_unique(array_map(fn(string $sourceId): string => $this->key($resource, $sourceId), $sourceIds)));
+        // Assess exact indexed matches using metadata before buffering any bodies.
+        // An oversized exact lookup is an explicit retryable error, never a partial result.
+        $q = $this->db->getQueryBuilder();
+        $q->select('ordinal', 'resource', 'source_id', 'record_key', 'body_sha', 'body_bytes')->from('lfm_stage_rows')
+            ->where($q->expr()->eq('run_id', $q->createNamedParameter($id)))
+            ->andWhere($q->expr()->in('record_key', $q->createNamedParameter($keys, IQueryBuilder::PARAM_STR_ARRAY)));
+        $metadata = [];
+        $size = 0;
+        foreach ($this->all($q) as $row) {
+            $bytes = (int)$row['body_bytes'];
+            if ($row['resource'] !== $resource || !in_array($row['source_id'], $sourceIds, true)
+                || $row['record_key'] !== $this->key($resource, $row['source_id'])
+                || isset($metadata[$row['record_key']]) || $bytes < 1 || $bytes > self::PAGE_BYTES) {
+                throw new DomainException('capture_content_integrity');
+            }
+            if ($size + $bytes > self::PAGE_BYTES) throw new DomainException('capture_lookup_byte_limit');
+            $size += $bytes;
+            $metadata[$row['record_key']] = [(int)$row['ordinal'], $row['source_id'], $row['body_sha'], $bytes];
+        }
+        if ($metadata === []) {
+            $this->assertStillSealed($run);
+            return [];
+        }
         $q = $this->db->getQueryBuilder();
         $q->select('ordinal', 'resource', 'source_id', 'record_key', 'body_sha', 'body_bytes', 'body')->from('lfm_stage_rows')
             ->where($q->expr()->eq('run_id', $q->createNamedParameter($id)))
-            ->andWhere($q->expr()->in('record_key', $q->createNamedParameter(
-                array_map(fn(string $sourceId): string => $this->key($resource, $sourceId), $sourceIds),
-                IQueryBuilder::PARAM_STR_ARRAY)));
+            ->andWhere($q->expr()->in('record_key', $q->createNamedParameter(array_keys($metadata), IQueryBuilder::PARAM_STR_ARRAY)));
         $out = [];
         foreach ($this->all($q) as $row) {
-            if ($row['resource'] !== $resource || !in_array($row['source_id'], $sourceIds, true)) {
+            if ($row['resource'] !== $resource || ($metadata[$row['record_key']] ?? null) !==
+                [(int)$row['ordinal'], $row['source_id'], $row['body_sha'], (int)$row['body_bytes']]) {
                 throw new DomainException('capture_content_integrity');
             }
             $out[$row['source_id']] = ['ordinal' => (int)$row['ordinal'], 'sha256' => $row['body_sha'],
                 'record' => $this->decodeRow($row)];
         }
+        $this->assertStillSealed($run);
+        if (count($out) !== count($metadata)) throw new DomainException('capture_content_integrity');
         return $out;
     }
 
@@ -332,6 +364,17 @@ final class StagedSnapshotService {
         } catch (\Throwable $e) {
             $this->db->rollBack();
             throw $e;
+        }
+    }
+
+    /** The final state observation is the read's linearization point.
+     * A capture can never return from discarding to sealed.
+     */
+    private function assertStillSealed(array $run): void {
+        $space = (int)$run['space_id'];
+        $current = $this->load($space, $this->actor($space, 'imports.read'), $run['id']);
+        if ($current['state'] !== 'sealed' || !hash_equals($run['chain_sha'], $current['chain_sha'])) {
+            throw new DomainException('capture_state_conflict');
         }
     }
 
