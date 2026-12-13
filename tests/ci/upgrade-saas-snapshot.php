@@ -402,27 +402,37 @@ if (getenv('LF_UPGRADE_PHASE') === 'after') {
     if ($qb->setMaxResults(1)->executeQuery()->fetchOne() !== false) {
         throw new RuntimeException('Upgrade attributed a historical posting to a member');
     }
-    // Bank match release audit (#419) is additive and append-only: the table exists, is empty
-    // (no historical match is released or invented) and keeps one release per claim.
-    $qb = $db->getQueryBuilder();
-    $count = $qb->selectAlias($qb->func()->count('*'), 'count')->from('lfb_match_releases')->executeQuery()->fetchOne();
-    if ((int)$count !== 0) throw new RuntimeException('Upgrade invented bank match releases');
-    $releaseTable = (string)\OC::$server->get(\OCP\IConfig::class)->getSystemValueString('dbtableprefix', 'oc_')
-        . 'lfb_match_releases';
-    $releaseSchema = $db->createSchema();
-    if (!$releaseSchema->hasTable($releaseTable)) throw new RuntimeException('Missing bank match release table');
-    $releaseUnique = [];
-    foreach ($releaseSchema->getTable($releaseTable)->getIndexes() as $index) {
-        if ($index->isUnique() && !$index->isPrimary()) $releaseUnique[] = $index->getColumns();
-    }
-    if (!in_array(['space_id', 'claim_id'], $releaseUnique, true)) {
-        throw new RuntimeException('Missing bank match release unique claim key');
-    }
-    foreach (['space_id', 'transaction_id', 'claim_id', 'journal_id', 'module_id', 'reference', 'reason',
-        'actor_uid', 'outcome', 'released_at'] as $column) {
-        if (!$releaseSchema->getTable($releaseTable)->hasColumn($column)
-            || !$releaseSchema->getTable($releaseTable)->getColumn($column)->getNotnull()) {
-            throw new RuntimeException('Bank match release column missing or nullable: ' . $column);
+    // The verified 0.18.38 intermediate predates migration 004400.
+    // The target must satisfy the original complete schema assertions below.
+    if (getenv('LF_UPGRADE_INTERMEDIATE_PHASE') === 'yes') {
+        $config = \OC::$server->get(\OCP\IConfig::class);
+        if ($config->getAppValue('librefinance', 'installed_version', '') !== '0.18.38'
+            || $db->createSchema()->hasTable($config->getSystemValueString('dbtableprefix', 'oc_') . 'lfb_match_releases')) {
+            throw new RuntimeException('Unexpected intermediate schema for the real chained SaaS upgrade');
+        }
+    } else {
+        // Bank match release audit (#419) is additive and append-only: the table exists, is empty
+        // (no historical match is released or invented) and keeps one release per claim.
+        $qb = $db->getQueryBuilder();
+        $count = $qb->selectAlias($qb->func()->count('*'), 'count')->from('lfb_match_releases')->executeQuery()->fetchOne();
+        if ((int)$count !== 0) throw new RuntimeException('Upgrade invented bank match releases');
+        $releaseTable = (string)\OC::$server->get(\OCP\IConfig::class)->getSystemValueString('dbtableprefix', 'oc_')
+            . 'lfb_match_releases';
+        $releaseSchema = $db->createSchema();
+        if (!$releaseSchema->hasTable($releaseTable)) throw new RuntimeException('Missing bank match release table');
+        $releaseUnique = [];
+        foreach ($releaseSchema->getTable($releaseTable)->getIndexes() as $index) {
+            if ($index->isUnique() && !$index->isPrimary()) $releaseUnique[] = $index->getColumns();
+        }
+        if (!in_array(['space_id', 'claim_id'], $releaseUnique, true)) {
+            throw new RuntimeException('Missing bank match release unique claim key');
+        }
+        foreach (['space_id', 'transaction_id', 'claim_id', 'journal_id', 'module_id', 'reference', 'reason',
+            'actor_uid', 'outcome', 'released_at'] as $column) {
+            if (!$releaseSchema->getTable($releaseTable)->hasColumn($column)
+                || !$releaseSchema->getTable($releaseTable)->getColumn($column)->getNotnull()) {
+                throw new RuntimeException('Bank match release column missing or nullable: ' . $column);
+            }
         }
     }
     // Posting dimension allocations (#168) are additive: the table exists, no historical posting
