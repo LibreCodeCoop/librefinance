@@ -5,6 +5,13 @@ set -euo pipefail
 
 cd "$(dirname "$0")/../.."
 project_root="$PWD"
+source tests/ci/integration-shards.sh
+LF_INTEGRATION_SHARD="${LF_INTEGRATION_SHARD:-all}"
+lf_validate_integration_shard "$LF_INTEGRATION_SHARD" || exit 2
+if [ "$LF_INTEGRATION_SHARD" != all ] && { [ "${LF_BROWSER_DEBUG_ONLY:-0}" = 1 ] || [ "${LF_RUN_PLAYWRIGHT:-0}" = 1 ]; }; then
+  echo 'A named integration shard cannot run browser tests; use the browser or all mode' >&2
+  exit 2
+fi
 # API-only labs do not require Node or frontend assets. Real browser runs do.
 if [ "${LF_RUN_PLAYWRIGHT:-0}" = 1 ]; then
   for asset in js/main.js js/admin.js css/main.css css/admin.css; do
@@ -69,6 +76,9 @@ if ! flock -n 9; then
   echo 'LibreFinance smoke already running in this checkout; no containers were touched' >&2
   exit 75
 fi
+# The lock alone cannot detect an interrupted run with a surviving container.
+# Refuse before touching config, regardless of the previous shard or database.
+lf_require_unused_config "$(realpath tests/ci/.runtime-config)" || exit 75
 export LF_TEST_PASSWORD="$(openssl rand -hex 24)"
 export LF_TEST_ADMIN_PASSWORD="$(openssl rand -hex 24)"
 export LF_TEST_DB_ROOT_PASSWORD="$(openssl rand -hex 24)"
@@ -79,6 +89,12 @@ case "$LF_TEST_DATABASE" in
   *) echo 'Unsupported CI DB backend' >&2; exit 2 ;;
 esac
 export COMPOSE_PROJECT_NAME="lf-domains-${LF_TEST_DATABASE}"
+# Named shards may run in parallel in different checkouts on the same host.
+# Preserve the legacy local-all project name for existing preflight consumers.
+if [ "$LF_INTEGRATION_SHARD" != all ]; then
+  checkout_id="$(printf '%s' "$project_root" | sha256sum | cut -c1-12)"
+  export COMPOSE_PROJECT_NAME="lf-domains-${LF_TEST_DATABASE}-${LF_INTEGRATION_SHARD}-${checkout_id}"
+fi
 export LF_WITH_EXTENSIONS=0
 if [ -n "$(printenv LF_NFSE_SOURCE || true)" ]; then
   export LF_NFSE_SOURCE="$(realpath "$LF_NFSE_SOURCE")"
@@ -190,8 +206,12 @@ cleanup() {
   # Nextcloud runs as www-data inside the container. Restore host ownership
   # before removing the only mutable CI config file on the checkout.
   compose exec -T --user root nextcloud chown -R "$(id -u):$(id -g)" /var/www/html/config || true
-  compose down --volumes --remove-orphans || true
-  rm -f tests/ci/.runtime-config/config.php || true
+  if compose down --volumes --remove-orphans; then
+    rm -f tests/ci/.runtime-config/config.php || true
+  else
+    echo 'Disposable lab teardown failed; configuration retained for safe recovery.' >&2
+    if [ "$rc" -eq 0 ]; then rc=1; fi
+  fi
   if [ -n "${l10n_tmp:-}" ]; then rm -rf "$l10n_tmp" || true; fi
   exit "$rc"
 }
@@ -370,7 +390,13 @@ compose exec -T --user www-data nextcloud php occ group:adduser lf_synth_finance
 assert_integration_complete() {
   local script="$1"
   shift
-  local output
+  local output suite assertions
+  suite="${script#/var/www/html/custom_apps/}"
+  if [[ ! "$suite" =~ ^librefinance(_nfse)?/tests/[a-zA-Z0-9_/-]+\.php$ ]]; then
+    echo "FAIL: unexpected integration suite $script" >&2
+    exit 2
+  fi
+  printf 'LF_INTEGRATION_SUITE_START %s\n' "$suite"
   if ! output="$(compose exec -T "$@" -e LF_TEST_USER_PASS="$LF_TEST_USER_PASS" \
     -e LF_BASE_URL="http://127.0.0.1/index.php/apps/librefinance/api" nextcloud php "$script" 2>&1)"; then
     printf '%s\n' "$output" >&2
@@ -378,25 +404,43 @@ assert_integration_complete() {
     exit 1
   fi
   printf '%s\n' "$output"
-  if grep -Eq '^FAIL([ :]|$)' <<< "$output"     || ! grep -Eq '^ALL CHECKS PASSED: [1-9][0-9]*$' <<< "$output"; then
-    echo "FAIL: PHP integration $script had failed or missing assertions" >&2
+  assertions="$(sed -n 's/^ALL CHECKS PASSED: \([1-9][0-9]*\)$/\1/p' <<< "$output")"
+  if grep -Eq '^FAIL(ED)?([ :]|$)' <<< "$output" || [[ ! "$assertions" =~ ^[1-9][0-9]*$ ]]; then
+    echo "FAIL: PHP integration $script had failed, missing or ambiguous assertions" >&2
     exit 1
   fi
+  printf 'LF_INTEGRATION_SUITE_PASS %s %s\n' "$suite" "$assertions"
 }
 
-if [ "$(printenv LF_BROWSER_DEBUG_ONLY || echo 0)" != 1 ]; then
-# Run native PHP integration suites inside the same Nextcloud PHP runtime.
-for script in basic personal-finance agenda-search-sort spaces advanced governance catalog contact-profile categories companies custom-fields field-studio-v3 ux-enhancements company-logo bank-identity payment-methods currency-rate-history fiscal-periods module-toggle-race; do
-  assert_integration_complete "/var/www/html/custom_apps/librefinance/tests/integration/$script.php"
-done
-echo "PASS: Native PHP authorization, ledger, group access and concurrency tests on the pinned Nextcloud Server."
-for domain_test in banking banking-candidates banking-provider-staging banking-sync-checkpoints obligations invoicing payments reports-ageing reports-cash-flow reports-general-ledger reports-audit-inconsistencies reports-financial-summary reports-saved import; do
-  assert_integration_complete "/var/www/html/custom_apps/librefinance/tests/integration/domains/$domain_test.php"
-done
-assert_integration_complete "/var/www/html/custom_apps/librefinance/tests/integration/domains/reports-cutover-reconciliation.php"
-assert_integration_complete "/var/www/html/custom_apps/librefinance/tests/ci/check-statement-id-equivalence.php" -e LF_SYNTHETIC_STATEMENT_IDS=yes
-assert_integration_complete "/var/www/html/custom_apps/librefinance/tests/ci/check-ledger-budget.php" --user www-data -e LF_SYNTHETIC_LEDGER_BUDGET=yes
-echo "PASS: Native banking, obligations, invoicing, reporting and core-import integration suites."
+# Shards run on independent disposable installations. The default all mode
+# retains the local/preflight full integration run and its original ordering.
+lf_integration_core() {
+  # Run native PHP integration suites inside the same Nextcloud PHP runtime.
+  for script in basic personal-finance agenda-search-sort spaces advanced governance catalog contact-profile categories companies custom-fields field-studio-v3 ux-enhancements company-logo bank-identity payment-methods currency-rate-history fiscal-periods module-toggle-race; do
+    assert_integration_complete "/var/www/html/custom_apps/librefinance/tests/integration/$script.php"
+  done
+  echo "PASS: Native PHP authorization, ledger, group access and concurrency tests on the pinned Nextcloud Server."
+}
+
+lf_integration_finance() {
+  # banking.php already requires banking-provider-staging.php before its final
+  # completion marker; calling the latter directly reruns the entire suite.
+  for domain_test in banking banking-candidates banking-sync-checkpoints obligations invoicing payments; do
+    assert_integration_complete "/var/www/html/custom_apps/librefinance/tests/integration/domains/$domain_test.php"
+  done
+  echo "PASS: Native banking, obligations, invoicing and payments integration suites."
+}
+
+lf_integration_reports_import() {
+  for domain_test in reports-ageing reports-cash-flow reports-general-ledger reports-audit-inconsistencies reports-financial-summary reports-saved import; do
+    assert_integration_complete "/var/www/html/custom_apps/librefinance/tests/integration/domains/$domain_test.php"
+  done
+  assert_integration_complete "/var/www/html/custom_apps/librefinance/tests/integration/domains/reports-cutover-reconciliation.php"
+  assert_integration_complete "/var/www/html/custom_apps/librefinance/tests/ci/check-statement-id-equivalence.php" -e LF_SYNTHETIC_STATEMENT_IDS=yes
+  assert_integration_complete "/var/www/html/custom_apps/librefinance/tests/ci/check-ledger-budget.php" --user www-data -e LF_SYNTHETIC_LEDGER_BUDGET=yes
+  echo "PASS: Native reporting and core-import integration suites."
+}
+
 assert_saas_policy_complete() {
   local output
   if ! output="$(compose exec -T -e LF_SYNTHETIC_SAAS_POLICY=yes \
@@ -415,131 +459,137 @@ assert_saas_policy_complete() {
     exit 1
   fi
 }
-# Check the instance store before other suites advance its policy revisions.
-assert_saas_policy_complete
+lf_integration_governance() {
+  # Check the instance store before other suites advance its policy revisions.
+  assert_saas_policy_complete
 
-# This is a disposable CI lab only. Exercise the real instance-admin -> group
-# delegation -> concurrent provisioning -> revocation lifecycle, then restore
-# the initial instance governance toggle. No live data or identities.
-saas_output="$(compose exec -T -e LF_SYNTHETIC_SAAS_LIFECYCLE=yes \
-  -e LF_TEST_ADMIN_PASSWORD="$LF_TEST_ADMIN_PASSWORD" \
-  -e LF_TEST_USER_PASS="$LF_TEST_USER_PASS" \
-  -e LF_BASE_URL="http://127.0.0.1/index.php/apps/librefinance/api" nextcloud \
-  php /var/www/html/custom_apps/librefinance/tests/integration/saas-lifecycle.php)"
-printf '%s\n' "$saas_output"
-grep -Eq '^ALL CHECKS PASSED: [1-9][0-9]*$' <<< "$saas_output" || {
-  echo 'FAIL: SaaS admin lifecycle assertions did not complete' >&2
-  exit 1
-}
-
-# Two environments, two financial owners, no group-wide grants.
-# These groups are created only on the disposable test installation.
-for saas_group in lf_synth_saas_A lf_synth_saas_B; do
-  compose exec -T --user www-data nextcloud php occ group:add "$saas_group"
-done
-compose exec -T --user www-data nextcloud php occ group:adduser lf_synth_saas_A lfmaintestA
-compose exec -T --user www-data nextcloud php occ group:adduser lf_synth_saas_A lfmaintestB
-compose exec -T --user www-data nextcloud php occ group:adduser lf_synth_saas_B lfmaintestB
-compose exec -T --user www-data nextcloud php occ group:adduser lf_synth_saas_B lfmaintestA
-if ! saas_access_output="$(compose exec -T -e LF_SYNTHETIC_SAAS_ACCESS=yes \
-  -e LF_WITH_EXTENSIONS="$LF_WITH_EXTENSIONS" \
-  -e LF_TEST_ADMIN_PASSWORD="$LF_TEST_ADMIN_PASSWORD" \
-  -e LF_TEST_USER_PASS="$LF_TEST_USER_PASS" \
-  -e LF_BASE_URL="http://127.0.0.1/index.php/apps/librefinance/api" nextcloud \
-  php /var/www/html/custom_apps/librefinance/tests/integration/saas-access.php 2>&1)"; then
-  printf '%s\n' "$saas_access_output" >&2
-  echo 'FAIL: synthetic SaaS financial isolation suite exited nonzero' >&2
-  exit 1
-fi
-printf '%s\n' "$saas_access_output"
-grep -Eq '^ALL CHECKS PASSED: [1-9][0-9]*$' <<< "$saas_access_output" || {
-  echo 'FAIL: SaaS financial isolation did not complete' >&2
-  exit 1
-}
-
-# Only this disposable lab may delete a Nextcloud group. The real public
-# GroupDeletedEvent must suspend its tenant, revoke legacy grants/delegates,
-# and preserve the independently-owned accounting ledger on GID reuse.
-if ! saas_delete_output="$(compose exec -T \
-  -e LF_SYNTHETIC_SAAS_GROUP_DELETE=yes \
-  -e LF_BASE_URL="http://127.0.0.1/index.php/apps/librefinance/api" nextcloud \
-  php /var/www/html/custom_apps/librefinance/tests/integration/saas-group-delete.php 2>&1)"; then
-  printf '%s\n' "$saas_delete_output" >&2
-  echo 'FAIL: synthetic SaaS group deletion suite exited nonzero' >&2
-  exit 1
-fi
-printf '%s\n' "$saas_delete_output"
-grep -Eq '^ALL CHECKS PASSED: [1-9][0-9]*$' <<< "$saas_delete_output" || {
-  echo 'FAIL: SaaS deletion/rebinding assertions did not complete' >&2
-  exit 1
-}
-
-# Exercise the public Nextcloud ISubAdmin contract and current membership.
-if ! native_subadmin_output="$(compose exec -T \
-  -e LF_SYNTHETIC_SAAS_NATIVE_SUBADMIN=yes \
-  -e LF_WITH_EXTENSIONS="$LF_WITH_EXTENSIONS" \
-  -e LF_TEST_USER_PASS="$LF_TEST_USER_PASS" \
-  -e LF_BASE_URL="http://127.0.0.1/index.php/apps/librefinance/api" nextcloud \
-  php /var/www/html/custom_apps/librefinance/tests/integration/saas-native-subadmin.php 2>&1)"; then
-  printf '%s\n' "$native_subadmin_output" >&2
-  exit 1
-fi
-printf '%s\n' "$native_subadmin_output"
-grep -Eq '^ALL CHECKS PASSED: [1-9][0-9]*$' <<< "$native_subadmin_output" || {
-  echo 'FAIL: native SaaS subadmin assertions did not complete' >&2
-  exit 1
-}
-
-assert_integration_complete /var/www/html/custom_apps/librefinance/tests/integration/saas-image-responses.php \
-  -e LF_SYNTHETIC_SAAS_IMAGES=yes
-
-if [ "${LF_RUN_BEHAT:-1}" = 1 ]; then
-  test -x tests/behat/vendor/bin/behat || {
-    echo "Behat dependencies missing. Run composer install in tests/behat before the smoke suite." >&2
-    exit 2
+  # This is a disposable CI lab only. Exercise the real instance-admin -> group
+  # delegation -> concurrent provisioning -> revocation lifecycle, then restore
+  # the initial instance governance toggle. No live data or identities.
+  saas_output="$(compose exec -T -e LF_SYNTHETIC_SAAS_LIFECYCLE=yes \
+    -e LF_TEST_ADMIN_PASSWORD="$LF_TEST_ADMIN_PASSWORD" \
+    -e LF_TEST_USER_PASS="$LF_TEST_USER_PASS" \
+    -e LF_BASE_URL="http://127.0.0.1/index.php/apps/librefinance/api" nextcloud \
+    php /var/www/html/custom_apps/librefinance/tests/integration/saas-lifecycle.php)"
+  printf '%s\n' "$saas_output"
+  grep -Eq '^ALL CHECKS PASSED: [1-9][0-9]*$' <<< "$saas_output" || {
+    echo 'FAIL: SaaS admin lifecycle assertions did not complete' >&2
+    exit 1
   }
-  for shard in 1/2 2/2; do
-    echo "Running real Behat API scenarios, shard $shard"
-    compose exec -T -e LF_TEST_USER_PASS="$LF_TEST_USER_PASS" \
-      -e LF_BASE_URL="http://127.0.0.1/index.php/apps/librefinance/api" nextcloud \
-      sh /var/www/html/custom_apps/librefinance/tests/behat/run-shards.sh "$shard"
+
+  # Two environments, two financial owners, no group-wide grants.
+  # These groups are created only on the disposable test installation.
+  for saas_group in lf_synth_saas_A lf_synth_saas_B; do
+    compose exec -T --user www-data nextcloud php occ group:add "$saas_group"
   done
-  echo "PASS: Both Behat API shards completed, without skipped scenarios."
-fi
-if [ "$LF_WITH_EXTENSIONS" = 1 ]; then
-  for script in account-deletion account-deletion-race modules mcp-ai; do
-    assert_integration_complete "/var/www/html/custom_apps/librefinance/tests/integration/$script.php"
-  done
-  assert_integration_complete /var/www/html/custom_apps/librefinance_nfse/tests/integration.php
-  echo "PASS: Independently installed NFS-e draft app passed its PHP suite."
-fi
-if [ "$LF_WITH_SOURCE_EXTENSIONS" = 1 ]; then
-  for module in akaunting sicoob; do
-    app="librefinance_$module"
-    for phase in enabled disabled; do
-      if [ "$phase" = enabled ]; then
-        compose exec -T --user www-data nextcloud php occ app:enable "$app"
-      else
-        compose exec -T --user www-data nextcloud php occ app:disable "$app"
-      fi
-      output="$(compose exec -T nextcloud php "/var/www/html/custom_apps/$app/tests/integration.php" "$phase" 2>&1)"
-      printf '%s\n' "$output"
-      grep -Eq '^ALL CHECKS PASSED: [1-9][0-9]*$' <<< "$output"
-      if grep -Eq '^FAIL(ED)?([ :]|$)' <<< "$output"; then exit 1; fi
-      echo "PASS: $app $phase on installed Nextcloud"
+  compose exec -T --user www-data nextcloud php occ group:adduser lf_synth_saas_A lfmaintestA
+  compose exec -T --user www-data nextcloud php occ group:adduser lf_synth_saas_A lfmaintestB
+  compose exec -T --user www-data nextcloud php occ group:adduser lf_synth_saas_B lfmaintestB
+  compose exec -T --user www-data nextcloud php occ group:adduser lf_synth_saas_B lfmaintestA
+  if ! saas_access_output="$(compose exec -T -e LF_SYNTHETIC_SAAS_ACCESS=yes \
+    -e LF_WITH_EXTENSIONS="$LF_WITH_EXTENSIONS" \
+    -e LF_TEST_ADMIN_PASSWORD="$LF_TEST_ADMIN_PASSWORD" \
+    -e LF_TEST_USER_PASS="$LF_TEST_USER_PASS" \
+    -e LF_BASE_URL="http://127.0.0.1/index.php/apps/librefinance/api" nextcloud \
+    php /var/www/html/custom_apps/librefinance/tests/integration/saas-access.php 2>&1)"; then
+    printf '%s\n' "$saas_access_output" >&2
+    echo 'FAIL: synthetic SaaS financial isolation suite exited nonzero' >&2
+    exit 1
+  fi
+  printf '%s\n' "$saas_access_output"
+  grep -Eq '^ALL CHECKS PASSED: [1-9][0-9]*$' <<< "$saas_access_output" || {
+    echo 'FAIL: SaaS financial isolation did not complete' >&2
+    exit 1
+  }
+
+  # Only this disposable lab may delete a Nextcloud group. The real public
+  # GroupDeletedEvent must suspend its tenant, revoke legacy grants/delegates,
+  # and preserve the independently-owned accounting ledger on GID reuse.
+  if ! saas_delete_output="$(compose exec -T \
+    -e LF_SYNTHETIC_SAAS_GROUP_DELETE=yes \
+    -e LF_BASE_URL="http://127.0.0.1/index.php/apps/librefinance/api" nextcloud \
+    php /var/www/html/custom_apps/librefinance/tests/integration/saas-group-delete.php 2>&1)"; then
+    printf '%s\n' "$saas_delete_output" >&2
+    echo 'FAIL: synthetic SaaS group deletion suite exited nonzero' >&2
+    exit 1
+  fi
+  printf '%s\n' "$saas_delete_output"
+  grep -Eq '^ALL CHECKS PASSED: [1-9][0-9]*$' <<< "$saas_delete_output" || {
+    echo 'FAIL: SaaS deletion/rebinding assertions did not complete' >&2
+    exit 1
+  }
+
+  # Exercise the public Nextcloud ISubAdmin contract and current membership.
+  if ! native_subadmin_output="$(compose exec -T \
+    -e LF_SYNTHETIC_SAAS_NATIVE_SUBADMIN=yes \
+    -e LF_WITH_EXTENSIONS="$LF_WITH_EXTENSIONS" \
+    -e LF_TEST_USER_PASS="$LF_TEST_USER_PASS" \
+    -e LF_BASE_URL="http://127.0.0.1/index.php/apps/librefinance/api" nextcloud \
+    php /var/www/html/custom_apps/librefinance/tests/integration/saas-native-subadmin.php 2>&1)"; then
+    printf '%s\n' "$native_subadmin_output" >&2
+    exit 1
+  fi
+  printf '%s\n' "$native_subadmin_output"
+  grep -Eq '^ALL CHECKS PASSED: [1-9][0-9]*$' <<< "$native_subadmin_output" || {
+    echo 'FAIL: native SaaS subadmin assertions did not complete' >&2
+    exit 1
+  }
+
+  assert_integration_complete /var/www/html/custom_apps/librefinance/tests/integration/saas-image-responses.php \
+    -e LF_SYNTHETIC_SAAS_IMAGES=yes
+
+  if [ "${LF_RUN_BEHAT:-1}" = 1 ]; then
+    test -x tests/behat/vendor/bin/behat || {
+      echo "Behat dependencies missing. Run composer install in tests/behat before the smoke suite." >&2
+      exit 2
+    }
+    local behat_shard
+    for behat_shard in 1/2 2/2; do
+      echo "Running real Behat API scenarios, shard $behat_shard"
+      compose exec -T -e LF_TEST_USER_PASS="$LF_TEST_USER_PASS" \
+        -e LF_BASE_URL="http://127.0.0.1/index.php/apps/librefinance/api" nextcloud \
+        sh /var/www/html/custom_apps/librefinance/tests/behat/run-shards.sh "$behat_shard"
     done
-  done
-fi
-# This suite advances the instance sharing revision. Run it after suites that
-# rely on an untouched sharing policy or exact fixture revisions.
-assert_saas_policy_complete --provenance
-# This regression restores the effective instance banking policy, but policy
-# revisions are monotonic. Run it only after all suites relying on fresh
-# instance policy revisions; never reset revision history to isolate tests.
-if [ "$LF_TEST_DATABASE" = mariadb ]; then
-  assert_integration_complete "/var/www/html/custom_apps/librefinance/tests/ci/check-bank-preview-policy-race.php" \
-    -e LF_SYNTHETIC_BANK_POLICY_RACE=yes -e LF_TEST_ADMIN_PASSWORD="$LF_TEST_ADMIN_PASSWORD"
-fi
+    echo "PASS: Both Behat API shards completed, without skipped scenarios."
+  fi
+  if [ "$LF_WITH_EXTENSIONS" = 1 ]; then
+    for script in account-deletion account-deletion-race modules mcp-ai; do
+      assert_integration_complete "/var/www/html/custom_apps/librefinance/tests/integration/$script.php"
+    done
+    assert_integration_complete /var/www/html/custom_apps/librefinance_nfse/tests/integration.php
+    echo "PASS: Independently installed NFS-e draft app passed its PHP suite."
+  fi
+  if [ "$LF_WITH_SOURCE_EXTENSIONS" = 1 ]; then
+    for module in akaunting sicoob; do
+      app="librefinance_$module"
+      for phase in enabled disabled; do
+        if [ "$phase" = enabled ]; then
+          compose exec -T --user www-data nextcloud php occ app:enable "$app"
+        else
+          compose exec -T --user www-data nextcloud php occ app:disable "$app"
+        fi
+        output="$(compose exec -T nextcloud php "/var/www/html/custom_apps/$app/tests/integration.php" "$phase" 2>&1)"
+        printf '%s\n' "$output"
+        grep -Eq '^ALL CHECKS PASSED: [1-9][0-9]*$' <<< "$output"
+        if grep -Eq '^FAIL(ED)?([ :]|$)' <<< "$output"; then exit 1; fi
+        echo "PASS: $app $phase on installed Nextcloud"
+      done
+    done
+  fi
+  # This suite advances the instance sharing revision. Run it after suites that
+  # rely on an untouched sharing policy or exact fixture revisions.
+  assert_saas_policy_complete --provenance
+  # This regression restores the effective instance banking policy, but policy
+  # revisions are monotonic. Run it only after all suites relying on fresh
+  # instance policy revisions; never reset revision history to isolate tests.
+  if [ "$LF_TEST_DATABASE" = mariadb ]; then
+    assert_integration_complete "/var/www/html/custom_apps/librefinance/tests/ci/check-bank-preview-policy-race.php" \
+      -e LF_SYNTHETIC_BANK_POLICY_RACE=yes -e LF_TEST_ADMIN_PASSWORD="$LF_TEST_ADMIN_PASSWORD"
+  fi
+}
+
+if [ "${LF_BROWSER_DEBUG_ONLY:-0}" != 1 ]; then
+  lf_run_integration_shards "$LF_INTEGRATION_SHARD"
 else
   echo "SKIPPED: Native PHP and Behat suites, browser-only local diagnostics explicitly requested."
 fi

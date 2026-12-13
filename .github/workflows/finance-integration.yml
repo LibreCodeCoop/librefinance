@@ -38,6 +38,8 @@ jobs:
       - run: npm test
       - name: Verify CI timing diagnostics
         run: PYTHONDONTWRITEBYTECODE=1 python3 tests/ci/test-report-timing.py
+      - name: Verify integration shard dispatch and matrix coverage
+        run: PYTHONDONTWRITEBYTECODE=1 python3 tests/ci/test-integration-shards.py
       - name: Verify synthetic restricted-funding acceptance fixtures (not runtime)
         run: python3 tests/acceptance/restricted-funding/verify-fixtures.py
       - name: Install locked Nextcloud OpenAPI extractor
@@ -74,12 +76,13 @@ jobs:
           version: ${{ steps.build_metadata.outputs.version }}
 
   integrated:
-    name: ${{ matrix.nextcloud == 35 && 'Nextcloud 35 / ' || '' }}Installed Nextcloud + NFS-e draft app / ${{ matrix.database }}
+    name: ${{ matrix.nextcloud == 35 && 'Nextcloud 35 / ' || '' }}Installed Nextcloud + NFS-e draft app / ${{ matrix.shard }} / ${{ matrix.database }}
     runs-on: ubuntu-latest
     timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
+        shard: [core, finance, reports-import, governance]
         nextcloud: [35, 36]
         database: [pgsql, sqlite, mariadb]
     steps:
@@ -138,7 +141,7 @@ jobs:
             test -s "${path}/js/main.js.license"
             test -s "${path}/css/main.css"
           done
-      - name: Run complete synthetic core and external-app integration
+      - name: Run synthetic core and external-app integration shard
         env:
           LF_NEXTCLOUD_SOURCE: ${{ github.workspace }}/.ci-nextcloud-server
           LF_EXPECTED_NEXTCLOUD_MAJOR: ${{ matrix.nextcloud }}
@@ -147,16 +150,18 @@ jobs:
           LF_AKAUNTING_SOURCE: ${{ github.workspace }}/.ci-modules/librefinance_akaunting
           LF_SICOOB_SOURCE: ${{ github.workspace }}/.ci-modules/librefinance_sicoob
           LF_TEST_DATABASE: ${{ matrix.database }}
+          LF_INTEGRATION_SHARD: ${{ matrix.shard }}
           LF_RUN_PLAYWRIGHT: '0'
         run: bash tests/ci/smoke.sh
 
   core-only:
-    name: ${{ matrix.nextcloud == 35 && 'Nextcloud 35 / ' || '' }}LibreFinance without optional apps / sqlite
+    name: ${{ matrix.nextcloud == 35 && 'Nextcloud 35 / ' || '' }}LibreFinance without optional apps / ${{ matrix.shard }} / sqlite
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
+        shard: [core, finance, reports-import, governance]
         nextcloud: [35, 36]
     steps:
       - name: Checkout LibreFinance core
@@ -171,12 +176,13 @@ jobs:
           path: .ci-nextcloud-server
           submodules: recursive
           persist-credentials: false
-      - name: Install and test core, including built-in importer
+      - name: Install and test selected core-only shard
         env:
           LF_NEXTCLOUD_SOURCE: ${{ github.workspace }}/.ci-nextcloud-server
           LF_EXPECTED_NEXTCLOUD_MAJOR: ${{ matrix.nextcloud }}
           LF_TEST_DATABASE: sqlite
           LF_RUN_BEHAT: '0'
+          LF_INTEGRATION_SHARD: ${{ matrix.shard }}
           LF_RUN_PLAYWRIGHT: '0'
         run: bash tests/ci/smoke.sh
 
