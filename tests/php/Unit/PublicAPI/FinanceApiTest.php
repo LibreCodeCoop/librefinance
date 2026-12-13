@@ -69,6 +69,16 @@ class FinanceApiTest extends TestCase {
         self::assertNull(FinanceApi::combineSplitTotal(PHP_INT_MAX, 4294967296));
     }
 
+    public function testImportContactProfileIsAnOptionalTrailingArgumentForOlderCallers(): void {
+        $parameters = (new \ReflectionMethod(FinanceApi::class, 'importContact'))->getParameters();
+        self::assertSame(['spaceId', 'moduleId', 'name', 'kind', 'email', 'taxId', 'profile'],
+            array_map(static fn(\ReflectionParameter $p): string => $p->getName(), $parameters));
+        $last = end($parameters);
+        self::assertTrue($last->isOptional());
+        self::assertSame([], $last->getDefaultValue());
+        self::assertSame('array', (string)$last->getType());
+    }
+
     public function testBankClosingBalanceAcceptsARealDateAtTheGuard(): void {
         foreach (['2026-02-28', '2024-02-29'] as $date) {
             try {

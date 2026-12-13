@@ -29,6 +29,8 @@ final class ImportControllerTest extends TestCase {
             'invalid input stays 422' => ['invalid_import_bundle', 422],
             'unconfirmed stays 422' => ['import_confirmation_required', 422],
             'permission' => ['permission_denied', 403],
+            'invalid contact profile stays 422' => ['invalid_import_contact', 422],
+            'conflicting contact profile replay is 409' => ['import_conflict', 409],
         ];
     }
 
