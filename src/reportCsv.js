@@ -188,3 +188,37 @@ export function cashFlowCsv(result) {
 
   return rows.join('\r\n') + '\r\n';
 }
+
+function auditCsvCell(value) {
+  const text = value === null || value === undefined ? '' : String(value);
+  const guarded = /^[=+\-@\t\r]/.test(text) && !/^-?\d+(\.\d+)?$/.test(text) ? "'" + text : text;
+  return /[",\r\n]/.test(guarded) ? '"' + guarded.replace(/"/g, '""') + '"' : guarded;
+}
+
+/**
+ * CSV of the read-only audit report: one row per check (status and reason, so an
+ * unsupported or unverified check is never exported as clean) and one row per
+ * finding. Amounts stay exact decimal strings; a null amount stays empty.
+ */
+export function auditInconsistenciesCsv(result) {
+  if (!result || typeof result !== 'object' || !Array.isArray(result.checks) || !Array.isArray(result.findings)
+    || typeof result.fingerprint !== 'string') {
+    throw new Error('Invalid audit result structure');
+  }
+  const rows = ['kind,check,status,reason,code,severity,entityType,entityId,amounts,relatedRecords,fingerprint'];
+  for (const c of result.checks) {
+    rows.push(['check', c.check, c.status, c.reason, '', '', '', '', Number.isInteger(c.omitted) ? 'omitted=' + c.omitted : '', '',
+      result.fingerprint].map(auditCsvCell).join(','));
+  }
+  rows.push(['meta', '', result.findingsTruncated === true ? 'truncated' : 'complete', '', 'findings_truncated',
+    '', '', '', 'findingsTruncated=' + (result.findingsTruncated === true ? 'true' : 'false'), '',
+    result.fingerprint].map(auditCsvCell).join(','));
+  for (const f of result.findings) {
+    const amounts = Object.keys(f.evidence.amounts).sort()
+      .map((name) => name + '=' + (f.evidence.amounts[name] ?? '')).join(';');
+    const records = f.evidence.records.map((r) => r.type + ':' + r.id).join(';');
+    rows.push(['finding', f.check, '', '', f.code, f.severity, f.entity.type, f.entity.id, amounts, records,
+      result.fingerprint].map(auditCsvCell).join(','));
+  }
+  return rows.join('\r\n') + '\r\n';
+}

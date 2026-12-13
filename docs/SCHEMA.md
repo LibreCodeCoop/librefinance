@@ -23,6 +23,13 @@ tabelas originais do livro financeiro. A nova migration aditiva
 `lf_invoice_obligation_links` e acrescenta a coluna opcional
 `lfob_settlements.journal_id` mais o índice único correspondente.
 
+A auditoria de inconsistências (`AuditInconsistenciesService`) é calculada
+somente por leitura das tabelas existentes (`lf_categories`, `lf_journals`,
+`lf_postings`, `lf_journal_claims`, `lf_fiscal_periods`, `lfi_*`, `lfob_*` e
+`lfb_transactions`); não há migração nem tabela nova. Não existe tabela de
+capital de associados nem de reserva anual: essas verificações são
+`unsupported`.
+
 São **34 tabelas no core**, incluindo `lfm_records`, `lfm_audit` e `lfm_liquid_origins`,
 além das tabelas aditivas posteriores (por exemplo `lfob_rec_templates` e `lfob_rec_occurrences`, da recorrência).
 Somente a NFS-e mantém migrações e dados próprios. Os nomes físicos anteriores são preservados para

@@ -591,6 +591,11 @@
       "route": "librefinance.report.ledgercontrols"
     },
     {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/audit-inconsistencies",
+      "request": "GET",
+      "route": "librefinance.report.auditinconsistencies"
+    },
+    {
       "path": "/apps/librefinance/api/spaces/{spaceId}/cash-flow",
       "request": "GET",
       "route": "librefinance.report.cashflow"

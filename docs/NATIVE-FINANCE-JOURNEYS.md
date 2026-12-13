@@ -25,6 +25,19 @@ evidence, a changed account class, currency or an unavailable contact make a row
 unresolved (`evidence_unavailable`, `not_equity_account`, `currency_mismatch`,
 `contact_unavailable`) with totals unchanged; exports carry exact minor units.
 
+### Auditing inconsistencies (Reports)
+
+Reports > "Audit of inconsistencies" > "Run audit" reads the authoritative
+records of the active workspace and lists one row per check with its status:
+checked, unverified (truncated, overflowing, unknown currency scale or record
+types the member cannot read) or unsupported (tax totals against postings,
+statement balance, member capital and annual reserve: this repository defines no
+source or policy). Unverified and unsupported checks are never shown as clean.
+Findings carry a stable code, severity and exact decimal evidence; "Open
+journal" loads the journal through the permission-checked ledger route, and
+findings on records the member cannot read are omitted. "Export CSV" exports
+every check and finding. The audit never writes, repairs or hides a record.
+
 ### Retrying an interrupted payment allocation
 
 In Invoices, "Link previously recorded movement" generates one operation key per
