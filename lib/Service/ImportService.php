@@ -401,10 +401,10 @@ final class ImportService {
             'currency_scale_mismatch', 'tax_validity_unknown',
             'tax_classification_unknown', 'tax_precision_unknown',
             'tax_capability_unavailable', 'bill_status_unknown',
-            'bill_paid_requires_review', 'bill_payment_evidence_missing',
+            'bill_payment_evidence_missing',
             'bill_payment_inconsistent', 'bill_quantity_unsupported',
             'bill_capability_unavailable', 'invoice_status_unknown',
-            'invoice_paid_requires_review', 'invoice_payment_evidence_missing',
+            'invoice_payment_evidence_missing',
             'invoice_payment_inconsistent', 'invoice_quantity_unsupported',
             'invoice_capability_unavailable'];
         $records = [];
@@ -1081,9 +1081,9 @@ final class ImportService {
     }
 
     /**
-     * Evidence rules for the source status. Only an outstanding bill with
-     * consistent payment evidence can be applied; paid, unknown, missing or
-     * contradictory evidence is returned for review and is never settled.
+     * Evidence rules shared by historical purchases and sales. A fully paid
+     * document requires exact positive total evidence, not a new settlement.
+     * Unknown, missing or contradictory evidence remains in review.
      *
      * @param array<string,mixed> $row
      * @return list<string>
@@ -1096,7 +1096,8 @@ final class ImportService {
                 : ($paid === 0 ? [] : ['bill_payment_inconsistent']),
             'partial' => $paid === null ? ['bill_payment_evidence_missing']
                 : ($paid > 0 && $paid < $total ? [] : ['bill_payment_inconsistent']),
-            'paid' => ['bill_paid_requires_review'],
+            'paid' => $paid === null ? ['bill_payment_evidence_missing']
+                : ($total > 0 && $paid === $total ? [] : ['bill_payment_inconsistent']),
             default => ['bill_status_unknown'],
         };
     }
@@ -2312,14 +2313,6 @@ final class ImportService {
                 $status = $prior === null ? 'new'
                     : ($prior['payload_hash'] === self::rowHash($row) ? 'unchanged' : 'conflict');
                 $reasons = self::billStatusReasons($row);
-                if ($docKind === 'salesInvoice' && $row['status'] === 'paid') {
-                    // Paid evidence must show a zero outstanding balance. Consistent
-                    // evidence is recorded as paid by evidence only (no payment,
-                    // settlement or journal); anything else stays in review.
-                    $reasons = $row['paidMinor'] === null ? ['bill_payment_evidence_missing']
-                        : ($row['paidMinor'] === $row['totalMinor'] ? []
-                            : ['bill_payment_inconsistent']);
-                }
                 if ($row['paidMinor'] !== null && $row['paidMinor'] > $row['totalMinor']) {
                     $reasons[] = 'bill_payment_inconsistent';
                 }

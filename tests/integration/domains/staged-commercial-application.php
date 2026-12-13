@@ -85,6 +85,10 @@ $lineMoney = [$money('unit_price', '500'), $money('discount', '100')];
 $records['bills'] = [
     $record('bills', 'bill-good', ['number' => 'STAGED-BILL'] + $docFields,
         [$ref('contacts', 'supplier', 'supplier')], $docMoney),
+    $record('bills', 'bill-paid', ['number' => 'STAGED-BILL-PAID', 'status' => 'paid'] + $docFields,
+        [$ref('contacts', 'supplier', 'supplier')], array_replace($docMoney, [3 => $money('paid', '990')])),
+    $record('bills', 'bill-bad-paid', ['number' => 'STAGED-BAD-PAID', 'status' => 'paid'] + $docFields,
+        [$ref('contacts', 'supplier', 'supplier')], array_replace($docMoney, [3 => $money('paid', '989')])),
     $record('bills', 'bill-bad-child', ['number' => 'STAGED-BAD-CHILD'] + $docFields,
         [$ref('contacts', 'supplier', 'supplier')], $docMoney),
     $record('bills', 'bill-dup-a', ['number' => 'STAGED-BILL-DUP'] + $docFields,
@@ -97,7 +101,7 @@ $records['invoices'] = [
         [$ref('contacts', 'customer', 'customer')], $docMoney),
 ];
 $records['bill_lines'] = [];
-foreach (['bill-good', 'bill-bad-child', 'bill-dup-a', 'bill-dup-b'] as $parent) {
+foreach (['bill-good', 'bill-paid', 'bill-bad-paid', 'bill-bad-child', 'bill-dup-a', 'bill-dup-b'] as $parent) {
     $records['bill_lines'][] = $record('bill_lines', $parent . '-line', $lineFields,
         [$ref('bills', $parent, 'bill', 'parent'), $ref('tax_rules', 'tax-valid', 'tax_rule')], $lineMoney);
 }
@@ -167,7 +171,7 @@ try {
         } while ($after !== null);
     }
     $expected = ['accounts' => [1, 1], 'contacts' => [2, 2], 'categories' => [5, 2],
-        'items' => [7, 5], 'tax_rules' => [4, 2], 'bills' => [4, 1], 'invoices' => [1, 1]];
+        'items' => [7, 5], 'tax_rules' => [4, 2], 'bills' => [6, 2], 'invoices' => [1, 1]];
     foreach ($expected as $resource => [$verified, $mapped]) {
         $t->record('complete staged ' . $resource . ' review preserves global coverage and conflict withholding',
             $totals[$resource] === ['verified' => $verified, 'mapped' => $mapped,
@@ -181,17 +185,37 @@ try {
         && count(array_filter($diagnostics['tax_rules'], static fn(array $d): bool => $d['detail'] === 'duplicate_destination_key')) === 2,
         'global conflicts');
     $q = $db->getQueryBuilder();
-    $q->select('number', 'kind', 'subtotal_minor', 'tax_minor', 'total_minor', 'paid_minor')
+    $q->select('id', 'number', 'kind', 'status', 'subtotal_minor', 'tax_minor', 'total_minor', 'paid_minor')
         ->from('lfi_invoices')->where($q->expr()->eq('space_id', $q->createNamedParameter($space, IQueryBuilder::PARAM_INT)))
         ->orderBy('number', 'ASC');
     $destination = $q->executeQuery()->fetchAllAssociative();
-    $exact = count($destination) === 2;
+    $exact = count($destination) === 3;
     foreach ($destination as $doc) {
         $exact = $exact && (int)$doc['subtotal_minor'] === 900 && (int)$doc['tax_minor'] === 90
             && (int)$doc['total_minor'] === 990 && (int)$doc['paid_minor'] === 0;
     }
     $t->record('staged purchase and sales documents preserve independently calculated tax and discount totals',
-        $exact && array_column($destination, 'number') === ['STAGED-BILL', 'STAGED-INVOICE'], 'commercial totals');
+        $exact && array_column($destination, 'number') === ['STAGED-BILL', 'STAGED-BILL-PAID', 'STAGED-INVOICE'], 'commercial totals');
+    $paidBill = array_values(array_filter($destination, static fn(array $doc): bool => $doc['number'] === 'STAGED-BILL-PAID'))[0] ?? [];
+    $q = $db->getQueryBuilder();
+    $evidence = $q->select('source_status', 'source_paid_minor', 'outstanding_minor', 'obligation_id')
+        ->from('lfi_bill_origins')->where($q->expr()->eq('space_id', $q->createNamedParameter($space, IQueryBuilder::PARAM_INT)))
+        ->andWhere($q->expr()->eq('invoice_id', $q->createNamedParameter((int)($paidBill['id'] ?? 0), IQueryBuilder::PARAM_INT)))
+        ->executeQuery()->fetchAssociative();
+    $q = $db->getQueryBuilder();
+    $payable = $q->select('kind', 'status', 'paid_minor')->from('lfob_obligations')
+        ->where($q->expr()->eq('space_id', $q->createNamedParameter($space, IQueryBuilder::PARAM_INT)))
+        ->andWhere($q->expr()->eq('id', $q->createNamedParameter((int)($evidence['obligation_id'] ?? 0), IQueryBuilder::PARAM_INT)))
+        ->executeQuery()->fetchAssociative();
+    $q = $db->getQueryBuilder();
+    $settlements = $q->select($q->func()->count('*'))->from('lfob_settlements')
+        ->where($q->expr()->eq('space_id', $q->createNamedParameter($space, IQueryBuilder::PARAM_INT)))
+        ->executeQuery()->fetchOne();
+    $t->record('paid purchase preserves zero outstanding by evidence only',
+        ($paidBill['status'] ?? null) === 'paid' && ($evidence['source_status'] ?? null) === 'paid'
+        && (int)($evidence['source_paid_minor'] ?? -1) === 990 && (int)($evidence['outstanding_minor'] ?? -1) === 0
+        && ($payable['kind'] ?? null) === 'payable' && ($payable['status'] ?? null) === 'settled'
+        && (int)($payable['paid_minor'] ?? -1) === 990 && (int)$settlements === 0, 'no repeated settlement');
     $afterJournals = $t->request($a, 'GET', '/spaces/' . $space . '/journals');
     $t->record('staged commercial import does not invent historical cash postings',
         $before['code'] === 200 && $afterJournals['code'] === 200 && $before['body'] === $afterJournals['body'], 'no cash write');

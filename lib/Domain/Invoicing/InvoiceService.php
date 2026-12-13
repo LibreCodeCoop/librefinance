@@ -889,9 +889,9 @@ final class InvoiceService {
         string $sourceStatus,?string $sourceReference,array $expected,int $paidMinor):array {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'invoice.manage');
         $totalMinor=(int)$expected['totalMinor'];
-        // A historical PAID sales invoice (evidenced outstanding exactly zero) is
-        // recorded as paid by evidence only; purchase bills keep paid in review.
-        $paidEvidence=$kind==='invoice' && $sourceStatus==='paid' && $paidMinor===$totalMinor;
+        // Historical paid documents with explicit full-payment evidence carry
+        // zero outstanding without creating allocations, settlements or journals.
+        $paidEvidence=$totalMinor>0 && $sourceStatus==='paid' && $paidMinor===$totalMinor;
         if(!$paidEvidence && ($paidMinor<0 || $paidMinor>=$totalMinor
             || !in_array($sourceStatus,['open','partial'],true)
             || ($sourceStatus==='open')!==($paidMinor===0))){

@@ -421,7 +421,7 @@ test('source providers list unavailable ones as not selectable and run a bounded
   expect(spaceId).toBeTruthy()
 })
 
-test('neutral migration shows unmapped bill fields and keeps paid or unknown bills in review', async ({ page }) => {
+test('neutral migration shows unmapped bill fields and keeps contradictory paid bills in review', async ({ page }) => {
   test.setTimeout(180_000)
   await login(page)
   await makeSpace(page, 'organization')
@@ -430,7 +430,7 @@ test('neutral migration shows unmapped bill fields and keeps paid or unknown bil
   const { box, validate, apply, plan } = ui(page)
   await goToView(page, 'Migração de dados')
 
-  // A bill whose status evidence is paid/unknown is reviewed, never settled by
+  // A bill with contradictory paid evidence is reviewed, never settled by
   // inference: it appears in the conflict review, and apply stays hidden.
   await page.route('**/mapping-plan', async route => {
     const response = await route.fetch()
@@ -439,7 +439,7 @@ test('neutral migration shows unmapped bill fields and keeps paid or unknown bil
     data.counts = { ...(data.counts || {}), unavailable: 1 }
     data.records = [...(data.records || []), {
       kind: 'bill', sourceId: 'bill-paid-' + tag, state: 'unavailable', contentHash: 'a'.repeat(64),
-      destinationId: null, disposition: null, reasons: ['bill_paid_requires_review'],
+      destinationId: null, disposition: null, reasons: ['bill_payment_inconsistent'],
       preserveOnly: [], unmappedFields: ['attachments', 'notes'],
     }]
     await route.fulfill({ response, json: data })
@@ -451,7 +451,7 @@ test('neutral migration shows unmapped bill fields and keeps paid or unknown bil
   await expect(review).toBeVisible()
   await expect(review).toContainText('Fatura de compra')
   await expect(review).toContainText('bill-paid-' + tag)
-  await expect(review).toContainText('bill_paid_requires_review')
+  await expect(review).toContainText('bill_payment_inconsistent')
   await expect(plan).toContainText('Campos de origem sem mapeamento, não importados: attachments, notes')
   await expect(apply).toHaveCount(0)
   await expect(page.getByRole('checkbox')).toHaveCount(0)

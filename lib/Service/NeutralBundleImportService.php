@@ -1057,12 +1057,12 @@ final class NeutralBundleImportService {
             // evidence needs review would make its whole batch not ready, so it is withheld
             // individually here. Absent evidence stays absent; explicit paid zero stays eligible.
             $paid = $money['paid'] ?? null;
-            // A sales invoice may be paid by evidence only when the explicit paid amount equals the
+            // A historical document may be paid by evidence only when the explicit paid amount equals the
             // total (outstanding zero); no payment or settlement is ever created from it.
             $consistent = match ($status) {
                 'open' => $paid === 0,
                 'partial' => $paid !== null && $paid > 0 && $paid < $total,
-                'paid' => $sales && $paid !== null && $paid === $total,
+                'paid' => $total > 0 && $paid !== null && $paid === $total,
                 default => false,
             };
             if (!$consistent) {

@@ -203,7 +203,11 @@ final class ImportServiceTest extends TestCase {
         self::assertSame(['bill_payment_inconsistent'], $reasons('partial', 0));
         self::assertSame(['bill_payment_inconsistent'], $reasons('partial', 1000));
         self::assertSame(['bill_payment_evidence_missing'], $reasons('partial', null));
-        self::assertSame(['bill_paid_requires_review'], $reasons('paid', 1000));
+        self::assertSame([], $reasons('paid', 1000));
+        self::assertSame(['bill_payment_evidence_missing'], $reasons('paid', null));
+        self::assertSame(['bill_payment_inconsistent'], $reasons('paid', 999));
+        self::assertSame(['bill_payment_inconsistent'], $reasons('paid', 1001));
+        self::assertSame(['bill_payment_inconsistent'], $reasons('paid', 0, 0));
         self::assertSame(['bill_status_unknown'], $reasons('cancelled', null));
     }
 

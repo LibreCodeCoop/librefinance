@@ -119,9 +119,11 @@ Status rules (never inferred): `open` with `paidMinor = 0` becomes an issued
 keeps the document total as `amount_minor` and records `paid_minor = paidMinor`
 as historical evidence with no settlement row (status `partial`, remaining
 payable `total - paidMinor`); payable ageing therefore reports it as
-`evidence_unavailable` instead of a verified historical balance. `paid`, any unknown status, missing
-`paidMinor` and contradictory evidence are `unavailable` with
-`bill_paid_requires_review`, `bill_status_unknown`,
+ `evidence_unavailable` instead of a verified historical balance. A `paid` bill with
+explicit `paidMinor = total > 0` becomes a paid document and a settled payable
+by evidence only, with no outstanding balance and no settlement row. Unknown
+status, missing `paidMinor` and contradictory evidence are `unavailable` with
+`bill_status_unknown`,
 `bill_payment_evidence_missing` or `bill_payment_inconsistent` and block the
 plan until the operator corrects the export. No payment, allocation,
 settlement, journal entry or fiscal document is ever created. A non-integer
@@ -191,7 +193,7 @@ recorded by evidence only: invoice status `paid` with `paid_minor = 0`, a
 receivable `settled` with `paid_minor = total` and no settlement row (ageing
 reports `evidence_unavailable`), `remaining_minor = 0`, no allocation, payment
 or journal; it cannot be allocated again. `paid` with any other `paidMinor` is
-`invoice_payment_inconsistent`. Purchase bills keep `paid` in review.
+`invoice_payment_inconsistent`. Purchase bills use the same paid-evidence rule.
 
 Unresolved evidence: fractional quantities, attachments, custom
 fields, recurrence, notes, history, payment transactions, fiscal documents and
