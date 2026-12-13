@@ -283,13 +283,18 @@ check('missing chunks are reported by collection, independent of partition',
     && $missingLines['records'] === $layoutRun($layoutSource(), 250, ['A','bill_lines'])['records']);
 $legacy = $layoutRun($layoutSource(function (&$s) {
     unset($s['A']['contacts'][0]['fields']->layout);
-    $s['B']['invoices'] = [['id'=>'inv','version'=>'1','kind'=>'commercial_document','state'=>'active','createdAt'=>null,
+    $s['B']['taxes'] = [['id'=>'inv','version'=>'1','kind'=>'commercial_document','state'=>'active','createdAt'=>null,
+        'updatedAt'=>null,'money'=>[],'references'=>[],'artifacts'=>[],'fields'=>(object)['note'=>'synthetic']]];
+    $s['B']['invoices'] = [['id'=>'inv-legacy','version'=>'1','kind'=>'commercial_document','state'=>'active','createdAt'=>null,
         'updatedAt'=>null,'money'=>[],'references'=>[],'artifacts'=>[],'fields'=>(object)['note'=>'synthetic']]];
 }));
 check('legacy and unsupported-layout records stay valid transport but unqualified', $legacy['status'] === 'complete'
     && $litem($legacy,'A/contacts/sup')['reasons'] === ['layout_missing']
-    && $litem($legacy,'B/invoices/inv')['reasons'] === ['layout_unsupported_resource']
-    && $legacy['records']['diagnostics']['unsupportedLayouts'] === [['workspaceId'=>'B','resource'=>'invoices','records'=>1]]);
+    && $litem($legacy,'B/taxes/inv')['reasons'] === ['layout_unsupported_resource']
+    && !$litem($legacy,'B/invoices/inv-legacy')['qualified']
+    && in_array('layout_missing', $litem($legacy,'B/invoices/inv-legacy')['reasons'], true)
+    && $litem($legacy,'B/invoices/inv-legacy')['layout'] === 'librefinance.neutral.invoice.v1'
+    && $legacy['records']['diagnostics']['unsupportedLayouts'] === [['workspaceId'=>'B','resource'=>'taxes','records'=>1]]);
 [$cm, $cc] = $layoutBundle($layoutSource());
 $cc['k-0'] = str_replace('Supplier A', 'Supplier X', $cc['k-0']);
 reject('corrupt chunk keeps the existing integrity error with the option', 'interchange_content_integrity',

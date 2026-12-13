@@ -37,10 +37,13 @@ final class NeutralBundleImportService {
     /** Statuses the destination plan recognizes; any other value is withheld, never mapped. */
     private const BILL_STATUSES = ['open', 'partial', 'paid'];
     private const MAX_DIAGNOSTICS = 2000;
-    private const SUPPORTED = ['accounts', 'contacts', 'categories', 'items', 'tax_rules', 'bills', 'bill_lines'];
-    /** Dependency order of the normalized sections: tax rules always precede bills. */
+    private const SUPPORTED = ['accounts', 'contacts', 'categories', 'items', 'tax_rules', 'bills', 'bill_lines',
+        'invoices', 'invoice_lines'];
+    /** Optional collections: their absence is not a coverage gap and leaves earlier bundles unchanged. */
+    private const OPTIONAL = ['tax_rules', 'invoices', 'invoice_lines'];
+    /** Dependency order of the normalized sections: tax rules always precede bills and sales invoices. */
     private const SECTIONS = ['accounts' => 0, 'contacts' => 1, 'categories' => 2, 'items' => 3,
-        'taxRules' => 4, 'bills' => 5];
+        'taxRules' => 4, 'bills' => 5, 'salesInvoices' => 6];
     private const TAX_KINDS = ['vat', 'sales', 'withholding', 'other'];
     private const MAX_TAX_RULES_PER_LINE = 10;
     private const KNOWN = [
@@ -50,6 +53,8 @@ final class NeutralBundleImportService {
         'items' => ['sku', 'name', 'kind', 'enabled', 'description', 'unit_code', 'unit_label'],
         'bills' => ['number', 'issue_on', 'due_on', 'status', 'country', 'region', 'reference'],
         'bill_lines' => ['description', 'quantity', 'tax_evidence'],
+        'invoices' => ['number', 'issue_on', 'due_on', 'status', 'country', 'region', 'reference'],
+        'invoice_lines' => ['description', 'quantity', 'tax_evidence'],
         'tax_rules' => ['code', 'label', 'country', 'region', 'kind', 'tax_kind', 'rate_bps', 'inclusive',
             'valid_from', 'valid_through', 'source_ref'],
     ];
@@ -58,6 +63,8 @@ final class NeutralBundleImportService {
         'items' => ['unit_price', 'sale_price', 'purchase_price'],
         'bills' => ['total', 'subtotal', 'tax', 'paid'],
         'bill_lines' => ['unit_price', 'discount'],
+        'invoices' => ['total', 'subtotal', 'tax', 'paid'],
+        'invoice_lines' => ['unit_price', 'discount'],
         'contacts' => [], 'categories' => [], 'tax_rules' => [],
     ];
 
@@ -268,15 +275,29 @@ final class NeutralBundleImportService {
             implode("\0", [$b['resource'], $b['recordId'] ?? '', $b['code'], $b['field'] ?? '', $b['detail'] ?? ''])));
 
         $totals = [];
+        $sectionOf = ['tax_rules' => 'taxRules', 'invoices' => 'salesInvoices'];
         foreach (self::SUPPORTED as $resource) {
             $verified = $deliveredCount[$resource] ?? 0;
+            if (in_array($resource, ['invoices', 'invoice_lines'], true) && $verified === 0) {
+                // Bundles without a sales side keep exactly their previous record totals.
+                continue;
+            }
             $mapped = $resource === 'bill_lines'
                 ? array_sum(array_map(static fn(array $b): int => count($b['lines']), $rows['bills']))
-                : count($rows[$resource === 'tax_rules' ? 'taxRules' : $resource]);
+                : ($resource === 'invoice_lines'
+                    ? array_sum(array_map(static fn(array $b): int => count($b['lines']), $rows['salesInvoices']))
+                    : count($rows[$sectionOf[$resource] ?? $resource]));
             $totals[$resource] = ['verified' => $verified, 'mapped' => $mapped,
                 'withheld' => $verified - $mapped];
         }
         $sums = ['bills_total' => [], 'accounts_current_balance' => []];
+        // Receivable controls: exact invoice totals and the evidenced outstanding amount (total - paid).
+        foreach ($rows['salesInvoices'] as $invoice) {
+            $k = $invoice['currency'] . "\0" . $invoice['currencyScale'];
+            $sums['invoices_total'][$k] = ($sums['invoices_total'][$k] ?? 0) + $invoice['totalMinor'];
+            $sums['invoices_outstanding'][$k] = ($sums['invoices_outstanding'][$k] ?? 0)
+                + $invoice['totalMinor'] - (int)$invoice['paidMinor'];
+        }
         // A control is never added across different scales of the same currency.
         $taxSums = [];
         $taxComplete = [];
@@ -403,7 +424,7 @@ final class NeutralBundleImportService {
             $record['fields']['observed'] = $observed;
             $record['money'] = $values['money'] ?? [];
             foreach ($record['references'] as $i => $ref) {
-                if ($ref['role'] === 'supplier' && $ref['resource'] === 'contacts') {
+                if (in_array($ref['role'], ['supplier', 'customer'], true) && $ref['resource'] === 'contacts') {
                     $record['references'][$i]['role'] = 'contact';
                 }
             }
@@ -457,9 +478,9 @@ final class NeutralBundleImportService {
             $declared[(string)$r['resource']] = $r;
         }
         foreach (self::SUPPORTED as $resource) {
-            if ($resource === 'tax_rules') {
-                // Optional collection: an untaxed bundle never declares it, so its absence is not
-                // a gap and leaves the coverage, diagnostics and mapping hash of untaxed bundles unchanged.
+            if (in_array($resource, self::OPTIONAL, true)) {
+                // Optional collection: a bundle without taxes or sales invoices never declares it, so its
+                // absence is not a gap and leaves the coverage, diagnostics and mapping hash unchanged.
                 continue;
             }
             $declared[$resource] ??= ['resource' => $resource, 'status' => 'not_declared', 'count' => null];
@@ -501,7 +522,7 @@ final class NeutralBundleImportService {
      */
     private function mapRecords(array $byResource, array $usable, array &$diag, string $workspaceId = ''): array {
         $out = ['accounts' => [], 'contacts' => [], 'categories' => [], 'items' => [], 'taxRules' => [],
-            'bills' => []];
+            'bills' => [], 'salesInvoices' => []];
         $dupes = [];
         foreach (['accounts', 'contacts', 'categories', 'items', 'tax_rules'] as $resource) {
             $section = $resource === 'tax_rules' ? 'taxRules' : $resource;
@@ -581,6 +602,8 @@ final class NeutralBundleImportService {
         $taxById = $out['taxRules'];
         $out['taxRules'] = array_values($out['taxRules']);
         $out['bills'] = $this->mapBills($byResource, $usable, $out['contacts'], $diag, $taxById, $workspaceId);
+        $out['salesInvoices'] = $this->mapBills($byResource, $usable, $out['contacts'], $diag, $taxById,
+            $workspaceId, true);
         return $out;
     }
 
@@ -670,28 +693,33 @@ final class NeutralBundleImportService {
      * @return list<array<string,mixed>>
      */
     private function mapBills(array $byResource, array $usable, array $contacts, array &$diag,
-        array $taxRules = [], string $workspaceId = ''): array {
+        array $taxRules = [], string $workspaceId = '', bool $sales = false): array {
+        // Purchase bills and sales invoices share one evidence contract and one code path.
+        $docRes = $sales ? 'invoices' : 'bills';
+        $lineRes = $sales ? 'invoice_lines' : 'bill_lines';
+        $role = $sales ? 'invoice' : 'bill';
+        $code = $sales ? 'incompatible_invoice_layout' : 'incompatible_bill_layout';
         $known = [];
         foreach ($contacts as $contact) {
-            $known[$contact['sourceId']] = true;
+            $known[$contact['sourceId']] = (string)$contact['kind'];
         }
         $linesOf = [];
         $ambiguous = [];
-        foreach ($byResource['bill_lines'] ?? [] as $id => $record) {
-            $d = self::reporter($diag, 'bill_lines', (string)$id);
+        foreach ($byResource[$lineRes] ?? [] as $id => $record) {
+            $d = self::reporter($diag, $lineRes, (string)$id);
             $parents = [];
             foreach ($record['references'] as $ref) {
-                if ($ref['type'] === 'parent' && $ref['role'] === 'bill' && $ref['resource'] === 'bills') {
+                if ($ref['type'] === 'parent' && $ref['role'] === $role && $ref['resource'] === $docRes) {
                     $parents[] = (string)$ref['id'];
                 }
             }
             if ($parents === []) {
-                $d('incompatible_bill_layout', 'bill', 'line_without_bill');
+                $d($code, $role, 'line_without_' . $role);
                 continue;
             }
             if (count(array_unique($parents)) > 1 || count($parents) > 1) {
-                // The owning bill is unknowable: the line and every candidate bill are withheld.
-                $d('ambiguous_reference', 'bill', 'several_bill_parents');
+                // The owning document is unknowable: the line and every candidate are withheld.
+                $d('ambiguous_reference', $role, 'several_' . $role . '_parents');
                 foreach ($parents as $candidate) {
                     $ambiguous[$candidate] = true;
                 }
@@ -701,25 +729,25 @@ final class NeutralBundleImportService {
         }
         $bills = [];
         $numbers = [];
-        foreach ($byResource['bills'] ?? [] as $id => $record) {
+        foreach ($byResource[$docRes] ?? [] as $id => $record) {
             $id = (string)$id;
-            $d = self::reporter($diag, 'bills', $id);
+            $d = self::reporter($diag, $docRes, $id);
             if (!self::eligible($record, $d)) {
                 continue;
             }
-            if (!($usable['bill_lines'] ?? false)) {
-                $d('incompatible_bill_layout', 'bill_lines', 'bill_lines_unavailable');
+            if (!($usable[$lineRes] ?? false)) {
+                $d($code, $lineRes, $lineRes . '_unavailable');
                 continue;
             }
             if (isset($ambiguous[$id])) {
-                $d('incompatible_bill_layout', 'bill_lines', 'ambiguous_line_parent');
+                $d($code, $lineRes, 'ambiguous_line_parent');
                 continue;
             }
-            $row = self::bill($record, $linesOf[$id] ?? [], $known, $diag, $taxRules, $workspaceId);
+            $row = self::bill($record, $linesOf[$id] ?? [], $known, $diag, $taxRules, $workspaceId, $sales);
             if ($row === null) {
                 continue;
             }
-            self::leftovers($record, 'bills', $d);
+            self::leftovers($record, $docRes, $d);
             $numbers[$row['number']][] = $id;
             $bills[$id] = $row;
         }
@@ -727,17 +755,25 @@ final class NeutralBundleImportService {
             if (count($ids) > 1) {
                 foreach ($ids as $id) {
                     unset($bills[$id]);
-                    $diag[] = self::diagnostic('duplicate_destination_key', 'bills', $id, 'number', null);
+                    $diag[] = self::diagnostic('duplicate_destination_key', $docRes, $id, 'number', null);
                 }
             }
         }
-        // Lines whose bill is not in a verified collection are individually visible.
+        // Lines whose document is not in a verified collection are individually visible.
         foreach ($linesOf as $billId => $lines) {
-            if (!isset($byResource['bills'][$billId])) {
+            if (!isset($byResource[$docRes][$billId])) {
                 foreach (array_keys($lines) as $lineId) {
-                    $diag[] = self::diagnostic('unresolved_reference', 'bill_lines', (string)$lineId,
-                        'bill', 'target_unavailable_or_absent');
+                    $diag[] = self::diagnostic('unresolved_reference', $lineRes, (string)$lineId,
+                        $role, 'target_unavailable_or_absent');
                 }
+            }
+        }
+        if ($sales) {
+            // The destination row names the party customerSourceId; nothing else differs.
+            foreach ($bills as $id => $row) {
+                $row['customerSourceId'] = $row['supplierSourceId'];
+                unset($row['supplierSourceId']);
+                $bills[$id] = $row;
             }
         }
         return array_values($bills);
@@ -752,8 +788,9 @@ final class NeutralBundleImportService {
      * @return array<string,mixed>|null
      */
     private static function bill(array $record, array $lines, array $contacts, array &$diag,
-        array $taxRules = [], string $workspaceId = ''): ?array {
-        $d = self::reporter($diag, 'bills', (string)$record['id']);
+        array $taxRules = [], string $workspaceId = '', bool $sales = false): ?array {
+        $docRes = $sales ? 'invoices' : 'bills';
+        $d = self::reporter($diag, $docRes, (string)$record['id'], $sales);
         $o = self::observed($record);
         $ok = true;
         $bad = static function (string $field, ?string $detail = null) use (&$ok, $d): void {
@@ -830,8 +867,13 @@ final class NeutralBundleImportService {
             $ok = false;
             $d('unresolved_reference', 'contact', 'target_unavailable_or_withheld');
             $supplier = null;
+        } elseif ($sales && !in_array($contacts[$supplier], ['customer', 'both'], true)) {
+            // A vendor-only contact is never guessed into a customer.
+            $ok = false;
+            $d('unresolved_reference', 'contact', 'contact_not_customer');
+            $supplier = null;
         }
-        $money = self::money($record, 'bills', $d, true);
+        $money = self::money($record, $docRes, $d, true);
         if ($money === null) {
             $ok = false;
         }
@@ -855,7 +897,7 @@ final class NeutralBundleImportService {
             $d('incompatible_bill_layout', 'bill_lines', 'too_many_lines');
         } else {
             foreach ($lines as $line) {
-                $row = self::billLine($line, $currency, $scale, $diag, $taxRules, $workspaceId);
+                $row = self::billLine($line, $currency, $scale, $diag, $taxRules, $workspaceId, $sales);
                 if ($row === null) {
                     $ok = false;
                     $d('incompatible_bill_layout', 'bill_lines', 'invalid_line');
@@ -950,9 +992,12 @@ final class NeutralBundleImportService {
             // evidence needs review would make its whole batch not ready, so it is withheld
             // individually here. Absent evidence stays absent; explicit paid zero stays eligible.
             $paid = $money['paid'] ?? null;
+            // A sales invoice may be paid by evidence only when the explicit paid amount equals the
+            // total (outstanding zero); no payment or settlement is ever created from it.
             $consistent = match ($status) {
                 'open' => $paid === 0,
                 'partial' => $paid !== null && $paid > 0 && $paid < $total,
+                'paid' => $sales && $paid !== null && $paid === $total,
                 default => false,
             };
             if (!$consistent) {
@@ -992,8 +1037,10 @@ final class NeutralBundleImportService {
      * @return array<string,mixed>|null
      */
     private static function billLine(array $line, ?string $currency, ?int $scale, array &$diag,
-        array $taxRules = [], string $workspaceId = ''): ?array {
-        $d = self::reporter($diag, 'bill_lines', (string)$line['id']);
+        array $taxRules = [], string $workspaceId = '', bool $sales = false): ?array {
+        $lineRes = $sales ? 'invoice_lines' : 'bill_lines';
+        $parentRole = $sales ? 'invoice' : 'bill';
+        $d = self::reporter($diag, $lineRes, (string)$line['id'], $sales);
         if (!self::eligible($line, $d)) {
             return null;
         }
@@ -1017,7 +1064,7 @@ final class NeutralBundleImportService {
             $ok = false;
             $d('unqualified_field', 'quantity', 'explicit_quantity_required');
         }
-        $money = self::money($line, 'bill_lines', $d, true);
+        $money = self::money($line, $lineRes, $d, true);
         $unit = $money['unit_price'] ?? null;
         if ($money === null) {
             $ok = false;
@@ -1070,7 +1117,7 @@ final class NeutralBundleImportService {
                 } else {
                     $ruleIds[] = $target;
                 }
-            } elseif (!($ref['type'] === 'parent' && $ref['role'] === 'bill')) {
+            } elseif (!($ref['type'] === 'parent' && $ref['role'] === $parentRole)) {
                 $d('reference_not_carried', (string)$ref['role'], null);
             }
         }
@@ -1089,7 +1136,7 @@ final class NeutralBundleImportService {
             $ok = false;
             $d('unqualified_field', 'tax_evidence', 'explicit_tax_evidence_required');
         }
-        self::leftovers($line, 'bill_lines', $d);
+        self::leftovers($line, $lineRes, $d);
         if (!$ok || $money === null || $description === null || $unit === null) {
             return null;
         }
@@ -1561,8 +1608,12 @@ final class NeutralBundleImportService {
     }
 
     /** @param list<array<string,mixed>> $diag */
-    private static function reporter(array &$diag, string $resource, string $id): callable {
-        return static function (string $code, ?string $field = null, ?string $detail = null) use (&$diag, $resource, $id): void {
+    private static function reporter(array &$diag, string $resource, string $id, bool $sales = false): callable {
+        return static function (string $code, ?string $field = null, ?string $detail = null) use (&$diag, $resource, $id, $sales): void {
+            if ($sales && $code === 'incompatible_bill_layout') {
+                // One shared document contract; the sales side reports under its own code.
+                $code = 'incompatible_invoice_layout';
+            }
             $diag[] = self::diagnostic($code, $resource, $id, $field, $detail);
         };
     }
@@ -1587,13 +1638,13 @@ final class NeutralBundleImportService {
             'source' => ['system' => $system, 'companyId' => $workspaceId]];
         foreach (array_keys(self::SECTIONS) as $section) {
             // An untaxed bundle never emits taxRules: keep the legacy byte budget.
-            if ($section === 'taxRules' && $rows['taxRules'] === []) {
+            if (in_array($section, ['taxRules', 'salesInvoices'], true) && $rows[$section] === []) {
                 continue;
             }
             $skeleton[$section] = [];
         }
         $base = strlen(self::encode($skeleton));
-        foreach (['accounts', 'contacts', 'items', 'taxRules', 'bills'] as $section) {
+        foreach (['accounts', 'contacts', 'items', 'taxRules', 'bills', 'salesInvoices'] as $section) {
             usort($rows[$section], static fn(array $a, array $b): int => strcmp($a['sourceId'], $b['sourceId']));
         }
         $batches = [];
@@ -1624,9 +1675,9 @@ final class NeutralBundleImportService {
             $size = $base;
         };
         foreach (array_keys(self::SECTIONS) as $section) {
-            if ($section === 'bills') {
-                // The destination plan resolves a bill's supplier only through an already
-                // applied mapping: bills therefore always start a batch after their contacts.
+            if (in_array($section, ['bills', 'salesInvoices'], true)) {
+                // The destination plan resolves a bill's supplier (or an invoice's customer) only through
+                // an already applied mapping: they always start a batch after their contacts and tax rules.
                 $flush();
             }
             foreach ($rows[$section] as $row) {

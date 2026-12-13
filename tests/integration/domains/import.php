@@ -4118,6 +4118,105 @@ if ($ntJournalsAfter !== $nbJournalsBefore) {
     throw new \RuntimeException('The taxed neutral import posted journal entries.');
 }
 
+// Neutral sales invoices (issue #400): invoices and invoice_lines reuse the confirmed salesInvoices
+// apply contract. Amounts are computed by hand: 2 x 10000 at 10 percent exclusive = 2000 tax, total
+// 22000, evidenced paid 5000, so the outstanding receivable is 17000. Synthetic data; nothing is posted.
+$niWs = 'ni-' . $tag;
+$niBundle = static function (string $total, string $customerKind = 'customer', string $status = 'partial',
+    string $paid = '5000') use ($hrEncode, $hrRecord, $niWs): array {
+    $money = static fn(string $role, string $minor): array => ['role' => $role, 'minor' => $minor,
+        'currency' => 'BRL', 'scale' => 2];
+    $ref = static fn(string $resource, string $id, string $role, string $type): array => [
+        'workspaceId' => $niWs, 'resource' => $resource, 'id' => $id, 'role' => $role, 'type' => $type];
+    $groups = [
+        'contacts' => [$hrRecord('cust-1', 'master_data', [], [], ['name' => 'Synthetic receivable customer',
+            'kind' => $customerKind])],
+        'tax_rules' => [$hrRecord('vat10', 'master_data', [], [], ['code' => 'VAT10S', 'label' => 'Synthetic VAT 10',
+            'country' => 'BR', 'kind' => 'vat', 'rate_bps' => 1000, 'inclusive' => false,
+            'valid_from' => '2026-01-01', 'source_ref' => 'synthetic-vat10-sales'])],
+        'invoices' => [$hrRecord('inv-1', 'commercial_document',
+            [$money('total', $total), $money('subtotal', '20000'), $money('tax', '2000'), $money('paid', $paid)],
+            [$ref('contacts', 'cust-1', 'contact', 'reference')],
+            ['number' => 'NI-' . strtoupper(substr(md5($niWs), 0, 6)), 'issue_on' => '2026-01-05',
+                'due_on' => '2026-02-05', 'status' => $status, 'country' => 'BR'])],
+        'invoice_lines' => [$hrRecord('iline-1', 'commercial_document',
+            [$money('unit_price', '10000'), $money('discount', '0')],
+            [$ref('invoices', 'inv-1', 'invoice', 'parent'), $ref('tax_rules', 'vat10', 'tax_rule', 'reference')],
+            ['description' => 'Synthetic taxed sales line', 'quantity' => 2, 'tax_evidence' => 'rules'])],
+    ];
+    $resources = [];
+    $descriptors = [];
+    $texts = [];
+    foreach ($groups as $resource => $records) {
+        $resources[] = ['resource' => $resource, 'status' => 'complete', 'count' => count($records)];
+        $id = 'ni-' . (count($descriptors) + 1);
+        $text = $hrEncode(['format' => 'librefinance.interchange.chunk.v1', 'id' => $id,
+            'workspaceId' => $niWs, 'resource' => $resource, 'records' => $records]);
+        $texts[$id] = $text;
+        $descriptors[] = ['id' => $id, 'workspaceId' => $niWs, 'resource' => $resource,
+            'count' => count($records), 'bytes' => strlen($text), 'sha256' => hash('sha256', $text)];
+    }
+    $manifest = $hrEncode(['format' => 'librefinance.interchange.v1',
+        'source' => ['system' => 'generic', 'instanceId' => 'ni-inst', 'version' => '1'],
+        'snapshotId' => 'ni-snap', 'cutoff' => '2026-01-31T00:00:00Z',
+        'workspaces' => [['id' => $niWs, 'resources' => $resources]],
+        'chunks' => $descriptors, 'artifacts' => []]);
+    return ['manifest' => $manifest, 'bundleJson' => $hrEncode(['manifest' => $manifest, 'chunks' => $texts])];
+};
+$niGood = $niBundle('22000');
+$niRequest = static fn(array $bundle, array $extra = []): array => ['bundleJson' => $bundle['bundleJson'],
+    'sourceWorkspaceId' => $niWs] + $extra;
+$t->checkModule('the source instance of the sales-invoice bundle is bound explicitly', $a, $app, 'POST',
+    $nbBase . '/source-bindings', $niRequest($niGood) + ['sourceCompanyId' => $niWs,
+        'evidenceDigest' => hash('sha256', $niGood['manifest']), 'expectedRevision' => 0], 200);
+$t->checkModule('a sales-invoice bundle is not bound in another workspace (cross-workspace denial)', $a, $app, 'POST',
+    '/spaces/' . (int)$nbOther['id'] . '/neutral-import/review', $niRequest($niGood), 422);
+$t->checkModule('an invoice total that contradicts its tax rules is withheld, never corrected', $a, $app, 'POST',
+    $nbBase . '/neutral-import/review', $niRequest($niBundle('21000')), 200,
+    static fn(array $v): bool => $v['records']['invoices']['mapped'] === 0
+        && count(array_filter($v['diagnostics'], static fn(array $d): bool =>
+            $d['code'] === 'incompatible_invoice_layout')) >= 1);
+$t->checkModule('a vendor-only contact is never guessed into a customer', $a, $app, 'POST',
+    $nbBase . '/neutral-import/review', $niRequest($niBundle('22000', 'vendor')), 200,
+    static fn(array $v): bool => $v['records']['invoices']['mapped'] === 0
+        && count(array_filter($v['diagnostics'], static fn(array $d): bool =>
+            $d['code'] === 'unresolved_reference' && $d['detail'] === 'contact_not_customer')) === 1);
+$t->checkModule('a paid status without matching paid evidence is withheld, never inferred', $a, $app, 'POST',
+    $nbBase . '/neutral-import/review', $niRequest($niBundle('22000', 'customer', 'paid', '5000')), 200,
+    static fn(array $v): bool => $v['records']['invoices']['mapped'] === 0
+        && count(array_filter($v['diagnostics'], static fn(array $d): bool =>
+            $d['code'] === 'bill_payment_review_required')) === 1);
+$niReview = $t->checkModule('the sales-invoice review maps the invoice with exact receivable controls', $a, $app, 'POST',
+    $nbBase . '/neutral-import/review', $niRequest($niGood), 200,
+    static fn(array $v): bool => $v['records']['invoices'] === ['verified' => 1, 'mapped' => 1, 'withheld' => 0]
+        && $v['records']['invoice_lines'] === ['verified' => 1, 'mapped' => 1, 'withheld' => 0]
+        && in_array(['control' => 'invoices_total', 'currency' => 'BRL', 'scale' => 2, 'minor' => '22000'],
+            $v['controls'], true)
+        && in_array(['control' => 'invoices_outstanding', 'currency' => 'BRL', 'scale' => 2, 'minor' => '17000'],
+            $v['controls'], true));
+$niLast = count($niReview['batches']) - 1;
+foreach ($niReview['batches'] as $niBatch) {
+    $niIndex = (int)$niBatch['index'];
+    $niBinding = $niRequest($niGood, ['batchIndex' => $niIndex, 'mappingHash' => $niReview['mappingHash']]);
+    $niPlan = $t->checkModule('the sales-invoice batch ' . $niIndex . ' plans in dependency order', $a, $app, 'POST',
+        $nbBase . '/neutral-import/plan', $niBinding, 200,
+        static fn(array $v): bool => $v['plan']['writes'] === false
+            && ($niIndex < $niLast ? $v['plan']['ready'] === true : true));
+    $niApply = $niBinding + ['planHash' => $niPlan['plan']['planHash'], 'confirmed' => true, 'limit' => 100];
+    $t->checkModule('a stale mapping hash is refused for the sales-invoice batch ' . $niIndex, $a, $app, 'POST',
+        $nbBase . '/neutral-import/apply', ['mappingHash' => str_repeat('0', 64)] + $niApply, 409);
+    $t->checkModule('the confirmed sales-invoice batch ' . $niIndex . ' applies', $a, $app, 'POST',
+        $nbBase . '/neutral-import/apply', $niApply, 200,
+        static fn(array $v): bool => $v['complete'] === true);
+    $t->checkModule('the sales-invoice batch ' . $niIndex . ' replays without duplicates', $a, $app, 'POST',
+        $nbBase . '/neutral-import/apply', $niApply, 200,
+        static fn(array $v): bool => $v['created'] === 0 && $v['complete'] === true);
+}
+$niJournalsAfter = $t->check('journals after the sales-invoice neutral import', $a, 'GET', $nbBase . '/journals', null, 200);
+if ($niJournalsAfter !== $nbJournalsBefore) {
+    throw new \RuntimeException('The sales-invoice neutral import posted journal entries.');
+}
+
 // Paired transfer, unpaired leg, conflicting allocation and missing document target.
 $hrLeg = static fn(string $id, string $type, string $minor, string $account, array $refs, string $reference): array =>
     $hrRecord($id, 'settlement', $hrMoney($minor),

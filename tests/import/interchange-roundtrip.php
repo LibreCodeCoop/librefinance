@@ -243,6 +243,43 @@ $billItem = array_values(array_filter($lafter['records']['items'], fn($i)=>$i['k
 check('5 x 1000 equals the 5000 bill total and nothing is inferred',
     array_column($billItem['values']['money'],'minor','role')===['paid'=>'0','subtotal'=>'5000','tax'=>'0','total'=>'5000']
     && 5 * 1000 === 5000);
+// Sales invoices (issue #400): the same lossless repartition with identical qualification.
+$invResources = [
+    'contacts'=>[$nl('cust','master_data','librefinance.neutral.contact.v1',['name'=>'Customer','contact_kind'=>'customer'])],
+    'invoices'=>[$nl('inv-1','commercial_document','librefinance.neutral.invoice.v1',
+        ['number'=>'I-1','issue_on'=>'2024-03-01','due_on'=>'2024-03-31','status'=>'partial','country'=>'BR'],
+        [money('total','5000'),money('subtotal','5000'),money('tax','0'),money('paid','1200')],
+        [ref('contacts','cust','customer')])],
+    'invoice_lines'=>[
+        $nl('iline-1','commercial_document','librefinance.neutral.invoice_line.v1',
+            ['description'=>'Synthetic sale A','quantity'=>'2','tax_evidence'=>'none'],
+            [money('unit_price','1000'),money('discount','0')],[ref('invoices','inv-1','invoice','parent')]),
+        $nl('iline-2','commercial_document','librefinance.neutral.invoice_line.v1',
+            ['description'=>'Synthetic sale B','quantity'=>'3','tax_evidence'=>'none'],
+            [money('unit_price','1000'),money('discount','0')],[ref('invoices','inv-1','invoice','parent')]),
+    ],
+];
+$iman = ['format'=>BundleValidator::FORMAT,'source'=>['system'=>'synthetic','instanceId'=>'invoice-roundtrip','version'=>'1'],
+    'snapshotId'=>'s3','cutoff'=>'2025-02-01T00:00:00Z','workspaces'=>[['id'=>'A','resources'=>[]]],'chunks'=>[],'artifacts'=>[]];
+$ichunks = [];
+foreach ($invResources as $name => $rows) {
+    $iman['workspaces'][0]['resources'][] = ['resource'=>$name,'status'=>'complete','count'=>count($rows)];
+    $cid = 'ic-' . count($ichunks);
+    $ichunks[$cid] = wire(['format'=>BundleValidator::CHUNK_FORMAT,'id'=>$cid,'workspaceId'=>'A','resource'=>$name,'records'=>$rows]);
+    $iman['chunks'][] = ['id'=>$cid,'workspaceId'=>'A','resource'=>$name,'count'=>count($rows),
+        'bytes'=>strlen($ichunks[$cid]),'sha256'=>hash('sha256',$ichunks[$cid])];
+}
+$iraw = wire($iman);
+$ibefore = $validator->inspect($iraw,$ichunks,[],null,null,$option);
+$iout = $repacker->repack($iraw,$ichunks,[],1);
+$iafter = $validator->inspect($iout['manifest'],$iout['chunks'],[],null,null,$option);
+check('invoice layout-qualified records are identical after repartition', count($iout['chunks'])>count($ichunks)
+    && $ibefore['records']['qualifiedRecords']===4 && $iafter['records']===$ibefore['records']
+    && $iafter['recordIndex']===$ibefore['recordIndex']);
+$invItem = array_values(array_filter($iafter['records']['items'], fn($i)=>$i['key']==='A/invoices/inv-1'))[0];
+check('2 x 1000 + 3 x 1000 equals the 5000 invoice total, paid 1200 leaves 3800 and nothing is inferred',
+    array_column($invItem['values']['money'],'minor','role')===['paid'=>'1200','subtotal'=>'5000','tax'=>'0','total'=>'5000']
+    && 2 * 1000 + 3 * 1000 === 5000 && 5000 - 1200 === 3800);
 // Vendor-specific conversion coverage lives in the optional adapter app's own tests.
 // No vendor source is registered by the core, so the generic round-trip above is the whole core check.
 echo "ALL CHECKS PASSED: $checks\n";

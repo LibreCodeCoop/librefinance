@@ -48,6 +48,10 @@ os erros 401, 403, 404, 409 e 422 no PHPDoc. As rotas constam em
 `tests/ci/routes-expected.json`; `tests/openapi/native-pilot.mjs` valida o contrato e
 inclui a verificação negativa deliberada de uma especificação desatualizada. Os
 três arquivos oficiais são regenerados apenas pelo nextcloud/openapi-extractor.
+As faturas de venda neutras (#400) não adicionam rotas nem tipos: `records` e
+`controls` de `LibreFinanceNeutralImportReview` são mapas genéricos que passam a
+incluir `invoices`, `invoice_lines`, `invoices_total` e `invoices_outstanding`, e
+`native-pilot.mjs` tem a verificação negativa deliberada dos controles exatos.
 
 O cancelamento comercial de um documento emitido e não pago (#374) é a operação
 tipada `InvoiceController::cancel` (`POST /api/spaces/{spaceId}/invoices/{invoiceId}/cancel`),
