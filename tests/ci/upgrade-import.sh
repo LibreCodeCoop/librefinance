@@ -292,6 +292,7 @@ if [ "$saas_flow" = yes ]; then
   echo 'PASS: byte-equal post-SaaS rows across the same-source restart/idempotency rehearsal (no version transition)'
   post_action postverify
   printf '%s\n' "$post_out" | grep -Fxq 'RESULT|upgrade-saas-seed-postverify|status=passed'
+  echo "RESULT|upgrade-post-saas-summary|engine=${LF_TEST_DATABASE:-unknown}|phases=postseed,byte-equal-post_saas-snapshot,postverify|marker=RESULT|upgrade-saas-seed-postverify|status=passed"
   echo 'ALL CHECKS PASSED: post-SaaS restart/idempotency rehearsal (same source, no version transition), suspension, recovery, group deletion and invitation expiry'
   # The restore rehearsal compares the (now post-SaaS) instance with its restored copy.
   post_saas=yes

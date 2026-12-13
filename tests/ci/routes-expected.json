@@ -766,6 +766,16 @@
       "route": "librefinance.import.neutralapply"
     },
     {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/neutral-import/effects-plan",
+      "request": "POST",
+      "route": "librefinance.import.effectsplan"
+    },
+    {
+      "path": "/apps/librefinance/api/spaces/{spaceId}/neutral-import/effects-apply",
+      "request": "POST",
+      "route": "librefinance.import.effectsapply"
+    },
+    {
       "path": "/apps/librefinance/api/spaces/{spaceId}/movement-preview",
       "request": "POST",
       "route": "librefinance.movement.preview"

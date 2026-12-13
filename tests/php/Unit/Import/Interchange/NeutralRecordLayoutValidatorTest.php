@@ -344,7 +344,12 @@ final class NeutralRecordLayoutValidatorTest extends TestCase {
         // Original layouts keep their position; issue #400 only appends the invoice layouts.
         self::assertSame(['accounts', 'contacts', 'categories', 'items', 'tax_rules', 'bills', 'bill_lines'],
             array_slice(NeutralRecordLayout::resources(), 0, 7));
-        self::assertSame(['invoices', 'invoice_lines'], array_slice(NeutralRecordLayout::resources(), 7));
+        // Issue #401 appends the financial-effect layouts, so the original "everything after the
+        // seven master/bill layouts" check is applied to the resources without those effect layouts.
+        $effects = ['movements', 'transfer_legs', 'settlements', 'payments', 'reconciliations'];
+        $withoutEffects = array_values(array_diff(NeutralRecordLayout::resources(), $effects));
+        self::assertSame(['invoices', 'invoice_lines'], array_slice($withoutEffects, 7));
+        self::assertSame($effects, array_slice(NeutralRecordLayout::resources(), 9));
         self::assertSame([], array_intersect(NeutralRecordLayout::UNSUPPORTED, NeutralRecordLayout::resources()));
         // invoices/invoice_lines left UNSUPPORTED on purpose (issue #400); every other listed resource stays unsupported.
         self::assertNotContains('invoices', NeutralRecordLayout::UNSUPPORTED);
@@ -405,5 +410,341 @@ final class NeutralRecordLayoutValidatorTest extends TestCase {
         $rejected = $run($wrong, $line)['invoices'];
         self::assertFalse($rejected['qualified']);
         self::assertContains('reference_missing:customer', $rejected['reasons']);
+    }
+
+    /**
+     * Financial-effect records of workspace A (hand-calculated): bill-1 outstanding is
+     * 11000 total - 4000 paid = 7000; payment p1 posted journal 5 of 7000 settles it exactly.
+     *
+     * @return array<string,list<array<string,mixed>>>
+     */
+    private static function effectResources(string $settlementAmount = '7000', string $paymentAmount = '7000'): array {
+        $acc = static fn(string $id): array => self::rec($id, 'master_data', 'librefinance.neutral.account.v1',
+            ['code' => strtoupper($id), 'name' => 'Synthetic ' . $id, 'account_kind' => 'bank', 'enabled' => true,
+                'balance_as_of' => '2024-12-31'],
+            [self::m('opening_balance', '0'), self::m('current_balance', '0')]);
+        $account = static fn(string $id): array => self::ref('A', 'accounts', $id, 'account');
+        $leg = static fn(string $id, string $acct, string $other, string $dir): array => self::rec($id, 'bank_evidence',
+            'librefinance.neutral.transfer_leg.v1',
+            ['origin_id' => $id, 'date' => '2024-04-01', 'direction' => $dir, 'description' => 'Synthetic transfer'],
+            [self::m('amount', '1500')],
+            [$account($acct), self::ref('A', 'transfer_legs', $other, 'counterpart')]);
+        return [
+            'accounts' => [$acc('acc-1'), $acc('acc-2')],
+            'movements' => [self::rec('mv-1', 'bank_evidence', 'librefinance.neutral.movement.v1',
+                ['origin_id' => 'mv-1', 'date' => '2024-04-02', 'direction' => 'out', 'description' => 'Synthetic payment'],
+                [self::m('amount', $paymentAmount)], [$account('acc-1')])],
+            'transfer_legs' => [$leg('tl-out', 'acc-1', 'tl-in', 'out'), $leg('tl-in', 'acc-2', 'tl-out', 'in')],
+            'payments' => [self::rec('p1', 'settlement', 'librefinance.neutral.payment.v1',
+                ['origin_id' => 'p1', 'date' => '2024-04-02', 'counteraccount' => 'AP-1', 'posted_journal_id' => 5],
+                [self::m('amount', $paymentAmount)], [$account('acc-1')])],
+            'settlements' => [self::rec('s1', 'settlement', 'librefinance.neutral.settlement.v1',
+                ['origin_id' => 's1', 'date' => '2024-04-02'], [self::m('amount', $settlementAmount)],
+                [self::ref('A', 'bills', 'bill-1', 'document'), self::ref('A', 'payments', 'p1', 'payment')])],
+            'reconciliations' => [self::rec('r1', 'bank_evidence', 'librefinance.neutral.reconciliation.v1',
+                ['origin_id' => 'r1', 'date' => '2024-04-02', 'posted_journal_id' => 5, 'evidence' => 'Statement line 1'],
+                [self::m('amount', $paymentAmount)], [self::ref('A', 'movements', 'mv-1', 'movement'),
+                    self::ref('A', 'payments', 'p1', 'payment')])],
+        ];
+    }
+
+    /** @return array<string,mixed> */
+    private static function goEffects(array $effects): array {
+        $r = self::resources();
+        $r['A'] = array_merge($r['A'], $effects);
+        return self::go($r);
+    }
+
+    public function testEffectLayoutsQualifyOnlyExactBoundedPairedAndEvidencedRecords(): void {
+        $result = self::goEffects(self::effectResources());
+        foreach (['accounts/acc-1', 'movements/mv-1', 'transfer_legs/tl-out', 'transfer_legs/tl-in',
+            'payments/p1', 'settlements/s1', 'reconciliations/r1'] as $key) {
+            $item = self::item($result, 'A/' . $key);
+            self::assertTrue($item['qualified'], $key . ' ' . json_encode($item['reasons']));
+        }
+        self::assertSame(5, self::item($result, 'A/payments/p1')['values']['posted_journal_id']);
+    }
+
+    public function testSettlementAboveThePaymentOrDocumentOutstandingIsUnresolved(): void {
+        // 7001 exceeds both the bill outstanding (7000) and, being unequal to the payment, the payment.
+        $over = self::effectResources('7001', '7001');
+        $result = self::goEffects($over);
+        $item = self::item($result, 'A/settlements/s1');
+        self::assertFalse($item['qualified']);
+        self::assertContains('document_overapplied', $item['reasons']);
+        $partial = self::goEffects(self::effectResources('6999', '7000'));
+        self::assertContains('settlement_payment_amount_conflict',
+            self::item($partial, 'A/settlements/s1')['reasons']);
+    }
+
+    /**
+     * Adds payment p2 (amount 2, journal 6) and settlement s2 of 1 against it and bill-1.
+     *
+     * @return array<string,list<array<string,mixed>>>
+     */
+    private static function withConflictingPeer(): array {
+        $e = self::effectResources();
+        $e['payments'][] = self::rec('p2', 'settlement', 'librefinance.neutral.payment.v1',
+            ['origin_id' => 'p2', 'date' => '2024-04-02', 'counteraccount' => 'AP-1', 'posted_journal_id' => 6],
+            [self::m('amount', '2')], [self::ref('A', 'accounts', 'acc-1', 'account')]);
+        $e['settlements'][] = self::rec('s2', 'settlement', 'librefinance.neutral.settlement.v1',
+            ['origin_id' => 's2', 'date' => '2024-04-02'], [self::m('amount', '1')],
+            [self::ref('A', 'bills', 'bill-1', 'document'), self::ref('A', 'payments', 'p2', 'payment')]);
+        return $e;
+    }
+
+    public function testConflictingSettlementDoesNotWithholdAValidPeer(): void {
+        $alone = self::goEffects(self::effectResources());
+        self::assertTrue(self::item($alone, 'A/settlements/s1')['qualified']);
+        $result = self::goEffects(self::withConflictingPeer());
+        $valid = self::item($result, 'A/settlements/s1');
+        self::assertTrue($valid['qualified'], json_encode($valid['reasons']));
+        $bad = self::item($result, 'A/settlements/s2');
+        self::assertFalse($bad['qualified']);
+        self::assertContains('settlement_payment_amount_conflict', $bad['reasons']);
+        self::assertNotContains('document_overapplied', $valid['reasons']);
+    }
+
+    public function testIncompleteSettlementCollectionDefersAggregateQualification(): void {
+        $e = self::withConflictingPeer();
+        // Equal amounts, so only the aggregate bound (7000 + 1 > 7000) would reject them.
+        $e['payments'][1]['money'] = [self::m('amount', '1')];
+        $r = self::resources();
+        $r['A'] = array_merge($r['A'], $e);
+        [$manifest, $chunks] = self::bundle($r, 1);
+        foreach (json_decode($manifest, true)['chunks'] as $d) {
+            if ($d['workspaceId'] === 'A' && $d['resource'] === 'settlements' && $d['id'] !== null) {
+                unset($chunks[$d['id']]);
+                break;
+            }
+        }
+        $result = (new BundleValidator())->inspect($manifest, $chunks, [], null, null, self::OPTION);
+        self::assertSame('incomplete', $result['status']);
+        $delivered = self::item($result, 'A/settlements/s2');
+        self::assertFalse($delivered['qualified']);
+        self::assertContains('collection_incomplete', $delivered['reasons']);
+    }
+
+    public function testDeclaredTruncatedSettlementCollectionDefersEvenWhenEveryChunkIsDelivered(): void {
+        $r = self::resources();
+        $r['A'] = array_merge($r['A'], self::withConflictingPeer());
+        [$manifest, $chunks] = self::bundle($r, 1);
+        $decoded = json_decode($manifest, true);
+        foreach ($decoded['workspaces'] as &$w) {
+            foreach ($w['resources'] as &$res) {
+                if ($w['id'] === 'A' && $res['resource'] === 'settlements') {
+                    $res['status'] = 'truncated';
+                    $res['count'] = null;
+                }
+            }
+            unset($res);
+        }
+        unset($w);
+        $result = (new BundleValidator())->inspect(self::wire($decoded), $chunks, [], null, null, self::OPTION);
+        $item = self::item($result, 'A/settlements/s2');
+        self::assertFalse($item['qualified']);
+        self::assertContains('collection_incomplete', $item['reasons']);
+        // Positive control: the same records in a complete collection are not deferred.
+        $control = self::item(self::goEffects(self::effectResources()), 'A/settlements/s1');
+        self::assertTrue($control['qualified'], json_encode($control['reasons']));
+    }
+
+    /** @return array<string,mixed> */
+    private static function inspectWithStatus(string $resource): array {
+        $r = self::resources();
+        $r['A'] = array_merge($r['A'], self::effectResources());
+        [$manifest, $chunks] = self::bundle($r, 1);
+        $decoded = json_decode($manifest, true);
+        foreach ($decoded['workspaces'] as &$w) {
+            foreach ($w['resources'] as &$res) {
+                if ($w['id'] === 'A' && $res['resource'] === $resource) {
+                    $res['status'] = 'truncated';
+                    $res['count'] = null;
+                }
+            }
+            unset($res);
+        }
+        unset($w);
+        return (new BundleValidator())->inspect(self::wire($decoded), $chunks, [], null, null, self::OPTION);
+    }
+
+    public function testIncompleteReconciliationsNeverWithholdASettlementButIncompletePaymentsDo(): void {
+        $result = self::inspectWithStatus('reconciliations');
+        $settlement = self::item($result, 'A/settlements/s1');
+        self::assertTrue($settlement['qualified'], json_encode($settlement['reasons']));
+        self::assertContains('collection_incomplete', self::item($result, 'A/reconciliations/r1')['reasons']);
+        $result = self::inspectWithStatus('payments');
+        self::assertContains('collection_incomplete', self::item($result, 'A/settlements/s1')['reasons']);
+        self::assertContains('collection_incomplete', self::item($result, 'A/reconciliations/r1')['reasons']);
+    }
+
+    public function testSettlementsSharingAPaymentNeverWithholdAValidPeerOfTheSameBill(): void {
+        // bill-1 has 7000 outstanding: s1 pays 7000 through p1; s2 and s3 pay 1 each through p2.
+        $e = self::effectResources();
+        $e['payments'][] = self::rec('p2', 'settlement', 'librefinance.neutral.payment.v1',
+            ['origin_id' => 'p2', 'date' => '2024-04-02', 'counteraccount' => 'AP-1', 'posted_journal_id' => 6],
+            [self::m('amount', '1')], [self::ref('A', 'accounts', 'acc-1', 'account')]);
+        foreach (['s2', 's3'] as $id) {
+            $e['settlements'][] = self::rec($id, 'settlement', 'librefinance.neutral.settlement.v1',
+                ['origin_id' => $id, 'date' => '2024-04-02'], [self::m('amount', '1')],
+                [self::ref('A', 'bills', 'bill-1', 'document'), self::ref('A', 'payments', 'p2', 'payment')]);
+        }
+        $result = self::goEffects($e);
+        $valid = self::item($result, 'A/settlements/s1');
+        self::assertTrue($valid['qualified'], json_encode($valid['reasons']));
+        foreach (['s2', 's3'] as $id) {
+            $bad = self::item($result, 'A/settlements/' . $id);
+            self::assertFalse($bad['qualified']);
+            self::assertContains('payment_multiple_settlements', $bad['reasons']);
+            self::assertNotContains('document_overapplied', $bad['reasons']);
+        }
+    }
+
+    public function testPaymentWithoutExplicitCounteraccountOrJournalIsNeverInferred(): void {
+        $e = self::effectResources();
+        $fields = (array)$e['payments'][0]['fields'];
+        unset($fields['counteraccount']);
+        $e['payments'][0]['fields'] = (object)$fields;
+        $item = self::item(self::goEffects($e), 'A/payments/p1');
+        self::assertFalse($item['qualified']);
+        self::assertContains('field_missing:counteraccount', $item['reasons']);
+        $e = self::effectResources();
+        $fields = (array)$e['payments'][0]['fields'];
+        $fields['posted_journal_id'] = '5';
+        $e['payments'][0]['fields'] = (object)$fields;
+        self::assertContains('field_invalid:posted_journal_id',
+            self::item(self::goEffects($e), 'A/payments/p1')['reasons']);
+    }
+
+    public function testSourceOnlyPaymentAndReconciliationQualifyWithoutADestinationJournal(): void {
+        $e = self::effectResources();
+        $p = (array)$e['payments'][0]['fields'];
+        unset($p['posted_journal_id']);
+        $e['payments'][0]['fields'] = (object)$p;
+        $r = (array)$e['reconciliations'][0]['fields'];
+        unset($r['posted_journal_id']);
+        $e['reconciliations'][0]['fields'] = (object)$r;
+        $result = self::goEffects($e);
+        foreach (['payments/p1', 'settlements/s1', 'reconciliations/r1'] as $key) {
+            $item = self::item($result, 'A/' . $key);
+            self::assertTrue($item['qualified'], $key . ' ' . json_encode($item['reasons']));
+        }
+        self::assertArrayNotHasKey('posted_journal_id', self::item($result, 'A/payments/p1')['values']);
+        // Contradictory evidence: an explicit journal on one side only is never reconciled silently.
+        $e = self::effectResources();
+        $p = (array)$e['payments'][0]['fields'];
+        unset($p['posted_journal_id']);
+        $e['payments'][0]['fields'] = (object)$p;
+        self::assertContains('payment_journal_conflict',
+            self::item(self::goEffects($e), 'A/reconciliations/r1')['reasons']);
+    }
+
+    public function testSourceOnlyReconciliationsCompetingForOnePaymentStayUnresolved(): void {
+        $e = self::effectResources();
+        $p = (array)$e['payments'][0]['fields'];
+        unset($p['posted_journal_id']);
+        $e['payments'][0]['fields'] = (object)$p;
+        $r = (array)$e['reconciliations'][0]['fields'];
+        unset($r['posted_journal_id']);
+        $e['reconciliations'][0]['fields'] = (object)$r;
+        $second = $e['reconciliations'][0];
+        $second['id'] = 'r2';
+        $fields = (array)$second['fields'];
+        $fields['origin_id'] = 'r2';
+        $second['fields'] = (object)$fields;
+        $e['reconciliations'][] = $second;
+        $result = self::goEffects($e);
+        self::assertContains('duplicate_payment_reconciliation', self::item($result, 'A/reconciliations/r1')['reasons']);
+        self::assertContains('duplicate_payment_reconciliation', self::item($result, 'A/reconciliations/r2')['reasons']);
+    }
+
+    public function testOrphanedAndConflictingTransferLegsAreUnresolved(): void {
+        $e = self::effectResources();
+        $e['transfer_legs'] = [$e['transfer_legs'][0]];
+        try {
+            // An orphaned leg never reaches qualification: the bundle fails closed.
+            self::goEffects($e);
+            self::fail('orphaned transfer leg accepted');
+        } catch (DomainException $ex) {
+            self::assertSame('interchange_missing_reference', $ex->getMessage());
+        }
+        $e = self::effectResources();
+        $e['transfer_legs'][1]['money'] = [self::m('amount', '1501')];
+        $result = self::goEffects($e);
+        self::assertContains('transfer_pair_conflict', self::item($result, 'A/transfer_legs/tl-out')['reasons']);
+        self::assertContains('transfer_pair_conflict', self::item($result, 'A/transfer_legs/tl-in')['reasons']);
+    }
+
+    public function testReconciliationNeedsEqualAmountAndOneJournalPerMovement(): void {
+        $e = self::effectResources();
+        $e['reconciliations'][0]['money'] = [self::m('amount', '6999')];
+        self::assertContains('reconciliation_amount_conflict',
+            self::item(self::goEffects($e), 'A/reconciliations/r1')['reasons']);
+        $e = self::effectResources();
+        $dup = $e['reconciliations'][0];
+        $dup['id'] = 'r2';
+        $fields = (array)$dup['fields'];
+        $fields['origin_id'] = 'r2';
+        $dup['fields'] = (object)$fields;
+        $e['reconciliations'][] = $dup;
+        $result = self::goEffects($e);
+        self::assertContains('duplicate_reconciliation', self::item($result, 'A/reconciliations/r1')['reasons']);
+        self::assertContains('duplicate_reconciliation', self::item($result, 'A/reconciliations/r2')['reasons']);
+    }
+
+    /** @return array<string,mixed> effect resources whose payment and reconciliation are source-only */
+    private static function sourceOnlyEffects(string $movementMinor): array {
+        $e = self::effectResources();
+        $p = (array)$e['payments'][0]['fields'];
+        unset($p['posted_journal_id']);
+        $e['payments'][0]['fields'] = (object)$p;
+        $r = (array)$e['reconciliations'][0]['fields'];
+        unset($r['posted_journal_id']);
+        $e['reconciliations'][0]['fields'] = (object)$r;
+        $e['movements'][0]['money'] = [self::m('amount', $movementMinor)];
+        $e['reconciliations'][0]['money'] = [self::m('amount', $movementMinor)];
+        return $e;
+    }
+
+    public function testSourceOnlyReconciliationMustMatchThePaymentAmountAndTheSettlementStillQualifies(): void {
+        $result = self::goEffects(self::sourceOnlyEffects('6999'));
+        $rec = self::item($result, 'A/reconciliations/r1');
+        self::assertFalse($rec['qualified']);
+        self::assertContains('reconciliation_payment_amount_conflict', $rec['reasons']);
+        self::assertTrue(self::item($result, 'A/settlements/s1')['qualified']);
+        // Control: the exact 7,000 outflow stays qualified.
+        $control = self::item(self::goEffects(self::sourceOnlyEffects('7000')), 'A/reconciliations/r1');
+        self::assertTrue($control['qualified'], json_encode($control['reasons']));
+    }
+
+    public function testReconciliationFollowsItsPaymentWhenThePaymentIsDeferred(): void {
+        $result = self::inspectWithStatus('settlements');
+        self::assertContains('collection_incomplete', self::item($result, 'A/payments/p1')['reasons']);
+        $rec = self::item($result, 'A/reconciliations/r1');
+        self::assertFalse($rec['qualified']);
+        self::assertContains('collection_incomplete', $rec['reasons']);
+    }
+
+    public function testTruncatedTransferLegsDeferTheirPairWhileACompleteCollectionQualifies(): void {
+        $result = self::inspectWithStatus('transfer_legs');
+        foreach (['A/transfer_legs/tl-out', 'A/transfer_legs/tl-in'] as $key) {
+            $item = self::item($result, $key);
+            self::assertFalse($item['qualified']);
+            self::assertContains('collection_incomplete', $item['reasons']);
+        }
+        $complete = self::goEffects(self::effectResources());
+        self::assertTrue(self::item($complete, 'A/transfer_legs/tl-out')['qualified']);
+        self::assertTrue(self::item($complete, 'A/transfer_legs/tl-in')['qualified']);
+    }
+
+    public function testOriginIdMustEqualTheRecordIdAndZeroAmountsAreRefused(): void {
+        $e = self::effectResources();
+        $fields = (array)$e['movements'][0]['fields'];
+        $fields['origin_id'] = 'mv-2';
+        $e['movements'][0]['fields'] = (object)$fields;
+        self::assertContains('field_invalid:origin_id', self::item(self::goEffects($e), 'A/movements/mv-1')['reasons']);
+        $e = self::effectResources();
+        $e['movements'][0]['money'] = [self::m('amount', '0')];
+        self::assertContains('money_invalid:amount', self::item(self::goEffects($e), 'A/movements/mv-1')['reasons']);
     }
 }

@@ -9382,6 +9382,460 @@
                     }
                 }
             },
+            "NeutralEffectUnresolved": {
+                "type": "object",
+                "required": [
+                    "resource",
+                    "recordId",
+                    "reasons"
+                ],
+                "properties": {
+                    "resource": {
+                        "type": "string"
+                    },
+                    "recordId": {
+                        "type": "string"
+                    },
+                    "reasons": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    }
+                }
+            },
+            "NeutralEffectsApplied": {
+                "type": "object",
+                "required": [
+                    "format",
+                    "mappingHash",
+                    "effectsHash",
+                    "result",
+                    "unresolved"
+                ],
+                "properties": {
+                    "format": {
+                        "type": "string"
+                    },
+                    "mappingHash": {
+                        "type": "string"
+                    },
+                    "effectsHash": {
+                        "type": "string"
+                    },
+                    "result": {
+                        "type": "object",
+                        "required": [
+                            "movements",
+                            "transfers",
+                            "settlements",
+                            "reconciliations"
+                        ],
+                        "properties": {
+                            "movements": {
+                                "type": "object",
+                                "required": [
+                                    "created",
+                                    "skipped",
+                                    "unresolved"
+                                ],
+                                "properties": {
+                                    "created": {
+                                        "type": "integer",
+                                        "format": "int64"
+                                    },
+                                    "skipped": {
+                                        "type": "integer",
+                                        "format": "int64"
+                                    },
+                                    "unresolved": {
+                                        "type": "array",
+                                        "items": {
+                                            "type": "object",
+                                            "required": [
+                                                "sourceId",
+                                                "reason"
+                                            ],
+                                            "properties": {
+                                                "sourceId": {
+                                                    "type": "string"
+                                                },
+                                                "reason": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            "transfers": {
+                                "type": "object",
+                                "required": [
+                                    "created",
+                                    "skipped",
+                                    "unresolved"
+                                ],
+                                "properties": {
+                                    "created": {
+                                        "type": "integer",
+                                        "format": "int64"
+                                    },
+                                    "skipped": {
+                                        "type": "integer",
+                                        "format": "int64"
+                                    },
+                                    "unresolved": {
+                                        "type": "array",
+                                        "items": {
+                                            "type": "object",
+                                            "required": [
+                                                "sourceId",
+                                                "reason"
+                                            ],
+                                            "properties": {
+                                                "sourceId": {
+                                                    "type": "string"
+                                                },
+                                                "reason": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            "settlements": {
+                                "type": "object",
+                                "required": [
+                                    "applied",
+                                    "replayed",
+                                    "unresolved"
+                                ],
+                                "properties": {
+                                    "applied": {
+                                        "type": "integer",
+                                        "format": "int64"
+                                    },
+                                    "replayed": {
+                                        "type": "integer",
+                                        "format": "int64"
+                                    },
+                                    "unresolved": {
+                                        "type": "array",
+                                        "items": {
+                                            "type": "object",
+                                            "required": [
+                                                "sourceId",
+                                                "reason"
+                                            ],
+                                            "properties": {
+                                                "sourceId": {
+                                                    "type": "string"
+                                                },
+                                                "reason": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            "reconciliations": {
+                                "type": "object",
+                                "required": [
+                                    "applied",
+                                    "replayed",
+                                    "unresolved"
+                                ],
+                                "properties": {
+                                    "applied": {
+                                        "type": "integer",
+                                        "format": "int64"
+                                    },
+                                    "replayed": {
+                                        "type": "integer",
+                                        "format": "int64"
+                                    },
+                                    "unresolved": {
+                                        "type": "array",
+                                        "items": {
+                                            "type": "object",
+                                            "required": [
+                                                "sourceId",
+                                                "reason"
+                                            ],
+                                            "properties": {
+                                                "sourceId": {
+                                                    "type": "string"
+                                                },
+                                                "reason": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "unresolved": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/NeutralEffectUnresolved"
+                        }
+                    }
+                }
+            },
+            "NeutralEffectsPlan": {
+                "type": "object",
+                "required": [
+                    "format",
+                    "mappingHash",
+                    "effectsHash",
+                    "effects",
+                    "writes"
+                ],
+                "properties": {
+                    "format": {
+                        "type": "string"
+                    },
+                    "mappingHash": {
+                        "type": "string"
+                    },
+                    "effectsHash": {
+                        "type": "string"
+                    },
+                    "effects": {
+                        "type": "object",
+                        "nullable": true,
+                        "required": [
+                            "movements",
+                            "transfers",
+                            "settlements",
+                            "reconciliations",
+                            "unresolved",
+                            "controls"
+                        ],
+                        "properties": {
+                            "movements": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "required": [
+                                        "sourceId",
+                                        "accountSourceId",
+                                        "type",
+                                        "bookingDate",
+                                        "amountMinor",
+                                        "currency",
+                                        "description"
+                                    ],
+                                    "properties": {
+                                        "sourceId": {
+                                            "type": "string"
+                                        },
+                                        "accountSourceId": {
+                                            "type": "string"
+                                        },
+                                        "type": {
+                                            "type": "string"
+                                        },
+                                        "bookingDate": {
+                                            "type": "string"
+                                        },
+                                        "amountMinor": {
+                                            "type": "integer",
+                                            "format": "int64"
+                                        },
+                                        "currency": {
+                                            "type": "string"
+                                        },
+                                        "description": {
+                                            "type": "string"
+                                        }
+                                    }
+                                }
+                            },
+                            "transfers": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "required": [
+                                        "sourceId",
+                                        "fromAccountSourceId",
+                                        "toAccountSourceId",
+                                        "bookingDate",
+                                        "amountMinor",
+                                        "currency",
+                                        "description"
+                                    ],
+                                    "properties": {
+                                        "sourceId": {
+                                            "type": "string"
+                                        },
+                                        "fromAccountSourceId": {
+                                            "type": "string"
+                                        },
+                                        "toAccountSourceId": {
+                                            "type": "string"
+                                        },
+                                        "bookingDate": {
+                                            "type": "string"
+                                        },
+                                        "amountMinor": {
+                                            "type": "integer",
+                                            "format": "int64"
+                                        },
+                                        "currency": {
+                                            "type": "string"
+                                        },
+                                        "description": {
+                                            "type": "string"
+                                        }
+                                    }
+                                }
+                            },
+                            "settlements": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "required": [
+                                        "sourceId",
+                                        "documentSourceId",
+                                        "paymentSourceId",
+                                        "accountSourceId",
+                                        "journalId",
+                                        "counteraccount",
+                                        "bookingDate",
+                                        "amountMinor",
+                                        "currency",
+                                        "scale"
+                                    ],
+                                    "properties": {
+                                        "sourceId": {
+                                            "type": "string"
+                                        },
+                                        "documentSourceId": {
+                                            "type": "string"
+                                        },
+                                        "paymentSourceId": {
+                                            "type": "string"
+                                        },
+                                        "accountSourceId": {
+                                            "type": "string"
+                                        },
+                                        "journalId": {
+                                            "type": "integer",
+                                            "format": "int64",
+                                            "nullable": true
+                                        },
+                                        "counteraccount": {
+                                            "type": "string"
+                                        },
+                                        "bookingDate": {
+                                            "type": "string"
+                                        },
+                                        "amountMinor": {
+                                            "type": "integer",
+                                            "format": "int64"
+                                        },
+                                        "currency": {
+                                            "type": "string"
+                                        },
+                                        "scale": {
+                                            "type": "integer",
+                                            "format": "int64"
+                                        },
+                                        "paymentDate": {
+                                            "type": "string"
+                                        }
+                                    }
+                                }
+                            },
+                            "reconciliations": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "required": [
+                                        "sourceId",
+                                        "movementSourceId",
+                                        "journalId",
+                                        "evidence",
+                                        "bookingDate",
+                                        "amountMinor",
+                                        "currency"
+                                    ],
+                                    "properties": {
+                                        "sourceId": {
+                                            "type": "string"
+                                        },
+                                        "movementSourceId": {
+                                            "type": "string"
+                                        },
+                                        "journalId": {
+                                            "type": "integer",
+                                            "format": "int64",
+                                            "nullable": true
+                                        },
+                                        "evidence": {
+                                            "type": "string"
+                                        },
+                                        "bookingDate": {
+                                            "type": "string"
+                                        },
+                                        "amountMinor": {
+                                            "type": "integer",
+                                            "format": "int64"
+                                        },
+                                        "currency": {
+                                            "type": "string"
+                                        },
+                                        "paymentSourceId": {
+                                            "type": "string"
+                                        }
+                                    }
+                                }
+                            },
+                            "unresolved": {
+                                "type": "array",
+                                "items": {
+                                    "$ref": "#/components/schemas/NeutralEffectUnresolved"
+                                }
+                            },
+                            "controls": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "required": [
+                                        "control",
+                                        "currency",
+                                        "scale",
+                                        "minor"
+                                    ],
+                                    "properties": {
+                                        "control": {
+                                            "type": "string"
+                                        },
+                                        "currency": {
+                                            "type": "string"
+                                        },
+                                        "scale": {
+                                            "type": "integer",
+                                            "format": "int64"
+                                        },
+                                        "minor": {
+                                            "type": "string"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "writes": {
+                        "type": "boolean"
+                    }
+                }
+            },
             "NeutralImportBatch": {
                 "type": "object",
                 "required": [
@@ -28447,6 +28901,306 @@
                 }
             }
         },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/neutral-import/effects-plan": {
+            "post": {
+                "operationId": "import-effects-plan",
+                "summary": "Read-only plan of the neutral financial effects: movements, transfer pairs, settlements and reconciliations (writes nothing)",
+                "tags": [
+                    "import"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "bundleJson",
+                                    "sourceWorkspaceId"
+                                ],
+                                "properties": {
+                                    "bundleJson": {
+                                        "type": "string",
+                                        "description": "JSON object with the manifest text, the chunk texts by identifier and optional artifacts"
+                                    },
+                                    "sourceWorkspaceId": {
+                                        "type": "string",
+                                        "description": "Explicitly selected source workspace (company) identifier: 1 to 64 characters from A-Z a-z 0-9 _ . : - and it must have a verified source binding"
+                                    },
+                                    "mappingHash": {
+                                        "type": "string",
+                                        "default": "",
+                                        "description": "Mapping hash returned by the review (empty to skip the check)"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Destination workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Effects plan with the effects hash and every unresolved record",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/NeutralEffectsPlan"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability imports.read denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace or module not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "The mapping changed since the review or the source binding conflicts",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid bundle or source workspace",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/neutral-import/effects-apply": {
+            "post": {
+                "operationId": "import-effects-apply",
+                "summary": "Apply the confirmed neutral financial effects bound to the effects hash; an exact replay never repeats an effect",
+                "tags": [
+                    "import"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "bundleJson",
+                                    "sourceWorkspaceId",
+                                    "mappingHash",
+                                    "effectsHash"
+                                ],
+                                "properties": {
+                                    "bundleJson": {
+                                        "type": "string",
+                                        "description": "JSON object with the manifest text, the chunk texts by identifier and optional artifacts"
+                                    },
+                                    "sourceWorkspaceId": {
+                                        "type": "string",
+                                        "description": "Explicitly selected source workspace (company) identifier: 1 to 64 characters from A-Z a-z 0-9 _ . : - and it must have a verified source binding"
+                                    },
+                                    "mappingHash": {
+                                        "type": "string",
+                                        "description": "Mapping hash returned by the review"
+                                    },
+                                    "effectsHash": {
+                                        "type": "string",
+                                        "description": "Effects hash returned by the effects plan"
+                                    },
+                                    "confirmed": {
+                                        "type": "boolean",
+                                        "default": false,
+                                        "description": "Deliberate confirmation, must be true"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Destination workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Per-effect counts, replays and unresolved records",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/NeutralEffectsApplied"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability imports.apply denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace or module not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Stale plan, conflict or concurrent change",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Missing confirmation, invalid bundle or plan binding",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/index.php/apps/librefinance/api/spaces/{spaceId}/inventory-preview": {
             "post": {
                 "operationId": "inventory-preview",
@@ -38973,6 +39727,15 @@
                         "required": true,
                         "schema": {
                             "type": "string"
+                        }
+                    },
+                    {
+                        "name": "includeBankClosing",
+                        "in": "query",
+                        "description": "Also return the independent ledger bank_closing_balance control; the default false keeps receivable and payable only. The control is omitted when the ledger has no posted bank postings up to the cutoff, and when the evidence is unverified (an unverified_control diagnostic carries the reason); absence is never zero",
+                        "schema": {
+                            "type": "boolean",
+                            "default": false
                         }
                     },
                     {
