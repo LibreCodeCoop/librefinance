@@ -421,8 +421,11 @@ nunca é interpretado. O espaço de destino é o `{spaceId}` da rota.
   no mesmo recurso) e `unresolved` (moeda ou escala ausente ou malformada).
   A resposta repete a `coverage` do mapeamento (a mesma da revisão), com
   `evidenceComplete` e `unavailableResources`: um recurso indisponível (por exemplo
-  com um chunk ausente) não contribui com nenhuma evidência e nunca deve ser lido
-  como ausência de exposição cambial; um recurso verificado e vazio permanece
+  com um chunk ausente) pode contribuir com evidência parcial verificada dos chunks
+  entregues (as linhas e contagens do pacote incluem esses registros, sem filtro por
+  cobertura) e a cobertura sinaliza a lacuna; a indisponibilidade nunca prova
+  ausência de exposição cambial e não deve ser lida como tal. Um pacote com todos os
+  chunks não tem recursos indisponíveis; um recurso verificado e vazio permanece
   distinguível (`state` diferente de `unavailable`). A cobertura entra no
   `inventoryHash`.
   Limitações: capturas em estágio só são cobertas pelos lotes gerados pelo
