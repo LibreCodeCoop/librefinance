@@ -935,13 +935,19 @@ fields `contact_person`, `phone`, `website`, `billing_line1`, `billing_line2`,
 `billing_city`, `billing_region`, `billing_postal_code`, `billing_country`
 and the same `shipping_*` fields (country is ISO alpha-2 upper case). Absent
 fields stay absent; nothing is inferred and billing is never copied to
-shipping. The profile is written only when the contact is created. The dry-run
-and preview records show the `profile`, and the profile is part of the replay
-fingerprint: an identical replay is idempotent (skipped) and a conflicting
-replay is rejected as `source_record_changed` and never overwrites the
-existing contact. Batches without profile fields keep their previous
-fingerprint. An invalid profile field is `invalid_import_contact` (normalized)
-or an `unqualified_field`/`layout_unqualified` diagnostic (neutral).
+shipping. The profile is written only when the contact is created. Only the
+normalized dry-run and preview show it, as `records[].profile`. The neutral
+review and plan do not display the profile; they bind it through the content
+hashes. The profile is part of the replay fingerprint: an identical replay is
+idempotent (skipped) and a conflicting replay is rejected as
+`source_record_changed` and never overwrites the existing contact. Batches
+without profile fields keep their previous fingerprint. A neutral batch that
+was already committed without a profile conflicts on replay with a source that
+now carries one, and the existing contact is never overwritten. An invalid
+profile field is `invalid_import_contact` (normalized) or an
+`unqualified_field`/`layout_unqualified` diagnostic (neutral). In the neutral
+flow an invalid optional profile field withholds that contact, and any
+documents that depend on it, until the source bundle is corrected.
 
 ### Posting dimension allocation mapping and conformance fixtures (v1)
 
