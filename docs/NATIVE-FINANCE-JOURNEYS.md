@@ -118,6 +118,14 @@ most 10 connections and 3 windows per connection per run, as the service actor w
 It only stages pending evidence; nothing is posted, matched or paid, and a paused,
 revoked or mismatched connection is skipped. A real provider app is still required.
 
+### Recurring invoice and bill drafts (#418)
+
+1. In Invoices, **Recurring invoices and bills** lists approved schedules with their occurrences; **New recurrence** opens a dialog (Nextcloud Vue) for the party, first issue date, count, interval, month-end rule, due days and lines.
+2. **Preview dates and amounts** shows a table of issue date, due date, tax and exact total per occurrence (month-end clamp and leap years included) and writes nothing.
+3. **Approve recurrence** stores exactly the reviewed preview; a changed preview is refused with an announced error and the user returns to the form.
+4. Generation by the background job creates drafts only, once per occurrence; revoked permission, party, currency or tax changes block the occurrence with a stated reason, and number conflicts block instead of duplicating.
+5. **Pause**, **Resume** and **Stop** (with a confirmation dialog) update the schedule; results and errors are announced through `role="status"` and `role="alert"` regions. Journals, obligations and balances stay unchanged (browser evidence: [recurring-commercial-documents.spec.mjs](../tests/e2e/recurring-commercial-documents.spec.mjs)).
+
 ## Scope and observed baseline
 
 The 2026-11-24 synthetic browser review exercised the current navigation
@@ -342,6 +350,15 @@ If permission is lost before the request the whole batch is refused and no row
 changes; a per-pair denial leaves that row unchanged and the others continue.
 Concurrent claims are resolved by the unique journal claim: one batch wins and
 the other row reports a competing claim.
+
+An incorrect match can be undone from a reconciled row with **Release
+reconciliation**. A native dialog (NcDialog with a required reason in an
+NcTextArea) confirms the action; a blank reason is never sent. Only the claim of
+that bank movement is released and the movement returns to **Pending** with no
+journal entry, posting or balance changed. A closed fiscal period, a link owned
+by another module or an already released movement is refused with an
+actionable message and no second audit row. The movement can then be reconciled
+with the correct journal entry through the usual suggestions.
 
 Reports distinguish posted results from projections. Mixed currencies
 and unavailable dimensions cannot be silently aggregated.

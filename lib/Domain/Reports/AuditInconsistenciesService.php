@@ -51,7 +51,7 @@ final class AuditInconsistenciesService {
     private const CHECK_SECTIONS = [
         'categories' => ['categories', 'accounts', 'journalCategories'],
         'documents' => ['invoices', 'invoiceLines', 'allocations', 'allocationJournals', 'claims',
-            'orphanClaims', 'obligations', 'bankLines', 'unbalanced', 'orphanPostings', 'emptyJournals'],
+            'orphanClaims', 'obligations', 'bankLines', 'unbalanced', 'foreignPostings', 'orphanPostings', 'emptyJournals'],
         'settlements' => ['invoices', 'allocations', 'obligations', 'settlements', 'settlementJournals', 'claims',
             'invoiceLinks', 'billOrigins'],
         'fiscal_periods' => ['periods', 'lateJournals'],
@@ -122,13 +122,13 @@ final class AuditInconsistenciesService {
             $readable[$type] = $this->canRead($spaceId, $type);
         }
         $first = self::build($scope['currency'], $scope['currencyPrecision'],
-            $this->facts($spaceId, $scope['currency'], $readable), $readable);
+            $this->facts($spaceId, $scope['currency'], $readable), $readable, $spaceId);
         if ($snapshot !== '' && !hash_equals($first['fingerprint'], $snapshot)) {
             throw new DomainException('ledger_report_changed');
         }
         // Authoritative records changing between the two reads mean a mixed version.
         $second = self::build($scope['currency'], $scope['currencyPrecision'],
-            $this->facts($spaceId, $scope['currency'], $readable), $readable);
+            $this->facts($spaceId, $scope['currency'], $readable), $readable, $spaceId);
         if ($second['fingerprint'] !== $first['fingerprint']) {
             throw new DomainException('ledger_report_changed');
         }
@@ -164,7 +164,7 @@ final class AuditInconsistenciesService {
      * @param array<string,bool> $readable Entity type => the caller may read it.
      * @return array<string,mixed>
      */
-    public static function build(string $currency, ?int $scale, array $facts, array $readable): array {
+    public static function build(string $currency, ?int $scale, array $facts, array $readable, int $spaceId = 0): array {
         $unavailable = $facts['_unavailable'] ?? [];
         $overflow = [];
         $all = [
@@ -175,6 +175,13 @@ final class AuditInconsistenciesService {
             'bank_lines' => self::bank($facts, $scale, $overflow),
         ];
         $journalGone = [];
+        // Mixed-currency journals are an authoritative fact: every finding about them loses the
+        // drill-down, even when it comes from an independently capped scan (e.g. journalCategories).
+        // Journals beyond a truncated foreignPostings scan cannot be ruled out; the check is then
+        // unverified (scope_too_large) and their drill-down is kept, the detail endpoint refusing safely.
+        foreach ($facts['foreignPostings'] ?? [] as $j) {
+            $journalGone[(int)$j['journal_id']] = 'ledger_currency_mismatch';
+        }
         foreach ($all as $list) {
             foreach ($list as $f) {
                 if ($f['entity']['type'] !== 'journal') {
@@ -219,6 +226,9 @@ final class AuditInconsistenciesService {
                         break;
                     }
                 }
+            }
+            if ($reason === null && isset($overflow['dangling:' . $check])) {
+                $reason = 'dangling_invoice_link';
             }
             if ($reason === null && $check === 'documents') {
                 // A claim of an owner module without a known target mapping cannot be evaluated.
@@ -272,7 +282,8 @@ final class AuditInconsistenciesService {
         $core = ['basis' => 'authoritative_records', 'currency' => $currency, 'currencyPrecision' => $scale,
             'checks' => $checks, 'summary' => $summary, 'findingsTruncated' => $truncated, 'findings' => $findings,
             'ledger' => self::ledgerState($facts)];
-        $core['fingerprint'] = hash('sha256', json_encode(['version' => 1] + $core, JSON_THROW_ON_ERROR));
+        // The workspace id is hashed only, never returned: a snapshot binds to one workspace.
+        $core['fingerprint'] = hash('sha256', json_encode(['version' => 1, 'space' => $spaceId] + $core, JSON_THROW_ON_ERROR));
         return $core;
     }
 
@@ -464,11 +475,11 @@ final class AuditInconsistenciesService {
             $out[] = self::finding('documents', 'claim_journal_missing', 'error', 'journal', (int)$c['journal_id'],
                 [], [], $scale);
         }
+        foreach ($facts['foreignPostings'] ?? [] as $j) {
+            $out[] = self::finding('documents', 'journal_currency_mismatch', 'error', 'journal',
+                (int)$j['journal_id'], [], [], $scale);
+        }
         foreach ($facts['unbalanced'] ?? [] as $j) {
-            if ((int)($j['foreign_postings'] ?? 0) > 0) {
-                $out[] = self::finding('documents', 'journal_currency_mismatch', 'error', 'journal',
-                    (int)$j['journal_id'], [], [], $scale);
-            }
             if ((string)$j['total'] !== '0') {
                 $out[] = self::finding('documents', 'journal_unbalanced', 'error', 'journal', (int)$j['journal_id'],
                     ['postingSum' => $j['total']], [], $scale);
@@ -576,9 +587,8 @@ final class AuditInconsistenciesService {
         }
         foreach ($facts['obligations'] ?? [] as $o) {
             $id = (int)$o['id'];
-            if (isset($histOverflow[$id])) {
-                continue;
-            }
+            // Overflowing history only disables the history based comparisons; header and native checks stay.
+            $histBad = isset($histOverflow[$id]);
             $paid = (int)$o['paid_minor'];
             $amount = (int)$o['amount_minor'];
             $total = $settled[$id] ?? 0;
@@ -592,7 +602,7 @@ final class AuditInconsistenciesService {
                 }
                 $out[] = self::finding('settlements', 'obligation_over_settled', 'error', 'obligation', $id,
                     $amounts, [], $scale);
-            } elseif (!$over && !isset(($facts['_unavailable'] ?? [])['settlements'])
+            } elseif (!$over && !$histBad && !isset(($facts['_unavailable'] ?? [])['settlements'])
                 && !isset(($facts['_unavailable'] ?? [])['invoiceLinks'])
                 && (!$invoiceReadable || !isset(($facts['_unavailable'] ?? [])['billOrigins']))) {
                 $gap = $paid - $total;
@@ -613,10 +623,14 @@ final class AuditInconsistenciesService {
                 $hiddenLink = !$invoiceReadable && ($linkedInvoices[$id] ?? []) !== [];
                 $baselineUnknown = false;
                 if ($invoiceReadable) {
-                    $baselineUnknown = isset(($facts['_unavailable'] ?? [])['invoices']);
+                    // Truncated invoices only matter when this obligation has linked invoices to look up.
+                    $baselineUnknown = isset(($facts['_unavailable'] ?? [])['invoices'])
+                        && ($linkedInvoices[$id] ?? []) !== [];
                     foreach (array_keys($linkedInvoices[$id] ?? []) as $linked) {
                         if (!array_key_exists($linked, $invoiceGap)) {
                             $baselineUnknown = true;
+                            // With complete invoice evidence the link is dangling: never report clean.
+                            $overflow['dangling:settlements'] = true;
                         }
                         $baseline += max(0, $invoiceGap[$linked] ?? 0);
                     }
@@ -1022,21 +1036,30 @@ final class AuditInconsistenciesService {
             ->andWhere($q->expr()->gt('j.created_at', 'fp.closed_at'))->groupBy('j.id')->orderBy('j.id');
         $this->load('lateJournals', $q, $facts, $un);
 
+        // Amount sums only: a money overflow here must never hide the currency evidence below.
         $q = $b();
         $q->select('p.journal_id')->selectAlias($q->createFunction('SUM(p.amount_minor)'), 'total')
-            ->selectAlias($q->createFunction('SUM(CASE WHEN p.currency <> ' . $q->createNamedParameter($currency) . ' THEN 1 ELSE 0 END)'), 'foreign_postings')
             ->from('lf_postings', 'p')
             ->innerJoin('p', 'lf_journals', 'j', 'j.id = p.journal_id AND j.space_id = p.space_id')
             ->where($this->sp($q, 'p.space_id', $spaceId))
             ->andWhere($q->expr()->eq('j.status', $q->createNamedParameter('posted')))
             ->groupBy('p.journal_id')
-            ->having($q->expr()->orX(
-                $q->expr()->neq($q->createFunction('SUM(p.amount_minor)'),
-                    $q->createNamedParameter(0, IQueryBuilder::PARAM_INT)),
-                $q->expr()->gt($q->createFunction('SUM(CASE WHEN p.currency <> ' . $q->createNamedParameter($currency) . ' THEN 1 ELSE 0 END)'),
-                    $q->createNamedParameter(0, IQueryBuilder::PARAM_INT))))
+            ->having($q->expr()->neq($q->createFunction('SUM(p.amount_minor)'),
+                $q->createNamedParameter(0, IQueryBuilder::PARAM_INT)))
             ->orderBy('p.journal_id');
         $this->load('unbalanced', $q, $facts, $un);
+
+        // Mixed-currency journal identity: no amount aggregation, so it is independent of overflow.
+        $q = $b();
+        $q->select('p.journal_id')
+            ->from('lf_postings', 'p')
+            ->innerJoin('p', 'lf_journals', 'j', 'j.id = p.journal_id AND j.space_id = p.space_id')
+            ->where($this->sp($q, 'p.space_id', $spaceId))
+            ->andWhere($q->expr()->eq('j.status', $q->createNamedParameter('posted')))
+            ->andWhere($q->expr()->neq('p.currency', $q->createNamedParameter($currency)))
+            ->groupBy('p.journal_id')
+            ->orderBy('p.journal_id');
+        $this->load('foreignPostings', $q, $facts, $un);
 
         $q = $b();
         $q->select('p.journal_id')->from('lf_postings', 'p')

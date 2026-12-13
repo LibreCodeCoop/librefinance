@@ -94,6 +94,16 @@ final class BankSynchronizationJobTest extends TestCase {
         $this->assertSame(['sync_lease_held', 'sync_provider_failed'], $out['codes']);
     }
 
+    public function testWindowLimitsAllowMultiBatchWindowsPerRun(): void {
+        // A window may hold more entries than one ingestion batch; the job only delegates to run().
+        $this->assertGreaterThan(BankSynchronizationService::MAX_ENTRIES, BankSynchronizationService::MAX_WINDOW_ENTRIES);
+        $calls = [];
+        $out = $this->sync([1], [1 => 'sync_lease_stale'], [], $calls)->catchUp(0);
+        $this->assertSame(1, $out['failed']);
+        $this->assertSame(['sync_lease_stale'], $out['codes']);
+        $this->assertSame(0, $out['windows']);
+    }
+
     public function testConnectionsPerExecutionAreBounded(): void {
         $calls = [];
         $out = $this->sync(range(1, 40), [], [], $calls)->catchUp(0);

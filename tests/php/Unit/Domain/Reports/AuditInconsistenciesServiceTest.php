@@ -609,6 +609,22 @@ final class AuditInconsistenciesServiceTest extends TestCase {
         self::assertContains('obligation_paid_without_settlements', self::codes(self::build($unexplained), 'settlements'));
     }
 
+    public function testDanglingInvoiceLinkIsNeverReportedClean(): void {
+        $facts = [
+            'invoices' => [],
+            'invoiceLinks' => [['invoice_id' => 99, 'obligation_id' => 1]],
+            'allocations' => [],
+            'obligations' => [['id' => 1, 'amount_minor' => 500, 'paid_minor' => 500]],
+            'settlements' => [['id' => 1, 'obligation_id' => 1, 'amount_minor' => 200, 'journal_id' => 9]],
+        ];
+        $entry = self::entry(self::build($facts), 'settlements');
+        self::assertSame('unverified', $entry['status']);
+        self::assertSame('dangling_invoice_link', $entry['reason']);
+        // Control: invoice 99 present with gap 300 keeps the check clean.
+        $complete = array_merge($facts, ['invoices' => [self::invoice(99, 300, 1000)]]);
+        self::assertSame('checked', self::entry(self::build($complete), 'settlements')['status']);
+    }
+
     public function testPaidBelowNativeSettlementsIsReportedEvenWithHiddenInvoice(): void {
         $facts = static fn(int $paid): array => [
             'invoices' => [self::invoice(1, 0, 1000)],
@@ -764,8 +780,12 @@ final class AuditInconsistenciesServiceTest extends TestCase {
         ]];
         $result = self::build($facts);
         $dups = array_filter($result['findings'], static fn(array $f): bool => $f['code'] === 'bank_line_duplicate');
-        self::assertNotEmpty($dups);
-        self::assertSame(0, count(array_filter($dups, static fn(array $f): bool => $f['entity']['id'] === 3)));
+        $dups = array_values($dups);
+        self::assertCount(1, $dups);
+        self::assertSame(1, $dups[0]['entity']['id']);
+        self::assertSame([['type' => 'bank_transaction', 'id' => 2]], $dups[0]['evidence']['records']);
+        // Line 3 differs by description: neither primary nor listed as a duplicate.
+        self::assertNotContains(3, array_column($dups[0]['evidence']['records'], 'id'));
     }
 
     /** @return array<string,mixed> */
@@ -846,31 +866,41 @@ final class AuditInconsistenciesServiceTest extends TestCase {
     }
 
     public function testCurrencyMismatchIsReportedEvenWhenPostingsSumToZero(): void {
-        $codes = static fn(array $unbalanced): array => self::codes(self::build(['unbalanced' => $unbalanced]), 'documents');
-        self::assertSame(['journal_currency_mismatch'],
-            $codes([['journal_id' => 3, 'total' => '0', 'foreign_postings' => 1]]));
-        self::assertSame(['journal_unbalanced'],
-            $codes([['journal_id' => 3, 'total' => '100', 'foreign_postings' => 0]]));
-        self::assertSame([], $codes([['journal_id' => 3, 'total' => '0', 'foreign_postings' => 0]]));
+        $codes = static fn(array $facts): array => self::codes(self::build($facts), 'documents');
+        self::assertSame(['journal_currency_mismatch'], $codes(['foreignPostings' => [['journal_id' => 3]]]));
+        self::assertSame(['journal_unbalanced'], $codes(['unbalanced' => [['journal_id' => 3, 'total' => '100']]]));
+        self::assertSame([], $codes(['unbalanced' => [], 'foreignPostings' => []]));
+    }
+
+    public function testCurrencyMismatchSurvivesAnOverflowedAmountScan(): void {
+        $facts = ['foreignPostings' => [['journal_id' => 4]],
+            '_unavailable' => ['unbalanced' => 'money_overflow']];
+        $result = self::build($facts);
+        self::assertContains('journal_currency_mismatch', self::codes($result, 'documents'));
+        $documents = array_values(array_filter($result['checks'], static fn(array $c): bool => $c['check'] === 'documents'));
+        self::assertSame('unverified', $documents[0]['status']);
+        self::assertSame('money_overflow', $documents[0]['reason']);
     }
 
     public function testJournalDrilldownIsUnavailableOnlyWhereTheLedgerCannotOpenIt(): void {
-        $drill = static function (array $row): array {
-            return array_values(array_filter(self::build(['unbalanced' => [$row]])['findings'],
+        $drill = static function (array $facts): array {
+            return array_values(array_filter(self::build($facts)['findings'],
                 static fn(array $f): bool => $f['check'] === 'documents'));
         };
-        $mixed = $drill(['journal_id' => 3, 'total' => '0', 'foreign_postings' => 1]);
+        $mixed = $drill(['foreignPostings' => [['journal_id' => 3]]]);
         self::assertSame('journal_currency_mismatch', $mixed[0]['code']);
         self::assertFalse($mixed[0]['drilldown']['available']);
         // Control: a single-currency unbalanced journal keeps its drill-down.
-        $plain = $drill(['journal_id' => 3, 'total' => '100', 'foreign_postings' => 0]);
+        $plain = $drill(['unbalanced' => [['journal_id' => 3, 'total' => '100']]]);
         self::assertSame('journal_unbalanced', $plain[0]['code']);
         self::assertArrayNotHasKey('available', $plain[0]['drilldown']);
     }
 
     public function testJournalDrilldownUnavailabilityAppliesAcrossChecks(): void {
         $result = self::build([
-            'unbalanced' => [['journal_id' => 3, 'total' => '0', 'foreign_postings' => 1]],
+            'foreignPostings' => [['journal_id' => 3]],
+            // A truncated amount scan holding only low ids must not matter: the fact is independent.
+            '_unavailable' => ['unbalanced' => 'scope_too_large'],
             'journalCategories' => [
                 ['id' => 3, 'category_id' => 4, 'category_row' => 4],
                 ['id' => 5, 'category_id' => 4, 'category_row' => 4],
@@ -887,6 +917,46 @@ final class AuditInconsistenciesServiceTest extends TestCase {
         self::assertSame('ledger_currency_mismatch', $byJournal[3]['drilldown']['reason']);
         // Control: a journal with no foreign postings keeps its drill-down.
         self::assertArrayNotHasKey('available', $byJournal[5]['drilldown']);
+    }
+
+    public function testFingerprintIsBoundToTheWorkspace(): void {
+        $a = AuditInconsistenciesService::build('BRL', 2, [], self::READ_ALL, 1);
+        $b = AuditInconsistenciesService::build('BRL', 2, [], self::READ_ALL, 2);
+        $again = AuditInconsistenciesService::build('BRL', 2, [], self::READ_ALL, 1);
+        self::assertNotSame($a['fingerprint'], $b['fingerprint']);
+        self::assertSame($a['fingerprint'], $again['fingerprint']);
+        self::assertArrayNotHasKey('space', $a);
+    }
+
+    public function testOverflowingHistoryStillReportsProvableObligationErrors(): void {
+        $origins = [['obligation_id' => 7, 'source_paid_minor' => PHP_INT_MAX],
+            ['obligation_id' => 7, 'source_paid_minor' => 1]];
+        $codes = static fn(array $facts): array => self::codes(self::build($facts), 'settlements');
+        $over = ['billOrigins' => $origins, 'settlements' => [],
+            'obligations' => [['id' => 7, 'amount_minor' => 100, 'paid_minor' => 120]]];
+        self::assertContains('obligation_over_settled', $codes($over));
+        $result = self::build($over);
+        $settlements = array_values(array_filter($result['checks'], static fn(array $c): bool => $c['check'] === 'settlements'));
+        self::assertSame('money_overflow', $settlements[0]['reason']);
+        $below = ['billOrigins' => $origins,
+            'obligations' => [['id' => 7, 'amount_minor' => 1000, 'paid_minor' => 100]],
+            'settlements' => [['id' => 1, 'obligation_id' => 7, 'amount_minor' => 200, 'journal_id' => null,
+                'operation_key' => null]]];
+        self::assertContains('obligation_paid_settlement_mismatch', $codes($below));
+        // Control: overflowing history with paid within amount and no settlements reports nothing.
+        $clean = ['billOrigins' => $origins, 'settlements' => [],
+            'obligations' => [['id' => 7, 'amount_minor' => 1000, 'paid_minor' => 100]]];
+        self::assertSame([], array_values(array_filter($codes($clean),
+            static fn(string $c): bool => str_starts_with($c, 'obligation_paid'))));
+    }
+
+    public function testTruncatedInvoicesDoNotHideStandaloneObligationFinding(): void {
+        $facts = ['_unavailable' => ['invoices' => 'scope_too_large'],
+            'obligations' => [['id' => 7, 'amount_minor' => 1000, 'paid_minor' => 300]], 'settlements' => []];
+        self::assertContains('obligation_paid_without_settlements', self::codes(self::build($facts), 'settlements'));
+        // Control: a linked obligation whose invoice is absent stays unreported.
+        $linked = $facts + ['invoiceLinks' => [['invoice_id' => 9, 'obligation_id' => 7]]];
+        self::assertNotContains('obligation_paid_without_settlements', self::codes(self::build($linked), 'settlements'));
     }
 
     public function testDecimalStringsAreExact(): void {

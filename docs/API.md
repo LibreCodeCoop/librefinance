@@ -140,7 +140,7 @@ a importação manual CSV/OFX é inalterada.
 | `POST .../connections/{connectionId}/pause` | `bank.manage` | `active → paused`; corpo `expectedVersion` (obrigatório) |
 | `POST .../connections/{connectionId}/resume` | `bank.manage` | `paused → active`; corpo `expectedVersion` (obrigatório); revalida o app dono |
 | `GET .../connections/{connectionId}/sync` | `bank.read` | Estado seguro: janela, `leased`, `lastStatus` (`ok`\|`failed`), `lastFailureCode`, `lastAttemptAt`, `lastSuccessAt`, `stagedCount`; nunca titular do lease, payload ou credencial |
-| `POST .../connections/{connectionId}/sync` | `bank.manage` | Executa UMA janela limitada e somente leitura (≤31 dias UTC, ≤100 lançamentos) e grava evidência pendente; sem corpo. Resposta `status` (`completed`\|`up_to_date`), janela, `entries`/`created`/`skipped`, `hasMore`. Falhas: 409 `sync_lease_held`, `sync_lease_stale`, `sync_connection_inactive`, `sync_evidence_conflict`; 422 `sync_window_incomplete`, `sync_result_too_large`, `sync_result_invalid`, `sync_result_out_of_window`, `sync_staging_unverified`, `sync_provider_failed`, `sync_access_rejected`, `sync_binding_mismatch`, `sync_review_required`; 429 `sync_rate_limited`; 503 `sync_provider_unavailable`, `sync_reader_unavailable` (#373). Contrato fechado na fronteira do provedor (`fetch()` e coleta do resultado): só esses códigos (mais os do núcleo) passam; qualquer código desconhecido, malformado, longo demais, texto livre ou erro não `DomainException` do provedor vira `sync_provider_failed`. Falhas do núcleo e do staging (por exemplo `space_not_found`, `import_currency_mismatch`) mantêm código e status anteriores. Nenhuma mensagem, sem mensagem, URL, credencial ou payload persistidos, registrados ou devolvidos. O checkpoint não avança em nenhuma falha, uma janela com falha ou limitada nunca é janela vazia, a lease é liberada e a repetição da mesma janela pode concluir |
+| `POST .../connections/{connectionId}/sync` | `bank.manage` | Executa UMA janela limitada e somente leitura (≤31 dias UTC, ≤1000 lançamentos, gravados em lotes determinísticos de ≤100; o checkpoint só avança após todos os lotes, uma falha parcial mantém a evidência pendente já gravada e a nova tentativa é idempotente) e grava evidência pendente; sem corpo. Resposta `status` (`completed`\|`up_to_date`), janela, `entries`/`created`/`skipped`, `hasMore`. Falhas: 409 `sync_lease_held`, `sync_lease_stale`, `sync_connection_inactive`, `sync_evidence_conflict`; 422 `sync_window_incomplete`, `sync_result_too_large`, `sync_result_invalid`, `sync_result_out_of_window`, `sync_staging_unverified`, `sync_provider_failed`, `sync_access_rejected`, `sync_binding_mismatch`, `sync_review_required`; 429 `sync_rate_limited`; 503 `sync_provider_unavailable`, `sync_reader_unavailable` (#373). Contrato fechado na fronteira do provedor (`fetch()` e coleta do resultado): só esses códigos (mais os do núcleo) passam; qualquer código desconhecido, malformado, longo demais, texto livre ou erro não `DomainException` do provedor vira `sync_provider_failed`. Falhas do núcleo e do staging (por exemplo `space_not_found`, `import_currency_mismatch`) mantêm código e status anteriores. Nenhuma mensagem, sem mensagem, URL, credencial ou payload persistidos, registrados ou devolvidos. O checkpoint não avança em nenhuma falha, uma janela com falha ou limitada nunca é janela vazia, a lease é liberada e a repetição da mesma janela pode concluir |
 | `POST .../connections/{connectionId}/auto-sync` | `bank.manage` | Opt-in (padrão desligado) da sincronização agendada `BankSynchronizationJob` (#372, 900 s, até 10 conexões, com até 3 janelas por conexão (30 janelas por execução), cursor durável); corpo `enabled` e `expectedVersion` (obrigatórios); o status não muda; a conexão traz `autoSync` |
 | `POST .../connections/{connectionId}/revoke` | `bank.manage` | `active\|paused → revoked` (terminal); corpo `expectedVersion` (obrigatório) |
 | PHP `ProviderStatementIngestionService::accept(spaceId, connectionId, batchKey, entries)` | contexto de execução (sem sessão de usuário) | Fronteira interna (sem rota HTTP): lote de 1–100 `BankStatementEntry` vira evidência `pending` com o ator de serviço reservado `librefinance:bank-provider`. Exige conexão ativa, workspace não arquivado (`space_not_found`, como na importação manual), política `imports.enabled` e moeda igual à da conta. Submissões concorrentes do mesmo lote resultam em uma criação e um `replayed=true`. Replay (mesma chave e payload) devolve o resultado original; conflito rejeita o lote inteiro; não cria lançamentos, conciliação nem pagamentos |
@@ -742,8 +742,9 @@ decimais exatos na escala da moeda e `records` com tipo e id) e `drilldown`
 (tipo, id e a capacidade exigida). Somente `checked` sem achado significa
 ausência de achado: evidência truncada (`scope_too_large`), com estouro
 (`money_overflow`), sem escala de moeda conhecida
-(`unknown_currency_precision`) ou de tipos que o chamador não pode ler
-(`permission_restricted`) torna a verificação `unverified`, nunca limpa.
+(`unknown_currency_precision`), vínculo de obrigação com fatura ausente
+das faturas carregadas (`dangling_invoice_link`) ou de tipos que o chamador
+não pode ler (`permission_restricted`) torna a verificação `unverified`, nunca limpa.
 
 Verificações com fonte autoritativa: `categories` (categoria pai ausente ou
 em ciclo, conta ausente, lançamento com categoria ausente ou inativa),
@@ -1156,6 +1157,25 @@ POST /transactions/{transactionId}/match, que revalida conta, valor,
 estado, autorização e reivindicação em transação. A revisão manual permanece
 disponível e a ausência de sugestões não autoriza criar um novo lançamento.
 
+### Desfazer uma conciliação incorreta
+
+POST /spaces/{spaceId}/transactions/{transactionId}/release-match com
+`{"reason":"...","expectedJournalId":N}` libera somente a reivindicação (`lf_journal_claims`) do
+movimento bancário escolhido e devolve o item do extrato a `pending`, sem
+alterar lançamentos, partidas ou saldos. Exige bank.reconcile e ledger.post
+(403 sem elas) e um motivo obrigatório de até 500 caracteres
+(invalid_release_reason, 422). `expectedJournalId` é o lançamento que o
+operador confirmou como conciliação atual; sem ele a resposta é 422
+(expected_journal_required). Respostas 409: not_matched (item pendente, já
+liberado ou conciliado hoje com outro lançamento que não o confirmado, por
+exemplo após liberar e reconciliar de novo; uma repetição ou liberação concorrente não grava um segundo registro
+de auditoria), fiscal_period_closed (período do lançamento fechado) e
+journal_claim_owner_mismatch (a reivindicação pertence a outro módulo ou
+referência). A resposta 200 é `{id, status:"pending", releasedJournalId,
+claimId}`. Depois da liberação, o fluxo normal de candidatos e de
+`/match` pode conciliar o item com o lançamento correto. O histórico fica em
+`lfb_match_releases`, somente de acréscimo.
+
 ### Confirmação em lote de pares revisados
 
 POST /spaces/{spaceId}/reconciliation-matches/batch com
@@ -1225,6 +1245,21 @@ operador reivindica primeiro, e a repetição de outro operador).
 | `GET .../recurrence-templates/{templateId}/occurrences?afterId=` | `obligations.read` | Ocorrências (50 por página) com índice, versão, datas, estado, `obligationId` quando criada e `blockedReason` quando bloqueada |
 
 Identidade da ocorrência: chave única `(template, versão, índice)` e também `(template, versão, data de emissão)`; a obrigação gerada recebe a referência determinística `LF-REC-{modelo}-V{versão}-{índice}`. O job (`GenerateRecurringObligationsJob`, `TimedJob` de 15 minutos, sem execução paralela, registrado pela migração `Version003000Date20261208123132` na instalação e na atualização) processa lotes de até 50 ocorrências com data de emissão menor ou igual a hoje, mais antigas primeiro, em no máximo 10 lotes por execução; execuções perdidas são compensadas na seguinte. A reivindicação condicional da linha (`status = pending`) torna idempotentes repetições, tentativas e trabalhadores concorrentes. Cada ocorrência atua como o último usuário que aprovou, alterou ou retomou o modelo e revalida moeda, existência da origem, período do modelo, escopo e a capacidade atual (via `ObligationService::create`). Se o usuário perdeu o acesso ou algo deixou de ser elegível, a ocorrência fica `blocked` com o motivo (`space_not_found`, `permission_denied`, `obligation_currency_mismatch`, `reference_conflict`, `actor_unavailable`…) e nenhuma obrigação é criada; `resume` por um usuário autorizado tenta de novo.
+
+#### Faturas e compras recorrentes (#418)
+
+Modelos aprovados geram **somente rascunhos** de fatura (`invoice`) ou compra (`bill`); nada é emitido, lançado, alocado ou pago. Todas as rotas ficam em `/api/spaces/{spaceId}/invoice-recurring-templates` e exigem o módulo de faturamento.
+
+| Rota | Capacidade | Contrato |
+|---|---|---|
+| `GET .../invoice-recurring-templates?afterId=` | `invoice.read` | Modelos (50 por página) com linhas, agenda, estado (`active`, `paused`, `stopped`), aprovador, hora de aprovação e ocorrências |
+| `POST .../invoice-recurring-templates/preview` | `invoice.read` | Prévia somente leitura: datas de emissão e vencimento e valores exatos (base, imposto, retenção, total) de cada ocorrência, calculados na data da ocorrência pelo mesmo cálculo de impostos do rascunho. Não grava nada |
+| `POST .../invoice-recurring-templates` | `invoice.manage` | Aprova exatamente a prévia revisada (`approvedIssueOn`, `approvedTotalsMinor`); divergência retorna 409 `preview_changed`. `requestKey` (8 a 64 caracteres) torna a repetição idempotente e devolve o modelo já gravado |
+| `POST .../invoice-recurring-templates/{templateId}/pause`, `/resume`, `/stop` | `invoice.manage` | Pausar, retomar e interromper; repetir é seguro e um modelo interrompido retorna 409 `recurrence_stopped`. Retomar torna quem retoma o novo aprovador e devolve ocorrências `blocked` para `pending`; interromper cancela as ocorrências abertas e mantém os rascunhos já gerados |
+
+Parâmetros da agenda: `startOn` (primeira emissão), `count` (1 a 24), `stepMonths` (1 a 12), `endOfMonth` (`clamp` usa o último dia de meses mais curtos sem deriva, inclusive 29 de fevereiro em anos bissextos; `reject` recusa a agenda com `recurrence_day_unavailable`), `dueDays` (0 a 365) e `numberPrefix`. As datas vêm de `RecurrenceSchedule::dates`, o mesmo contrato das obrigações recorrentes.
+
+Identidade da ocorrência: chave única `(template_id, occurrence_index)` em `lfi_rec_occurrences` e identidade de origem `librefinance.recurrence` / `template-{id}` / `invoice|bill` / `occurrence-{índice}` registrada por `OriginIdentityService`; o rascunho recebe o número determinístico `{prefixo}-{modelo}-{índice}`. O job `GenerateRecurringCommercialDocumentsJob` (`TimedJob` de 15 minutos, sem execução paralela, registrado pela migração `Version004300Date20261213043705` e na aprovação) processa até 50 ocorrências vencidas por lote, no máximo 10 lotes por execução. Cada ocorrência é reivindicada de forma condicional (`pending` → `claimed`; uma reivindicação abandonada há mais de 10 minutos é retomada), de modo que repetições e trabalhadores concorrentes não duplicam rascunhos. Atua como o aprovador atual e revalida capacidade `invoice.manage`, moeda, parte ativa e impostos aplicáveis (o total recalculado deve ser igual ao aprovado). Se algo falhar, a ocorrência fica `blocked` com código estável (`permission_denied`, `space_not_found`, `approver_unavailable`, `currency_mismatch`, `amount_changed`, `invoice_number_conflict`, `contact_not_found`, `tax_rule_not_found`…) e nenhum rascunho é criado. Um conflito de número com documento alheio bloqueia; só um rascunho idêntico sem nenhuma identidade (resto de uma tentativa interrompida) é adotado em vez de duplicado.
 
 `GET /spaces/{spaceId}/invoices` aceita `issueFrom` e `issueThrough` como limites inclusivos opcionais em datas ISO gregorianas (`YYYY-MM-DD`). O filtro restringe a data de emissão (`issue_on`) antes da paginação e é combinado com kind, status e cursor. Datas inválidas ou intervalo invertido retornam o erro `invalid_invoice_period` (422).
 

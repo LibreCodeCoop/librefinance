@@ -1512,4 +1512,239 @@ $t->checkModule('imported sales invoices replay without duplicates', $a, 'libref
     $isBase . '/import', $isApply, 200, static fn(array $v): bool => $v['created'] === 0 && $v['replayed'] === 2);
 $t->check('replay left exactly two imported invoices', $a, 'GET', $isBase . '/invoices?kind=invoice', null, 200,
     static fn(array $v): bool => count($v['invoices']) === 2);
+
+// Approved recurring invoice and bill templates (#418): drafts only, exact dates and amounts,
+// idempotent retries, claims, revoked approvers, number conflicts and unchanged balances.
+$rcSpace = $t->check('create recurring documents workspace', $a, 'POST', '/spaces',
+    ['name' => 'Synthetic recurring documents', 'kind' => 'organization', 'currency' => 'BRL'], 201);
+$rcId = (int)$rcSpace['id'];
+$rcBase = '/spaces/' . $rcId;
+$rcContact = $t->check('create recurring client', $a, 'POST', $rcBase . '/contacts',
+    ['name' => 'Synthetic recurring client', 'kind' => 'both'], 201);
+$rcTemplates = $rcBase . '/invoice-recurring-templates';
+$rcDbConn = \OC::$server->get(\OCP\IDBConnection::class);
+$rcInt = \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT;
+$rcService = \OC::$server->get(\OCA\LibreFinance\Domain\Invoicing\RecurringInvoiceTemplateService::class);
+$rcLines = [['description' => 'Synthetic retainer', 'quantity' => 1, 'unitPriceMinor' => 1000, 'taxRuleId' => null]];
+$rcSpec = static fn(array $o = []): array => $o + ['kind' => 'invoice', 'contactId' => (int)$rcContact['id'],
+    'country' => 'BR', 'lines' => $rcLines, 'startOn' => '2027-01-31', 'count' => 3, 'stepMonths' => 1,
+    'endOfMonth' => 'clamp', 'dueDays' => 10, 'numberPrefix' => 'REC'];
+$rcBody = static fn(array $spec, array $preview, string $key): array => $spec + ['requestKey' => $key,
+    'approvedIssueOn' => array_column($preview['occurrences'], 'issueOn'),
+    'approvedTotalsMinor' => array_column($preview['occurrences'], 'totalMinor')];
+$rcDocuments = static fn(string $prefix): array => array_values(array_filter(
+    $t->checkModule('list recurring documents', $a, $app, 'GET', $rcBase . '/invoices', null, 200)['invoices'],
+    static fn(array $i): bool => str_starts_with((string)$i['number'], $prefix)));
+$rcRows = static function (int $templateId) use ($rcDbConn, $rcInt): array {
+    $q = $rcDbConn->getQueryBuilder();
+    $q->select('*')->from('lfi_rec_occurrences')
+        ->where($q->expr()->eq('template_id', $q->createNamedParameter($templateId, $rcInt)))
+        ->orderBy('occurrence_index', 'ASC');
+    return $q->executeQuery()->fetchAllAssociative();
+};
+$rcUpdateRow = static function (int $templateId, int $index, array $set) use ($rcDbConn, $rcInt): void {
+    $q = $rcDbConn->getQueryBuilder();
+    $q->update('lfi_rec_occurrences');
+    foreach ($set as $column => $value) { $q->set($column, $q->createNamedParameter($value, is_int($value) ? $rcInt : \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_STR)); }
+    $q->where($q->expr()->eq('template_id', $q->createNamedParameter($templateId, $rcInt)))
+        ->andWhere($q->expr()->eq('occurrence_index', $q->createNamedParameter($index, $rcInt)))
+        ->executeStatement();
+};
+$rcStatuses = static fn(array $rows): array => array_column($rows, 'status');
+$rcJournals = static fn(): array => $t->check('recurring workspace journals', $a, 'GET', $rcBase . '/journals', null, 200)['journals'];
+$rcObligations = static fn(): array => $t->checkModule('recurring workspace obligations', $a, 'librefinance_obligations',
+    'GET', $rcBase . '/obligations', null, 200)['obligations'];
+
+// Preview: month-end clamp, exact amounts, no write, no access for outsiders.
+$rcPreview = $t->checkModule('preview month-end dates and exact amounts', $a, $app, 'POST', $rcTemplates . '/preview',
+    $rcSpec(), 200, static fn(array $v): bool => array_column($v['occurrences'], 'issueOn') === ['2027-01-31', '2027-02-28', '2027-03-31']
+        && array_column($v['occurrences'], 'dueOn') === ['2027-02-10', '2027-03-10', '2027-04-10']
+        && array_column($v['occurrences'], 'totalMinor') === [1000, 1000, 1000] && $v['totalMinor'] === 3000);
+$t->checkModule('preview wrote no template', $a, $app, 'GET', $rcTemplates, null, 200,
+    static fn(array $v): bool => $v['templates'] === []);
+$t->checkModule('leap-year preview clamps to the 29th and recovers the 31st', $a, $app, 'POST', $rcTemplates . '/preview',
+    $rcSpec(['startOn' => '2028-01-31']), 200, static fn(array $v): bool =>
+        array_column($v['occurrences'], 'issueOn') === ['2028-01-31', '2028-02-29', '2028-03-31']);
+$t->checkModule('reject mode refuses a missing month-end day', $a, $app, 'POST', $rcTemplates . '/preview',
+    $rcSpec(['endOfMonth' => 'reject']), 422);
+$t->checkModule('outsider cannot preview', $b, $app, 'POST', $rcTemplates . '/preview', $rcSpec(), 404);
+
+// Approval: only the reviewed preview, idempotent retry, drafts-only generation.
+$rcBefore = ['journals' => $rcJournals(), 'obligations' => $rcObligations()];
+$t->checkModule('a stale preview is refused', $a, $app, 'POST', $rcTemplates,
+    array_replace($rcBody($rcSpec(), $rcPreview, 'rc-stale-' . $tag), ['approvedTotalsMinor' => [1, 1, 1]]), 409,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'preview_changed');
+$rcTemplate = $t->checkModule('approve exactly the reviewed preview', $a, $app, 'POST', $rcTemplates,
+    $rcBody($rcSpec(), $rcPreview, 'rc-main-' . $tag), 201, static fn(array $v): bool => $v['status'] === 'active'
+        && $v['approvedBy'] === $a && $v['approvedAt'] > 0 && $rcStatuses($v['occurrences']) === ['pending', 'pending', 'pending']);
+$rcTid = (int)$rcTemplate['id'];
+$t->checkModule('a retried approval returns the stored template', $a, $app, 'POST', $rcTemplates,
+    $rcBody($rcSpec(), $rcPreview, 'rc-main-' . $tag), 201, static fn(array $v): bool => (int)$v['id'] === $rcTid);
+$t->checkModule('the retry created no second template', $a, $app, 'GET', $rcTemplates, null, 200,
+    static fn(array $v): bool => count($v['templates']) === 1);
+$t->checkModule('outsider cannot approve', $b, $app, 'POST', $rcTemplates,
+    $rcBody($rcSpec(), $rcPreview, 'rc-outsider-' . $tag), 404);
+$t->record('approval alone generates no draft', $rcDocuments('REC-') === [], 'local assertion', []);
+
+// Generation: only the due date, never twice, never more than a draft.
+$rcRun = $rcService->generateDue('2027-01-31', 50);
+$rcDrafts = $rcDocuments('REC-' . $rcTid . '-');
+$t->record('the first due date creates exactly one draft', $rcRun['created'] === 1 && count($rcDrafts) === 1
+    && $rcDrafts[0]['status'] === 'draft' && (int)$rcDrafts[0]['total_minor'] === 1000
+    && $rcDrafts[0]['number'] === 'REC-' . $rcTid . '-1' && $rcDrafts[0]['issue_on'] === '2027-01-31', 'local assertion', $rcRun);
+$rcRetry = $rcService->generateDue('2027-01-31', 50);
+$t->record('a retried run creates nothing', $rcRetry['processed'] === 0 && count($rcDocuments('REC-' . $rcTid . '-')) === 1,
+    'local assertion', $rcRetry);
+$t->checkModule('occurrence identity is recorded through the origin identity key', $a, $app, 'GET', $rcBase
+    . '/invoice-origin-identities?' . http_build_query(['sourceNamespace' => 'librefinance.recurrence',
+        'sourceCompany' => 'template-' . $rcTid, 'resource' => 'invoice', 'sourceRecordId' => 'occurrence-1']), null, 200,
+    static fn(array $v): bool => (int)($v['invoiceId'] ?? 0) === (int)$rcDrafts[0]['id']);
+
+// Concurrent workers: a fresh claim by another worker is respected; a stale claim is recovered once.
+$rcUpdateRow($rcTid, 2, ['status' => 'claimed', 'updated_at' => time()]);
+$rcBusy = $rcService->generateDue('2027-02-28', 50);
+$t->record('an occurrence claimed by another worker is not generated twice', $rcBusy['created'] === 0
+    && count($rcDocuments('REC-' . $rcTid . '-')) === 1, 'local assertion', $rcBusy);
+$rcUpdateRow($rcTid, 2, ['updated_at' => time() - 7200]);
+$rcRecovered = $rcService->generateDue('2027-02-28', 50);
+$rcAgain = $rcService->generateDue('2027-02-28', 50);
+$t->record('a stale claim is recovered exactly once', $rcRecovered['created'] === 1 && $rcAgain['created'] === 0
+    && count($rcDocuments('REC-' . $rcTid . '-')) === 2, 'local assertion', ['run' => $rcRecovered, 'again' => $rcAgain]);
+$rcDuplicate = 'inserted';
+try {
+    $q = $rcDbConn->getQueryBuilder();
+    $q->insert('lfi_rec_occurrences')->values(['space_id' => $q->createNamedParameter($rcId, $rcInt),
+        'template_id' => $q->createNamedParameter($rcTid, $rcInt), 'occurrence_index' => $q->createNamedParameter(1, $rcInt),
+        'issue_on' => $q->createNamedParameter('2027-01-31'), 'due_on' => $q->createNamedParameter('2027-02-10'),
+        'expected_total_minor' => $q->createNamedParameter(1000, $rcInt), 'status' => $q->createNamedParameter('pending'),
+        'attempts' => $q->createNamedParameter(0, $rcInt), 'created_at' => $q->createNamedParameter(time(), $rcInt),
+        'updated_at' => $q->createNamedParameter(time(), $rcInt)])->executeStatement();
+} catch (\OCP\DB\Exception $e) {
+    $rcDuplicate = $e->getReason() === \OCP\DB\Exception::REASON_UNIQUE_CONSTRAINT_VIOLATION ? 'unique' : 'other';
+}
+$t->record('the unique (template, occurrence) key rejects a duplicate identity', $rcDuplicate === 'unique', $rcDuplicate, []);
+
+// Number conflict: a foreign document with the number blocks the occurrence without a duplicate draft.
+$t->checkModule('a foreign draft takes the next recurring number', $a, $app, 'POST', $rcBase . '/invoices', [
+    'number' => 'REC-' . $rcTid . '-3', 'kind' => 'invoice', 'contactId' => (int)$rcContact['id'],
+    'issueOn' => '2027-03-30', 'dueOn' => '2027-04-30', 'country' => 'BR', 'lines' => $rcLines], 201);
+$rcConflict = $rcService->generateDue('2027-03-31', 50);
+$rcConflictRows = $rcRows($rcTid);
+$t->record('a number conflict blocks the occurrence and creates no duplicate', $rcConflict['blocked'] === 1
+    && $rcConflictRows[2]['status'] === 'blocked' && $rcConflictRows[2]['blocked_reason'] === 'invoice_number_conflict'
+    && count($rcDocuments('REC-' . $rcTid . '-3')) === 1, 'local assertion', $rcConflict);
+
+// Crash recovery: an exactly matching unidentified draft is adopted, never duplicated.
+$rcAdoptPreview = $t->checkModule('preview adoption template', $a, $app, 'POST', $rcTemplates . '/preview',
+    $rcSpec(['startOn' => '2027-06-15', 'count' => 1, 'numberPrefix' => 'ADOPT']), 200);
+$rcAdopt = $t->checkModule('approve adoption template', $a, $app, 'POST', $rcTemplates,
+    $rcBody($rcSpec(['startOn' => '2027-06-15', 'count' => 1, 'numberPrefix' => 'ADOPT']), $rcAdoptPreview, 'rc-adopt-' . $tag), 201);
+$rcAdoptId = (int)$rcAdopt['id'];
+$rcOrphan = $t->checkModule('a draft left by a crashed attempt exists', $a, $app, 'POST', $rcBase . '/invoices', [
+    'number' => 'ADOPT-' . $rcAdoptId . '-1', 'kind' => 'invoice', 'contactId' => (int)$rcContact['id'],
+    'issueOn' => '2027-06-15', 'dueOn' => '2027-06-25', 'country' => 'BR', 'lines' => $rcLines], 201);
+$rcAdopted = $rcService->generateDue('2027-06-15', 50);
+$rcAdoptRows = $rcRows($rcAdoptId);
+$t->record('the matching draft is adopted instead of duplicated', $rcAdopted['created'] === 1
+    && (int)$rcAdoptRows[0]['invoice_id'] === (int)$rcOrphan['id']
+    && count($rcDocuments('ADOPT-' . $rcAdoptId . '-')) === 1, 'local assertion', $rcAdopted);
+
+// Pause, resume and stop; leap-year schedule; bills.
+$rcLifePreview = $t->checkModule('preview a leap-year purchase schedule', $a, $app, 'POST', $rcTemplates . '/preview',
+    $rcSpec(['kind' => 'bill', 'startOn' => '2028-01-31', 'numberPrefix' => 'LIFE']), 200,
+    static fn(array $v): bool => array_column($v['occurrences'], 'issueOn') === ['2028-01-31', '2028-02-29', '2028-03-31']);
+$rcLife = $t->checkModule('approve the purchase schedule', $a, $app, 'POST', $rcTemplates,
+    $rcBody($rcSpec(['kind' => 'bill', 'startOn' => '2028-01-31', 'numberPrefix' => 'LIFE']), $rcLifePreview, 'rc-life-' . $tag), 201);
+$rcLifeId = (int)$rcLife['id'];
+$t->checkModule('pause the schedule', $a, $app, 'POST', $rcTemplates . '/' . $rcLifeId . '/pause', [], 200,
+    static fn(array $v): bool => $v['status'] === 'paused');
+$rcPaused = $rcService->generateDue('2028-03-31', 50);
+$t->record('a paused schedule generates nothing', $rcPaused['created'] === 0 && $rcDocuments('LIFE-') === [], 'local assertion', $rcPaused);
+$t->checkModule('pausing twice is idempotent', $a, $app, 'POST', $rcTemplates . '/' . $rcLifeId . '/pause', [], 200);
+$t->checkModule('resume the schedule', $a, $app, 'POST', $rcTemplates . '/' . $rcLifeId . '/resume', [], 200,
+    static fn(array $v): bool => $v['status'] === 'active');
+$rcResumed = $rcService->generateDue('2028-01-31', 50);
+$rcLifeDrafts = $rcDocuments('LIFE-' . $rcLifeId . '-');
+$t->record('a resumed schedule generates the purchase draft once', $rcResumed['created'] === 1
+    && count($rcLifeDrafts) === 1 && $rcLifeDrafts[0]['kind'] === 'bill' && $rcLifeDrafts[0]['status'] === 'draft', 'local assertion', $rcResumed);
+$t->checkModule('outsider cannot stop', $b, $app, 'POST', $rcTemplates . '/' . $rcLifeId . '/stop', [], 404);
+$t->checkModule('stop the schedule', $a, $app, 'POST', $rcTemplates . '/' . $rcLifeId . '/stop', [], 200,
+    static fn(array $v): bool => $v['status'] === 'stopped'
+        && $rcStatuses($v['occurrences']) === ['created', 'cancelled', 'cancelled']);
+$rcStopped = $rcService->generateDue('2028-03-31', 50);
+$t->record('a stopped schedule generates nothing and keeps the draft', $rcStopped['created'] === 0
+    && count($rcDocuments('LIFE-' . $rcLifeId . '-')) === 1, 'local assertion', $rcStopped);
+$t->checkModule('stopping twice is idempotent', $a, $app, 'POST', $rcTemplates . '/' . $rcLifeId . '/stop', [], 200);
+$t->checkModule('a stopped schedule cannot resume', $a, $app, 'POST', $rcTemplates . '/' . $rcLifeId . '/resume', [], 409,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'recurrence_stopped');
+$t->checkModule('unknown template is not found', $a, $app, 'POST', $rcTemplates . '/99999999/pause', [], 404);
+
+// Revoked approver: the occurrence is blocked, never created; a resume by an authorized user retries it.
+$t->check('grant B manager on the recurring workspace', $a, 'POST', $rcBase . '/members', ['uid' => $b, 'role' => 'manager'], 200);
+$rcRevokedSpec = $rcSpec(['startOn' => '2029-05-10', 'count' => 1, 'numberPrefix' => 'REVOKED']);
+$rcRevokedPreview = $t->checkModule('manager B previews', $b, $app, 'POST', $rcTemplates . '/preview', $rcRevokedSpec, 200);
+$rcRevoked = $t->checkModule('manager B approves', $b, $app, 'POST', $rcTemplates,
+    $rcBody($rcRevokedSpec, $rcRevokedPreview, 'rc-revoked-' . $tag), 201, static fn(array $v): bool => $v['approvedBy'] === $b);
+$rcRevokedId = (int)$rcRevoked['id'];
+$t->check('revoke manager B', $a, 'DELETE', $rcBase . '/members/' . $b, null, 200);
+$rcDenied = $rcService->generateDue('2029-05-10', 50);
+$rcDeniedRows = $rcRows($rcRevokedId);
+$t->record('a revoked approver blocks the occurrence without creating a draft', $rcDenied['blocked'] === 1
+    && $rcDenied['created'] === 0 && $rcDeniedRows[0]['status'] === 'blocked'
+    && in_array($rcDeniedRows[0]['blocked_reason'], ['space_not_found', 'permission_denied'], true)
+    && $rcDocuments('REVOKED-') === [], 'local assertion', $rcDenied);
+$t->checkModule('an authorized owner resumes and becomes the approver', $a, $app, 'POST',
+    $rcTemplates . '/' . $rcRevokedId . '/pause', [], 200);
+$t->checkModule('resume retries blocked dates', $a, $app, 'POST', $rcTemplates . '/' . $rcRevokedId . '/resume', [], 200,
+    static fn(array $v): bool => $v['approvedBy'] === $a && $rcStatuses($v['occurrences']) === ['pending']);
+$rcRetried = $rcService->generateDue('2029-05-10', 50);
+$t->record('the retry creates the draft once', $rcRetried['created'] === 1 && count($rcDocuments('REVOKED-')) === 1,
+    'local assertion', $rcRetried);
+
+// Resume on an ACTIVE template retries blocked occurrences without a prior pause; with nothing
+// blocked it stays an idempotent no-op.
+$rcDirectSpec = $rcSpec(['startOn' => '2031-03-01', 'count' => 1, 'numberPrefix' => 'DIRECT']);
+$rcDirectPreview = $t->checkModule('preview direct-resume template', $a, $app, 'POST', $rcTemplates . '/preview', $rcDirectSpec, 200);
+$rcDirect = $t->checkModule('approve direct-resume template', $a, $app, 'POST', $rcTemplates,
+    $rcBody($rcDirectSpec, $rcDirectPreview, 'rc-direct-' . $tag), 201);
+$rcDirectId = (int)$rcDirect['id'];
+$t->checkModule('resume with nothing blocked is a no-op', $a, $app, 'POST', $rcTemplates . '/' . $rcDirectId . '/resume', [], 200,
+    static fn(array $v): bool => $v['version'] === 0 && $rcStatuses($v['occurrences']) === ['pending']);
+$q = $rcDbConn->getQueryBuilder();
+$q->update('lf_spaces')->set('currency', $q->createNamedParameter('USD'))
+    ->where($q->expr()->eq('id', $q->createNamedParameter($rcId, $rcInt)))->executeStatement();
+$rcDirectBlocked = $rcService->generateDue('2031-03-01', 50);
+$q = $rcDbConn->getQueryBuilder();
+$q->update('lf_spaces')->set('currency', $q->createNamedParameter('BRL'))
+    ->where($q->expr()->eq('id', $q->createNamedParameter($rcId, $rcInt)))->executeStatement();
+$t->record('the direct-resume occurrence is blocked while the template stays active', $rcDirectBlocked['blocked'] === 1
+    && $rcRows($rcDirectId)[0]['status'] === 'blocked' && $rcDocuments('DIRECT-') === [], 'local assertion', $rcDirectBlocked);
+$t->checkModule('resume on the active template returns blocked dates to pending', $a, $app, 'POST',
+    $rcTemplates . '/' . $rcDirectId . '/resume', [], 200, static fn(array $v): bool => $v['status'] === 'active'
+        && $v['approvedBy'] === $a && $rcStatuses($v['occurrences']) === ['pending']);
+$rcDirectRun = $rcService->generateDue('2031-03-01', 50);
+$t->record('the retry after a direct resume creates the draft once', $rcDirectRun['created'] === 1
+    && count($rcDocuments('DIRECT-')) === 1, 'local assertion', $rcDirectRun);
+
+// A currency change after approval blocks instead of creating a wrong draft.
+$rcCurrencySpec = $rcSpec(['startOn' => '2030-02-01', 'count' => 1, 'numberPrefix' => 'CUR']);
+$rcCurrencyPreview = $t->checkModule('preview currency template', $a, $app, 'POST', $rcTemplates . '/preview', $rcCurrencySpec, 200);
+$rcCurrency = $t->checkModule('approve currency template', $a, $app, 'POST', $rcTemplates,
+    $rcBody($rcCurrencySpec, $rcCurrencyPreview, 'rc-cur-' . $tag), 201);
+$q = $rcDbConn->getQueryBuilder();
+$q->update('lf_spaces')->set('currency', $q->createNamedParameter('USD'))
+    ->where($q->expr()->eq('id', $q->createNamedParameter($rcId, $rcInt)))->executeStatement();
+$rcCurrencyRun = $rcService->generateDue('2030-02-01', 50);
+$rcCurrencyRows = $rcRows((int)$rcCurrency['id']);
+$q = $rcDbConn->getQueryBuilder();
+$q->update('lf_spaces')->set('currency', $q->createNamedParameter('BRL'))
+    ->where($q->expr()->eq('id', $q->createNamedParameter($rcId, $rcInt)))->executeStatement();
+$t->record('a changed currency blocks the occurrence', $rcCurrencyRun['blocked'] === 1
+    && $rcCurrencyRows[0]['blocked_reason'] === 'currency_mismatch' && $rcDocuments('CUR-') === [], 'local assertion', $rcCurrencyRun);
+
+// Financial balances are untouched: drafts only, no journal, obligation, allocation or payment.
+$t->record('generation posted no journal and created no obligation', $rcJournals() === $rcBefore['journals']
+    && $rcObligations() === $rcBefore['obligations'], 'local assertion', []);
+$t->record('every generated document is an unpaid draft', array_reduce($rcDocuments(''), static fn(bool $ok, array $i): bool =>
+    $ok && $i['status'] === 'draft' && (int)$i['paid_minor'] === 0, true), 'local assertion', []);
 $t->finish();

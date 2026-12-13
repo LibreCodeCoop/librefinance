@@ -11,6 +11,13 @@ controllers e os tipos compartilhados em lib/ResponseDefinitions.php
 são a fonte da especificação. Não editar os JSONs produzidos nem manter
 um gerador alternativo ou uma tabela paralela de contratos.
 
+A liberação de uma conciliação bancária incorreta (#419) é a operação tipada
+`BankingController::releaseMatch` (`POST /api/spaces/{spaceId}/transactions/{transactionId}/release-match`,
+parâmetros `reason` e `expectedJournalId`, ambos obrigatórios), com o tipo `LibreFinanceBankMatchRelease` em
+`lib/ResponseDefinitions.php` e os erros 401, 403, 404, 409 e 422 declarados no
+PHPDoc. Os três arquivos oficiais são regenerados apenas pelo
+nextcloud/openapi-extractor; `tests/openapi/native-pilot.mjs` valida o contrato.
+
 As rotas do relatório de capital e reserva dos associados (#403) são operações tipadas de
 `ReportController`: `memberEquity`, `memberEquityPostings`, `memberEquityExport` e `memberEquityAttribute`
 (`/api/spaces/{spaceId}/member-equity`, `/postings`, `/export` e `/attributions`), com os tipos
@@ -19,6 +26,14 @@ As rotas do relatório de capital e reserva dos associados (#403) são operaçõ
 `amountMinor` indisponíveis são nulos. Os arquivos oficiais são regenerados
 apenas pelo nextcloud/openapi-extractor; `tests/openapi/native-pilot.mjs` valida
 o contrato e a verificação negativa de especificação desatualizada.
+
+As rotas de faturas e compras recorrentes (#418) são operações tipadas de
+`InvoiceController`: `recurringIndex`, `recurringPreview`, `recurringApprove`,
+`recurringPause`, `recurringResume` e `recurringStop`, com os tipos
+`LibreFinanceRecurringInvoice*` em `lib/ResponseDefinitions.php`. A aprovação declara
+`requestKey`, `approvedIssueOn` e `approvedTotalsMinor` obrigatórios; as respostas não
+têm membros de emissão, lançamento ou pagamento. Os artefatos OpenAPI são gerados
+apenas pelo nextcloud/openapi-extractor a partir dos metadados do controlador.
 
 As rotas de ciclo de vida da recorrência (#176) são operações tipadas de
 `ObligationController`: `recurrenceTemplates`, `approveRecurrence`,

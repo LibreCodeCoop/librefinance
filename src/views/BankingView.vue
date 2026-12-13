@@ -25,6 +25,7 @@ import LfSelect from '../components/LfSelect.vue'
 import StatementImportPreview from '../components/StatementImportPreview.vue'
 import { useStatementImportPreview } from '../composables/useStatementImportPreview.js'
 import ReconciliationSuggestions from '../components/ReconciliationSuggestions.vue'
+import BankMatchReleaseDialog from '../components/BankMatchReleaseDialog.vue'
 import LfDateField from '../components/LfDateField.vue'
 import { bankSyncFailureMessage, setBankConnectionAutoSync, bankSyncStatus, changeBankConnection, createBankConnection, downloadDerivedOfx, financeApi, financeError,
   listBankConnections, loadStatementBalance, runBankSync } from '../services/api.js'
@@ -265,6 +266,22 @@ function closeReconciliation() {
   journalId.value = 0
   reconciliationError.value = ''
 }
+// Undo an incorrect match: the dialog requires a reason; ledger entries stay unchanged.
+const releaseRow = ref(null)
+function openRelease(row) {
+  releaseRow.value = row
+}
+function closeRelease() {
+  releaseRow.value = null
+}
+async function matchReleased() {
+  closeRelease()
+  invalidateReview()
+  error.value = ''
+  success.value = t('librefinance', 'Reconciliation released. The movement is pending again.')
+  await load()
+}
+watch(activeId, closeRelease, { flush: 'sync' })
 
 async function loadFormatPolicy() {
   const token = ++formatPolicySequence
@@ -997,7 +1014,9 @@ onBeforeUnmount(() => { ++generation; ++formatPolicySequence })
               @click="chooseReconciliation(row)">
               <template #icon><NcIconSvgWrapper :path="mdiLinkVariant" :size="20" /></template>
               {{ t('librefinance', 'Reconcile') }}
-            </NcButton></td>
+            </NcButton>
+            <ReconciliationSuggestions v-else-if="row.status==='matched'" matched
+              :transaction-id="Number(row.id)" :disabled="busy" @release="openRelease(row)" /></td>
           </tr></tbody>
         </table>
       </div>
@@ -1170,6 +1189,10 @@ onBeforeUnmount(() => { ++generation; ++formatPolicySequence })
         </div>
       </form>
     </NcDialog>
+    <BankMatchReleaseDialog :open="Boolean(releaseRow)" :space-id="Number(activeId)"
+      :transaction-id="Number(releaseRow?.id ?? 0)"
+      :expected-journal-id="Number(releaseRow?.matched_journal_id ?? 0)" :description="releaseRow?.description ?? ''"
+      @close="closeRelease" @released="matchReleased" />
     <div v-if="batch.length && !batchOpen" class="lf-batch-pending" data-test="batch-pending">
       <NcButton variant="secondary" type="button" @click="batchOpen = true">
         {{ t('librefinance', 'Review batch ({count})', { count: batch.length }) }}

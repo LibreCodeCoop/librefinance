@@ -228,6 +228,28 @@ if (getenv('LF_UPGRADE_PHASE') === 'after') {
         $count = $qb->selectAlias($qb->func()->count('*'), 'count')->from($table)->executeQuery()->fetchOne();
         if ((int)$count !== 0) throw new RuntimeException('Upgrade invented recurrence data in ' . $table);
     }
+    // Approved recurring invoice/bill templates (#418) are additive: both tables exist, are empty
+    // (no schedule or draft is inferred from historical invoices), the occurrence identity is unique
+    // per template, and historical invoices keep their counts and statuses.
+    foreach (['lfi_rec_templates', 'lfi_rec_occurrences'] as $table) {
+        $qb = $db->getQueryBuilder();
+        $count = $qb->selectAlias($qb->func()->count('*'), 'count')->from($table)->executeQuery()->fetchOne();
+        if ((int)$count !== 0) throw new RuntimeException('Upgrade invented recurring commercial data in ' . $table);
+    }
+    $recPrefix = (string)\OC::$server->get(\OCP\IConfig::class)->getSystemValueString('dbtableprefix', 'oc_');
+    $recSchema = $db->createSchema();
+    $recUnique = [];
+    foreach ($recSchema->getTable($recPrefix . 'lfi_rec_occurrences')->getIndexes() as $index) {
+        if ($index->isUnique() && !$index->isPrimary()) $recUnique[] = $index->getColumns();
+    }
+    if (!in_array(['template_id', 'occurrence_index'], $recUnique, true)) {
+        throw new RuntimeException('Missing recurring occurrence identity unique key');
+    }
+    $qb = $db->getQueryBuilder();
+    $qb->select('id')->from('lfi_invoices')->where($qb->expr()->like('number', $qb->createNamedParameter('REC-%')));
+    if ($qb->setMaxResults(1)->executeQuery()->fetchOne() !== false) {
+        throw new RuntimeException('Upgrade generated a recurring draft');
+    }
     // Bank connections (#332) are additive: both tables exist and the upgrade never infers a
     // provider binding, credential reference or lifecycle event from historical bank rows.
     foreach (['lfb_connections', 'lfb_connection_events'] as $table) {
@@ -356,6 +378,29 @@ if (getenv('LF_UPGRADE_PHASE') === 'after') {
         ->innerJoin('m', 'lf_postings', 'p', 'p.id = m.posting_id');
     if ($qb->setMaxResults(1)->executeQuery()->fetchOne() !== false) {
         throw new RuntimeException('Upgrade attributed a historical posting to a member');
+    }
+    // Bank match release audit (#419) is additive and append-only: the table exists, is empty
+    // (no historical match is released or invented) and keeps one release per claim.
+    $qb = $db->getQueryBuilder();
+    $count = $qb->selectAlias($qb->func()->count('*'), 'count')->from('lfb_match_releases')->executeQuery()->fetchOne();
+    if ((int)$count !== 0) throw new RuntimeException('Upgrade invented bank match releases');
+    $releaseTable = (string)\OC::$server->get(\OCP\IConfig::class)->getSystemValueString('dbtableprefix', 'oc_')
+        . 'lfb_match_releases';
+    $releaseSchema = $db->createSchema();
+    if (!$releaseSchema->hasTable($releaseTable)) throw new RuntimeException('Missing bank match release table');
+    $releaseUnique = [];
+    foreach ($releaseSchema->getTable($releaseTable)->getIndexes() as $index) {
+        if ($index->isUnique() && !$index->isPrimary()) $releaseUnique[] = $index->getColumns();
+    }
+    if (!in_array(['space_id', 'claim_id'], $releaseUnique, true)) {
+        throw new RuntimeException('Missing bank match release unique claim key');
+    }
+    foreach (['space_id', 'transaction_id', 'claim_id', 'journal_id', 'module_id', 'reference', 'reason',
+        'actor_uid', 'outcome', 'released_at'] as $column) {
+        if (!$releaseSchema->getTable($releaseTable)->hasColumn($column)
+            || !$releaseSchema->getTable($releaseTable)->getColumn($column)->getNotnull()) {
+            throw new RuntimeException('Bank match release column missing or nullable: ' . $column);
+        }
     }
     // Posting dimension allocations (#168) are additive: the table exists, no historical posting
     // (categorized or unallocated) is allocated by the upgrade, and its keys and indexes exist.

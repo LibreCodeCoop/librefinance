@@ -103,6 +103,12 @@ $capSpace = $t->check('create workspace for the member without reports.read', $a
     ['name' => 'Synthetic no-capability audit ' . $tag, 'kind' => 'organization', 'currency' => 'BRL'], 201);
 $capBase = '/spaces/' . $capSpace['id'];
 $t->check('add a member to the no-capability workspace', $a, 'POST', $capBase . '/members', ['uid' => $b, 'role' => 'viewer'], 200);
+// Two distinct empty BRL workspaces: the snapshot binds to the workspace, not only to the ledger state.
+$t->checkModule('a second empty BRL workspace has its own fingerprint', $a, $app, 'GET',
+    $capBase . '/audit-inconsistencies', null, 200,
+    static fn(array $v): bool => $v['ledger']['postedPostings'] === '0' && $v['fingerprint'] !== $empty['fingerprint']);
+$t->checkModule('an empty snapshot of another empty workspace is stale (409)', $a, $app, 'GET',
+    $capBase . '/audit-inconsistencies?snapshot=' . $empty['fingerprint'], null, 409);
 $t->checkModule('member with reports.read can read the audit', $b, $app, 'GET',
     $capBase . '/audit-inconsistencies', null, 200);
 $t->check('disable reports for the no-capability workspace', $a, 'PUT', $capBase . '/modules/' . $app, ['enabled' => false], 200);

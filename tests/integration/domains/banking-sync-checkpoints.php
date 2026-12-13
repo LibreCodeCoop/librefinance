@@ -71,7 +71,23 @@ $conns = new BankConnectionService(\OC::$server->get(\OCA\LibreFinance\PublicAPI
     \OC::$server->get(\OCP\BackgroundJob\IJobList::class), \OC::$server->get(\OCP\IGroupManager::class));
 $clock = new class extends \OC\AppFramework\Utility\TimeFactory {
     public int $offset = 0;
-    public function getTime(): int { return parent::getTime() + $this->offset; }
+    /** Call-count hook: a no-op unless set. Runs after the time is computed, so the current caller sees it. */
+    public ?\Closure $onCall = null;
+    public int $calls = 0;
+    private bool $inHook = false;
+    public function getTime(): int {
+        $time = parent::getTime() + $this->offset;
+        ++$this->calls;
+        if ($this->onCall !== null && !$this->inHook) {
+            $this->inHook = true;
+            try {
+                ($this->onCall)($this->calls);
+            } finally {
+                $this->inHook = false;
+            }
+        }
+        return $time;
+    }
 };
 $svc = new BankSyncCheckpointService($db, $conns, $clock);
 $expect = static function (string $name, callable $operation, string $code) use ($t): void {
@@ -338,7 +354,7 @@ $feed = static function () use ($entry, $w2e, $day): iterable {
 };
 $expectUnchanged('an incomplete provider result is rejected', 'sync_window_incomplete');
 $feed = static function () use ($entry, $w2e, $day): iterable {
-    for ($i = 0; $i <= BankSynchronizationService::MAX_ENTRIES; ++$i) {
+    for ($i = 0; $i <= BankSynchronizationService::MAX_WINDOW_ENTRIES; ++$i) {
         yield $entry('big' . $i, $w2e + $day, 100 + $i, 'Over limit');
     }
 };
@@ -347,6 +363,65 @@ $feed = [$entry('far', $w2e + 40 * $day, 100, 'Outside window')];
 $expectUnchanged('an entry outside the window is rejected', 'sync_result_out_of_window');
 $feed = [$entry('s3', $w2e + $day, 999, 'Synthetic incremental')];
 $expectUnchanged('an entry that conflicts with stored evidence is rejected', 'sync_evidence_conflict');
+
+// #417: a window above 100 entries is staged in deterministic batches; the checkpoint advances once.
+$bigEnd = $svc->status($spId, $cid2)['windowEnd'];
+$bigRewind = static function () use ($db, $ids, $cid2, $bigEnd): void {
+    $r = $db->getQueryBuilder();
+    $r->update('lfb_sync_checkpoints')->set('window_end', $r->createNamedParameter($bigEnd, $ids))
+        ->where($r->expr()->eq('connection_id', $r->createNamedParameter($cid2, $ids)))->executeStatement();
+};
+$bigEntries = static function (int $n, string $prefix) use ($entry, $w2e, $day): array {
+    $out = [];
+    for ($i = 0; $i < $n; ++$i) {
+        $out[] = $entry(sprintf('%s%04d', $prefix, $i), $w2e + $day, 100 + $i, 'Batched');
+    }
+    return $out;
+};
+$bigTx = $txCount($spId);
+$feed = $bigEntries(250, 'bg');
+$bigRun = $sync->run($spId, $cid2);
+$t->record('a 250-entry window is staged in three batches and the checkpoint advances once',
+    $bigRun['status'] === 'completed' && $bigRun['entries'] === 250 && $bigRun['created'] === 250
+    && $bigRun['skipped'] === 0 && $txCount($spId) === $bigTx + 250
+    && $svc->status($spId, $cid2)['windowEnd'] !== $bigEnd, 'batched', $bigRun);
+$bigPending = $db->getQueryBuilder();
+$bigPending->select($bigPending->func()->count('*', 'n'))->from('lfb_transactions')
+    ->where($bigPending->expr()->eq('space_id', $bigPending->createNamedParameter($spId, $ids)))
+    ->andWhere($bigPending->expr()->eq('status', $bigPending->createNamedParameter('pending')))
+    ->andWhere($bigPending->expr()->isNotNull('matched_journal_id'));
+$t->record('batched evidence is pending only: nothing is matched or posted',
+    (int)$bigPending->executeQuery()->fetchOne() === 0, 'no posting');
+// Retry with changed boundaries: a late entry that sorts first shifts every batch; identities are stable.
+$bigRewind();
+$feed = array_merge($bigEntries(250, 'bg'), [$entry('bg-late', $w2e + $day, 7, 'Late')]);
+$lateRun = $sync->run($spId, $cid2);
+$t->record('a retry with a late entry and shifted batch boundaries only stages the late entry',
+    $lateRun['entries'] === 251 && $lateRun['created'] === 1 && $lateRun['skipped'] === 250
+    && $txCount($spId) === $bigTx + 251, 'late', $lateRun);
+// Partial failure: the conflicting entry sorts into the last batch; earlier batches stay staged.
+$bigRewind();
+$partial = $bigEntries(100, 'pf');
+$partial[] = $entry('zz-conflict', $w2e + $day, 5, 'Original');
+$feed = $partial;
+$sync->run($spId, $cid2);
+$bigRewind();
+$partialTx = $txCount($spId);
+$partial[100] = $entry('zz-conflict', $w2e + $day, 6, 'Original');
+$feed = $partial;
+$expect('a conflict in a later batch rejects the run', static fn() => $sync->run($spId, $cid2), 'sync_evidence_conflict');
+$partialStatus = $svc->status($spId, $cid2);
+$t->record('a partial failure does not advance the checkpoint and records only the safe code',
+    $partialStatus['windowEnd'] === $bigEnd && $partialStatus['lastStatus'] === 'failed'
+    && $partialStatus['lastFailureCode'] === 'sync_evidence_conflict' && $txCount($spId) === $partialTx, 'partial');
+$partial[100] = $entry('zz-conflict', $w2e + $day, 5, 'Original');
+$feed = $partial;
+$retryRun = $sync->run($spId, $cid2);
+$t->record('the retry after a partial failure replays idempotently and completes',
+    $retryRun['status'] === 'completed' && $retryRun['entries'] === 101 && $retryRun['created'] === 0
+    && $retryRun['skipped'] === 101, 'retry', $retryRun);
+$bigRewind();
+$feed = [];
 $feed = static function (): iterable {
     throw new \RuntimeException('secret provider text must never be stored');
 };
@@ -466,6 +541,149 @@ $feed = [$entA, $entry('ordB', $ordStart, -2223, 'Order B')];
 $expect('altered content of a known entry still conflicts', static fn() => $sync->run($spId, $cid2), 'sync_evidence_conflict');
 $t->record('the conflicting retry kept the checkpoint and evidence',
     $svc->status($spId, $cid2)['windowEnd'] === $ordStart && $txCount($spId) === $ordTx, 'order conflict');
+$rewindTo($limitNow());
+$feed = [];
+
+// A window above the 100-entry batch size is staged in chunks; the checkpoint advances once, after all chunks.
+$multiStart = $limitNow() - $day;
+$rewindTo($multiStart);
+$multi = [];
+for ($i = 0; $i < 250; ++$i) {
+    $multi[] = $entry('multi' . sprintf('%04d', $i), $multiStart, 10 + $i, 'Multi batch');
+}
+$feed = $multi;
+$multiTx = $txCount($spId);
+$multiRun = $sync->run($spId, $cid2);
+$t->record('a 250-entry window is staged in chunks of at most 100 and the checkpoint advances after all of them',
+    $multiRun['status'] === 'completed' && $multiRun['entries'] === 250 && $multiRun['created'] === 250
+    && $txCount($spId) === $multiTx + 250 && $svc->status($spId, $cid2)['windowEnd'] === $limitNow(), 'multi', $multiRun);
+$rewindTo($multiStart);
+$feed = array_merge([$entry('multi0000a', $multiStart, 5, 'Late multi')], array_reverse($multi));
+$multiRetry = $sync->run($spId, $cid2);
+$t->record('a retry with a late entry and shifted batch boundaries keeps identities: only the late entry is created',
+    $multiRetry['status'] === 'completed' && $multiRetry['created'] === 1 && $multiRetry['skipped'] === 250
+    && $txCount($spId) === $multiTx + 251, 'multi retry', $multiRetry);
+// Partial failure: the first chunk is staged, the second hits conflicting evidence; nothing advances.
+$rewindTo($multiStart);
+$partNew = [];
+for ($i = 0; $i < 150; ++$i) {
+    $partNew[] = $entry('a-part' . sprintf('%04d', $i), $multiStart, 5 + $i, 'Partial batch');
+}
+$feed = array_merge($partNew, [$entry('multi0220', $multiStart, 1, 'Multi batch')]);
+$partTx = $txCount($spId);
+$expect('conflicting evidence in a later chunk fails the run', static fn() => $sync->run($spId, $cid2), 'sync_evidence_conflict');
+$partStatus = $svc->status($spId, $cid2);
+$t->record('the partial failure kept the staged first chunk and did not advance the checkpoint',
+    $txCount($spId) === $partTx + 100 && $partStatus['windowEnd'] === $multiStart
+    && $partStatus['lastStatus'] === 'failed' && $partStatus['lastFailureCode'] === 'sync_evidence_conflict'
+    && $partStatus['leased'] === false, 'partial', $partStatus);
+$feed = array_merge($partNew, [$entry('multi0220', $multiStart, 230, 'Multi batch')]);
+$partRetry = $sync->run($spId, $cid2);
+$t->record('the retry re-ingests idempotently, stages the remainder and advances the checkpoint once',
+    $partRetry['status'] === 'completed' && $partRetry['entries'] === 151 && $partRetry['created'] === 50
+    && $partRetry['skipped'] === 101 && $txCount($spId) === $partTx + 150
+    && $svc->status($spId, $cid2)['windowEnd'] === $limitNow(), 'partial retry', $partRetry);
+
+// Stale worker: the lease expires and is taken over during the run; the run is rejected and nothing advances.
+$rewindTo($multiStart);
+$staleTx = $txCount($spId);
+$staleTaken = null;
+$feed = static function () use (&$staleTaken, $clock, $svc, $spId, $cid2, $entry, $multiStart): iterable {
+    $clock->offset += BankSynchronizationService::LEASE_TTL + 1;
+    $staleTaken = $svc->acquire($spId, $cid2, 'concurrent-worker', 60);
+    yield $entry('stale1', $multiStart, 1, 'Stale worker');
+};
+$expect('a worker whose lease was taken over is rejected', static fn() => $sync->run($spId, $cid2), 'sync_lease_stale');
+$t->record('the stale worker staged nothing and did not advance the checkpoint',
+    $txCount($spId) === $staleTx && $svc->status($spId, $cid2)['windowEnd'] === $multiStart, 'stale worker');
+if ($staleTaken !== null) {
+    $svc->release($spId, $cid2, 'concurrent-worker', (int)$staleTaken['fence']);
+}
+$rewindTo($limitNow());
+$feed = [];
+
+// Mid-batch stale worker (#417): the lease is taken over between chunks of a 250-entry window. The test
+// clock hook runs on a getTime() call made by the checkpoint renew (the feed is fully collected before staging).
+$midNonPending = static function () use ($db, $ids, $spId): int {
+    $q = $db->getQueryBuilder();
+    $q->select($q->func()->count('*', 'n'))->from('lfb_transactions')
+        ->where($q->expr()->eq('space_id', $q->createNamedParameter($spId, $ids)))
+        ->andWhere($q->expr()->neq('status', $q->createNamedParameter('pending')));
+    return (int)$q->executeQuery()->fetchOne();
+};
+$midBalances = static fn(): array => $t->check('mid-batch balance snapshot', $a, 'GET', '/spaces/' . $spId . '/accounts', null, 200);
+$midEntries = static function (string $prefix) use ($entry, $multiStart): array {
+    $out = [];
+    for ($i = 0; $i < 250; ++$i) {
+        $out[] = $entry($prefix . sprintf('%04d', $i), $multiStart, 10 + $i, 'Mid batch');
+    }
+    return $out;
+};
+$rewindTo($multiStart);
+$feed = $midEntries('midstale');
+$midTx = $txCount($spId);
+$midNonPendingBefore = $midNonPending();
+$midBalancesBefore = $midBalances();
+$midEndBefore = $svc->status($spId, $cid2)['windowEnd'];
+$midArmed = false;
+$midTaken = null;
+$clock->onCall = static function () use (&$midArmed, &$midTaken, $clock, $svc, $spId, $cid2, $txCount, $midTx): void {
+    if ($midTaken !== null) {
+        return;
+    }
+    if (!$midArmed) {
+        // Armed by the first chunk's post-chunk renew; fires on the next clock read (the following renew).
+        $midArmed = $txCount($spId) >= $midTx + 100;
+        return;
+    }
+    $clock->offset += BankSynchronizationService::LEASE_TTL + 1;
+    $midTaken = $svc->acquire($spId, $cid2, 'concurrent-worker', 60);
+};
+try {
+    $expect('a worker whose lease is taken over between chunks is rejected', static fn() => $sync->run($spId, $cid2), 'sync_lease_stale');
+} finally {
+    $clock->onCall = null;
+}
+$t->record('the mid-batch stale worker kept exactly the first chunk and did not advance the checkpoint',
+    $midTaken !== null && $txCount($spId) === $midTx + 100
+    && $svc->status($spId, $cid2)['windowEnd'] === $midEndBefore, 'mid-batch stale');
+$t->record('the mid-batch stale worker created no accounting entries and left balances unchanged',
+    $midNonPending() === $midNonPendingBefore && $midBalances() === $midBalancesBefore, 'mid-batch ledger');
+if ($midTaken !== null) {
+    $svc->release($spId, $cid2, 'concurrent-worker', (int)$midTaken['fence']);
+}
+
+// Long run kept alive: each gap is below LEASE_TTL, the total elapsed time exceeds it; renewals keep the lease.
+$rewindTo($multiStart);
+$feed = $midEntries('midlive');
+$liveTx = $txCount($spId);
+$liveRevision = $svc->status($spId, $cid2)['revision'];
+$liveSeen = 0;
+$liveExpiries = [];
+$clock->onCall = static function () use (&$liveSeen, &$liveExpiries, $clock, $svc, $spId, $cid2, $txCount, $liveTx): void {
+    $chunks = intdiv($txCount($spId) - $liveTx + 99, 100);
+    if ($chunks > $liveSeen) {
+        $liveSeen = $chunks;
+        $liveExpiries[] = $svc->status($spId, $cid2)['leaseExpiresAt'];
+        $clock->offset += BankSynchronizationService::LEASE_TTL - 60;
+    }
+};
+$liveStart = $clock->getTime();
+try {
+    $liveRun = $sync->run($spId, $cid2);
+} finally {
+    $clock->onCall = null;
+}
+$liveElapsed = $clock->getTime() - $liveStart;
+$increasing = count($liveExpiries) >= 3;
+for ($i = 1; $i < count($liveExpiries); ++$i) {
+    $increasing = $increasing && $liveExpiries[$i] > $liveExpiries[$i - 1];
+}
+$t->record('a run longer than the lease TTL completes because the lease is renewed between chunks',
+    $liveElapsed > BankSynchronizationService::LEASE_TTL && $increasing
+    && $liveRun['status'] === 'completed' && $liveRun['entries'] === 250 && $liveRun['created'] === 250
+    && $txCount($spId) === $liveTx + 250 && $svc->status($spId, $cid2)['windowEnd'] === $limitNow()
+    && $svc->status($spId, $cid2)['revision'] === $liveRevision + 1, 'mid-batch live', $liveRun);
 $rewindTo($limitNow());
 $feed = [];
 
