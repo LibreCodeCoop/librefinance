@@ -965,3 +965,11 @@ The stored signed line retains a distinct historical adjustment snapshot;
 ordinary new drafts do not accept this form. The document must still have a
 positive, independently matched net total. Taxed or discounted negative lines
 remain withheld until their source semantics are supported.
+
+Recorded historical withholdings are a distinct immutable evidence contract, not
+current tax rules. The recorded_withholding lines carry the source component ID,
+source tax ID, label, rate in basis points and exact minor-unit amount. The
+import requires independently stated subtotal, tax, withholding and net total;
+checks component uniqueness and arithmetic; and stores the original components
+in the line snapshot without creating tax rules or fiscal documents. Ordinary
+invoice drafts cannot supply recorded historical tax evidence.

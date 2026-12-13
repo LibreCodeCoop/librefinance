@@ -137,7 +137,7 @@ final class NeutralRecordLayout {
                     'reference' => $text(false, 80),
                 ],
                 'money' => ['total' => $amount(true), 'subtotal' => $amount(true),
-                    'tax' => $amount(true), 'paid' => $amount(true)],
+                    'tax' => $amount(true), 'paid' => $amount(true), 'withheld' => $amount(false)],
                 'references' => ['supplier' => $ref('contacts', 'reference', 1, 1)],
             ],
             'bill_lines' => [
@@ -146,7 +146,8 @@ final class NeutralRecordLayout {
                 'fields' => [
                     'description' => $text(true, 255),
                     'quantity' => ['type' => 'decimal', 'required' => true],
-                    'tax_evidence' => $enum(['none', 'rules']),
+                    'tax_evidence' => $enum(['none', 'rules', 'recorded_withholding']),
+                    'recorded_withholdings' => ['type' => 'recorded_withholdings', 'required' => false],
                 ],
                 'money' => ['unit_price' => $amount(true), 'discount' => $amount(true)],
                 'references' => [
@@ -169,7 +170,7 @@ final class NeutralRecordLayout {
                     'reference' => $text(false, 80),
                 ],
                 'money' => ['total' => $amount(true), 'subtotal' => $amount(true),
-                    'tax' => $amount(true), 'paid' => $amount(true)],
+                    'tax' => $amount(true), 'paid' => $amount(true), 'withheld' => $amount(false)],
                 'references' => ['customer' => $ref('contacts', 'reference', 1, 1)],
             ],
             'invoice_lines' => [
@@ -178,7 +179,8 @@ final class NeutralRecordLayout {
                 'fields' => [
                     'description' => $text(true, 255),
                     'quantity' => ['type' => 'decimal', 'required' => true],
-                    'tax_evidence' => $enum(['none', 'rules']),
+                    'tax_evidence' => $enum(['none', 'rules', 'recorded_withholding']),
+                    'recorded_withholdings' => ['type' => 'recorded_withholdings', 'required' => false],
                 ],
                 'money' => ['unit_price' => $amount(true), 'discount' => $amount(true)],
                 'references' => [

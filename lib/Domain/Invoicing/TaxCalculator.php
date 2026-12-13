@@ -55,6 +55,62 @@ final class TaxCalculator {
     public const CONTRACT_VERSION='librefinance.commercial-calculation.v1';
     public const MAX_COMPONENTS=10;
     public const HISTORICAL_ADJUSTMENT_VERSION='librefinance.historical-adjustment.v1';
+    public const HISTORICAL_WITHHOLDING_VERSION='librefinance.historical-withholding.v1';
+
+    /**
+     * Immutable source evidence, not an effective tax rule. The source rate
+     * is descriptive; the independently recorded amount is authoritative.
+     * Only explicit, non-negative withholding components are supported.
+     *
+     * @param list<array<string,mixed>> $components
+     */
+    public static function validateRecordedWithholdings(array $components): void {
+        if (!array_is_list($components) || $components===[] || count($components)>self::MAX_COMPONENTS) {
+            throw new DomainException('invalid_historical_withholding');
+        }
+        $seen=[];
+        foreach ($components as $component) {
+            if (!is_array($component) || count($component)!==5
+                || array_diff(array_keys($component),['source_id','tax_id','label','rate_bps','amount_minor'])!==[]
+                || !is_string($component['source_id']??null)
+                || preg_match('/^[A-Za-z0-9_.:-]{1,80}$/D',$component['source_id'])!==1
+                || isset($seen[$component['source_id']])
+                || !is_string($component['tax_id']??null)
+                || preg_match('/^[A-Za-z0-9_.:-]{1,80}$/D',$component['tax_id'])!==1
+                || !is_string($component['label']??null) || trim($component['label'])===''
+                || strlen($component['label'])>255 || preg_match('//u',$component['label'])!==1
+                || preg_match('/[\x00-\x1F\x7F]/',$component['label'])!==0
+                || !is_int($component['rate_bps']??null)
+                || $component['rate_bps']<0 || $component['rate_bps']>100000
+                || !is_int($component['amount_minor']??null)
+                || $component['amount_minor']<0 || $component['amount_minor']>self::MAX_MINOR) {
+                throw new DomainException('invalid_historical_withholding');
+            }
+            $seen[$component['source_id']]=true;
+        }
+    }
+
+    /** Exact historical withholding; no current rate or rounding is applied. */
+    public static function calculateRecordedWithholding(int $quantity,int $unitPriceMinor,int $discountMinor,
+        array $components): array {
+        self::validateRecordedWithholdings($components);
+        $base=self::calculateComponents($quantity,$unitPriceMinor,$discountMinor,[]);
+        $withheld=0;
+        $reported=[];
+        foreach ($components as $component) {
+            $withheld+=$component['amount_minor'];
+            if ($withheld>$base['baseMinor']) {
+                throw new DomainException('invalid_historical_withholding');
+            }
+            $reported[]=['kind'=>'withholding','code'=>$component['label'],
+                'ruleId'=>null,'rateBps'=>$component['rate_bps'],'inclusive'=>false,
+                'taxableBaseMinor'=>$base['baseMinor'],'amountMinor'=>$component['amount_minor']];
+        }
+        return ['contractVersion'=>self::HISTORICAL_WITHHOLDING_VERSION,'isFiscalDocument'=>false,
+            'grossMinor'=>$base['grossMinor'],'discountMinor'=>$discountMinor,
+            'baseMinor'=>$base['baseMinor'],'taxMinor'=>0,'withheldMinor'=>$withheld,
+            'totalMinor'=>$base['baseMinor']-$withheld,'components'=>$reported];
+    }
 
     /**
      * Historical negative line with exact positive unit price and no tax or
@@ -250,6 +306,25 @@ final class TaxCalculator {
             return null;
         }
         $components=[];
+        if (($snapshot['contractVersion']??null)===self::HISTORICAL_WITHHOLDING_VERSION) {
+            if (($snapshot['isFiscalDocument']??null)!==false
+                || !is_int($snapshot['discountMinor']??null)
+                || !is_array($snapshot['recordedWithholdings']??null)) {
+                return null;
+            }
+            try {
+                $recorded=self::calculateRecordedWithholding($quantity,$unit,
+                    $snapshot['discountMinor'],$snapshot['recordedWithholdings']);
+            } catch (DomainException) {
+                return null;
+            }
+            if (($snapshot['grossMinor']??null)!==$recorded['grossMinor']
+                || $base!==$recorded['baseMinor'] || $tax!==0
+                || $withheld!==$recorded['withheldMinor'] || $total!==$recorded['totalMinor']) {
+                return null;
+            }
+            return ['discountMinor'=>$recorded['discountMinor'],'components'=>$recorded['components']];
+        }
         if (($snapshot['contractVersion']??null)===self::CONTRACT_VERSION) {
             $discount=$snapshot['discountMinor']??null;
             if (!is_int($discount) || ($snapshot['grossMinor']??null)!==$gross

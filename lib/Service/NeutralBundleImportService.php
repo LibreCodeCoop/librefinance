@@ -52,18 +52,18 @@ final class NeutralBundleImportService {
         'categories' => ['code', 'name', 'kind', 'account_code'],
         'items' => ['sku', 'name', 'kind', 'enabled', 'description', 'unit_code', 'unit_label'],
         'bills' => ['number', 'issue_on', 'due_on', 'status', 'country', 'region', 'reference'],
-        'bill_lines' => ['description', 'quantity', 'tax_evidence'],
+        'bill_lines' => ['description', 'quantity', 'tax_evidence', 'recorded_withholdings'],
         'invoices' => ['number', 'issue_on', 'due_on', 'status', 'country', 'region', 'reference'],
-        'invoice_lines' => ['description', 'quantity', 'tax_evidence'],
+        'invoice_lines' => ['description', 'quantity', 'tax_evidence', 'recorded_withholdings'],
         'tax_rules' => ['code', 'label', 'country', 'region', 'kind', 'tax_kind', 'rate_bps', 'inclusive',
             'valid_from', 'valid_through', 'source_ref'],
     ];
     private const ROLES = [
         'accounts' => ['opening_balance', 'current_balance'],
         'items' => ['unit_price', 'sale_price', 'purchase_price'],
-        'bills' => ['total', 'subtotal', 'tax', 'paid'],
+        'bills' => ['total', 'subtotal', 'tax', 'paid', 'withheld'],
         'bill_lines' => ['unit_price', 'discount'],
-        'invoices' => ['total', 'subtotal', 'tax', 'paid'],
+        'invoices' => ['total', 'subtotal', 'tax', 'paid', 'withheld'],
         'invoice_lines' => ['unit_price', 'discount'],
         'contacts' => [], 'categories' => [], 'tax_rules' => [],
     ];
@@ -977,8 +977,22 @@ final class NeutralBundleImportService {
             $bad('due_on', 'due_before_issue');
         }
         $taxed = false;
+        $recordedTax = false;
+        $recordedIds = [];
         foreach ($lineRows as $lr) {
-            $taxed = $taxed || $lr['taxRuleSourceIds'] !== [];
+            $recordedTax = $recordedTax || isset($lr['recordedWithholdings']);
+            $taxed = $taxed || $lr['taxRuleSourceIds'] !== [] || isset($lr['recordedWithholdings']);
+            foreach ($lr['recordedWithholdings'] ?? [] as $component) {
+                if (isset($recordedIds[$component['source_id']])) {
+                    $ok = false;
+                    $d('incompatible_bill_layout', 'recorded_withholdings', 'duplicate_historical_component');
+                }
+                $recordedIds[$component['source_id']] = true;
+            }
+        }
+        if ($recordedTax && !isset($money['withheld'], $money['subtotal'], $money['tax'])) {
+            $ok = false;
+            $d('incompatible_bill_layout', 'withheld', 'recorded_withholding_total_required');
         }
         if ($ok && $taxed && $total !== null && $issue !== null && $country !== null) {
             // Rules apply by jurisdiction and effective date exactly as TaxService::ruleForDate,
@@ -1009,11 +1023,14 @@ final class NeutralBundleImportService {
                     break;
                 }
                 try {
-                    $calc = $lr['quantity'] < 0
-                        ? \OCA\LibreFinance\Domain\Invoicing\TaxCalculator::calculateHistoricalAdjustment(
-                            $lr['quantity'], $lr['unitPriceMinor'])
-                        : \OCA\LibreFinance\Domain\Invoicing\TaxCalculator::calculateComponents(
-                            $lr['quantity'], $lr['unitPriceMinor'], $lr['discountMinor'], $snapshots);
+                    $calc = match (true) {
+                        isset($lr['recordedWithholdings']) => \OCA\LibreFinance\Domain\Invoicing\TaxCalculator::calculateRecordedWithholding(
+                            $lr['quantity'], $lr['unitPriceMinor'], $lr['discountMinor'], $lr['recordedWithholdings']),
+                        $lr['quantity'] < 0 => \OCA\LibreFinance\Domain\Invoicing\TaxCalculator::calculateHistoricalAdjustment(
+                            $lr['quantity'], $lr['unitPriceMinor']),
+                        default => \OCA\LibreFinance\Domain\Invoicing\TaxCalculator::calculateComponents(
+                            $lr['quantity'], $lr['unitPriceMinor'], $lr['discountMinor'], $snapshots),
+                    };
                 } catch (DomainException $e) {
                     $ok = false;
                     $d('incompatible_bill_layout', 'tax_rule', $e->getMessage());
@@ -1033,7 +1050,8 @@ final class NeutralBundleImportService {
             }
             if ($ok && ($expected !== $total
                 || (($money['subtotal'] ?? null) !== null && $money['subtotal'] !== $base)
-                || (($money['tax'] ?? null) !== null && $money['tax'] !== $taxSum))) {
+                || (($money['tax'] ?? null) !== null && $money['tax'] !== $taxSum)
+                || (($money['withheld'] ?? null) !== null && $money['withheld'] !== $withheldSum))) {
                 $ok = false;
                 $d('incompatible_bill_layout', 'total', 'total_mismatch_tax_rules');
             }
@@ -1046,7 +1064,8 @@ final class NeutralBundleImportService {
             }
             if (!is_int($sum) || $sum !== $total
                 || (($money['subtotal'] ?? null) !== null && $money['subtotal'] !== $sum)
-                || (($money['tax'] ?? null) !== null && $money['tax'] !== 0)) {
+                || (($money['tax'] ?? null) !== null && $money['tax'] !== 0)
+                || (($money['withheld'] ?? null) !== null && $money['withheld'] !== 0)) {
                 $ok = false;
                 $d('incompatible_bill_layout', 'total', 'total_mismatch_lines');
             }
@@ -1098,7 +1117,7 @@ final class NeutralBundleImportService {
             'paidMinor' => $money['paid'] ?? null,
             'country' => $country, 'region' => $region,
             'unmappedFields' => array_slice($names, 0, 50), 'lines' => $lineRows,
-        ];
+        ] + (isset($money['withheld']) ? ['withheldMinor' => $money['withheld']] : []);
     }
 
     /**
@@ -1201,10 +1220,27 @@ final class NeutralBundleImportService {
                 $ok = false;
                 $d('incompatible_bill_layout', 'tax_rule', 'too_many_tax_rules');
             }
-        } elseif ($evidence !== 'none') {
+        } elseif ($evidence !== 'none' && $evidence !== 'recorded_withholding') {
             // Absent or unrecognized tax evidence is never an inferred zero tax.
             $ok = false;
             $d('unqualified_field', 'tax_evidence', 'explicit_tax_evidence_required');
+        }
+        $recorded = $o['recorded_withholdings'] ?? null;
+        if ($evidence === 'recorded_withholding') {
+            try {
+                if (!is_array($recorded) || $ruleIds !== [] || !is_int($quantity)
+                    || $unit === null || !isset($money['discount'])) {
+                    throw new DomainException('invalid_historical_withholding');
+                }
+                \OCA\LibreFinance\Domain\Invoicing\TaxCalculator::calculateRecordedWithholding(
+                    $quantity, $unit, $money['discount'], $recorded);
+            } catch (DomainException) {
+                $ok = false;
+                $d('incompatible_bill_layout', 'recorded_withholdings', 'invalid_historical_withholding');
+            }
+        } elseif ($recorded !== null) {
+            $ok = false;
+            $d('incompatible_bill_layout', 'recorded_withholdings', 'tax_evidence_conflict');
         }
         if (is_int($quantity) && $quantity < 0
             && ($unit === null || $unit <= 0 || ($money['discount'] ?? null) !== 0
@@ -1218,7 +1254,8 @@ final class NeutralBundleImportService {
         }
         return ['sourceId' => (string)$line['id'], 'description' => $description,
             'quantity' => $quantity, 'unitPriceMinor' => $unit,
-            'discountMinor' => $money['discount'], 'taxRuleSourceIds' => $ruleIds];
+            'discountMinor' => $money['discount'], 'taxRuleSourceIds' => $ruleIds]
+            + ($recorded !== null ? ['recordedWithholdings' => $recorded] : []);
     }
 
     /**

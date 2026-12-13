@@ -777,6 +777,7 @@ final class InvoiceService {
         ?string $region,bool $historical=false):array {
         if(count($lines)<1 || count($lines)>20){throw new DomainException('invalid_invoice_lines');}
         $details=[];$totals=['baseMinor'=>0,'taxMinor'=>0,'withheldMinor'=>0,'totalMinor'=>0];
+        $recordedComponentIds=[];
         foreach($lines as $index=>$line){
             if(!is_array($line)){throw new DomainException('invalid_invoice_lines');}
             $description=trim((string)($line['description']??''));
@@ -793,7 +794,25 @@ final class InvoiceService {
             if(($taxIds!==null || $discount!==null) && $taxId!==null){
                 throw new DomainException('unsupported_tax_combination');
             }
-            if($quantity<0 && $historical){
+            if(array_key_exists('recordedWithholdings',$line)){
+                if(!$historical || !is_array($line['recordedWithholdings'])
+                    || $taxId!==null || ($taxIds!==null && $taxIds!==[])
+                    || ($discount!==null && !is_int($discount))){
+                    throw new DomainException('invalid_historical_withholding');
+                }
+                $calculated=TaxCalculator::calculateRecordedWithholding(
+                    $quantity,$unitPrice,$discount??0,$line['recordedWithholdings']);
+                foreach($line['recordedWithholdings'] as $component){
+                    if(isset($recordedComponentIds[$component['source_id']])){
+                        throw new DomainException('invalid_historical_withholding');
+                    }
+                    $recordedComponentIds[$component['source_id']]=true;
+                }
+                $snapshot=json_encode(['contractVersion'=>$calculated['contractVersion'],
+                    'isFiscalDocument'=>false,'grossMinor'=>$calculated['grossMinor'],
+                    'discountMinor'=>$calculated['discountMinor'],
+                    'recordedWithholdings'=>$line['recordedWithholdings']],JSON_THROW_ON_ERROR);
+            } elseif($quantity<0 && $historical){
                 if($taxId!==null || ($taxIds!==null && $taxIds!==[]) || ($discount??0)!==0){
                     throw new DomainException('invalid_historical_adjustment');
                 }
@@ -866,7 +885,7 @@ final class InvoiceService {
      * totals must equal the native calculation or nothing is written.
      *
      * @param list<array<string,mixed>> $lines
-     * @param array{subtotalMinor:?int,taxMinor:?int,totalMinor:int} $expected
+     * @param array{subtotalMinor:?int,taxMinor:?int,totalMinor:int,withheldMinor?:?int} $expected
      * @return array<string,mixed>
      */
     public function importHistoricalBill(int $spaceId,string $number,int $contactId,
@@ -886,7 +905,7 @@ final class InvoiceService {
      * payment, allocation, journal, fiscal document or collection is created.
      *
      * @param list<array<string,mixed>> $lines
-     * @param array{subtotalMinor:?int,taxMinor:?int,totalMinor:int} $expected
+     * @param array{subtotalMinor:?int,taxMinor:?int,totalMinor:int,withheldMinor?:?int} $expected
      * @return array<string,mixed>
      */
     public function importHistoricalInvoice(int $spaceId,string $number,int $contactId,
@@ -905,6 +924,14 @@ final class InvoiceService {
         string $sourceStatus,?string $sourceReference,array $expected,int $paidMinor):array {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'invoice.manage');
         $totalMinor=(int)$expected['totalMinor'];
+        foreach($lines as $line){
+            if(is_array($line) && array_key_exists('recordedWithholdings',$line)
+                && (!isset($expected['withheldMinor'],$expected['subtotalMinor'],$expected['taxMinor'])
+                    || !is_int($expected['withheldMinor']) || !is_int($expected['subtotalMinor'])
+                    || !is_int($expected['taxMinor']))){
+                throw new DomainException('invalid_historical_withholding');
+            }
+        }
         // Historical paid documents with explicit full-payment evidence carry
         // zero outstanding without creating allocations, settlements or journals.
         $paidEvidence=$totalMinor>0 && $sourceStatus==='paid' && $paidMinor===$totalMinor;
@@ -919,7 +946,8 @@ final class InvoiceService {
                 $lines,$country,$region,[],true);
             if($draft['totalMinor']!==$totalMinor
                 ||($expected['subtotalMinor']!==null && $draft['subtotalMinor']!==$expected['subtotalMinor'])
-                ||($expected['taxMinor']!==null && $draft['taxMinor']!==$expected['taxMinor'])){
+                ||($expected['taxMinor']!==null && $draft['taxMinor']!==$expected['taxMinor'])
+                ||(($expected['withheldMinor']??null)!==null && $draft['withheldMinor']!==$expected['withheldMinor'])){
                 throw new DomainException('import_bill_total_mismatch');
             }
             $invoiceId=(int)$draft['id'];

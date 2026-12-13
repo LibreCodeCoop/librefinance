@@ -1018,7 +1018,8 @@ final class ImportService {
             $row['country'], $row['region'], $batch['source']['system'],
             $batch['source']['companyId'], $row['sourceId'], $row['status'],
             $row['reference'], ['subtotalMinor' => $row['subtotalMinor'],
-                'taxMinor' => $row['taxMinor'], 'totalMinor' => $row['totalMinor']],
+                'taxMinor' => $row['taxMinor'], 'totalMinor' => $row['totalMinor'],
+                'withheldMinor' => $row['withheldMinor'] ?? null],
             (int)$row['paidMinor']);
         return (int)$target['id'];
     }
@@ -1045,7 +1046,8 @@ final class ImportService {
             $row['country'], $row['region'], $batch['source']['system'],
             $batch['source']['companyId'], $row['sourceId'], $row['status'],
             $row['reference'], ['subtotalMinor' => $row['subtotalMinor'],
-                'taxMinor' => $row['taxMinor'], 'totalMinor' => $row['totalMinor']],
+                'taxMinor' => $row['taxMinor'], 'totalMinor' => $row['totalMinor'],
+                'withheldMinor' => $row['withheldMinor'] ?? null],
             (int)$row['paidMinor']);
         return (int)$target['id'];
     }
@@ -1075,7 +1077,8 @@ final class ImportService {
             $lines[] = ['description' => $line['description'],
                 'quantity' => $line['quantity'],
                 'unitPriceMinor' => $line['unitPriceMinor'],
-                'discountMinor' => $line['discountMinor'], 'taxRuleIds' => $taxIds];
+                'discountMinor' => $line['discountMinor'], 'taxRuleIds' => $taxIds]
+                + (isset($line['recordedWithholdings']) ? ['recordedWithholdings' => $line['recordedWithholdings']] : []);
         }
         return $lines;
     }
@@ -1700,7 +1703,7 @@ final class ImportService {
             if (!is_array($row) || array_is_list($row)
                 || !self::onlyKeys($row, ['sourceId', 'number', 'supplierSourceId', 'issueOn',
                     'dueOn', 'reference', 'currency', 'currencyScale', 'status', 'totalMinor',
-                    'subtotalMinor', 'taxMinor', 'paidMinor', 'country', 'region',
+                    'subtotalMinor', 'taxMinor', 'paidMinor', 'withheldMinor', 'country', 'region',
                     'unmappedFields', 'lines'])
                 || !self::identifier($row['sourceId'] ?? null, 80)
                 || !self::identifier($row['supplierSourceId'] ?? null, 80)
@@ -1726,7 +1729,7 @@ final class ImportService {
                 || !preg_match('/^[A-Z]{2}$/D', $country)) {
                 throw new DomainException('invalid_import_bill');
             }
-            foreach (['subtotalMinor', 'taxMinor', 'paidMinor'] as $field) {
+            foreach (['subtotalMinor', 'taxMinor', 'paidMinor', 'withheldMinor'] as $field) {
                 if (($row[$field] ?? null) !== null && !$amount($row[$field])) {
                     throw new DomainException('invalid_import_bill');
                 }
@@ -1757,10 +1760,11 @@ final class ImportService {
             $unmapped = array_values(array_unique($unmapped));
             sort($unmapped);
             $lines = [];
+            $recordedIds = [];
             foreach ($row['lines'] as $line) {
                 if (!is_array($line) || array_is_list($line)
                     || !self::onlyKeys($line, ['sourceId', 'description', 'quantity',
-                        'unitPriceMinor', 'discountMinor', 'taxRuleSourceIds'])
+                        'unitPriceMinor', 'discountMinor', 'taxRuleSourceIds', 'recordedWithholdings'])
                     || !is_string($line['description'] ?? null)
                     || trim($line['description']) === '' || mb_strlen(trim($line['description'])) > 255
                     || !$amount($line['unitPriceMinor'] ?? null)
@@ -1789,11 +1793,28 @@ final class ImportService {
                     && !self::identifier($line['sourceId'], 80)) {
                     throw new DomainException('invalid_import_bill');
                 }
+                if (array_key_exists('recordedWithholdings', $line)) {
+                    try {
+                        if (!is_array($line['recordedWithholdings']) || $taxRefs !== [] || !is_int($quantity)
+                            || !isset($row['withheldMinor'], $row['subtotalMinor'], $row['taxMinor'])) {
+                            throw new DomainException('invalid_historical_withholding');
+                        }
+                        \OCA\LibreFinance\Domain\Invoicing\TaxCalculator::calculateRecordedWithholding(
+                            $quantity, $line['unitPriceMinor'], $line['discountMinor'] ?? 0, $line['recordedWithholdings']);
+                        foreach ($line['recordedWithholdings'] as $component) {
+                            if (isset($recordedIds[$component['source_id']])) throw new DomainException('invalid_historical_withholding');
+                            $recordedIds[$component['source_id']] = true;
+                        }
+                    } catch (DomainException) {
+                        throw new DomainException('invalid_import_bill');
+                    }
+                }
                 $lines[] = ['sourceId' => $line['sourceId'] ?? null,
                     'description' => trim($line['description']),
                     'quantity' => $quantity, 'unitPriceMinor' => $line['unitPriceMinor'],
                     'discountMinor' => $line['discountMinor'] ?? 0,
-                    'taxRuleSourceIds' => array_values(array_unique($taxRefs))];
+                    'taxRuleSourceIds' => array_values(array_unique($taxRefs))]
+                    + (isset($line['recordedWithholdings']) ? ['recordedWithholdings' => $line['recordedWithholdings']] : []);
             }
             if (isset($seen[$row['sourceId']]) || isset($numbers[$number])) {
                 throw new DomainException('duplicate_import_bill');
@@ -1812,7 +1833,7 @@ final class ImportService {
                 'paidMinor' => $row['paidMinor'] ?? null,
                 'country' => $country, 'region' => $region,
                 'unmappedFields' => $unmapped, 'lines' => $lines,
-            ];
+            ] + (isset($row['withheldMinor']) ? ['withheldMinor' => $row['withheldMinor']] : []);
         }
         return $out;
     }
@@ -2375,7 +2396,9 @@ final class ImportService {
                             || ($row['subtotalMinor'] !== null
                                 && $calculated['totals']['baseMinor'] !== $row['subtotalMinor'])
                             || ($row['taxMinor'] !== null
-                                && $calculated['totals']['taxMinor'] !== $row['taxMinor'])) {
+                                && $calculated['totals']['taxMinor'] !== $row['taxMinor'])
+                            || (isset($row['withheldMinor'])
+                                && $calculated['totals']['withheldMinor'] !== $row['withheldMinor'])) {
                             $reasons[] = 'bill_total_mismatch';
                         }
                     }

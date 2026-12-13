@@ -240,8 +240,11 @@ final class NeutralRecordLayoutValidator {
         }
         if (isset($values['tax_evidence'])) {
             $taxRules = count($byRole['tax_rule'] ?? []);
+            $recorded = isset($values['recorded_withholdings']);
             if (($values['tax_evidence'] === 'none' && $taxRules > 0)
-                || ($values['tax_evidence'] === 'rules' && $taxRules === 0)) {
+                || ($values['tax_evidence'] === 'rules' && $taxRules === 0)
+                || ($values['tax_evidence'] === 'recorded_withholding' && ($taxRules > 0 || !$recorded))
+                || ($values['tax_evidence'] !== 'recorded_withholding' && $recorded)) {
                 $reasons[] = 'tax_evidence_conflict';
             }
         }
@@ -268,6 +271,14 @@ final class NeutralRecordLayoutValidator {
                 $d = is_string($v) && preg_match('/^\d{4}-\d{2}-\d{2}$/D', $v) === 1
                     ? DateTimeImmutable::createFromFormat('!Y-m-d', $v) : false;
                 return $d !== false && $d->format('Y-m-d') === $v;
+            case 'recorded_withholdings':
+                if (!is_array($v)) return false;
+                try {
+                    \OCA\LibreFinance\Domain\Invoicing\TaxCalculator::validateRecordedWithholdings($v);
+                    return true;
+                } catch (\DomainException) {
+                    return false;
+                }
             case 'decimal':
                 return is_string($v) && preg_match('/^-?\d{1,12}(?:\.\d{1,8})?$/D', $v) === 1
                     && preg_match('/[1-9]/', $v) === 1;

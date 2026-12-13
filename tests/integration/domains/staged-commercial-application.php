@@ -99,7 +99,23 @@ $records['bills'] = [
     $record('bills', 'bill-dup-b', ['number' => 'STAGED BILL DUP'] + $docFields,
         [$ref('contacts', 'supplier', 'supplier')], $docMoney),
 ];
+$retainedMoney = [$money('total', '850'), $money('subtotal', '1000'), $money('tax', '0'),
+    $money('paid', '0'), $money('withheld', '150')];
+$recordedComponents = [
+    ['source_id' => 'retained-1', 'tax_id' => 'historic-tax-a', 'label' => 'Synthetic A',
+        'rate_bps' => 1000, 'amount_minor' => 99],
+    ['source_id' => 'retained-2', 'tax_id' => 'historic-tax-b', 'label' => 'Synthetic B',
+        'rate_bps' => 500, 'amount_minor' => 51],
+];
 $records['invoices'] = [
+    $record('invoices', 'invoice-retained', ['number' => 'STAGED RETAINED'] + $docFields,
+        [$ref('contacts', 'customer', 'customer')], $retainedMoney),
+    $record('invoices', 'invoice-retained-bad', ['number' => 'STAGED RETAINED BAD'] + $docFields,
+        [$ref('contacts', 'customer', 'customer')], array_replace($retainedMoney, [4 => $money('withheld', '149')])),
+    $record('invoices', 'invoice-retained-duplicate', ['number' => 'STAGED RETAINED DUP'] + $docFields,
+        [$ref('contacts', 'customer', 'customer')],
+        [$money('total', '1700'), $money('subtotal', '2000'), $money('tax', '0'),
+            $money('paid', '0'), $money('withheld', '300')]),
     $record('invoices', 'invoice-good', ['number' => 'STAGED INVOICE'] + $docFields,
         [$ref('contacts', 'customer', 'customer')], $docMoney),
 ];
@@ -123,6 +139,16 @@ $records['invoice_lines'] = [
     $record('invoice_lines', 'invoice-line', $lineFields,
         [$ref('invoices', 'invoice-good', 'invoice', 'parent'), $ref('tax_rules', 'tax-valid', 'tax_rule')], $lineMoney),
 ];
+foreach (['invoice-retained', 'invoice-retained-bad', 'invoice-retained-duplicate'] as $parent) {
+    $fields = ['description' => 'Synthetic recorded withholding', 'quantity' => '1',
+        'tax_evidence' => 'recorded_withholding', 'recorded_withholdings' => $recordedComponents];
+    $records['invoice_lines'][] = $record('invoice_lines', $parent . '-line', $fields,
+        [$ref('invoices', $parent, 'invoice', 'parent')], [$money('unit_price', '1000'), $money('discount', '0')]);
+    if ($parent === 'invoice-retained-duplicate') {
+        $records['invoice_lines'][] = $record('invoice_lines', $parent . '-duplicate', $fields,
+            [$ref('invoices', $parent, 'invoice', 'parent')], [$money('unit_price', '1000'), $money('discount', '0')]);
+    }
+}
 $run = $stage->start($space, 'akaunting', 'synthetic-commercial-stage', $source, $cutoff, array_keys($records));
 $id = $run['id'];
 try {
@@ -178,7 +204,7 @@ try {
         } while ($after !== null);
     }
     $expected = ['accounts' => [1, 1], 'contacts' => [2, 2], 'categories' => [5, 2],
-        'items' => [7, 5], 'tax_rules' => [4, 2], 'bills' => [7, 3], 'invoices' => [1, 1]];
+        'items' => [7, 5], 'tax_rules' => [4, 2], 'bills' => [7, 3], 'invoices' => [4, 2]];
     foreach ($expected as $resource => [$verified, $mapped]) {
         $t->record('complete staged ' . $resource . ' review preserves global coverage and conflict withholding',
             $totals[$resource] === ['verified' => $verified, 'mapped' => $mapped,
@@ -192,18 +218,22 @@ try {
         && count(array_filter($diagnostics['tax_rules'], static fn(array $d): bool => $d['detail'] === 'duplicate_destination_key')) === 2,
         'global conflicts');
     $q = $db->getQueryBuilder();
-    $q->select('id', 'number', 'kind', 'status', 'subtotal_minor', 'tax_minor', 'total_minor', 'paid_minor')
+    $q->select('id', 'number', 'kind', 'status', 'subtotal_minor', 'tax_minor', 'withheld_minor', 'total_minor', 'paid_minor')
         ->from('lfi_invoices')->where($q->expr()->eq('space_id', $q->createNamedParameter($space, IQueryBuilder::PARAM_INT)))
         ->orderBy('number', 'ASC');
     $destination = $q->executeQuery()->fetchAllAssociative();
-    $exact = count($destination) === 4;
+    $exact = count($destination) === 5;
     foreach ($destination as $doc) {
         $adjusted = $doc['number'] === 'STAGED ADJUSTMENT';
-        $exact = $exact && (int)$doc['subtotal_minor'] === ($adjusted ? 700 : 900) && (int)$doc['tax_minor'] === 90
-            && (int)$doc['total_minor'] === ($adjusted ? 790 : 990) && (int)$doc['paid_minor'] === 0;
+        $retained = $doc['number'] === 'STAGED RETAINED';
+        $exact = $exact && (int)$doc['subtotal_minor'] === ($retained ? 1000 : ($adjusted ? 700 : 900))
+            && (int)$doc['tax_minor'] === ($retained ? 0 : 90)
+            && (int)$doc['withheld_minor'] === ($retained ? 150 : 0)
+            && (int)$doc['total_minor'] === ($retained ? 850 : ($adjusted ? 790 : 990))
+            && (int)$doc['paid_minor'] === 0;
     }
     $t->record('staged purchase and sales documents preserve independently calculated tax and discount totals',
-        $exact && array_column($destination, 'number') === ['STAGED ADJUSTMENT', 'STAGED BILL', 'STAGED BILL PAID', 'STAGED INVOICE'], 'commercial totals');
+        $exact && array_column($destination, 'number') === ['STAGED ADJUSTMENT', 'STAGED BILL', 'STAGED BILL PAID', 'STAGED INVOICE', 'STAGED RETAINED'], 'commercial totals');
     $adjustedBill = array_values(array_filter($destination, static fn(array $doc): bool => $doc['number'] === 'STAGED ADJUSTMENT'))[0] ?? [];
     $q = $db->getQueryBuilder();
     $signedLine = $q->select('quantity', 'unit_price_minor', 'base_minor', 'tax_minor', 'withheld_minor', 'total_minor', 'tax_snapshot')
@@ -215,7 +245,29 @@ try {
         is_array($signedLine) && (int)$signedLine['quantity'] === -1 && (int)$signedLine['total_minor'] === -200
         && \OCA\LibreFinance\Domain\Invoicing\TaxCalculator::reconcileLine($signedLine)
             === ['discountMinor' => 0, 'components' => []], 'signed line storage');
+    $retainedDoc = array_values(array_filter($destination,
+        static fn(array $doc): bool => $doc['number'] === 'STAGED RETAINED'))[0] ?? [];
+    $q = $db->getQueryBuilder();
+    $retainedLine = $q->select('quantity', 'unit_price_minor', 'base_minor', 'tax_minor', 'withheld_minor', 'total_minor', 'tax_snapshot')
+        ->from('lfi_invoice_lines')->where($q->expr()->eq('space_id', $q->createNamedParameter($space, IQueryBuilder::PARAM_INT)))
+        ->andWhere($q->expr()->eq('invoice_id', $q->createNamedParameter((int)($retainedDoc['id'] ?? 0), IQueryBuilder::PARAM_INT)))
+        ->executeQuery()->fetchAssociative();
+    $snapshot = is_array($retainedLine) ? json_decode($retainedLine['tax_snapshot'], true, flags: JSON_THROW_ON_ERROR) : [];
+    $reconciled = is_array($retainedLine) ? \OCA\LibreFinance\Domain\Invoicing\TaxCalculator::reconcileLine($retainedLine) : null;
+    $t->record('staged recorded retention preserves historical component identities and exact independent amounts',
+        ($snapshot['recordedWithholdings'] ?? null) === $recordedComponents
+        && array_column($reconciled['components'] ?? [], 'amountMinor') === [99, 51]
+        && (int)($retainedLine['total_minor'] ?? -1) === 850, 'historical retention evidence');
     $invoiceService = Server::get(\OCA\LibreFinance\Domain\Invoicing\InvoiceService::class);
+    try {
+        $invoiceService->previewTotals($space, '2026-03-01', [
+            ['description' => 'Historical', 'quantity' => 1, 'unitPriceMinor' => 1000,
+                'recordedWithholdings' => $recordedComponents]], 'BR');
+        $t->record('ordinary draft rejects historical recorded tax evidence', false, 'unexpected acceptance');
+    } catch (DomainException $e) {
+        $t->record('ordinary draft rejects historical recorded tax evidence',
+            $e->getMessage() === 'invalid_historical_withholding', $e->getMessage());
+    }
     try {
         $invoiceService->previewTotals($space, '2026-03-01',
             [['description' => 'Positive', 'quantity' => 1, 'unitPriceMinor' => 500],

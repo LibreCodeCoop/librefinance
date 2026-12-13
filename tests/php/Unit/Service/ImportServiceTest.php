@@ -176,6 +176,30 @@ final class ImportServiceTest extends TestCase {
             self::bill(['sourceId' => 'bill-2', 'number' => ' receipt 12 '])]);
     }
 
+    public function testHistoricalWithholdingRequiresIndependentTotalsAndUniqueEvidence(): void {
+        $component = ['source_id' => '17', 'tax_id' => '3', 'label' => 'Retention',
+            'rate_bps' => 1000, 'amount_minor' => 149];
+        $line = ['description' => 'Historical', 'quantity' => 1, 'unitPriceMinor' => 1500,
+            'recordedWithholdings' => [$component]];
+        $bill = self::bill(['totalMinor' => 1351, 'subtotalMinor' => 1500, 'taxMinor' => 0,
+            'paidMinor' => 0, 'withheldMinor' => 149, 'status' => 'open', 'lines' => [$line]]);
+        $rows = $this->call('normalizeBills', [$bill]);
+        self::assertSame(149, $rows[0]['withheldMinor']);
+        self::assertSame([$component], $rows[0]['lines'][0]['recordedWithholdings']);
+        foreach ([
+            ['withheldMinor' => null], ['subtotalMinor' => null], ['taxMinor' => null],
+            ['lines' => [$line, $line]],
+            ['lines' => [array_replace($line, ['taxRuleSourceIds' => ['rule-1']])]],
+        ] as $override) {
+            try {
+                $this->call('normalizeBills', [array_replace($bill, $override)]);
+                self::fail('Expected invalid historical evidence rejection');
+            } catch (DomainException $e) {
+                self::assertSame('invalid_import_bill', $e->getMessage());
+            }
+        }
+    }
+
     public function testMissingPaymentEvidenceStaysNullAndIsNeverInferred(): void {
         $rows = $this->call('normalizeBills', [self::bill(['paidMinor' => null])]);
         self::assertNull($rows[0]['paidMinor']);
