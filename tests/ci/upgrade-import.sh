@@ -197,7 +197,8 @@ if [ "$saas_flow" = yes ]; then
   control_id="$(printf '%s\n' "$fixture_out" | sed -n 's/^CONTROL_SPACE_ID=\([1-9][0-9]*\)$/\1/p')"
   test -n "$space_id" && test -n "$control_id" && test "$space_id" != "$control_id"
   snapshot_saas() {
-    compose exec -T -e LF_SYNTHETIC_SAAS_UPGRADE=yes -e LF_UPGRADE_PHASE="$1" nextcloud php /tmp/upgrade-import-snapshot.php
+    compose exec -T -e LF_SYNTHETIC_SAAS_UPGRADE=yes -e LF_UPGRADE_PHASE="$1" \
+      -e LF_UPGRADE_INTERMEDIATE_PHASE="${intermediate_phase:-no}" nextcloud php /tmp/upgrade-import-snapshot.php
   }
   before="$(snapshot_saas before)"
   test "$(printf '%s\n' "$before" | grep -c '^lf_spaces|')" -eq 2
@@ -207,7 +208,25 @@ if [ "$saas_flow" = yes ]; then
   test "$(printf '%s\n' "$before" | grep -c '^lf_group_grants|')" -eq 1
   printf '%s\n' "$before" | grep -q '^lf_members|'
   printf '%s\n' "$before" | grep -q '^lf_audit|'
-  export LF_UPGRADE_CORE_SOURCE="$root"
+  # Use a real, reviewed SaaS-capable intermediate with a strictly later
+  # migration in the target. Never pass off a same-version restart as an upgrade.
+  intermediate_phase=no
+  intermediate_version=0.18.38
+  intermediate_commit=6c828473b763f92f62229097a13bb019d00fe0a6
+  app_version() { sed -n 's/.*<version>\([^<]*\)<\/version>.*/\1/p' "$1/appinfo/info.xml"; }
+  installed_version() { compose exec -T --user www-data nextcloud php occ config:app:get librefinance installed_version | tr -d '\r'; }
+  target_version="$(app_version "$root")"
+  if [ -n "${LF_UPGRADE_INTERMEDIATE_SOURCE:-}" ]; then
+    test "$(git -C "$LF_UPGRADE_INTERMEDIATE_SOURCE" rev-parse HEAD)" = "$intermediate_commit"
+    git -C "$LF_UPGRADE_INTERMEDIATE_SOURCE" diff --quiet HEAD --
+    test "$(app_version "$LF_UPGRADE_INTERMEDIATE_SOURCE")" = "$intermediate_version"
+    test -n "$target_version" && test "$target_version" != "$intermediate_version"
+    test "$(printf '%s\n' "$intermediate_version" "$target_version" | sort -V | tail -n1)" = "$target_version"
+    export LF_UPGRADE_CORE_SOURCE="$LF_UPGRADE_INTERMEDIATE_SOURCE"
+    intermediate_phase=yes
+  else
+    export LF_UPGRADE_CORE_SOURCE="$root"
+  fi
   compose up -d --no-deps --force-recreate nextcloud
   # A previous occ run may have left maintenance mode set; occ upgrade refuses to start then.
   # The recreated container's entrypoint may still be running its own upgrade (which holds
@@ -224,6 +243,9 @@ if [ "$saas_flow" = yes ]; then
   compose exec -T --user www-data nextcloud php occ maintenance:mode --off || true
   compose exec -T -e LF_SYNTHETIC_LEDGER_INDEX=yes nextcloud php \
     /var/www/html/custom_apps/librefinance/tests/ci/check-ledger-index.php
+  if [ "$intermediate_phase" = yes ]; then
+    test "$(installed_version)" = "$intermediate_version"
+  fi
   after="$(snapshot_saas after)"
   if [ "$before" != "$after" ]; then
     echo 'FAIL: original accounting rows or permissions changed across the SaaS upgrade' >&2
@@ -244,18 +266,15 @@ if [ "$saas_flow" = yes ]; then
   test "$after" = "$(snapshot_saas after)"
   echo 'ALL CHECKS PASSED: SaaS legacy upgrade, exact rows, classification and unchanged permissions'
 
-  # ---- post-SaaS restart/idempotency rehearsal (same source, no version transition) ----
-  # Starts from the SaaS schema revision the first upgrade just installed. The second occ upgrade
-  # runs on the same core source (LF_UPGRADE_CORE_SOURCE is unchanged), so this is NOT a version
-  # upgrade: no post-SaaS source revision or migration exists. The legacy assertions
-  # above are unchanged: this phase only adds synthetic suspended, recovered, group-deleted and
-  # pending-expired-invitation environments owned by dedicated synthetic accounts, re-runs
-  # occ upgrade and requires the dumped SaaS rows to be byte-equal. LF_UPGRADE_POST_SAAS skips only the
-  # snapshot's three-table emptiness guard; the legacy-only snapshots above never set it.
+  # ---- Real chained post-SaaS upgrade, or explicitly local same-source rehearsal ----
+  # Seed populated governance at the verified intermediate, then switch to the
+  # current target and prove the actual installed version and all captured rows.
+  # A local run without the optional historical checkout still tests restart
+  # idempotency but must not claim a version transition.
   post_saas=no
   post_snapshot() {
     compose exec -T -e LF_SYNTHETIC_SAAS_UPGRADE=yes -e LF_UPGRADE_POST_SAAS=yes -e LF_UPGRADE_PHASE=after \
-      nextcloud php /tmp/upgrade-import-snapshot.php
+      -e LF_UPGRADE_INTERMEDIATE_PHASE="$intermediate_phase" nextcloud php /tmp/upgrade-import-snapshot.php
   }
   post_action() { # postseed|postverify: sets post_out, requires every check to pass
     # Runs as www-data: this action writes through the app services (SQLite files must stay owned by it).
@@ -278,6 +297,12 @@ if [ "$saas_flow" = yes ]; then
   test "$(printf '%s\n' "$post_before" | grep -c '^post_saas:lf_saas_external_grants|')" -eq 1
   test "$(printf '%s\n' "$post_before" | grep -c '^post_saas:lf_saas_external_audit|')" -eq 1
   printf '%s\n' "$post_before" | grep -q '^post_saas:lf_environment_audit|'
+  chained="$intermediate_phase"
+  if [ "$chained" = yes ]; then
+    test "$(installed_version)" = "$intermediate_version"
+    export LF_UPGRADE_CORE_SOURCE="$root"
+    intermediate_phase=no
+  fi
   compose up -d --no-deps --force-recreate nextcloud
   upgraded=no
   for attempt in 1 2 3 4 5 6; do
@@ -295,11 +320,39 @@ if [ "$saas_flow" = yes ]; then
     diff -u <(printf '%s\n' "$post_before") <(printf '%s\n' "$post_after") || true
     exit 1
   fi
-  echo 'PASS: byte-equal post-SaaS rows across the same-source restart/idempotency rehearsal (no version transition)'
+  if [ "$chained" = yes ]; then
+    test "$(installed_version)" = "$target_version"
+    compose exec -T -e LF_SYNTHETIC_LEDGER_INDEX=yes nextcloud php \
+      /var/www/html/custom_apps/librefinance/tests/ci/check-ledger-index.php
+    echo "PASS: byte-equal post-SaaS rows across real upgrade $intermediate_version -> $target_version"
+  else
+    echo 'PASS: byte-equal post-SaaS rows across the same-source restart/idempotency rehearsal (no version transition)'
+  fi
   post_action postverify
   printf '%s\n' "$post_out" | grep -Fxq 'RESULT|upgrade-saas-seed-postverify|status=passed'
   echo "RESULT|upgrade-post-saas-summary|engine=${LF_TEST_DATABASE:-unknown}|phases=postseed,byte-equal-post_saas-snapshot,postverify|marker=RESULT|upgrade-saas-seed-postverify|status=passed"
-  echo 'ALL CHECKS PASSED: post-SaaS restart/idempotency rehearsal (same source, no version transition), suspension, recovery, group deletion and invitation expiry'
+  if [ "$chained" = yes ]; then
+    echo "RESULT|upgrade-chain-summary|engine=$LF_TEST_DATABASE|from=$intermediate_version|to=$target_version|commit=$intermediate_commit|status=passed"
+    echo 'ALL CHECKS PASSED: chained post-SaaS upgrade, suspension, recovery, group deletion and invitation expiry'
+    # postverify deliberately restores the instance sharing policy, recording
+    # a new policy revision. Snapshot the post-verification state for restart.
+    restart_before="$(post_snapshot)"
+    compose up -d --no-deps --force-recreate nextcloud
+    upgraded=no
+    for attempt in 1 2 3 4 5 6; do
+      compose exec -T --user www-data nextcloud php occ maintenance:mode --off || true
+      compose exec -T --user www-data nextcloud php occ config:system:set maintenance --value=false --type=boolean || true
+      if compose exec -T --user www-data nextcloud php occ upgrade; then upgraded=yes; break; fi
+      sleep 10
+    done
+    test "$upgraded" = yes
+    compose exec -T --user www-data nextcloud php occ maintenance:mode --off || true
+    test "$(installed_version)" = "$target_version"
+    test "$restart_before" = "$(post_snapshot)"
+    echo 'PASS: byte-equal post-SaaS rows across target restart'
+  else
+    echo 'ALL CHECKS PASSED: post-SaaS restart/idempotency rehearsal (same source, no version transition), suspension, recovery, group deletion and invitation expiry'
+  fi
   # The restore rehearsal compares the (now post-SaaS) instance with its restored copy.
   post_saas=yes
   after="$(post_snapshot)"

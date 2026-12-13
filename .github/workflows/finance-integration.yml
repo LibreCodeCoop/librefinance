@@ -240,12 +240,20 @@ jobs:
       - name: Qualify historical fixture descriptor for Nextcloud 35
         if: matrix.nextcloud == 35
         run: python3 tests/ci/qualify-historical-fixture.py .ci-pre-saas-core
+      - name: Checkout pinned populated SaaS-capable intermediate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: LibreCodeCoop/librefinance
+          ref: 6c828473b763f92f62229097a13bb019d00fe0a6
+          path: .ci-post-saas-core
+          persist-credentials: false
       - name: Verify legacy accounting rows and grants survive SaaS upgrade
         env:
           LF_TEST_DATABASE: ${{ matrix.database }}
           LF_NEXTCLOUD_SOURCE: ${{ github.workspace }}/.ci-nextcloud-server
           LF_EXPECTED_NEXTCLOUD_MAJOR: ${{ matrix.nextcloud }}
           LF_UPGRADE_OLD_CORE_SOURCE: ${{ github.workspace }}/.ci-pre-saas-core
+          LF_UPGRADE_INTERMEDIATE_SOURCE: ${{ github.workspace }}/.ci-post-saas-core
           LF_UPGRADE_SCENARIO: saas
         run: bash tests/ci/upgrade-import.sh
 
