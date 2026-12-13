@@ -764,6 +764,13 @@ final class NeutralBundleImportService {
                 $result['settlements']['unresolved'][] = ['sourceId' => $s['sourceId'], 'reason' => 'currency_mismatch'];
                 continue;
             }
+            // Both explicit-journal and source-only settlements need an active bank account;
+            // otherwise allocate() would throw and roll back every valid peer.
+            $payAccount = $settlementAccounts[$s['accountSourceId']] ?? null;
+            if ($payAccount === null || !$payAccount['is_bank'] || !$payAccount['active']) {
+                $result['settlements']['unresolved'][] = ['sourceId' => $s['sourceId'], 'reason' => 'account_inactive'];
+                continue;
+            }
             $journalId = $s['journalId'] ?? null;
             if ($journalId === null) {
                 // Source-only payment: its destination journal is created only now, after the
@@ -775,11 +782,6 @@ final class NeutralBundleImportService {
                 if (isset($s['paymentDate'])
                     && substr((string)$s['paymentDate'], 0, 10) !== substr((string)$s['bookingDate'], 0, 10)) {
                     $result['settlements']['unresolved'][] = ['sourceId' => $s['sourceId'], 'reason' => 'settlement_date_mismatch'];
-                    continue;
-                }
-                $payAccount = $settlementAccounts[$s['accountSourceId']] ?? null;
-                if ($payAccount === null || !$payAccount['is_bank'] || !$payAccount['active']) {
-                    $result['settlements']['unresolved'][] = ['sourceId' => $s['sourceId'], 'reason' => 'account_inactive'];
                     continue;
                 }
                 $payKey = 'neutralpay:' . substr(hash('sha256', self::encode(['payment', $system,
