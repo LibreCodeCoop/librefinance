@@ -428,9 +428,12 @@ nunca é interpretado. O espaço de destino é o `{spaceId}` da rota.
   chunks remove apenas o motivo `chunk_unverified`; um recurso com status declarado
   `excluded`, `not_declared` ou qualquer outro diferente de `complete`/`empty`
   continua com `state` `unavailable` e aparece em `unavailableResources`, com o
-  status no campo `reason` (lacuna de cobertura). Um pacote cujos recursos são todos
-  `complete` ou `empty` tem `unavailableResources` vazio; um recurso verificado e
-  vazio permanece distinguível (`state` diferente de `unavailable`). A cobertura entra no
+  status no campo `reason` (lacuna de cobertura). `unavailableResources` só fica
+  vazio quando todo recurso exigido está declarado com status `complete` ou `empty`
+  e não tem chunk ausente: um recurso declarado `complete` com chunk ausente aparece
+  com o motivo `chunk_unverified`, e um recurso exigido omitido pelo pacote aparece
+  com o motivo `not_declared`. Um recurso verificado e vazio permanece distinguível
+  (`state` diferente de `unavailable`). A cobertura entra no
   `inventoryHash`.
   Limitações: capturas em estágio só são cobertas pelos lotes gerados pelo
   mapeamento do pacote neutro verificado (não há fonte independente de captura);
