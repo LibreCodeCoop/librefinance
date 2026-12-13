@@ -369,6 +369,18 @@ final class TaxCalculatorTest extends TestCase {
         ], $override);
     }
 
+    public function testHistoricalAdjustmentReconciliationPreservesSignedAmounts(): void {
+        $line = ['quantity' => -2, 'unit_price_minor' => 500, 'base_minor' => -1000,
+            'tax_minor' => 0, 'withheld_minor' => 0, 'total_minor' => -1000,
+            'tax_snapshot' => ['contractVersion' => 'librefinance.historical-adjustment.v1',
+                'isFiscalDocument' => false, 'grossMinor' => -1000,
+                'discountMinor' => 0, 'components' => []]];
+        self::assertSame(['discountMinor' => 0, 'components' => []], TaxCalculator::reconcileLine($line));
+        self::assertNull(TaxCalculator::reconcileLine(array_replace($line, ['tax_snapshot' => null])));
+        self::assertNull(TaxCalculator::reconcileLine(array_replace($line, ['base_minor' => -900, 'total_minor' => -900])));
+        self::assertNull(TaxCalculator::reconcileLine(array_replace($line, ['tax_minor' => 10, 'total_minor' => -990])));
+    }
+
     public function testReconcileLineNormalizesTheStoredVersionedSnapshot(): void {
         $result = TaxCalculator::reconcileLine(self::storedLine());
         $this->assertSame(1000, $result['discountMinor']);

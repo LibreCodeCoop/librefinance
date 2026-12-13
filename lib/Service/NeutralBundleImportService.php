@@ -1009,8 +1009,11 @@ final class NeutralBundleImportService {
                     break;
                 }
                 try {
-                    $calc = \OCA\LibreFinance\Domain\Invoicing\TaxCalculator::calculateComponents(
-                        $lr['quantity'], $lr['unitPriceMinor'], $lr['discountMinor'], $snapshots);
+                    $calc = $lr['quantity'] < 0
+                        ? \OCA\LibreFinance\Domain\Invoicing\TaxCalculator::calculateHistoricalAdjustment(
+                            $lr['quantity'], $lr['unitPriceMinor'])
+                        : \OCA\LibreFinance\Domain\Invoicing\TaxCalculator::calculateComponents(
+                            $lr['quantity'], $lr['unitPriceMinor'], $lr['discountMinor'], $snapshots);
                 } catch (DomainException $e) {
                     $ok = false;
                     $d('incompatible_bill_layout', 'tax_rule', $e->getMessage());
@@ -1021,7 +1024,7 @@ final class NeutralBundleImportService {
                 $expected += $calc['totalMinor'];
                 $withheldSum += $calc['withheldMinor'];
                 foreach ([$base, $taxSum, $withheldSum, $expected] as $component) {
-                    if ($component > \OCA\LibreFinance\Domain\Invoicing\TaxCalculator::MAX_MINOR) {
+                    if (abs($component) > \OCA\LibreFinance\Domain\Invoicing\TaxCalculator::MAX_MINOR) {
                         $ok = false;
                         $d('incompatible_bill_layout', 'total', 'invalid_invoice_total');
                         break 2;
@@ -1120,13 +1123,13 @@ final class NeutralBundleImportService {
         }
         $quantity = $o['quantity'] ?? null;
         // Native TaxCalculator limit: quantities above 100000 are rejected for the whole batch.
-        if (is_int($quantity) && $quantity > 0 && $quantity <= 100000) {
+        if (is_int($quantity) && $quantity !== 0 && $quantity >= -100000 && $quantity <= 100000) {
             $quantity = (int)$quantity;
         } elseif (is_string($quantity)
-            && preg_match('/^([0-9]{1,12})(?:\.0{1,8})?$/D', $quantity, $qm) === 1
-            && ($qs = ltrim($qm[1], '0')) !== '' && strlen($qs) <= 6 && (int)$qs <= 100000) {
-            // Whole decimal text (leading zeros allowed): converted without rounding.
-            $quantity = (int)$qs;
+            && preg_match('/^(-?)([0-9]{1,12})(?:\.0{1,8})?$/D', $quantity, $qm) === 1
+            && ($qs = ltrim($qm[2], '0')) !== '' && strlen($qs) <= 6 && (int)$qs <= 100000) {
+            // Exact whole decimal text, preserving the sign of historical adjustments.
+            $quantity = (int)($qm[1] . $qs);
         } else {
             $ok = false;
             $d('unqualified_field', 'quantity', 'explicit_quantity_required');
@@ -1147,14 +1150,14 @@ final class NeutralBundleImportService {
             $ok = false;
             $d('unqualified_field', 'discount', 'amount_required');
         } elseif ($money !== null && $unit !== null && is_int($quantity)
-            && $money['discount'] > $quantity * $unit) {
+            && $quantity > 0 && $money['discount'] > $quantity * $unit) {
             // The native calculator rejects a discount above the line gross (invalid_discount).
             $ok = false;
             $d('incompatible_bill_layout', 'discount', 'discount_exceeds_line_gross');
         }
         // The native calculator rejects a line whose gross exceeds its limit for the whole batch.
-        if ($money !== null && $unit !== null && is_int($quantity) && $quantity > 0
-            && $unit > intdiv(\OCA\LibreFinance\Domain\Invoicing\TaxCalculator::MAX_MINOR, $quantity)) {
+        if ($money !== null && $unit !== null && is_int($quantity) && $quantity !== 0
+            && $unit > intdiv(\OCA\LibreFinance\Domain\Invoicing\TaxCalculator::MAX_MINOR, abs($quantity))) {
             $ok = false;
             $d('incompatible_bill_layout', 'unit_price', 'line_gross_exceeds_native_limit');
         }
@@ -1202,6 +1205,12 @@ final class NeutralBundleImportService {
             // Absent or unrecognized tax evidence is never an inferred zero tax.
             $ok = false;
             $d('unqualified_field', 'tax_evidence', 'explicit_tax_evidence_required');
+        }
+        if (is_int($quantity) && $quantity < 0
+            && ($unit === null || $unit <= 0 || ($money['discount'] ?? null) !== 0
+                || $evidence !== 'none' || $ruleIds !== [])) {
+            $ok = false;
+            $d('incompatible_bill_layout', 'quantity', 'historical_adjustment_requires_zero_tax_and_discount');
         }
         self::leftovers($line, $lineRes, $d);
         if (!$ok || $money === null || $description === null || $unit === null) {

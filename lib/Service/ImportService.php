@@ -1770,10 +1770,10 @@ final class ImportService {
                 $quantity = $line['quantity'] ?? null;
                 // A non-integer quantity is kept verbatim as text and reported
                 // as unsupported by inspection; it is never rounded.
-                if (is_int($quantity) && $quantity > 0 && $quantity <= 1000000000) {
+                if (is_int($quantity) && $quantity !== 0 && $quantity >= -100000 && $quantity <= 1000000000) {
                     $quantity = (int)$quantity;
                 } elseif (!is_string($quantity)
-                    || preg_match('/^\d{1,12}(?:\.\d{1,8})?$/D', $quantity) !== 1) {
+                    || preg_match('/^-?\d{1,12}(?:\.\d{1,8})?$/D', $quantity) !== 1) {
                     throw new DomainException('invalid_import_bill');
                 }
                 $taxRefs = $line['taxRuleSourceIds'] ?? [];

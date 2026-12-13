@@ -54,6 +54,24 @@ final class TaxCalculator {
 
     public const CONTRACT_VERSION='librefinance.commercial-calculation.v1';
     public const MAX_COMPONENTS=10;
+    public const HISTORICAL_ADJUSTMENT_VERSION='librefinance.historical-adjustment.v1';
+
+    /**
+     * Historical negative line with exact positive unit price and no tax or
+     * discount. This is not a newly issued credit note or an allocation.
+     * The enclosing imported document must still have positive net total.
+     */
+    public static function calculateHistoricalAdjustment(int $quantity,int $unitPriceMinor):array {
+        if ($quantity>=0 || $quantity < -100000 || $unitPriceMinor<=0
+            || $unitPriceMinor>intdiv(self::MAX_MINOR,abs($quantity))) {
+            throw new DomainException('invalid_line_amount');
+        }
+        $gross=$quantity*$unitPriceMinor;
+        return ['contractVersion'=>self::HISTORICAL_ADJUSTMENT_VERSION,
+            'isFiscalDocument'=>false,'grossMinor'=>$gross,'discountMinor'=>0,
+            'baseMinor'=>$gross,'taxMinor'=>0,'withheldMinor'=>0,'totalMinor'=>$gross,
+            'components'=>[]];
+    }
 
     /**
      * Versioned generic commercial contract (v1). Not a fiscal qualification:
@@ -192,6 +210,25 @@ final class TaxCalculator {
         $tax=(int)$line['tax_minor'];
         $withheld=(int)$line['withheld_minor'];
         $total=(int)$line['total_minor'];
+        if ($quantity<0) {
+            $snapshot=$line['tax_snapshot']??null;
+            if (is_string($snapshot)) $snapshot=json_decode($snapshot,true);
+            try {
+                $adjustment=self::calculateHistoricalAdjustment($quantity,$unit);
+            } catch (DomainException) {
+                return null;
+            }
+            if (!is_array($snapshot)
+                || ($snapshot['contractVersion']??null)!==self::HISTORICAL_ADJUSTMENT_VERSION
+                || ($snapshot['isFiscalDocument']??null)!==false
+                || ($snapshot['grossMinor']??null)!==$adjustment['grossMinor']
+                || ($snapshot['discountMinor']??null)!==0 || ($snapshot['components']??null)!==[]
+                || $base!==$adjustment['baseMinor'] || $total!==$adjustment['totalMinor']
+                || $tax!==0 || $withheld!==0) {
+                return null;
+            }
+            return ['discountMinor'=>0,'components'=>[]];
+        }
         if ($quantity<1 || $quantity>100000 || $unit<0 || $unit>intdiv(self::MAX_MINOR,$quantity)
             || $base<0 || $tax<0 || $withheld<0 || $total!==$base+$tax-$withheld
             || $total<0 || $total>self::MAX_MINOR) {

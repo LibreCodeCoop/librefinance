@@ -437,7 +437,7 @@ class FinanceApi {
         $this->requireModuleCapability($spaceId, $moduleId, 'imports.read');
         try {
             return ['totals' => \OCP\Server::get(\OCA\LibreFinance\Domain\Invoicing\InvoiceService::class)
-                ->previewTotals($spaceId, $issueOn, $lines, $country, $region), 'reason' => null];
+                ->previewTotals($spaceId, $issueOn, $lines, $country, $region, true), 'reason' => null];
         } catch (DomainException $e) {
             return ['totals' => null, 'reason' => 'bill_calculation_rejected'];
         }

@@ -958,3 +958,10 @@ Historical commercial document numbers retain internal ASCII spaces within the
 native uppercase key grammar (2–80 characters). Outer spaces are normalized;
 control characters and ambiguous destination keys are rejected. The original
 source identifier remains in the capture evidence.
+
+A historical commercial line may have an exact negative whole quantity and
+positive unit price only when its tax and discount evidence is explicitly zero.
+The stored signed line retains a distinct historical adjustment snapshot;
+ordinary new drafts do not accept this form. The document must still have a
+positive, independently matched net total. Taxed or discounted negative lines
+remain withheld until their source semantics are supported.

@@ -269,7 +269,7 @@ final class NeutralRecordLayoutValidator {
                     ? DateTimeImmutable::createFromFormat('!Y-m-d', $v) : false;
                 return $d !== false && $d->format('Y-m-d') === $v;
             case 'decimal':
-                return is_string($v) && preg_match('/^\d{1,12}(?:\.\d{1,8})?$/D', $v) === 1
+                return is_string($v) && preg_match('/^-?\d{1,12}(?:\.\d{1,8})?$/D', $v) === 1
                     && preg_match('/[1-9]/', $v) === 1;
         }
         return false;

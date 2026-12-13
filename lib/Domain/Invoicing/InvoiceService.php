@@ -369,13 +369,21 @@ final class InvoiceService {
     public function create(int $spaceId,string $number,string $kind,int $contactId,
         string $issueOn,string $dueOn,array $lines,string $country,?string $region=null,
         array $customFields=[]):array {
+        return $this->createDraft($spaceId,$number,$kind,$contactId,$issueOn,$dueOn,$lines,
+            $country,$region,$customFields,false);
+    }
+
+    /** The historical path alone may carry signed, evidenced adjustments. */
+    private function createDraft(int $spaceId,string $number,string $kind,int $contactId,
+        string $issueOn,string $dueOn,array $lines,string $country,?string $region,
+        array $customFields,bool $historical):array {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'invoice.manage');
         $number=strtoupper(trim($number, ' '));
         if(!preg_match('~^[A-Z0-9_./: -]{2,80}$~D',$number)){throw new DomainException('invalid_invoice_number');}
         if(!in_array($kind,['invoice','bill'],true)){throw new DomainException('invalid_invoice_kind');}
         ['country'=>$country,'region'=>$region,'details'=>$details,'totals'=>$totals,
             'currency'=>$currency,'custom'=>$custom]=$this->prepareDraft($spaceId,$kind,0,true,
-            $contactId,$issueOn,$dueOn,$lines,$country,$region,$customFields);
+            $contactId,$issueOn,$dueOn,$lines,$country,$region,$customFields,$historical);
         $this->db->beginTransaction();
         try{
             $this->insert('lfi_invoices',[
@@ -740,7 +748,7 @@ final class InvoiceService {
      */
     private function prepareDraft(int $spaceId,string $kind,int $entityId,bool $isNew,
         int $contactId,string $issueOn,string $dueOn,array $lines,string $country,
-        ?string $region,array $customFields):array {
+        ?string $region,array $customFields,bool $historical=false):array {
         $country=strtoupper(trim($country));
         $region=$region!==null && trim($region)!==''?strtoupper(trim($region)):null;
         if(!preg_match('/^[A-Z]{2}$/',$country)
@@ -751,7 +759,7 @@ final class InvoiceService {
         if($dueOn<$issueOn){throw new DomainException('invalid_invoice_period');}
         if($contactId<=0){throw new DomainException('contact_required');}
         $this->finance->requireActiveContact($spaceId,self::MODULE,$contactId);
-        ['details'=>$details,'totals'=>$totals]=$this->calculateLines($spaceId,$issueOn,$lines,$country,$region);
+        ['details'=>$details,'totals'=>$totals]=$this->calculateLines($spaceId,$issueOn,$lines,$country,$region,$historical);
         $currency=$this->finance->currency($spaceId,self::MODULE);
         $custom=$this->customFields->validateValues($spaceId,$customFields,$isNew,$entityId,$kind);
         return ['country'=>$country,'region'=>$region,'details'=>$details,'totals'=>$totals,
@@ -766,7 +774,7 @@ final class InvoiceService {
      * @return array{details:list<array<string,mixed>>,totals:array<string,int>}
      */
     private function calculateLines(int $spaceId,string $issueOn,array $lines,string $country,
-        ?string $region):array {
+        ?string $region,bool $historical=false):array {
         if(count($lines)<1 || count($lines)>20){throw new DomainException('invalid_invoice_lines');}
         $details=[];$totals=['baseMinor'=>0,'taxMinor'=>0,'withheldMinor'=>0,'totalMinor'=>0];
         foreach($lines as $index=>$line){
@@ -785,7 +793,15 @@ final class InvoiceService {
             if(($taxIds!==null || $discount!==null) && $taxId!==null){
                 throw new DomainException('unsupported_tax_combination');
             }
-            if($taxIds!==null || $discount!==null){
+            if($quantity<0 && $historical){
+                if($taxId!==null || ($taxIds!==null && $taxIds!==[]) || ($discount??0)!==0){
+                    throw new DomainException('invalid_historical_adjustment');
+                }
+                $calculated=TaxCalculator::calculateHistoricalAdjustment($quantity,$unitPrice);
+                $snapshot=json_encode(['contractVersion'=>$calculated['contractVersion'],
+                    'isFiscalDocument'=>false,'grossMinor'=>$calculated['grossMinor'],
+                    'discountMinor'=>0,'components'=>[]],JSON_THROW_ON_ERROR);
+            } elseif($taxIds!==null || $discount!==null){
                 // Opt-in v1 multi-component contract; legacy lines never reach it.
                 if(($taxIds!==null && !is_array($taxIds)) || ($discount!==null && !is_int($discount))){
                     throw new DomainException('invalid_invoice_lines');
@@ -804,7 +820,7 @@ final class InvoiceService {
             }
             foreach($totals as $key=>$current){
                 $value=$current+$calculated[$key];
-                if($value>TaxCalculator::MAX_MINOR){throw new DomainException('invalid_invoice_total');}
+                if(abs($value)>TaxCalculator::MAX_MINOR){throw new DomainException('invalid_invoice_total');}
                 $totals[$key]=$value;
             }
             $details[]=[
@@ -815,7 +831,7 @@ final class InvoiceService {
                 'withheld_minor'=>$calculated['withheldMinor'],'total_minor'=>$calculated['totalMinor'],
             ];
         }
-        if($totals['totalMinor']<=0){throw new DomainException('invalid_invoice_total');}
+        if($totals['totalMinor']<=0 || $totals['baseMinor']<0){throw new DomainException('invalid_invoice_total');}
         return ['details'=>$details,'totals'=>$totals];
     }
 
@@ -828,7 +844,7 @@ final class InvoiceService {
      * @return array{baseMinor:int,taxMinor:int,withheldMinor:int,totalMinor:int}
      */
     public function previewTotals(int $spaceId,string $issueOn,array $lines,string $country,
-        ?string $region=null):array {
+        ?string $region=null,bool $historical=false):array {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'invoice.read');
         $country=strtoupper(trim($country));
         $region=$region!==null && trim($region)!==''?strtoupper(trim($region)):null;
@@ -837,7 +853,7 @@ final class InvoiceService {
             throw new DomainException('invalid_invoice_jurisdiction');
         }
         self::date($issueOn);
-        return $this->calculateLines($spaceId,$issueOn,$lines,$country,$region)['totals'];
+        return $this->calculateLines($spaceId,$issueOn,$lines,$country,$region,$historical)['totals'];
     }
 
     /**
@@ -899,8 +915,8 @@ final class InvoiceService {
         }
         $this->db->beginTransaction();
         try{
-            $draft=$this->create($spaceId,$number,$kind,$contactId,$issueOn,$dueOn,
-                $lines,$country,$region);
+            $draft=$this->createDraft($spaceId,$number,$kind,$contactId,$issueOn,$dueOn,
+                $lines,$country,$region,[],true);
             if($draft['totalMinor']!==$totalMinor
                 ||($expected['subtotalMinor']!==null && $draft['subtotalMinor']!==$expected['subtotalMinor'])
                 ||($expected['taxMinor']!==null && $draft['taxMinor']!==$expected['taxMinor'])){
