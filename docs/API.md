@@ -404,6 +404,24 @@ nunca é interpretado. O espaço de destino é o `{spaceId}` da rota.
   `incompatible_invoice_layout`, `bill_payment_review_required` ou
   `unresolved_reference`. Nenhum pagamento, liquidação ou documento fiscal é criado.
   Não grava nada.
+- `POST /spaces/{spaceId}/neutral-import/currency-inventory` (`imports.read`):
+  inventário somente leitura (`writes=false`) das moedas e escalas monetárias
+  declaradas no pacote verificado e nos lotes preparados a partir dele; reutiliza a
+  validação e o vínculo de origem do mapeamento. Entrada: `bundleJson`,
+  `sourceWorkspaceId` e `offset`. A resposta traz `counts` (contagens completas por
+  fonte, recurso, moeda, escala e classe), `classes`, `totals`, `registryVersion`,
+  `inventoryHash` (estável em revisões repetidas) e as linhas de evidência `rows`
+  (uma por registro, ordenadas por fonte, recurso e identificador), paginadas por
+  `offset` com no máximo 500 linhas: `total`, `returned`, `nextOffset` e `truncated`
+  nunca omitem resultados em silêncio. Classes (contra o registro
+  `CurrencyMetadata`): `supported_creatable`, `supported_rate_only` (escala do
+  registro, mas não criável), `unsupported_currency` (sem escala no registro),
+  `scale_mismatch` (escala declarada difere da do registro), `inconsistent`
+  (várias moedas ou escalas em um registro, ou a mesma moeda com escalas diferentes
+  no mesmo recurso) e `unresolved` (moeda ou escala ausente ou malformada).
+  Limitações: capturas em estágio só são cobertas pelos lotes gerados pelo
+  mapeamento do pacote neutro verificado (não há fonte independente de captura);
+  não converte, reavalia nem lança moeda estrangeira; `counts` não é paginado.
 - `POST /spaces/{spaceId}/neutral-import/plan` (`imports.read`): recalcula os lotes e
   devolve o plano do lote `batchIndex` pelo `ImportService`, com `binding`. O
   `planHash` inclui o vínculo (manifesto, espaço de origem, hash do mapeamento,

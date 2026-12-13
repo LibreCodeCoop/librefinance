@@ -741,6 +741,18 @@ through their staging services, settlements through `InvoiceService::allocate` k
 source identity, reconciliations through `BankingService::match` with the idempotent replay
 path), so an exact replay or a rerun after an interruption never duplicates an effect.
 
+Currency inventory (#436): `POST /spaces/{spaceId}/neutral-import/currency-inventory`
+(`imports.read`, read-only, `writes=false`) reports, from the verified bundle records and the
+staged batches built by the same mapping, the counts by resource, currency and declared scale
+and one evidence row per record, classified against `CurrencyMetadata`: `supported_creatable`,
+`supported_rate_only`, `unsupported_currency`, `scale_mismatch` (e.g. JPY at 2, KWD at 2),
+`inconsistent` (several currencies or scales in one record, or one currency with different
+scales in one resource) and `unresolved` (missing or malformed currency or scale). Rows are
+sorted and paged by `offset` (at most 500 per page) with `total`, `returned`, `nextOffset` and
+`truncated`; `inventoryHash` is stable across repeated reviews. Limitation: staged captures are
+inventoried only through the batches of the verified neutral bundle mapping; no standalone
+staged-capture source is read. No conversion, revaluation or foreign-currency posting occurs.
+
 Expected bank closing balance: `FinanceApi::bankClosingBalance` sums the posted postings of
 bank-flagged accounts up to the inclusive cutoff day, in the functional currency only (mixed
 currencies or unknown scale make it unavailable, never zero). The

@@ -52,6 +52,13 @@ erros 401, 403, 404, 409 e 422 declarados no PHPDoc. Os três arquivos oficiais
 são regenerados apenas pelo nextcloud/openapi-extractor; `tests/openapi/native-pilot.mjs`
 valida o contrato.
 
+O inventário somente leitura de moedas e escalas (#436) é
+`ImportController::currencyInventory` (`POST /api/spaces/{spaceId}/neutral-import/currency-inventory`),
+com o tipo `LibreFinanceNeutralCurrencyInventory` em `lib/ResponseDefinitions.php`
+(`total`, `returned`, `nextOffset`, `truncated`, `registryVersion`, `inventoryHash` e `writes`);
+`tests/openapi/native-pilot.mjs` valida o contrato e rejeita deliberadamente uma
+especificação desatualizada. Os três JSON oficiais são regenerados apenas pelo extrator.
+
 A importação de pacote neutro (#369) são as operações tipadas
 `ImportController::neutralReview`, `neutralPlan` e `neutralApply`
 (`POST /api/spaces/{spaceId}/neutral-import/{review,plan,apply}`), com os tipos

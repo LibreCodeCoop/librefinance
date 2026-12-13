@@ -29,6 +29,9 @@ use OCA\LibreFinance\PublicAPI\FinanceApi;
  */
 final class NeutralBundleImportService {
     public const REVIEW_FORMAT = 'librefinance.neutral-import-review.v1';
+    public const INVENTORY_FORMAT = 'librefinance.currency-inventory.v1';
+    /** Fixed page cap of the currency inventory evidence rows; never silently exceeded. */
+    public const MAX_INVENTORY_ROWS = 500;
     private const MODULE = 'librefinance_import';
     private const NORMALIZED = 'librefinance.normalized.v1';
     private const MAX_RECORDS = 100;
@@ -150,6 +153,173 @@ final class NeutralBundleImportService {
                 'index' => $i, 'sha256' => $b['sha256'], 'records' => $b['records'],
                 'bytes' => $b['bytes'], 'counts' => $b['counts'],
             ], $m['batches'], array_keys($m['batches'])),
+            'writes' => false,
+        ];
+    }
+
+    /**
+     * Read-only inventory of the currencies and declared monetary scales observed in
+     * the verified bundle and in the staged batches built from it by mapping(). It
+     * reuses the verified mapping path (bundle validation and source binding), adds
+     * no decoder or persistence and never converts, revalues or posts anything.
+     *
+     * @return array<string,mixed>
+     */
+    public function currencyInventory(int $spaceId, string $bundleJson, string $sourceWorkspaceId,
+        int $offset = 0): array {
+        $this->finance->requireModuleCapability($spaceId, self::MODULE, 'imports.read');
+        $m = $this->mapping($spaceId, $bundleJson, $sourceWorkspaceId);
+        return self::inventory($spaceId, $m, max(0, $offset));
+    }
+
+    /**
+     * Pure inventory of an already validated mapping: no database, capability or write.
+     *
+     * @param array<string,mixed> $m mapping() result
+     * @return array<string,mixed>
+     */
+    private static function inventory(int $spaceId, array $m, int $offset): array {
+        // Observations per record: [source, resource, recordId] => list of [currency, scale].
+        $records = [];
+        foreach ($m['currencyEvidence'] as $e) {
+            $records['bundle' . "\0" . $e['resource'] . "\0" . $e['recordId']] = ['source' => 'bundle',
+                'resource' => (string)$e['resource'], 'recordId' => (string)$e['recordId'], 'pairs' => $e['pairs']];
+        }
+        foreach ($m['batches'] as $batch) {
+            $document = json_decode((string)$batch['json'], true, 32);
+            foreach (is_array($document) ? $document : [] as $section => $rows) {
+                if (!isset(self::SECTIONS[$section]) || !is_array($rows)) {
+                    continue;
+                }
+                foreach ($rows as $row) {
+                    if (!is_array($row)) {
+                        continue;
+                    }
+                    $id = (string)($row['sourceId'] ?? '');
+                    $stage = [[$row]];
+                    foreach ($row['lines'] ?? [] as $line) {
+                        $stage[] = [$line];
+                    }
+                    foreach ($stage as [$item]) {
+                        if (!is_array($item) || !array_key_exists('currency', $item)
+                            || !array_key_exists('currencyScale', $item)) {
+                            continue;
+                        }
+                        $key = 'staged' . "\0" . $section . "\0" . $id;
+                        $records[$key] ??= ['source' => 'staged', 'resource' => (string)$section,
+                            'recordId' => $id, 'pairs' => []];
+                        $records[$key]['pairs'][] = [$item['currency'], $item['currencyScale']];
+                    }
+                }
+            }
+        }
+        $valid = static fn(mixed $c, mixed $s): bool => is_string($c) && preg_match('/^[A-Z]{3}$/D', $c) === 1
+            && is_int($s) && $s >= 0 && $s <= self::MAX_SCALE;
+        // Scales declared per currency within one resource: several are incompatible.
+        $scalesOf = [];
+        foreach ($records as $r) {
+            foreach ($r['pairs'] as [$c, $s]) {
+                if ($valid($c, $s)) {
+                    $scalesOf[$r['source'] . "\0" . $r['resource'] . "\0" . $c][$s] = true;
+                }
+            }
+        }
+        $classNames = ['supported_creatable', 'supported_rate_only', 'unsupported_currency',
+            'scale_mismatch', 'inconsistent', 'unresolved'];
+        $classes = array_fill_keys($classNames, 0);
+        $counts = [];
+        $rows = [];
+        $entries = 0;
+        foreach ($records as $r) {
+            $currencies = [];
+            $scales = [];
+            foreach ($r['pairs'] as [$c, $s]) {
+                $currencies[self::encode($c)] = true;
+                $scales[self::encode($s)] = true;
+            }
+            $detail = null;
+            if (count($currencies) > 1) {
+                $detail = 'multiple_currencies';
+            } elseif (count($scales) > 1) {
+                $detail = 'multiple_scales';
+            }
+            $entryClasses = [];
+            foreach ($r['pairs'] as [$c, $s]) {
+                $class = CurrencyMetadata::classify($c, $s);
+                $entryDetail = $detail;
+                if ($entryDetail === null && $valid($c, $s)
+                    && count($scalesOf[$r['source'] . "\0" . $r['resource'] . "\0" . $c]) > 1) {
+                    $entryDetail = 'resource_scale_conflict';
+                }
+                if ($entryDetail !== null) {
+                    $class = 'inconsistent';
+                } elseif ($class === 'unresolved') {
+                    $entryDetail = is_string($c) && preg_match('/^[A-Z]{3}$/D', $c) === 1
+                        ? 'scale_missing_or_malformed' : 'currency_missing_or_malformed';
+                }
+                $entryClasses[$class] = true;
+                $normalizedCurrency = is_string($c) && preg_match('/^[A-Z]{3}$/D', $c) === 1 ? $c : null;
+                $normalizedScale = is_int($s) && $s >= 0 && $s <= self::MAX_SCALE ? $s : null;
+                $countKey = implode("\0", [$r['source'], $r['resource'], (string)$normalizedCurrency,
+                    $normalizedScale === null ? '' : (string)$normalizedScale, $class]);
+                $counts[$countKey] ??= ['source' => $r['source'], 'resource' => $r['resource'],
+                    'currency' => $normalizedCurrency, 'scale' => $normalizedScale,
+                    'classification' => $class, 'records' => 0, 'entries' => 0, 'seen' => []];
+                ++$counts[$countKey]['entries'];
+                if (!isset($counts[$countKey]['seen'][$r['recordId']])) {
+                    $counts[$countKey]['seen'][$r['recordId']] = true;
+                    ++$counts[$countKey]['records'];
+                }
+                ++$classes[$class];
+                ++$entries;
+                $rowDetail ??= $entryDetail;
+                $last = [$c, $s];
+            }
+            $rowClass = isset($entryClasses['inconsistent']) ? 'inconsistent' : (string)array_key_first($entryClasses);
+            if (count($entryClasses) > 1 && $rowClass !== 'inconsistent') {
+                $rowClass = 'inconsistent';
+            }
+            $single = $rowClass !== 'inconsistent' && $last !== null;
+            $rows[] = ['source' => $r['source'], 'resource' => $r['resource'], 'recordId' => $r['recordId'],
+                'currency' => $single && is_string($last[0]) && preg_match('/^[A-Z]{3}$/D', $last[0]) === 1 ? $last[0] : null,
+                'scale' => $single && $valid('AAA', $last[1]) ? $last[1] : null,
+                'classification' => $rowClass, 'entries' => count($r['pairs']),
+                'detail' => $rowDetail ?? ($rowClass === 'inconsistent' ? 'multiple_evidence' : null)];
+            unset($rowDetail, $last);
+        }
+        usort($rows, static fn(array $a, array $b): int => strcmp(
+            implode("\0", [$a['source'], $a['resource'], $a['recordId']]),
+            implode("\0", [$b['source'], $b['resource'], $b['recordId']])));
+        ksort($counts, SORT_STRING);
+        $counts = array_values(array_map(static function (array $c): array {
+            unset($c['seen']);
+            return $c;
+        }, $counts));
+        $total = count($rows);
+        $page = array_slice($rows, $offset, self::MAX_INVENTORY_ROWS);
+        $next = $offset + count($page);
+        $truncated = $next < $total;
+        $totals = ['records' => $total, 'entries' => $entries];
+        $hash = hash('sha256', self::encode(['librefinance.currency-inventory.v1', CurrencyMetadata::VERSION,
+            $m['manifestSha256'], $m['mappingHash'], $totals, $classes, $counts, $rows]));
+        return [
+            'format' => self::INVENTORY_FORMAT,
+            'source' => ['system' => $m['system'], 'instanceId' => $m['instanceId'],
+                'workspaceId' => $m['workspaceId'], 'bindingVerified' => true],
+            'destination' => ['spaceId' => $spaceId],
+            'manifestSha256' => $m['manifestSha256'],
+            'mappingHash' => $m['mappingHash'],
+            'registryVersion' => CurrencyMetadata::VERSION,
+            'totals' => $totals,
+            'classes' => $classes,
+            'counts' => $counts,
+            'total' => $total,
+            'returned' => count($page),
+            'offset' => $offset,
+            'nextOffset' => $truncated ? $next : null,
+            'truncated' => $truncated,
+            'rows' => $page,
+            'inventoryHash' => $hash,
             'writes' => false,
         ];
     }
@@ -311,6 +481,21 @@ final class NeutralBundleImportService {
             ksort($list, SORT_STRING);
         }
         unset($list);
+        // Observed money evidence of every verified record of the workspace (read-only inventory).
+        $currencyEvidence = [];
+        foreach ($report['verifiedRecords'] as $record) {
+            if ($record['workspaceId'] !== $workspaceId || !is_array($record['money'] ?? null)
+                || $record['money'] === []) {
+                continue;
+            }
+            $pairs = [];
+            foreach ($record['money'] as $money) {
+                $pairs[] = [is_array($money) ? ($money['currency'] ?? null) : null,
+                    is_array($money) ? ($money['scale'] ?? null) : null];
+            }
+            $currencyEvidence[] = ['resource' => (string)$record['resource'],
+                'recordId' => (string)$record['id'], 'pairs' => $pairs];
+        }
         $byResource = $this->applyLayouts($byResource, $coverage, $workspaceId, $diag);
 
         $rows = $this->mapRecords($byResource, $usable, $diag, $workspaceId);
@@ -398,7 +583,7 @@ final class NeutralBundleImportService {
             'bundleStatus' => (string)$report['status'],
             'coverage' => $coverage, 'records' => $totals, 'controls' => $controls,
             'diagnostics' => $diag, 'batches' => $batches, 'mappingHash' => $mappingHash,
-            'effects' => $effects,
+            'effects' => $effects, 'currencyEvidence' => $currencyEvidence,
         ];
     }
 

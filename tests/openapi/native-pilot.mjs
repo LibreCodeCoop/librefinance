@@ -168,7 +168,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       [method.toUpperCase() + ' ' + path.replace(/^\/index\.php/, ''), item[method]]))
     .filter(([key]) => bankKeys.has(key)))
   const keyOf = route => route.request + ' ' + route.path
-  assert.equal(routes.length, 58) // includes cutover reconciliation (#416), bank match release (#419), audit of inconsistencies (#404), financial summary, drill-down and export (#402), neutral financial effects plan and apply (#401), member capital and reserve summary, drill-down and export (#403), migration control totals (#371), bank connections (#332), auto-sync opt-in (#372), sync status and trigger (#361), import-sources list and preview (#331), historical relationships (#360), source bindings (#368), ledger controls (#377) and neutral-bundle import review, plan and apply (#369)
+  assert.equal(routes.length, 59) // includes currency inventory (#436), cutover reconciliation (#416), bank match release (#419), audit of inconsistencies (#404), financial summary, drill-down and export (#402), neutral financial effects plan and apply (#401), member capital and reserve summary, drill-down and export (#403), migration control totals (#371), bank connections (#332), auto-sync opt-in (#372), sync status and trigger (#361), import-sources list and preview (#331), historical relationships (#360), source bindings (#368), ledger controls (#377) and neutral-bundle import review, plan and apply (#369)
   assert.deepEqual([...operations.keys()].sort(), routes.map(keyOf).sort())
   {
     const key = exportRoute.request + ' ' + exportRoute.path
@@ -375,6 +375,12 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       ['format', 'source', 'destination', 'manifestSha256', 'bundleStatus', 'mappingHash', 'coverage',
         'records', 'controls', 'diagnosticTotal', 'diagnosticsTruncated', 'diagnostics', 'batches', 'writes'],
       [['spaceId', true]], [['bundleJson', true], ['sourceWorkspaceId', true], ['diagnosticOffset', false]]],
+    // Read-only currency and monetary scale inventory (#436).
+    'librefinance.import.currencyinventory': ['200', ['401', '403', '404', '409', '422'],
+      ['format', 'source', 'destination', 'manifestSha256', 'mappingHash', 'registryVersion', 'totals',
+        'classes', 'counts', 'total', 'returned', 'offset', 'nextOffset', 'truncated', 'rows',
+        'inventoryHash', 'writes'],
+      [['spaceId', true]], [['bundleJson', true], ['sourceWorkspaceId', true], ['offset', false]]],
     'librefinance.import.neutralplan': ['200', ['401', '403', '404', '409', '422'],
       ['batchIndex', 'batchCount', 'batchSha256', 'mappingHash', 'binding', 'plan'],
       [['spaceId', true]], [['bundleJson', true], ['sourceWorkspaceId', true], ['batchIndex', true],
@@ -568,6 +574,31 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   delete staleNeutralNextApply.responses['200'].content['application/json'].schema.properties.nextOffset
   staleNeutralNext.set('POST ' + base + 'neutral-import/apply', staleNeutralNextApply)
   assert.throws(() => assertNeutralImport(staleNeutralNext), /neutral apply response lacks nextOffset/)
+
+  // Read-only currency inventory (#436): paginated evidence that is never silently truncated.
+  const assertCurrencyInventory = specOperations => {
+    const inventory = specOperations.get('POST ' + base + 'neutral-import/currency-inventory')
+    assert(inventory, 'currency inventory route')
+    const request = inventory.requestBody.content['application/json'].schema
+    for (const field of ['sourceWorkspaceId', 'bundleJson']) {
+      assert(request.properties[field], 'currency inventory request lacks ' + field)
+      assert((request.required ?? []).includes(field), 'currency inventory ' + field + ' is required')
+    }
+    assert(request.properties.offset, 'currency inventory request lacks offset')
+    const body = inventory.responses['200'].content['application/json'].schema
+    for (const field of ['total', 'returned', 'nextOffset', 'truncated', 'registryVersion', 'writes', 'inventoryHash', 'counts', 'rows']) {
+      assert(body.properties[field], 'currency inventory response lacks ' + field)
+    }
+  }
+  assertCurrencyInventory(operations)
+  const staleInventory = new Map(operations)
+  staleInventory.delete('POST ' + base + 'neutral-import/currency-inventory')
+  assert.throws(() => assertCurrencyInventory(staleInventory), /currency inventory route/)
+  const staleInventoryTruncation = new Map(operations)
+  const staleInventoryOp = structuredClone(operations.get('POST ' + base + 'neutral-import/currency-inventory'))
+  delete staleInventoryOp.responses['200'].content['application/json'].schema.properties.truncated
+  staleInventoryTruncation.set('POST ' + base + 'neutral-import/currency-inventory', staleInventoryOp)
+  assert.throws(() => assertCurrencyInventory(staleInventoryTruncation), /currency inventory response lacks truncated/)
 
   // Neutral financial effects (#401): the apply is bound to the mapping and effects hashes.
   const assertNeutralEffects = specOperations => {

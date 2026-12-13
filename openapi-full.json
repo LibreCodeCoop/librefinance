@@ -9382,6 +9382,224 @@
                     }
                 }
             },
+            "NeutralCurrencyInventory": {
+                "type": "object",
+                "required": [
+                    "format",
+                    "source",
+                    "destination",
+                    "manifestSha256",
+                    "mappingHash",
+                    "registryVersion",
+                    "totals",
+                    "classes",
+                    "counts",
+                    "total",
+                    "returned",
+                    "offset",
+                    "nextOffset",
+                    "truncated",
+                    "rows",
+                    "inventoryHash",
+                    "writes"
+                ],
+                "properties": {
+                    "format": {
+                        "type": "string"
+                    },
+                    "source": {
+                        "type": "object",
+                        "required": [
+                            "system",
+                            "instanceId",
+                            "workspaceId",
+                            "bindingVerified"
+                        ],
+                        "properties": {
+                            "system": {
+                                "type": "string"
+                            },
+                            "instanceId": {
+                                "type": "string"
+                            },
+                            "workspaceId": {
+                                "type": "string"
+                            },
+                            "bindingVerified": {
+                                "type": "boolean"
+                            }
+                        }
+                    },
+                    "destination": {
+                        "type": "object",
+                        "required": [
+                            "spaceId"
+                        ],
+                        "properties": {
+                            "spaceId": {
+                                "type": "integer",
+                                "format": "int64"
+                            }
+                        }
+                    },
+                    "manifestSha256": {
+                        "type": "string"
+                    },
+                    "mappingHash": {
+                        "type": "string"
+                    },
+                    "registryVersion": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "totals": {
+                        "type": "object",
+                        "required": [
+                            "records",
+                            "entries"
+                        ],
+                        "properties": {
+                            "records": {
+                                "type": "integer",
+                                "format": "int64"
+                            },
+                            "entries": {
+                                "type": "integer",
+                                "format": "int64"
+                            }
+                        }
+                    },
+                    "classes": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    "counts": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/NeutralCurrencyInventoryCount"
+                        }
+                    },
+                    "total": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "returned": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "offset": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "nextOffset": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "truncated": {
+                        "type": "boolean"
+                    },
+                    "rows": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/NeutralCurrencyInventoryRow"
+                        }
+                    },
+                    "inventoryHash": {
+                        "type": "string"
+                    },
+                    "writes": {
+                        "type": "boolean"
+                    }
+                }
+            },
+            "NeutralCurrencyInventoryCount": {
+                "type": "object",
+                "required": [
+                    "source",
+                    "resource",
+                    "currency",
+                    "scale",
+                    "classification",
+                    "records",
+                    "entries"
+                ],
+                "properties": {
+                    "source": {
+                        "type": "string"
+                    },
+                    "resource": {
+                        "type": "string"
+                    },
+                    "currency": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "scale": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "classification": {
+                        "type": "string"
+                    },
+                    "records": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "entries": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                }
+            },
+            "NeutralCurrencyInventoryRow": {
+                "type": "object",
+                "required": [
+                    "source",
+                    "resource",
+                    "recordId",
+                    "currency",
+                    "scale",
+                    "classification",
+                    "entries",
+                    "detail"
+                ],
+                "properties": {
+                    "source": {
+                        "type": "string"
+                    },
+                    "resource": {
+                        "type": "string"
+                    },
+                    "recordId": {
+                        "type": "string"
+                    },
+                    "currency": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "scale": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "classification": {
+                        "type": "string"
+                    },
+                    "entries": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "detail": {
+                        "type": "string",
+                        "nullable": true
+                    }
+                }
+            },
             "NeutralEffectUnresolved": {
                 "type": "object",
                 "required": [
@@ -28495,6 +28713,152 @@
                             "application/json": {
                                 "schema": {
                                     "$ref": "#/components/schemas/NeutralImportReview"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability imports.read denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace or module not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "The verified source instance of the selected company conflicts with the bundle",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid bundle, unbound or unknown source workspace",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/neutral-import/currency-inventory": {
+            "post": {
+                "operationId": "import-currency-inventory",
+                "summary": "Inventory the currencies and declared monetary scales observed in a verified neutral bundle and its staged batches (read-only, writes nothing, never converts)",
+                "tags": [
+                    "import"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "bundleJson",
+                                    "sourceWorkspaceId"
+                                ],
+                                "properties": {
+                                    "bundleJson": {
+                                        "type": "string",
+                                        "description": "JSON object with the manifest text, the chunk texts by identifier and optional artifacts"
+                                    },
+                                    "sourceWorkspaceId": {
+                                        "type": "string",
+                                        "description": "Explicitly selected source workspace (company) identifier declared by the manifest: 1 to 64 characters from A-Z a-z 0-9 _ . : - and it must have a verified source binding"
+                                    },
+                                    "offset": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "default": 0,
+                                        "description": "Offset of the first evidence row of the page (a page holds at most 500; while truncated is true call again with nextOffset, keeping the same bundle and source workspace)"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Destination workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Counts by resource, currency and declared scale, classified evidence rows and a stable inventory hash",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/NeutralCurrencyInventory"
                                 }
                             }
                         }

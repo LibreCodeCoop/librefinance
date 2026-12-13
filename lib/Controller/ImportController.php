@@ -37,6 +37,7 @@ use OCP\IRequest;
  * @psalm-import-type LibreFinanceSourceBinding from ResponseDefinitions
  * @psalm-import-type LibreFinanceNeutralImportReview from ResponseDefinitions
  * @psalm-import-type LibreFinanceNeutralImportPlan from ResponseDefinitions
+ * @psalm-import-type LibreFinanceNeutralCurrencyInventory from ResponseDefinitions
  * @psalm-import-type LibreFinanceNeutralEffectsPlan from ResponseDefinitions
  * @psalm-import-type LibreFinanceNeutralEffectsApplied from ResponseDefinitions
  */
@@ -325,6 +326,31 @@ final class ImportController extends Controller {
         int $diagnosticOffset = 0): JSONResponse {
         return $this->respond(fn(): array =>
             $this->neutral->review($spaceId, $bundleJson, $sourceWorkspaceId, $diagnosticOffset));
+    }
+
+    /**
+     * Inventory the currencies and declared monetary scales observed in a verified neutral bundle and its staged batches (read-only, writes nothing, never converts)
+     *
+     * @param int $spaceId Destination workspace identifier
+     * @param string $bundleJson JSON object with the manifest text, the chunk texts by identifier and optional artifacts
+     * @param string $sourceWorkspaceId Explicitly selected source workspace (company) identifier declared by the manifest: 1 to 64 characters from A-Z a-z 0-9 _ . : - and it must have a verified source binding
+     * @param int $offset Offset of the first evidence row of the page (a page holds at most 500; while truncated is true call again with nextOffset, keeping the same bundle and source workspace)
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceNeutralCurrencyInventory, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Counts by resource, currency and declared scale, classified evidence rows and a stable inventory hash
+     * 401: Authentication required
+     * 403: Capability imports.read denied or module disabled
+     * 404: Workspace or module not found
+     * 409: The verified source instance of the selected company conflicts with the bundle
+     * 422: Invalid bundle, unbound or unknown source workspace
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/neutral-import/currency-inventory')]
+    public function currencyInventory(int $spaceId, string $bundleJson, string $sourceWorkspaceId,
+        int $offset = 0): JSONResponse {
+        return $this->respond(fn(): array =>
+            $this->neutral->currencyInventory($spaceId, $bundleJson, $sourceWorkspaceId, $offset));
     }
 
     /**
