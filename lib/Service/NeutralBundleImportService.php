@@ -608,36 +608,68 @@ final class NeutralBundleImportService {
     }
 
     /**
-     * Internal mapper for a bounded verified page. The staged caller supplies
-     * records obtained from the owner-scoped sealed store, never from a client.
-     * Contacts have no inter-record destination-key or parent dependencies.
-     * Other resources require global collision and dependency resolution first.
+     * Internal mapper for a bounded group from the sealed store. The staged
+     * reader supplies the complete parent/child dependency closure and
+     * global collision decisions, not arbitrary client records. Do not use
+     * the raw-observed fallback for a staged record without a pinned layout.
      */
-    public function mapStagedContactPage(array $entries, string $system, string $workspaceId): array {
-        $byResource = ['contacts' => []];
-        $diag = [];
-        if (!array_is_list($entries) || count($entries) > self::MAX_RECORDS) {
+    public function mapStagedPage(array $groups, string $resource, array $primaryIds,
+        array $blocked, string $system, string $workspaceId): array {
+        if (!in_array($resource, self::SUPPORTED, true) || in_array($resource, ['bill_lines', 'invoice_lines'], true)
+            || !array_is_list($primaryIds) || count($primaryIds) > self::MAX_RECORDS) {
             throw new DomainException('invalid_capture_scope');
         }
-        foreach ($entries as $entry) {
-            $record = json_decode(self::encode($entry['record']), true, 32, JSON_THROW_ON_ERROR);
-            $id = $record['id'];
-            if (!isset($record['fields']['layout'])) {
-                $diag[] = self::diagnostic('layout_unqualified', 'contacts', $id, 'layout_missing', null);
-                continue;
+        $byResource = [];
+        $diag = [];
+        $coverage = [];
+        $usable = [];
+        $total = 0;
+        foreach ($groups as $kind => $entries) {
+            if (!in_array($kind, self::SUPPORTED, true) || !array_is_list($entries)) {
+                throw new DomainException('invalid_capture_scope');
             }
-            $byResource['contacts'][$id] = $record + ['workspaceId' => $workspaceId,
-                'resource' => 'contacts', 'sha256' => $entry['sha256']];
+            $total += count($entries);
+            if ($total > 250) throw new DomainException('invalid_capture_scope');
+            $byResource[$kind] = [];
+            $coverage[] = ['resource' => $kind, 'status' => $entries === [] ? 'empty' : 'complete',
+                'state' => $entries === [] ? 'verified_empty' : 'mapped'];
+            $usable[$kind] = true;
+            foreach ($entries as $entry) {
+                $record = json_decode(self::encode($entry['record']), true, 32, JSON_THROW_ON_ERROR);
+                $id = $record['id'];
+                if (isset($byResource[$kind][$id])) throw new DomainException('capture_content_integrity');
+                if (!isset($record['fields']['layout'])) {
+                    $diag[] = self::diagnostic('layout_unqualified', $kind, $id, 'layout_missing', null);
+                    $record['layoutRejected'] = true;
+                }
+                if (isset($blocked[$kind][$id])) {
+                    $diag[] = self::diagnostic('capture_mapping_conflict', $kind, $id, null, $blocked[$kind][$id]);
+                    $record['layoutRejected'] = true;
+                }
+                $byResource[$kind][$id] = $record + ['workspaceId' => $workspaceId,
+                    'resource' => $kind, 'sha256' => $entry['sha256']];
+            }
+            ksort($byResource[$kind], SORT_STRING);
         }
-        $coverage = [['resource' => 'contacts', 'status' => 'complete', 'state' => 'mapped']];
         $qualified = $this->applyLayouts($byResource, $coverage, $workspaceId, $diag);
-        $rows = $this->mapRecords($qualified, ['contacts' => true], $diag, $workspaceId);
-        $batches = $this->batches($rows, $system, $workspaceId, $diag);
-        // The bounded caller uses a page of at most 50 contacts. If a future
-        // layout can exceed this batch budget, fail rather than drop a batch.
-        if (count($batches) > 1) throw new DomainException('invalid_import_size');
-        return ['mapped' => $batches[0]['records'] ?? 0, 'batch' => $batches[0] ?? null,
-            'diagnostics' => $diag];
+        $rows = $this->mapRecords($qualified, $usable, $diag, $workspaceId);
+        $section = match ($resource) {
+            'tax_rules' => 'taxRules', 'invoices' => 'salesInvoices', default => $resource,
+        };
+        $primary = array_values(array_filter($rows[$section],
+            static fn(array $row): bool => in_array($row['sourceId'], $primaryIds, true)));
+        $mapped = count($primary);
+        // Category ancestry is applied in one ordered native batch, so a
+        // parent whose source identity sorts after its child is not lost.
+        // Other dependencies have their own earlier resource pages; native
+        // mapping plans require those durable origin mappings to exist.
+        $selected = $resource === 'categories' && $mapped > 0 ? $rows[$section] : $primary;
+        $batches = $this->batches([$section => $selected] + array_fill_keys(array_keys(self::SECTIONS), []),
+            $system, $workspaceId, $diag);
+        if (count($batches) > 1 || ($selected !== [] && ($batches[0]['records'] ?? 0) !== count($selected))) {
+            throw new DomainException('invalid_import_size');
+        }
+        return ['mapped' => $mapped, 'batch' => $batches[0] ?? null, 'diagnostics' => $diag];
     }
 
     /**

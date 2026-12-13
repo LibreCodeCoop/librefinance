@@ -11,6 +11,7 @@ use DateTimeImmutable;
 use DateTimeZone;
 use DomainException;
 use OCA\LibreFinance\Import\Interchange\BundleValidator;
+use OCA\LibreFinance\Import\Interchange\NativeMappingKey;
 use OCA\LibreFinance\Import\Source\SourceSystem;
 use OCA\LibreFinance\PublicAPI\FinanceApi;
 use OCP\DB\Exception as DbException;
@@ -79,7 +80,7 @@ final class StagedSnapshotService {
             'cutoff' => $cutoff, 'resources_json' => self::encode($resources),
             'unavailable_json' => self::encode($unavailable), 'state' => 'capturing',
             'next_page' => 0, 'row_count' => 0, 'verified_through' => 0, 'chain_sha' => $chain,
-            'created_at' => time(),
+            'created_at' => time(), 'key_version' => NativeMappingKey::VERSION,
         ]);
         return $this->status($spaceId, $id);
     }
@@ -133,7 +134,8 @@ final class StagedSnapshotService {
                 $this->insert('lfm_stage_rows', ['run_id' => $id, 'ordinal' => ++$ordinal,
                     'resource' => $descriptor['resource'], 'source_id' => $record->id,
                     'record_key' => $this->key($descriptor['resource'], $record->id),
-                    'body_sha' => hash('sha256', $body), 'body_bytes' => strlen($body), 'body' => $body]);
+                    'body_sha' => hash('sha256', $body), 'body_bytes' => strlen($body), 'body' => $body]
+                    + NativeMappingKey::project($descriptor['resource'], $record));
                 foreach ($record->references as $index => $ref) {
                     $this->insert('lfm_stage_refs', ['run_id' => $id, 'from_ordinal' => $ordinal,
                         'ref_index' => $index, 'target_key' => $this->key($ref->resource, $ref->id),
@@ -210,6 +212,11 @@ final class StagedSnapshotService {
         foreach ($rows as $row) {
             if ((int)$row['ordinal'] !== ++$cursor) throw new DomainException('capture_content_integrity');
             $record = $this->decodeRow($row);
+            if ((int)$run['key_version'] === NativeMappingKey::VERSION) {
+                foreach (NativeMappingKey::project($row['resource'], $record) as $column => $value) {
+                    if ($row[$column] !== $value) throw new DomainException('capture_content_integrity');
+                }
+            }
             foreach ($record->references as $ref) {
                 $key = $this->key($ref->resource, $ref->id);
                 $refs[$key] = [$ref->resource, $ref->id];
@@ -311,6 +318,97 @@ final class StagedSnapshotService {
         $this->assertStillSealed($run);
         if (count($out) !== count($metadata)) throw new DomainException('capture_content_integrity');
         return $out;
+    }
+
+    /**
+     * All children of an exact parent identity, irrespective of the declared
+     * role. A mapper must see unqualified children as well as canonical ones.
+     */
+    public function children(int $spaceId, string $id, string $resource, string $parentResource,
+        string $parentId, int $after = 0, int $limit = self::PAGE): array {
+        $run = $this->load($spaceId, $this->actor($spaceId, 'imports.read'), $id);
+        if ($run['state'] !== 'sealed') throw new DomainException('capture_state_conflict');
+        if ($after < 0 || $limit < 1 || $limit > self::PAGE || !$this->identity($parentId, 128)
+            || !in_array($resource, $this->resources($run), true)
+            || !in_array($parentResource, $this->resources($run), true)) {
+            throw new DomainException('invalid_capture_scope');
+        }
+        $page = $this->rows($id, $after, $limit, $resource, $this->key($parentResource, $parentId));
+        $records = [];
+        foreach ($page['rows'] as $row) {
+            $record = $this->decodeRow($row);
+            $found = false;
+            foreach ($record->references as $ref) {
+                $found = $found || ($ref->type === 'parent' && $ref->resource === $parentResource && $ref->id === $parentId);
+            }
+            if (!$found || $row['resource'] !== $resource) throw new DomainException('capture_content_integrity');
+            $records[] = ['ordinal' => (int)$row['ordinal'], 'sha256' => $row['body_sha'], 'record' => $record];
+        }
+        $this->assertStillSealed($run);
+        return ['records' => $records, 'nextAfter' => $page['more'] ? end($records)['ordinal'] : null];
+    }
+
+    /**
+     * Check potential destination collisions across the entire sealed capture.
+     * A malformed conflicting record is not a reason to pick another record
+     * automatically. Unknown tax periods conflict with every same-code revision.
+     *
+     * @param list<array> $entries bounded verified page or dependency group
+     * @return list<string> source identities that must be withheld
+     */
+    public function mappingConflicts(int $spaceId, string $id, string $resource, array $entries): array {
+        $run = $this->load($spaceId, $this->actor($spaceId, 'imports.read'), $id);
+        if ($run['state'] !== 'sealed') throw new DomainException('capture_state_conflict');
+        if ((int)$run['key_version'] !== NativeMappingKey::VERSION) {
+            throw new DomainException('capture_mapping_index_required');
+        }
+        if (!array_is_list($entries) || count($entries) > 250 || !in_array($resource, $this->resources($run), true)) {
+            throw new DomainException('invalid_capture_scope');
+        }
+        $keys = [];
+        $projections = [];
+        foreach ($entries as $entry) {
+            $projection = NativeMappingKey::project($resource, $entry['record']);
+            if ($projection['native_key'] === null) continue;
+            $source = (string)$entry['record']->id;
+            $keys[$projection['native_key']] = true;
+            $projections[$source] = $projection;
+        }
+        $counts = [];
+        if ($keys !== []) {
+            $q = $this->db->getQueryBuilder();
+            $q->select('native_key')->selectAlias($q->func()->count('*'), 'n')->from('lfm_stage_rows')
+                ->where($q->expr()->eq('run_id', $q->createNamedParameter($id)))
+                ->andWhere($q->expr()->eq('resource', $q->createNamedParameter($resource)))
+                ->andWhere($q->expr()->in('native_key', $q->createNamedParameter(array_keys($keys), IQueryBuilder::PARAM_STR_ARRAY)))
+                ->groupBy('native_key');
+            foreach ($this->all($q) as $row) $counts[$row['native_key']] = (int)$row['n'];
+        }
+        $conflicts = [];
+        foreach ($projections as $source => $projection) {
+            $key = $projection['native_key'];
+            $count = $counts[$key] ?? 0;
+            if ($count < 1) throw new DomainException('capture_content_integrity');
+            if ($count === 1) continue;
+            if ($resource === 'tax_rules' && $projection['native_from'] !== null) {
+                // Use only the bounded candidate's interval in the predicate;
+                // never load an unbounded history of revisions into PHP.
+                $q = $this->db->getQueryBuilder();
+                $q->selectAlias($q->func()->count('*'), 'n')->from('lfm_stage_rows')
+                    ->where($q->expr()->eq('run_id', $q->createNamedParameter($id)))
+                    ->andWhere($q->expr()->eq('resource', $q->createNamedParameter($resource)))
+                    ->andWhere($q->expr()->eq('native_key', $q->createNamedParameter($key)))
+                    ->andWhere($q->expr()->orX($q->expr()->isNull('native_from'), $q->expr()->isNull('native_through'),
+                        $q->expr()->andX(
+                            $q->expr()->lte('native_from', $q->createNamedParameter($projection['native_through'])),
+                            $q->expr()->gte('native_through', $q->createNamedParameter($projection['native_from'])))));
+                $count = (int)($this->one($q)['n'] ?? 0);
+                if ($count < 1) throw new DomainException('capture_content_integrity');
+            }
+            if ($count > 1) $conflicts[] = (string)$source;
+        }
+        $this->assertStillSealed($run);
+        return $conflicts;
     }
 
     /**
@@ -419,13 +517,20 @@ final class StagedSnapshotService {
      * First page only the small indexed metadata, then fetch the selected bodies.
      * A row-count-only query could buffer 100 very large records in the driver.
      */
-    private function rows(string $id, int $after, int $limit, ?string $resource = null): array {
+    private function rows(string $id, int $after, int $limit, ?string $resource = null,
+        ?string $parentKey = null): array {
         $q = $this->db->getQueryBuilder();
-        $q->select('ordinal', 'body_bytes')->from('lfm_stage_rows')
-            ->where($q->expr()->eq('run_id', $q->createNamedParameter($id)))
-            ->andWhere($q->expr()->gt('ordinal', $q->createNamedParameter($after, IQueryBuilder::PARAM_INT)));
-        if ($resource !== null) $q->andWhere($q->expr()->eq('resource', $q->createNamedParameter($resource)));
-        $q->orderBy('ordinal', 'ASC')->setMaxResults($limit + 1);
+        $q->select('r.ordinal', 'r.body_bytes')->from('lfm_stage_rows', 'r')
+            ->where($q->expr()->eq('r.run_id', $q->createNamedParameter($id)))
+            ->andWhere($q->expr()->gt('r.ordinal', $q->createNamedParameter($after, IQueryBuilder::PARAM_INT)));
+        if ($resource !== null) $q->andWhere($q->expr()->eq('r.resource', $q->createNamedParameter($resource)));
+        if ($parentKey !== null) {
+            $q->innerJoin('r', 'lfm_stage_refs', 'f', 'r.run_id = f.run_id AND r.ordinal = f.from_ordinal')
+                ->andWhere($q->expr()->eq('f.target_key', $q->createNamedParameter($parentKey)))
+                ->andWhere($q->expr()->eq('f.relation_type', $q->createNamedParameter('parent')))
+                ->groupBy('r.ordinal')->addGroupBy('r.body_bytes');
+        }
+        $q->orderBy('r.ordinal', 'ASC')->setMaxResults($limit + 1);
         $metadata = $this->all($q);
         $ordinals = [];
         $size = 0;
@@ -438,7 +543,8 @@ final class StagedSnapshotService {
         }
         if ($ordinals === []) return ['rows' => [], 'more' => false];
         $q = $this->db->getQueryBuilder();
-        $q->select('ordinal', 'resource', 'source_id', 'record_key', 'body_sha', 'body_bytes', 'body')->from('lfm_stage_rows')
+        $q->select('ordinal', 'resource', 'source_id', 'record_key', 'body_sha', 'body_bytes', 'body',
+            'native_key', 'native_from', 'native_through')->from('lfm_stage_rows')
             ->where($q->expr()->eq('run_id', $q->createNamedParameter($id)))
             ->andWhere($q->expr()->in('ordinal', $q->createNamedParameter($ordinals, IQueryBuilder::PARAM_INT_ARRAY)))
             ->orderBy('ordinal', 'ASC');
@@ -471,7 +577,7 @@ final class StagedSnapshotService {
                 'workspaceId' => $run['source_company_id']],
             'counts' => $run['counts_json'] === null ? null : json_decode($run['counts_json'], true, 8, JSON_THROW_ON_ERROR),
             'unavailable' => json_decode($run['unavailable_json'], true, 8, JSON_THROW_ON_ERROR),
-            'sourceAttested' => false, 'applyAuthorized' => false];
+            'keyVersion' => (int)$run['key_version'], 'sourceAttested' => false, 'applyAuthorized' => false];
     }
 
     private function resources(array $run): array {

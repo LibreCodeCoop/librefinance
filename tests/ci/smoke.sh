@@ -397,6 +397,7 @@ assert_integration_complete "/var/www/html/custom_apps/librefinance/tests/ci/che
 assert_integration_complete "/var/www/html/custom_apps/librefinance/tests/ci/check-ledger-budget.php" --user www-data -e LF_SYNTHETIC_LEDGER_BUDGET=yes
 assert_integration_complete "/var/www/html/custom_apps/librefinance/tests/integration/domains/staged-snapshot.php"
 assert_integration_complete "/var/www/html/custom_apps/librefinance/tests/integration/domains/staged-application.php"
+assert_integration_complete "/var/www/html/custom_apps/librefinance/tests/integration/domains/staged-commercial-application.php"
 echo "PASS: Native banking, obligations, invoicing, reporting and core-import integration suites."
 assert_saas_policy_complete() {
   local output

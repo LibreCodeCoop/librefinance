@@ -933,7 +933,21 @@ The plan binds the capture, page, mapping and destination. Replaying the plan
 does not create another destination record. Discarding the source capture is
 not a rollback of already applied native records.
 
-The initial slice supports contacts. Other resources remain unavailable for
-staged application until complete indexed dependency and destination-key
-resolution is implemented. No UI, production cutover or financial completeness
-claim is provided by this slice.
+Staged application supports the qualified layouts for accounts, contacts,
+categories, items, tax rules, purchase bills and sales invoices with their
+live child lines. Capture-wide key indexes reject ambiguous destination keys
+and overlapping tax periods before application; indexed related reads keep
+all active children visible, including unqualified ones. Categories include
+their ordered ancestor chain; documents require already mapped contacts and
+tax rules. Apply pages in dependency order (accounts, contacts, categories,
+items, tax rules, bills, invoices). Each page is independently confirmed and
+replayable. A page's primary coverage count is distinct from its native
+batch count when a category ancestor must also be applied.
+
+Captures made before native key indexing must be captured again for keyed
+resources. The current native document/group limits remain explicit review
+blocks; no record is silently truncated. Source-only resources, deleted or
+archived records, unsupported layouts and withheld relationships remain in
+the capture, not financial postings. This internal service does not yet
+provide an operator UI, complete historical settlement application or
+cutover attestation.

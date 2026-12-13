@@ -1,0 +1,203 @@
+<?php
+/**
+ * SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+declare(strict_types=1);
+
+if (PHP_SAPI !== 'cli' || !is_string(getenv('LF_TEST_USER_PASS')) || getenv('LF_TEST_USER_PASS') === '') {
+    fwrite(STDERR, "BLOCKED: requires the disposable integration lab\n");
+    exit(2);
+}
+require_once dirname(__DIR__, 5) . '/lib/base.php';
+require_once dirname(__DIR__) . '/TestHarness.php';
+
+use LibreFinance\Tests\Integration\TestHarness;
+use OCA\LibreFinance\Import\Interchange\BundleValidator;
+use OCA\LibreFinance\Import\Interchange\NeutralRecordLayout;
+use OCA\LibreFinance\Service\SourceInstanceBindingService;
+use OCA\LibreFinance\Service\StagedImportService;
+use OCA\LibreFinance\Service\StagedSnapshotService;
+use OCP\DB\QueryBuilder\IQueryBuilder;
+use OCP\IDBConnection;
+use OCP\IUserManager;
+use OCP\IUserSession;
+use OCP\Server;
+
+$t = new TestHarness();
+$a = 'lfmaintestA';
+$space = (int)$t->check('create disposable staged-commercial workspace', $a, 'POST', '/spaces',
+    ['name' => 'Synthetic staged commercial application', 'kind' => 'organization', 'currency' => 'BRL'], 201)['id'];
+$session = Server::get(IUserSession::class);
+$previous = $session->getUser();
+$session->setUser(Server::get(IUserManager::class)->get($a));
+$stage = Server::get(StagedSnapshotService::class);
+$bindings = Server::get(SourceInstanceBindingService::class);
+$apply = Server::get(StagedImportService::class);
+$db = Server::get(IDBConnection::class);
+$source = 'synthetic-commercial-stage:1';
+$cutoff = '2026-12-01T00:00:00Z';
+$money = static fn(string $role, string $minor): array => ['role' => $role, 'minor' => $minor, 'currency' => 'BRL', 'scale' => 2];
+$ref = static fn(string $resource, string $id, string $role, string $type = 'reference'): array =>
+    ['workspaceId' => $source, 'resource' => $resource, 'id' => $id, 'role' => $role, 'type' => $type];
+$record = static function (string $resource, string $id, array $fields, array $refs = [], array $money = [], string $state = 'active'): array {
+    $layout = NeutralRecordLayout::forResource($resource);
+    return ['id' => $id, 'version' => 'v1', 'kind' => $layout['kind'], 'state' => $state,
+        'createdAt' => null, 'updatedAt' => null, 'money' => $money, 'references' => $refs, 'artifacts' => [],
+        'fields' => ['layout' => $layout['id']] + $fields];
+};
+$records = [];
+$records['contacts'] = [
+    $record('contacts', 'supplier', ['name' => 'Synthetic supplier', 'contact_kind' => 'vendor']),
+    $record('contacts', 'customer', ['name' => 'Synthetic customer', 'contact_kind' => 'customer']),
+];
+$records['accounts'] = [
+    $record('accounts', 'bank', ['code' => 'STAGED-BANK', 'name' => 'Synthetic staged bank', 'account_kind' => 'bank',
+        'enabled' => true, 'balance_as_of' => '2026-12-01'], [], [$money('opening_balance', '1000'), $money('current_balance', '3000')]),
+];
+$records['categories'] = [
+    $record('categories', 'child', ['code' => 'STAGED-CHILD', 'name' => 'Synthetic child', 'category_kind' => 'expense'],
+        [$ref('categories', 'parent', 'parent_category')]),
+    $record('categories', 'parent', ['code' => 'STAGED-PARENT', 'name' => 'Synthetic parent', 'category_kind' => 'expense']),
+    $record('categories', 'dupe-a', ['code' => 'STAGED-DUP', 'name' => 'Synthetic duplicate A', 'category_kind' => 'expense']),
+    $record('categories', 'dupe-b', ['code' => 'STAGED-DUP', 'name' => 'Synthetic duplicate B', 'category_kind' => 'expense']),
+    $record('categories', 'blocked-child', ['code' => 'STAGED-BLOCKED', 'name' => 'Synthetic blocked child', 'category_kind' => 'expense'],
+        [$ref('categories', 'dupe-b', 'parent_category')]),
+];
+$records['items'] = [];
+for ($n = 1; $n <= 7; ++$n) {
+    $sku = in_array($n, [1, 7], true) ? 'STAGED-ITEM-DUP' : 'STAGED-ITEM-' . $n;
+    $records['items'][] = $record('items', 'item-' . $n, ['sku' => $sku, 'name' => 'Synthetic item ' . $n,
+        'item_kind' => 'service', 'enabled' => true], [], [$money('unit_price', '500')]);
+}
+$taxFields = ['label' => 'Synthetic tax', 'country' => 'BR', 'tax_kind' => 'vat', 'rate_bps' => 1000,
+    'inclusive' => false, 'source_ref' => 'synthetic-test-evidence'];
+$records['tax_rules'] = [
+    $record('tax_rules', 'tax-valid', ['code' => 'STAGED-TAX', 'valid_from' => '2026-01-01', 'valid_through' => '2026-12-31'] + $taxFields),
+    $record('tax_rules', 'tax-old', ['code' => 'STAGED-TAX', 'valid_from' => '2025-01-01', 'valid_through' => '2025-12-31'] + $taxFields),
+    $record('tax_rules', 'tax-dupe-a', ['code' => 'STAGED-TAX-DUP', 'valid_from' => '2026-01-01'] + $taxFields),
+    $record('tax_rules', 'tax-dupe-b', ['code' => 'STAGED-TAX-DUP', 'valid_from' => '2026-07-01'] + $taxFields),
+];
+$docFields = ['issue_on' => '2026-03-01', 'due_on' => '2026-03-31', 'status' => 'open', 'country' => 'BR'];
+$docMoney = [$money('total', '990'), $money('subtotal', '900'), $money('tax', '90'), $money('paid', '0')];
+$lineFields = ['description' => 'Synthetic two-unit service', 'quantity' => '2', 'tax_evidence' => 'rules'];
+$lineMoney = [$money('unit_price', '500'), $money('discount', '100')];
+$records['bills'] = [
+    $record('bills', 'bill-good', ['number' => 'STAGED-BILL'] + $docFields,
+        [$ref('contacts', 'supplier', 'supplier')], $docMoney),
+    $record('bills', 'bill-bad-child', ['number' => 'STAGED-BAD-CHILD'] + $docFields,
+        [$ref('contacts', 'supplier', 'supplier')], $docMoney),
+    $record('bills', 'bill-dup-a', ['number' => 'STAGED-BILL-DUP'] + $docFields,
+        [$ref('contacts', 'supplier', 'supplier')], $docMoney),
+    $record('bills', 'bill-dup-b', ['number' => 'STAGED-BILL-DUP'] + $docFields,
+        [$ref('contacts', 'supplier', 'supplier')], $docMoney),
+];
+$records['invoices'] = [
+    $record('invoices', 'invoice-good', ['number' => 'STAGED-INVOICE'] + $docFields,
+        [$ref('contacts', 'customer', 'customer')], $docMoney),
+];
+$records['bill_lines'] = [];
+foreach (['bill-good', 'bill-bad-child', 'bill-dup-a', 'bill-dup-b'] as $parent) {
+    $records['bill_lines'][] = $record('bill_lines', $parent . '-line', $lineFields,
+        [$ref('bills', $parent, 'bill', 'parent'), $ref('tax_rules', 'tax-valid', 'tax_rule')], $lineMoney);
+}
+// A deleted historical child remains in source staging, but is not a live
+// commercial line. An active unqualified child must never disappear.
+$records['bill_lines'][] = $record('bill_lines', 'deleted-line', $lineFields,
+    [$ref('bills', 'bill-good', 'bill', 'parent'), $ref('tax_rules', 'tax-valid', 'tax_rule')], $lineMoney, 'deleted');
+$raw = $record('bill_lines', 'raw-child', $lineFields, [$ref('bills', 'bill-bad-child', 'document', 'parent')], $lineMoney);
+unset($raw['fields']['layout']);
+$records['bill_lines'][] = $raw;
+$records['invoice_lines'] = [
+    $record('invoice_lines', 'invoice-line', $lineFields,
+        [$ref('invoices', 'invoice-good', 'invoice', 'parent'), $ref('tax_rules', 'tax-valid', 'tax_rule')], $lineMoney),
+];
+$run = $stage->start($space, 'akaunting', 'synthetic-commercial-stage', $source, $cutoff, array_keys($records));
+$id = $run['id'];
+try {
+    $sequence = 0;
+    $counts = [];
+    foreach ($records as $resource => $entries) {
+        $counts[$resource] = count($entries);
+        // Every row arrives on its own page, forcing cross-page relationships.
+        foreach ($entries as $entry) {
+            $chunkId = 'page-' . $sequence;
+            $bytes = json_encode(['format' => BundleValidator::CHUNK_FORMAT, 'id' => $chunkId, 'workspaceId' => $source,
+                'resource' => $resource, 'records' => [$entry]], JSON_THROW_ON_ERROR);
+            $run = $stage->append($space, $id, $sequence++, ['id' => $chunkId, 'workspaceId' => $source,
+                'resource' => $resource, 'count' => 1, 'bytes' => strlen($bytes), 'sha256' => hash('sha256', $bytes)], $bytes);
+        }
+    }
+    $run = $stage->finishCapture($space, $id, $sequence, $run['chainSha256'], $counts);
+    while ($run['state'] === 'verifying') $run = $stage->verifyNext($space, $id);
+    $t->record('complete capture verifies cross-page reference and native-key evidence',
+        $run['state'] === 'sealed' && $run['rowCount'] === array_sum($counts) && $run['keyVersion'] === 1, 'sealed');
+    $children = $stage->children($space, $id, 'bill_lines', 'bills', 'bill-bad-child', 0, 1);
+    $more = $stage->children($space, $id, 'bill_lines', 'bills', 'bill-bad-child', $children['nextAfter'], 1);
+    $t->record('indexed children include both canonical and unqualified parent roles on separate pages',
+        $children['nextAfter'] !== null && $more['nextAfter'] === null
+        && $children['records'][0]['record']->id === 'bill-bad-child-line'
+        && $more['records'][0]['record']->id === 'raw-child', 'child index');
+    $e = $bindings->inspectCaptureEvidence($space, $id);
+    $bindings->confirmCapture($space, $id, $e['evidenceDigest']);
+    $before = $t->request($a, 'GET', '/spaces/' . $space . '/journals');
+    $totals = [];
+    $diagnostics = [];
+    foreach (['accounts', 'contacts', 'categories', 'items', 'tax_rules', 'bills', 'invoices'] as $resource) {
+        $after = 0;
+        $totals[$resource] = ['verified' => 0, 'mapped' => 0, 'withheld' => 0, 'created' => 0];
+        do {
+            $review = $apply->review($space, $id, $resource, $after);
+            foreach (['verified', 'mapped', 'withheld'] as $field) $totals[$resource][$field] += $review[$field];
+            foreach ($review['diagnostics'] as $finding) $diagnostics[$resource][] = $finding;
+            if ($review['mapped'] > 0) {
+                $mh = $review['mappingHash'];
+                $plan = $apply->plan($space, $id, $resource, $after, $mh);
+                if (!$plan['plan']['ready']) throw new RuntimeException('native plan blocked for ' . $resource
+                    . ': ' . json_encode($plan['plan']['records'], JSON_THROW_ON_ERROR));
+                $ph = $plan['plan']['planHash'];
+                $result = $apply->apply($space, $id, $resource, $after, $mh, $ph, true);
+                $totals[$resource]['created'] += $result['created'];
+                $replay = $apply->apply($space, $id, $resource, $after, $mh, $ph, true);
+                $t->record('native ' . $resource . ' page ' . $after . ' applies and replays without duplicates',
+                    $result['complete'] && $replay['complete'] && $replay['created'] === 0, 'native apply');
+            }
+            if ($review['nextAfter'] !== null && $review['nextAfter'] <= $after) throw new RuntimeException('invalid continuation');
+            $after = $review['nextAfter'];
+        } while ($after !== null);
+    }
+    $expected = ['accounts' => [1, 1], 'contacts' => [2, 2], 'categories' => [5, 2],
+        'items' => [7, 5], 'tax_rules' => [4, 2], 'bills' => [4, 1], 'invoices' => [1, 1]];
+    foreach ($expected as $resource => [$verified, $mapped]) {
+        $t->record('complete staged ' . $resource . ' review preserves global coverage and conflict withholding',
+            $totals[$resource] === ['verified' => $verified, 'mapped' => $mapped,
+                'withheld' => $verified - $mapped, 'created' => $mapped], json_encode($totals[$resource], JSON_THROW_ON_ERROR));
+    }
+    $t->record('active unqualified child blocks document rather than silently dropping it',
+        in_array('capture_mapping_child_unqualified', array_column($diagnostics['bills'], 'detail'), true),
+        'explicit incomplete document');
+    $t->record('duplicate numbers and tax periods across the entire capture are not applied',
+        count(array_filter($diagnostics['bills'], static fn(array $d): bool => $d['detail'] === 'duplicate_destination_key')) >= 2
+        && count(array_filter($diagnostics['tax_rules'], static fn(array $d): bool => $d['detail'] === 'duplicate_destination_key')) === 2,
+        'global conflicts');
+    $q = $db->getQueryBuilder();
+    $q->select('number', 'kind', 'subtotal_minor', 'tax_minor', 'total_minor', 'paid_minor')
+        ->from('lfi_invoices')->where($q->expr()->eq('space_id', $q->createNamedParameter($space, IQueryBuilder::PARAM_INT)))
+        ->orderBy('number', 'ASC');
+    $destination = $q->executeQuery()->fetchAllAssociative();
+    $exact = count($destination) === 2;
+    foreach ($destination as $doc) {
+        $exact = $exact && (int)$doc['subtotal_minor'] === 900 && (int)$doc['tax_minor'] === 90
+            && (int)$doc['total_minor'] === 990 && (int)$doc['paid_minor'] === 0;
+    }
+    $t->record('staged purchase and sales documents preserve independently calculated tax and discount totals',
+        $exact && array_column($destination, 'number') === ['STAGED-BILL', 'STAGED-INVOICE'], 'commercial totals');
+    $afterJournals = $t->request($a, 'GET', '/spaces/' . $space . '/journals');
+    $t->record('staged commercial import does not invent historical cash postings',
+        $before['code'] === 200 && $afterJournals['code'] === 200 && $before['body'] === $afterJournals['body'], 'no cash write');
+} finally {
+    $discard = $stage->discardNext($space, $id);
+    while ($discard['state'] === 'discarding') $discard = $stage->discardNext($space, $id);
+    $session->setUser($previous);
+}
+$t->finish();

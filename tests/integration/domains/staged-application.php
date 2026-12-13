@@ -129,8 +129,10 @@ try {
         fn() => $bindings->confirmCapture($space, $otherCapture['id'], $otherEvidence['evidenceDigest']));
     $reject('another instance cannot map against the binding', 'source_binding_conflict',
         fn() => $apply->review($space, $otherCapture['id'], 'contacts'));
-    $reject('unimplemented resource cannot be mistaken for an empty mapping', 'capture_mapping_resource_unsupported',
+    $reject('unavailable resource cannot be mistaken for an empty mapping', 'capture_mapping_resource_unavailable',
         fn() => $apply->review($space, $id, 'invoices'));
+    $reject('unsupported resource is not an empty mapping', 'capture_mapping_resource_unsupported',
+        fn() => $apply->review($space, $id, 'settlements'));
 
     $after = 0; $seen = 0; $mapped = 0; $withheld = 0; $created = 0; $pages = 0;
     $firstPlanHash = null;
