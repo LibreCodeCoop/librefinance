@@ -1437,4 +1437,79 @@ $standalone = $t->checkModule('standalone obligation for the unchanged cancel wo
 $t->checkModule('standalone obligation cancellation is unchanged', $a, 'librefinance_obligations', 'POST',
     $base . '/obligations/' . (int)$standalone['id'] . '/cancel', [], 200,
     static fn(array $v): bool => ($v['status'] ?? null) === 'cancelled');
+
+// Imported historical sales invoices (issue #400): the neutral import hands the same confirmed
+// salesInvoices contract to the native invoicing service. Hand-computed: 2 x 5000 plus 10 percent
+// = 11000 total (open, outstanding 11000) and 20000 total with 5000 evidenced paid (outstanding 15000).
+// No payment, allocation, settlement or journal may exist after the import or its replay.
+$isSpace = $t->check('create workspace for imported sales invoices', $a, 'POST', '/spaces',
+    ['name' => 'Synthetic imported sales', 'kind' => 'organization', 'currency' => 'BRL'], 201);
+$isBase = '/spaces/' . (int)$isSpace['id'];
+$isCo = 'isale-' . $tag;
+$isFixture = static fn(array $extra): array => array_replace([
+    'format' => 'librefinance.normalized.v1', 'source' => ['system' => 'generic', 'companyId' => $isCo],
+    'contacts' => [], 'categories' => []], $extra);
+$isCatalog = json_encode($isFixture(['contacts' => [['sourceId' => 'cust-1', 'name' => 'Synthetic imported customer',
+    'kind' => 'customer', 'email' => null, 'taxId' => null]],
+    'taxRules' => [['sourceId' => 'vat-1', 'code' => 'ISVAT' . strtoupper($tag), 'label' => 'Synthetic VAT',
+        'country' => 'BR', 'region' => null, 'kind' => 'vat', 'rateBps' => 1000, 'inclusive' => false,
+        'validFrom' => '2020-01-01', 'validThrough' => null, 'sourceRef' => 'synthetic-evidence']]]),
+    JSON_THROW_ON_ERROR);
+$isCatalogPlan = $t->checkModule('imported sales catalog plan', $a, 'librefinance', 'POST',
+    $isBase . '/mapping-plan', ['exportJson' => $isCatalog], 200, static fn(array $v): bool => ($v['ready'] ?? null) === true);
+$isCatalogPreview = $t->checkModule('imported sales catalog preview', $a, 'librefinance', 'POST',
+    $isBase . '/preview', ['exportJson' => $isCatalog], 200);
+$t->checkModule('imported sales catalog applies', $a, 'librefinance', 'POST', $isBase . '/import',
+    ['exportJson' => $isCatalog, 'previewHash' => $isCatalogPreview['previewHash'],
+        'planHash' => $isCatalogPlan['planHash'], 'confirmed' => true], 200,
+    static fn(array $v): bool => $v['created'] === 2 && $v['complete'] === true);
+$isRow = static fn(string $id, int $total, int $subtotal, int $tax, int $paid, string $status, array $lines): array => [
+    'sourceId' => $id, 'number' => 'IS-' . strtoupper($id) . '-' . $tag, 'customerSourceId' => 'cust-1',
+    'issueOn' => '2024-03-10', 'dueOn' => '2024-04-10', 'reference' => null, 'currency' => 'BRL',
+    'currencyScale' => 2, 'status' => $status, 'totalMinor' => $total, 'subtotalMinor' => $subtotal,
+    'taxMinor' => $tax, 'paidMinor' => $paid, 'country' => 'BR', 'region' => null, 'unmappedFields' => [],
+    'lines' => $lines];
+$isJson = json_encode($isFixture(['salesInvoices' => [
+    $isRow('open', 11000, 10000, 1000, 0, 'open', [['sourceId' => 'open-l1', 'description' => 'Synthetic goods',
+        'quantity' => 2, 'unitPriceMinor' => 5000, 'discountMinor' => 0, 'taxRuleSourceIds' => ['vat-1']]]),
+    $isRow('part', 20000, 20000, 0, 5000, 'partial', [['sourceId' => 'part-l1', 'description' => 'Synthetic services',
+        'quantity' => 1, 'unitPriceMinor' => 20000, 'discountMinor' => 0, 'taxRuleSourceIds' => []]]),
+]]), JSON_THROW_ON_ERROR);
+$isBad = json_encode($isFixture(['salesInvoices' => [
+    $isRow('wrong', 11001, 10000, 1000, 0, 'open', [['sourceId' => 'wrong-l1', 'description' => 'Synthetic goods',
+        'quantity' => 2, 'unitPriceMinor' => 5000, 'discountMinor' => 0, 'taxRuleSourceIds' => ['vat-1']]]),
+]]), JSON_THROW_ON_ERROR);
+$t->checkModule('a total contradicting the native tax calculation is never imported', $a, 'librefinance', 'POST',
+    $isBase . '/mapping-plan', ['exportJson' => $isBad], 200,
+    static fn(array $v): bool => ($v['ready'] ?? null) === false);
+$isPlan = $t->checkModule('imported sales invoices plan ready', $a, 'librefinance', 'POST',
+    $isBase . '/mapping-plan', ['exportJson' => $isJson], 200, static fn(array $v): bool => ($v['ready'] ?? null) === true);
+$isPreview = $t->checkModule('imported sales invoices preview', $a, 'librefinance', 'POST',
+    $isBase . '/preview', ['exportJson' => $isJson], 200);
+$isApply = ['exportJson' => $isJson, 'previewHash' => $isPreview['previewHash'],
+    'planHash' => $isPlan['planHash'], 'confirmed' => true];
+$t->checkModule('another user cannot apply imported sales invoices', $b, 'librefinance', 'POST',
+    $isBase . '/import', $isApply, 404);
+$t->checkModule('imported sales invoices apply', $a, 'librefinance', 'POST', $isBase . '/import', $isApply, 200,
+    static fn(array $v): bool => $v['created'] === 2 && $v['complete'] === true);
+$t->check('imported invoices keep their exact totals', $a, 'GET', $isBase . '/invoices?kind=invoice', null, 200,
+    static function (array $v): bool {
+        $totals = array_map(static fn(array $r): int => (int)$r['total_minor'], $v['invoices']);
+        sort($totals);
+        return $totals === [11000, 20000];
+    });
+$t->checkModule('imported receivables carry exactly the evidenced outstanding amounts', $a,
+    'librefinance_obligations', 'GET', $isBase . '/obligations?kind=receivable', null, 200,
+    static function (array $v): bool {
+        $remaining = array_map(static fn(array $r): int => (int)$r['amount_minor'] - (int)$r['paid_minor'],
+            $v['obligations']);
+        sort($remaining);
+        return $remaining === [11000, 15000];
+    });
+$t->check('importing sales invoices created no journal', $a, 'GET', $isBase . '/journals', null, 200,
+    static fn(array $v): bool => ($v['journals'] ?? null) === []);
+$t->checkModule('imported sales invoices replay without duplicates', $a, 'librefinance', 'POST',
+    $isBase . '/import', $isApply, 200, static fn(array $v): bool => $v['created'] === 0 && $v['replayed'] === 2);
+$t->check('replay left exactly two imported invoices', $a, 'GET', $isBase . '/invoices?kind=invoice', null, 200,
+    static fn(array $v): bool => count($v['invoices']) === 2);
 $t->finish();

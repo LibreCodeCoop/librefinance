@@ -571,10 +571,42 @@ final class AuditInconsistenciesServiceTest extends TestCase {
         ];
         $truncated = $facts + ['_unavailable' => ['allocations' => 'scope_too_large']];
         $codes = self::codes(self::build($truncated), 'settlements');
-        self::assertContains('obligation_paid_without_settlements', $codes);
+        self::assertNotContains('obligation_paid_without_settlements', $codes);
         self::assertNotContains('obligation_paid_settlement_mismatch', $codes);
+        self::assertSame('unverified', self::entry(self::build($truncated), 'settlements')['status']);
+        // Overflow is equally incomplete: no partial allocation sum may become a zero baseline.
+        $overflow = array_merge($facts, ['allocations' => [
+            ['id' => 1, 'invoice_id' => 1, 'amount_minor' => PHP_INT_MAX],
+            ['id' => 2, 'invoice_id' => 1, 'amount_minor' => 1],
+        ]]);
+        $overflowCodes = self::codes(self::build($overflow), 'settlements');
+        self::assertNotContains('obligation_paid_without_settlements', $overflowCodes);
+        self::assertNotContains('obligation_paid_settlement_mismatch', $overflowCodes);
+        // Native settlements greater than recorded paid remain independently provable.
+        $underpaid = array_merge($truncated, ['obligations' => [
+            ['id' => 1, 'amount_minor' => 1000, 'paid_minor' => 100],
+        ]]);
+        self::assertContains('obligation_paid_settlement_mismatch', self::codes(self::build($underpaid), 'settlements'));
         // Control: complete allocations keep the baseline-based error.
         self::assertContains('obligation_paid_settlement_mismatch', self::codes(self::build($facts), 'settlements'));
+    }
+
+    public function testTruncatedInvoicesNeverProduceBaselineDependentWarning(): void {
+        $facts = [
+            'invoices' => [],
+            'invoiceLinks' => [['invoice_id' => 7, 'obligation_id' => 1]],
+            'allocations' => [],
+            'obligations' => [['id' => 1, 'amount_minor' => 1000, 'paid_minor' => 500]],
+            'settlements' => [['id' => 1, 'obligation_id' => 1, 'amount_minor' => 200, 'journal_id' => 9]],
+        ];
+        $truncated = $facts + ['_unavailable' => ['invoices' => 'scope_too_large']];
+        self::assertNotContains('obligation_paid_without_settlements', self::codes(self::build($truncated), 'settlements'));
+        // Control: invoice present and complete, gap equals baseline: no finding.
+        $complete = array_merge($facts, ['invoices' => [self::invoice(7, 300, 1000)]]);
+        self::assertNotContains('obligation_paid_without_settlements', self::codes(self::build($complete), 'settlements'));
+        // Control: genuinely unexplained gap still warns.
+        $unexplained = array_merge($complete, ['invoices' => [self::invoice(7, 0, 1000)]]);
+        self::assertContains('obligation_paid_without_settlements', self::codes(self::build($unexplained), 'settlements'));
     }
 
     public function testPaidBelowNativeSettlementsIsReportedEvenWithHiddenInvoice(): void {

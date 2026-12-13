@@ -611,8 +611,13 @@ final class AuditInconsistenciesService {
                 // hidden invoice amounts must neither create nor suppress an obligation finding.
                 $baseline = 0;
                 $hiddenLink = !$invoiceReadable && ($linkedInvoices[$id] ?? []) !== [];
+                $baselineUnknown = false;
                 if ($invoiceReadable) {
+                    $baselineUnknown = isset(($facts['_unavailable'] ?? [])['invoices']);
                     foreach (array_keys($linkedInvoices[$id] ?? []) as $linked) {
+                        if (!array_key_exists($linked, $invoiceGap)) {
+                            $baselineUnknown = true;
+                        }
                         $baseline += max(0, $invoiceGap[$linked] ?? 0);
                     }
                 }
@@ -624,6 +629,9 @@ final class AuditInconsistenciesService {
                 } elseif ($total > 0 && $total > $paid) {
                     $out[] = self::finding('settlements', 'obligation_paid_settlement_mismatch', 'error', 'obligation',
                         $id, ['paid' => $paid, 'settled' => $total], [], $scale);
+                } elseif ($baselineUnknown) {
+                    // Baseline incomplete (invoices unavailable/truncated or a linked invoice gap is
+                    // unknown): a positive-gap comparison is neither reported nor suppressed.
                 } elseif ($total > 0 && $gap > 0 && $gap !== $baseline) {
                     if ($baseline > 0 && $gap > $baseline) {
                         $out[] = self::finding('settlements', 'obligation_paid_settlement_mismatch', 'error',

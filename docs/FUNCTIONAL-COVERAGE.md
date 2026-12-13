@@ -116,6 +116,15 @@ layout qualification itself is read-only; the separately authorized neutral
 import bridge (`NeutralBundleImportService`, with its review, plan and apply
 REST routes) maps only verified layouts into normalized batches that use the
 existing per-batch plan, confirm and apply flow.
+Neutral sales invoices with lines (`invoices`, `invoice_lines`, issue #400) use
+the same bridge and the confirmed `salesInvoices` apply contract: exact totals,
+evidenced outstanding amounts and tax references are carried, inconsistent
+records are reported individually and no payment, settlement or fiscal document
+is created ([unit](../tests/php/Unit/Service/NeutralBundleImportServiceTest.php),
+[comparator](../tests/php/Unit/Import/Interchange/ControlTotalComparatorTest.php),
+[import](../tests/integration/domains/import.php),
+[invoicing](../tests/integration/domains/invoicing.php),
+[round trip](../tests/import/interchange-roundtrip.php)).
 A catalog migration does not prove financial-history equivalence, and
 matching counts do not demonstrate full parity. The browser journey is covered
 by `tests/e2e/neutral-migration.spec.mjs` with synthetic bundles; it verifies

@@ -554,6 +554,23 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   staleSales.set('GET ' + base + 'coverage', staleCoverage)
   assert.throws(() => assertSalesInvoiceKind(staleSales), /coverage lacks salesInvoice kind/)
 
+  // Neutral sales invoices (#400) reuse the neutral review contract: per-resource record counts
+  // (invoices, invoice_lines) and receivable controls are exposed through generic typed maps.
+  const assertNeutralReceivables = specOperations => {
+    const review = specOperations.get('POST ' + base + 'neutral-import/review')
+      .responses['200'].content['application/json'].schema
+    assert(review.properties.records, 'neutral review lacks per-resource records')
+    assert(review.properties.controls && review.properties.controls.items.properties.minor,
+      'neutral review lacks exact control totals')
+  }
+  assertNeutralReceivables(operations)
+  // Deliberate stale-spec negative check: a specification without the control totals is rejected.
+  const staleReceivables = new Map(operations)
+  const staleReview = structuredClone(operations.get('POST ' + base + 'neutral-import/review'))
+  delete staleReview.responses['200'].content['application/json'].schema.properties.controls
+  staleReceivables.set('POST ' + base + 'neutral-import/review', staleReview)
+  assert.throws(() => assertNeutralReceivables(staleReceivables), /neutral review lacks exact control totals/)
+
   // Exact monetary and nullable semantics visible to clients.
   const schemaOf = (name, status = '200') =>
     operations.get(name).responses[status].content['application/json'].schema

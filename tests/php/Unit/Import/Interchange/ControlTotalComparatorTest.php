@@ -313,6 +313,22 @@ final class ControlTotalComparatorTest extends TestCase {
             $this->comparator->compare($this->cutoff, $plan, $source, $swapped)['status']);
     }
 
+    public function testNeutralInvoiceOutstandingIsComparedExactlyAndNeverAsTheGrossTotal(): void {
+        // Hand-computed: invoice total 22000 with evidenced paid 5000 leaves 17000 outstanding.
+        $plan = [$this->cash + ['requiredControls' => ['receivable_outstanding']]];
+        $source = ['cutoff' => $this->cutoff, 'scopes' => [$this->scope('book-a', 'BRL', 2, [
+            $this->control('receivable_outstanding', '17000')])]];
+        $exact = ['cutoff' => $this->cutoff, 'scopes' => [$this->scope('ledger-a', 'BRL', 2, [
+            $this->control('receivable_outstanding', '17000')])]];
+        self::assertSame(['status' => 'matched', 'diagnostics' => []],
+            $this->comparator->compare($this->cutoff, $plan, $source, $exact));
+        $gross = ['cutoff' => $this->cutoff, 'scopes' => [$this->scope('ledger-a', 'BRL', 2, [
+            $this->control('receivable_outstanding', '22000')])]];
+        self::assertSame('different', $this->comparator->compare($this->cutoff, $plan, $source, $gross)['status']);
+        $absent = ['cutoff' => $this->cutoff, 'scopes' => [$this->scope('ledger-a', 'BRL', 2, [])]];
+        self::assertSame('unverified', $this->comparator->compare($this->cutoff, $plan, $source, $absent)['status']);
+    }
+
     public function testEmptyPlanFails(): void {
         $this->expectException(DomainException::class);
         $this->expectExceptionMessageMatches('/\Aempty_control_comparison_scope\z/');

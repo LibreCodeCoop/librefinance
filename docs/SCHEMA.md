@@ -35,6 +35,11 @@ além das tabelas aditivas posteriores (por exemplo `lfob_rec_templates` e `lfob
 Somente a NFS-e mantém migrações e dados próprios. Os nomes físicos anteriores são preservados para
 instalações de desenvolvimento sem remoção/descarte de linhas.
 
+A importação neutra de faturas de venda (#400) não exige migration: `invoices` e
+`invoice_lines` neutros persistem pelas tabelas existentes de faturas, obrigações
+a receber e identidade de origem (`lfi_*`, `lfob_*` e `lfm_records`), sempre pelo
+contrato `salesInvoices` já confirmado, sem pagamento, liquidação ou lançamento.
+
 Tabelas no banco do Nextcloud, com prefixo da instalação (por exemplo `oc_`); não exigem banco independente.
 
 | Tabela lógica | Chaves / propriedades importantes | Invariante |

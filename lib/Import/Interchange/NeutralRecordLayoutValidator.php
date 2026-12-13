@@ -47,43 +47,46 @@ final class NeutralRecordLayoutValidator {
             $local[$key] = $this->local($key, $e, $layout, $entries, $resources, $incompleteScopes, $unresolved)
                 + ['layout' => $layout['id']];
         }
-        // Cross-record facts: line currency against the parent bill, bills against their lines.
-        $lines = [];
-        foreach ($entries as $key => $e) {
-            if ($e['resource'] !== 'bill_lines' || $local[$key]['layout'] === null) continue;
-            foreach ($e['record']['references'] as $r) {
-                if ($r['role'] === 'bill' && $r['resource'] === 'bills' && isset($entries[$this->id($r)])) {
-                    $bill = $this->id($r);
-                    $lines[$bill][] = $key;
-                    if (isset($entries[$bill]['record']['money'][0])
-                        && isset($e['record']['money'][0])
-                        && ($entries[$bill]['record']['money'][0]['currency'] !== $e['record']['money'][0]['currency']
-                            || $entries[$bill]['record']['money'][0]['scale'] !== $e['record']['money'][0]['scale'])) {
-                        $local[$key]['reasons'][] = 'currency_mismatch_parent';
-                        $local[$key]['values'] = [];
+        // Cross-record facts: line currency against the parent document, documents against their lines.
+        // Purchase bills and sales invoices share one contract: [lines resource, parent resource, parent role].
+        foreach ([['bill_lines', 'bills', 'bill'], ['invoice_lines', 'invoices', 'invoice']] as [$lineRes, $docRes, $docRole]) {
+            $lines = [];
+            foreach ($entries as $key => $e) {
+                if ($e['resource'] !== $lineRes || $local[$key]['layout'] === null) continue;
+                foreach ($e['record']['references'] as $r) {
+                    if ($r['role'] === $docRole && $r['resource'] === $docRes && isset($entries[$this->id($r)])) {
+                        $bill = $this->id($r);
+                        $lines[$bill][] = $key;
+                        if (isset($entries[$bill]['record']['money'][0])
+                            && isset($e['record']['money'][0])
+                            && ($entries[$bill]['record']['money'][0]['currency'] !== $e['record']['money'][0]['currency']
+                                || $entries[$bill]['record']['money'][0]['scale'] !== $e['record']['money'][0]['scale'])) {
+                            $local[$key]['reasons'][] = 'currency_mismatch_parent';
+                            $local[$key]['values'] = [];
+                        }
                     }
                 }
             }
-        }
-        foreach ($entries as $key => $e) {
-            if ($e['resource'] !== 'bills' || $local[$key]['layout'] === null) continue;
-            $scope = $e['workspaceId'] . '/bill_lines';
-            $mine = $lines[$key] ?? [];
-            if (!in_array($resources[$scope] ?? null, self::KNOWN, true) || isset($incompleteScopes[$scope])) {
-                $local[$key]['reasons'][] = 'lines_unavailable';
-            } elseif ($mine === []) {
-                $local[$key]['reasons'][] = 'lines_missing';
-            } elseif (count($mine) > NeutralRecordLayout::MAX_BILL_LINES) {
-                $local[$key]['reasons'][] = 'lines_exceed_limit';
-            } else {
-                foreach ($mine as $lineKey) {
-                    if ($local[$lineKey]['reasons'] !== []) {
-                        $local[$key]['reasons'][] = 'line_unqualified';
-                        break;
+            foreach ($entries as $key => $e) {
+                if ($e['resource'] !== $docRes || $local[$key]['layout'] === null) continue;
+                $scope = $e['workspaceId'] . '/' . $lineRes;
+                $mine = $lines[$key] ?? [];
+                if (!in_array($resources[$scope] ?? null, self::KNOWN, true) || isset($incompleteScopes[$scope])) {
+                    $local[$key]['reasons'][] = 'lines_unavailable';
+                } elseif ($mine === []) {
+                    $local[$key]['reasons'][] = 'lines_missing';
+                } elseif (count($mine) > NeutralRecordLayout::MAX_BILL_LINES) {
+                    $local[$key]['reasons'][] = 'lines_exceed_limit';
+                } else {
+                    foreach ($mine as $lineKey) {
+                        if ($local[$lineKey]['reasons'] !== []) {
+                            $local[$key]['reasons'][] = 'line_unqualified';
+                            break;
+                        }
                     }
                 }
+                if ($local[$key]['reasons'] === []) $local[$key]['values']['lineCount'] = count($mine);
             }
-            if ($local[$key]['reasons'] === []) $local[$key]['values']['lineCount'] = count($mine);
         }
         $items = [];
         $qualified = 0;
