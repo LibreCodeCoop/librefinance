@@ -85,7 +85,7 @@ export LF_TEST_DB_ROOT_PASSWORD="$(openssl rand -hex 24)"
 export LF_TEST_USER_PASS="$(openssl rand -hex 24)"
 export LF_TEST_DATABASE="${LF_TEST_DATABASE:-pgsql}"
 case "$LF_TEST_DATABASE" in
-  pgsql|sqlite|mariadb) ;;
+  pgsql|sqlite|mariadb|mysql) ;;
   *) echo 'Unsupported CI DB backend' >&2; exit 2 ;;
 esac
 export COMPOSE_PROJECT_NAME="lf-domains-${LF_TEST_DATABASE}"
@@ -163,8 +163,8 @@ compose() {
   if [ "$LF_WITH_SOURCE_EXTENSIONS" = 1 ]; then
     args+=(-f tests/ci/compose-source-extensions.yml)
   fi
-  if [ "$LF_TEST_DATABASE" = 'mariadb' ]; then
-    docker compose --profile mariadb "${args[@]}" "$@"
+  if [[ "$LF_TEST_DATABASE" = mariadb || "$LF_TEST_DATABASE" = mysql ]]; then
+    docker compose --profile "$LF_TEST_DATABASE" "${args[@]}" "$@"
   else
     docker compose "${args[@]}" "$@"
   fi
@@ -176,7 +176,7 @@ cleanup() {
     # connection refusal cannot be diagnosed from HTTP assertions alone.
     echo 'DIAGNOSTICS: disposable lab containers before cleanup'
     compose ps -a || true
-    for service in nextcloud db mariadb; do
+    for service in nextcloud db mariadb mysql; do
       container_id="$(compose ps -q "$service" 2>/dev/null || true)"
       if [ -n "$container_id" ]; then
         docker inspect --format \
@@ -227,9 +227,9 @@ if [ "$LF_TEST_DATABASE" = "pgsql" ]; then
     --database-user nextcloud --database-pass "$LF_TEST_PASSWORD" \
     --admin-user synthetictestadmin --admin-pass "$LF_TEST_ADMIN_PASSWORD" \
     --data-dir /var/www/html/data
-elif [ "$LF_TEST_DATABASE" = "mariadb" ]; then
+elif [[ "$LF_TEST_DATABASE" = mariadb || "$LF_TEST_DATABASE" = mysql ]]; then
   compose exec -T --user www-data nextcloud php occ maintenance:install \
-    --database mysql --database-host mariadb --database-name nextcloud \
+    --database mysql --database-host "$LF_TEST_DATABASE" --database-name nextcloud \
     --database-user nextcloud --database-pass "$LF_TEST_PASSWORD" \
     --admin-user synthetictestadmin --admin-pass "$LF_TEST_ADMIN_PASSWORD" \
     --data-dir /var/www/html/data
@@ -238,6 +238,14 @@ else
     --database sqlite --database-name nextcloud \
     --admin-user synthetictestadmin --admin-pass "$LF_TEST_ADMIN_PASSWORD" \
     --data-dir /var/www/html/data
+fi
+
+# MySQL and MariaDB both use Nextcloud's mysql driver. Confirm the real
+# server family and transaction contract rather than trusting a lane label.
+if [ "$LF_TEST_DATABASE" = mysql ]; then
+  IFS=$'\t' read -r engine_version engine_isolation engine_binlog < <(compose exec -T -e MYSQL_PWD="$LF_TEST_PASSWORD" mysql mysql -u nextcloud -D nextcloud -N -B -e 'SELECT VERSION(), @@transaction_isolation, @@binlog_format')
+  [[ "$engine_version" = 8.4.* && "$engine_isolation" = READ-COMMITTED && "$engine_binlog" = ROW ]]
+  printf 'PASS: verified MySQL %s (%s, %s)\n' "$engine_version" "$engine_isolation" "$engine_binlog"
 fi
 
 # Source is read-only: register core and optional NFS-e without changing server checkout.
@@ -332,9 +340,9 @@ fi
 if [ "$LF_TEST_DATABASE" = "pgsql" ]; then
   count="$(compose exec -T db psql -U nextcloud -d nextcloud -Atc \
     "SELECT COUNT(*) FROM pg_tables WHERE schemaname = 'public' AND LEFT(tablename, 6) = 'oc_lf_';" | tr -d '\r')"
-elif [ "$LF_TEST_DATABASE" = "mariadb" ]; then
-  count="$(compose exec -T -e MYSQL_PWD="$LF_TEST_PASSWORD" mariadb \
-    mariadb -u nextcloud -D nextcloud -N -B -e \
+elif [[ "$LF_TEST_DATABASE" = mariadb || "$LF_TEST_DATABASE" = mysql ]]; then
+  count="$(compose exec -T -e MYSQL_PWD="$LF_TEST_PASSWORD" "$LF_TEST_DATABASE" \
+    "$LF_TEST_DATABASE" -u nextcloud -D nextcloud -N -B -e \
     "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='nextcloud' AND LEFT(table_name, 6) = 'oc_lf_';" | tr -d '\r')"
 else
   count="$(compose exec -T --user www-data nextcloud php -r '
@@ -356,9 +364,9 @@ fi
 if [ "$LF_TEST_DATABASE" = "pgsql" ]; then
   import_tables="$(compose exec -T db psql -U nextcloud -d nextcloud -Atc \
     "SELECT COUNT(*) FROM pg_tables WHERE schemaname='public' AND tablename IN ('oc_lfm_records','oc_lfm_audit','oc_lfm_liquid_origins');" | tr -d '\r')"
-elif [ "$LF_TEST_DATABASE" = "mariadb" ]; then
-  import_tables="$(compose exec -T -e MYSQL_PWD="$LF_TEST_PASSWORD" mariadb \
-    mariadb -u nextcloud -D nextcloud -N -B -e \
+elif [[ "$LF_TEST_DATABASE" = mariadb || "$LF_TEST_DATABASE" = mysql ]]; then
+  import_tables="$(compose exec -T -e MYSQL_PWD="$LF_TEST_PASSWORD" "$LF_TEST_DATABASE" \
+    "$LF_TEST_DATABASE" -u nextcloud -D nextcloud -N -B -e \
     "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='nextcloud' AND table_name IN ('oc_lfm_records','oc_lfm_audit','oc_lfm_liquid_origins');" | tr -d '\r')"
 else
   import_tables="$(compose exec -T --user www-data nextcloud php -r '
