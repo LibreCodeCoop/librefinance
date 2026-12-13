@@ -218,6 +218,16 @@ final class TransferImportService {
         $accounts = $this->sourceAccounts($spaceId, $source, array_keys($accountIds));
         $prior = $this->prior($spaceId, $source,
             array_column($batch['transfers'], 'sourceId'));
+        // A source ID that is already a bound leg (inbound binding or leg claim) of another
+        // transfer, but has no transfer of its own, must not stage a second pending transfer.
+        $legBound = [];
+        $unmapped = array_values(array_filter(
+            array_map('strval', array_column($batch['transfers'], 'sourceId')),
+            static fn(string $id): bool => !isset($prior[$id])));
+        if ($unmapped !== []) {
+            $legBound = $this->boundInbound($spaceId, $source, $unmapped)
+                + array_fill_keys($this->claimedLegIds($spaceId, $source, $unmapped), '');
+        }
         $records = [];
         $issues = [];
         $proposed = [];
@@ -243,6 +253,8 @@ final class TransferImportService {
             } elseif ($existing !== null
                 && !hash_equals((string)$existing['payload_hash'], self::rowHash($row))) {
                 $reason = 'source_record_changed';
+            } elseif ($existing === null && isset($legBound[(string)$row['sourceId']])) {
+                $reason = 'source_transfer_leg_bound';
             }
             if ($reason !== null) {
                 $issues[] = ['sourceId' => $row['sourceId'], 'reason' => $reason];
@@ -623,6 +635,29 @@ final class TransferImportService {
                     $q->createNamedParameter($chunk, IQueryBuilder::PARAM_STR_ARRAY)));
             foreach ($q->executeQuery()->fetchAllAssociative() as $row) {
                 $out[(string)$row['payload_hash']][] = (string)$row['source_record_id'];
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * @param array{system:string,companyId:string} $source
+     * @param list<string> $ids
+     * @return list<string> ids that carry a transfer_leg claim
+     */
+    private function claimedLegIds(int $spaceId, array $source, array $ids): array {
+        $out = [];
+        foreach (array_chunk(array_values(array_unique($ids)), 500) as $chunk) {
+            $q = $this->db->getQueryBuilder();
+            $q->select('source_record_id')->from('lfm_records')
+                ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('source_system', $q->createNamedParameter($source['system'])))
+                ->andWhere($q->expr()->eq('source_company_id', $q->createNamedParameter($source['companyId'])))
+                ->andWhere($q->expr()->eq('record_kind', $q->createNamedParameter('transfer_leg')))
+                ->andWhere($q->expr()->in('source_record_id',
+                    $q->createNamedParameter($chunk, IQueryBuilder::PARAM_STR_ARRAY)));
+            foreach ($q->executeQuery()->fetchAllAssociative() as $row) {
+                $out[] = (string)$row['source_record_id'];
             }
         }
         return $out;

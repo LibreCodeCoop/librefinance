@@ -394,6 +394,10 @@ final class NeutralRecordLayoutValidator {
                 $reject[$k][] = 'duplicate_posted_journal';
             }
             $p = $target($k, 'payment');
+            if ($p === null && ($local[$k]['values']['posted_journal_id'] ?? null) === null) {
+                // Neither journal nor payment evidence: apply could never resolve the journal.
+                $reject[$k][] = 'reconciliation_evidence_missing';
+            }
             if ($p !== null && ($local[$k]['values']['posted_journal_id'] ?? null) === null
                 && count($perPaymentRec[$entries[$k]['workspaceId'] . '/' . $p] ?? []) > 1) {
                 $reject[$k][] = 'duplicate_payment_reconciliation';
@@ -418,7 +422,7 @@ final class NeutralRecordLayoutValidator {
         // payments, a reconciliation on reconciliations and payments, a payment on both
         // payments and settlements. An unrelated incomplete collection never withholds it.
         $partial = [];
-        $watched = ['settlements', 'payments', 'reconciliations', 'transfer_legs'];
+        $watched = ['settlements', 'payments', 'reconciliations', 'transfer_legs', 'movements'];
         foreach ($entries as $e) {
             foreach ($watched as $resource) {
                 if (isset($incompleteScopes[$e['workspaceId'] . '/' . $resource])) {
@@ -442,8 +446,9 @@ final class NeutralRecordLayoutValidator {
             $depends = [
                 'settlements' => ['settlements', 'payments'],
                 'payments' => ['payments', 'settlements'],
-                'reconciliations' => ['reconciliations', 'payments'],
+                'reconciliations' => ['reconciliations', 'payments', 'movements'],
                 'transfer_legs' => ['transfer_legs'],
+                'movements' => [],
             ];
             foreach ($watched as $resource) {
                 foreach ($by($resource) as $k) {

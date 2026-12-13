@@ -894,13 +894,14 @@ final class NeutralBundleImportService {
                 $result['reconciliations']['unresolved'][] = ['sourceId' => $rec['sourceId'], 'reason' => 'journal_conflict'];
                 continue;
             }
-            $usedJournals[(int)$journalId] = true;
             $r = $this->banking()->match($spaceId, $txId, (int)$journalId, true);
             if ($r['released'] ?? false) {
-                // The operator released this match: it is neither applied nor replayed.
+                // The operator released this match: it is neither applied nor replayed, and the
+                // journal is free again, so it is not reserved for this run.
                 $result['reconciliations']['unresolved'][] = ['sourceId' => $rec['sourceId'], 'reason' => 'match_released'];
                 continue;
             }
+            $usedJournals[(int)$journalId] = true;
             $result['reconciliations'][($r['replayed'] ?? false) ? 'replayed' : 'applied']++;
         }
         return ['format' => self::EFFECTS_FORMAT, 'mappingHash' => $m['mappingHash'], 'effectsHash' => $effectsHash,

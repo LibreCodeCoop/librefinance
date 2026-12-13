@@ -47,7 +47,7 @@ class MigrationControlTotalsService {
      *     reason:string,count:int,obligationIds:list<int>}>,
      *     diagnosticsTruncated:bool}
      */
-    public function controls(int $spaceId, string $cutoff, bool $includeBankClosing = true): array {
+    public function controls(int $spaceId, string $cutoff, bool $includeBankClosing = false): array {
         $this->finance->requireMigrationControlRead($spaceId);
         // The comparator cutoff is a UTC timestamp, but obligation and
         // settlement evidence is day-granular: only an exact UTC midnight is
@@ -62,8 +62,8 @@ class MigrationControlTotalsService {
             $scans[$control] = $this->ageing->controlScan($spaceId, $m[1], $direction, self::MAX_IDS);
         }
         // Independent ledger-backed expected bank closing balance (posted bank-account
-        // postings up to the inclusive cutoff day); never read from statements. Included by
-        // default, additive to the receivable/payable controls, and absent when the ledger
+        // postings up to the inclusive cutoff day); never read from statements. Opt-in
+        // (default off, so internal cutover reconciliation keeps its four controls), additive to the receivable/payable controls, and absent when the ledger
         // holds no posted bank postings; mixed or unknown evidence is a diagnostic.
         // The full-ledger aggregate takes its own report-budget slot after the ageing scans
         // released theirs; the slot is released on success and on failure.

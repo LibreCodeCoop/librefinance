@@ -928,8 +928,13 @@ class FinanceApi {
         try {
             $row = $q->executeQuery()->fetchAssociative();
         } catch (\OCP\DB\Exception $e) {
-            // SQLite raises an integer overflow from SUM itself: the exact total is unavailable
-            // (never a wrapped or guessed value) and the optional control reports a reason.
+            // Only SQLite's integer overflow from SUM itself makes the exact total unavailable
+            // (never a wrapped or guessed value); every other database failure propagates.
+            if ($this->db->getDatabaseProvider() !== IDBConnection::PLATFORM_SQLITE
+                || $e->getReason() !== \OCP\DB\Exception::REASON_DRIVER
+                || !str_contains(strtolower($e->getMessage()), 'integer overflow')) {
+                throw $e;
+            }
             $count = $this->db->getQueryBuilder();
             $count->selectAlias($count->createFunction('COUNT(p.id)'), 'row_count')
                 ->from('lf_postings', 'p')
@@ -939,8 +944,13 @@ class FinanceApi {
                 ->andWhere($count->expr()->eq('a.is_bank', $count->createNamedParameter(true, IQueryBuilder::PARAM_BOOL)))
                 ->andWhere($count->expr()->eq('j.status', $count->createNamedParameter('posted')))
                 ->andWhere($count->expr()->lte('j.effective_on', $count->createNamedParameter($effectiveOn)));
+            try {
+                $postings = max(1, (int)$count->executeQuery()->fetchOne());
+            } catch (\Throwable) {
+                $postings = 1;
+            }
             return ['currency' => $currency, 'precision' => $scope['currencyPrecision'], 'minor' => null,
-                'reason' => 'total_overflow', 'postings' => max(1, (int)$count->executeQuery()->fetchOne())];
+                'reason' => 'total_overflow', 'postings' => $postings];
         }
         $result = ['currency' => $currency, 'precision' => $scope['currencyPrecision'],
             'minor' => null, 'reason' => null,
