@@ -41,16 +41,33 @@ final class CutoverReconciliationService {
      * @param list<array{name:string,minor:string}> $sourceControls
      * @return array<string,mixed>
      */
-    public function reconcile(int $spaceId, string $sourceWorkspaceId, string $currency, int $scale,
+    public function reconcile(int $spaceId, string $sourceWorkspaceId, string $currency, int|string $scale,
         string $cutoff, array $sourceControls): array {
         $this->finance->requireMigrationControlRead($spaceId);
         $this->finance->requireModuleCapability($spaceId, 'librefinance_reports', 'reports.read');
+        $scale = self::parseScale($scale);
         $day = self::validate($sourceWorkspaceId, $currency, $scale, $cutoff, $sourceControls);
         $ledger = $this->ledger->controls($spaceId, $day);
         self::requireCompatible($currency, $scale, $ledger);
         $ageing = $this->migration->controls($spaceId, $cutoff);
+        // Re-read the ledger after the obligation totals: a journal posted
+        // between the reads must not yield a vector that never existed.
+        if ($this->ledger->controls($spaceId, $day) !== $ledger) {
+            throw new DomainException('ledger_report_changed');
+        }
         return self::compose((string)$spaceId, $sourceWorkspaceId, $currency, $scale, $cutoff,
             $sourceControls, $ageing, $ledger);
+    }
+
+    /** A scale is explicit only as a canonical integer; never coerced from text or fractions. */
+    public static function parseScale(int|string $scale): int {
+        if (is_int($scale)) {
+            return $scale;
+        }
+        if (preg_match('/^(?:0|[1-9][0-9]{0,2})$/D', $scale) !== 1) {
+            throw new DomainException('invalid_scale');
+        }
+        return (int)$scale;
     }
 
     /**

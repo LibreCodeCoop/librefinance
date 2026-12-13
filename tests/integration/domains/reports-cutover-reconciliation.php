@@ -15,7 +15,11 @@ use OCP\DB\QueryBuilder\IQueryBuilder;
 // synthetic records below and typed here; it is never read back from the
 // destination. The database-agnostic query builder runs on SQLite, MariaDB and
 // PostgreSQL alike.
-$t = new TestHarness();
+// Standalone invocation owns a harness; inclusion from reports-ageing retains
+// its completed check count. Only finish after every assertion has executed.
+if (!isset($t) || !$t instanceof TestHarness) {
+    $t = new TestHarness();
+}
 $a = 'lfmaintestA';
 $b = 'lfmaintestB';
 $app = 'librefinance_reports';
@@ -150,6 +154,12 @@ $t->checkModule('unsupported source control is rejected', $a, $app, 'POST', $pat
     $request('BRL', 2, '2026-03-31T00:00:00Z', [['name' => 'bank_closing_balance', 'minor' => '1']]), 422);
 $t->checkModule('oversized source evidence is rejected', $a, $app, 'POST', $path($one),
     $request('BRL', 2, '2026-03-31T00:00:00Z', array_fill(0, 5, ['name' => 'payable_outstanding', 'minor' => '1'])), 422);
+foreach (['non-numeric' => 'abc', 'fractional' => 2.5, 'signed' => '-1', 'padded' => '02'] as $label => $badScale) {
+    $t->checkModule($label . ' precision is rejected, never coerced', $a, $app, 'POST', $path($one),
+        ['scale' => $badScale] + $request(), 422, static fn(array $v): bool => $v['error'] === 'invalid_scale');
+}
+$t->checkModule('a valid integer precision still matches', $a, $app, 'POST', $path($one), $request(), 200,
+    static fn(array $v): bool => $v['status'] === 'matched' && $v['scale'] === 2);
 
 // Financial records are unchanged by every read above.
 $t->record('row counts and hashes of the financial tables are unchanged', $probe() === $before,

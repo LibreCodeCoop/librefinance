@@ -356,7 +356,7 @@ final class ReportController extends Controller {
      * @param int $spaceId Destination workspace identifier
      * @param string $sourceWorkspaceId Identifier of the source workspace the totals belong to
      * @param string $currency ISO currency of every control; must be the destination functional currency
-     * @param int $scale Currency precision of the minor units; must equal the registered precision
+     * @param string $scale Currency precision of the minor units as a canonical integer string (0 to 9); must equal the registered precision
      * @param string $cutoff Cutoff as UTC midnight (YYYY-MM-DDT00:00:00Z); the day is inclusive
      * @param list<array{name: string, minor: string}> $sourceControls Source totals as canonical non-negative minor-unit strings (at most 4)
      * @return JSONResponse<Http::STATUS_OK, LibreFinanceCutoverReconciliation, array{}>|JSONResponse<Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>|JSONResponse<Http::STATUS_TOO_MANY_REQUESTS, LibreFinanceError, array{'Retry-After': string}>
@@ -372,7 +372,7 @@ final class ReportController extends Controller {
     #[NoAdminRequired]
     #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/cutover-reconciliation')]
     public function cutoverReconciliation(int $spaceId, string $sourceWorkspaceId = '', string $currency = '',
-        int $scale = -1, string $cutoff = '', array $sourceControls = []): JSONResponse {
+        string $scale = '', string $cutoff = '', array $sourceControls = []): JSONResponse {
         return $this->respond(fn() => $this->cutover->reconcile(
             $spaceId, $sourceWorkspaceId, $currency, $scale, $cutoff, $sourceControls));
     }

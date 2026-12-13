@@ -9,6 +9,9 @@ namespace OCA\LibreFinance\Tests\Unit\Domain\Reports;
 
 use DomainException;
 use OCA\LibreFinance\Domain\Reports\CutoverReconciliationService;
+use OCA\LibreFinance\Domain\Reports\LedgerControlService;
+use OCA\LibreFinance\Domain\Reports\MigrationControlTotalsService;
+use OCA\LibreFinance\PublicAPI\FinanceApi;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
@@ -143,6 +146,45 @@ final class CutoverReconciliationServiceTest extends TestCase {
             'unsupported' => ['w1', 'BRL', 2, [['name' => 'bank_closing_balance', 'minor' => '1']], 'unsupported_source_control'],
             'not a list' => ['w1', 'BRL', 2, ['a' => $ok[0]], 'invalid_source_controls'],
         ];
+    }
+
+    private function reconcileWith(array $ledgerResults): array {
+        $finance = $this->createStub(FinanceApi::class);
+        $migration = $this->createStub(MigrationControlTotalsService::class);
+        $migration->method('controls')->willReturn($this->ageing());
+        $ledger = $this->createMock(LedgerControlService::class);
+        $ledger->expects(self::exactly(2))->method('controls')->willReturnOnConsecutiveCalls(...$ledgerResults);
+        $service = new CutoverReconciliationService($finance, $migration, $ledger);
+        return $service->reconcile(7, 'legacy-1', 'BRL', 2, self::CUTOFF, $this->source());
+    }
+
+    #[DataProvider('badScales')]
+    public function testScaleTextIsNeverCoerced(string $scale): void {
+        $this->expectExceptionMessage('invalid_scale');
+        CutoverReconciliationService::parseScale($scale);
+    }
+
+    public static function badScales(): array {
+        return [['abc'], ['2.5'], [''], ['-1'], ['02'], [' 2']];
+    }
+
+    public function testCanonicalScaleIsAccepted(): void {
+        self::assertSame(0, CutoverReconciliationService::parseScale('0'));
+        self::assertSame(2, CutoverReconciliationService::parseScale('2'));
+        self::assertSame(3, CutoverReconciliationService::parseScale(3));
+    }
+
+    public function testLedgerChangedBetweenReadsIsRejectedAsConflict(): void {
+        $changed = $this->ledger([['name' => 'ledger_debit_total', 'minor' => '10500'],
+            ['name' => 'ledger_credit_total', 'minor' => '10500']]);
+        $this->expectException(DomainException::class);
+        $this->expectExceptionMessage('ledger_report_changed');
+        $this->reconcileWith([$this->ledger(), $changed]);
+    }
+
+    public function testStableLedgerReadsStillMatch(): void {
+        $result = $this->reconcileWith([$this->ledger(), $this->ledger()]);
+        self::assertSame('matched', $result['status']);
     }
 
     public function testDuplicateSourceControlIsAmbiguousNotMatched(): void {

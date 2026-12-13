@@ -258,6 +258,13 @@ namespace OCA\LibreFinance;
  *     journalId: int,
  * }
  *
+ * @psalm-type LibreFinanceBankMatchRelease = array{
+ *     id: int,
+ *     status: string,
+ *     releasedJournalId: int,
+ *     claimId: int,
+ * }
+ *
  * @psalm-type LibreFinanceBankStatementBalanceItem = array{
  *     id: string,
  *     amountMinor: int,
@@ -2419,6 +2426,59 @@ namespace OCA\LibreFinance;
  *
  * @psalm-type LibreFinanceInvoiceList = array{
  *     invoices: list<LibreFinanceInvoiceSummary>,
+ *     nextAfterId: ?int,
+ * }
+ *
+ * @psalm-type LibreFinanceRecurringInvoiceOccurrencePreview = array{
+ *     index: int,
+ *     issueOn: string,
+ *     dueOn: string,
+ *     baseMinor: int,
+ *     taxMinor: int,
+ *     withheldMinor: int,
+ *     totalMinor: int,
+ * }
+ *
+ * @psalm-type LibreFinanceRecurringInvoicePreview = array{
+ *     kind: string,
+ *     currency: string,
+ *     occurrences: list<LibreFinanceRecurringInvoiceOccurrencePreview>,
+ *     totalMinor: int,
+ * }
+ *
+ * @psalm-type LibreFinanceRecurringInvoiceOccurrence = array{
+ *     index: int,
+ *     issueOn: string,
+ *     dueOn: string,
+ *     status: string,
+ *     invoiceId: ?int,
+ *     blockedReason: ?string,
+ *     expectedTotalMinor: int,
+ * }
+ *
+ * @psalm-type LibreFinanceRecurringInvoiceTemplate = array{
+ *     id: int,
+ *     kind: string,
+ *     contactId: int,
+ *     currency: string,
+ *     country: string,
+ *     region: ?string,
+ *     lines: list<LibreFinanceInvoiceLineInput>,
+ *     numberPrefix: string,
+ *     startOn: string,
+ *     count: int,
+ *     stepMonths: int,
+ *     endOfMonth: string,
+ *     dueDays: int,
+ *     status: string,
+ *     approvedBy: string,
+ *     approvedAt: int,
+ *     version: int,
+ *     occurrences: list<LibreFinanceRecurringInvoiceOccurrence>,
+ * }
+ *
+ * @psalm-type LibreFinanceRecurringInvoiceTemplateList = array{
+ *     templates: list<LibreFinanceRecurringInvoiceTemplate>,
  *     nextAfterId: ?int,
  * }
  *

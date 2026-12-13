@@ -52,6 +52,19 @@ prevê 29/02/2028 e 31/03/2028. A consulta não cria títulos, não registra
 pagamentos nem altera o saldo; a opção não aparece para faturas vinculadas
 ou obrigações parcialmente pagas.
 
+## Faturas e compras recorrentes
+
+Em **Faturas**, a seção **Faturas e compras recorrentes** cria rascunhos em datas fixas.
+
+1. Escolha **Nova recorrência**, informe cliente ou fornecedor, primeira emissão, número de ocorrências, intervalo, regra de fim de mês e as linhas.
+2. **Pré-visualizar datas e valores** mostra cada data de emissão e vencimento e o total exato, sem gravar nada. Em meses curtos, a regra usa o último dia (29 de fevereiro em anos bissextos) e volta ao dia original depois; a outra regra recusa a agenda.
+3. **Aprovar recorrência** grava exatamente o que foi revisado. Se a prévia mudou, a tela pede nova revisão.
+4. Na data de cada ocorrência, a rotina em segundo plano cria **somente um rascunho**, uma única vez, mesmo com repetições ou execuções simultâneas. Emitir, lançar e pagar continuam ações manuais; saldos e lançamentos não mudam.
+5. Antes de criar, a rotina revalida a permissão atual do aprovador, o cliente ou fornecedor, a moeda e os impostos aplicáveis. Se algo mudou, a ocorrência fica **Bloqueada** com o motivo, e **Retomar** por alguém autorizado tenta de novo.
+6. **Pausar** suspende a geração, **Retomar** a reativa e **Encerrar** cancela as datas abertas definitivamente, mantendo os rascunhos já criados.
+
+Erros aparecem em regiões anunciadas por leitores de tela (`aria-live`).
+
 ## Entender a lista
 
 - **Prevista:** dinheiro que ainda falta pagar ou receber. Nao entra no saldo.
