@@ -378,8 +378,15 @@ Post-SaaS qualification (issue #420, authored; not an execution record):
   environment, one `environment.activated` audit entry and no implicit environment-spaces row,
   since those rows exist only after workspace creation), suspension/recovery
   (`saas-lifecycle.php`) and group deletion (`saas-group-delete.php`) are not duplicated.
-- Chained post-SaaS version upgrade: open gap (no post-SaaS migration exists). No manual
-  accessibility approval was performed or is claimed.
+- Chained post-SaaS version upgrade: the existing upgrade CI now pins the
+  SaaS-capable 0.18.38 revision `6c828473b763f92f62229097a13bb019d00fe0a6`,
+  seeds populated governance data, then upgrades to the current app version
+  (including migration 004400). The runner verifies installed versions,
+  byte-equal historical and governance rows, permission and invitation
+  semantics, same-source restart and restore. The intermediate specifically
+  proves that the new bank match release table does not yet exist; the target
+  must pass the existing full schema checks. These are authored checks, not
+  execution evidence. No manual accessibility approval is claimed.
 
 | Revision (SHA) | Engine | PASS | FAIL |
 | --- | --- | --- | --- |
@@ -387,8 +394,8 @@ Post-SaaS qualification (issue #420, authored; not an execution record):
 | not executed | MariaDB | not executed | not executed |
 | not executed | PostgreSQL | not executed | not executed |
 
-Remaining gaps: no post-SaaS source revision or migration exists, so a post-SaaS version upgrade
-is not verified (the second `occ upgrade` is only a same-source restart/idempotency check); no run of the new phase or case on SQLite, MariaDB or PostgreSQL is recorded here
+Remaining gaps: the authored real chained upgrade has not yet been qualified
+on SQLite, MariaDB or PostgreSQL; no run of the new phase or case is recorded here
 (the coordinator must fill the matrix from real CI runs); no manual accessibility approval was
 performed and none is claimed; only synthetic data is used.
 
