@@ -37761,9 +37761,7 @@
                         "description": "Non-string snapshot parameter rejected by the request dispatcher",
                         "content": {
                             "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/Error"
-                                }
+                                "schema": {}
                             }
                         }
                     },

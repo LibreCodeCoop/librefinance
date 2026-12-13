@@ -416,6 +416,14 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       assert(ok.required.includes(field) && ok.properties[field], key + ': ' + field)
     }
     for (const status of errors) {
+      if (route.route === 'librefinance.report.auditinconsistencies' && status === '400') {
+        // The request dispatcher rejects a non-string snapshot with a bodiless
+        // 400; the LibreFinanceError envelope must not be advertised for it.
+        const bodiless = op.responses[status].content?.['application/json']?.schema
+        assert(!bodiless || (bodiless.type !== 'object' && !bodiless.properties?.error && !bodiless.allOf && !bodiless.oneOf && !bodiless.anyOf),
+          key + ': 400 is bodiless')
+        continue
+      }
       const error = op.responses[status].content?.['application/json']?.schema
       assert(error, key + ': ' + status + ' has a JSON body schema')
       // The extractor may compose a schema (allOf/oneOf/anyOf); flatten it
@@ -901,9 +909,12 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
     for (const field of ['code', 'severity', 'evidence', 'drilldown']) {
       assert(finding.properties[field] && finding.required.includes(field), 'audit-inconsistencies finding lacks ' + field)
     }
-    for (const status of ['403', '404', '409', '422', '429']) {
+    for (const status of ['400', '403', '404', '409', '422', '429']) {
       assert(operation.responses[status], 'audit-inconsistencies lacks response ' + status)
     }
+    const badRequest = operation.responses['400'].content?.['application/json']?.schema
+    assert(!badRequest || (badRequest.type !== 'object' && !badRequest.properties?.error), 'audit-inconsistencies 400 is bodiless')
+    assert(operation.responses['422'].content, 'audit-inconsistencies 422 has a JSON error body')
   }
   assertAuditInconsistencies(operations)
   const missingAudit = new Map(operations)
