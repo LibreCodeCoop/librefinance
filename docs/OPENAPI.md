@@ -20,6 +20,14 @@ As rotas do relatório de capital e reserva dos associados (#403) são operaçõ
 apenas pelo nextcloud/openapi-extractor; `tests/openapi/native-pilot.mjs` valida
 o contrato e a verificação negativa de especificação desatualizada.
 
+As rotas de faturas e compras recorrentes (#418) são operações tipadas de
+`InvoiceController`: `recurringIndex`, `recurringPreview`, `recurringApprove`,
+`recurringPause`, `recurringResume` e `recurringStop`, com os tipos
+`LibreFinanceRecurringInvoice*` em `lib/ResponseDefinitions.php`. A aprovação declara
+`requestKey`, `approvedIssueOn` e `approvedTotalsMinor` obrigatórios; as respostas não
+têm membros de emissão, lançamento ou pagamento. Os artefatos OpenAPI são gerados
+apenas pelo nextcloud/openapi-extractor a partir dos metadados do controlador.
+
 As rotas de ciclo de vida da recorrência (#176) são operações tipadas de
 `ObligationController`: `recurrenceTemplates`, `approveRecurrence`,
 `reviseRecurrence`, `pauseRecurrence`, `resumeRecurrence`, `stopRecurrence` e
