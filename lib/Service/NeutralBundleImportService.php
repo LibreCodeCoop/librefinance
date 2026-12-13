@@ -608,6 +608,39 @@ final class NeutralBundleImportService {
     }
 
     /**
+     * Internal mapper for a bounded verified page. The staged caller supplies
+     * records obtained from the owner-scoped sealed store, never from a client.
+     * Contacts have no inter-record destination-key or parent dependencies.
+     * Other resources require global collision and dependency resolution first.
+     */
+    public function mapStagedContactPage(array $entries, string $system, string $workspaceId): array {
+        $byResource = ['contacts' => []];
+        $diag = [];
+        if (!array_is_list($entries) || count($entries) > self::MAX_RECORDS) {
+            throw new DomainException('invalid_capture_scope');
+        }
+        foreach ($entries as $entry) {
+            $record = json_decode(self::encode($entry['record']), true, 32, JSON_THROW_ON_ERROR);
+            $id = $record['id'];
+            if (!isset($record['fields']['layout'])) {
+                $diag[] = self::diagnostic('layout_unqualified', 'contacts', $id, 'layout_missing', null);
+                continue;
+            }
+            $byResource['contacts'][$id] = $record + ['workspaceId' => $workspaceId,
+                'resource' => 'contacts', 'sha256' => $entry['sha256']];
+        }
+        $coverage = [['resource' => 'contacts', 'status' => 'complete', 'state' => 'mapped']];
+        $qualified = $this->applyLayouts($byResource, $coverage, $workspaceId, $diag);
+        $rows = $this->mapRecords($qualified, ['contacts' => true], $diag, $workspaceId);
+        $batches = $this->batches($rows, $system, $workspaceId, $diag);
+        // The bounded caller uses a page of at most 50 contacts. If a future
+        // layout can exceed this batch budget, fail rather than drop a batch.
+        if (count($batches) > 1) throw new DomainException('invalid_import_size');
+        return ['mapped' => $batches[0]['records'] ?? 0, 'batch' => $batches[0] ?? null,
+            'diagnostics' => $diag];
+    }
+
+    /**
      * Parents first (depth, then origin ID); unresolved or cyclic parents are withheld.
      *
      * @param array<string,array<string,mixed>> $rows

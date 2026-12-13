@@ -36,6 +36,7 @@ final class SourceInstanceBindingService {
         private FinanceApi $finance,
         private IDBConnection $db,
         private IUserSession $session,
+        private StagedSnapshotService $staging,
         private BundleValidator $validator = new BundleValidator(),
     ) {}
 
@@ -90,15 +91,46 @@ final class SourceInstanceBindingService {
     public function confirm(int $spaceId, string $bundleJson, string $sourceCompanyId,
         string $evidenceDigest, int $expectedRevision = 0): array {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'imports.apply');
-        if ($expectedRevision < 0 || preg_match('/^[0-9a-f]{64}$/D', $evidenceDigest) !== 1
-            || preg_match('/^[A-Za-z0-9_.:-]{1,64}$/D', $sourceCompanyId) !== 1) {
-            throw new DomainException('invalid_source_binding');
+        $this->validateConfirmation($sourceCompanyId, $evidenceDigest, $expectedRevision);
+        return $this->confirmEvidence($spaceId, $this->inspectEvidence($bundleJson), $sourceCompanyId,
+            $evidenceDigest, $expectedRevision);
+    }
+
+    /**
+     * A sealed capture supplies immutable evidence without a bundle upload.
+     * Confirmation identifies the source instance; it does not attest that
+     * the source's declared scope is complete or authorize financial writes.
+     */
+    public function inspectCaptureEvidence(int $spaceId, string $captureId): array {
+        $run = $this->staging->status($spaceId, $captureId);
+        if ($run['state'] !== 'sealed' || $run['verifiedThrough'] !== $run['rowCount']
+            || !is_array($run['counts'])) {
+            throw new DomainException('capture_state_conflict');
         }
+        $source = $run['source'];
+        $digest = hash('sha256', json_encode(['librefinance.capture-binding.v1', $spaceId, $captureId,
+            $source['system'], $source['instanceId'], $source['workspaceId'], $run['cutoff'],
+            $run['chainSha256'], $run['rowCount'], $run['counts'], $run['unavailable']], JSON_THROW_ON_ERROR));
+        return ['system' => $source['system'], 'instanceId' => $source['instanceId'],
+            'evidenceDigest' => $digest, 'companies' => [$source['workspaceId']],
+            'sourceAttested' => false, 'applyAuthorized' => false, 'capture' => $run];
+    }
+
+    public function confirmCapture(int $spaceId, string $captureId, string $evidenceDigest,
+        int $expectedRevision = 0): array {
+        $this->finance->requireModuleCapability($spaceId, self::MODULE, 'imports.apply');
+        $evidence = $this->inspectCaptureEvidence($spaceId, $captureId);
+        return $this->confirmEvidence($spaceId, $evidence, $evidence['companies'][0],
+            $evidenceDigest, $expectedRevision);
+    }
+
+    private function confirmEvidence(int $spaceId, array $evidence, string $sourceCompanyId,
+        string $evidenceDigest, int $expectedRevision): array {
+        $this->validateConfirmation($sourceCompanyId, $evidenceDigest, $expectedRevision);
         $actor = $this->session->getUser()?->getUID();
         if ($actor === null || $actor === '') {
             throw new DomainException('authentication_required');
         }
-        $evidence = $this->inspectEvidence($bundleJson);
         if (!hash_equals($evidence['evidenceDigest'], $evidenceDigest)) {
             throw new DomainException('source_binding_evidence_mismatch');
         }
@@ -146,6 +178,13 @@ final class SourceInstanceBindingService {
             throw new DomainException('source_binding_stale');
         }
         return self::present($row, true);
+    }
+
+    private function validateConfirmation(string $company, string $digest, int $revision): void {
+        if ($revision < 0 || preg_match('/^[0-9a-f]{64}$/D', $digest) !== 1
+            || preg_match('/^[A-Za-z0-9_.:-]{1,64}$/D', $company) !== 1) {
+            throw new DomainException('invalid_source_binding');
+        }
     }
 
     /**

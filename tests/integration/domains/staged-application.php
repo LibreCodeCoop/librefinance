@@ -1,0 +1,215 @@
+<?php
+/**
+ * SPDX-FileCopyrightText: 2026 LibreCode Coop and contributors
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+declare(strict_types=1);
+
+if (PHP_SAPI !== 'cli' || !is_string(getenv('LF_TEST_USER_PASS')) || getenv('LF_TEST_USER_PASS') === '') {
+    fwrite(STDERR, "BLOCKED: requires the disposable integration lab\n");
+    exit(2);
+}
+require_once dirname(__DIR__, 5) . '/lib/base.php';
+require_once dirname(__DIR__) . '/TestHarness.php';
+
+use LibreFinance\Tests\Integration\TestHarness;
+use OCA\LibreFinance\Import\Interchange\BundleValidator;
+use OCA\LibreFinance\Service\SourceInstanceBindingService;
+use OCA\LibreFinance\Service\StagedImportService;
+use OCA\LibreFinance\Service\StagedSnapshotService;
+use OCP\DB\QueryBuilder\IQueryBuilder;
+use OCP\IDBConnection;
+use OCP\IUserManager;
+use OCP\IUserSession;
+use OCP\Server;
+
+$t = new TestHarness();
+$a = 'lfmaintestA';
+$b = 'lfmaintestB';
+$space = (int)$t->check('create staged-application workspace', $a, 'POST', '/spaces',
+    ['name' => 'Synthetic staged application', 'kind' => 'organization', 'currency' => 'BRL'], 201)['id'];
+$other = (int)$t->check('create unrelated staged-application workspace', $b, 'POST', '/spaces',
+    ['name' => 'Unrelated synthetic workspace', 'kind' => 'organization', 'currency' => 'BRL'], 201)['id'];
+$session = Server::get(IUserSession::class);
+$users = Server::get(IUserManager::class);
+$previous = $session->getUser();
+$session->setUser($users->get($a));
+$stage = Server::get(StagedSnapshotService::class);
+$bindings = Server::get(SourceInstanceBindingService::class);
+$apply = Server::get(StagedImportService::class);
+$db = Server::get(IDBConnection::class);
+$source = 'synthetic-staged-apply:1';
+$cutoff = '2026-12-01T00:00:00Z';
+$reject = static function (string $name, string|array $codes, callable $fn) use ($t): void {
+    try {
+        $fn();
+        $t->record($name, false, 'unexpected acceptance');
+    } catch (DomainException $e) {
+        $t->record($name, in_array($e->getMessage(), (array)$codes, true), $e->getMessage());
+    }
+};
+$countOrigins = static function () use ($db, $space, $source): int {
+    $q = $db->getQueryBuilder();
+    $q->selectAlias($q->func()->count('*'), 'n')->from('lfm_records')
+        ->where($q->expr()->eq('space_id', $q->createNamedParameter($space, IQueryBuilder::PARAM_INT)))
+        ->andWhere($q->expr()->eq('source_company_id', $q->createNamedParameter($source)))
+        ->andWhere($q->expr()->eq('source_system', $q->createNamedParameter('akaunting')))
+        ->andWhere($q->expr()->eq('record_kind', $q->createNamedParameter('contact')));
+    $r = $q->executeQuery();
+    try { return (int)$r->fetchOne(); } finally { $r->closeCursor(); }
+};
+$make = static function (int $n): array {
+    $id = sprintf('contact-%04d', $n);
+    $fields = ['layout' => 'librefinance.neutral.contact.v1',
+        'name' => 'Synthetic source ' . $n, 'contact_kind' => 'vendor',
+        'email' => 'contact' . $n . '@example.invalid',
+        'observed' => ['name' => 'Original synthetic contact ' . $n]];
+    $state = 'active';
+    $kind = 'master_data';
+    if ($n === 151) $state = 'deleted';
+    if ($n === 152) $fields['email'] = 'invalid';
+    if ($n === 153) { unset($fields['layout']); $kind = 'source_only'; }
+    return ['id' => $id, 'version' => 'v1', 'kind' => $kind, 'state' => $state,
+        'createdAt' => null, 'updatedAt' => null, 'money' => [], 'references' => [],
+        'artifacts' => [], 'fields' => $fields];
+};
+$payload = static function (string $id, array $records) use ($source): array {
+    $bytes = json_encode(['format' => BundleValidator::CHUNK_FORMAT, 'id' => $id,
+        'workspaceId' => $source, 'resource' => 'contacts', 'records' => $records],
+        JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    return [['id' => $id, 'workspaceId' => $source, 'resource' => 'contacts',
+        'count' => count($records), 'bytes' => strlen($bytes), 'sha256' => hash('sha256', $bytes)], $bytes];
+};
+$runs = [];
+try {
+    $run = $stage->start($space, 'akaunting', 'synthetic-staged-apply', $source, $cutoff,
+        ['contacts'], ['invoices']);
+    $id = $run['id']; $runs[] = $id;
+    $reject('unsealed capture cannot supply binding evidence', 'capture_state_conflict',
+        fn() => $bindings->inspectCaptureEvidence($space, $id));
+    $reject('unsealed capture cannot be reviewed', 'capture_state_conflict',
+        fn() => $apply->review($space, $id, 'contacts'));
+    $sequence = 0;
+    for ($from = 1; $from <= 153; $from += 75) {
+        $records = [];
+        for ($n = $from; $n <= min(153, $from + 74); ++$n) $records[] = $make($n);
+        $run = $stage->append($space, $id, $sequence, ...$payload('page-' . $sequence, $records));
+        ++$sequence;
+    }
+    $run = $stage->finishCapture($space, $id, $sequence, $run['chainSha256'], ['contacts' => 153]);
+    $reject('verifying capture cannot be bound', 'capture_state_conflict',
+        fn() => $bindings->confirmCapture($space, $id, str_repeat('a', 64)));
+    while ($run['state'] === 'verifying') $run = $stage->verifyNext($space, $id);
+    $evidence = $bindings->inspectCaptureEvidence($space, $id);
+    $digest = $evidence['evidenceDigest'];
+    $t->record('sealed evidence is stable and does not attest financial completeness',
+        $evidence['capture']['rowCount'] === 153 && !$evidence['sourceAttested']
+        && !$evidence['applyAuthorized']
+        && hash_equals($digest, $bindings->inspectCaptureEvidence($space, $id)['evidenceDigest']), 'binding evidence');
+    $reject('sealed source requires explicit instance binding', 'source_binding_required',
+        fn() => $apply->review($space, $id, 'contacts'));
+    $reject('wrong evidence digest cannot bind source', 'source_binding_evidence_mismatch',
+        fn() => $bindings->confirmCapture($space, $id, str_repeat('f', 64)));
+    $session->setUser($users->get($b));
+    $reject('another workspace cannot read capture binding evidence', 'capture_not_found',
+        fn() => $bindings->inspectCaptureEvidence($other, $id));
+    $session->setUser($users->get($a));
+    $bound = $bindings->confirmCapture($space, $id, $digest);
+    $repeat = $bindings->confirmCapture($space, $id, $digest);
+    $t->record('confirmed source namespace binding is idempotent',
+        $bound['created'] && !$repeat['created'] && $repeat['revision'] === 1
+        && $repeat['evidenceDigest'] === $digest && $countOrigins() === 0, 'binding only');
+    $otherCapture = $stage->start($space, 'akaunting', 'different-instance', $source, $cutoff, ['contacts']);
+    $runs[] = $otherCapture['id'];
+    $otherCapture = $stage->finishCapture($space, $otherCapture['id'], 0,
+        $otherCapture['chainSha256'], ['contacts' => 0]);
+    $otherCapture = $stage->verifyNext($space, $otherCapture['id']);
+    $otherEvidence = $bindings->inspectCaptureEvidence($space, $otherCapture['id']);
+    $reject('different instance cannot reuse an existing source namespace', 'source_binding_conflict',
+        fn() => $bindings->confirmCapture($space, $otherCapture['id'], $otherEvidence['evidenceDigest']));
+    $reject('another instance cannot map against the binding', 'source_binding_conflict',
+        fn() => $apply->review($space, $otherCapture['id'], 'contacts'));
+    $reject('unimplemented resource cannot be mistaken for an empty mapping', 'capture_mapping_resource_unsupported',
+        fn() => $apply->review($space, $id, 'invoices'));
+
+    $after = 0; $seen = 0; $mapped = 0; $withheld = 0; $created = 0; $pages = 0;
+    $firstPlanHash = null;
+    $diag = [];
+    do {
+        $review = $apply->review($space, $id, 'contacts', $after);
+        $seen += $review['verified']; $mapped += $review['mapped']; $withheld += $review['withheld'];
+        ++$pages;
+        foreach ($review['diagnostics'] as $finding) $diag[$finding['recordId']][] = $finding['code'];
+        $t->record('page ' . $pages . ' review is bounded and read-only',
+            $review['verified'] <= 50 && !$review['writes'] && !$review['applyAuthorized']
+            && $review['mapped'] + $review['withheld'] === $review['verified']
+            && $countOrigins() === $created, 'review');
+        if ($review['mapped'] > 0) {
+            $mh = $review['mappingHash'];
+            $plan = $apply->plan($space, $id, 'contacts', $after, $mh);
+            $ph = $plan['plan']['planHash'];
+            $t->record('page ' . $pages . ' plan is exact and nonmutating',
+                $plan['plan']['ready'] && $plan['plan']['total'] === $review['mapped']
+                && $countOrigins() === $created, 'native plan');
+            if ($firstPlanHash === null) {
+                $firstPlanHash = $ph;
+                $reject('staged apply requires explicit confirmation', 'import_confirmation_required',
+                    fn() => $apply->apply($space, $id, 'contacts', $after, $mh, $ph, false));
+                $reject('stale mapping cannot be planned', 'import_mapping_stale',
+                    fn() => $apply->plan($space, $id, 'contacts', $after, str_repeat('0', 64)));
+            } else {
+                $reject('another page plan hash cannot authorize this page', 'import_mapping_stale',
+                    fn() => $apply->apply($space, $id, 'contacts', $after, $mh, $firstPlanHash, true));
+            }
+            $result = $apply->apply($space, $id, 'contacts', $after, $mh, $ph, true);
+            $created += $result['created'];
+            $replay = $apply->apply($space, $id, 'contacts', $after, $mh, $ph, true);
+            $t->record('page ' . $pages . ' application and exact-plan replay have no duplicate effect',
+                $result['complete'] && $result['created'] === $review['mapped']
+                && $replay['created'] === 0 && $replay['complete'] && $countOrigins() === $created, 'native apply');
+        } else {
+            $reject('withheld-only page cannot be applied', 'capture_page_no_mapping',
+                fn() => $apply->plan($space, $id, 'contacts', $after, $review['mappingHash']));
+        }
+        if ($review['nextAfter'] !== null && $review['nextAfter'] <= $after) {
+            throw new RuntimeException('invalid staged application continuation');
+        }
+        $after = $review['nextAfter'];
+    } while ($after !== null);
+    $t->record('all 153 source contacts reviewed; exactly 150 applied and 3 individually withheld',
+        $seen === 153 && $mapped === 150 && $withheld === 3 && $created === 150 && $pages === 4
+        && isset($diag['contact-0151'], $diag['contact-0152'], $diag['contact-0153'])
+        && $countOrigins() === 150, 'complete scoped review');
+    $q = $db->getQueryBuilder();
+    $q->select('m.source_record_id', 'c.name')->from('lfm_records', 'm')
+        ->innerJoin('m', 'lf_contacts', 'c', $q->expr()->eq('m.target_id', 'c.id'))
+        ->where($q->expr()->eq('m.space_id', $q->createNamedParameter($space, IQueryBuilder::PARAM_INT)))
+        ->andWhere($q->expr()->eq('c.space_id', 'm.space_id'))
+        ->andWhere($q->expr()->eq('m.source_company_id', $q->createNamedParameter($source)))
+        ->andWhere($q->expr()->eq('m.record_kind', $q->createNamedParameter('contact')));
+    $rows = $q->executeQuery()->fetchAllAssociative();
+    $expected = [];
+    for ($n = 1; $n <= 150; ++$n) $expected[sprintf('contact-%04d', $n)] = 'Synthetic source ' . $n;
+    $actual = array_column($rows, 'name', 'source_record_id');
+    ksort($actual, SORT_STRING);
+    $t->record('destination names and durable source identities match independently expected records',
+        $actual === $expected, 'destination equivalence');
+    $run = $stage->discardNext($space, $id);
+    $reject('discarded capture cannot be used for another application', 'capture_state_conflict',
+        fn() => $apply->review($space, $id, 'contacts'));
+    $t->record('discard of source staging never rolls back native destination writes',
+        $countOrigins() === 150, 'separate retention');
+} finally {
+    // Only capture rows in the disposable, test-created workspace are removed.
+    $session->setUser($users->get($a));
+    foreach ($runs as $runId) {
+        try {
+            $discard = $stage->discardNext($space, $runId);
+            while ($discard['state'] === 'discarding') $discard = $stage->discardNext($space, $runId);
+        } catch (DomainException $e) {
+            if ($e->getMessage() !== 'capture_not_found') throw $e;
+        }
+    }
+    $session->setUser($previous);
+}
+$t->finish();

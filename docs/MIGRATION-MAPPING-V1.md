@@ -920,3 +920,20 @@ report or budget consumer must reproduce:
 | Reverse the journal (even after archiving) | One negated allocation per original with `reversalOfId`; replay adds none |
 | Posting date in a closed period | 409 `fiscal_period_closed`, nothing stored |
 | Another workspace or non-member reads the IDs | Empty page or 404; no cross-workspace data |
+
+### Direct staged application (internal service)
+
+A sealed capture supplies the exact source instance evidence to the existing
+binding service. Confirmation of its digest is scoped to the destination
+workspace and source company; it does not attest source completeness. The
+staged import service reads a bounded page from the sealed capture, uses the
+same neutral layout validator and native normalized mapper, and delegates
+review, plan and explicit confirmed application to the existing import service.
+The plan binds the capture, page, mapping and destination. Replaying the plan
+does not create another destination record. Discarding the source capture is
+not a rollback of already applied native records.
+
+The initial slice supports contacts. Other resources remain unavailable for
+staged application until complete indexed dependency and destination-key
+resolution is implemented. No UI, production cutover or financial completeness
+claim is provided by this slice.
