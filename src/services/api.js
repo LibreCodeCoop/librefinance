@@ -193,6 +193,65 @@ export function cancelInvoice(spaceId, invoiceId, expectedVersion, reason) {
     { expectedVersion: version, reason: text })
 }
 
+const recurringRoot = '/invoice-recurring-templates'
+const recurringModule = 'librefinance_invoicing'
+
+function recurringId(templateId) {
+  const id = Number(templateId)
+  if (!Number.isSafeInteger(id) || id < 1) throw new Error(invalidRequestMessage())
+  return id
+}
+
+/** Approved recurring invoice and bill templates with their occurrences. */
+export function listRecurringInvoiceTemplates(spaceId, afterId = 0) {
+  return financeApi(recurringModule, spaceId, recurringRoot + '?afterId=' + Math.max(0, Number(afterId) || 0))
+}
+
+/** Read-only preview of dates and exact amounts; nothing is written. */
+export function previewRecurringInvoice(spaceId, spec) {
+  return financeApi(recurringModule, spaceId, recurringRoot + '/preview', 'POST', spec)
+}
+
+/** Approve exactly the reviewed preview. A retry with the same key returns the stored template. */
+export function approveRecurringInvoice(spaceId, requestKey, spec, preview) {
+  return financeApi(recurringModule, spaceId, recurringRoot, 'POST', {
+    ...spec,
+    requestKey,
+    approvedIssueOn: preview.occurrences.map(o => o.issueOn),
+    approvedTotalsMinor: preview.occurrences.map(o => o.totalMinor),
+  })
+}
+
+/** Lifecycle action of one template: pause, resume or stop. Drafts only; nothing is issued or paid. */
+export function changeRecurringInvoice(spaceId, templateId, action) {
+  if (!['pause', 'resume', 'stop'].includes(action)) throw new Error(invalidRequestMessage())
+  return financeApi(recurringModule, spaceId, recurringRoot + '/' + recurringId(templateId) + '/' + action, 'POST', {})
+}
+
+/** Closed vocabulary of recurring-document codes; the response body is never echoed. */
+export function recurringInvoiceError(error) {
+  const code = error?.response?.data?.error
+  switch (code) {
+  case 'preview_changed':
+    return t('librefinance', 'The preview changed. Review the new dates and amounts before approving.')
+  case 'recurrence_stopped':
+    return t('librefinance', 'This recurrence is stopped and cannot change.')
+  case 'recurring_template_not_found':
+    return t('librefinance', 'This recurrence no longer exists.')
+  case 'recurrence_day_unavailable':
+    return t('librefinance', 'The chosen day does not exist in every month. Use the last day of the month or pick another day.')
+  case 'invalid_recurrence':
+  case 'invalid_invoice_period':
+  case 'invalid_date':
+    return t('librefinance', 'Check the start date, number of occurrences and interval.')
+  case 'invalid_invoice_lines':
+  case 'invalid_invoice_total':
+    return t('librefinance', 'Check the lines: every line needs a description, quantity and price.')
+  default:
+    return financeError(error)
+  }
+}
+
 /** Registered migration source providers with status and reason (read-only). */
 export function importSources(spaceId) {
   return financeApi('librefinance', spaceId, '/import-sources')

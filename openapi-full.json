@@ -11043,6 +11043,226 @@
                     }
                 }
             },
+            "RecurringInvoiceOccurrence": {
+                "type": "object",
+                "required": [
+                    "index",
+                    "issueOn",
+                    "dueOn",
+                    "status",
+                    "invoiceId",
+                    "blockedReason",
+                    "expectedTotalMinor"
+                ],
+                "properties": {
+                    "index": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "issueOn": {
+                        "type": "string"
+                    },
+                    "dueOn": {
+                        "type": "string"
+                    },
+                    "status": {
+                        "type": "string"
+                    },
+                    "invoiceId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    },
+                    "blockedReason": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "expectedTotalMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                }
+            },
+            "RecurringInvoiceOccurrencePreview": {
+                "type": "object",
+                "required": [
+                    "index",
+                    "issueOn",
+                    "dueOn",
+                    "baseMinor",
+                    "taxMinor",
+                    "withheldMinor",
+                    "totalMinor"
+                ],
+                "properties": {
+                    "index": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "issueOn": {
+                        "type": "string"
+                    },
+                    "dueOn": {
+                        "type": "string"
+                    },
+                    "baseMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "taxMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "withheldMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "totalMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                }
+            },
+            "RecurringInvoicePreview": {
+                "type": "object",
+                "required": [
+                    "kind",
+                    "currency",
+                    "occurrences",
+                    "totalMinor"
+                ],
+                "properties": {
+                    "kind": {
+                        "type": "string"
+                    },
+                    "currency": {
+                        "type": "string"
+                    },
+                    "occurrences": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/RecurringInvoiceOccurrencePreview"
+                        }
+                    },
+                    "totalMinor": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                }
+            },
+            "RecurringInvoiceTemplate": {
+                "type": "object",
+                "required": [
+                    "id",
+                    "kind",
+                    "contactId",
+                    "currency",
+                    "country",
+                    "region",
+                    "lines",
+                    "numberPrefix",
+                    "startOn",
+                    "count",
+                    "stepMonths",
+                    "endOfMonth",
+                    "dueDays",
+                    "status",
+                    "approvedBy",
+                    "approvedAt",
+                    "version",
+                    "occurrences"
+                ],
+                "properties": {
+                    "id": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "kind": {
+                        "type": "string"
+                    },
+                    "contactId": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "currency": {
+                        "type": "string"
+                    },
+                    "country": {
+                        "type": "string"
+                    },
+                    "region": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "lines": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/InvoiceLineInput"
+                        }
+                    },
+                    "numberPrefix": {
+                        "type": "string"
+                    },
+                    "startOn": {
+                        "type": "string"
+                    },
+                    "count": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "stepMonths": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "endOfMonth": {
+                        "type": "string"
+                    },
+                    "dueDays": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "status": {
+                        "type": "string"
+                    },
+                    "approvedBy": {
+                        "type": "string"
+                    },
+                    "approvedAt": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "version": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "occurrences": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/RecurringInvoiceOccurrence"
+                        }
+                    }
+                }
+            },
+            "RecurringInvoiceTemplateList": {
+                "type": "object",
+                "required": [
+                    "templates",
+                    "nextAfterId"
+                ],
+                "properties": {
+                    "templates": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/RecurringInvoiceTemplate"
+                        }
+                    },
+                    "nextAfterId": {
+                        "type": "integer",
+                        "format": "int64",
+                        "nullable": true
+                    }
+                }
+            },
             "ReportCashFlow": {
                 "type": "object",
                 "required": [
@@ -29638,6 +29858,866 @@
                     },
                     "422": {
                         "description": "Invalid identity component",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/invoice-recurring-templates": {
+            "get": {
+                "operationId": "invoice-recurring-index",
+                "summary": "List approved recurring invoice and bill templates with their occurrences, 50 per page",
+                "tags": [
+                    "invoice"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "afterId",
+                        "in": "query",
+                        "description": "Cursor: only templates with a greater identifier",
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64",
+                            "default": 0
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Page of templates",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/RecurringInvoiceTemplateList"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability invoice.read denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace or module not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid cursor",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "post": {
+                "operationId": "invoice-recurring-approve",
+                "summary": "Approve a recurring template that matches the reviewed preview (drafts only; nothing is issued, posted or paid)",
+                "tags": [
+                    "invoice"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "requestKey",
+                                    "kind",
+                                    "contactId",
+                                    "country",
+                                    "lines",
+                                    "startOn",
+                                    "count",
+                                    "approvedIssueOn",
+                                    "approvedTotalsMinor"
+                                ],
+                                "properties": {
+                                    "requestKey": {
+                                        "type": "string",
+                                        "description": "Client idempotency key, 8 to 64 characters; a retry returns the stored template"
+                                    },
+                                    "kind": {
+                                        "type": "string",
+                                        "description": "Document kind: invoice or bill"
+                                    },
+                                    "contactId": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "description": "Active contact identifier"
+                                    },
+                                    "country": {
+                                        "type": "string",
+                                        "description": "ISO 3166-1 alpha-2 country"
+                                    },
+                                    "lines": {
+                                        "type": "array",
+                                        "description": "One to 20 lines; quantities and amounts are integers in minor units",
+                                        "items": {
+                                            "$ref": "#/components/schemas/InvoiceLineInput"
+                                        }
+                                    },
+                                    "startOn": {
+                                        "type": "string",
+                                        "description": "Issue date of the first occurrence (YYYY-MM-DD)"
+                                    },
+                                    "count": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "description": "Number of occurrences, 1 to 24"
+                                    },
+                                    "approvedIssueOn": {
+                                        "type": "array",
+                                        "description": "Issue dates the approver reviewed",
+                                        "items": {
+                                            "type": "string"
+                                        }
+                                    },
+                                    "approvedTotalsMinor": {
+                                        "type": "array",
+                                        "description": "Exact totals the approver reviewed, per occurrence",
+                                        "items": {
+                                            "type": "integer",
+                                            "format": "int64"
+                                        }
+                                    },
+                                    "stepMonths": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "default": 1,
+                                        "description": "Months between occurrences, 1 to 12"
+                                    },
+                                    "endOfMonth": {
+                                        "type": "string",
+                                        "default": "clamp",
+                                        "description": "Month-end rule: clamp or reject"
+                                    },
+                                    "dueDays": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "default": 0,
+                                        "description": "Days from each issue date to its due date, 0 to 365"
+                                    },
+                                    "numberPrefix": {
+                                        "type": "string",
+                                        "default": "REC",
+                                        "description": "Document number prefix (letters and digits)"
+                                    },
+                                    "region": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "Optional region code"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Template approved (or the stored template of a retried request)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/RecurringInvoiceTemplate"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability invoice.manage denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, module, contact or tax rule not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "preview_changed when the reviewed preview no longer matches",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid request key, schedule, dates, lines or totals",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/invoice-recurring-templates/preview": {
+            "post": {
+                "operationId": "invoice-recurring-preview",
+                "summary": "Preview the dates and exact amounts of a recurring invoice or bill (writes nothing)",
+                "tags": [
+                    "invoice"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "kind",
+                                    "contactId",
+                                    "country",
+                                    "lines",
+                                    "startOn",
+                                    "count"
+                                ],
+                                "properties": {
+                                    "kind": {
+                                        "type": "string",
+                                        "description": "Document kind: invoice or bill"
+                                    },
+                                    "contactId": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "description": "Active contact identifier"
+                                    },
+                                    "country": {
+                                        "type": "string",
+                                        "description": "ISO 3166-1 alpha-2 country"
+                                    },
+                                    "lines": {
+                                        "type": "array",
+                                        "description": "One to 20 lines; quantities and amounts are integers in minor units",
+                                        "items": {
+                                            "$ref": "#/components/schemas/InvoiceLineInput"
+                                        }
+                                    },
+                                    "startOn": {
+                                        "type": "string",
+                                        "description": "Issue date of the first occurrence (YYYY-MM-DD)"
+                                    },
+                                    "count": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "description": "Number of occurrences, 1 to 24"
+                                    },
+                                    "stepMonths": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "default": 1,
+                                        "description": "Months between occurrences, 1 to 12"
+                                    },
+                                    "endOfMonth": {
+                                        "type": "string",
+                                        "default": "clamp",
+                                        "description": "Month-end rule: clamp or reject"
+                                    },
+                                    "dueDays": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "default": 0,
+                                        "description": "Days from each issue date to its due date, 0 to 365"
+                                    },
+                                    "numberPrefix": {
+                                        "type": "string",
+                                        "default": "REC",
+                                        "description": "Document number prefix (letters and digits)"
+                                    },
+                                    "region": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "Optional region code"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Dates and exact amounts per occurrence",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/RecurringInvoicePreview"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability invoice.read denied or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace, module, contact or tax rule not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid schedule, dates, lines or totals",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/invoice-recurring-templates/{templateId}/pause": {
+            "post": {
+                "operationId": "invoice-recurring-pause",
+                "summary": "Pause a recurring template; pending occurrences are kept and not generated",
+                "tags": [
+                    "invoice"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "templateId",
+                        "in": "path",
+                        "description": "Template identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Template paused (idempotent)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/RecurringInvoiceTemplate"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability invoice.manage denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace or template not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "recurrence_stopped when the template is stopped",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/invoice-recurring-templates/{templateId}/resume": {
+            "post": {
+                "operationId": "invoice-recurring-resume",
+                "summary": "Resume a paused template; the caller becomes the approver and blocked occurrences are retried",
+                "tags": [
+                    "invoice"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "templateId",
+                        "in": "path",
+                        "description": "Template identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Template active (idempotent)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/RecurringInvoiceTemplate"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability invoice.manage denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace or template not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "recurrence_stopped when the template is stopped",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/invoice-recurring-templates/{templateId}/stop": {
+            "post": {
+                "operationId": "invoice-recurring-stop",
+                "summary": "Stop a recurring template permanently; open occurrences are cancelled and generated drafts are kept",
+                "tags": [
+                    "invoice"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "templateId",
+                        "in": "path",
+                        "description": "Template identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Template stopped (idempotent)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/RecurringInvoiceTemplate"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/Error"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability invoice.manage denied",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace or template not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "recurrence_stopped when the template cannot change state",
                         "content": {
                             "application/json": {
                                 "schema": {

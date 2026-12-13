@@ -21,6 +21,7 @@ import CustomFieldsPanel from '../components/CustomFieldsPanel.vue'
 import LfDateField from '../components/LfDateField.vue'
 import CashPaymentDialog from '../components/CashPaymentDialog.vue'
 import InvoiceDuplicateCandidates from '../components/InvoiceDuplicateCandidates.vue'
+import InvoiceRecurrence from '../components/InvoiceRecurrence.vue'
 import { cancelInvoice, createAllocationAttempts, financeApi, financeError } from '../services/api.js'
 import { ledgerLocale } from '../money.js'
 import { formatLedgerDate } from '../date.js'
@@ -827,6 +828,10 @@ function openLinkedObligation() {
       <div v-if="invoiceNext" class="lf-table-footer">
         <NcButton :disabled="busy" @click="more('invoice')">{{ t('librefinance', 'Load more') }}</NcButton>
       </div>
+      <InvoiceRecurrence v-if="!embedded" :key="'rec-' + activeId" :space-id="Number(activeId)"
+        :contacts="contactsChoices" :taxes="taxChoices" :can-write="Boolean(writable)"
+        :parse-money="w.parseMoney" :format-money="(minor, doc) => money(minor, doc)"
+        @changed="load()" />
     </section>
     <section v-else class="lf-surface">
       <div class="lf-section-heading"><h2>{{ t('librefinance', 'Tax calculation rules') }}</h2></div>

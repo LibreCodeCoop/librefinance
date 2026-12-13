@@ -7,6 +7,7 @@ use OCP\AppFramework\Http\Attribute\FrontpageRoute;
 use DomainException;
 use OCA\LibreFinance\Domain\Invoicing\InvoiceService;
 use OCA\LibreFinance\Domain\Invoicing\OriginIdentityService;
+use OCA\LibreFinance\Domain\Invoicing\RecurringInvoiceTemplateService;
 use OCA\LibreFinance\ResponseDefinitions;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http;
@@ -31,10 +32,13 @@ use OCP\IRequest;
  * @psalm-import-type LibreFinanceInvoiceAllocated from ResponseDefinitions
  * @psalm-import-type LibreFinanceOriginIdentityRecorded from ResponseDefinitions
  * @psalm-import-type LibreFinanceOriginIdentityMatch from ResponseDefinitions
+ * @psalm-import-type LibreFinanceRecurringInvoicePreview from ResponseDefinitions
+ * @psalm-import-type LibreFinanceRecurringInvoiceTemplate from ResponseDefinitions
+ * @psalm-import-type LibreFinanceRecurringInvoiceTemplateList from ResponseDefinitions
  */
 final class InvoiceController extends Controller {
     public function __construct(string $appName,IRequest $request,private InvoiceService $service,
-        private OriginIdentityService $origins) {
+        private OriginIdentityService $origins,private RecurringInvoiceTemplateService $recurring) {
         parent::__construct($appName,$request);
     }
     /**
@@ -363,6 +367,158 @@ final class InvoiceController extends Controller {
         return $this->respond(fn()=>$this->origins->lookup($spaceId,$sourceNamespace,
             $sourceCompany,$resource,$sourceRecordId));
     }
+    /**
+     * List approved recurring invoice and bill templates with their occurrences, 50 per page
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $afterId Cursor: only templates with a greater identifier
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceRecurringInvoiceTemplateList, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Page of templates
+     * 401: Authentication required
+     * 403: Capability invoice.read denied or module disabled
+     * 404: Workspace or module not found
+     * 422: Invalid cursor
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/invoice-recurring-templates')]
+    public function recurringIndex(int $spaceId,int $afterId=0):JSONResponse {
+        return $this->respond(fn()=>$this->recurring->list($spaceId,$afterId));
+    }
+    /**
+     * Preview the dates and exact amounts of a recurring invoice or bill (writes nothing)
+     *
+     * @param int $spaceId Workspace identifier
+     * @param string $kind Document kind: invoice or bill
+     * @param int $contactId Active contact identifier
+     * @param string $country ISO 3166-1 alpha-2 country
+     * @param ?string $region Optional region code
+     * @param list<LibreFinanceInvoiceLineInput> $lines One to 20 lines; quantities and amounts are integers in minor units
+     * @param string $startOn Issue date of the first occurrence (YYYY-MM-DD)
+     * @param int $count Number of occurrences, 1 to 24
+     * @param int $stepMonths Months between occurrences, 1 to 12
+     * @param string $endOfMonth Month-end rule: clamp or reject
+     * @param int $dueDays Days from each issue date to its due date, 0 to 365
+     * @param string $numberPrefix Document number prefix (letters and digits)
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceRecurringInvoicePreview, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 200: Dates and exact amounts per occurrence
+     * 401: Authentication required
+     * 403: Capability invoice.read denied or module disabled
+     * 404: Workspace, module, contact or tax rule not found
+     * 422: Invalid schedule, dates, lines or totals
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/invoice-recurring-templates/preview')]
+    public function recurringPreview(int $spaceId,string $kind,int $contactId,string $country,
+        array $lines,string $startOn,int $count,int $stepMonths=1,string $endOfMonth='clamp',
+        int $dueDays=0,string $numberPrefix='REC',?string $region=null):JSONResponse {
+        // Built outside the closure: compact() inside an arrow function sees no captured variables.
+        $spec=['kind'=>$kind,'contactId'=>$contactId,'country'=>$country,'region'=>$region,
+            'lines'=>$lines,'startOn'=>$startOn,'count'=>$count,'stepMonths'=>$stepMonths,
+            'endOfMonth'=>$endOfMonth,'dueDays'=>$dueDays,'numberPrefix'=>$numberPrefix];
+        return $this->respond(fn()=>$this->recurring->preview($spaceId,$spec));
+    }
+    /**
+     * Approve a recurring template that matches the reviewed preview (drafts only; nothing is issued, posted or paid)
+     *
+     * @param int $spaceId Workspace identifier
+     * @param string $requestKey Client idempotency key, 8 to 64 characters; a retry returns the stored template
+     * @param string $kind Document kind: invoice or bill
+     * @param int $contactId Active contact identifier
+     * @param string $country ISO 3166-1 alpha-2 country
+     * @param list<LibreFinanceInvoiceLineInput> $lines One to 20 lines; quantities and amounts are integers in minor units
+     * @param string $startOn Issue date of the first occurrence (YYYY-MM-DD)
+     * @param int $count Number of occurrences, 1 to 24
+     * @param list<string> $approvedIssueOn Issue dates the approver reviewed
+     * @param list<int> $approvedTotalsMinor Exact totals the approver reviewed, per occurrence
+     * @param int $stepMonths Months between occurrences, 1 to 12
+     * @param string $endOfMonth Month-end rule: clamp or reject
+     * @param int $dueDays Days from each issue date to its due date, 0 to 365
+     * @param string $numberPrefix Document number prefix (letters and digits)
+     * @param ?string $region Optional region code
+     * @return JSONResponse<Http::STATUS_CREATED, LibreFinanceRecurringInvoiceTemplate, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>
+     *
+     * 201: Template approved (or the stored template of a retried request)
+     * 401: Authentication required
+     * 403: Capability invoice.manage denied or module disabled
+     * 404: Workspace, module, contact or tax rule not found
+     * 409: preview_changed when the reviewed preview no longer matches
+     * 422: Invalid request key, schedule, dates, lines or totals
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/invoice-recurring-templates')]
+    public function recurringApprove(int $spaceId,string $requestKey,string $kind,int $contactId,
+        string $country,array $lines,string $startOn,int $count,array $approvedIssueOn,
+        array $approvedTotalsMinor,int $stepMonths=1,string $endOfMonth='clamp',int $dueDays=0,
+        string $numberPrefix='REC',?string $region=null):JSONResponse {
+        // Built outside the closure: compact() inside an arrow function sees no captured variables.
+        $spec=['kind'=>$kind,'contactId'=>$contactId,'country'=>$country,'region'=>$region,
+            'lines'=>$lines,'startOn'=>$startOn,'count'=>$count,'stepMonths'=>$stepMonths,
+            'endOfMonth'=>$endOfMonth,'dueDays'=>$dueDays,'numberPrefix'=>$numberPrefix];
+        return $this->respond(fn()=>$this->recurring->approve($spaceId,$requestKey,$spec,
+            $approvedIssueOn,$approvedTotalsMinor),201);
+    }
+    /**
+     * Pause a recurring template; pending occurrences are kept and not generated
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $templateId Template identifier
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceRecurringInvoiceTemplate, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT, LibreFinanceError, array{}>
+     *
+     * 200: Template paused (idempotent)
+     * 401: Authentication required
+     * 403: Capability invoice.manage denied
+     * 404: Workspace or template not found
+     * 409: recurrence_stopped when the template is stopped
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/invoice-recurring-templates/{templateId}/pause')]
+    public function recurringPause(int $spaceId,int $templateId):JSONResponse {
+        return $this->respond(fn()=>$this->recurring->pause($spaceId,$templateId));
+    }
+    /**
+     * Resume a paused template; the caller becomes the approver and blocked occurrences are retried
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $templateId Template identifier
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceRecurringInvoiceTemplate, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT, LibreFinanceError, array{}>
+     *
+     * 200: Template active (idempotent)
+     * 401: Authentication required
+     * 403: Capability invoice.manage denied
+     * 404: Workspace or template not found
+     * 409: recurrence_stopped when the template is stopped
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/invoice-recurring-templates/{templateId}/resume')]
+    public function recurringResume(int $spaceId,int $templateId):JSONResponse {
+        return $this->respond(fn()=>$this->recurring->resume($spaceId,$templateId));
+    }
+    /**
+     * Stop a recurring template permanently; open occurrences are cancelled and generated drafts are kept
+     *
+     * @param int $spaceId Workspace identifier
+     * @param int $templateId Template identifier
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceRecurringInvoiceTemplate, array{}>|JSONResponse<Http::STATUS_UNAUTHORIZED|Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT, LibreFinanceError, array{}>
+     *
+     * 200: Template stopped (idempotent)
+     * 401: Authentication required
+     * 403: Capability invoice.manage denied
+     * 404: Workspace or template not found
+     * 409: recurrence_stopped when the template cannot change state
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/invoice-recurring-templates/{templateId}/stop')]
+    public function recurringStop(int $spaceId,int $templateId):JSONResponse {
+        return $this->respond(fn()=>$this->recurring->stop($spaceId,$templateId));
+    }
     private function respond(callable $fn,int $status=200):JSONResponse {
         try {return new JSONResponse($fn(),$status);}
         catch(DomainException $e){
@@ -370,7 +526,8 @@ final class InvoiceController extends Controller {
             return new JSONResponse(['error'=>$code],match($code){
                 'invoice_not_found','space_not_found','module_not_found',
                 'contact_not_found','tax_rule_not_found','bank_account_not_found',
-                'journal_posting_not_found','origin_identity_not_found'=>404,
+                'journal_posting_not_found','origin_identity_not_found',
+                'recurring_template_not_found'=>404,
                 'permission_denied','module_disabled'=>403,
                 'invoice_not_draft','invoice_concurrent_change','invoice_overpayment',
                 'invoice_not_issued','invoice_number_conflict','journal_already_allocated',
@@ -380,7 +537,7 @@ final class InvoiceController extends Controller {
                 'invoice_already_linked','origin_identity_conflict',
                 'invoice_has_dependents','invoice_dependency_unknown',
                 'invoice_not_cancellable','idempotency_conflict',
-                'fiscal_period_closed' => 409,
+                'fiscal_period_closed','preview_changed','recurrence_stopped' => 409,
                 'authentication_required'=>401,
                 default=>422,
             });
