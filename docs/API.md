@@ -415,6 +415,21 @@ nunca é interpretado. O espaço de destino é o `{spaceId}` da rota.
   mapeamento, espaço de origem ou destino alterado resulta em 409
   `import_mapping_stale` sem escrita. Não há empresa de destino: o destino é o
   espaço da rota.
+- `POST /spaces/{spaceId}/neutral-import/effects-plan` (`imports.read`): plano
+  somente leitura dos efeitos financeiros (movimentos, transferências pareadas,
+  baixas e conciliações) com `effectsHash`; registros não qualificados voltam em
+  `effects.unresolved`. Não grava nada.
+- `POST /spaces/{spaceId}/neutral-import/effects-apply` (`imports.apply`): exige
+  `confirmed`, `mappingHash` e `effectsHash`. Toda a execução ocorre em **uma
+  única transação**: qualquer falha desfaz todos os efeitos, e repetir a chamada,
+  ou retomar após interrupção, devolve `replayed` e nunca duplica o efeito
+  (a reivindicação por efeito é a guarda de idempotência). Uma perna de entrada de
+  transferência já vinculada a outra perna de saída fica não resolvida
+  (`transfer_leg_conflict`); uma conciliação cujo movimento foi retido nesta
+  execução fica não resolvida (`movement_unresolved`). Um diário já reivindicado
+  retorna 409 `journal_already_claimed`. Pacote ou mapeamento alterado resulta em
+  409 `import_mapping_stale`; pacote sem efeitos resulta em 422
+  `no_financial_effects`.
 
 Os lotes têm no máximo 100 registros e 128 KiB, em ordem de dependência
 (contas, contatos, categorias com pais primeiro, itens, regras de imposto
@@ -634,7 +649,16 @@ controles de destino no formato consumido pelo `ControlTotalComparator`:
 `cutoff`, `scopes` (`workspaceId` como texto, `currency`, `scale` e `controls`
 com `name` e `minor`), `diagnostics` (limitado a 100 itens, ordenado por moeda,
 controle e motivo; `obligationIds` traz no máximo os 20 menores IDs não
-verificados) e `diagnosticsTruncated`. Ao comparar, entregue ao comparador
+verificados) e `diagnosticsTruncated`. O parâmetro opcional booleano
+`includeBankClosing` (padrão `false`) acrescenta o controle independente
+`bank_closing_balance` (saldo de fechamento bancário do razão, com sinal); sem ele
+a resposta traz apenas recebível e pagável, mesmo havendo lançamentos bancários.
+Com o parâmetro, `bank_closing_balance` é omitido em dois casos: quando o razão não
+tem lançamentos bancários postados até o corte, e quando a evidência não é verificável
+(moedas misturadas, escala desconhecida ou total que excede o limite exato), caso em
+que um diagnóstico `unverified_control` traz o `reason`. A ausência significa
+não verificado, nunca zero.
+Ao comparar, entregue ao comparador
 apenas `cutoff` e `scopes` (os demais campos são diagnóstico). Exige `reports.read` e
 `obligations.read` da própria gestão (403 sem elas, 404 fora da gestão), usa o
 orçamento de leitura (429 com `Retry-After`) e o limite de varredura (422

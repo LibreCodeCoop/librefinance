@@ -38,7 +38,7 @@ final class NeutralRecordLayout {
      * qualified. Listed explicitly so the gap is visible, not silent.
      */
     public const UNSUPPORTED = ['taxes', 'transfers',
-        'reconciliations', 'settlements', 'payments', 'journal_entries', 'journal_lines',
+        'journal_entries', 'journal_lines',
         'bank_statements', 'bank_statement_lines', 'obligations', 'fiscal_authorizations',
         'documents', 'workforce', 'companies'];
 
@@ -48,8 +48,11 @@ final class NeutralRecordLayout {
             ['type' => 'text', 'required' => $required, 'max' => $max, 'pattern' => $pattern];
         $date = static fn(bool $required): array => ['type' => 'date', 'required' => $required];
         $enum = static fn(array $values): array => ['type' => 'enum', 'required' => true, 'values' => $values];
-        $amount = static fn(bool $required, bool $signed = false): array =>
-            ['required' => $required, 'signed' => $signed];
+        $amount = static fn(bool $required, bool $signed = false, bool $positive = false): array =>
+            $positive ? ['required' => $required, 'signed' => $signed, 'positive' => true]
+                : ['required' => $required, 'signed' => $signed];
+        // Posting contract of the financial-effect layouts: the origin ID must equal the record ID.
+        $origin = $text(true, self::MAX_SOURCE_ID, '/^[A-Za-z0-9_.:-]{1,80}$/D');
         $ref = static fn(string $resource, string $type, int $min, int $max): array =>
             ['resource' => $resource, 'type' => $type, 'min' => $min, 'max' => $max];
         return [
@@ -184,6 +187,68 @@ final class NeutralRecordLayout {
                 'references' => [
                     'invoice' => $ref('invoices', 'parent', 1, 1),
                     'tax_rule' => $ref('tax_rules', 'reference', 0, 10),
+                ],
+            ],
+            'movements' => [
+                'id' => 'librefinance.neutral.movement.v1', 'kind' => 'bank_evidence',
+                'destination' => 'librefinance.transactions.v1 transactions[]', 'states' => ['active'],
+                'fields' => [
+                    'origin_id' => $origin, 'date' => $date(true),
+                    'direction' => $enum(['in', 'out']),
+                    'description' => $text(true, 255, 'no_control'),
+                ],
+                'money' => ['amount' => $amount(true, false, true)],
+                'references' => ['account' => $ref('accounts', 'reference', 1, 1)],
+            ],
+            'transfer_legs' => [
+                'id' => 'librefinance.neutral.transfer_leg.v1', 'kind' => 'bank_evidence',
+                'destination' => 'librefinance.transfers.v1 transfers[]', 'states' => ['active'],
+                'fields' => [
+                    'origin_id' => $origin, 'date' => $date(true),
+                    'direction' => $enum(['in', 'out']),
+                    'description' => $text(true, 255, 'no_control'),
+                ],
+                'money' => ['amount' => $amount(true, false, true)],
+                'references' => [
+                    'account' => $ref('accounts', 'reference', 1, 1),
+                    'counterpart' => $ref('transfer_legs', 'reference', 1, 1),
+                ],
+            ],
+            'settlements' => [
+                'id' => 'librefinance.neutral.settlement.v1', 'kind' => 'settlement',
+                'destination' => 'InvoiceService::allocate', 'states' => ['active'],
+                'fields' => ['origin_id' => $origin, 'date' => $date(true)],
+                'money' => ['amount' => $amount(true, false, true)],
+                'references' => [
+                    'document' => $ref('bills', 'reference', 1, 1),
+                    'payment' => $ref('payments', 'reference', 1, 1),
+                ],
+            ],
+            'payments' => [
+                'id' => 'librefinance.neutral.payment.v1', 'kind' => 'settlement',
+                'destination' => 'posted journal reference', 'states' => ['active'],
+                'fields' => [
+                    'origin_id' => $origin, 'date' => $date(true),
+                    // Explicit counteraccount code, never inferred. A destination journal ID is
+                    // optional: a source-only payment is posted (or resolved) at confirmed apply.
+                    'counteraccount' => $text(true, 32, '/^[A-Z0-9._-]{1,32}$/D'),
+                    'posted_journal_id' => ['type' => 'int', 'required' => false, 'min' => 1, 'max' => 2147483647],
+                ],
+                'money' => ['amount' => $amount(true, false, true)],
+                'references' => ['account' => $ref('accounts', 'reference', 1, 1)],
+            ],
+            'reconciliations' => [
+                'id' => 'librefinance.neutral.reconciliation.v1', 'kind' => 'bank_evidence',
+                'destination' => 'BankingService::match', 'states' => ['active'],
+                'fields' => [
+                    'origin_id' => $origin, 'date' => $date(true),
+                    'posted_journal_id' => ['type' => 'int', 'required' => false, 'min' => 1, 'max' => 2147483647],
+                    'evidence' => $text(true, 255, 'no_control'),
+                ],
+                'money' => ['amount' => $amount(true, false, true)],
+                'references' => [
+                    'movement' => $ref('movements', 'reference', 1, 1),
+                    'payment' => $ref('payments', 'reference', 0, 1),
                 ],
             ],
         ];

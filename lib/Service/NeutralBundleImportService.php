@@ -32,6 +32,10 @@ final class NeutralBundleImportService {
     private const MODULE = 'librefinance_import';
     private const NORMALIZED = 'librefinance.normalized.v1';
     private const MAX_RECORDS = 100;
+    // Native staging limits (MovementImportService / TransferImportService).
+    private const MOVEMENT_BATCH_RECORDS = 100;
+    private const TRANSFER_BATCH_RECORDS = 50;
+    private const IMPORT_MAX_BYTES = 131072;
     private const MAX_BYTES = 131072;
     private const MAX_SCALE = 8;
     /** Statuses the destination plan recognizes; any other value is withheld, never mapped. */
@@ -41,6 +45,9 @@ final class NeutralBundleImportService {
         'invoices', 'invoice_lines'];
     /** Optional collections: their absence is not a coverage gap and leaves earlier bundles unchanged. */
     private const OPTIONAL = ['tax_rules', 'invoices', 'invoice_lines'];
+    /** Financial-effect layouts: applied only by effectsApply, never through the normalized batches. */
+    public const EFFECTS = ['movements', 'transfer_legs', 'settlements', 'payments', 'reconciliations'];
+    public const EFFECTS_FORMAT = 'librefinance.neutral-effects.v1';
     /** Dependency order of the normalized sections: tax rules always precede bills and sales invoices. */
     private const SECTIONS = ['accounts' => 0, 'contacts' => 1, 'categories' => 2, 'items' => 3,
         'taxRules' => 4, 'bills' => 5, 'salesInvoices' => 6];
@@ -73,7 +80,45 @@ final class NeutralBundleImportService {
         private SourceInstanceBindingService $bindings,
         private ImportService $import,
         private BundleValidator $validator = new BundleValidator(),
+        private ?MovementImportService $movements = null,
+        private ?TransferImportService $transfers = null,
+        private ?object $invoices = null,
+        private ?object $banking = null,
+        private ?\OCP\IDBConnection $db = null,
     ) {}
+
+    private function db(): \OCP\IDBConnection {
+        return $this->db ??= \OCP\Server::get(\OCP\IDBConnection::class);
+    }
+
+    private function movements(): MovementImportService {
+        return $this->movements ??= \OCP\Server::get(MovementImportService::class);
+    }
+
+    private function transfers(): TransferImportService {
+        return $this->transfers ??= \OCP\Server::get(TransferImportService::class);
+    }
+
+    /** Native invoicing and banking modules stay optional: their absence is module_not_found. */
+    private function invoices(): \OCA\LibreFinance\Domain\Invoicing\InvoiceService {
+        if ($this->invoices === null) {
+            if (!class_exists(\OCA\LibreFinance\Domain\Invoicing\InvoiceService::class)) {
+                throw new DomainException('module_not_found');
+            }
+            $this->invoices = \OCP\Server::get(\OCA\LibreFinance\Domain\Invoicing\InvoiceService::class);
+        }
+        return $this->invoices;
+    }
+
+    private function banking(): \OCA\LibreFinance\Domain\Banking\BankingService {
+        if ($this->banking === null) {
+            if (!class_exists(\OCA\LibreFinance\Domain\Banking\BankingService::class)) {
+                throw new DomainException('module_not_found');
+            }
+            $this->banking = \OCP\Server::get(\OCA\LibreFinance\Domain\Banking\BankingService::class);
+        }
+        return $this->banking;
+    }
 
     /**
      * Read-only coverage review: validated bundle, verified source binding, every
@@ -270,6 +315,8 @@ final class NeutralBundleImportService {
 
         $rows = $this->mapRecords($byResource, $usable, $diag, $workspaceId);
         $batches = $this->batches($rows, $system, $workspaceId, $diag);
+        $effects = $this->mapEffects($report, $workspaceId, $coverage, $diag,
+            array_flip(array_map(static fn(array $b): string => (string)$b['sourceId'], $rows['bills'])));
         usort($diag, static fn(array $a, array $b): int => strcmp(
             implode("\0", [$a['resource'], $a['recordId'] ?? '', $a['code'], $a['field'] ?? '', $a['detail'] ?? '']),
             implode("\0", [$b['resource'], $b['recordId'] ?? '', $b['code'], $b['field'] ?? '', $b['detail'] ?? ''])));
@@ -333,17 +380,674 @@ final class NeutralBundleImportService {
                     'minor' => (string)$sum];
             }
         }
-        $mappingHash = hash('sha256', self::encode(['librefinance.neutral-mapping.v1',
+        $hashed = ['librefinance.neutral-mapping.v1',
             $system, $instance, $workspaceId,
             array_map(static fn(array $b): string => $b['sha256'], $batches),
-            $coverage, $diag]));
+            $coverage, $diag];
+        if ($effects !== []) {
+            // Bundles without financial-effect records keep their previous mapping hash.
+            $hashed[] = $effects;
+        }
+        $mappingHash = hash('sha256', self::encode($hashed));
+        if ($effects !== []) {
+            $controls = array_merge($controls, $effects['controls']);
+        }
         return [
             'system' => $system, 'instanceId' => $instance, 'workspaceId' => $workspaceId,
             'manifestSha256' => hash('sha256', $manifestText),
             'bundleStatus' => (string)$report['status'],
             'coverage' => $coverage, 'records' => $totals, 'controls' => $controls,
             'diagnostics' => $diag, 'batches' => $batches, 'mappingHash' => $mappingHash,
+            'effects' => $effects,
         ];
+    }
+
+    /**
+     * Financial-effect layouts (movements, transfer legs, settlements, payments,
+     * reconciliations) qualified together with their documents. Every record that
+     * is unqualified, unpaired, unbounded or unreferenced is returned unresolved;
+     * nothing is inferred and only fully qualified records become effects.
+     *
+     * @param array<string,mixed> $report
+     * @param list<array<string,mixed>> $coverage
+     * @param list<array<string,mixed>> $diag
+     * @return array<string,mixed> Empty when the workspace delivers no effect record.
+     */
+    private function mapEffects(array $report, string $workspaceId, array $coverage, array &$diag,
+        array $mappedBills = []): array {
+        $usable = [];
+        $states = [];
+        $incomplete = [];
+        foreach ($coverage as $row) {
+            $usable[$row['resource']] = in_array($row['state'], ['mapped', 'verified_empty'], true);
+            $scope = $workspaceId . '/' . $row['resource'];
+            $states[$scope] = (string)$row['status'];
+            if ($row['state'] === 'unavailable') {
+                $incomplete[$scope] = true;
+            }
+        }
+        $entries = [];
+        $any = false;
+        $heldBack = [];
+        foreach ($report['verifiedRecords'] as $record) {
+            $resource = (string)$record['resource'];
+            if ($record['workspaceId'] === $workspaceId && in_array($resource, self::EFFECTS, true)
+                && !($usable[$resource] ?? false)) {
+                // A delivered record of an incomplete collection is never applied but stays visible.
+                $any = true;
+                $heldBack[] = ['resource' => $resource, 'recordId' => (string)$record['id'],
+                    'reasons' => ['collection_incomplete']];
+                $diag[] = self::diagnostic('layout_unqualified', $resource, (string)$record['id'], null,
+                    'collection_incomplete');
+                continue;
+            }
+            if ($record['workspaceId'] !== $workspaceId || !($usable[$resource] ?? false)
+                || !(in_array($resource, self::SUPPORTED, true) || in_array($resource, self::EFFECTS, true))) {
+                continue;
+            }
+            $any = $any || in_array($resource, self::EFFECTS, true);
+            $entries[$workspaceId . '/' . $resource . '/' . $record['id']] = [
+                'workspaceId' => $workspaceId, 'resource' => $resource, 'id' => (string)$record['id'],
+                'version' => $record['version'], 'sha256' => $record['sha256'], 'state' => $record['state'],
+                'record' => ['id' => $record['id'], 'version' => $record['version'], 'kind' => $record['kind'],
+                    'state' => $record['state'], 'createdAt' => $record['createdAt'],
+                    'updatedAt' => $record['updatedAt'], 'money' => $record['money'],
+                    'references' => $record['references'], 'artifacts' => [], 'fields' => $record['fields']],
+            ];
+        }
+        if (!$any) {
+            return [];
+        }
+        $qualified = (new NeutralRecordLayoutValidator())->qualify($entries, $states, $incomplete);
+        $good = [];
+        $unresolved = $heldBack;
+        foreach ($qualified['items'] as $item) {
+            if (!in_array($item['resource'], self::EFFECTS, true)) {
+                continue;
+            }
+            if ($item['qualified']) {
+                $good[$item['resource']][(string)$item['id']] = $item['values'];
+                continue;
+            }
+            $unresolved[] = ['resource' => (string)$item['resource'], 'recordId' => (string)$item['id'],
+                'reasons' => $item['reasons']];
+            foreach ($item['reasons'] as $reason) {
+                $diag[] = self::diagnostic('layout_unqualified', (string)$item['resource'], (string)$item['id'],
+                    null, (string)$reason);
+            }
+        }
+        $ref = static function (array $v, string $role): ?string {
+            foreach ($v['references'] ?? [] as $r) {
+                if ($r['role'] === $role) {
+                    return (string)$r['id'];
+                }
+            }
+            return null;
+        };
+        $amount = static function (array $v): array {
+            foreach ($v['money'] as $m) {
+                if ($m['role'] === 'amount') {
+                    return $m;
+                }
+            }
+            throw new DomainException('invalid_import_bundle');
+        };
+        $out = ['format' => self::EFFECTS_FORMAT, 'movements' => [], 'transfers' => [], 'settlements' => [],
+            'reconciliations' => [], 'unresolved' => [], 'controls' => []];
+        foreach ($good['movements'] ?? [] as $id => $v) {
+            $m = $amount($v);
+            $out['movements'][] = ['sourceId' => (string)$id, 'accountSourceId' => (string)$ref($v, 'account'),
+                'type' => $v['direction'] === 'in' ? 'income' : 'expense', 'bookingDate' => $v['date'],
+                'amountMinor' => (int)$m['minor'], 'currency' => $m['currency'], 'description' => $v['description']];
+        }
+        foreach ($good['transfer_legs'] ?? [] as $id => $v) {
+            if ($v['direction'] !== 'out') {
+                continue;
+            }
+            $in = $good['transfer_legs'][(string)$ref($v, 'counterpart')] ?? null;
+            if ($in === null) {
+                continue;
+            }
+            $m = $amount($v);
+            $out['transfers'][] = ['sourceId' => (string)$id, 'fromAccountSourceId' => (string)$ref($v, 'account'),
+                'toAccountSourceId' => (string)$ref($in, 'account'), 'bookingDate' => $v['date'],
+                'amountMinor' => (int)$m['minor'], 'currency' => $m['currency'], 'description' => $v['description']];
+            // The inbound leg identity stays bound to its outbound leg (native staging checks
+            // only the outbound one), so a later snapshot cannot reuse it for another transfer.
+            $out['transferLegs'][(string)$id] = (string)$ref($v, 'counterpart');
+        }
+        $referenced = [];
+        $settled = [];
+        $net = [];
+        foreach ($good['settlements'] ?? [] as $id => $v) {
+            $paymentId = (string)$ref($v, 'payment');
+            $p = $good['payments'][$paymentId] ?? null;
+            if ($p === null) {
+                continue;
+            }
+            $referenced[$paymentId] = true;
+            if (!isset($mappedBills[(string)$ref($v, 'document')])) {
+                // The referenced bill does not survive the current normalized mapping (withheld or
+                // absent): an older destination bill of the same source ID is never settled.
+                $unresolved[] = ['resource' => 'settlements', 'recordId' => (string)$id,
+                    'reasons' => ['document_unmapped']];
+                $diag[] = self::diagnostic('layout_unqualified', 'settlements', (string)$id, null, 'document_unmapped');
+                continue;
+            }
+            $settled[$paymentId] = true;
+            $m = $amount($v);
+            $out['settlements'][] = ['sourceId' => (string)$id, 'documentSourceId' => (string)$ref($v, 'document'),
+                'paymentSourceId' => $paymentId, 'accountSourceId' => (string)$ref($p, 'account'),
+                'journalId' => isset($p['posted_journal_id']) ? (int)$p['posted_journal_id'] : null,
+                'counteraccount' => $p['counteraccount'],
+                'bookingDate' => $v['date'], 'paymentDate' => $p['date'] ?? null,
+                'amountMinor' => (int)$m['minor'], 'currency' => $m['currency'],
+                'scale' => (int)$m['scale']];
+            $k = $m['currency'] . "\0" . $m['scale'];
+            // Settlements target bills: the native allocation needs a credit (outflow) on the bank
+            // account, so the signed net (in minus out) subtracts them; allocate() stays positive.
+            $net[$k] = ($net[$k] ?? 0) - (int)$m['minor'];
+        }
+        foreach ($good['reconciliations'] ?? [] as $id => $v) {
+            $m = $amount($v);
+            $paymentId = $ref($v, 'payment');
+            if ($paymentId !== null) {
+                $referenced[$paymentId] = true;
+            }
+            if (!isset($v['posted_journal_id']) && ($paymentId === null || !isset($settled[$paymentId]))) {
+                // Source-only: its journal exists only through a planned settlement of the payment.
+                $unresolved[] = ['resource' => 'reconciliations', 'recordId' => (string)$id,
+                    'reasons' => ['payment_unsettled']];
+                $diag[] = self::diagnostic('layout_unqualified', 'reconciliations', (string)$id, null, 'payment_unsettled');
+                continue;
+            }
+            $out['reconciliations'][] = ['sourceId' => (string)$id, 'movementSourceId' => (string)$ref($v, 'movement'),
+                'journalId' => isset($v['posted_journal_id']) ? (int)$v['posted_journal_id'] : null,
+                'evidence' => $v['evidence'],
+                'bookingDate' => $v['date'], 'amountMinor' => (int)$m['minor'], 'currency' => $m['currency']];
+            if (!isset($v['posted_journal_id']) && $paymentId !== null) {
+                // Source-only: the journal is the one of the verified, applied payment.
+                $out['reconciliations'][array_key_last($out['reconciliations'])]['paymentSourceId'] = $paymentId;
+            }
+        }
+        foreach (array_keys($good['payments'] ?? []) as $id) {
+            if (!isset($referenced[(string)$id])) {
+                $unresolved[] = ['resource' => 'payments', 'recordId' => (string)$id,
+                    'reasons' => ['payment_unreferenced']];
+                $diag[] = self::diagnostic('layout_unqualified', 'payments', (string)$id, null, 'payment_unreferenced');
+            }
+        }
+        foreach (['movements', 'transfers', 'settlements', 'reconciliations'] as $section) {
+            usort($out[$section], static fn(array $a, array $b): int => strcmp($a['sourceId'], $b['sourceId']));
+        }
+        usort($unresolved, static fn(array $a, array $b): int => strcmp(
+            $a['resource'] . "\0" . $a['recordId'], $b['resource'] . "\0" . $b['recordId']));
+        $out['unresolved'] = $unresolved;
+        ksort($net, SORT_STRING);
+        foreach ($net as $k => $sum) {
+            [$currency, $scale] = explode("\0", (string)$k, 2);
+            $out['controls'][] = ['control' => 'settlement_net', 'currency' => $currency, 'scale' => (int)$scale,
+                'minor' => (string)$sum];
+        }
+        return $out;
+    }
+
+    /** HTTP status of an import domain error; destination-state conflicts are 409, invalid input 422. */
+    public static function httpStatus(string $name): int {
+        return match ($name) {
+            'space_not_found', 'module_not_found', 'import_source_not_found',
+                'destination_company_not_found' => 404,
+            'module_disabled', 'permission_denied' => 403,
+            'authentication_required' => 401,
+            'import_conflict', 'import_preview_changed',
+                'account_reference_busy', 'import_concurrent_change', 'category_code_conflict',
+                'company_tax_id_conflict', 'import_mapping_stale',
+                'import_bill_total_mismatch', 'import_bill_status_review',
+                'import_source_unavailable', 'source_binding_conflict',
+                'source_binding_stale', 'bank_transaction_matched',
+                'journal_already_claimed', 'journal_not_available', 'fiscal_period_closed', 'invoice_overpayment',
+                'invoice_not_issued', 'invoice_concurrent_change', 'idempotency_conflict' => 409,
+            default => 422,
+        };
+    }
+
+    /**
+     * Read-only plan of the financial effects, bound to the manifest, workspace,
+     * mapping hash and space through the effects hash.
+     *
+     * @return array<string,mixed>
+     */
+    public function effectsPlan(int $spaceId, string $bundleJson, string $sourceWorkspaceId,
+        string $mappingHash = ''): array {
+        $this->finance->requireModuleCapability($spaceId, self::MODULE, 'imports.read');
+        $m = $this->mapping($spaceId, $bundleJson, $sourceWorkspaceId);
+        $this->assertMapping($m, $mappingHash, false);
+        $fx = $m['effects'];
+        return ['format' => self::EFFECTS_FORMAT, 'mappingHash' => $m['mappingHash'],
+            'effectsHash' => $this->effectsHash($spaceId, $m),
+            'effects' => $fx === [] ? null : array_diff_key($fx, ['format' => 1, 'transferLegs' => 1]), 'writes' => false];
+    }
+
+    /**
+     * Confirmed apply of the financial effects, in order: standalone movements, paired
+     * transfers, settlements (InvoiceService::allocate keyed by the origin identity) and
+     * reconciliations (BankingService::match). The whole run is one transaction (any failure
+     * rolls back every effect) and each effect keeps its own claim as the idempotency guard:
+     * an exact replay or a rerun after an interruption returns the existing result and
+     * never repeats a financial effect. A missing destination leaves the record unresolved.
+     *
+     * @return array<string,mixed>
+     */
+    public function effectsApply(int $spaceId, string $bundleJson, string $sourceWorkspaceId,
+        string $mappingHash, string $effectsHash, bool $confirmed): array {
+        $this->finance->requireModuleCapability($spaceId, self::MODULE, 'imports.apply');
+        if (!$confirmed) {
+            throw new DomainException('import_confirmation_required');
+        }
+        if (preg_match('/^[0-9a-f]{64}$/D', $effectsHash) !== 1) {
+            throw new DomainException('invalid_import_plan_binding');
+        }
+        $this->finance->requireModuleCapability($spaceId, self::MODULE, 'imports.read');
+        $m = $this->mapping($spaceId, $bundleJson, $sourceWorkspaceId);
+        $this->assertMapping($m, $mappingHash, true);
+        $fx = $m['effects'];
+        if ($fx === []) {
+            throw new DomainException('no_financial_effects');
+        }
+        if (!hash_equals($this->effectsHash($spaceId, $m), $effectsHash)) {
+            throw new DomainException('import_mapping_stale');
+        }
+        // One transaction for the whole run: any failure rolls back every effect, so an
+        // interrupted run leaves nothing half applied and the rerun repeats nothing. The
+        // per-effect claims below remain the idempotency guard for exact replays.
+        return $this->atomically(fn (): array => $this->runEffects($spaceId, $m, $fx, $effectsHash));
+    }
+
+    /**
+     * All-or-nothing wrapper: commits on success; on any failure rolls back explicitly
+     * (only while a transaction is open) and rethrows the original error.
+     *
+     * @param callable():array<string,mixed> $work
+     * @return array<string,mixed>
+     */
+    private function atomically(callable $work, ?object $connection = null): array {
+        $db = $connection ?? $this->db();
+        $db->beginTransaction();
+        try {
+            $out = $work();
+            $db->commit();
+            return $out;
+        } catch (\Throwable $e) {
+            try {
+                // A failed COMMIT (e.g. SQLITE_BUSY) can leave DBAL at nesting level zero
+                // while the driver transaction stays open: roll back regardless and fall
+                // back to a direct driver ROLLBACK (as LedgerService::abortTransaction).
+                $db->rollBack();
+            } catch (\Throwable) {
+                try {
+                    if (method_exists($db, 'executeStatement')) {
+                        $db->executeStatement('ROLLBACK');
+                    }
+                } catch (\Throwable) {
+                    // No transaction left at the driver; never replaces the original error.
+                }
+            }
+            throw $e;
+        }
+    }
+
+    /**
+     * @param array<string,mixed> $m
+     * @param array<string,mixed> $fx
+     * @return array<string,mixed>
+     */
+    private function runEffects(int $spaceId, array $m, array $fx, string $effectsHash): array {
+        $system = $m['system'];
+        $company = $m['workspaceId'];
+        $source = ['system' => $system, 'companyId' => $company];
+        $result = ['movements' => ['created' => 0, 'skipped' => 0], 'transfers' => ['created' => 0, 'skipped' => 0],
+            'settlements' => ['applied' => 0, 'replayed' => 0, 'unresolved' => []],
+            'reconciliations' => ['applied' => 0, 'replayed' => 0, 'unresolved' => []]];
+        $result['movements']['unresolved'] = [];
+        $result['transfers']['unresolved'] = [];
+        // Rows whose destination account was never imported stay unresolved; they must not
+        // block their valid peers (the native services reject a whole not-ready batch).
+        // The same predicates as the native inspections (imported, bank, active, currency).
+        $known = $this->movements()->accountEligibility($spaceId, $system, $company, array_merge(
+            array_column($fx['movements'], 'accountSourceId'),
+            array_column($fx['transfers'], 'fromAccountSourceId'),
+            array_column($fx['transfers'], 'toAccountSourceId')));
+        $accountReason = static function (?array $a, string $currency): ?string {
+            if ($a === null || $a['snapshot_id'] === null || $a['code'] === null) {
+                return 'target_missing';
+            }
+            if (!$a['is_bank'] || !$a['active']) {
+                return 'account_inactive';
+            }
+            return $a['currency'] !== $currency ? 'currency_mismatch' : null;
+        };
+        $movementRows = [];
+        $withheld = [];
+        foreach ($fx['movements'] as $row) {
+            $reason = $accountReason($known[$row['accountSourceId']] ?? null, (string)$row['currency']);
+            if ($reason !== null) {
+                $result['movements']['unresolved'][] = ['sourceId' => $row['sourceId'], 'reason' => $reason];
+                $withheld[(string)$row['sourceId']] = true;
+                continue;
+            }
+            $movementRows[] = $row;
+        }
+        foreach ($this->effectBatches($movementRows, self::MOVEMENT_BATCH_RECORDS, 'librefinance.transactions.v1',
+            'transactions', $source) as $json) {
+            $hash = (string)$this->movements()->preview($spaceId, $json)['previewHash'];
+            $r = $this->movements()->apply($spaceId, $json, $hash, true);
+            $result['movements']['created'] += (int)$r['created'];
+            $result['movements']['skipped'] += (int)$r['skipped'];
+        }
+        $transferRows = [];
+        foreach ($fx['transfers'] as $row) {
+            $from = $known[$row['fromAccountSourceId']] ?? null;
+            $to = $known[$row['toAccountSourceId']] ?? null;
+            $reason = $accountReason($from, (string)$row['currency']) ?? $accountReason($to, (string)$row['currency']);
+            if ($reason === null && $from['target_id'] === $to['target_id']) {
+                $reason = 'same_target_account';
+            }
+            if ($reason !== null) {
+                $result['transfers']['unresolved'][] = ['sourceId' => $row['sourceId'], 'reason' => $reason];
+                continue;
+            }
+            $transferRows[] = $row;
+        }
+        $legs = $fx['transferLegs'] ?? [];
+        $activeLegs = array_intersect_key($legs, array_flip(array_column($transferRows, 'sourceId')));
+        // Only transfer-bearing bundles depend on the banking module and bank.manage.
+        $legConflicts = ($transferRows !== [] && $activeLegs !== [])
+            ? array_flip($this->transfers()->conflictingInboundLegs($spaceId, $source, $activeLegs))
+            : [];
+        if ($legConflicts !== []) {
+            $kept = [];
+            foreach ($transferRows as $row) {
+                if (isset($legConflicts[(string)$row['sourceId']])) {
+                    $result['transfers']['unresolved'][] = ['sourceId' => $row['sourceId'],
+                        'reason' => 'transfer_leg_conflict'];
+                    continue;
+                }
+                $kept[] = $row;
+            }
+            $transferRows = $kept;
+        }
+        foreach ($this->effectBatches($transferRows, self::TRANSFER_BATCH_RECORDS, 'librefinance.transfers.v1',
+            'transfers', $source) as $json) {
+            $hash = (string)$this->transfers()->preview($spaceId, $json)['previewHash'];
+            $r = $this->transfers()->apply($spaceId, $json, $hash, true, $activeLegs);
+            $result['transfers']['created'] += (int)$r['created'];
+            $result['transfers']['skipped'] += (int)$r['skipped'];
+        }
+        if ($transferRows !== []) {
+            $outIds = array_column($transferRows, 'sourceId');
+            $this->transfers()->bindInboundLegs($spaceId, $source,
+                array_intersect_key($legs, array_flip($outIds)),
+                $this->movements()->targets($spaceId, $system, $company, 'transfer', $outIds));
+        }
+        $accounts = $this->movements()->targets($spaceId, $system, $company, 'account', array_merge(
+            array_column($fx['settlements'], 'accountSourceId')));
+        $bills = $this->movements()->targets($spaceId, $system, $company, 'bill',
+            array_column($fx['settlements'], 'documentSourceId'));
+        $paymentJournals = [];
+        $settlementAccounts = $this->movements()->accountEligibility($spaceId, $system, $company,
+            array_column($fx['settlements'], 'accountSourceId'));
+        foreach ($fx['settlements'] as $s) {
+            $invoiceId = $bills[$s['documentSourceId']] ?? null;
+            $accountId = $accounts[$s['accountSourceId']] ?? null;
+            if ($invoiceId === null || $accountId === null) {
+                $result['settlements']['unresolved'][] = ['sourceId' => $s['sourceId'], 'reason' => 'target_missing'];
+                continue;
+            }
+            // The confirmed currency and scale must equal the native bill, bank account and
+            // workspace; the raw integer is never settled across a different currency/scale.
+            if (!$this->settlementMatchesNative($spaceId, (int)$invoiceId, (int)$accountId, $s)) {
+                $result['settlements']['unresolved'][] = ['sourceId' => $s['sourceId'], 'reason' => 'currency_mismatch'];
+                continue;
+            }
+            // Both explicit-journal and source-only settlements need an active bank account;
+            // otherwise allocate() would throw and roll back every valid peer.
+            // The operation key IS the explicit origin identity of the settlement.
+            $key = 'neutral:' . substr(hash('sha256', self::encode(['settlement', $system, $m['instanceId'],
+                $company, $s['sourceId']])), 0, 40);
+            // An allocation already recorded under this identity is resolved first: its replay (or
+            // idempotency_conflict) needs no new posting, so a since-deactivated bank account must
+            // not turn a recovery or replay into account_inactive. The active-bank requirement
+            // stays for a new posting or allocation.
+            $priorJournal = $this->priorAllocationJournal($spaceId, $key);
+            $payAccount = $settlementAccounts[$s['accountSourceId']] ?? null;
+            if ($priorJournal === null
+                && ($payAccount === null || !$payAccount['is_bank'] || !$payAccount['active'])) {
+                $result['settlements']['unresolved'][] = ['sourceId' => $s['sourceId'], 'reason' => 'account_inactive'];
+                continue;
+            }
+            $journalId = $s['journalId'] ?? null;
+            $payKey = 'neutralpay:' . substr(hash('sha256', self::encode(['payment', $system,
+                $m['instanceId'], $company, $s['paymentSourceId']])), 0, 40);
+            if ($journalId === null && $priorJournal !== null) {
+                if (isset($s['paymentDate'])
+                    && substr((string)$s['paymentDate'], 0, 10) !== substr((string)$s['bookingDate'], 0, 10)) {
+                    $result['settlements']['unresolved'][] = ['sourceId' => $s['sourceId'], 'reason' => 'settlement_date_mismatch'];
+                    continue;
+                }
+                // The replay must still be the same payment: the prior journal has to be the one
+                // posted under the CURRENT payment identity, never another payment's journal.
+                if ($this->journalIdByKey($spaceId, $payKey) !== $priorJournal) {
+                    $result['settlements']['unresolved'][] = ['sourceId' => $s['sourceId'], 'reason' => 'payment_identity_mismatch'];
+                    continue;
+                }
+                // The confirmed counteraccount must be the one the recorded journal posted to; an
+                // exact retry still replays even when that account was deactivated meanwhile.
+                if (!$this->journalPostsToCode($spaceId, $priorJournal, (string)$s['counteraccount'])) {
+                    $result['settlements']['unresolved'][] = ['sourceId' => $s['sourceId'], 'reason' => 'counteraccount_mismatch'];
+                    continue;
+                }
+                $journalId = $priorJournal;
+            }
+            if ($journalId === null) {
+                // Source-only payment: its destination journal is created only now, after the
+                // authorized confirmation, through the normal ledger posting boundary and under
+                // a key bound to the explicit source payment identity (replay-safe). The bank
+                // account comes from the verified account mapping and the counteraccount from
+                // the explicit bundle code; neither is inferred. Bills are paid out of the bank.
+                // The payment's own date must equal the settlement date; nothing is posted otherwise.
+                if (isset($s['paymentDate'])
+                    && substr((string)$s['paymentDate'], 0, 10) !== substr((string)$s['bookingDate'], 0, 10)) {
+                    $result['settlements']['unresolved'][] = ['sourceId' => $s['sourceId'], 'reason' => 'settlement_date_mismatch'];
+                    continue;
+                }
+                try {
+                    $posted = $this->finance->postImportedPaymentJournal($spaceId, self::MODULE,
+                        (string)$s['bookingDate'], 'Neutral import payment ' . substr($payKey, 11, 16), $payKey,
+                        (int)$accountId, (string)$s['counteraccount'], (int)$s['amountMinor'], false);
+                } catch (DomainException $e) {
+                    if (in_array($e->getMessage(), ['account_not_found', 'account_not_postable', 'invalid_allocation'], true)) {
+                        $result['settlements']['unresolved'][] = ['sourceId' => $s['sourceId'],
+                            'reason' => 'counteraccount_unresolved'];
+                        continue;
+                    }
+                    throw $e;
+                }
+                $journalId = $posted['journalId'];
+            }
+            $journalId = (int)$journalId;
+            // The native allocation records the posted journal's effective date as the payment
+            // date, so a confirmed settlement date that differs stays unresolved. A journal that
+            // does not exist in this space is unresolved too and never blocks its valid peers.
+            $journalDate = $this->journalDate($spaceId, $journalId);
+            if ($journalDate === null) {
+                $result['settlements']['unresolved'][] = ['sourceId' => $s['sourceId'], 'reason' => 'journal_unresolved'];
+                continue;
+            }
+            if (substr($journalDate, 0, 10) !== substr((string)$s['bookingDate'], 0, 10)) {
+                $result['settlements']['unresolved'][] = ['sourceId' => $s['sourceId'], 'reason' => 'settlement_date_mismatch'];
+                continue;
+            }
+            // An exact retry returns the original allocation, a different payload is a conflict.
+            $r = $this->invoices()->allocate($spaceId, $invoiceId, $accountId, $journalId,
+                (int)$s['amountMinor'], $key);
+            $paymentJournals[(string)$s['paymentSourceId']] = $journalId;
+            $result['settlements'][$r['replayed'] ? 'replayed' : 'applied']++;
+        }
+        $txs = $this->movements()->targets($spaceId, $system, $company, 'transaction',
+            array_column($fx['reconciliations'], 'movementSourceId'));
+        $usedJournals = [];
+        foreach ($fx['reconciliations'] as $rec) {
+            $txId = $txs[$rec['movementSourceId']] ?? null;
+            if (isset($withheld[(string)$rec['movementSourceId']])) {
+                // The confirmed movement was withheld in this run: an older row with the same
+                // source ID is not the evidence the reconciliation was confirmed against.
+                $result['reconciliations']['unresolved'][] = ['sourceId' => $rec['sourceId'], 'reason' => 'movement_unresolved'];
+                continue;
+            }
+            if ($txId === null) {
+                $result['reconciliations']['unresolved'][] = ['sourceId' => $rec['sourceId'], 'reason' => 'target_missing'];
+                continue;
+            }
+            // An explicit destination journal is used as given; otherwise only the journal of
+            // the referenced, verified and applied payment. No other association is accepted.
+            $journalId = $rec['journalId'] ?? ($paymentJournals[(string)($rec['paymentSourceId'] ?? '')] ?? null);
+            if ($journalId === null) {
+                $result['reconciliations']['unresolved'][] = ['sourceId' => $rec['sourceId'], 'reason' => 'journal_unresolved'];
+                continue;
+            }
+            if (isset($usedJournals[(int)$journalId])) {
+                $result['reconciliations']['unresolved'][] = ['sourceId' => $rec['sourceId'], 'reason' => 'journal_conflict'];
+                continue;
+            }
+            // The reconciliation origin is bound to its exact movement and journal: a replay is
+            // the same binding, any other linkage under the same origin stays unresolved.
+            $claim = $this->movements()->claimReconciliation($spaceId, $system, $company,
+                (string)$rec['sourceId'], (int)$txId, (int)$journalId);
+            if ($claim === 'conflict') {
+                $result['reconciliations']['unresolved'][] = ['sourceId' => $rec['sourceId'], 'reason' => 'origin_conflict'];
+                continue;
+            }
+            $r = $this->banking()->match($spaceId, $txId, (int)$journalId, true);
+            if ($r['released'] ?? false) {
+                // The operator released this match: it is neither applied nor replayed, and the
+                // journal is free again, so it is not reserved for this run. A binding first
+                // recorded in this iteration is dropped so an unresolved outcome never owns the
+                // origin; a pre-existing (replayed) binding is left untouched.
+                if ($claim === 'new') {
+                    $this->movements()->discardReconciliationClaim($spaceId, $system, $company,
+                        (string)$rec['sourceId'], (int)$txId, (int)$journalId);
+                }
+                $result['reconciliations']['unresolved'][] = ['sourceId' => $rec['sourceId'], 'reason' => 'match_released'];
+                continue;
+            }
+            $usedJournals[(int)$journalId] = true;
+            $result['reconciliations'][($r['replayed'] ?? false) ? 'replayed' : 'applied']++;
+        }
+        return ['format' => self::EFFECTS_FORMAT, 'mappingHash' => $m['mappingHash'], 'effectsHash' => $effectsHash,
+            'result' => $result, 'unresolved' => $fx['unresolved']];
+    }
+
+    /** Journal of the allocation already recorded under this settlement identity key, if any. */
+    private function priorAllocationJournal(int $spaceId, string $key): ?int {
+        $q = $this->db()->getQueryBuilder();
+        $q->select('journal_id')->from('lfi_allocations')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('operation_key', $q->createNamedParameter($key)));
+        $id = $q->executeQuery()->fetchOne();
+        return $id === false || $id === null ? null : (int)$id;
+    }
+
+    /** Whether a journal of this space has a posting on the account with this code (active or not). */
+    private function journalPostsToCode(int $spaceId, int $journalId, string $code): bool {
+        $q = $this->db()->getQueryBuilder();
+        $q->select('p.id')->from('lf_postings', 'p')
+            ->innerJoin('p', 'lf_accounts', 'a', 'a.id = p.account_id AND a.space_id = p.space_id')
+            ->where($q->expr()->eq('p.space_id', $q->createNamedParameter($spaceId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('p.journal_id', $q->createNamedParameter($journalId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('a.code', $q->createNamedParameter(strtoupper($code))))
+            ->setMaxResults(1);
+        return $q->executeQuery()->fetchOne() !== false;
+    }
+
+    /** Effective date of a journal of this space, or null when it does not exist. */
+    private function journalDate(int $spaceId, int $journalId): ?string {
+        $q = $this->db()->getQueryBuilder();
+        $q->select('effective_on')->from('lf_journals')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('id', $q->createNamedParameter($journalId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)));
+        $on = $q->executeQuery()->fetchOne();
+        return $on === false || $on === null ? null : (string)$on;
+    }
+
+    /** Journal posted under an external key in this space, if any. */
+    private function journalIdByKey(int $spaceId, string $key): ?int {
+        $q = $this->db()->getQueryBuilder();
+        $q->select('id')->from('lf_journals')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('external_key', $q->createNamedParameter($key)));
+        $id = $q->executeQuery()->fetchOne();
+        return $id === false || $id === null ? null : (int)$id;
+    }
+
+    /** @param array<string,mixed> $s */
+    private function settlementMatchesNative(int $spaceId, int $invoiceId, int $accountId, array $s): bool {
+        $currency = (string)($s['currency'] ?? '');
+        $q = $this->db()->getQueryBuilder();
+        $q->select('currency')->from('lfi_invoices')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('id', $q->createNamedParameter($invoiceId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)));
+        $billCurrency = $q->executeQuery()->fetchOne();
+        $q = $this->db()->getQueryBuilder();
+        $q->select('currency')->from('lf_accounts')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('id', $q->createNamedParameter($accountId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)));
+        $accountCurrency = $q->executeQuery()->fetchOne();
+        if ($billCurrency === false || $accountCurrency === false
+            || (string)$billCurrency !== $currency || (string)$accountCurrency !== $currency) {
+            return false;
+        }
+        $q = $this->db()->getQueryBuilder();
+        $q->select('currency')->from('lf_spaces')
+            ->where($q->expr()->eq('id', $q->createNamedParameter($spaceId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)));
+        $workspaceCurrency = $q->executeQuery()->fetchOne();
+        if ($workspaceCurrency === false || (string)$workspaceCurrency !== $currency) {
+            return false;
+        }
+        $precision = \OCA\LibreFinance\Domain\Currency\CurrencyMetadata::readMetadata($currency)['currencyPrecision'];
+        return $precision !== null && (int)$precision === (int)($s['scale'] ?? -1);
+    }
+
+    /**
+     * Splits rows, in order, into encoded import documents that respect both the native
+     * record limit and the native encoded byte limit of the staging services.
+     *
+     * @param list<array<string,mixed>> $rows
+     * @param array<string,string> $source
+     * @return list<string>
+     */
+    private function effectBatches(array $rows, int $maxRecords, string $format, string $key, array $source): array {
+        $out = [];
+        $chunk = [];
+        foreach ($rows as $row) {
+            $candidate = array_merge($chunk, [$row]);
+            if ($chunk !== [] && (count($candidate) > $maxRecords
+                || strlen(self::encode(['format' => $format, 'source' => $source, $key => $candidate])) > self::IMPORT_MAX_BYTES)) {
+                $out[] = self::encode(['format' => $format, 'source' => $source, $key => $chunk]);
+                $candidate = [$row];
+            }
+            $chunk = $candidate;
+        }
+        if ($chunk !== []) {
+            $out[] = self::encode(['format' => $format, 'source' => $source, $key => $chunk]);
+        }
+        return $out;
+    }
+
+    /** @param array<string,mixed> $m */
+    private function effectsHash(int $spaceId, array $m): string {
+        return hash('sha256', self::encode(['librefinance.neutral-effects-binding.v1',
+            $m['manifestSha256'], $spaceId, $m['system'], $m['instanceId'], $m['workspaceId'],
+            $m['mappingHash'], $m['effects']]));
     }
 
     /**
@@ -497,7 +1201,7 @@ final class NeutralBundleImportService {
             } elseif (!in_array($status, ['complete', 'empty'], true)) {
                 $state = 'unavailable';
                 $reason = $status;
-            } elseif (!in_array($resource, self::SUPPORTED, true)) {
+            } elseif (!in_array($resource, self::SUPPORTED, true) && !in_array($resource, self::EFFECTS, true)) {
                 $state = 'unsupported';
                 $reason = 'no_destination_mapper';
             } else {

@@ -55,7 +55,7 @@ final class TransferImportService {
 
     /** @return array<string,mixed> */
     public function apply(int $spaceId, string $exportJson,
-        string $previewHash, bool $confirmed): array {
+        string $previewHash, bool $confirmed, array $legs = []): array {
         $this->requireModules($spaceId);
         if (!$confirmed) {
             throw new DomainException('import_confirmation_required');
@@ -71,7 +71,40 @@ final class TransferImportService {
             if (!$review['ready']) {
                 throw new DomainException('import_conflict');
             }
+            $batchLegs = [];
+            foreach ($batch['transfers'] as $row) {
+                if (isset($legs[$row['sourceId']])) {
+                    $batchLegs[$row['sourceId']] = (string)$legs[$row['sourceId']];
+                }
+            }
+            // Direction-neutral claim per leg id, written in this transaction: a concurrent
+            // opposite-direction or re-paired plan hits the unique index (import_conflict)
+            // instead of both passing the plain-read conflict check.
+            $this->claimLegs($spaceId, $batch['source'], $batchLegs);
+            if ($this->legConflicts($spaceId, $batch['source'], $batchLegs) !== []) {
+                throw new DomainException('import_conflict');
+            }
+            if ($batchLegs === [] && $review['_newRows'] !== []) {
+                // Native route: a NEW outbound transfer may not reuse a leg identity that a neutral
+                // pair already claimed or bound, and it claims its own id in the same leg namespace
+                // (a concurrent neutral claim then hits the unique index). Replays are not new rows.
+                $newIds = array_map(static fn(array $e): string => (string)$e['sourceId'], $review['_newRows']);
+                if ($this->claimedLegIds($spaceId, $batch['source'], $newIds) !== []
+                    || $this->boundInbound($spaceId, $batch['source'], $newIds) !== []) {
+                    throw new DomainException('import_conflict');
+                }
+                foreach ($newIds as $id) {
+                    $this->insert('lfm_records', [
+                        'space_id' => $spaceId, 'source_system' => $batch['source']['system'],
+                        'source_company_id' => $batch['source']['companyId'], 'record_kind' => 'transfer_leg',
+                        'source_record_id' => $id, 'target_id' => 0,
+                        'payload_hash' => hash('sha256', json_encode(['native', $id], JSON_THROW_ON_ERROR)),
+                        'created_by' => $this->actor(), 'created_at' => time(),
+                    ]);
+                }
+            }
             $created = 0;
+            $newTargets = [];
             if ($review['_newTransfers'] !== []) {
                 $targets = $this->banking()->appendPending(
                     $spaceId, $review['_newTransfers']);
@@ -80,6 +113,7 @@ final class TransferImportService {
                     if (!is_int($targetId) || $targetId <= 0) {
                         throw new DomainException('transfer_target_missing');
                     }
+                    $newTargets[$entry['sourceId']] = $targetId;
                     $this->insert('lfm_records', [
                         'space_id' => $spaceId,
                         'source_system' => $batch['source']['system'],
@@ -95,6 +129,10 @@ final class TransferImportService {
                 }
             }
             $skipped = count($batch['transfers']) - $created;
+            if ($batchLegs !== []) {
+                // Inbound binding commits or rolls back together with the pending transfers.
+                $this->bindInboundLegs($spaceId, $batch['source'], $batchLegs, $newTargets);
+            }
             $this->insert('lfm_audit', [
                 'space_id' => $spaceId,
                 'source_system' => $batch['source']['system'],
@@ -199,6 +237,16 @@ final class TransferImportService {
         $accounts = $this->sourceAccounts($spaceId, $source, array_keys($accountIds));
         $prior = $this->prior($spaceId, $source,
             array_column($batch['transfers'], 'sourceId'));
+        // A source ID that is already a bound leg (inbound binding or leg claim) of another
+        // transfer, but has no transfer of its own, must not stage a second pending transfer.
+        $legBound = [];
+        $unmapped = array_values(array_filter(
+            array_map('strval', array_column($batch['transfers'], 'sourceId')),
+            static fn(string $id): bool => !isset($prior[$id])));
+        if ($unmapped !== []) {
+            $legBound = $this->boundInbound($spaceId, $source, $unmapped)
+                + array_fill_keys($this->claimedLegIds($spaceId, $source, $unmapped), '');
+        }
         $records = [];
         $issues = [];
         $proposed = [];
@@ -224,6 +272,8 @@ final class TransferImportService {
             } elseif ($existing !== null
                 && !hash_equals((string)$existing['payload_hash'], self::rowHash($row))) {
                 $reason = 'source_record_changed';
+            } elseif ($existing === null && isset($legBound[(string)$row['sourceId']])) {
+                $reason = 'source_transfer_leg_bound';
             }
             if ($reason !== null) {
                 $issues[] = ['sourceId' => $row['sourceId'], 'reason' => $reason];
@@ -436,6 +486,223 @@ final class TransferImportService {
             || !self::identifier($companyId, 64)) {
             throw new DomainException('invalid_import_source');
         }
+    }
+
+    /**
+     * Outbound source IDs whose confirmed inbound leg is already bound to a DIFFERENT outbound
+     * leg. The native staging checks only the outbound identity, so the inbound identity is
+     * bound separately (record kind transfer_in) to stop one inbound leg creating a second
+     * pending transfer. An exact replay (same outbound leg) is not a conflict.
+     *
+     * @param array{system:string,companyId:string} $source
+     * @param array<string,string> $legs outbound sourceId => inbound sourceId
+     * @return list<string>
+     */
+    public function conflictingInboundLegs(int $spaceId, array $source, array $legs): array {
+        $this->requireModules($spaceId);
+        return $this->legConflicts($spaceId, $source, $legs);
+    }
+
+    /**
+     * A leg identity keeps ONE authoritative partner and direction. A leg is in conflict when
+     * its inbound leg is bound to another outbound leg, its outbound leg is already bound to
+     * another inbound leg, or either identity is already used in the opposite direction
+     * (including inside the same plan). An exact replay is never a conflict.
+     *
+     * @param array{system:string,companyId:string} $source
+     * @param array<string,string> $legs outbound sourceId => inbound sourceId
+     * @return list<string>
+     */
+    private function legConflicts(int $spaceId, array $source, array $legs): array {
+        $outs = [];
+        foreach ($legs as $out => $in) {
+            $outs[(string)$out] = (string)$in;
+        }
+        if ($outs === []) {
+            return [];
+        }
+        $outIds = array_map('strval', array_keys($outs));
+        $inIds = array_values($outs);
+        $boundIn = $this->boundInbound($spaceId, $source, $inIds);
+        $outAsIn = $this->boundInbound($spaceId, $source, $outIds);
+        $inAsOut = [];
+        foreach (array_chunk(array_values(array_unique($inIds)), 500) as $chunk) {
+            $inAsOut += $this->prior($spaceId, $source, $chunk);
+        }
+        $byOut = $this->boundOutbound($spaceId, $source,
+            array_map(static fn(string $o): string => hash('sha256', $o), $outIds));
+        $outSet = array_flip($outIds);
+        $inSet = array_flip($inIds);
+        $conflicts = [];
+        foreach ($outs as $out => $in) {
+            $out = (string)$out;
+            $h = hash('sha256', $out);
+            if ((isset($boundIn[$in]) && !hash_equals($boundIn[$in], $h))
+                || isset($outAsIn[$out])
+                || isset($inAsOut[$in])
+                || isset($inSet[$out]) || isset($outSet[$in])) {
+                $conflicts[] = $out;
+                continue;
+            }
+            foreach ($byOut[$h] ?? [] as $partner) {
+                if ((string)$partner !== $in) {
+                    $conflicts[] = $out;
+                    break;
+                }
+            }
+        }
+        return $conflicts;
+    }
+
+    /**
+     * Claims every leg id (both directions) with the pairing it belongs to. An existing claim
+     * with the identical pairing is a replay; any other pairing is a conflict. A concurrent
+     * insert of the same leg id violates the unique index and surfaces as import_conflict.
+     *
+     * @param array{system:string,companyId:string} $source
+     * @param array<string,string> $legs outbound sourceId => inbound sourceId
+     */
+    private function claimLegs(int $spaceId, array $source, array $legs): void {
+        $claims = [];
+        foreach ($legs as $out => $in) {
+            $pair = hash('sha256', json_encode([(string)$out, (string)$in], JSON_THROW_ON_ERROR));
+            foreach ([(string)$out, (string)$in] as $id) {
+                if (isset($claims[$id]) && $claims[$id] !== $pair) {
+                    throw new DomainException('import_conflict');
+                }
+                $claims[$id] = $pair;
+            }
+        }
+        if ($claims === []) {
+            return;
+        }
+        $existing = [];
+        foreach (array_chunk(array_keys($claims), 500) as $chunk) {
+            $q = $this->db->getQueryBuilder();
+            $q->select('source_record_id', 'payload_hash')->from('lfm_records')
+                ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('source_system', $q->createNamedParameter($source['system'])))
+                ->andWhere($q->expr()->eq('source_company_id', $q->createNamedParameter($source['companyId'])))
+                ->andWhere($q->expr()->eq('record_kind', $q->createNamedParameter('transfer_leg')))
+                ->andWhere($q->expr()->in('source_record_id',
+                    $q->createNamedParameter(array_map('strval', $chunk), IQueryBuilder::PARAM_STR_ARRAY)));
+            foreach ($q->executeQuery()->fetchAllAssociative() as $row) {
+                $existing[(string)$row['source_record_id']] = (string)$row['payload_hash'];
+            }
+        }
+        foreach ($claims as $id => $pair) {
+            if (isset($existing[(string)$id])) {
+                if (!hash_equals($existing[(string)$id], $pair)) {
+                    throw new DomainException('import_conflict');
+                }
+                continue;
+            }
+            $this->insert('lfm_records', [
+                'space_id' => $spaceId, 'source_system' => $source['system'],
+                'source_company_id' => $source['companyId'], 'record_kind' => 'transfer_leg',
+                'source_record_id' => (string)$id, 'target_id' => 0,
+                'payload_hash' => $pair,
+                'created_by' => $this->actor(), 'created_at' => time(),
+            ]);
+        }
+    }
+
+    /**
+     * Binds the inbound leg identity of applied transfers to their outbound leg and target
+     * transfer; idempotent, and never rebinds a leg to another partner or direction.
+     *
+     * @param array{system:string,companyId:string} $source
+     * @param array<string,string> $legs outbound sourceId => inbound sourceId
+     * @param array<string,int> $targets outbound sourceId => pending transfer target id
+     */
+    public function bindInboundLegs(int $spaceId, array $source, array $legs, array $targets): void {
+        $this->requireModules($spaceId);
+        if ($this->legConflicts($spaceId, $source, $legs) !== []) {
+            throw new DomainException('import_conflict');
+        }
+        $bound = $this->boundInbound($spaceId, $source, array_values($legs));
+        foreach ($legs as $out => $in) {
+            $target = $targets[(string)$out] ?? null;
+            if ($target === null || isset($bound[$in])) {
+                continue;
+            }
+            $this->insert('lfm_records', [
+                'space_id' => $spaceId, 'source_system' => $source['system'],
+                'source_company_id' => $source['companyId'], 'record_kind' => 'transfer_in',
+                'source_record_id' => $in, 'target_id' => $target,
+                'payload_hash' => hash('sha256', (string)$out),
+                'created_by' => $this->actor(), 'created_at' => time(),
+            ]);
+        }
+    }
+
+    /**
+     * @param array{system:string,companyId:string} $source
+     * @param list<string> $hashes
+     * @return array<string,list<string>> outbound leg hash => inbound sourceIds bound to it
+     */
+    private function boundOutbound(int $spaceId, array $source, array $hashes): array {
+        $out = [];
+        foreach (array_chunk(array_values(array_unique($hashes)), 500) as $chunk) {
+            $q = $this->db->getQueryBuilder();
+            $q->select('source_record_id', 'payload_hash')->from('lfm_records')
+                ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('source_system', $q->createNamedParameter($source['system'])))
+                ->andWhere($q->expr()->eq('source_company_id', $q->createNamedParameter($source['companyId'])))
+                ->andWhere($q->expr()->eq('record_kind', $q->createNamedParameter('transfer_in')))
+                ->andWhere($q->expr()->in('payload_hash',
+                    $q->createNamedParameter($chunk, IQueryBuilder::PARAM_STR_ARRAY)));
+            foreach ($q->executeQuery()->fetchAllAssociative() as $row) {
+                $out[(string)$row['payload_hash']][] = (string)$row['source_record_id'];
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * @param array{system:string,companyId:string} $source
+     * @param list<string> $ids
+     * @return list<string> ids that carry a transfer_leg claim
+     */
+    private function claimedLegIds(int $spaceId, array $source, array $ids): array {
+        $out = [];
+        foreach (array_chunk(array_values(array_unique($ids)), 500) as $chunk) {
+            $q = $this->db->getQueryBuilder();
+            $q->select('source_record_id')->from('lfm_records')
+                ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('source_system', $q->createNamedParameter($source['system'])))
+                ->andWhere($q->expr()->eq('source_company_id', $q->createNamedParameter($source['companyId'])))
+                ->andWhere($q->expr()->eq('record_kind', $q->createNamedParameter('transfer_leg')))
+                ->andWhere($q->expr()->in('source_record_id',
+                    $q->createNamedParameter($chunk, IQueryBuilder::PARAM_STR_ARRAY)));
+            foreach ($q->executeQuery()->fetchAllAssociative() as $row) {
+                $out[] = (string)$row['source_record_id'];
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * @param array{system:string,companyId:string} $source
+     * @param list<string> $inboundIds
+     * @return array<string,string> inbound sourceId => payload hash of its bound outbound leg
+     */
+    private function boundInbound(int $spaceId, array $source, array $inboundIds): array {
+        $out = [];
+        foreach (array_chunk(array_values(array_unique($inboundIds)), 500) as $chunk) {
+            $q = $this->db->getQueryBuilder();
+            $q->select('source_record_id', 'payload_hash')->from('lfm_records')
+                ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('source_system', $q->createNamedParameter($source['system'])))
+                ->andWhere($q->expr()->eq('source_company_id', $q->createNamedParameter($source['companyId'])))
+                ->andWhere($q->expr()->eq('record_kind', $q->createNamedParameter('transfer_in')))
+                ->andWhere($q->expr()->in('source_record_id',
+                    $q->createNamedParameter($chunk, IQueryBuilder::PARAM_STR_ARRAY)));
+            foreach ($q->executeQuery()->fetchAllAssociative() as $row) {
+                $out[(string)$row['source_record_id']] = (string)$row['payload_hash'];
+            }
+        }
+        return $out;
     }
 
     private static function identifier(mixed $value, int $max): bool {

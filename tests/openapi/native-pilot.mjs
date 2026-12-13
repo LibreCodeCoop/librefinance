@@ -156,7 +156,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       [method.toUpperCase() + ' ' + path.replace(/^\/index\.php/, ''), item[method]]))
     .filter(([key]) => bankKeys.has(key)))
   const keyOf = route => route.request + ' ' + route.path
-  assert.equal(routes.length, 55) // includes cutover reconciliation (#416), bank match release (#419), financial summary, drill-down and export (#402), member capital and reserve summary, drill-down and export (#403), migration control totals (#371), bank connections (#332), auto-sync opt-in (#372), sync status and trigger (#361), import-sources list and preview (#331), historical relationships (#360), source bindings (#368), ledger controls (#377) and neutral-bundle import review, plan and apply (#369)
+  assert.equal(routes.length, 57) // includes cutover reconciliation (#416), bank match release (#419), financial summary, drill-down and export (#402), neutral financial effects plan and apply (#401), member capital and reserve summary, drill-down and export (#403), migration control totals (#371), bank connections (#332), auto-sync opt-in (#372), sync status and trigger (#361), import-sources list and preview (#331), historical relationships (#360), source bindings (#368), ledger controls (#377) and neutral-bundle import review, plan and apply (#369)
   assert.deepEqual([...operations.keys()].sort(), routes.map(keyOf).sort())
   {
     const key = exportRoute.request + ' ' + exportRoute.path
@@ -275,7 +275,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
         ['limit', false]], null],
     'librefinance.report.migrationcontroltotals': ['200', ['403', '404', '422', '429'],
       ['cutoff', 'scopes', 'diagnostics', 'diagnosticsTruncated'],
-      [['spaceId', true], ['cutoff', true]], null],
+      [['spaceId', true], ['cutoff', true], ['includeBankClosing', false]], null],
     'librefinance.report.cutoverreconciliation': ['200', ['403', '404', '409', '422', '429'],
       ['cutoff', 'sourceWorkspaceId', 'destinationWorkspaceId', 'currency', 'scale', 'status', 'controls',
         'diagnostics', 'limitations'],
@@ -370,6 +370,14 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       [['spaceId', true]], [['bundleJson', true], ['sourceWorkspaceId', true], ['batchIndex', true],
         ['mappingHash', true], ['planHash', true], ['confirmed', false],
         ['cutoff', false], ['limit', false], ['offset', false]]],
+    // Neutral financial effects (#401): read-only plan and confirmed, effects-hash-bound apply.
+    'librefinance.import.effectsplan': ['200', ['401', '403', '404', '409', '422'],
+      ['format', 'mappingHash', 'effectsHash', 'effects', 'writes'],
+      [['spaceId', true]], [['bundleJson', true], ['sourceWorkspaceId', true], ['mappingHash', false]]],
+    'librefinance.import.effectsapply': ['200', ['401', '403', '404', '409', '422'],
+      ['format', 'mappingHash', 'effectsHash', 'result', 'unresolved'],
+      [['spaceId', true]], [['bundleJson', true], ['sourceWorkspaceId', true], ['mappingHash', true],
+        ['effectsHash', true], ['confirmed', false]]],
     'librefinance.inventory.preview': ['200', ['401', '403', '404', '422'],
       ['format', 'source', 'manifestHash', 'resources', 'summary', 'readOnly', 'notes'],
       [['spaceId', true]], [['inventoryJson', true]]],
@@ -539,6 +547,32 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
   delete staleNeutralNextApply.responses['200'].content['application/json'].schema.properties.nextOffset
   staleNeutralNext.set('POST ' + base + 'neutral-import/apply', staleNeutralNextApply)
   assert.throws(() => assertNeutralImport(staleNeutralNext), /neutral apply response lacks nextOffset/)
+
+  // Neutral financial effects (#401): the apply is bound to the mapping and effects hashes.
+  const assertNeutralEffects = specOperations => {
+    const apply = specOperations.get('POST ' + base + 'neutral-import/effects-apply')
+    assert(apply, 'neutral effects apply route')
+    const request = apply.requestBody.content['application/json'].schema
+    for (const field of ['sourceWorkspaceId', 'mappingHash', 'effectsHash']) {
+      assert(request.properties[field], 'neutral effects apply request lacks ' + field)
+      assert((request.required ?? []).includes(field), 'neutral effects apply ' + field + ' is required')
+    }
+    const plan = specOperations.get('POST ' + base + 'neutral-import/effects-plan')
+    assert(plan, 'neutral effects plan route')
+    const planned = plan.responses['200'].content['application/json'].schema
+    for (const field of ['effectsHash', 'effects', 'writes']) {
+      assert(planned.properties[field], 'neutral effects plan response lacks ' + field)
+    }
+  }
+  assertNeutralEffects(operations)
+  const staleEffects = new Map(operations)
+  const staleEffectsApply = structuredClone(operations.get('POST ' + base + 'neutral-import/effects-apply'))
+  delete staleEffectsApply.requestBody.content['application/json'].schema.properties.effectsHash
+  staleEffects.set('POST ' + base + 'neutral-import/effects-apply', staleEffectsApply)
+  assert.throws(() => assertNeutralEffects(staleEffects), /neutral effects apply request lacks effectsHash/)
+  const staleEffectsPlan = new Map(operations)
+  staleEffectsPlan.delete('POST ' + base + 'neutral-import/effects-plan')
+  assert.throws(() => assertNeutralEffects(staleEffectsPlan), /neutral effects plan route/)
 
   // Historical sales invoices (#359) reuse the purchase-bill contract: coverage and the
   // identity report must expose the salesInvoice kind and its unsupported source fields.
