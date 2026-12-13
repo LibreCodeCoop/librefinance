@@ -464,6 +464,19 @@ only for the exact declared controls, different for unequal complete
 evidence, or unverified for missing, duplicate, unexpected, unsupported or
 cutoff-mismatched evidence. No amount is summed across books or currencies.
 
+Cutover reconciliation procedure: (1) compute the four source totals
+(`receivable_outstanding`, `payable_outstanding`, `ledger_debit_total`,
+`ledger_credit_total`) independently from the source system at one UTC-midnight
+cutoff day (inclusive), in the destination functional currency and its
+registered precision, as canonical non-negative minor-unit strings. (2) `POST
+/spaces/{spaceId}/cutover-reconciliation` with `sourceWorkspaceId`, `currency`,
+`scale`, `cutoff` and `sourceControls`. (3) Read each control: `matched`,
+`different` (investigate that control only) or `unverified` (evidence is
+missing, ambiguous or unavailable on either side; it is never zero, so supply
+the evidence or resolve the destination diagnostic and rerun). Matching proves
+only these four declared controls: not source coverage, source attestation or
+accounting equivalence. The endpoint writes nothing.
+
 The destination side of `receivable_outstanding` and `payable_outstanding` is
 produced by `GET /spaces/{spaceId}/migration-control-totals?cutoff=YYYY-MM-DDT00:00:00Z`
 (MigrationControlTotalsService; only UTC midnight is accepted because the

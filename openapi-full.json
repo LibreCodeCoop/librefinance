@@ -2883,6 +2883,109 @@
                     ]
                 }
             },
+            "CutoverControlResult": {
+                "type": "object",
+                "required": [
+                    "name",
+                    "status",
+                    "reason"
+                ],
+                "properties": {
+                    "name": {
+                        "type": "string"
+                    },
+                    "status": {
+                        "type": "string",
+                        "enum": [
+                            "matched",
+                            "different",
+                            "unverified"
+                        ]
+                    },
+                    "reason": {
+                        "type": "string"
+                    }
+                }
+            },
+            "CutoverDiagnostic": {
+                "type": "object",
+                "required": [
+                    "code",
+                    "side",
+                    "control"
+                ],
+                "properties": {
+                    "code": {
+                        "type": "string"
+                    },
+                    "side": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "control": {
+                        "type": "string",
+                        "nullable": true
+                    }
+                }
+            },
+            "CutoverReconciliation": {
+                "type": "object",
+                "required": [
+                    "cutoff",
+                    "sourceWorkspaceId",
+                    "destinationWorkspaceId",
+                    "currency",
+                    "scale",
+                    "status",
+                    "controls",
+                    "diagnostics",
+                    "limitations"
+                ],
+                "properties": {
+                    "cutoff": {
+                        "type": "string"
+                    },
+                    "sourceWorkspaceId": {
+                        "type": "string"
+                    },
+                    "destinationWorkspaceId": {
+                        "type": "string"
+                    },
+                    "currency": {
+                        "type": "string"
+                    },
+                    "scale": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "status": {
+                        "type": "string",
+                        "enum": [
+                            "matched",
+                            "different",
+                            "unverified"
+                        ]
+                    },
+                    "controls": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/CutoverControlResult"
+                        }
+                    },
+                    "diagnostics": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/CutoverDiagnostic"
+                        }
+                    },
+                    "limitations": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    }
+                }
+            },
             "DashboardLayout": {
                 "type": "object",
                 "required": [
@@ -38572,6 +38675,185 @@
                     },
                     "422": {
                         "description": "Invalid cutoff or oversized scope",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "Report budget exhausted, retry after the Retry-After seconds",
+                        "headers": {
+                            "Retry-After": {
+                                "schema": {
+                                    "type": "string"
+                                }
+                            }
+                        },
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Current user is not logged in",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": [
+                                        "message"
+                                    ],
+                                    "properties": {
+                                        "message": {
+                                            "type": "string"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/index.php/apps/librefinance/api/spaces/{spaceId}/cutover-reconciliation": {
+            "post": {
+                "operationId": "report-cutover-reconciliation",
+                "summary": "Reconcile independently supplied source control totals with the destination at a cutover",
+                "description": "Read-only (POST only carries the source totals; nothing is written). Compares receivable_outstanding, payable_outstanding, ledger_debit_total and ledger_credit_total of the explicit source and destination workspace pairing, currency, scale and UTC-midnight cutoff (its calendar day is inclusive for every control). Each control is matched, different or unverified; a missing source or destination total is unverified, never zero. Matching proves only the four declared controls, not source coverage, attestation or accounting equivalence.",
+                "tags": [
+                    "report"
+                ],
+                "security": [
+                    {
+                        "bearer_auth": []
+                    },
+                    {
+                        "basic_auth": []
+                    }
+                ],
+                "requestBody": {
+                    "required": false,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "sourceWorkspaceId": {
+                                        "type": "string",
+                                        "default": "",
+                                        "description": "Identifier of the source workspace the totals belong to"
+                                    },
+                                    "currency": {
+                                        "type": "string",
+                                        "default": "",
+                                        "description": "ISO currency of every control; must be the destination functional currency"
+                                    },
+                                    "scale": {
+                                        "type": "string",
+                                        "default": "",
+                                        "description": "Currency precision of the minor units as a canonical integer string (0 to 9); must equal the registered precision"
+                                    },
+                                    "cutoff": {
+                                        "type": "string",
+                                        "default": "",
+                                        "description": "Cutoff as UTC midnight (YYYY-MM-DDT00:00:00Z); the day is inclusive"
+                                    },
+                                    "sourceControls": {
+                                        "type": "array",
+                                        "default": [],
+                                        "description": "Source totals as canonical non-negative minor-unit strings (at most 4)",
+                                        "items": {
+                                            "type": "object",
+                                            "required": [
+                                                "name",
+                                                "minor"
+                                            ],
+                                            "properties": {
+                                                "name": {
+                                                    "type": "string"
+                                                },
+                                                "minor": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "name": "spaceId",
+                        "in": "path",
+                        "description": "Destination workspace identifier",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "name": "OCS-APIRequest",
+                        "in": "header",
+                        "description": "Required to be true for the API request to pass",
+                        "required": true,
+                        "schema": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Per-control matched, different or unverified result",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/CutoverReconciliation"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Capability reports.read or obligations.read denied, or module disabled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Workspace or module not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "The ledger changed while the totals were read",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid or incompatible workspace, currency, scale, cutoff or source totals",
                         "content": {
                             "application/json": {
                                 "schema": {
