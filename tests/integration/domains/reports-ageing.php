@@ -183,3 +183,7 @@ $t->check('revoke B on book 1', $a, 'DELETE', $one['base'] . '/members/' . $b, n
 $t->checkModule('revoked member is denied', $b, $reportApp, 'GET', $path($one, '2026-03-31'), null, 404);
 
 $t->finish();
+
+// Cutover reconciliation (#416) shares these synthetic users and the destination
+// controls above; smoke.sh runs this domain file, so it also runs the new suite.
+require __DIR__ . '/reports-cutover-reconciliation.php';

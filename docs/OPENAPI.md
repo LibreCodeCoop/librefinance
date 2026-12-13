@@ -360,6 +360,17 @@ respostas são 200, 403, 404, 422 e 429 (com `Retry-After`). O teste
 tests/openapi/native-pilot.mjs verifica o contrato e uma especificação
 desatualizada.
 
+A operação cutoverReconciliation de ReportController
+(`POST /spaces/{spaceId}/cutover-reconciliation`, somente leitura) usa o tipo
+LibreFinanceCutoverReconciliation de lib/ResponseDefinitions.php; o extrator
+oficial gera os três artefatos. O corpo traz `sourceWorkspaceId`, `currency`,
+`scale`, `cutoff` e `sourceControls` (`name` e `minor` em string). O resultado
+é `matched`, `different` ou `unverified` por controle; as respostas são 200, 403,
+404, 409, 422 e 429 (com `Retry-After`). A igualdade prova apenas os quatro
+controles declarados, sem equivalência contábil nem atestação da origem. O
+teste tests/openapi/native-pilot.mjs verifica o contrato e a ausência da rota; a
+rota está em tests/ci/routes-expected.json.
+
 As seis rotas de conexão bancária (#332: `connections`, `connection`,
 `createConnection`, `pauseConnection`, `resumeConnection`, `revokeConnection`
 em `BankingController`) são descritas apenas por atributos e tipos de

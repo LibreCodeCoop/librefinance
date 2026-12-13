@@ -13,6 +13,7 @@ use OCA\LibreFinance\PublicAPI\FinanceApi;
 use OCA\LibreFinance\Domain\Reports\AgeingReportService;
 use OCA\LibreFinance\Domain\Reports\FinancialSummaryService;
 use OCA\LibreFinance\Domain\Reports\GeneralLedgerService;
+use OCA\LibreFinance\Domain\Reports\CutoverReconciliationService;
 use OCA\LibreFinance\Domain\Reports\MigrationControlTotalsService;
 use OCA\LibreFinance\Domain\Reports\LedgerControlService;
 use OCA\LibreFinance\Domain\Reports\MemberEquityReportService;
@@ -35,6 +36,7 @@ use OCP\IRequest;
  * @psalm-import-type LibreFinanceAgeingSummary from ResponseDefinitions
  * @psalm-import-type LibreFinanceAgeingDetail from ResponseDefinitions
  * @psalm-import-type LibreFinanceMigrationControlTotals from ResponseDefinitions
+ * @psalm-import-type LibreFinanceCutoverReconciliation from ResponseDefinitions
  * @psalm-import-type LibreFinanceMemberEquitySummary from ResponseDefinitions
  * @psalm-import-type LibreFinanceMemberEquityPostings from ResponseDefinitions
  * @psalm-import-type LibreFinanceMemberEquityAttribution from ResponseDefinitions
@@ -46,7 +48,7 @@ final class ReportController extends Controller {
         private GeneralLedgerService $generalLedger, private AgeingReportService $ageing,
         private MigrationControlTotalsService $controlTotals,
         private LedgerControlService $ledgerControls, private MemberEquityReportService $memberEquity,
-        private FinancialSummaryService $summaries) {
+        private FinancialSummaryService $summaries, private CutoverReconciliationService $cutover) {
         parent::__construct($appName, $request);
     }
 
@@ -337,6 +339,42 @@ final class ReportController extends Controller {
     #[FrontpageRoute(verb: 'GET', url: '/api/spaces/{spaceId}/migration-control-totals')]
     public function migrationControlTotals(int $spaceId, string $cutoff): JSONResponse {
         return $this->respond(fn() => $this->controlTotals->controls($spaceId, $cutoff));
+    }
+
+    /**
+     * Reconcile independently supplied source control totals with the destination at a cutover
+     *
+     * Read-only (POST only carries the source totals; nothing is written). Compares
+     * receivable_outstanding, payable_outstanding, ledger_debit_total and
+     * ledger_credit_total of the explicit source and destination workspace
+     * pairing, currency, scale and UTC-midnight cutoff (its calendar day is
+     * inclusive for every control). Each control is matched, different or
+     * unverified; a missing source or destination total is unverified, never
+     * zero. Matching proves only the four declared controls, not source
+     * coverage, attestation or accounting equivalence.
+     *
+     * @param int $spaceId Destination workspace identifier
+     * @param string $sourceWorkspaceId Identifier of the source workspace the totals belong to
+     * @param string $currency ISO currency of every control; must be the destination functional currency
+     * @param int $scale Currency precision of the minor units; must equal the registered precision
+     * @param string $cutoff Cutoff as UTC midnight (YYYY-MM-DDT00:00:00Z); the day is inclusive
+     * @param list<array{name: string, minor: string}> $sourceControls Source totals as canonical non-negative minor-unit strings (at most 4)
+     * @return JSONResponse<Http::STATUS_OK, LibreFinanceCutoverReconciliation, array{}>|JSONResponse<Http::STATUS_FORBIDDEN|Http::STATUS_NOT_FOUND|Http::STATUS_CONFLICT|Http::STATUS_UNPROCESSABLE_ENTITY, LibreFinanceError, array{}>|JSONResponse<Http::STATUS_TOO_MANY_REQUESTS, LibreFinanceError, array{'Retry-After': string}>
+     *
+     * 200: Per-control matched, different or unverified result
+     * 403: Capability reports.read or obligations.read denied, or module disabled
+     * 404: Workspace or module not found
+     * 409: The ledger changed while the totals were read
+     * 422: Invalid or incompatible workspace, currency, scale, cutoff or source totals
+     * 429: Report budget exhausted, retry after the Retry-After seconds
+     */
+    #[OpenAPI(scope: OpenAPI::SCOPE_DEFAULT)]
+    #[NoAdminRequired]
+    #[FrontpageRoute(verb: 'POST', url: '/api/spaces/{spaceId}/cutover-reconciliation')]
+    public function cutoverReconciliation(int $spaceId, string $sourceWorkspaceId = '', string $currency = '',
+        int $scale = -1, string $cutoff = '', array $sourceControls = []): JSONResponse {
+        return $this->respond(fn() => $this->cutover->reconcile(
+            $spaceId, $sourceWorkspaceId, $currency, $scale, $cutoff, $sourceControls));
     }
 
     /**

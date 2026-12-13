@@ -728,6 +728,30 @@ namespace OCA\LibreFinance;
  *     diagnosticsTruncated: bool,
  * }
  *
+ * @psalm-type LibreFinanceCutoverControlResult = array{
+ *     name: string,
+ *     status: 'matched'|'different'|'unverified',
+ *     reason: string,
+ * }
+ *
+ * @psalm-type LibreFinanceCutoverDiagnostic = array{
+ *     code: string,
+ *     side: ?string,
+ *     control: ?string,
+ * }
+ *
+ * @psalm-type LibreFinanceCutoverReconciliation = array{
+ *     cutoff: string,
+ *     sourceWorkspaceId: string,
+ *     destinationWorkspaceId: string,
+ *     currency: string,
+ *     scale: int,
+ *     status: 'matched'|'different'|'unverified',
+ *     controls: list<LibreFinanceCutoverControlResult>,
+ *     diagnostics: list<LibreFinanceCutoverDiagnostic>,
+ *     limitations: list<string>,
+ * }
+ *
  * @psalm-type LibreFinanceSavedReport = array{
  *     id: int,
  *     name: string,
