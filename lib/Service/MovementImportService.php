@@ -214,6 +214,40 @@ final class MovementImportService {
     }
 
     /**
+     * Binds one neutral reconciliation origin to its exact movement and journal inside the
+     * caller's transaction. An exact replay is 'replayed'; the same origin ID with a different
+     * movement or journal is 'conflict' and nothing is written; a first sight is recorded
+     * ('new'). A concurrent insert violates the unique identity and surfaces as an exception
+     * that rolls the whole run back.
+     *
+     * @return 'new'|'replayed'|'conflict'
+     */
+    public function claimReconciliation(int $spaceId, string $sourceSystem, string $sourceCompanyId,
+        string $sourceId, int $transactionId, int $journalId): string {
+        $this->finance->requireModuleCapability($spaceId, self::MODULE, 'imports.apply');
+        self::requireSource($sourceSystem, $sourceCompanyId);
+        $binding = hash('sha256', json_encode([$transactionId, $journalId], JSON_THROW_ON_ERROR));
+        $q = $this->db->getQueryBuilder();
+        $q->select('payload_hash')->from('lfm_records')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('source_system', $q->createNamedParameter($sourceSystem)))
+            ->andWhere($q->expr()->eq('source_company_id', $q->createNamedParameter($sourceCompanyId)))
+            ->andWhere($q->expr()->eq('record_kind', $q->createNamedParameter('reconciliation')))
+            ->andWhere($q->expr()->eq('source_record_id', $q->createNamedParameter($sourceId)));
+        $existing = $q->executeQuery()->fetchOne();
+        if ($existing !== false) {
+            return hash_equals((string)$existing, $binding) ? 'replayed' : 'conflict';
+        }
+        $this->insert('lfm_records', [
+            'space_id' => $spaceId, 'source_system' => $sourceSystem,
+            'source_company_id' => $sourceCompanyId, 'record_kind' => 'reconciliation',
+            'source_record_id' => $sourceId, 'target_id' => 0, 'payload_hash' => $binding,
+            'created_by' => $this->uid(), 'created_at' => time(),
+        ]);
+        return 'new';
+    }
+
+    /**
      * Read-only account eligibility with the same predicates the movement and transfer
      * inspections apply, so the neutral effect workflow can leave ineligible rows
      * unresolved instead of failing the whole confirmed batch.

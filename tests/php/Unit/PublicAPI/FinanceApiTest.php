@@ -48,6 +48,27 @@ class FinanceApiTest extends TestCase {
         }
     }
 
+    public function testSplitTotalIsExactWhenAnIntermediateSumExceedsInt64ButTheFinalTotalFits(): void {
+        $base = 4294967296;
+        $amount = 9000000000000;
+        $n = 1024820;
+        // Positive postings followed by an equal negative one: quotient/remainder sums stay small.
+        $hi = ($n * intdiv($amount, $base)) - intdiv($amount, $base);
+        $lo = ($n * ($amount % $base)) - ($amount % $base);
+        self::assertSame((string)(($n - 1) * $amount), FinanceApi::combineSplitTotal($hi, $lo));
+        self::assertSame('0', FinanceApi::combineSplitTotal(0, 0));
+        self::assertSame('-1', FinanceApi::combineSplitTotal(0, -1));
+        self::assertSame('-1', FinanceApi::combineSplitTotal(-1, $base - 1));
+        self::assertSame('9223372036854775807', FinanceApi::combineSplitTotal(2147483647, $base - 1));
+        self::assertSame('-9223372036854775808', FinanceApi::combineSplitTotal(-2147483648, 0));
+    }
+
+    public function testSplitTotalBeyondInt64IsUnverified(): void {
+        self::assertNull(FinanceApi::combineSplitTotal(2147483648, 0));
+        self::assertNull(FinanceApi::combineSplitTotal(-2147483648, -1));
+        self::assertNull(FinanceApi::combineSplitTotal(PHP_INT_MAX, 4294967296));
+    }
+
     public function testBankClosingBalanceAcceptsARealDateAtTheGuard(): void {
         foreach (['2026-02-28', '2024-02-29'] as $date) {
             try {

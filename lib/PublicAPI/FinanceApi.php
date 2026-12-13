@@ -818,7 +818,22 @@ class FinanceApi {
     public function postImportedPaymentJournal(int $spaceId, string $moduleId, string $date, string $memo,
         string $externalKey, int $bankAccountId, string $counteraccountCode, int $amountMinor, bool $inflow): array {
         $this->requireModuleCapability($spaceId, $moduleId, 'imports.apply');
-        $this->requireBankAccount($spaceId, $moduleId, $bankAccountId);
+        if ($this->journalKeyExists($spaceId, $externalKey)) {
+            // An exact retry replays the original journal: the capability is still required and
+            // the account must be a bank account of this space, but it may have been deactivated
+            // since. A NEW journal always needs an active bank account.
+            $this->requireModuleCapability($spaceId, $moduleId, 'bank.use');
+            $q = $this->db->getQueryBuilder();
+            $q->select('id')->from('lf_accounts')
+                ->where($q->expr()->eq('id', $q->createNamedParameter($bankAccountId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('is_bank', $q->createNamedParameter(true, IQueryBuilder::PARAM_BOOL)));
+            if ($q->executeQuery()->fetchOne() === false) {
+                throw new DomainException('bank_account_not_found');
+            }
+        } else {
+            $this->requireBankAccount($spaceId, $moduleId, $bankAccountId);
+        }
         try {
             $counterId = $this->accountIdByCode($spaceId, $moduleId, $counteraccountCode);
         } catch (DomainException $e) {
@@ -914,8 +929,17 @@ class FinanceApi {
         $scope = $this->ledgerControlScope($spaceId, 'librefinance_reports');
         $currency = $scope['currency'];
         $q = $this->db->getQueryBuilder();
-        $q->selectAlias($q->createFunction('SUM(p.amount_minor)'), 'total_minor')
-            ->selectAlias($q->createFunction('COUNT(p.id)'), 'row_count')
+        // SQLite raises on an intermediate int64 overflow of SUM even when the final total is
+        // representable, so it is aggregated exactly as two split sums (quotient and remainder by
+        // 2^32, each far from overflow) and recombined in PHP. Other databases sum directly.
+        $split = $this->db->getDatabaseProvider() === IDBConnection::PLATFORM_SQLITE;
+        if ($split) {
+            $q->selectAlias($q->createFunction('SUM(p.amount_minor / 4294967296)'), 'hi_minor')
+                ->selectAlias($q->createFunction('SUM(p.amount_minor % 4294967296)'), 'lo_minor');
+        } else {
+            $q->selectAlias($q->createFunction('SUM(p.amount_minor)'), 'total_minor');
+        }
+        $q->selectAlias($q->createFunction('COUNT(p.id)'), 'row_count')
             ->selectAlias($q->createFunction('MIN(p.currency)'), 'min_currency')
             ->selectAlias($q->createFunction('MAX(p.currency)'), 'max_currency')
             ->from('lf_postings', 'p')
@@ -925,32 +949,12 @@ class FinanceApi {
             ->andWhere($q->expr()->eq('a.is_bank', $q->createNamedParameter(true, IQueryBuilder::PARAM_BOOL)))
             ->andWhere($q->expr()->eq('j.status', $q->createNamedParameter('posted')))
             ->andWhere($q->expr()->lte('j.effective_on', $q->createNamedParameter($effectiveOn)));
-        try {
-            $row = $q->executeQuery()->fetchAssociative();
-        } catch (\OCP\DB\Exception $e) {
-            // Only SQLite's integer overflow from SUM itself makes the exact total unavailable
-            // (never a wrapped or guessed value); every other database failure propagates.
-            if ($this->db->getDatabaseProvider() !== IDBConnection::PLATFORM_SQLITE
-                || $e->getReason() !== \OCP\DB\Exception::REASON_DRIVER
-                || !str_contains(strtolower($e->getMessage()), 'integer overflow')) {
-                throw $e;
-            }
-            $count = $this->db->getQueryBuilder();
-            $count->selectAlias($count->createFunction('COUNT(p.id)'), 'row_count')
-                ->from('lf_postings', 'p')
-                ->innerJoin('p', 'lf_journals', 'j', 'j.id = p.journal_id AND j.space_id = p.space_id')
-                ->innerJoin('p', 'lf_accounts', 'a', 'a.id = p.account_id AND a.space_id = p.space_id')
-                ->where($count->expr()->eq('p.space_id', $count->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
-                ->andWhere($count->expr()->eq('a.is_bank', $count->createNamedParameter(true, IQueryBuilder::PARAM_BOOL)))
-                ->andWhere($count->expr()->eq('j.status', $count->createNamedParameter('posted')))
-                ->andWhere($count->expr()->lte('j.effective_on', $count->createNamedParameter($effectiveOn)));
-            try {
-                $postings = max(1, (int)$count->executeQuery()->fetchOne());
-            } catch (\Throwable) {
-                $postings = 1;
-            }
-            return ['currency' => $currency, 'precision' => $scope['currencyPrecision'], 'minor' => null,
-                'reason' => 'total_overflow', 'postings' => $postings];
+        // Any database failure propagates: it is never reported as an overflow.
+        $row = $q->executeQuery()->fetchAssociative();
+        $overflow = false;
+        if ($split && $row !== false && (int)$row['row_count'] > 0) {
+            $row['total_minor'] = self::combineSplitTotal((int)$row['hi_minor'], (int)$row['lo_minor']);
+            $overflow = $row['total_minor'] === null;
         }
         $result = ['currency' => $currency, 'precision' => $scope['currencyPrecision'],
             'minor' => null, 'reason' => null,
@@ -972,6 +976,10 @@ class FinanceApi {
             $result['reason'] = 'ledger_currency_mismatch';
             return $result;
         }
+        if ($overflow) {
+            $result['reason'] = 'total_overflow';
+            return $result;
+        }
         $total = is_int($row['total_minor']) ? (string)$row['total_minor'] : $row['total_minor'];
         if (!is_string($total) || preg_match('/^(?:0|-?[1-9][0-9]{0,37})$/D', $total) !== 1) {
             $result['reason'] = 'unavailable';
@@ -979,6 +987,25 @@ class FinanceApi {
         }
         $result['minor'] = $total;
         return $result;
+    }
+
+    /**
+     * Recombine the split SQLite aggregate (sum of quotients and sum of remainders by 2^32) into
+     * the exact signed 64-bit total, or null when that total is not representable.
+     */
+    public static function combineSplitTotal(int $hi, int $lo): ?string {
+        $base = 4294967296;
+        $carry = intdiv($lo, $base);
+        $rest = $lo - $carry * $base;
+        if ($rest < 0) {
+            $rest += $base;
+            $carry--;
+        }
+        $high = $hi + $carry;
+        if (!is_int($high) || $high < -2147483648 || $high > 2147483647) {
+            return null;
+        }
+        return (string)($high * $base + $rest);
     }
 
     /** Returns net revenue and expenses for a period. Amounts use integer minor units. */

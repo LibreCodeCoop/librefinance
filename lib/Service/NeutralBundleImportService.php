@@ -894,6 +894,14 @@ final class NeutralBundleImportService {
                 $result['reconciliations']['unresolved'][] = ['sourceId' => $rec['sourceId'], 'reason' => 'journal_conflict'];
                 continue;
             }
+            // The reconciliation origin is bound to its exact movement and journal: a replay is
+            // the same binding, any other linkage under the same origin stays unresolved.
+            $claim = $this->movements()->claimReconciliation($spaceId, $system, $company,
+                (string)$rec['sourceId'], (int)$txId, (int)$journalId);
+            if ($claim === 'conflict') {
+                $result['reconciliations']['unresolved'][] = ['sourceId' => $rec['sourceId'], 'reason' => 'origin_conflict'];
+                continue;
+            }
             $r = $this->banking()->match($spaceId, $txId, (int)$journalId, true);
             if ($r['released'] ?? false) {
                 // The operator released this match: it is neither applied nor replayed, and the

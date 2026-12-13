@@ -4595,6 +4595,25 @@ if ($npCount('lfi_allocations') !== 2
     !== $npJournals1 || $npJournals1 === $npJournals0) {
     throw new \RuntimeException('The source-only replay duplicated a journal or an allocation, or none was posted.');
 }
+// Negative control (payment identity): the snapshot keeps settlement s1 but replaces its payment p1 by p9
+// (same amount, date and account). The allocation recorded under s1 belongs to p1's journal, so s1 must be
+// unresolved (payment_identity_mismatch); no journal or allocation is added and p1's journal is not reused.
+$npReplaced = $npPlanApply($npBase1 + [
+    'payments' => [$npPay('p9', '2026-01-12', '5000', '7000'), $npPay('p2', '2026-01-12', '5000', '3000')],
+    'settlements' => [$npSet('s1', 'b1', 'p9', '2026-01-12', '7000'), $npSet('s2', 'b2', 'p2', '2026-01-12', '3000')],
+], 'the replaced-payment variant');
+$t->checkModule('a settlement whose payment was replaced is unresolved and posts nothing', $a, $app, 'POST',
+    $npBase . '/neutral-import/effects-apply', $npReplaced, 200,
+    static fn(array $v): bool => $v['result']['settlements']['applied'] === 0
+        && $v['result']['settlements']['replayed'] === 1
+        && count($v['result']['settlements']['unresolved']) === 1
+        && $v['result']['settlements']['unresolved'][0]['sourceId'] === 's1'
+        && $v['result']['settlements']['unresolved'][0]['reason'] === 'payment_identity_mismatch');
+if ($npCount('lfi_allocations') !== 2
+    || $t->check('journals after the replaced-payment run', $a, 'GET', $npBase . '/journals', null, 200)
+    !== $npJournals1) {
+    throw new \RuntimeException('A replaced payment added a journal or an allocation.');
+}
 // Negative control: p3 is paid out of the mapped but DISABLED bank account (b3 2000); the peer p4 uses the
 // enabled account (b4 1500). The disabled one must be unresolved (account_inactive) with no journal or
 // allocation, the run must answer 200 (not abort with bank_account_not_found) and the peer must apply.
@@ -5015,8 +5034,8 @@ $nsJournalB = $t->check('post a second real payment journal for the conflicting 
         'date' => '2026-01-12', 'memo' => 'Synthetic conflicting payment', 'externalKey' => 'nsb:' . $tag], 201);
 $nsConflict = $nsBundle($nsBase1 + [
     'movements' => $nsFull['movements'],
-    'reconciliations' => [$neRec('r1', 'bank_evidence', 'librefinance.neutral.reconciliation.v1',
-        ['origin_id' => 'r1', 'date' => '2026-01-12', 'posted_journal_id' => (int)$nsJournalB['id'],
+    'reconciliations' => [$neRec('r1b', 'bank_evidence', 'librefinance.neutral.reconciliation.v1',
+        ['origin_id' => 'r1b', 'date' => '2026-01-12', 'posted_journal_id' => (int)$nsJournalB['id'],
             'evidence' => 'Synthetic statement line'], [$neBrl('amount', '7000')],
         [$nsRef('movements', 'mv1', 'movement')])],
 ]);
@@ -5058,6 +5077,38 @@ $t->checkModule('matching a second movement to a claimed journal is a conflict',
     static fn(array $v): bool => ($v['error'] ?? null) === 'journal_already_claimed');
 if ($nsCount('lfb_transactions', ['space_id' => $nsSpaceId, 'matched_journal_id' => $nsJournalId]) !== 1) {
     throw new \RuntimeException('The refused claimed-journal match changed the original match.');
+}
+// All-or-nothing: the 409 rolled back the staged movement mv3 and the reconciliation origin r3.
+if ($nsCount('lfm_records', ['space_id' => $nsSpaceId, 'source_record_id' => 'mv3']) !== 0
+    || $nsCount('lfm_records', ['space_id' => $nsSpaceId, 'source_record_id' => 'r3']) !== 0) {
+    throw new \RuntimeException('The refused claimed-journal match left staged mv3 or origin r3 behind.');
+}
+// An origin is bound to its exact movement and journal: r1 (applied for mv1/journal A) reused for
+// a different movement and journal stays unresolved and creates no second match.
+$nsReuse = $nsBundle($nsBase1 + [
+    'movements' => [$neRec('mv3', 'bank_evidence', 'librefinance.neutral.movement.v1', ['origin_id' => 'mv3',
+        'date' => '2026-01-12', 'direction' => 'out', 'description' => 'Synthetic reused-origin payment'],
+        [$neBrl('amount', '7000')], [$nsRef('accounts', 'cash', 'account')])],
+    'reconciliations' => [$neRec('r1', 'bank_evidence', 'librefinance.neutral.reconciliation.v1',
+        ['origin_id' => 'r1', 'date' => '2026-01-12', 'posted_journal_id' => (int)$nsJournalB['id'],
+            'evidence' => 'Synthetic reused statement line'], [$neBrl('amount', '7000')],
+        [$nsRef('movements', 'mv3', 'movement')])],
+]);
+$nsReuseReview = $t->checkModule('the reused-origin variant reviews', $a, $app, 'POST',
+    $nsBase . '/neutral-import/review', $nsReuse['req'], 200, static fn(array $v): bool => $v['writes'] === false);
+$nsReuseBind = $nsReuse['req'] + ['mappingHash' => $nsReuseReview['mappingHash']];
+$nsReusePlan = $t->checkModule('the reused-origin variant plans its reconciliation', $a, $app, 'POST',
+    $nsBase . '/neutral-import/effects-plan', $nsReuseBind, 200,
+    static fn(array $v): bool => count($v['effects']['reconciliations']) === 1);
+$t->checkModule('a reconciliation origin reused for another movement and journal stays unresolved', $a, $app, 'POST',
+    $nsBase . '/neutral-import/effects-apply', $nsReuseBind + ['effectsHash' => $nsReusePlan['effectsHash'],
+        'confirmed' => true], 200,
+    static fn(array $v): bool => $v['result']['reconciliations']['applied'] === 0
+        && count($v['result']['reconciliations']['unresolved']) === 1
+        && $v['result']['reconciliations']['unresolved'][0]['reason'] === 'origin_conflict');
+if ($nsCount('lfb_transactions', ['space_id' => $nsSpaceId, 'matched_journal_id' => $nsJournalId]) !== 1
+    || $nsCount('lfb_transactions', ['space_id' => $nsSpaceId, 'matched_journal_id' => (int)$nsJournalB['id']]) !== 0) {
+    throw new \RuntimeException('The reused reconciliation origin created or changed a match.');
 }
 // A confirmed movement withheld in this run (USD against the BRL bank account) must not let its
 // reconciliation match the OLDER mv1 row of the same source ID. Without the guard, matching that

@@ -356,6 +356,33 @@ explicitly:
 | 4 | Fresh and historical upgrades preserve IDs, ownership, grants, balances and review flags; ambiguity is review-only | verified in source for the named verify/snapshot checks; wired in the Preserve historic Import app data jobs on sqlite, mariadb and pgsql (pgsql 143929156886, sqlite 143929157373, mariadb 143929157399; job-level success in run 47011184385) | `tests/ci/upgrade-saas-seed.php` verify step (space ID, viewer member, group viewer grant, balances 12345 and 6789, `pending_review` vs `not_required`); `tests/ci/upgrade-saas-snapshot.php` (row identity before/after, no inferred environment, binding or workspace row) | The pinned pre-SaaS source `192bfb0b` has no SaaS rows, so no populated SaaS rows are required |
 | 5 | Versioned handoff of invariants; concrete remaining defects | verified (handoff published) | Invariants below; `governance-handoff.v1` | Closure depends on the open points below |
 
+Post-SaaS qualification (issue #420, authored; not an execution record):
+
+- Post-SaaS restart/idempotency rehearsal (same source, no version transition): after the legacy
+  SaaS upgrade assertions, `tests/ci/upgrade-import.sh` runs
+  `postseed` (`tests/ci/upgrade-saas-seed.php`: suspended, suspended-then-recovered,
+  Nextcloud-group-deleted and pending-expired-invitation environments, owned by dedicated
+  synthetic accounts), a second `occ upgrade` on the same core source (`LF_UPGRADE_CORE_SOURCE`
+  is unchanged, so this is not a version upgrade), requires the `post_saas:` rows of
+  `tests/ci/upgrade-saas-snapshot.php` to be byte-equal, then runs `postverify` (states, audit
+  history, authorization boundaries). The legacy-only run keeps the empty-table ownership guard;
+  only `LF_UPGRADE_POST_SAAS=yes` skips that three-table check.
+- Invitation expiry before acceptance: `saas-access.php` ("expired pending invitation cannot be
+  accepted", recipient-list omission, owner revocation still allowed, no role granted).
+- Provisioning concurrency (`saas-lifecycle.php`), suspension/recovery (`saas-lifecycle.php`) and
+  group deletion (`saas-group-delete.php`) are not duplicated.
+
+| Revision (SHA) | Engine | PASS | FAIL |
+| --- | --- | --- | --- |
+| not executed | SQLite | not executed | not executed |
+| not executed | MariaDB | not executed | not executed |
+| not executed | PostgreSQL | not executed | not executed |
+
+Remaining gaps: no post-SaaS source revision or migration exists, so a post-SaaS version upgrade
+is not verified (the second `occ upgrade` is only a same-source restart/idempotency check); no run of the new phase or case on SQLite, MariaDB or PostgreSQL is recorded here
+(the coordinator must fill the matrix from real CI runs); no manual accessibility approval was
+performed and none is claimed; only synthetic data is used.
+
 Open points (recorded, not resolved by this change; owned by the coordinator):
 independent review, REUSE/SPDX result, signed DCO on the new commit, and closure
 verification on the actual integrated main revision remain pending checks, not
