@@ -368,11 +368,12 @@ encerrar, o script confere o próprio bloco de evidência (marcadores BEGIN/END,
 valores independentes não vazios, sem linha `UNSUPPORTED`) e reprova se
 estiver incompleto.
 
-Fase encadeada pós-SaaS (issue #420): depois das asserções legadas do cenário
+Ensaio pós-SaaS de reinício/idempotência (mesma fonte, sem transição de versão;
+issue #420): depois das asserções legadas do cenário
 `saas` (que permanecem inalteradas), `tests/ci/upgrade-import.sh` executa, na
 mesma instância descartável e a partir da revisão de esquema SaaS que o
-primeiro upgrade acabou de instalar (o ponto de partida histórico continua
-sendo o caminho `LF_UPGRADE_CORE_SOURCE`), a sequência: (1) `postseed` em
+primeiro upgrade acabou de instalar, a sequência (o segundo `occ upgrade` usa a
+mesma fonte, pois `LF_UPGRADE_CORE_SOURCE` não muda; não é um upgrade de versão): (1) `postseed` em
 `tests/ci/upgrade-saas-seed.php` cria, pelos serviços existentes e com contas
 sintéticas dedicadas (`lfpostsaasP`, `lfpostsaasQ`), um ambiente suspenso, um
 suspenso e recuperado (motivo tipado `group_admin_restored`), um com grupo
@@ -411,7 +412,9 @@ preenchidas pelo coordenador com execuções reais do CI:
 | não executado | MariaDB | não executado | não executado |
 | não executado | PostgreSQL | não executado | não executado |
 
-Lacunas remanescentes, declaradas: nenhuma execução real nos três motores foi
+Lacunas remanescentes, declaradas: não existe revisão de código-fonte nem
+migração pós-SaaS, portanto um upgrade de versão pós-SaaS não está verificado
+(o segundo `occ upgrade` é apenas um ensaio de reinício/idempotência); nenhuma execução real nos três motores foi
 registrada para a fase encadeada nem para o novo caso de expiração; a
 aprovação manual de acessibilidade não foi realizada e não é alegada; o
 ensaio de restauração só cobre o estado pós-SaaS se o segundo upgrade e a

@@ -358,10 +358,12 @@ explicitly:
 
 Post-SaaS qualification (issue #420, authored; not an execution record):
 
-- Chained upgrade: after the legacy SaaS upgrade assertions, `tests/ci/upgrade-import.sh` runs
+- Post-SaaS restart/idempotency rehearsal (same source, no version transition): after the legacy
+  SaaS upgrade assertions, `tests/ci/upgrade-import.sh` runs
   `postseed` (`tests/ci/upgrade-saas-seed.php`: suspended, suspended-then-recovered,
   Nextcloud-group-deleted and pending-expired-invitation environments, owned by dedicated
-  synthetic accounts), a second `occ upgrade`, requires the `post_saas:` rows of
+  synthetic accounts), a second `occ upgrade` on the same core source (`LF_UPGRADE_CORE_SOURCE`
+  is unchanged, so this is not a version upgrade), requires the `post_saas:` rows of
   `tests/ci/upgrade-saas-snapshot.php` to be byte-equal, then runs `postverify` (states, audit
   history, authorization boundaries). The legacy-only run keeps the empty-table ownership guard;
   only `LF_UPGRADE_POST_SAAS=yes` skips that three-table check.
@@ -376,7 +378,8 @@ Post-SaaS qualification (issue #420, authored; not an execution record):
 | not executed | MariaDB | not executed | not executed |
 | not executed | PostgreSQL | not executed | not executed |
 
-Remaining gaps: no run of the new phase or case on SQLite, MariaDB or PostgreSQL is recorded here
+Remaining gaps: no post-SaaS source revision or migration exists, so a post-SaaS version upgrade
+is not verified (the second `occ upgrade` is only a same-source restart/idempotency check); no run of the new phase or case on SQLite, MariaDB or PostgreSQL is recorded here
 (the coordinator must fill the matrix from real CI runs); no manual accessibility approval was
 performed and none is claimed; only synthetic data is used.
 

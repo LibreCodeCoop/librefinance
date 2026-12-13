@@ -238,12 +238,13 @@ if [ "$saas_flow" = yes ]; then
   test "$after" = "$(snapshot_saas after)"
   echo 'ALL CHECKS PASSED: SaaS legacy upgrade, exact rows, classification and unchanged permissions'
 
-  # ---- chained post-SaaS phase ----
-  # Starts from the SaaS schema revision the first upgrade just installed (no older pinned revision
-  # is needed; the historical start is the LF_UPGRADE_CORE_SOURCE path above). The legacy assertions
+  # ---- post-SaaS restart/idempotency rehearsal (same source, no version transition) ----
+  # Starts from the SaaS schema revision the first upgrade just installed. The second occ upgrade
+  # runs on the same core source (LF_UPGRADE_CORE_SOURCE is unchanged), so this is NOT a version
+  # upgrade: no post-SaaS source revision or migration exists. The legacy assertions
   # above are unchanged: this phase only adds synthetic suspended, recovered, group-deleted and
-  # pending-expired-invitation environments owned by dedicated synthetic accounts, upgrades a second
-  # time and requires the dumped SaaS rows to be byte-equal. LF_UPGRADE_POST_SAAS skips only the
+  # pending-expired-invitation environments owned by dedicated synthetic accounts, re-runs
+  # occ upgrade and requires the dumped SaaS rows to be byte-equal. LF_UPGRADE_POST_SAAS skips only the
   # snapshot's three-table emptiness guard; the legacy-only snapshots above never set it.
   post_saas=no
   post_snapshot() {
@@ -288,10 +289,10 @@ if [ "$saas_flow" = yes ]; then
     diff -u <(printf '%s\n' "$post_before") <(printf '%s\n' "$post_after") || true
     exit 1
   fi
-  echo 'PASS: byte-equal post-SaaS rows across the chained second upgrade'
+  echo 'PASS: byte-equal post-SaaS rows across the same-source restart/idempotency rehearsal (no version transition)'
   post_action postverify
   printf '%s\n' "$post_out" | grep -Fxq 'RESULT|upgrade-saas-seed-postverify|status=passed'
-  echo 'ALL CHECKS PASSED: chained post-SaaS upgrade, suspension, recovery, group deletion and invitation expiry'
+  echo 'ALL CHECKS PASSED: post-SaaS restart/idempotency rehearsal (same source, no version transition), suspension, recovery, group deletion and invitation expiry'
   # The restore rehearsal compares the (now post-SaaS) instance with its restored copy.
   post_saas=yes
   after="$(post_snapshot)"
