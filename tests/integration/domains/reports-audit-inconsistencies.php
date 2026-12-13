@@ -294,11 +294,18 @@ $docCheck = static fn(array $v): array => array_values(array_filter($v['checks']
     static fn(array $c): bool => $c['check'] === 'documents'))[0];
 $invFinding = static fn(array $v, string $code, int $id): int => count(array_filter($v['findings'],
     static fn(array $f): bool => $f['code'] === $code && $f['entity'] === ['type' => 'invoice', 'id' => $id]));
-$t->checkModule('a line-sum overflow keeps the header over-settlement finding and marks line evidence unverified', $a, $app,
+// SQLite raises on an int64 SUM overflow (line evidence becomes unverified); PostgreSQL and MariaDB return
+// the exact sum, so the exact header-versus-lines difference is reported instead. The header
+// over-settlement finding must survive on every backend.
+$sqliteBackend = $auditDb->getDatabaseProvider() === \OCP\IDBConnection::PLATFORM_SQLITE;
+$t->checkModule('a line-sum overflow keeps the header over-settlement finding and never reads as clean', $a, $app,
     'GET', '/spaces/' . $ovfId . '/audit-inconsistencies', null, 200,
     static fn(array $v): bool => $invFinding($v, 'invoice_over_settled', $overSettled) === 1
-        && $invFinding($v, 'document_total_mismatch', $overflowing) === 0
-        && $docCheck($v)['status'] === 'unverified' && $docCheck($v)['reason'] === 'money_overflow');
+        && ($sqliteBackend
+            ? $invFinding($v, 'document_total_mismatch', $overflowing) === 0
+                && $docCheck($v)['status'] === 'unverified' && $docCheck($v)['reason'] === 'money_overflow'
+            : $invFinding($v, 'document_total_mismatch', $overflowing) === 1
+                && $docCheck($v)['reason'] !== 'money_overflow'));
 $t->checkModule('control: without overflow a header/lines difference is reported and lines are verified', $a, $app,
     'GET', '/spaces/' . $ctlId . '/audit-inconsistencies', null, 200,
     static fn(array $v): bool => $invFinding($v, 'document_total_mismatch', $mismatchCtl) === 1
