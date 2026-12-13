@@ -75,14 +75,19 @@ $releasePath = $base . '/transactions/' . $lines['claimed-' . $tag] . '/release-
 $t->checkModule('release without an explicit reason is rejected', $a, $app, 'POST', $releasePath,
     ['reason' => ''], 422, static fn(array $v): bool => ($v['error'] ?? null) === 'invalid_release_reason');
 $t->checkModule('reconciled evidence is released with a reason', $a, $app, 'POST', $releasePath,
-    ['reason' => 'Matched to the wrong journal'], 200, static fn(array $v): bool => $v['status'] === 'pending'
+    ['reason' => 'Matched to the wrong journal', 'expectedJournalId' => $claimed['id']], 200, static fn(array $v): bool => $v['status'] === 'pending'
         && $v['releasedJournalId'] === $claimed['id']);
 $t->checkModule('a second release is rejected', $a, $app, 'POST', $releasePath,
-    ['reason' => 'Retry'], 409, static fn(array $v): bool => ($v['error'] ?? null) === 'not_matched');
+    ['reason' => 'Retry', 'expectedJournalId' => $claimed['id']], 409, static fn(array $v): bool => ($v['error'] ?? null) === 'not_matched');
 $t->checkModule('released journal is a candidate again', $a, $app, 'GET', $route('claimed'), null, 200,
     static fn(array $v): bool => in_array($claimed['id'], array_column($v['candidates'], 'journalId'), true));
 $t->checkModule('released evidence is rematched to the correct journal', $a, $app, 'POST', $match('claimed'),
     ['journalId' => $claimed['id']], 200, static fn(array $v): bool => $v['status'] === 'matched');
+$t->checkModule('a stale release confirmation for another journal is rejected after the rematch', $a, $app, 'POST',
+    $releasePath, ['reason' => 'Stale retry', 'expectedJournalId' => $one['id']], 409,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'not_matched');
+$t->checkModule('the rematched evidence stays reconciled after a stale release', $a, $app, 'GET', $route('claimed'),
+    null, 409);
 $two = $make('boundary', $day->modify('+3 days')->format('Y-m-d'), $bank, $income, 4200);
 $t->checkModule('equal candidates remain ambiguous on inclusive window boundary', $a, $app, 'GET', $path,
     null, 200, static fn(array $v): bool => $v['status'] === 'ambiguous'

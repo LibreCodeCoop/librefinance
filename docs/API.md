@@ -1112,12 +1112,15 @@ disponível e a ausência de sugestões não autoriza criar um novo lançamento.
 ### Desfazer uma conciliação incorreta
 
 POST /spaces/{spaceId}/transactions/{transactionId}/release-match com
-`{"reason":"..."}` libera somente a reivindicação (`lf_journal_claims`) do
+`{"reason":"...","expectedJournalId":N}` libera somente a reivindicação (`lf_journal_claims`) do
 movimento bancário escolhido e devolve o item do extrato a `pending`, sem
 alterar lançamentos, partidas ou saldos. Exige bank.reconcile e ledger.post
 (403 sem elas) e um motivo obrigatório de até 500 caracteres
-(invalid_release_reason, 422). Respostas 409: not_matched (item pendente ou já
-liberado; uma repetição ou liberação concorrente não grava um segundo registro
+(invalid_release_reason, 422). `expectedJournalId` é o lançamento que o
+operador confirmou como conciliação atual; sem ele a resposta é 422
+(expected_journal_required). Respostas 409: not_matched (item pendente, já
+liberado ou conciliado hoje com outro lançamento que não o confirmado, por
+exemplo após liberar e reconciliar de novo; uma repetição ou liberação concorrente não grava um segundo registro
 de auditoria), fiscal_period_closed (período do lançamento fechado) e
 journal_claim_owner_mismatch (a reivindicação pertence a outro módulo ou
 referência). A resposta 200 é `{id, status:"pending", releasedJournalId,

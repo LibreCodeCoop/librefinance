@@ -13,7 +13,7 @@ um gerador alternativo ou uma tabela paralela de contratos.
 
 A liberação de uma conciliação bancária incorreta (#419) é a operação tipada
 `BankingController::releaseMatch` (`POST /api/spaces/{spaceId}/transactions/{transactionId}/release-match`,
-parâmetro obrigatório `reason`), com o tipo `LibreFinanceBankMatchRelease` em
+parâmetros `reason` e `expectedJournalId`, ambos obrigatórios), com o tipo `LibreFinanceBankMatchRelease` em
 `lib/ResponseDefinitions.php` e os erros 401, 403, 404, 409 e 422 declarados no
 PHPDoc. Os três arquivos oficiais são regenerados apenas pelo
 nextcloud/openapi-extractor; `tests/openapi/native-pilot.mjs` valida o contrato.

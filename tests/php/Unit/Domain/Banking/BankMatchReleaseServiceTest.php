@@ -68,6 +68,26 @@ final class BankMatchReleaseServiceTest extends TestCase {
     public function testBankingServiceDelegatesToTheReleaseService(): void {
         $source = $this->source(BankingService::class, 'releaseMatch');
         $this->assertStringContainsString('new BankMatchReleaseService(', $source);
-        $this->assertStringContainsString('->release($spaceId, $transactionId, $reason)', $source);
+        $this->assertStringContainsString('->release($spaceId, $transactionId, $reason, $expectedJournalId)', $source);
+    }
+
+    public function testStaleConfirmationOfAnotherJournalIsRejectedBeforeAnyWrite(): void {
+        $source = $this->source(BankMatchReleaseService::class, 'release');
+        $required = strpos($source, "'expected_journal_required'");
+        $begin = strpos($source, 'beginTransaction');
+        $compare = strpos($source, '$journalId !== $expectedJournalId');
+        $claim = strpos($source, 'releaseJournalClaim');
+        $this->assertNotFalse($required);
+        $this->assertLessThan($begin, $required);
+        $this->assertNotFalse($compare);
+        $this->assertLessThan($claim, $compare);
+        $this->assertStringContainsString("'matched_journal_id', \$u->createNamedParameter(\$journalId", $source);
+    }
+
+    public function testStatementFingerprintIncludesTheAppendOnlyReleaseHistory(): void {
+        $source = $this->source(BankingService::class, 'statementReadFingerprint');
+        $this->assertStringContainsString("'lfb_match_releases'", $source);
+        $this->assertStringContainsString('MAX(r.id)', $source);
+        $this->assertStringContainsString("(int)\$released['n']", $source);
     }
 }

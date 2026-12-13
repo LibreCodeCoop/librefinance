@@ -75,9 +75,12 @@ test('releasing a bank match needs a reason, restores pending and allows a remat
   expect(JSON.stringify([await request('GET', '/journals', 200), await request('GET', '/accounts', 200)])).toBe(ledgerBefore)
 
   // A repeated release is refused and the item can be matched to the correct journal.
-  await request('POST', '/transactions/' + target.id + '/release-match', 409, { reason: 'Nova tentativa' })
+  await request('POST', '/transactions/' + target.id + '/release-match', 409, { reason: 'Nova tentativa', expectedJournalId: journal.id })
   const rematched = await request('POST', '/transactions/' + target.id + '/match', 200, { journalId: journal.id })
   expect(rematched.status).toBe('matched')
+  // A stale confirmation for another journal never undoes the new match.
+  await request('POST', '/transactions/' + target.id + '/release-match', 409, { reason: 'Confirmação antiga', expectedJournalId: journal.id + 1 })
+  expect((await request('GET', '/transactions?status=matched', 200)).transactions.map(r => r.id)).toContain(target.id)
   await page.reload()
   await expect(page.getByRole('row').filter({ hasText: 'Synthetic release evidence' }).getByText('Conciliada', { exact: true })).toBeVisible()
   expect(JSON.stringify([await request('GET', '/journals', 200), await request('GET', '/accounts', 200)])).toBe(ledgerBefore)

@@ -688,14 +688,15 @@ export function financeError(error) {
  * released and the statement item returns to pending; no journal, posting or
  * balance is changed. A non-empty reason is required.
  */
-export async function releaseBankMatch(spaceId, transactionId, reason) {
+export async function releaseBankMatch(spaceId, transactionId, reason, expectedJournalId) {
   const id = Number(transactionId)
+  const journal = Number(expectedJournalId)
   const text = typeof reason === 'string' ? reason.trim() : ''
-  if (!Number.isSafeInteger(id) || id < 1 || text === '') {
+  if (!Number.isSafeInteger(id) || id < 1 || !Number.isSafeInteger(journal) || journal < 1 || text === '') {
     throw new Error(invalidRequestMessage())
   }
   return financeApi('librefinance_banking', spaceId,
-    '/transactions/' + id + '/release-match', 'POST', { reason: text })
+    '/transactions/' + id + '/release-match', 'POST', { reason: text, expectedJournalId: journal })
 }
 
 /** Closed mapping of release failures to localized messages; bodies are never echoed. */

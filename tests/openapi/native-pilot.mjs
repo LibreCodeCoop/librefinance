@@ -223,7 +223,7 @@ console.log('Strict native full application: ' + expectedKeys.length + ' operati
       [['spaceId', true], ['transactionId', true]], [['journalId', true]]],
     'librefinance.banking.releasematch': ['200', ['401', '403', '404', '409', '422'],
       ['id', 'status', 'releasedJournalId', 'claimId'],
-      [['spaceId', true], ['transactionId', true]], [['reason', false]]],
+      [['spaceId', true], ['transactionId', true]], [['reason', false], ['expectedJournalId', false]]],
     'librefinance.banking.statementbalance': ['200', ['401', '403', '404', '422'],
       ['accountId', 'cutoff', 'status', 'statementBalanceMinor', 'ledgerBalanceMinor', 'unresolvedDifferenceMinor',
         'pending', 'certified', 'readOnly'],

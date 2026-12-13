@@ -456,9 +456,9 @@ $mrPath = static fn(int $id): string => $base . '/transactions/' . $id . '/relea
 $t->checkModule('release requires a non-empty reason', $a, $app, 'POST', $mrPath((int)$in['id']),
     ['reason' => '   '], 422, static fn(array $v): bool => ($v['error'] ?? null) === 'invalid_release_reason');
 $t->checkModule('release of a pending transaction is not matched', $a, $app, 'POST', $mrPath((int)$extra['id']),
-    ['reason' => 'Synthetic pending release'], 409, static fn(array $v): bool => ($v['error'] ?? null) === 'not_matched');
+    ['reason' => 'Synthetic pending release', 'expectedJournalId' => (int)$journalIncome['id']], 409, static fn(array $v): bool => ($v['error'] ?? null) === 'not_matched');
 $t->checkModule('release of an unknown transaction is 404', $a, $app, 'POST', $mrPath(999999999),
-    ['reason' => 'Synthetic unknown release'], 404);
+    ['reason' => 'Synthetic unknown release', 'expectedJournalId' => (int)$journalIncome['id']], 404);
 $t->checkModule('a user outside the space cannot release', $b, $app, 'POST', $mrPath((int)$in['id']),
     ['reason' => 'Synthetic outsider release'], 404);
 // A closed fiscal period denies the release and leaves match, claim and audit untouched.
@@ -467,14 +467,14 @@ $t->check('close the period before a release', $a, 'POST',
     $base . '/fiscal-periods/' . $bankPeriod['id'] . '/close',
     ['expectedRevision' => $bankPeriod['revision'] + 2, 'reason' => 'Synthetic release close'], 200);
 $t->checkModule('release in a closed period is denied', $a, $app, 'POST', $mrPath((int)$in['id']),
-    ['reason' => 'Synthetic closed release'], 409,
+    ['reason' => 'Synthetic closed release', 'expectedJournalId' => (int)$journalIncome['id']], 409,
     static fn(array $v): bool => ($v['error'] ?? null) === 'fiscal_period_closed');
 $t->record('closed-period release wrote no audit row', $mrReleases((int)$in['id']) === 0, 'zero rows');
 $t->check('reopen the period after the closed release', $a, 'POST',
     $base . '/fiscal-periods/' . $bankPeriod['id'] . '/reopen',
     ['expectedRevision' => $bankPeriod['revision'] + 3, 'reason' => 'Synthetic release reopen'], 200);
 $t->checkModule('operator releases an incorrect match', $a, $app, 'POST', $mrPath((int)$in['id']),
-    ['reason' => 'Matched the wrong journal'], 200,
+    ['reason' => 'Matched the wrong journal', 'expectedJournalId' => (int)$journalIncome['id']], 200,
     static fn(array $v): bool => ($v['status'] ?? null) === 'pending'
         && $v['releasedJournalId'] === (int)$journalIncome['id'] && is_int($v['claimId']));
 $t->checkModule('released statement item is pending without a journal', $a, $app, 'GET',
@@ -485,7 +485,7 @@ $t->checkModule('released statement item is pending without a journal', $a, $app
 $assertLedgerUnchanged('release does not change the ledger');
 $t->record('release wrote exactly one audit row', $mrReleases((int)$in['id']) === 1, 'one row');
 $t->checkModule('a repeated release is rejected', $a, $app, 'POST', $mrPath((int)$in['id']),
-    ['reason' => 'Retry after success'], 409, static fn(array $v): bool => ($v['error'] ?? null) === 'not_matched');
+    ['reason' => 'Retry after success', 'expectedJournalId' => (int)$journalIncome['id']], 409, static fn(array $v): bool => ($v['error'] ?? null) === 'not_matched');
 $t->record('a repeated release wrote no second audit row', $mrReleases((int)$in['id']) === 1, 'still one row');
 // The released journal can be matched again, to the correct journal.
 $t->checkModule('released item can be rematched', $a, $app, 'POST',
@@ -495,9 +495,9 @@ $assertLedgerUnchanged('rematch does not change the ledger');
 // Concurrent releases of the same match: exactly one wins, one audit row.
 [$mrA, $mrB] = $t->parallel(
     ['user' => $a, 'method' => 'POST', 'path' => $mrPath((int)$out['id']),
-        'data' => ['reason' => 'Concurrent release one'], 'module' => $app],
+        'data' => ['reason' => 'Concurrent release one', 'expectedJournalId' => (int)$journalExpense['id']], 'module' => $app],
     ['user' => $a, 'method' => 'POST', 'path' => $mrPath((int)$out['id']),
-        'data' => ['reason' => 'Concurrent release two'], 'module' => $app],
+        'data' => ['reason' => 'Concurrent release two', 'expectedJournalId' => (int)$journalExpense['id']], 'module' => $app],
 );
 $mrCodes = [$mrA['code'], $mrB['code']];
 sort($mrCodes);
@@ -511,13 +511,26 @@ $mrClaim->update('lf_journal_claims')->set('module_id', $mrClaim->createNamedPar
     ->where($mrClaim->expr()->eq('reference', $mrClaim->createNamedParameter('bank:' . $in['id'])))
     ->executeStatement();
 $t->checkModule('a claim owned by another module is not released', $a, $app, 'POST', $mrPath((int)$in['id']),
-    ['reason' => 'Synthetic foreign claim'], 409,
+    ['reason' => 'Synthetic foreign claim', 'expectedJournalId' => (int)$journalIncome['id']], 409,
     static fn(array $v): bool => ($v['error'] ?? null) === 'journal_claim_owner_mismatch');
 $mrClaim = $mrDb->getQueryBuilder();
 $mrClaim->update('lf_journal_claims')->set('module_id', $mrClaim->createNamedParameter($app))
     ->where($mrClaim->expr()->eq('reference', $mrClaim->createNamedParameter('bank:' . $in['id'])))
     ->executeStatement();
 $t->record('foreign claim left the audit history at one row', $mrReleases((int)$in['id']) === 1, 'one row');
+// A stale confirmation (another journal than the current match) never undoes the current match.
+$t->checkModule('release without the confirmed journal is rejected', $a, $app, 'POST', $mrPath((int)$in['id']),
+    ['reason' => 'Missing confirmation'], 422,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'expected_journal_required');
+$t->checkModule('a stale confirmation for another journal is rejected', $a, $app, 'POST', $mrPath((int)$in['id']),
+    ['reason' => 'Stale confirmation', 'expectedJournalId' => (int)$journalExpense['id']], 409,
+    static fn(array $v): bool => ($v['error'] ?? null) === 'not_matched');
+$t->record('stale confirmation wrote no audit row', $mrReleases((int)$in['id']) === 1, 'still one row');
+$t->checkModule('stale confirmation left the current match in place', $a, $app, 'GET',
+    $base . '/transactions?status=matched', null, 200,
+    static fn(array $v): bool => count(array_filter($v['transactions'],
+        static fn(array $row): bool => (int)$row['id'] === (int)$in['id']
+            && (int)$row['matched_journal_id'] === (int)$journalIncome['id'])) === 1);
 $assertLedgerUnchanged('release flow leaves the ledger unchanged');
 $t->check('disable bank extension in this space', $a, 'PUT',
     $base . '/modules/' . $app, ['enabled' => false], 200);

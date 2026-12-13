@@ -16396,6 +16396,13 @@
                                         "nullable": true,
                                         "default": null,
                                         "description": "Required non-empty explanation (up to 500 characters) of why the match is released; a missing or blank value is rejected with 422"
+                                    },
+                                    "expectedJournalId": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "nullable": true,
+                                        "default": null,
+                                        "description": "Journal entry the operator confirmed as the current match; a different current match is rejected with 409 not_matched and a missing value with 422"
                                     }
                                 }
                             }

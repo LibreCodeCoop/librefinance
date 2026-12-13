@@ -30,13 +30,17 @@ final class BankMatchReleaseService {
     ) {}
 
     /** @return array{id:int,status:string,releasedJournalId:int,claimId:int} */
-    public function release(int $spaceId, int $transactionId, string $reason): array {
+    public function release(int $spaceId, int $transactionId, string $reason, ?int $expectedJournalId = null): array {
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'bank.reconcile');
         $this->finance->requireModuleCapability($spaceId, self::MODULE, 'ledger.post');
         $uid = $this->uid();
         $reason = trim($reason);
         if ($reason === '' || mb_strlen($reason) > self::MAX_REASON) {
             throw new DomainException('invalid_release_reason');
+        }
+        if ($expectedJournalId === null || $expectedJournalId < 1) {
+            // The operator must confirm the exact match being undone.
+            throw new DomainException('expected_journal_required');
         }
         $this->db->beginTransaction();
         try {
@@ -52,6 +56,10 @@ final class BankMatchReleaseService {
                 throw new DomainException('not_matched');
             }
             $journalId = (int)$transaction['matched_journal_id'];
+            if ($journalId !== $expectedJournalId) {
+                // A stale confirmation after a release and rematch must not undo the new match.
+                throw new DomainException('not_matched');
+            }
             try {
                 $claim = $this->finance->releaseJournalClaim($spaceId, self::MODULE, $journalId,
                     'bank:' . $transactionId);

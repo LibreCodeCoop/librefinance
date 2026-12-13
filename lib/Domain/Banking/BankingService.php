@@ -836,7 +836,18 @@ class BankingService {
             ->where($p->expr()->eq('space_id', $p->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
             ->andWhere($p->expr()->eq('account_id', $p->createNamedParameter($bankAccountId, IQueryBuilder::PARAM_INT)));
         $post = $p->executeQuery()->fetchAssociative();
-        return implode('|', [(int)$bank['n'], (int)$bank['ids'], (int)$bank['mj'], (int)$post['n'], (int)$post['last']]);
+        // A release followed by a rematch can leave every aggregate above unchanged
+        // (the same journal reused), so the append-only release history is part of the fingerprint.
+        $r = $this->db->getQueryBuilder();
+        $r->selectAlias($r->createFunction('COUNT(*)'), 'n')
+            ->selectAlias($r->createFunction('MAX(r.id)'), 'last')
+            ->from('lfb_match_releases', 'r')
+            ->innerJoin('r', 'lfb_transactions', 't', 't.id = r.transaction_id AND t.space_id = r.space_id')
+            ->where($r->expr()->eq('r.space_id', $r->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($r->expr()->eq('t.bank_account_id', $r->createNamedParameter($bankAccountId, IQueryBuilder::PARAM_INT)));
+        $released = $r->executeQuery()->fetchAssociative();
+        return implode('|', [(int)$bank['n'], (int)$bank['ids'], (int)$bank['mj'], (int)$post['n'], (int)$post['last'],
+            (int)$released['n'], (int)$released['last']]);
     }
 
     /**
@@ -1143,9 +1154,9 @@ class BankingService {
      *
      * @return array<string,mixed>
      */
-    public function releaseMatch(int $spaceId, int $transactionId, string $reason): array {
+    public function releaseMatch(int $spaceId, int $transactionId, string $reason, ?int $expectedJournalId = null): array {
         return (new BankMatchReleaseService($this->finance, $this->db, $this->session))
-            ->release($spaceId, $transactionId, $reason);
+            ->release($spaceId, $transactionId, $reason, $expectedJournalId);
     }
 
     /** @return array<int,array{id:string,date:string,amount_minor:int,description:string}> */

@@ -15,6 +15,7 @@ const props = defineProps({
   open: { type: Boolean, default: false },
   spaceId: { type: Number, required: true },
   transactionId: { type: Number, default: 0 },
+  expectedJournalId: { type: Number, default: 0 },
   description: { type: String, default: '' },
 })
 const emit = defineEmits(['close', 'released'])
@@ -31,7 +32,7 @@ watch(() => [props.open, props.spaceId, props.transactionId], () => {
 }, { flush: 'sync' })
 
 async function confirm() {
-  if (busy.value || reason.value.trim() === '' || props.transactionId < 1) {
+  if (busy.value || reason.value.trim() === '' || props.transactionId < 1 || props.expectedJournalId < 1) {
     if (reason.value.trim() === '') error.value = t('librefinance', 'Enter a reason of up to 500 characters.')
     return
   }
@@ -39,7 +40,7 @@ async function confirm() {
   busy.value = true
   error.value = ''
   try {
-    await releaseBankMatch(props.spaceId, props.transactionId, reason.value)
+    await releaseBankMatch(props.spaceId, props.transactionId, reason.value, props.expectedJournalId)
     if (token !== generation) return
     emit('released', props.transactionId)
   } catch (cause) {

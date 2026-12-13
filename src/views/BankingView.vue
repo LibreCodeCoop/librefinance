@@ -1190,7 +1190,8 @@ onBeforeUnmount(() => { ++generation; ++formatPolicySequence })
       </form>
     </NcDialog>
     <BankMatchReleaseDialog :open="Boolean(releaseRow)" :space-id="Number(activeId)"
-      :transaction-id="Number(releaseRow?.id ?? 0)" :description="releaseRow?.description ?? ''"
+      :transaction-id="Number(releaseRow?.id ?? 0)"
+      :expected-journal-id="Number(releaseRow?.matched_journal_id ?? 0)" :description="releaseRow?.description ?? ''"
       @close="closeRelease" @released="matchReleased" />
     <div v-if="batch.length && !batchOpen" class="lf-batch-pending" data-test="batch-pending">
       <NcButton variant="secondary" type="button" @click="batchOpen = true">
