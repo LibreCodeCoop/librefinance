@@ -257,6 +257,27 @@ final class MovementImportService {
     }
 
     /**
+     * Removes a reconciliation origin binding that was first recorded in the caller's own
+     * transaction but whose outcome is not entitled to own the origin (for example a match
+     * the operator had released). Only call it after claimReconciliation() returned 'new'.
+     */
+    public function discardReconciliationClaim(int $spaceId, string $sourceSystem, string $sourceCompanyId,
+        string $sourceId, int $transactionId, int $journalId): void {
+        $this->finance->requireModuleCapability($spaceId, self::MODULE, 'imports.apply');
+        self::requireSource($sourceSystem, $sourceCompanyId);
+        $binding = hash('sha256', json_encode([$transactionId, $journalId], JSON_THROW_ON_ERROR));
+        $q = $this->db->getQueryBuilder();
+        $q->delete('lfm_records')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('source_system', $q->createNamedParameter($sourceSystem)))
+            ->andWhere($q->expr()->eq('source_company_id', $q->createNamedParameter($sourceCompanyId)))
+            ->andWhere($q->expr()->eq('record_kind', $q->createNamedParameter('reconciliation')))
+            ->andWhere($q->expr()->eq('source_record_id', $q->createNamedParameter($sourceId)))
+            ->andWhere($q->expr()->eq('payload_hash', $q->createNamedParameter($binding)));
+        $q->executeStatement();
+    }
+
+    /**
      * Read-only account eligibility with the same predicates the movement and transfer
      * inspections apply, so the neutral effect workflow can leave ineligible rows
      * unresolved instead of failing the whole confirmed batch.

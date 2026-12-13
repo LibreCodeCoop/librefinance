@@ -930,7 +930,13 @@ final class NeutralBundleImportService {
             $r = $this->banking()->match($spaceId, $txId, (int)$journalId, true);
             if ($r['released'] ?? false) {
                 // The operator released this match: it is neither applied nor replayed, and the
-                // journal is free again, so it is not reserved for this run.
+                // journal is free again, so it is not reserved for this run. A binding first
+                // recorded in this iteration is dropped so an unresolved outcome never owns the
+                // origin; a pre-existing (replayed) binding is left untouched.
+                if ($claim === 'new') {
+                    $this->movements()->discardReconciliationClaim($spaceId, $system, $company,
+                        (string)$rec['sourceId'], (int)$txId, (int)$journalId);
+                }
                 $result['reconciliations']['unresolved'][] = ['sourceId' => $rec['sourceId'], 'reason' => 'match_released'];
                 continue;
             }

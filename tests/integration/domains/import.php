@@ -5177,6 +5177,44 @@ if ($nsCount('lfb_transactions', ['space_id' => $nsSpaceId, 'id' => $nsTxId], ['
     || $nsMatchedAudit() !== $nsAuditBefore) {
     throw new \RuntimeException('A retried neutral apply reinstated a match the operator released.');
 }
+// A first-seen origin whose match was released natively must not keep its origin binding: the unresolved
+// outcome owns nothing, so a later confirmed correction of the same origin against another journal applies.
+$nsRelRec = static fn(int $journalId): array => $nsBundle($nsBase1 + [
+    'movements' => $nsFull['movements'],
+    'reconciliations' => [$neRec('r-rel', 'bank_evidence', 'librefinance.neutral.reconciliation.v1',
+        ['origin_id' => 'r-rel', 'date' => '2026-01-12', 'posted_journal_id' => $journalId,
+            'evidence' => 'Synthetic released statement line'], [$neBrl('amount', '7000')],
+        [$nsRef('movements', 'mv1', 'movement')])],
+]);
+$nsRelFirst = $nsRelRec($nsJournalId);
+$nsRelFirstReview = $t->checkModule('the released-origin variant reviews', $a, $app, 'POST',
+    $nsBase . '/neutral-import/review', $nsRelFirst['req'], 200, static fn(array $v): bool => $v['writes'] === false);
+$nsRelFirstBind = $nsRelFirst['req'] + ['mappingHash' => $nsRelFirstReview['mappingHash']];
+$nsRelFirstPlan = $t->checkModule('the released-origin variant plans its reconciliation', $a, $app, 'POST',
+    $nsBase . '/neutral-import/effects-plan', $nsRelFirstBind, 200,
+    static fn(array $v): bool => count($v['effects']['reconciliations']) === 1);
+$t->checkModule('a first-seen origin on a released pair is unresolved', $a, $app, 'POST',
+    $nsBase . '/neutral-import/effects-apply', $nsRelFirstBind + ['effectsHash' => $nsRelFirstPlan['effectsHash'],
+        'confirmed' => true], 200,
+    static fn(array $v): bool => $v['result']['reconciliations']['applied'] === 0
+        && $v['result']['reconciliations']['replayed'] === 0
+        && count($v['result']['reconciliations']['unresolved']) === 1
+        && $v['result']['reconciliations']['unresolved'][0]['reason'] === 'match_released');
+if ($nsCount('lfm_records', ['space_id' => $nsSpaceId], ['source_record_id' => 'r-rel', 'record_kind' => 'reconciliation']) !== 0) {
+    throw new \RuntimeException('An unresolved released match left an origin binding behind.');
+}
+$nsRelFix = $nsRelRec((int)$nsJournalB['id']);
+$nsRelFixReview = $t->checkModule('the corrected-origin variant reviews', $a, $app, 'POST',
+    $nsBase . '/neutral-import/review', $nsRelFix['req'], 200, static fn(array $v): bool => $v['writes'] === false);
+$nsRelFixBind = $nsRelFix['req'] + ['mappingHash' => $nsRelFixReview['mappingHash']];
+$nsRelFixPlan = $t->checkModule('the corrected-origin variant plans its reconciliation', $a, $app, 'POST',
+    $nsBase . '/neutral-import/effects-plan', $nsRelFixBind, 200,
+    static fn(array $v): bool => count($v['effects']['reconciliations']) === 1);
+$t->checkModule('the same origin confirmed against another journal applies', $a, $app, 'POST',
+    $nsBase . '/neutral-import/effects-apply', $nsRelFixBind + ['effectsHash' => $nsRelFixPlan['effectsHash'],
+        'confirmed' => true], 200,
+    static fn(array $v): bool => $v['result']['reconciliations']['applied'] === 1
+        && $v['result']['reconciliations']['unresolved'] === []);
 
 // Neutral tax rules (#399): qualified rules and line references map through the same confirmed
 // import. Expected amounts are computed by hand (2 x 10000 at 10 percent exclusive = 2000 tax,
