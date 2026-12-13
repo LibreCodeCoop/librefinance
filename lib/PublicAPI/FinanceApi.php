@@ -783,6 +783,14 @@ class FinanceApi {
         }
     }
 
+    private function journalKeyExists(int $spaceId, string $externalKey): bool {
+        $q = $this->db->getQueryBuilder();
+        $q->select('id')->from('lf_journals')
+            ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->eq('external_key', $q->createNamedParameter($externalKey)));
+        return $q->executeQuery()->fetchOne() !== false;
+    }
+
     /**
      * Post the two-leg journal of a confirmed, source-only neutral payment through the normal
      * ledger posting boundary (ledger.post authorization, period lock, replay by key). The
@@ -796,9 +804,40 @@ class FinanceApi {
         string $externalKey, int $bankAccountId, string $counteraccountCode, int $amountMinor, bool $inflow): array {
         $this->requireModuleCapability($spaceId, $moduleId, 'imports.apply');
         $this->requireBankAccount($spaceId, $moduleId, $bankAccountId);
-        $counterId = $this->accountIdByCode($spaceId, $moduleId, $counteraccountCode);
+        try {
+            $counterId = $this->accountIdByCode($spaceId, $moduleId, $counteraccountCode);
+        } catch (DomainException $e) {
+            // The active-account rule applies only when a NEW journal would be posted: an
+            // exact retry of an already posted payment (same key) must still replay, even
+            // when the zero-balance counteraccount was deactivated afterwards.
+            if ($e->getMessage() !== 'account_not_found' || !$this->journalKeyExists($spaceId, $externalKey)) {
+                throw $e;
+            }
+            $q = $this->db->getQueryBuilder();
+            $q->select('id')->from('lf_accounts')
+                ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('code', $q->createNamedParameter(strtoupper($counteraccountCode))));
+            $row = $q->executeQuery()->fetchOne();
+            if ($row === false) {
+                throw $e;
+            }
+            $counterId = (int)$row;
+        }
         if ($counterId === $bankAccountId || $amountMinor <= 0) {
             throw new DomainException('invalid_allocation');
+        }
+        // Groups never receive postings. Rejecting one here, before the ledger opens its own
+        // (nested) transaction, keeps the caller's outer transaction free of a nested rollback
+        // that could otherwise mark it rollback-only. A same-key replay is never denied.
+        if (!$this->journalKeyExists($spaceId, $externalKey)) {
+            $q = $this->db->getQueryBuilder();
+            $q->select('kind')->from('lf_accounts')
+                ->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($q->expr()->eq('id', $q->createNamedParameter($counterId, IQueryBuilder::PARAM_INT)));
+            $kind = $q->executeQuery()->fetchOne();
+            if ($kind !== false && (string)$kind !== \OCA\LibreFinance\Domain\Accounting\AccountHierarchy::KIND_LEAF) {
+                throw new DomainException('account_not_postable');
+            }
         }
         $signed = $inflow ? $amountMinor : -$amountMinor;
         $result = $this->ledger->postJournal($spaceId, $date, $memo, $externalKey, [

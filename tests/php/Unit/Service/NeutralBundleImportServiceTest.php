@@ -153,6 +153,43 @@ final class NeutralBundleImportServiceTest extends TestCase {
         ];
     }
 
+    /** Recording connection exposing only the transaction calls of the IDBConnection API. */
+    private static function recorder(bool $open = true): object {
+        return new class($open) {
+            /** @var list<string> */
+            public array $calls = [];
+            public function __construct(private bool $open) {}
+            public function beginTransaction(): void { $this->calls[] = 'begin'; }
+            public function commit(): void { $this->calls[] = 'commit'; }
+            public function rollBack(): void { $this->calls[] = 'rollback'; }
+            public function inTransaction(): bool { return $this->open; }
+        };
+    }
+
+    private function atomically(object $db, callable $work): array {
+        $service = (new ReflectionClass(NeutralBundleImportService::class))->newInstanceWithoutConstructor();
+        return (new ReflectionMethod(NeutralBundleImportService::class, 'atomically'))->invoke($service, $work, $db);
+    }
+
+    public function testFailedEffectsRunRollsBackExplicitlyAndRethrowsTheOriginalError(): void {
+        $db = self::recorder();
+        try {
+            $this->atomically($db, static function (): array {
+                throw new DomainException('journal_posting_not_found');
+            });
+            self::fail('failure swallowed');
+        } catch (DomainException $e) {
+            self::assertSame('journal_posting_not_found', $e->getMessage());
+        }
+        self::assertSame(['begin', 'rollback'], $db->calls);
+    }
+
+    public function testSuccessfulEffectsRunCommitsWithoutRollback(): void {
+        $db = self::recorder();
+        self::assertSame(['ok' => true], $this->atomically($db, static fn (): array => ['ok' => true]));
+        self::assertSame(['begin', 'commit'], $db->calls);
+    }
+
     public function testMapsVerifiedLayoutsWithExactIndependentControlsAndDependencyOrder(): void {
         [$manifest, $chunks] = self::bundle(['co-a' => self::company('co-a'),
             'co-b' => ['contacts' => [self::contact('vendor-1')],

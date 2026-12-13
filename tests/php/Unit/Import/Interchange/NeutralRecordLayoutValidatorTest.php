@@ -549,6 +549,35 @@ final class NeutralRecordLayoutValidatorTest extends TestCase {
         self::assertTrue($control['qualified'], json_encode($control['reasons']));
     }
 
+    /** @return array<string,mixed> */
+    private static function inspectWithStatus(string $resource): array {
+        $r = self::resources();
+        $r['A'] = array_merge($r['A'], self::effectResources());
+        [$manifest, $chunks] = self::bundle($r, 1);
+        $decoded = json_decode($manifest, true);
+        foreach ($decoded['workspaces'] as &$w) {
+            foreach ($w['resources'] as &$res) {
+                if ($w['id'] === 'A' && $res['resource'] === $resource) {
+                    $res['status'] = 'truncated';
+                    $res['count'] = null;
+                }
+            }
+            unset($res);
+        }
+        unset($w);
+        return (new BundleValidator())->inspect(self::wire($decoded), $chunks, [], null, null, self::OPTION);
+    }
+
+    public function testIncompleteReconciliationsNeverWithholdASettlementButIncompletePaymentsDo(): void {
+        $result = self::inspectWithStatus('reconciliations');
+        $settlement = self::item($result, 'A/settlements/s1');
+        self::assertTrue($settlement['qualified'], json_encode($settlement['reasons']));
+        self::assertContains('collection_incomplete', self::item($result, 'A/reconciliations/r1')['reasons']);
+        $result = self::inspectWithStatus('payments');
+        self::assertContains('collection_incomplete', self::item($result, 'A/settlements/s1')['reasons']);
+        self::assertContains('collection_incomplete', self::item($result, 'A/reconciliations/r1')['reasons']);
+    }
+
     public function testSettlementsSharingAPaymentNeverWithholdAValidPeerOfTheSameBill(): void {
         // bill-1 has 7000 outstanding: s1 pays 7000 through p1; s2 and s3 pay 1 each through p2.
         $e = self::effectResources();
@@ -608,6 +637,25 @@ final class NeutralRecordLayoutValidatorTest extends TestCase {
         $e['payments'][0]['fields'] = (object)$p;
         self::assertContains('payment_journal_conflict',
             self::item(self::goEffects($e), 'A/reconciliations/r1')['reasons']);
+    }
+
+    public function testSourceOnlyReconciliationsCompetingForOnePaymentStayUnresolved(): void {
+        $e = self::effectResources();
+        $p = (array)$e['payments'][0]['fields'];
+        unset($p['posted_journal_id']);
+        $e['payments'][0]['fields'] = (object)$p;
+        $r = (array)$e['reconciliations'][0]['fields'];
+        unset($r['posted_journal_id']);
+        $e['reconciliations'][0]['fields'] = (object)$r;
+        $second = $e['reconciliations'][0];
+        $second['id'] = 'r2';
+        $fields = (array)$second['fields'];
+        $fields['origin_id'] = 'r2';
+        $second['fields'] = (object)$fields;
+        $e['reconciliations'][] = $second;
+        $result = self::goEffects($e);
+        self::assertContains('duplicate_payment_reconciliation', self::item($result, 'A/reconciliations/r1')['reasons']);
+        self::assertContains('duplicate_payment_reconciliation', self::item($result, 'A/reconciliations/r2')['reasons']);
     }
 
     public function testOrphanedAndConflictingTransferLegsAreUnresolved(): void {

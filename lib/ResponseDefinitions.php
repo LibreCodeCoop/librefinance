@@ -1178,8 +1178,8 @@ namespace OCA\LibreFinance;
  *     effects: ?array{
  *         movements: list<array{sourceId: string, accountSourceId: string, type: string, bookingDate: string, amountMinor: int, currency: string, description: string}>,
  *         transfers: list<array{sourceId: string, fromAccountSourceId: string, toAccountSourceId: string, bookingDate: string, amountMinor: int, currency: string, description: string}>,
- *         settlements: list<array{sourceId: string, documentSourceId: string, paymentSourceId: string, accountSourceId: string, journalId: int, counteraccount: string, bookingDate: string, amountMinor: int, currency: string, scale: int}>,
- *         reconciliations: list<array{sourceId: string, movementSourceId: string, journalId: int, evidence: string, bookingDate: string, amountMinor: int, currency: string}>,
+ *         settlements: list<array{sourceId: string, documentSourceId: string, paymentSourceId: string, accountSourceId: string, journalId: ?int, counteraccount: string, bookingDate: string, amountMinor: int, currency: string, scale: int, paymentDate?: string}>,
+ *         reconciliations: list<array{sourceId: string, movementSourceId: string, journalId: ?int, evidence: string, bookingDate: string, amountMinor: int, currency: string, paymentSourceId?: string}>,
  *         unresolved: list<LibreFinanceNeutralEffectUnresolved>,
  *         controls: list<array{control: string, currency: string, scale: int, minor: string}>,
  *     },

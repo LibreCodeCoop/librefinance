@@ -370,11 +370,15 @@ final class NeutralRecordLayoutValidator {
         // Reconciliations: one per movement and per posted journal, evidenced by an equal amount.
         $perMovement = [];
         $perJournal = [];
+        $perPaymentRec = [];
         $recs = $by('reconciliations');
         foreach ($recs as $k) {
             $perMovement[(string)$target($k, 'movement')][] = $k;
             if (($local[$k]['values']['posted_journal_id'] ?? null) !== null) {
                 $perJournal[$entries[$k]['workspaceId'] . '/' . $local[$k]['values']['posted_journal_id']][] = $k;
+            } elseif (($pp = $target($k, 'payment')) !== null) {
+                // Source-only: the journal is created from the payment, so the payment is the key.
+                $perPaymentRec[$entries[$k]['workspaceId'] . '/' . $pp][] = $k;
             }
         }
         foreach ($recs as $k) {
@@ -390,6 +394,10 @@ final class NeutralRecordLayoutValidator {
                 $reject[$k][] = 'duplicate_posted_journal';
             }
             $p = $target($k, 'payment');
+            if ($p !== null && ($local[$k]['values']['posted_journal_id'] ?? null) === null
+                && count($perPaymentRec[$entries[$k]['workspaceId'] . '/' . $p] ?? []) > 1) {
+                $reject[$k][] = 'duplicate_payment_reconciliation';
+            }
             if ($p !== null) {
                 if (!isset($entries[$p]) || !isset($paymentSet[$p])
                     || ($local[$p]['values']['posted_journal_id'] ?? null) !== ($local[$k]['values']['posted_journal_id'] ?? null)
@@ -400,30 +408,44 @@ final class NeutralRecordLayoutValidator {
         }
         // Aggregate and uniqueness facts need the whole collection: while a relevant
         // collection of the workspace is incomplete, qualification is deferred explicitly.
+        // Incompleteness is tracked per resource: a settlement depends on settlements and
+        // payments, a reconciliation on reconciliations and payments, a payment on both
+        // payments and settlements. An unrelated incomplete collection never withholds it.
         $partial = [];
-        foreach (['settlements', 'payments', 'reconciliations'] as $resource) {
-            foreach ($entries as $e) {
-                $scope = $e['workspaceId'] . '/' . $resource;
-                if (isset($incompleteScopes[$scope])) $partial[$e['workspaceId']] = true;
+        $watched = ['settlements', 'payments', 'reconciliations'];
+        foreach ($entries as $e) {
+            foreach ($watched as $resource) {
+                if (isset($incompleteScopes[$e['workspaceId'] . '/' . $resource])) {
+                    $partial[$e['workspaceId']][$resource] = true;
+                }
             }
         }
         foreach ($incompleteScopes as $scope => $_) {
             [$w, $r] = explode('/', (string)$scope, 2);
-            if (in_array($r, ['settlements', 'payments', 'reconciliations'], true)) $partial[$w] = true;
+            if (in_array($r, $watched, true)) $partial[$w][$r] = true;
         }
         // A collection the source declares truncated (or otherwise not complete/empty) is
         // incomplete even when every declared chunk was delivered.
         foreach ($resources as $scope => $status) {
             [$w, $r] = explode('/', (string)$scope, 2);
-            if (in_array($r, ['settlements', 'payments', 'reconciliations'], true)
-                && !in_array($status, self::KNOWN, true)) {
-                $partial[$w] = true;
+            if (in_array($r, $watched, true) && !in_array($status, self::KNOWN, true)) {
+                $partial[$w][$r] = true;
             }
         }
         if ($partial !== []) {
-            foreach (['settlements', 'payments', 'reconciliations'] as $resource) {
+            $depends = [
+                'settlements' => ['settlements', 'payments'],
+                'payments' => ['payments', 'settlements'],
+                'reconciliations' => ['reconciliations', 'payments'],
+            ];
+            foreach ($watched as $resource) {
                 foreach ($by($resource) as $k) {
-                    if (isset($partial[$entries[$k]['workspaceId']])) $reject[$k][] = 'collection_incomplete';
+                    foreach ($depends[$resource] as $dep) {
+                        if (isset($partial[$entries[$k]['workspaceId']][$dep])) {
+                            $reject[$k][] = 'collection_incomplete';
+                            break;
+                        }
+                    }
                 }
             }
         }

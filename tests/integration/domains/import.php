@@ -4369,12 +4369,16 @@ $npPay = static fn(string $id, string $date, string $counter, string $minor) => 
 $npSet = static fn(string $id, string $bill, string $pay, string $date, string $minor) => $neRec($id, 'settlement',
     'librefinance.neutral.settlement.v1', ['origin_id' => $id, 'date' => $date], [$neBrl('amount', $minor)],
     [$npRef('bills', $bill, 'document'), $npRef('payments', $pay, 'payment')]);
+$npOff = $neAccount('off', 'OFF');
+$npOff['fields']['enabled'] = false;
 $npBase1 = [
-    'accounts' => [$neAccount('cash', 'CX')],
+    'accounts' => [$neAccount('cash', 'CX'), $npOff],
     'contacts' => [$neRec('vendor-1', 'master_data', 'librefinance.neutral.contact.v1',
         ['name' => 'Synthetic source-only vendor', 'contact_kind' => 'vendor'], [], [])],
-    'bills' => [$npBill('b1', $npNum . '1', '7000'), $npBill('b2', $npNum . '2', '3000')],
-    'bill_lines' => [$npLine('l1', 'b1', '7000'), $npLine('l2', 'b2', '3000')],
+    'bills' => [$npBill('b1', $npNum . '1', '7000'), $npBill('b2', $npNum . '2', '3000'),
+        $npBill('b3', $npNum . '3', '2000'), $npBill('b4', $npNum . '4', '1500')],
+    'bill_lines' => [$npLine('l1', 'b1', '7000'), $npLine('l2', 'b2', '3000'),
+        $npLine('l3', 'b3', '2000'), $npLine('l4', 'b4', '1500')],
 ];
 $npBundle = static function (array $groups) use ($hrEncode, $npWs): array {
     $resources = [];
@@ -4484,6 +4488,147 @@ if ($npCount('lfi_allocations') !== 2
     || $t->check('journals after the source-only replay', $a, 'GET', $npBase . '/journals', null, 200)
     !== $npJournals1 || $npJournals1 === $npJournals0) {
     throw new \RuntimeException('The source-only replay duplicated a journal or an allocation, or none was posted.');
+}
+// Negative control: p3 is paid out of the mapped but DISABLED bank account (b3 2000); the peer p4 uses the
+// enabled account (b4 1500). The disabled one must be unresolved (account_inactive) with no journal or
+// allocation, the run must answer 200 (not abort with bank_account_not_found) and the peer must apply.
+$npPayOff = $neRec('p3', 'settlement', 'librefinance.neutral.payment.v1', ['origin_id' => 'p3',
+    'date' => '2026-01-12', 'counteraccount' => '5000'], [$neBrl('amount', '2000')],
+    [$npRef('accounts', 'off', 'account')]);
+$npDisabled = $npPlanApply($npBase1 + [
+    'payments' => [$npPayOff, $npPay('p4', '2026-01-12', '5000', '1500')],
+    'settlements' => [$npSet('s3', 'b3', 'p3', '2026-01-12', '2000'), $npSet('s4', 'b4', 'p4', '2026-01-12', '1500')],
+], 'the source-only disabled-account variant');
+$npJournals2 = $t->check('journals before the disabled-account run', $a, 'GET', $npBase . '/journals', null, 200);
+$t->checkModule('a settlement on a disabled bank account is unresolved and its enabled peer applies', $a, $app,
+    'POST', $npBase . '/neutral-import/effects-apply', $npDisabled, 200,
+    static fn(array $v): bool => $v['result']['settlements']['applied'] === 1
+        && count($v['result']['settlements']['unresolved']) === 1
+        && $v['result']['settlements']['unresolved'][0]['sourceId'] === 's3'
+        && $v['result']['settlements']['unresolved'][0]['reason'] === 'account_inactive');
+if ($npCount('lfi_allocations') !== 3
+    || $t->check('journals after the disabled-account run', $a, 'GET', $npBase . '/journals', null, 200)
+    === $npJournals2) {
+    throw new \RuntimeException('The disabled-account run must post exactly the peer journal and allocation.');
+}
+
+// Apply-time journal_conflict guard (#401). The journal of a source-only payment exists only once apply has
+// posted it, so the validator cannot see that an explicit-journal reconciliation (r5, the journal of p1 given
+// directly) and a payment-referencing reconciliation (r6, via p1) of DIFFERENT movements resolve to the SAME
+// journal. The second one must stay unresolved (journal_conflict) in bundle order; without the guard
+// BankingService::match would throw journal_already_claimed and roll the whole run back on every retry.
+$npQ = $scaleDb->getQueryBuilder();
+$npQ->select('journal_id')->from('lfi_allocations')
+    ->where($npQ->expr()->eq('space_id', $npQ->createNamedParameter($npSpaceId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+    ->andWhere($npQ->expr()->eq('amount_minor', $npQ->createNamedParameter(7000, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)));
+$npJ1 = (int)$npQ->executeQuery()->fetchOne();
+if ($npJ1 <= 0) {
+    throw new \RuntimeException('The journal of the applied source-only payment p1 was not found.');
+}
+$npMatched = static function (int $journalId, bool $onlyMatched) use ($scaleDb, $npSpaceId): int {
+    $q = $scaleDb->getQueryBuilder();
+    $q->select($q->createFunction('COUNT(*)'))->from('lfb_transactions')
+        ->where($q->expr()->eq('space_id', $q->createNamedParameter($npSpaceId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+        ->andWhere($q->expr()->eq('matched_journal_id', $q->createNamedParameter($journalId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)));
+    if ($onlyMatched) {
+        $q->andWhere($q->expr()->eq('status', $q->createNamedParameter('matched')));
+    }
+    return (int)$q->executeQuery()->fetchOne();
+};
+$npMv = static fn(string $id, string $minor, string $text) => $neRec($id, 'bank_evidence',
+    'librefinance.neutral.movement.v1', ['origin_id' => $id, 'date' => '2026-01-12', 'direction' => 'out',
+        'description' => $text], [$neBrl('amount', $minor)], [$npRef('accounts', 'cash', 'account')]);
+$npRec = static fn(string $id, string $mv, string $minor, array $extra, array $refs) => $neRec($id, 'bank_evidence',
+    'librefinance.neutral.reconciliation.v1', ['origin_id' => $id, 'date' => '2026-01-12',
+        'evidence' => 'Synthetic statement line ' . $id] + $extra, [$neBrl('amount', $minor)],
+    [$npRef('movements', $mv, 'movement')] + $refs);
+$npConflictGroups = $npBase1 + [
+    'payments' => [$npPay('p1', '2026-01-12', '5000', '7000')],
+    'settlements' => [$npSet('s1', 'b1', 'p1', '2026-01-12', '7000')],
+    'movements' => [$npMv('mv5', '7000', 'Synthetic explicit journal payment'),
+        $npMv('mv6', '7000', 'Synthetic payment referenced twin')],
+    'reconciliations' => [
+        $npRec('r5', 'mv5', '7000', ['posted_journal_id' => $npJ1], []),
+        $npRec('r6', 'mv6', '7000', [], [1 => $npRef('payments', 'p1', 'payment')]),
+    ],
+];
+$npConflict = $npPlanApply($npConflictGroups, 'the same-journal reconciliation variant');
+$t->checkModule('two reconciliations resolving to one journal keep the second unresolved, the run does not abort',
+    $a, $app, 'POST', $npBase . '/neutral-import/effects-apply', $npConflict, 200,
+    static fn(array $v): bool => $v['result']['movements']['created'] === 2
+        && $v['result']['settlements']['replayed'] === 1 && $v['result']['settlements']['unresolved'] === []
+        && $v['result']['reconciliations']['applied'] === 1 && $v['result']['reconciliations']['replayed'] === 0
+        && count($v['result']['reconciliations']['unresolved']) === 1
+        && $v['result']['reconciliations']['unresolved'][0]['sourceId'] === 'r6'
+        && $v['result']['reconciliations']['unresolved'][0]['reason'] === 'journal_conflict');
+if ($npMatched($npJ1, true) !== 1) {
+    throw new \RuntimeException('The same-journal run did not leave exactly one matched row for the journal.');
+}
+$t->checkModule('an exact retry replays the first reconciliation and leaves the same one unresolved', $a, $app,
+    'POST', $npBase . '/neutral-import/effects-apply', $npConflict, 200,
+    static fn(array $v): bool => $v['result']['movements']['created'] === 0
+        && $v['result']['reconciliations']['applied'] === 0 && $v['result']['reconciliations']['replayed'] === 1
+        && count($v['result']['reconciliations']['unresolved']) === 1
+        && $v['result']['reconciliations']['unresolved'][0]['sourceId'] === 'r6'
+        && $v['result']['reconciliations']['unresolved'][0]['reason'] === 'journal_conflict');
+if ($npMatched($npJ1, false) !== 1) {
+    throw new \RuntimeException('The retry changed the matches of the claimed journal.');
+}
+// Control: reconciliations on DIFFERENT journals (r5 on the journal of p1, r7 via p2) both resolve.
+$npDistinct = $npPlanApply([
+    'movements' => [$npMv('mv5', '7000', 'Synthetic explicit journal payment'),
+        $npMv('mv7', '3000', 'Synthetic second payment')],
+    'payments' => [$npPay('p1', '2026-01-12', '5000', '7000'), $npPay('p2', '2026-01-12', '5000', '3000')],
+    'settlements' => [$npSet('s1', 'b1', 'p1', '2026-01-12', '7000'), $npSet('s2', 'b2', 'p2', '2026-01-12', '3000')],
+    'reconciliations' => [
+        $npRec('r5', 'mv5', '7000', ['posted_journal_id' => $npJ1], []),
+        $npRec('r7', 'mv7', '3000', [], [1 => $npRef('payments', 'p2', 'payment')]),
+    ],
+] + $npBase1, 'the distinct-journal variant');
+$t->checkModule('reconciliations on distinct journals both resolve with nothing unresolved', $a, $app, 'POST',
+    $npBase . '/neutral-import/effects-apply', $npDistinct, 200,
+    static fn(array $v): bool => $v['result']['settlements']['replayed'] === 2
+        && $v['result']['reconciliations']['applied'] === 1 && $v['result']['reconciliations']['replayed'] === 1
+        && $v['result']['reconciliations']['unresolved'] === []);
+
+// Replay after the counteraccount was deactivated (#401). b3 (2000) is still open. A source-only payment
+// is applied against a fresh leaf counteraccount, a native journal brings that account back to zero, and
+// the operator deactivates it (a childless leaf at zero balance). An exact re-apply must still report the
+// settlement as replayed by its journal key: no new journal or allocation, nothing unresolved.
+$npZCode = 'NPZ' . strtoupper(substr(md5($npWs), 0, 6));
+$npYCode = 'NPY' . strtoupper(substr(md5($npWs), 0, 6));
+$npZ = $t->check('create the leaf counteraccount to be deactivated later', $a, 'POST', $npBase . '/accounts',
+    ['code' => $npZCode, 'name' => 'Synthetic source-only counter', 'class' => 'expense', 'kind' => 'leaf'], 201);
+$npY = $t->check('create the offsetting leaf account', $a, 'POST', $npBase . '/accounts',
+    ['code' => $npYCode, 'name' => 'Synthetic source-only offset', 'class' => 'expense', 'kind' => 'leaf'], 201);
+$npDeact = $npPlanApply($npBase1 + [
+    'payments' => [$npPay('p3', '2026-01-12', $npZCode, '2000')],
+    'settlements' => [$npSet('s3', 'b3', 'p3', '2026-01-12', '2000')],
+], 'the deactivated-counteraccount variant');
+$npAllocBefore = $npCount('lfi_allocations');
+$t->checkModule('the source-only payment applies against the still active counteraccount', $a, $app, 'POST',
+    $npBase . '/neutral-import/effects-apply', $npDeact, 200,
+    static fn(array $v): bool => $v['result']['settlements']['applied'] === 1
+        && $v['result']['settlements']['replayed'] === 0 && $v['result']['settlements']['unresolved'] === []);
+if ($npCount('lfi_allocations') !== $npAllocBefore + 1) {
+    throw new \RuntimeException('The deactivation variant did not leave exactly one new allocation.');
+}
+$t->check('bring the counteraccount back to zero with a native journal', $a, 'POST', $npBase . '/journals',
+    ['debitId' => (int)$npY['id'], 'creditId' => (int)$npZ['id'], 'amountMinor' => 2000,
+        'date' => '2026-01-12', 'memo' => 'Synthetic offset', 'externalKey' => 'npz:' . $tag], 201);
+$t->check('deactivate the zero-balance counteraccount natively', $a, 'PUT', $npBase . '/accounts/' . (int)$npZ['id'],
+    ['name' => 'Synthetic source-only counter', 'active' => false], 200,
+    static fn(array $v): bool => $v['active'] === false);
+$npJournals3 = $t->check('journals before the replay with a deactivated counteraccount', $a, 'GET',
+    $npBase . '/journals', null, 200);
+$t->checkModule('an exact replay still reports the settlement as replayed after the counteraccount was deactivated',
+    $a, $app, 'POST', $npBase . '/neutral-import/effects-apply', $npDeact, 200,
+    static fn(array $v): bool => $v['result']['settlements']['applied'] === 0
+        && $v['result']['settlements']['replayed'] === 1 && $v['result']['settlements']['unresolved'] === []);
+if ($npCount('lfi_allocations') !== $npAllocBefore + 1
+    || $t->check('journals after the replay with a deactivated counteraccount', $a, 'GET', $npBase . '/journals',
+        null, 200) !== $npJournals3) {
+    throw new \RuntimeException('The replay after deactivation posted a journal or an allocation.');
 }
 
 // Applied settlement and bank reconciliation against one real posted journal (#401). The bill is

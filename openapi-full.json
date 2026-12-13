@@ -9397,7 +9397,8 @@
                                         },
                                         "journalId": {
                                             "type": "integer",
-                                            "format": "int64"
+                                            "format": "int64",
+                                            "nullable": true
                                         },
                                         "counteraccount": {
                                             "type": "string"
@@ -9415,6 +9416,9 @@
                                         "scale": {
                                             "type": "integer",
                                             "format": "int64"
+                                        },
+                                        "paymentDate": {
+                                            "type": "string"
                                         }
                                     }
                                 }
@@ -9441,7 +9445,8 @@
                                         },
                                         "journalId": {
                                             "type": "integer",
-                                            "format": "int64"
+                                            "format": "int64",
+                                            "nullable": true
                                         },
                                         "evidence": {
                                             "type": "string"
@@ -9454,6 +9459,9 @@
                                             "format": "int64"
                                         },
                                         "currency": {
+                                            "type": "string"
+                                        },
+                                        "paymentSourceId": {
                                             "type": "string"
                                         }
                                     }

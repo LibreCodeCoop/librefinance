@@ -37,7 +37,8 @@ final class MigrationControlTotalsService {
     private const MAX_DIAGNOSTICS = 100;
     private const MAX_IDS = 20;
 
-    public function __construct(private FinanceApi $finance, private AgeingReportService $ageing) {}
+    public function __construct(private FinanceApi $finance, private AgeingReportService $ageing,
+        private LedgerQueryBudget $budget) {}
 
     /**
      * @return array{cutoff:string,scopes:list<array{workspaceId:string,currency:string,scale:int,
@@ -64,7 +65,11 @@ final class MigrationControlTotalsService {
         // postings up to the inclusive cutoff day); never read from statements. Included by
         // default, additive to the receivable/payable controls, and absent when the ledger
         // holds no posted bank postings; mixed or unknown evidence is a diagnostic.
-        $bank = $includeBankClosing ? $this->finance->bankClosingBalance($spaceId, $m[1]) : null;
+        // The full-ledger aggregate takes its own report-budget slot after the ageing scans
+        // released theirs; the slot is released on success and on failure.
+        $bank = $includeBankClosing
+            ? $this->budget->run($spaceId, fn(): array => $this->finance->bankClosingBalance($spaceId, $m[1]))
+            : null;
         if ($bank !== null && ($bank['postings'] ?? 1) === 0) {
             // No posted bank postings up to the cutoff: nothing independent to verify, so the
             // control is absent (existing receivable/payable-only results stay unchanged).

@@ -622,15 +622,27 @@ final class NeutralBundleImportService {
         // One transaction for the whole run: any failure rolls back every effect, so an
         // interrupted run leaves nothing half applied and the rerun repeats nothing. The
         // per-effect claims below remain the idempotency guard for exact replays.
-        $this->db()->beginTransaction();
+        return $this->atomically(fn (): array => $this->runEffects($spaceId, $m, $fx, $effectsHash));
+    }
+
+    /**
+     * All-or-nothing wrapper: commits on success; on any failure rolls back explicitly
+     * (only while a transaction is open) and rethrows the original error.
+     *
+     * @param callable():array<string,mixed> $work
+     * @return array<string,mixed>
+     */
+    private function atomically(callable $work, ?object $connection = null): array {
+        $db = $connection ?? $this->db();
+        $db->beginTransaction();
         try {
-            $out = $this->runEffects($spaceId, $m, $fx, $effectsHash);
-            $this->db()->commit();
+            $out = $work();
+            $db->commit();
             return $out;
         } catch (\Throwable $e) {
             try {
-                if ($this->db()->isTransactionActive()) {
-                    $this->db()->rollBack();
+                if ($db->inTransaction()) {
+                    $db->rollBack();
                 }
             } catch (\Throwable) {
                 // A secondary rollback failure never replaces the original error.
@@ -702,8 +714,11 @@ final class NeutralBundleImportService {
             $transferRows[] = $row;
         }
         $legs = $fx['transferLegs'] ?? [];
-        $legConflicts = array_flip($this->transfers()->conflictingInboundLegs($spaceId, $source,
-            array_intersect_key($legs, array_flip(array_column($transferRows, 'sourceId')))));
+        $activeLegs = array_intersect_key($legs, array_flip(array_column($transferRows, 'sourceId')));
+        // Only transfer-bearing bundles depend on the banking module and bank.manage.
+        $legConflicts = ($transferRows !== [] && $activeLegs !== [])
+            ? array_flip($this->transfers()->conflictingInboundLegs($spaceId, $source, $activeLegs))
+            : [];
         if ($legConflicts !== []) {
             $kept = [];
             foreach ($transferRows as $row) {
@@ -734,6 +749,8 @@ final class NeutralBundleImportService {
         $bills = $this->movements()->targets($spaceId, $system, $company, 'bill',
             array_column($fx['settlements'], 'documentSourceId'));
         $paymentJournals = [];
+        $settlementAccounts = $this->movements()->accountEligibility($spaceId, $system, $company,
+            array_column($fx['settlements'], 'accountSourceId'));
         foreach ($fx['settlements'] as $s) {
             $invoiceId = $bills[$s['documentSourceId']] ?? null;
             $accountId = $accounts[$s['accountSourceId']] ?? null;
@@ -758,6 +775,11 @@ final class NeutralBundleImportService {
                 if (isset($s['paymentDate'])
                     && substr((string)$s['paymentDate'], 0, 10) !== substr((string)$s['bookingDate'], 0, 10)) {
                     $result['settlements']['unresolved'][] = ['sourceId' => $s['sourceId'], 'reason' => 'settlement_date_mismatch'];
+                    continue;
+                }
+                $payAccount = $settlementAccounts[$s['accountSourceId']] ?? null;
+                if ($payAccount === null || !$payAccount['is_bank'] || !$payAccount['active']) {
+                    $result['settlements']['unresolved'][] = ['sourceId' => $s['sourceId'], 'reason' => 'account_inactive'];
                     continue;
                 }
                 $payKey = 'neutralpay:' . substr(hash('sha256', self::encode(['payment', $system,
@@ -795,6 +817,7 @@ final class NeutralBundleImportService {
         }
         $txs = $this->movements()->targets($spaceId, $system, $company, 'transaction',
             array_column($fx['reconciliations'], 'movementSourceId'));
+        $usedJournals = [];
         foreach ($fx['reconciliations'] as $rec) {
             $txId = $txs[$rec['movementSourceId']] ?? null;
             if (isset($withheld[(string)$rec['movementSourceId']])) {
@@ -814,6 +837,11 @@ final class NeutralBundleImportService {
                 $result['reconciliations']['unresolved'][] = ['sourceId' => $rec['sourceId'], 'reason' => 'journal_unresolved'];
                 continue;
             }
+            if (isset($usedJournals[(int)$journalId])) {
+                $result['reconciliations']['unresolved'][] = ['sourceId' => $rec['sourceId'], 'reason' => 'journal_conflict'];
+                continue;
+            }
+            $usedJournals[(int)$journalId] = true;
             $r = $this->banking()->match($spaceId, $txId, (int)$journalId, true);
             $result['reconciliations'][($r['replayed'] ?? false) ? 'replayed' : 'applied']++;
         }
